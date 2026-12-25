@@ -87,6 +87,7 @@ import com.arbelonson.ozen.core.SessionJournal
 import com.arbelonson.ozen.core.SpeakerProfile
 import com.arbelonson.ozen.core.SpeakingOutput
 import com.arbelonson.ozen.core.StarredLine
+import com.arbelonson.ozen.core.StarterModel
 import com.arbelonson.ozen.core.FileTranscriptKeeper
 import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptHistoryWriter
@@ -135,6 +136,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class CaptionSession(
@@ -421,8 +424,9 @@ class CaptionSession(
 
     /**
      * Whether the last run was ended while it set up the chosen model. Read
-     * once as the app starts; if it was, the first appearance waits for her
-     * choice between a lighter model and trying the same one again.
+     * once as the app starts; if it was, the first appearance waits for the
+     * file to be checked, then for the choice between a lighter model (where
+     * there is one: Base has none) and trying the same one again.
      */
     internal var loadCrash = LoadCrashLaunch(null)
         private set
@@ -485,8 +489,8 @@ class CaptionSession(
 
     internal fun checkLoadMarker() {
         val current = settings.current.value
-        loadCrash = LoadCrashLaunch.from(loadMarker, current.phoneModel, current.spokenLanguage, totalMemory())
-        loadCrash.showing.value?.let { note("The app was ended while it set up ${current.phoneModel.file}; offered ${it.file}") }
+        loadCrash = LoadCrashLaunch.from(loadMarker, current.phoneModel, current.spokenLanguage, totalMemory(), starter = StarterModel.settingsFor(current)?.phoneModel)
+        loadCrash.showing.value?.let { note("The app was ended while it set up ${it.crashed.file}; offered ${it.lighter?.file ?: "nothing lighter"}") }
     }
 
     fun dismissLoadCrash() = loadCrash.dismiss()
@@ -501,23 +505,25 @@ class CaptionSession(
     }
 
     /**
-     * After the app was ended while it set up the chosen model, a damaged file
+     * After the app was ended while it set up a model (the chosen one, or the
+     * small starter model that captions while that one downloads), a damaged file
      * is the likelier cause than too little memory: the file is checked (its
      * size first, then its checksum, off the main thread) and, if it is not
      * the published one, removed, so the captions that follow fetch it again
      * instead of ending the app the same way. Only done after such a crash,
      * never on an ordinary start.
      */
-    suspend fun removeDamagedAfterCrash() {
-        if (loadCrash.showing.value == null) return
-        val current = settings.current.value.phoneModel
-        DamagedModelCleanup(PhoneModelDownloader(File(modelFolder, current.file), current.source, modelFetcher)).run {
-            note("${current.file} did not match the published file after the app was ended while it set up; removed")
+    suspend fun removeDamagedAfterCrash() = crashedModelCheck.withLock {
+        val crashed = loadCrash.showing.value?.crashed ?: return@withLock
+        DamagedModelCleanup(PhoneModelDownloader(File(modelFolder, crashed.file), crashed.source, modelFetcher)).run {
+            note("${crashed.file} did not match the published file after the app was ended while it set up; removed")
             loadCrash.dismiss()
             phoneModels.refreshInstalled()
             damagedModelNotice.value = true
         }
     }
+
+    private val crashedModelCheck = Mutex()
 
     private var screensInFront = 0
     private var screenHasFocus = false
@@ -1021,6 +1027,7 @@ class CaptionSession(
         CaptionState.startRefused(false)
         replies.userTookControl()
         dropRecordingHandover()
+        choices += 1
         scope.launch { pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = comingBack) }
     }
 
@@ -1039,7 +1046,13 @@ class CaptionSession(
             scope.launch { pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = true) }
             return
         }
+        choices += 1
+        val asked = choices
         scope.launch {
+            // "Try again" takes the card away while its model may still be
+            // checked: a damaged file opened then ends the app once more.
+            removeDamagedAfterCrash()
+            if (asked != choices) return@launch
             val current = chosenSettings()
             when (pipeline.phase) {
                 PipelinePhase.Idle -> pipeline.start(current)
@@ -1050,7 +1063,11 @@ class CaptionSession(
         }
     }
 
+    /** Counts what she chose: a start that waited for the model check gives way to a pause, a stop or another start since. */
+    private var choices = 0
+
     fun pause() {
+        choices += 1
         dropRecordingHandover()
         light.stop()
         replies.userTookControl()
@@ -1058,6 +1075,7 @@ class CaptionSession(
     }
 
     fun stopFromNotification() {
+        choices += 1
         light.stop()
         replies.userTookControl()
         // Stopped first: letting go of the hand-over before would save the temporary sounds-only as her night choice.
@@ -1349,7 +1367,7 @@ class CaptionSession(
         // Starting up took the marker. Android may end this process again
         // before she opens Ozen, and the next start must still know the
         // model didn't load, or it would load it again in front of her.
-        loadMarker.begin(settings.current.value.phoneModel.file)
+        loadMarker.begin((loadCrash.showing.value?.crashed ?: settings.current.value.phoneModel).file)
         tellRestartRefused()
         return false
     }
@@ -1423,6 +1441,7 @@ class CaptionSession(
             offerBackup = offersBackup(),
             network = pipeline.networkConditions,
             soundsOnly = pipeline.soundsOnlyShown,
+            soundsOnlyStartingAgain = pipeline.soundsOnlyStartingAgain,
             builtInOffered = builtInWhileWaitingOffer == BuiltInWhileWaiting.Offer.BuiltInOrCellularDownload,
             modelGettingReady = pipeline.waitingModelGettingReady,
             modelJustReady = SystemClock.elapsedRealtime() < modelReadyShownUntil,

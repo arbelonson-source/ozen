@@ -48,7 +48,16 @@ object ScreenReader {
     fun saidOnce(context: Context, key: String, text: String): String? =
         if (isOn(context) && saidKeys.add(key)) saidText(context, text) else null
 
-    fun forgetSaid() = saidKeys.clear()
+    private val saidStates = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** For a line whose [state] moves on under one [key]: said when the state is another than last time, not when the same one is only shown again. */
+    fun saidOnChange(context: Context, key: String, state: String, text: String): String? =
+        if (isOn(context) && saidStates.put(key, state) != state) saidText(context, text) else null
+
+    fun forgetSaid() {
+        saidKeys.clear()
+        saidStates.clear()
+    }
 
     fun forgetSaid(key: String) {
         saidKeys.remove(key)

@@ -656,4 +656,28 @@ class CaptionStateTest {
         assertFalse(CaptionState.screen.value.soundsOnly)
         CaptionState.clear()
     }
+
+    @Test
+    fun `sounds-only that hears nothing says so, and still counts as chosen so the phone keeps the microphone for it`() = Localization.withLanguage(UILanguage.English) {
+        CaptionState.clear()
+        CaptionState.soundAlertsNotWorking(false)
+        val sounds = { again: Boolean ->
+            CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList(), soundsOnly = true, soundsOnlyStartingAgain = again)
+            CaptionState.screen.value
+        }
+        val staysUp = { screen: CaptionScreenState ->
+            assertTrue(screen.soundsOnly)
+            assertFalse(ServiceKeepAlive.ends(screen.phase, screen.pausedForSpeech, screen.soundsOnly, screen.pausedForRecording, screen.startsAgainAfterRecording))
+        }
+        sounds(false)
+        CaptionState.soundAlertsNotWorking(true, microphoneSilent = true)
+        assertEquals("Sound alerts aren’t working", CaptionState.screen.value.status.title)
+        staysUp(CaptionState.screen.value)
+        CaptionState.soundAlertsNotWorking(false)
+        assertEquals("Listening for sounds only", CaptionState.screen.value.status.title)
+        assertEquals("Sound alerts are starting again", sounds(true).status.title)
+        staysUp(CaptionState.screen.value)
+        assertEquals("Listening for sounds only", sounds(false).status.title)
+        CaptionState.clear()
+    }
 }

@@ -16,15 +16,23 @@ import com.arbelonson.ozen.core.AppLanguage
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.NetworkConditions
+import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.PipelinePhase
+import com.arbelonson.ozen.core.ReleaseFileFetching
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.whisper.PreferencesMarkerStore
 import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -92,6 +100,7 @@ class ModelLoadCrashDeviceTest {
         val announceBefore = ScreenReader.announce
         val heard = CopyOnWriteArrayList<String>()
         try {
+            ScreenReader.forgetSaid()
             ScreenReader.isOn = { true }
             ScreenReader.announce = { _, text -> heard += text }
             compose.activityRule.scenario.recreate()
@@ -110,7 +119,7 @@ class ModelLoadCrashDeviceTest {
     @Test
     fun switchingOfflineKeepsTheCardSayingWhyAndTheCaptionsStartOnceTheLighterModelIsIn() {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("model-load-crash").fetchSemanticsNodes().isNotEmpty() }
-        val lighter = requireNotNull(app.captions.loadCrash.showing.value).file
+        val lighter = requireNotNull(app.captions.loadCrash.showing.value?.lighter).file
         // Once there is Wi-Fi again the lighter model comes back from the
         // side, where the test put it. A phone without it (GitHub's emulator)
         // starts a real download instead, and the switch it leaves running
@@ -155,5 +164,99 @@ class ModelLoadCrashDeviceTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("model-load-crash").fetchSemanticsNodes().isNotEmpty() }
         compose.runOnUiThread { app.captions.listen() }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("model-load-crash").fetchSemanticsNodes().isEmpty() }
+    }
+
+    private class PublishedFile(private val checksum: String) : ReleaseFileFetching {
+        val checking = CountDownLatch(1)
+        val mayEnd = CountDownLatch(1)
+
+        override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) = throw IOException("device tests never download a model")
+
+        override fun sha256(file: File): String {
+            checking.countDown()
+            mayEnd.await(20, TimeUnit.SECONDS)
+            return checksum
+        }
+    }
+
+    private fun openAfterBaseCrashed(damaged: Boolean, check: (File, PublishedFile) -> Unit) {
+        val base = "ggml-base-q5_1.bin"
+        val file = File(app.filesDir, base)
+        val networkBefore = app.captions.networkNow
+        val fetcherBefore = app.captions.modelFetcher
+        val source = checkNotNull(PhoneModelCatalog.byFile(base)).source
+        val published = PublishedFile(source.sha256)
+        try {
+            compose.runOnUiThread { app.captions.pipeline.stop() }
+            modelFiles.hold()
+            if (damaged) file.writeText("half a download") else RandomAccessFile(file, "rw").use { it.setLength(source.bytes) }
+            app.captions.modelFetcher = published
+            app.captions.networkNow = { NetworkConditions.offline }
+            app.settings.change {
+                it.spokenLanguage = UILanguage.English
+                it.phoneModelFile = base
+            }
+            PreferencesMarkerStore(app).write("loading $base")
+            app.captions.checkLoadMarker()
+            app.captions.launchHandled = false
+            compose.activityRule.scenario.recreate()
+            check(file, published)
+        } finally {
+            published.mayEnd.countDown()
+            compose.runOnUiThread { app.captions.pipeline.stop() }
+            app.captions.dismissDamagedModel()
+            app.captions.modelFetcher = fetcherBefore
+            file.delete()
+            app.captions.networkNow = networkBefore
+            modelFiles.putBack()
+        }
+    }
+
+    // Base has no lighter model to offer, so nothing was said and nothing
+    // was checked: the same damaged file ended the app at every opening.
+    @Test
+    fun aDamagedBaseModelIsRemovedAndSaidInsteadOfEndingTheAppAtEveryOpening() = openAfterBaseCrashed(damaged = true) { file, _ ->
+        compose.waitUntil(15_000) { app.captions.damagedModelRemoved.value }
+        assertEquals("the damaged file is still there", false, file.exists())
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("listening-cut").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("The speech model on this phone was damaged, so Ozen removed it and will download it again.").assertExists()
+        compose.onNodeWithTag("model-load-crash").assertDoesNotExist()
+    }
+
+    @Test
+    fun baseThatIsNotDamagedWaitsForATapInsteadOfEndingTheAppAgain() = openAfterBaseCrashed(damaged = false) { file, published ->
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("model-load-crash").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("the file was never checked", published.checking.await(10, TimeUnit.SECONDS))
+        published.mayEnd.countDown()
+        compose.onNodeWithText("This phone may not have enough memory for Base", substring = true).assertExists()
+        compose.onNodeWithTag("model-load-crash-switch").assertDoesNotExist()
+        assertEquals(PipelinePhase.Idle, app.captions.pipeline.phase)
+        compose.onNodeWithTag("model-load-crash-retry").performClick()
+        compose.waitUntil(10_000) { app.captions.pipeline.phase != PipelinePhase.Idle }
+        compose.onNodeWithTag("model-load-crash").assertDoesNotExist()
+        assertTrue("an undamaged model was removed", file.exists())
+    }
+
+    @Test
+    fun tryAgainPressedWhileTheFileIsCheckedWaitsForTheAnswer() = openAfterBaseCrashed(damaged = false) { _, published ->
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("model-load-crash").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("the file was never checked", published.checking.await(10, TimeUnit.SECONDS))
+        compose.onNodeWithTag("model-load-crash-retry").performClick()
+        compose.waitForIdle()
+        Thread.sleep(1_500)
+        assertEquals("the model was opened before its check ended", PipelinePhase.Idle, app.captions.pipeline.phase)
+        published.mayEnd.countDown()
+        compose.waitUntil(10_000) { app.captions.pipeline.phase != PipelinePhase.Idle }
+    }
+
+    @Test
+    fun aPauseWhileTheFileIsCheckedIsNotUndoneWhenTheCheckEnds() = openAfterBaseCrashed(damaged = false) { _, published ->
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("model-load-crash").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("the file was never checked", published.checking.await(10, TimeUnit.SECONDS))
+        compose.onNodeWithTag("model-load-crash-retry").performClick()
+        compose.runOnUiThread { app.captions.pause() }
+        published.mayEnd.countDown()
+        Thread.sleep(2_000)
+        assertEquals("captions started after they were paused", PipelinePhase.Idle, app.captions.pipeline.phase)
     }
 }

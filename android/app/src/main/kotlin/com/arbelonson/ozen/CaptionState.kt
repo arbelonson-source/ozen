@@ -158,6 +158,8 @@ data class CaptionScreenState(
     val network: NetworkConditions? = null,
     /** Captions are off and only sounds are listened for, to spare the phone's memory through the night. */
     val soundsOnly: Boolean = false,
+    /** With [soundsOnly]: the microphone stopped and is being opened again, so nothing is listening now. */
+    val soundsOnlyStartingAgain: Boolean = false,
     /** The phone's built-in recognition can caption while the model waits for Wi-Fi (see `BuiltInWhileWaiting`). */
     val builtInOffered: Boolean = false,
     /** The model the built-in recognition stands in for is downloading or loading behind it. */
@@ -174,6 +176,7 @@ data class CaptionScreenState(
             phase, engine, interruptedBySystem, scheduledRetry, downloadSecondsRemaining, pausedForSpeech,
             coveringForCloud, coveredEngine, coverReason, offerBackup, network, soundsOnly,
             builtInOffered, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, pausedForRecording, soundAlertsPaused, coveredByStarterModel,
+            soundAlertsNotWorking, soundsOnlyStartingAgain,
         )
 
     /**
@@ -284,6 +287,7 @@ object CaptionState {
         modelJustReady: Boolean = false,
         spokenLanguage: UILanguage = UILanguage.Hebrew,
         coveredByStarterModel: Boolean = false,
+        soundsOnlyStartingAgain: Boolean = false,
     ) {
         val resumed = speechResume.noteCaptions(segments, now)
         // Cleared captions come as an empty list, not through clear(): no
@@ -329,6 +333,7 @@ object CaptionState {
             offerBackup = offerBackup,
             network = network,
             soundsOnly = soundsOnly,
+            soundsOnlyStartingAgain = soundsOnlyStartingAgain,
             builtInOffered = builtInOffered,
             modelGettingReady = modelGettingReady,
             modelJustReady = modelJustReady,

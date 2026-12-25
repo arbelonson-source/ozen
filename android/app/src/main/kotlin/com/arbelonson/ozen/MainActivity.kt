@@ -124,6 +124,7 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -560,7 +561,7 @@ private fun OzenApp(
     // The lighter model offered after a crash is in use, whether it was on
     // the phone already or has just finished downloading: the captions the
     // crash held back start on it.
-    val crashSwitchDone = loadCrash?.file?.takeIf { it == current.phoneModel.file }
+    val crashSwitchDone = loadCrash?.lighter?.file?.takeIf { it == current.phoneModel.file }
     LaunchedEffect(crashSwitchDone) {
         if (crashSwitchDone != null) {
             app.captions.dismissLoadCrash()
@@ -621,6 +622,7 @@ private fun OzenApp(
                         (fadeOut(tween(90)) + slideOutHorizontally(tween(300)) { -way * shift })
                 },
                 label = "screen",
+                contentKey = FrontScreen::savedUnder,
             ) { screen ->
                 val opened = screen.reading
                 OnTabletWidth(screen.kind != Front.Captions && screen.kind != Front.Say) {
@@ -787,14 +789,14 @@ private fun OzenApp(
                                 inUseModelBytes = inUseModelBytes,
                                 onSwitchModel = { app.captions.phoneModels.replaceWith(it.file) },
                                 onDismissModelOffer = app.captions::dismissModelFitOffer,
-                                loadCrashCard = loadCrash?.let { lighter ->
+                                loadCrashCard = loadCrash?.let { crash ->
                                     {
                                         ModelLoadCrashCard(
-                                            current.phoneModel,
-                                            lighter,
+                                            crash.crashed,
+                                            crash.lighter,
                                             inUseModelBytes,
-                                            switching = modelSwitch.takeIf { it.fileOrNull == lighter.file },
-                                            onSwitch = { app.captions.phoneModels.replaceWith(lighter.file) },
+                                            switching = modelSwitch.takeIf { crash.lighter != null && it.fileOrNull == crash.lighter.file },
+                                            onSwitch = { crash.lighter?.let { app.captions.phoneModels.replaceWith(it.file) } },
                                             onRetry = {
                                                 app.captions.dismissLoadCrash()
                                                 onLaunch()
@@ -852,10 +854,18 @@ private fun OzenApp(
 }
 
 /** The screens in front of each other, by how far in from the captions each is. */
-private enum class Front(val depth: Int) { Walkthrough(0), Captions(0), History(1), Say(1), Microphones(1), NameAlert(1), Settings(1), Transcribe(2), Conversation(2) }
+internal enum class Front(val depth: Int) { Walkthrough(0), Captions(0), History(1), Say(1), Microphones(1), NameAlert(1), Settings(1), Transcribe(2), Conversation(2) }
 
 /** The screen in front, with the conversation open on it, so one sliding away still shows what it showed. */
-private data class FrontScreen(val kind: Front, val reading: Pair<UUID, UUID?>? = null)
+internal data class FrontScreen(val kind: Front, val reading: Pair<UUID, UUID?>? = null) {
+    /**
+     * What this screen's own saved state (a search, a half-typed word) is
+     * kept under. By name: this class's own hash holds an enum's, which is
+     * another number in every process, so after Android ended the app
+     * nothing was found again.
+     */
+    val savedUnder: Any get() = kind.name to reading
+}
 
 /**
  * What the question before a download over mobile data says, kept apart so
@@ -1133,9 +1143,15 @@ private fun CaptionScreen(
     // Closed by a tap: a text size change, which rebuilds the screen, or
     // TalkBack going on, which start its timer again, must not bring it back.
     var closedWord by rememberSaveable { mutableStateOf<UUID?>(null) }
-    // Counted from when this screen appeared: talk that resumed while she
-    // was in Settings or away is long over by the time she is back.
-    val resumedBefore = remember { state.speechResumed }
+    // Counted from when this screen appeared, and again each time the app
+    // comes to the front (from the source: the screen's own state is still
+    // the one it left with): talk that resumed while the person was in
+    // Settings or away is long over by the time they are back.
+    var resumedBefore by remember { mutableIntStateOf(state.speechResumed) }
+    LifecycleStartEffect(Unit) {
+        resumedBefore = CaptionState.screen.value.speechResumed
+        onStopOrDispose { }
+    }
     LaunchedEffect(state.speechResumed) {
         if (state.speechResumed > resumedBefore && buzzWhenTalkResumes) onBuzz(AlertVibration.speechResumed)
     }

@@ -264,4 +264,42 @@ class ScreenReaderCardsDeviceTest {
         show { NightStartCardBody(nightProblems, { null }, open = {}, onDismiss = {}) }
         compose.onNodeWithTag("night-start-card").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
     }
+
+    @Test
+    fun theModelCrashCardAndItsStatusAreSaidOnceNotEachTimeTheyScrollBackIn() {
+        val model = PhoneModelCatalog.all.first()
+        val lighter = PhoneModelCatalog.all.last()
+        var shown by mutableStateOf(true)
+        var switching by mutableStateOf<PhoneModelSwitch>(PhoneModelSwitch.Offline(lighter.file))
+        show { if (shown) ModelLoadCrashCard(model, lighter, inUseBytes = null, switching = switching, onSwitch = {}, onRetry = {}) }
+        compose.waitUntil(15_000) { announced.size >= 2 }
+        compose.runOnUiThread { shown = false }
+        compose.waitForIdle()
+        compose.runOnUiThread { shown = true }
+        compose.waitForIdle()
+        Thread.sleep(3_000)
+        assertEquals(announced.toString(), 2, announced.size)
+        compose.runOnUiThread { switching = PhoneModelSwitch.Failed(lighter.file) }
+        compose.waitUntil(10_000) { announced.size == 3 }
+        compose.runOnUiThread { switching = PhoneModelSwitch.Offline(lighter.file) }
+        compose.waitUntil(10_000) { announced.size == 4 }
+        assertEquals(announced[1], announced[3])
+    }
+
+    @Test
+    fun theListeningCutCardIsSaidOnceNotEachTimeItScrollsBackInAndAgainOnceClosed() {
+        var shown by mutableStateOf(true)
+        show { if (shown) ListeningCutCard("Listening stopped at noon", onDismiss = { shown = false }) }
+        compose.waitUntil(5_000) { announced.size == 1 }
+        compose.runOnUiThread { shown = false }
+        compose.waitForIdle()
+        compose.runOnUiThread { shown = true }
+        compose.waitForIdle()
+        Thread.sleep(2_000)
+        assertEquals(announced.toString(), 1, announced.size)
+        compose.onNodeWithText("OK").performClick()
+        compose.waitForIdle()
+        compose.runOnUiThread { shown = true }
+        compose.waitUntil(5_000) { announced.size == 2 }
+    }
 }

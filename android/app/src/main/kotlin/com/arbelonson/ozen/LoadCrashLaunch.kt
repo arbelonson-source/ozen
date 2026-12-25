@@ -7,19 +7,23 @@ import com.arbelonson.ozen.whisper.ModelLoadMarker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-class LoadCrashLaunch(offer: PhoneModel?) {
-    private val offered = MutableStateFlow(offer)
+class LoadCrashLaunch(crashed: PhoneModel?, offer: PhoneModel? = null) {
+    data class Card(val crashed: PhoneModel, val lighter: PhoneModel?)
 
-    val showing: StateFlow<PhoneModel?> get() = offered
+    private val card = MutableStateFlow(crashed?.let { Card(it, offer) })
 
-    fun mayStartCaptions(): Boolean = offered.value == null
+    val showing: StateFlow<Card?> get() = card
+
+    fun mayStartCaptions(): Boolean = card.value == null
 
     fun dismiss() {
-        offered.value = null
+        card.value = null
     }
 
     companion object {
-        fun from(marker: ModelLoadMarker, current: PhoneModel, language: UILanguage, totalMemoryBytes: Long?) =
-            LoadCrashLaunch(ModelLoadCrash.offer(marker.take(), current, language, totalMemoryBytes))
+        fun from(marker: ModelLoadMarker, current: PhoneModel, language: UILanguage, totalMemoryBytes: Long?, starter: PhoneModel? = null): LoadCrashLaunch {
+            val marked = marker.take()
+            return LoadCrashLaunch(ModelLoadCrash.crashed(marked, current, starter), ModelLoadCrash.offer(marked, current, language, totalMemoryBytes))
+        }
     }
 }

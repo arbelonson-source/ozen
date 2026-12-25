@@ -48,6 +48,7 @@ import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.PipelineFailure
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.ScheduledRetry
+import com.arbelonson.ozen.core.StoppedCaptionsNotice
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.WhisperModelCatalog
@@ -217,6 +218,8 @@ class PhasePresentation private constructor(
             pausedForRecording: Boolean = false,
             soundAlertsPaused: Boolean = false,
             coveredByStarterModel: Boolean = false,
+            soundAlertsNotWorking: Boolean = false,
+            soundsOnlyStartingAgain: Boolean = false,
         ): PhasePresentation {
             // Only captions the call interrupted come back when it ends: ones
             // paused or stopped by hand stay that way, and saying they would
@@ -227,18 +230,25 @@ class PhasePresentation private constructor(
             val onlySounds = soundsOnly && !pausedForSpeech && (phase == PipelinePhase.Idle || phase == PipelinePhase.Paused)
             if (onlySounds && interruptedBySystem) {
                 return PhasePresentation(
-                    title = tr("ההתראות על צלילים מושהות בגלל שיחה", "Sound alerts paused for a call"),
-                    detail = tr("הן ימשיכו לבד כשהשיחה תסתיים", "They’ll continue on their own when the call ends"),
+                    title = tr("ההתראות על צלילים מושהות בגלל שיחה או אפליקציה אחרת", "Sound alerts paused for a call or another app"),
+                    detail = tr("הן ימשיכו לבד כשהמיקרופון יתפנה", "They’ll continue on their own once the microphone is free"),
                     systemImage = "phone.fill",
                     tint = PhaseTint.Attention,
                 )
             }
             if (onlySounds && !pausedForRecording) {
+                // The night notification shows this title, and someone asleep
+                // trusts it for a smoke alarm: sounds alone being chosen is
+                // not enough to say that they are listened for.
                 return PhasePresentation(
-                    title = tr("מאזינה לצלילים בלבד", "Listening for sounds only"),
+                    title = when {
+                        soundsOnlyStartingAgain -> tr("ההתראות על צלילים מופעלות מחדש", "Sound alerts are starting again")
+                        soundAlertsNotWorking -> StoppedCaptionsNotice.soundAlertsNotWorkingTitle()
+                        else -> tr("מאזינה לצלילים בלבד", "Listening for sounds only")
+                    },
                     detail = tr("הקישו כדי להחזיר כתוביות", "Tap to bring captions back"),
                     systemImage = "ear",
-                    tint = PhaseTint.Active,
+                    tint = if (soundsOnlyStartingAgain || soundAlertsNotWorking) PhaseTint.Attention else PhaseTint.Active,
                     action = if (phase == PipelinePhase.Idle) Action.Start else Action.Resume,
                 )
             }
