@@ -709,10 +709,23 @@ object HebrewText {
         val markerIndex = (1 until scalars.size).firstOrNull { scalars[it] in diminutiveMarkers } ?: return emptyList()
         val core = normalize(String(scalars, 0, markerIndex))
         val ending = normalize(String(scalars, markerIndex + 1, scalars.size - markerIndex - 1))
+        // Up to the next mark: "don't've" is "don't" and one more.
+        val nextMark = (markerIndex + 1 until scalars.size).firstOrNull { scalars[it] in diminutiveMarkers } ?: scalars.size
+        if (isEnglishContraction(core, normalize(String(scalars, markerIndex + 1, nextMark - markerIndex - 1)))) return emptyList()
         val coreGraphemes = graphemesOf(core)
         if (ending != "ה" || coreGraphemes.size <= 2 || coreGraphemes.last() != "ל") return listOf(core)
         return listOf(core, normalize(coreGraphemes.dropLast(1).joinToString("")))
     }
+
+    /**
+     * "don't", "can't", "won't" and "haven't" are words of their own, not the
+     * names Don, Can, Won and Haven with an ending: an alert for Don buzzed on
+     * nearly every sentence. No name takes a bare "t" after an n, while
+     * "Don's", "Don'll" and the Turkish "Can'dan" and "Murat'ta" still are the
+     * name. "Ma'am" is not Ma either.
+     */
+    internal fun isEnglishContraction(core: String, ending: String): Boolean =
+        (ending == "t" && core.endsWith("n")) || (core == "ma" && ending == "am")
 
     /**
      * A short, closed list of affectionate nicknames and alternate spellings
@@ -835,7 +848,71 @@ object HebrewText {
      */
     internal val wordsThatNeverEndAName: Set<String> = setOf(
         "לי", "לו", "לה", "לך", "לנו", "לכם", "להם", "של", "את", "עם", "על", "אל", "כי", "גם", "זה", "זו", "לא",
+        // "About what" is Alma, "of what" Shlomo and "who are all" Michal.
+        "מה", "כל",
     )
+
+    /**
+     * The same for words in Latin letters: "give Dan a call" read as Dana,
+     * "just in" as Justin, "or it" as Orit, "as her" as Asher. "or" and "am"
+     * are missing on purpose: "Li or" is Lior. The vowels, and the Russian and
+     * Ukrainian ones, are words by themselves; another letter alone is a piece
+     * of a name ("O Brien" starts with one, see [lettersThatNeverStartAName]).
+     */
+    internal val latinWordsThatNeverEndAName: Set<String> = setOf(
+        "a", "e", "i", "o", "u", "y",
+        "an", "and", "as", "at", "by", "her", "if", "in", "is", "it", "my", "on", "us",
+        "а", "и", "і", "о", "у", "я",
+    )
+
+    /**
+     * The same, only in one caption language: "Dani el perro", "Jean ne vient
+     * pas". Elsewhere "Dani el" is a name written in two.
+     */
+    internal val wordsThatNeverEndANameIn: Map<String, Set<String>> = mapOf("es" to setOf("el"), "fr" to setOf("ne"))
+
+    internal val lettersThatNeverStartAName: Set<String> = setOf("a", "i")
+
+    /**
+     * Pairs whose words each could be half a name, but together are said far
+     * more often than a name comes out in two.
+     */
+    internal val everydayPairs: Set<String> = setOf("her man", "her mine", "no ah", "no am", "just ice", "car men")
+
+    /**
+     * Words that stand before another person's name: "made by Ron" is not
+     * Byron, "Dana or Li" not Orli.
+     */
+    internal val wordsBeforeAName: Set<String> = setOf(
+        "a", "e", "i", "o", "y", "an", "and", "as", "at", "by", "for", "from", "in", "is", "my", "no", "of", "on", "or", "so", "the", "to", "with",
+    )
+
+    /**
+     * True for two caption words that are everyday speech and not one name
+     * written in two. Both with a capital and nothing between them ("Jo An")
+     * is how a name is written, so that still matches.
+     */
+    internal fun isEverydayPair(word: String, next: String, raw: String, nextRaw: String, captionLanguage: String): Boolean {
+        if (word in lettersThatNeverStartAName) return true
+        if (next.length == 1 && next in latinWordsThatNeverEndAName) return true
+        if (next in latinWordsThatNeverEndAName || "$word $next" in everydayPairs ||
+            wordsThatNeverEndANameIn.any { captionLanguage.startsWith(it.key, ignoreCase = true) && next in it.value }
+        ) {
+            return !(isWrittenAsAName(raw) && isWrittenAsAName(nextRaw) && !endsAClause(raw))
+        }
+        return word in wordsBeforeAName && !startsWithACapital(raw) && startsWithACapital(nextRaw)
+    }
+
+    private fun startsWithACapital(word: String): Boolean {
+        val first = word.codePoints().filter { Character.isAlphabetic(it) }.findFirst()
+        return first.isPresent && Character.isUpperCase(first.asInt)
+    }
+
+    /** "Jo", not "jo" or "JO". */
+    private fun isWrittenAsAName(word: String): Boolean =
+        startsWithACapital(word) && word.codePoints().anyMatch { Character.isLowerCase(it) }
+
+    private fun endsAClause(word: String): Boolean = word.isNotEmpty() && word.last() in ",.;:!?…"
 
     /**
      * A word with each final letter written as its ordinary form, the shape
@@ -1155,6 +1232,7 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
                     if (word.normalized in HebrewText.wordsThatTakeNoName) continue
                     if (next.normalized in HebrewText.wordsThatNeverEndAName) continue
                     if (!word.gluesWith(next)) continue
+                    if (HebrewText.isEverydayPair(word.normalized, next.normalized, word.raw, next.raw, captionLanguage)) continue
                     val matchedText = caption[index].trimmed + " " + caption[index + 1].trimmed
                     unordered.add(KeywordMatch(alert.id, phrase, matchedText, index) to sequence)
                     sequence += 1

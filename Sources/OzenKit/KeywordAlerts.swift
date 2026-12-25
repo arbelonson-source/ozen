@@ -527,9 +527,22 @@ public enum HebrewText {
             return []
         }
         let core = normalize(String(String.UnicodeScalarView(scalars[..<markerIndex])))
-        let ending = normalize(String(String.UnicodeScalarView(scalars[scalars.index(after: markerIndex)...])))
+        let after = scalars[scalars.index(after: markerIndex)...]
+        let ending = normalize(String(String.UnicodeScalarView(after)))
+        // Up to the next mark: "don't've" is "don't" and one more.
+        let first = normalize(String(String.UnicodeScalarView(after.prefix { !diminutiveMarkers.contains($0) })))
+        if isEnglishContraction(core, first) { return [] }
         guard ending == "ה", core.count > 2, core.hasSuffix("ל") else { return [core] }
         return [core, normalize(String(core.dropLast()))]
+    }
+
+    /// "don't", "can't", "won't" and "haven't" are words of their own, not
+    /// the names Don, Can, Won and Haven with an ending: an alert for Don
+    /// buzzed on nearly every sentence. No name takes a bare "t" after an
+    /// n, while "Don's", "Don'll" and the Turkish "Can'dan" and "Murat'ta"
+    /// still are the name. "Ma'am" is not Ma either.
+    static func isEnglishContraction(_ core: String, _ ending: String) -> Bool {
+        (ending == "t" && core.hasSuffix("n")) || (core == "ma" && ending == "am")
     }
 
     /// A short, closed list of affectionate nicknames and alternate
@@ -634,7 +647,68 @@ public enum HebrewText {
     /// name: "שיר לי" ("a song for me") must not read as "שירלי".
     static let wordsThatNeverEndAName: Set<String> = [
         "לי", "לו", "לה", "לך", "לנו", "לכם", "להם", "של", "את", "עם", "על", "אל", "כי", "גם", "זה", "זו", "לא",
+        // "About what" is Alma, "of what" Shlomo and "who are all" Michal.
+        "מה", "כל",
     ]
+
+    /// The same for words in Latin letters: "give Dan a call" read as Dana,
+    /// "just in" as Justin, "or it" as Orit, "as her" as Asher. "or" and
+    /// "am" are missing on purpose: "Li or" is Lior. The vowels, and the
+    /// Russian and Ukrainian ones, are words by themselves; another letter
+    /// alone is a piece of a name ("O Brien" starts with one, see
+    /// `lettersThatNeverStartAName`).
+    static let latinWordsThatNeverEndAName: Set<String> = [
+        "a", "e", "i", "o", "u", "y",
+        "an", "and", "as", "at", "by", "her", "if", "in", "is", "it", "my", "on", "us",
+        "а", "и", "і", "о", "у", "я",
+    ]
+
+    /// The same, only in one caption language: "Dani el perro", "Jean ne
+    /// vient pas". Elsewhere "Dani el" is a name written in two.
+    static let wordsThatNeverEndANameIn: [String: Set<String>] = ["es": ["el"], "fr": ["ne"]]
+
+    static let lettersThatNeverStartAName: Set<String> = ["a", "i"]
+
+    /// Pairs whose words each could be half a name, but together are said
+    /// far more often than a name comes out in two.
+    static let everydayPairs: Set<String> = ["her man", "her mine", "no ah", "no am", "just ice", "car men"]
+
+    /// Words that stand before another person's name: "made by Ron" is not
+    /// Byron, "Dana or Li" not Orli.
+    static let wordsBeforeAName: Set<String> = [
+        "a", "e", "i", "o", "y", "an", "and", "as", "at", "by", "for", "from", "in", "is", "my", "no", "of", "on", "or", "so", "the", "to", "with",
+    ]
+
+    /// True for two caption words that are everyday speech and not one name
+    /// written in two. Both with a capital and nothing between them ("Jo
+    /// An") is how a name is written, so that still matches.
+    static func isEverydayPair(_ word: String, _ next: String, raw: String, nextRaw: String, captionLanguage: String) -> Bool {
+        if lettersThatNeverStartAName.contains(word) { return true }
+        let language = captionLanguage.lowercased()
+        if next.unicodeScalars.count == 1, latinWordsThatNeverEndAName.contains(next) { return true }
+        if latinWordsThatNeverEndAName.contains(next) || everydayPairs.contains(word + " " + next)
+            || wordsThatNeverEndANameIn.contains(where: { language.hasPrefix($0.key) && $0.value.contains(next) }) {
+            return !(isWrittenAsAName(raw) && isWrittenAsAName(nextRaw) && !endsAClause(raw))
+        }
+        return wordsBeforeAName.contains(word) && !startsWithACapital(raw) && startsWithACapital(nextRaw)
+    }
+
+    private static func firstLetter(_ word: String) -> Unicode.Scalar? {
+        word.unicodeScalars.first { $0.properties.isAlphabetic }
+    }
+
+    private static func startsWithACapital(_ word: String) -> Bool {
+        firstLetter(word)?.properties.isUppercase == true
+    }
+
+    /// "Jo", not "jo" or "JO".
+    private static func isWrittenAsAName(_ word: String) -> Bool {
+        startsWithACapital(word) && word.unicodeScalars.contains { $0.properties.isLowercase }
+    }
+
+    private static func endsAClause(_ word: String) -> Bool {
+        word.unicodeScalars.last.map { ",.;:!?…".unicodeScalars.contains($0) } ?? false
+    }
 
     /// A word with each final letter written as its ordinary form, the
     /// shape it takes inside a longer word: "בן" + "ציון" joined is
@@ -928,7 +1002,9 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
                     guard !word.normalized.isEmpty, !next.normalized.isEmpty,
                           !HebrewText.wordsThatTakeNoName.contains(word.normalized),
                           !HebrewText.wordsThatNeverEndAName.contains(next.normalized),
-                          word.gluesWith(next) else { continue }
+                          word.gluesWith(next),
+                          !HebrewText.isEverydayPair(word.normalized, next.normalized, raw: word.raw, nextRaw: next.raw, captionLanguage: captionLanguage)
+                    else { continue }
                     let matchedText = caption[index].trimmed + " " + caption[index + 1].trimmed
                     let match = KeywordMatch(alertID: alert.id, phrase: alert.phrase, matchedText: matchedText, wordIndex: index)
                     unordered.append((match, sequence))

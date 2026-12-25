@@ -4895,6 +4895,1170 @@
    "text": "ו\ufb3eDanaher ט\ufb3eDana בא",
    "note": "Hebrew final letters: a presentation-form mem does not make the name fire inside a longer word, or behind letters that are not a prefix",
    "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    }
+   ],
+   "text": "I don't know",
+   "language": "en",
+   "note": "Apostrophes: don't is not a call for Don",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    }
+   ],
+   "text": "I don’t know",
+   "language": "en",
+   "note": "Apostrophes: don't with a curly apostrophe is not a call for Don",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    }
+   ],
+   "text": "DON'T touch it",
+   "note": "Apostrophes: don't in capitals",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    }
+   ],
+   "text": "\"Don't,\" they said",
+   "language": "en",
+   "note": "Apostrophes: don't in quotes with a comma",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    }
+   ],
+   "text": "you don't've to go",
+   "language": "en",
+   "note": "Apostrophes: don't with a second contraction",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Can"
+    }
+   ],
+   "text": "you can't do that",
+   "language": "en",
+   "note": "Apostrophes: can't is not a call for Can",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Won"
+    }
+   ],
+   "text": "it won’t start",
+   "language": "en",
+   "note": "Apostrophes: won't is not a call for Won",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Haven"
+    }
+   ],
+   "text": "we haven't eaten",
+   "language": "en",
+   "note": "Apostrophes: haven't is not a call for Haven",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Shan"
+    }
+   ],
+   "text": "we shan't be long",
+   "language": "en",
+   "note": "Apostrophes: shan't is not a call for Shan",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ma"
+    }
+   ],
+   "text": "yes ma'am",
+   "language": "en",
+   "note": "Apostrophes: ma'am is not a call for Ma",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don Cohen"
+    }
+   ],
+   "text": "don't cohen",
+   "language": "en",
+   "note": "Apostrophes: don't is not the first word of a saved full name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    }
+   ],
+   "text": "ten לDon't",
+   "note": "Apostrophes: a Hebrew prefix before don't",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    }
+   ],
+   "text": "Don's here",
+   "language": "en",
+   "note": "Apostrophes: possessive",
+   "matches": [
+    {
+     "phrase": "Don",
+     "matchedText": "Don's",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    }
+   ],
+   "text": "Don’s here",
+   "language": "en",
+   "note": "Apostrophes: possessive with a curly apostrophe",
+   "matches": [
+    {
+     "phrase": "Don",
+     "matchedText": "Don’s",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    }
+   ],
+   "text": "Don'll come",
+   "language": "en",
+   "note": "Apostrophes: the name with will",
+   "matches": [
+    {
+     "phrase": "Don",
+     "matchedText": "Don'll",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    }
+   ],
+   "text": "Don'd like that",
+   "language": "en",
+   "note": "Apostrophes: the name with would",
+   "matches": [
+    {
+     "phrase": "Don",
+     "matchedText": "Don'd",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    }
+   ],
+   "text": "Don, don't go",
+   "language": "en",
+   "note": "Apostrophes: a call for Don with don't after it is one mention",
+   "matches": [
+    {
+     "phrase": "Don",
+     "matchedText": "Don",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    }
+   ],
+   "text": "tell 'Don' to come",
+   "language": "en",
+   "note": "Apostrophes: the name in single quotes",
+   "matches": [
+    {
+     "phrase": "Don",
+     "matchedText": "Don",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    }
+   ],
+   "text": "tell ‘Don’ to come",
+   "language": "en",
+   "note": "Apostrophes: the name in curly single quotes",
+   "matches": [
+    {
+     "phrase": "Don",
+     "matchedText": "Don",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Can"
+    }
+   ],
+   "text": "Can'ın kitabı",
+   "language": "tr",
+   "note": "Apostrophes: a Turkish ending on the name Can",
+   "matches": [
+    {
+     "phrase": "Can",
+     "matchedText": "Can'ın",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Can"
+    }
+   ],
+   "text": "Can'dan geldi",
+   "language": "tr",
+   "note": "Apostrophes: a Turkish ending that starts with d",
+   "matches": [
+    {
+     "phrase": "Can",
+     "matchedText": "Can'dan",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Murat"
+    }
+   ],
+   "text": "Murat'ta kaldı",
+   "language": "tr",
+   "note": "Apostrophes: a Turkish ending that starts with t",
+   "matches": [
+    {
+     "phrase": "Murat",
+     "matchedText": "Murat'ta",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Ma"
+    }
+   ],
+   "text": "Ma's here",
+   "language": "en",
+   "note": "Apostrophes: possessive of Ma",
+   "matches": [
+    {
+     "phrase": "Ma",
+     "matchedText": "Ma's",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Dana'le, come",
+   "note": "Apostrophes: a nickname ending in Latin letters",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana'le",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "O'Brien"
+    }
+   ],
+   "text": "mister O’Brien please",
+   "language": "en",
+   "note": "Apostrophes: a name with an apostrophe of its own",
+   "matches": [
+    {
+     "phrase": "O'Brien",
+     "matchedText": "O’Brien",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דן"
+    }
+   ],
+   "text": "דן'לה בוא",
+   "note": "Apostrophes: a Hebrew nickname with a straight apostrophe",
+   "matches": [
+    {
+     "phrase": "דן",
+     "matchedText": "דן'לה",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דן"
+    }
+   ],
+   "text": "לדן׳לה יש",
+   "note": "Apostrophes: a Hebrew nickname with a geresh behind a prefix",
+   "matches": [
+    {
+     "phrase": "דן",
+     "matchedText": "לדן׳לה",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "סבתא"
+    }
+   ],
+   "text": "סבתא’לה בואי",
+   "note": "Apostrophes: a Hebrew nickname with a curly apostrophe",
+   "matches": [
+    {
+     "phrase": "סבתא",
+     "matchedText": "סבתא’לה",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Avery"
+    }
+   ],
+   "text": "it was a very good day",
+   "language": "en",
+   "note": "Two everyday words: a very",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Avery"
+    }
+   ],
+   "text": "A very good day",
+   "language": "en",
+   "note": "Two everyday words: a very at the start of a line",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Justin"
+    }
+   ],
+   "text": "they came just in time",
+   "language": "en",
+   "note": "Two everyday words: just in",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Justin"
+    }
+   ],
+   "text": "JUST IN TIME",
+   "note": "Two everyday words: just in, in capitals",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "give Dan a call",
+   "language": "en",
+   "note": "Two everyday words: another name and a",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "ask Dan. A friend is here",
+   "language": "en",
+   "note": "Two everyday words: another name and a new sentence",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Carla"
+    }
+   ],
+   "text": "Carl a word please",
+   "note": "Two everyday words: another name and a, language unknown",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Meital"
+    }
+   ],
+   "text": "tell mei tal",
+   "note": "Split name: in lower case, neither half an everyday word",
+   "matches": [
+    {
+     "phrase": "Meital",
+     "matchedText": "mei tal",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Asher"
+    }
+   ],
+   "text": "as her mother said",
+   "language": "en",
+   "note": "Two everyday words: as her",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Orit"
+    }
+   ],
+   "text": "take it or it goes",
+   "language": "en",
+   "note": "Two everyday words: or it",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Oran"
+    }
+   ],
+   "text": "an apple or an orange",
+   "language": "en",
+   "note": "Two everyday words: or an",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Amin"
+    }
+   ],
+   "text": "I am in the kitchen",
+   "language": "en",
+   "note": "Two everyday words: am in",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Aman"
+    }
+   ],
+   "text": "I am an engineer",
+   "language": "en",
+   "note": "Two everyday words: am an",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Asif"
+    }
+   ],
+   "text": "as if it matters",
+   "language": "en",
+   "note": "Two everyday words: as if",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Anat"
+    }
+   ],
+   "text": "an at home day",
+   "language": "en",
+   "note": "Two everyday words: an at",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Heather"
+    }
+   ],
+   "text": "heat her soup up",
+   "language": "en",
+   "note": "Two everyday words: heat her",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Herman"
+    }
+   ],
+   "text": "it is her man",
+   "language": "en",
+   "note": "Two everyday words: her man",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Maya"
+    }
+   ],
+   "text": "may a guest come in",
+   "language": "en",
+   "note": "Two everyday words: may a",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Noam"
+    }
+   ],
+   "text": "No, am I late?",
+   "language": "en",
+   "note": "Two everyday words: no, am I",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Noah"
+    }
+   ],
+   "text": "no, ah, wait",
+   "language": "en",
+   "note": "Two everyday words: no, ah",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Doris"
+    }
+   ],
+   "text": "Dor is here",
+   "language": "en",
+   "note": "Two everyday words: another name and is",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Megan"
+    }
+   ],
+   "text": "give Meg an apple",
+   "language": "en",
+   "note": "Two everyday words: another name and an",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Robin"
+    }
+   ],
+   "text": "Rob in the kitchen",
+   "language": "en",
+   "note": "Two everyday words: another name and in",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Jonas"
+    }
+   ],
+   "text": "Jon as well",
+   "language": "en",
+   "note": "Two everyday words: another name and as",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Marcus"
+    }
+   ],
+   "text": "Marc. Us too",
+   "language": "en",
+   "note": "Two everyday words: another name and a new sentence starting with us",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Bobby"
+    }
+   ],
+   "text": "Bob, by the way",
+   "language": "en",
+   "note": "Two everyday words: another name and by",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Tommy"
+    }
+   ],
+   "text": "Tom, my phone",
+   "language": "en",
+   "note": "Two everyday words: another name and my",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Gali"
+    }
+   ],
+   "text": "Gal, I am here",
+   "language": "en",
+   "note": "Two everyday words: another name and I",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Idan"
+    }
+   ],
+   "text": "I, Dan, agree",
+   "language": "en",
+   "note": "Two everyday words: I and another name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Byron"
+    }
+   ],
+   "text": "made by Ron",
+   "language": "en",
+   "note": "Two everyday words: by and another name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Elena"
+    }
+   ],
+   "text": "Dana e Lena",
+   "language": "it",
+   "note": "Two everyday words: the Italian and, before another name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Orli"
+    }
+   ],
+   "text": "ask Dana or Li",
+   "language": "en",
+   "note": "Two everyday words: or and another name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Marco"
+    }
+   ],
+   "text": "Marc o Dana",
+   "language": "es",
+   "note": "Two everyday words: the Spanish or, after another name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Daniel"
+    }
+   ],
+   "text": "Dani el perro",
+   "language": "es",
+   "note": "Two everyday words: another name and a Spanish article",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Jeanne"
+    }
+   ],
+   "text": "Jean ne vient pas",
+   "language": "fr-FR",
+   "note": "Two everyday words: another name and the French ne",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Валентина"
+    }
+   ],
+   "text": "Валентин, а ты где?",
+   "language": "ru",
+   "note": "Two everyday words: another Russian name and the word for and",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "עלמה"
+    }
+   ],
+   "text": "על מה אתם מדברים",
+   "note": "Two everyday words: about what, in Hebrew",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "שלמה"
+    }
+   ],
+   "text": "של מה זה",
+   "note": "Two everyday words: of what, in Hebrew",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "מיכל"
+    }
+   ],
+   "text": "מי כל האנשים",
+   "note": "Two everyday words: who are all, in Hebrew",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Avery"
+    }
+   ],
+   "text": "Avery, come here",
+   "language": "en",
+   "note": "Two everyday words: the name itself, called",
+   "matches": [
+    {
+     "phrase": "Avery",
+     "matchedText": "Avery",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Avery"
+    }
+   ],
+   "text": "a very good Avery's here",
+   "language": "en",
+   "note": "Two everyday words: the name itself after the two words",
+   "matches": [
+    {
+     "phrase": "Avery",
+     "matchedText": "Avery's",
+     "wordIndex": 3
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Justin"
+    }
+   ],
+   "text": "just in time, Justin",
+   "language": "en",
+   "note": "Two everyday words: the name itself after the two words",
+   "matches": [
+    {
+     "phrase": "Justin",
+     "matchedText": "Justin",
+     "wordIndex": 3
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Dana a call for you",
+   "language": "en",
+   "note": "Two everyday words: the name itself before a",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Dan and Dana",
+   "language": "en",
+   "note": "Two everyday words: both names",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Lior"
+    }
+   ],
+   "text": "Li or, come here",
+   "language": "en",
+   "note": "Split name: a second half that is also the word or",
+   "matches": [
+    {
+     "phrase": "Lior",
+     "matchedText": "Li or",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Joan"
+    }
+   ],
+   "text": "Jo An, dinner",
+   "language": "en",
+   "note": "Split name: both halves with a capital, the second also the word an",
+   "matches": [
+    {
+     "phrase": "Joan",
+     "matchedText": "Jo An",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Anna"
+    }
+   ],
+   "text": "come here An Na",
+   "language": "en",
+   "note": "Split name: both halves with a capital, the first also the word an",
+   "matches": [
+    {
+     "phrase": "Anna",
+     "matchedText": "An Na",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Noam"
+    }
+   ],
+   "text": "No Am, dinner",
+   "language": "en",
+   "note": "Split name: both halves with a capital, each also a word",
+   "matches": [
+    {
+     "phrase": "Noam",
+     "matchedText": "No Am",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "O'Brien"
+    }
+   ],
+   "text": "mister O Brien please",
+   "language": "en",
+   "note": "Split name: an Irish name with its O apart",
+   "matches": [
+    {
+     "phrase": "O'Brien",
+     "matchedText": "O Brien",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "O'Brien"
+    }
+   ],
+   "text": "mister o brien please",
+   "language": "en",
+   "note": "Split name: an Irish name with its O apart, in lower case",
+   "matches": [
+    {
+     "phrase": "O'Brien",
+     "matchedText": "o brien",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "D'Angelo"
+    }
+   ],
+   "text": "mister D Angelo",
+   "language": "en",
+   "note": "Split name: an Italian name with its D apart",
+   "matches": [
+    {
+     "phrase": "D'Angelo",
+     "matchedText": "D Angelo",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Asaf"
+    }
+   ],
+   "text": "as af come here",
+   "language": "en",
+   "note": "Split name: a first half that is also a word",
+   "matches": [
+    {
+     "phrase": "Asaf",
+     "matchedText": "as af",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Itamar"
+    }
+   ],
+   "text": "it amar come",
+   "language": "en",
+   "note": "Split name: a first half that is also a word, the second not",
+   "matches": [
+    {
+     "phrase": "Itamar",
+     "matchedText": "it amar",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Daniel"
+    }
+   ],
+   "text": "Dani el come here",
+   "language": "en",
+   "note": "Split name: el is an article only in Spanish",
+   "matches": [
+    {
+     "phrase": "Daniel",
+     "matchedText": "Dani el",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Yoav"
+    }
+   ],
+   "text": "tell yo av",
+   "language": "en",
+   "note": "Split name: in lower case",
+   "matches": [
+    {
+     "phrase": "Yoav",
+     "matchedText": "yo av",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Валентина"
+    }
+   ],
+   "text": "Вален тина иди",
+   "language": "ru",
+   "note": "Split name: in Russian",
+   "matches": [
+    {
+     "phrase": "Валентина",
+     "matchedText": "Вален тина",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "עלמה"
+    }
+   ],
+   "text": "על-מה? עלמה!",
+   "note": "Two everyday words: the name itself after about what, in Hebrew",
+   "matches": [
+    {
+     "phrase": "עלמה",
+     "matchedText": "עלמה",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "שלמה"
+    }
+   ],
+   "text": "שלמ ה בוא",
+   "note": "Split name: a Hebrew name with its last letter apart",
+   "matches": [
+    {
+     "phrase": "שלמה",
+     "matchedText": "שלמ ה",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "מיכל"
+    }
+   ],
+   "text": "מיכ ל בואי",
+   "note": "Split name: a Hebrew name with its last letter apart",
+   "matches": [
+    {
+     "phrase": "מיכל",
+     "matchedText": "מיכ ל",
+     "wordIndex": 0
+    }
+   ]
   }
  ]
 }

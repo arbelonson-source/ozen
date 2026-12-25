@@ -20,6 +20,7 @@ class KeywordMatchingSharedCasesTest {
         val cases = Json.parseToJsonElement(text).jsonObject.getValue("cases").jsonArray
         assertTrue(cases.size > 50)
         var checked = 0
+        val wrong = mutableListOf<String>()
         for (element in cases) {
             val item = element.jsonObject
             val line = item.getValue("text").jsonPrimitive.content
@@ -38,7 +39,8 @@ class KeywordMatchingSharedCasesTest {
                 val match = it.jsonObject
                 Triple(match.getValue("phrase").jsonPrimitive.content, match.getValue("matchedText").jsonPrimitive.content, match.getValue("wordIndex").jsonPrimitive.int)
             }
-            assertEquals(expected, found.map { Triple(it.phrase, it.matchedText, it.wordIndex) }, "text: $line")
+            val actual = found.map { Triple(it.phrase, it.matchedText, it.wordIndex) }
+            if (actual != expected) wrong += "text: $line expected: $expected found: $actual"
             for (element in item["search"]?.jsonArray ?: emptyList()) {
                 val search = element.jsonObject
                 val query = search.getValue("query").jsonPrimitive.content
@@ -48,6 +50,7 @@ class KeywordMatchingSharedCasesTest {
                 assertEquals(search.getValue("found").jsonPrimitive.boolean, hit, "search $query in: $line")
             }
         }
+        assertEquals(emptyList(), wrong)
         assertTrue(checked > 50)
     }
 }
