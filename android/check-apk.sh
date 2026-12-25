@@ -48,6 +48,18 @@ if [[ $apk == *release* ]]; then
 fi
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$(sed -n 's/^sdk.dir=//p' local.properties 2>/dev/null)}}
 aapt2=$(ls "$sdk"/build-tools/*/aapt2 | sort -V | tail -1)
+dexdump=$(ls "$sdk"/build-tools/*/dexdump | sort -V | tail -1)
+dexes=$(mktemp -d)
+trap 'rm -rf "$dexes"' EXIT
+unzip -q "$apk" 'classes*.dex' -d "$dexes"
+database=$(for dex in "$dexes"/*.dex; do "$dexdump" -l plain "$dex"; done | awk '
+    /^  Class descriptor/ { work = /androidx\/work\/impl\/WorkDatabase_Impl;/; if (work) seen = 1 }
+    work && /name .*<init>/ { whole = 1 }
+    END { print (seen && !whole) ? "broken" : "ok" }')
+if [ "$database" != ok ]; then
+    echo "$apk would close at every opening: the constructor androidx.work starts with was left out (see proguard-rules.pro)" >&2
+    missing=1
+fi
 permissions=$("$aapt2" dump permissions "$apk")
 for permission in INTERNET RECORD_AUDIO FOREGROUND_SERVICE_MICROPHONE POST_NOTIFICATIONS; do
     if ! grep -q "name='android.permission.$permission'" <<< "$permissions"; then
