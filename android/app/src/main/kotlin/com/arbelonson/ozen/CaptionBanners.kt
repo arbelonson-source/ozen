@@ -462,8 +462,10 @@ private fun LoadCrashSwitchStatus(switching: PhoneModelSwitch) {
     } ?: return
     val context = LocalContext.current
     val latest by rememberUpdatedState(text)
-    LaunchedEffect(switching::class) {
-        AnnouncementHold.waitOut { ScreenReader.saidOnChange(context, "model-load-crash-status", switching::class.java.name, latest) }
+    // A download's percentages are one state; another file, or more room to free, is news.
+    val state = "${switching::class.java.name} ${switching.fileOrNull} ${if (switching is PhoneModelSwitch.Downloading) "" else text}"
+    LaunchedEffect(state) {
+        AnnouncementHold.waitOut { ScreenReader.saidOnChange(context, "model-load-crash-status", state, latest) }
     }
     Text(
         text,
