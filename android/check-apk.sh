@@ -48,6 +48,32 @@ if [[ $apk == *release* ]]; then
 fi
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$(sed -n 's/^sdk.dir=//p' local.properties 2>/dev/null)}}
 aapt2=$(ls "$sdk"/build-tools/*/aapt2 | sort -V | tail -1)
+dexdump=$(ls "$sdk"/build-tools/*/dexdump | sort -V | tail -1)
+dexes=$(mktemp -d)
+trap 'rm -rf "$dexes"' EXIT
+unzip -q "$apk" 'classes*.dex' -d "$dexes"
+for dex in "$dexes"/*.dex; do
+    if ! "$dexdump" -l plain "$dex" > "$dex.txt" 2> /dev/null; then
+        echo "$apk: $(basename "$dex") cannot be read, so its constructors were not checked" >&2
+        missing=1
+    fi
+done
+# The app reaches androidx.work at every start, and it makes these by name.
+stripped=$(awk -F "'" '
+    /^  Class descriptor/ { class = $2 }
+    /^      name .*<init>/ { made[class] = 1 }
+    class == "Landroidx/work/WorkManagerInitializer;" { used = 1 }
+    END {
+        count = split("WorkDatabase_Impl OverwritingInputMerger ArrayCreatingInputMerger", names, " ")
+        for (n = 1; used && n <= count; n++) {
+            name = "Landroidx/work/" (names[n] ~ /_Impl$/ ? "impl/" : "") names[n] ";"
+            if (!(name in made)) print name
+        }
+    }' "$dexes"/*.txt)
+if [ -n "$stripped" ]; then
+    echo "$apk would close at every opening or drop work: left out were the constructors of" $stripped "(see proguard-rules.pro)" >&2
+    missing=1
+fi
 permissions=$("$aapt2" dump permissions "$apk")
 for permission in INTERNET RECORD_AUDIO FOREGROUND_SERVICE_MICROPHONE POST_NOTIFICATIONS; do
     if ! grep -q "name='android.permission.$permission'" <<< "$permissions"; then
