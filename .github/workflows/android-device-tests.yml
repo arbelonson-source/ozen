@@ -226,7 +226,8 @@ jobs:
       - name: Build the release app
         if: ${{ !cancelled() }}
         working-directory: android
-        run: ./gradlew :app:assembleRelease -Pandroid.injected.build.abi=x86_64
+        # Without a chosen processor: with one, Gradle puts the file somewhere else.
+        run: ./gradlew :app:assembleRelease
       - name: The release app opens and stays open
         if: ${{ !cancelled() }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
