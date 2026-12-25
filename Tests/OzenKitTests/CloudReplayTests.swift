@@ -70,6 +70,78 @@ struct CloudReplayTests {
         }
     }
 
+    /// The cloud hears `cutOff`, fails, and the phone writes `rewritten`, a
+    /// line each. The names told, the ones still in the list, and the pipeline.
+    private func afterAFailure(cutOff: String, rewritten: [String], liveAfter: Double = 0, positions: Bool = false) async -> (told: [String], pipeline: CaptionPipeline) {
+        let (pipeline, audio, cloud, phone) = rig()
+        phone.reportsSpeechPositions = positions
+        var settings = cloudSettings
+        settings.keywordAlerts = [KeywordAlert(phrase: "Dana")]
+        var told: [String] = []
+        pipeline.onKeywordHits = { hits, line in told += hits.map { _ in line.text } }
+        await pipeline.start(settings: settings)
+        await said(pipeline, audio, seconds: 1, level: 0.2)
+        cloud.emit(TranscriptToken(utteranceID: UUID(), text: cutOff, isFinal: false, timestamp: 1_000))
+        #expect(await eventually { pipeline.segments.count == 1 })
+        await said(pipeline, audio, seconds: 1, level: 0.2)
+        await fail(cloud, pipeline, .noInternet)
+        audio.push([Float](repeating: 0.5, count: 1_600))
+        #expect(await eventually { phone.samplesSeen.contains(0.5) })
+        let replayed = phone.samplesSeen.firstIndex(of: 0.5) ?? 0
+        for (index, words) in rewritten.enumerated() {
+            if index > 0, liveAfter > 0 {
+                let before = phone.samplesSeen.count
+                await said(pipeline, audio, seconds: liveAfter, level: 0.3)
+                #expect(await eventually { phone.samplesSeen.count >= before + Int(liveAfter * 16_000) })
+            }
+            let heard = pipeline.stats.tokensReceived
+            phone.emit(TranscriptToken(
+                utteranceID: UUID(), text: words, isFinal: true, timestamp: 2_000 + Double(index),
+                speechStartSample: positions ? index * replayed : nil, speechEndSample: positions ? (index + 1) * replayed : nil
+            ))
+            #expect(await eventually { pipeline.stats.tokensReceived == heard + 1 })
+        }
+        #expect(pipeline.segments.map(\.text) == rewritten)
+        return (told, pipeline)
+    }
+
+    @Test("a name told before the cloud failed is not told again when the phone rewrites the line")
+    func aRewrittenLineIsNotToldAgain() async throws {
+        let (told, pipeline) = await afterAFailure(cutOff: "tell Dana to", rewritten: ["please tell Dana to come"])
+        #expect(told == ["tell Dana to"])
+        let hit = try #require(pipeline.keywordHits.first)
+        #expect(pipeline.keywordHits.count == 1)
+        #expect(hit.segmentID == pipeline.segments.first?.id)
+        #expect(hit.match.wordIndex == 2)
+        #expect(pipeline.keywordHitSegmentIDs == Set(pipeline.segments.map(\.id)))
+        pipeline.stop()
+    }
+
+    @Test("a name the line did not say before the failure, or says once more, is told")
+    func aNewCallInTheRewrittenLineIsTold() async {
+        for (cutOff, rewritten, wanted) in [
+            ("tell her to", ["tell Dana to come"], ["tell Dana to come"]),
+            ("tell Dana to", ["tell Dana to come now Dana"], ["tell Dana to", "tell Dana to come now Dana"]),
+            ("tell Dana to", ["tell her to come", "Dana come", "Dana"], ["tell Dana to", "Dana"]),
+        ] {
+            let (told, pipeline) = await afterAFailure(cutOff: cutOff, rewritten: rewritten)
+            #expect(told == wanted, "\(rewritten)")
+            pipeline.stop()
+        }
+    }
+
+    @Test("a live call after the replay is told, also when the replay never wrote the name")
+    func aLiveCallAfterTheReplayIsTold() async {
+        for positions in [false, true] {
+            let (told, pipeline) = await afterAFailure(
+                cutOff: "tell Dana to", rewritten: ["tell her to come", "Dana come here"],
+                liveAfter: positions ? 0 : CaptionPipeline.replayWordsGraceSeconds + 1, positions: positions
+            )
+            #expect(told == ["tell Dana to", "Dana come here"], "\(positions)")
+            pipeline.stop()
+        }
+    }
+
     @Test("a failure with nothing finished replays at most the replay window")
     func nothingFinishedIsCapped() async {
         let (pipeline, audio, cloud, phone) = rig()

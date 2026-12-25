@@ -73,6 +73,79 @@ class CloudReplayTest {
         }
     }
 
+    /**
+     * The cloud hears [cutOff], fails, and the phone writes [rewritten], a line
+     * each. The lines a name was told in, and the pipeline.
+     */
+    private suspend fun TestScope.afterAFailure(
+        cutOff: String, rewritten: List<String>, liveAfter: Double = 0.0, positions: Boolean = false,
+    ): Pair<List<String>, CaptionPipeline> {
+        val rig = rig()
+        rig.phone.reportsSpeechPositions = positions
+        val settings = cloudSettings()
+        settings.keywordAlerts = listOf(KeywordAlert(phrase = "Dana"))
+        val told = mutableListOf<String>()
+        rig.captions.onKeywordHits = { hits, line -> hits.forEach { _ -> told.add(line.text) } }
+        rig.captions.start(settings)
+        rig.said(1.0, 0.2f)
+        rig.cloud.emit(line(cutOff).copy(isFinal = false))
+        assertTrue(eventually { rig.captions.segments.size == 1 })
+        rig.said(1.0, 0.2f)
+        rig.fail(EngineUnavailability.Kind.NoInternet)
+        rig.audio.push(FloatArray(1_600) { 0.5f })
+        assertTrue(eventually { rig.phone.samplesSeen.any { it == 0.5f } })
+        val replayed = rig.phone.samplesSeen.indexOfFirst { it == 0.5f }
+        rewritten.forEachIndexed { index, words ->
+            if (index > 0 && liveAfter > 0) {
+                val before = rig.phone.samplesSeen.size
+                rig.said(liveAfter, 0.3f)
+                assertTrue(eventually { rig.phone.samplesSeen.size >= before + (liveAfter * 16_000).toInt() })
+            }
+            val heard = rig.captions.stats.tokensReceived
+            val token = line(words)
+            rig.phone.emit(if (positions) token.copy(speechStartSample = index * replayed, speechEndSample = (index + 1) * replayed) else token)
+            assertTrue(eventually { rig.captions.stats.tokensReceived == heard + 1 })
+        }
+        assertEquals(rewritten, rig.captions.segments.map { it.text })
+        return told to rig.captions
+    }
+
+    @Test
+    fun `a name told before the cloud failed is not told again when the phone rewrites the line`() = runTest {
+        val (told, captions) = afterAFailure("tell Dana to", listOf("please tell Dana to come"))
+        assertEquals(listOf("tell Dana to"), told)
+        val hit = captions.keywordHits.single()
+        assertEquals(captions.segments.single().id, hit.segmentID)
+        assertEquals(2, hit.match.wordIndex)
+        assertEquals(setOf(hit.segmentID), captions.keywordHitSegmentIDs)
+        captions.stop()
+    }
+
+    @Test
+    fun `a name the line did not say before the failure, or says once more, is told`() = runTest {
+        for ((cutOff, rewritten, wanted) in listOf(
+            Triple("tell her to", listOf("tell Dana to come"), listOf("tell Dana to come")),
+            Triple("tell Dana to", listOf("tell Dana to come now Dana"), listOf("tell Dana to", "tell Dana to come now Dana")),
+            Triple("tell Dana to", listOf("tell her to come", "Dana come", "Dana"), listOf("tell Dana to", "Dana")),
+        )) {
+            val (told, captions) = afterAFailure(cutOff, rewritten)
+            assertEquals(wanted, told, "$rewritten")
+            captions.stop()
+        }
+    }
+
+    @Test
+    fun `a live call after the replay is told, also when the replay never wrote the name`() = runTest {
+        for (positions in listOf(false, true)) {
+            val (told, captions) = afterAFailure(
+                "tell Dana to", listOf("tell her to come", "Dana come here"),
+                liveAfter = if (positions) 0.0 else 9.0, positions = positions,
+            )
+            assertEquals(listOf("tell Dana to", "Dana come here"), told, "$positions")
+            captions.stop()
+        }
+    }
+
     @Test
     fun `a failure with nothing finished replays at most the replay window`() = runTest {
         val rig = rig()

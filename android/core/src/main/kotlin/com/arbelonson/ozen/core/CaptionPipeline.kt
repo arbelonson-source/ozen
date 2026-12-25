@@ -447,6 +447,9 @@ class CaptionPipeline(
     private var pendingReplayedLines: Set<UUID> = emptySet()
     private var replayedLines: Set<UUID> = emptySet()
 
+    /** What the lines a replay took back had already told, until the replay is over: see [withoutReplayedHits]. */
+    private var replayedHits: List<KeywordHit> = emptyList()
+
     private class HeardLine(val position: Long, val text: String, val endedAt: Long)
 
     /**
@@ -1110,6 +1113,9 @@ class CaptionPipeline(
         replayUtterance = null
         replayGraceCrossedMidUtterance = false
         replayedLines = if (replay.isEmpty()) emptySet() else pendingReplayedLines
+        // Kept when the engine that replays fails as well: the next one
+        // hears the same speech.
+        if (replay.isEmpty()) replayedHits = emptyList()
         pendingReplay = FloatArray(0)
         pendingReplayDedupe = emptyList()
         pendingReplayedLines = emptySet()
@@ -1483,6 +1489,7 @@ class CaptionPipeline(
         pendingReplayFrom = null
         unheardReplayFrom = null
         replayedLines = emptySet()
+        replayedHits = emptyList()
         homeServerRecheck?.cancel()
         homeServerRecheck = null
         cloudRecheck?.cancel()
@@ -1923,6 +1930,7 @@ class CaptionPipeline(
             clusterer.linesCleared()
             keywordHits = emptyList()
             keywordHitSegmentIDs = emptySet()
+            replayedHits = emptyList()
             handFixes.clear()
             keywordDeduplicator.forgetAll()
         } finally {
@@ -2092,7 +2100,7 @@ class CaptionPipeline(
         // Marked whenever it says the word, even when that isn't news: a
         // live guess can drop the word and the finished text bring it back.
         if (segment.id !in keywordHitSegmentIDs) keywordHitSegmentIDs = keywordHitSegmentIDs + segment.id
-        val fresh = keywordDeduplicator.newMatches(segment.id, matches)
+        val fresh = withoutReplayedHits(keywordDeduplicator.newMatches(segment.id, matches), segment.id)
         if (fresh.isEmpty()) return
         val timestamp = now()
         val hits = fresh.map { KeywordHit(segmentID = segment.id, match = it, timestamp = timestamp) }
@@ -2889,6 +2897,23 @@ class CaptionPipeline(
     // region Tokens
 
     /**
+     * The new matches in a line, without the ones already told in a line this
+     * one replaces: when another engine takes over and hears the last speech
+     * again, the same call rang a second time. The hit told before moves to
+     * the new line. One hit answers for one mention, so a name said once more
+     * is told.
+     */
+    private fun withoutReplayedHits(fresh: List<KeywordMatch>, line: UUID): List<KeywordMatch> {
+        if (replayedHits.isEmpty()) return fresh
+        return fresh.filter { match ->
+            val told = replayedHits.firstOrNull { it.match.alertID == match.alertID } ?: return@filter true
+            replayedHits = replayedHits - told
+            keywordHits = keywordHits.map { if (it.id == told.id) it.copy(segmentID = line, match = match) else it }
+            false
+        }
+    }
+
+    /**
      * Commits segments the engine never marked final once they've been
      * quiet long enough. Called on a timer while listening; exposed so
      * tests can drive it with a controlled clock.
@@ -2925,6 +2950,7 @@ class CaptionPipeline(
     private fun finishCrossedOverlap() {
         if (!replayGraceCrossedMidUtterance || replayUtterance != null) return
         replayGraceCrossedMidUtterance = false
+        replayedHits = emptyList()
         replayedLines = emptySet()
         replayDedupe = emptyList()
     }
@@ -3070,6 +3096,9 @@ class CaptionPipeline(
             replayedLines = emptySet()
             replayDedupe = emptyList()
         }
+        // A line that begins after the replayed audio is live speech: a name in
+        // it is a new call, whatever the replay wrote.
+        if (token.speechStartSample.let { it != null && it >= replayedSamples }) replayedHits = emptyList()
         dropLinesTheReplayRewrites()
         val span = noteSpan(token)
         var enriched = token
@@ -3101,20 +3130,10 @@ class CaptionPipeline(
         )
         val previously = stabilizer.line(token.utteranceID)
         val segment = stabilizer.ingest(enriched)
-        show(segment, previously)
-        statsData.hasOpenLine = stabilizer.hasOpenLine
-        if (statsData.hasOpenLine && staleLoopIdle) staleWake.trySend(Unit)
-        if (!token.isFinal) retryConfirmedSplit(token.utteranceID)
-        // A retry can have cut the line just now: the two lines it made are
-        // read, not the line as it was before, so the hit lands on the right one.
-        val successor = splitSuccessors[token.utteranceID]
-        val kept = if (successor != null) stabilizer.line(token.utteranceID) else null
-        val rest = if (successor != null) stabilizer.line(successor) else null
-        if (kept != null && kept.isCommitted && rest != null) {
-            scanForKeywords(withHandFixes(kept))
-            scanForKeywords(withHandFixes(rest))
-        } else {
-            scanForKeywords(withHandFixes(segment))
+        show(segment, previously) {
+            statsData.hasOpenLine = stabilizer.hasOpenLine
+            if (statsData.hasOpenLine && staleLoopIdle) staleWake.trySend(Unit)
+            if (!token.isFinal) retryConfirmedSplit(token.utteranceID)
         }
     }
 
@@ -3538,10 +3557,9 @@ class CaptionPipeline(
         // analysis changes without touching the stabilizer's copy.
         val shownSpeaker = segments.lastOrNull { it.id == line }?.speakerClusterID
         val keptHead = if (shownSpeaker != null) head.copy(speakerClusterID = shownSpeaker) else head
-        show(keptHead, previously = shown)
-        show(tail, previously = null)
-        // The line said a saved word before it was cut: both halves follow
-        // what they say now, and the second does not ring for it again.
+        // The line said a saved word before it was cut: both halves are read
+        // for what they say now as they are shown, and the second does not
+        // ring for it again.
         val alreadyAlerted = ArrayList<KeywordMatch>()
         keywordHits = keywordHits.map { hit ->
             if (hit.segmentID != line || hit.match.wordIndex < shownCut) {
@@ -3553,8 +3571,8 @@ class CaptionPipeline(
             }
         }
         keywordDeduplicator.newMatches(tailID, alreadyAlerted)
-        scanForKeywords(withHandFixes(head))
-        scanForKeywords(withHandFixes(tail))
+        show(keptHead, previously = shown)
+        show(tail, previously = null)
         lineVoices.remove(line)
         lineVoices[tailID] = LineVoice(tailID).also {
             it.windows[cluster] = maxOf(1, voice.suspectWindows)
@@ -3619,10 +3637,19 @@ class CaptionPipeline(
      * shown belongs here, so that no path can miss it. Only Delete all, a fix
      * or a name given by hand, and a replay taking a line back write the lines
      * themselves. [previously] is the line as it was before.
+     *
+     * Every line shown is read for saved words here, also one closed with no
+     * last piece from the engine: a live pass leaves out a last word that may
+     * be cut off ("I asked Dana..."), and a line closed by a quiet stretch,
+     * Pause or Stop never told the name. [beforeReading] can still cut the
+     * line in two: the halves are then shown, and read, by themselves, so the
+     * word is told with the person who said it.
      */
-    private fun show(line: TranscriptSegment, previously: TranscriptSegment?) {
+    private inline fun show(line: TranscriptSegment, previously: TranscriptSegment?, beforeReading: () -> Unit = {}) {
         noteFinished(line, previously)
         upsert(line)
+        beforeReading()
+        scanForKeywords(withHandFixes(stabilizer.line(line.id) ?: line))
     }
 
     /**
@@ -5820,6 +5847,8 @@ class CaptionPipeline(
         if (replayedLines.isEmpty()) return
         val gone = replayedLines
         replayedLines = emptySet()
+        replayedHits = replayedHits + keywordHits.filter { it.segmentID in gone }
+        keywordHitSegmentIDs = keywordHitSegmentIDs - gone
         shownLines = ChunkedList.of(segments.filter { it.id !in gone })
         onCaptionsChanged?.invoke()
     }
@@ -5857,6 +5886,7 @@ class CaptionPipeline(
             replayGraceCrossedMidUtterance = true
             return
         }
+        replayedHits = emptyList()
         replayedLines = emptySet()
         replayDedupe = emptyList()
     }

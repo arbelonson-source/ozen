@@ -274,6 +274,9 @@ public final class CaptionPipeline {
     private var replayGraceCrossedMidUtterance = false
     private var pendingReplayedLines: Set<UUID> = []
     private var replayedLines: Set<UUID> = []
+    /// What the lines a replay took back had already told, until the
+    /// replay is over: see `withoutReplayedHits`.
+    private var replayedHits: [KeywordHit] = []
     private var utteranceFirstHeard: [UUID: Int] = [:]
     /// Where a replay begins in `recentAudio`, the last line's words it
     /// leaves out, and when each open line was first heard. A start that
@@ -854,6 +857,9 @@ public final class CaptionPipeline {
         replayUtterance = nil
         replayGraceCrossedMidUtterance = false
         replayedLines = replay.isEmpty ? [] : pendingReplayedLines
+        // Kept when the engine that replays fails as well: the next one
+        // hears the same speech.
+        if replay.isEmpty { replayedHits = [] }
         pendingReplay = []
         pendingReplayDedupe = []
         pendingReplayedLines = []
@@ -1253,6 +1259,7 @@ public final class CaptionPipeline {
         pendingReplayFrom = nil
         unheardReplayFrom = nil
         replayedLines = []
+        replayedHits = []
         homeServerRecheck?.cancel()
         homeServerRecheck = nil
         cloudRecheck?.cancel()
@@ -1601,6 +1608,7 @@ public final class CaptionPipeline {
         clusterer.linesCleared()
         keywordHits = []
         keywordHitSegmentIDs = []
+        replayedHits = []
         handFixes = [:]
         keywordDeduplicator.forgetAll()
     }
@@ -1800,7 +1808,7 @@ public final class CaptionPipeline {
         // Marked whenever it says the word, even when that isn't news: a
         // live guess can drop the word and the finished text bring it back.
         keywordHitSegmentIDs.insert(segment.id)
-        let fresh = keywordDeduplicator.newMatches(utteranceID: segment.id, matches: matches)
+        let fresh = withoutReplayedHits(keywordDeduplicator.newMatches(utteranceID: segment.id, matches: matches), in: segment.id)
         guard !fresh.isEmpty else { return }
         let timestamp = now()
         let hits = fresh.map { KeywordHit(segmentID: segment.id, match: $0, timestamp: timestamp) }
@@ -1808,6 +1816,23 @@ public final class CaptionPipeline {
         onKeywordHits?(hits, segment)
         if keywordHits.count > Self.maxKeywordHits {
             keywordHits.removeFirst(keywordHits.count - Self.maxKeywordHits)
+        }
+    }
+
+    /// The new matches in a line, without the ones already told in a line
+    /// this one replaces: when another engine takes over and hears the last
+    /// speech again, the same call rang a second time. The hit told before
+    /// moves to the new line. One hit answers for one mention, so a name
+    /// said once more is told.
+    private func withoutReplayedHits(_ fresh: [KeywordMatch], in line: UUID) -> [KeywordMatch] {
+        guard !replayedHits.isEmpty else { return fresh }
+        return fresh.filter { match in
+            guard let told = replayedHits.firstIndex(where: { $0.match.alertID == match.alertID }) else { return true }
+            let hit = replayedHits.remove(at: told)
+            if let index = keywordHits.lastIndex(where: { $0.id == hit.id }) {
+                keywordHits[index] = KeywordHit(id: hit.id, segmentID: line, match: match, timestamp: hit.timestamp)
+            }
+            return false
         }
     }
 
@@ -2861,6 +2886,9 @@ public final class CaptionPipeline {
             replayedLines = []
             replayDedupe = []
         }
+        // A line that begins after the replayed audio is live speech: a
+        // name in it is a new call, whatever the replay wrote.
+        if let start = token.speechStartSample, start >= replayedSamples { replayedHits = [] }
         dropLinesTheReplayRewrites()
         let span = noteSpan(of: token)
         var enriched = token
@@ -2887,16 +2915,10 @@ public final class CaptionPipeline {
         enriched.languageCode = activeSettings?.languageCode
         let previously = stabilizer.segment(id: token.utteranceID)
         let segment = stabilizer.ingest(enriched)
-        show(segment, previously: previously, isNew: previously == nil)
-        stats.hasOpenLine = stabilizer.hasOpenLine
-        if stats.hasOpenLine { staleCommitNap?.cancel() }
-        if !token.isFinal { retryConfirmedSplit(line: token.utteranceID) }
-        if let successor = splitSuccessors[token.utteranceID], let kept = stabilizer.segment(id: token.utteranceID),
-           kept.isCommitted, let rest = stabilizer.segment(id: successor) {
-            scanForKeywords(in: withHandFixes(kept))
-            scanForKeywords(in: withHandFixes(rest))
-        } else {
-            scanForKeywords(in: withHandFixes(segment))
+        show(segment, previously: previously, isNew: previously == nil) {
+            stats.hasOpenLine = stabilizer.hasOpenLine
+            if stats.hasOpenLine { staleCommitNap?.cancel() }
+            if !token.isFinal { retryConfirmedSplit(line: token.utteranceID) }
         }
     }
 
@@ -3275,10 +3297,12 @@ public final class CaptionPipeline {
         incomingText[newID] = engineText.map { _ in engineWords.dropFirst(cut).joined(separator: " ") }
         let previously = segments.last { $0.id == line }
         if let shown = previously?.speakerClusterID { kept.speakerClusterID = shown }
+        // Before either half is shown, and so read for saved words: the
+        // second does not ring again for one the whole line said.
+        moveKeywordHits(from: line, to: rest, cut: shownCut)
         show(kept, previously: previously)
         show(rest, previously: nil, isNew: true)
         stats.hasOpenLine = stabilizer.hasOpenLine
-        moveKeywordHighlights(from: line, kept: kept, rest: rest, newID: newID, cut: shownCut)
         lineVoices[line] = nil
         var next = LineVoice()
         next.windows[cluster] = max(1, voice.suspectWindows)
@@ -3328,13 +3352,9 @@ public final class CaptionPipeline {
         })
     }
 
-    private func moveKeywordHighlights(from line: UUID, kept: TranscriptSegment, rest: TranscriptSegment, newID: UUID, cut: Int) {
-        if keywordReader.matches(in: kept.text, with: keywordMatcher).isEmpty {
-            keywordHitSegmentIDs.remove(line)
-        }
-        let matches = keywordReader.matches(inLiveText: rest.text, with: keywordMatcher)
-        guard !matches.isEmpty else { return }
-        keywordHitSegmentIDs.insert(newID)
+    private func moveKeywordHits(from line: UUID, to rest: TranscriptSegment, cut: Int) {
+        guard !keywordReader.matches(inLiveText: rest.text, with: keywordMatcher).isEmpty else { return }
+        let newID = rest.id
         var alreadyAlerted: [KeywordMatch] = []
         keywordHits = keywordHits.map { hit in
             guard hit.segmentID == line, hit.match.wordIndex >= cut else { return hit }
@@ -3404,9 +3424,18 @@ public final class CaptionPipeline {
     /// shown belongs here, so that no path can miss it. Only Delete all, a
     /// fix or a name given by hand, and a replay taking a line back write
     /// `segments` themselves. `previously` is the line as it was before.
-    private func show(_ line: TranscriptSegment, previously: TranscriptSegment?, isNew: Bool = false) {
+    ///
+    /// Every line shown is read for saved words here, also one closed with
+    /// no last piece from the engine: a live pass leaves out a last word
+    /// that may be cut off ("I asked Dana..."), and a line closed by a
+    /// quiet stretch, Pause or Stop never told the name. `beforeReading`
+    /// can still cut the line in two: the halves are then shown, and read,
+    /// by themselves, so the word is told with the person who said it.
+    private func show(_ line: TranscriptSegment, previously: TranscriptSegment?, isNew: Bool = false, beforeReading: () -> Void = {}) {
         noteFinished(line, previously: previously)
         upsert(line, isNew: isNew)
+        beforeReading()
+        scanForKeywords(in: withHandFixes(stabilizer.segment(id: line.id) ?? line))
     }
 
     /// Counts a line the first time it finishes. One finished on the guess
@@ -3912,6 +3941,8 @@ public final class CaptionPipeline {
         guard !replayedLines.isEmpty else { return }
         let gone = replayedLines
         replayedLines = []
+        replayedHits += keywordHits.filter { gone.contains($0.segmentID) }
+        keywordHitSegmentIDs.subtract(gone)
         segments.removeAll { gone.contains($0.id) }
         onCaptionsChanged?()
     }
@@ -3986,6 +4017,7 @@ public final class CaptionPipeline {
             replayGraceCrossedMidUtterance = true
             return
         }
+        replayedHits = []
         replayedLines = []
         replayDedupe = []
     }
@@ -4003,6 +4035,7 @@ public final class CaptionPipeline {
     private func finishCrossedOverlap() {
         guard replayGraceCrossedMidUtterance, replayUtterance == nil else { return }
         replayGraceCrossedMidUtterance = false
+        replayedHits = []
         replayedLines = []
         replayDedupe = []
     }

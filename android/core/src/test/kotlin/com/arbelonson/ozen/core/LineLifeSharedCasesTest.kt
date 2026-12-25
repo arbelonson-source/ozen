@@ -37,7 +37,11 @@ class LineLifeSharedCasesTest {
         val name = item.text("name")!!
         val engine = FakeEngine()
         val (pipeline, _, _) = makePipeline(engines = mapOf(TranscriptionEngineKind.WhisperKit to engine))
-        pipeline.start(AppSettings.default)
+        val settings = AppSettings.default
+        item["names"]?.jsonArray?.let { names -> settings.keywordAlerts = names.map { KeywordAlert(phrase = it.jsonPrimitive.content) } }
+        pipeline.start(settings)
+        val told = mutableListOf<String>()
+        pipeline.onKeywordHits = { hits, line -> hits.forEach { told.add("${it.match.matchedText} in ${line.text}") } }
         val shown = mutableListOf(emptyList<String>())
         pipeline.onCaptionsChanged = {
             val now = pipeline.segments.map(::seen)
@@ -75,6 +79,7 @@ class LineLifeSharedCasesTest {
         }
         val wanted = item.getValue("shown").jsonArray.map { lines -> lines.jsonArray.map { it.jsonPrimitive.content } }
         assertEquals(wanted, shown.drop(1), name)
+        item["told"]?.jsonArray?.let { wanted -> assertEquals(wanted.map { it.jsonPrimitive.content }, told, "$name: told") }
         assertEquals(item.getValue("finished").jsonPrimitive.int, pipeline.stats.segmentsCommitted, "$name: finished")
         assertEquals(item.getValue("readOut").jsonPrimitive.int, pipeline.committedLineCount, "$name: read out")
         pipeline.stop()

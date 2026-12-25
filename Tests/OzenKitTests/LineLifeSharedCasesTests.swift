@@ -15,6 +15,8 @@ struct LineLifeSharedCasesTests {
         let shown: [[String]]
         let finished: Int
         let readOut: Int
+        let names: [String]?
+        let told: [String]?
     }
 
     private struct Step: Decodable {
@@ -48,7 +50,11 @@ struct LineLifeSharedCasesTests {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
         defer { pipeline.stop() }
-        await pipeline.start(settings: .default)
+        var settings = AppSettings.default
+        if let names = item.names { settings.keywordAlerts = names.map { KeywordAlert(phrase: $0) } }
+        await pipeline.start(settings: settings)
+        var told: [String] = []
+        pipeline.onKeywordHits = { hits, line in told += hits.map { "\($0.match.matchedText) in \(line.text)" } }
         var shown: [[String]] = [[]]
         pipeline.onCaptionsChanged = {
             let now = pipeline.segments.map(Self.seen)
@@ -78,6 +84,7 @@ struct LineLifeSharedCasesTests {
             }
         }
         #expect(Array(shown.dropFirst()) == item.shown, "\(item.name)")
+        if let wanted = item.told { #expect(told == wanted, "\(item.name): told") }
         #expect(pipeline.stats.segmentsCommitted == item.finished, "\(item.name): finished")
         #expect(pipeline.committedLineCount == item.readOut, "\(item.name): read out")
     }
