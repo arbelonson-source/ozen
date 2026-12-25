@@ -43,7 +43,7 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
       unreachable. "report_not_saved" answers a report the computer had no
       room for; the session goes on.
     {"type": "text", "utterance": 7, "text": "...", "final": false,
-     "confidence": 0.93, "end_s": 12.4,
+     "confidence": 0.93, "end_s": 12.4, "voiced_chunks": 9,
      "segments": [{"text": "...", "no_speech": 0.02, "logprob": -0.3, "compression": 1.4}]}
     {"type": "skipped", "seconds": 95, "end_s": 102.0}
       This computer transcribes slower than people talk, and that much
@@ -58,6 +58,13 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
   a client can measure how long after the words were said they arrived.
   `segments` is every piece of the pass with Whisper's own numbers, so the
   phone can run its hallucination checks (WhisperResultFilter) on them.
+  `voiced_chunks` is how many 0.256 s chunks of the pass's audio held a
+  voice, counted as the phone counts its own (VoiceEvidence), for the checks
+  that tell a call said over, or "thank you, thank you", from words written
+  on silence. Optional: 0 means no voice was heard, and a frame without it
+  that nothing was counted (`--speech-gate 0`, or a server from before the
+  field), which a phone must never take for silence. A phone from before the
+  field ignores it.
 """
 import argparse
 import asyncio
@@ -86,7 +93,7 @@ import numpy as np
 import websockets
 from faster_whisper import WhisperModel
 from faster_whisper.utils import download_model
-from faster_whisper.vad import VadOptions, get_speech_timestamps
+from faster_whisper.vad import VadOptions, get_speech_timestamps, get_vad_model
 import link_status
 
 RATE = 16_000
@@ -185,6 +192,13 @@ SPEECH_OPTIONS = VadOptions(min_silence_duration_ms=100, speech_pad_ms=0)
 
 
 MIN_VOICE_SECONDS = 0.2
+# The phones count voice in chunks this long (VoiceEvidence.chunkSamples),
+# each the eight frames Silero scores in it taken together.
+VOICE_CHUNK = 4096
+VOICE_FRAME = 512
+# More than any check on the phone asks for: two chunks a copy of a phrase
+# said five times, one more than the names in a list read back.
+PLENTY_OF_CHUNKS = 16
 LOAD_RETRY_SECONDS = 60
 PORT_TAKEN_EXIT = 5
 problem_dir = None
@@ -225,15 +239,42 @@ def speech_stamps(audio):
         return get_speech_timestamps(audio, SPEECH_OPTIONS)
 
 
-def voice_samples(audio):
-    """How many samples of `audio` the Silero voice detector hears as a voice.
+def voice_samples(stamps):
+    """How many samples the Silero voice detector heard as a voice.
 
     The energy detector that cuts lines passes a pot put down or a
     running tap as loudly as a word, and the ivrit.ai models turn that
     into confident Hebrew. A line with almost no voice in it is dropped
     before the model sees it (measured in accuracy/bench_gate.py)."""
-    stamps = speech_stamps(audio)
     return sum(t["end"] - t["start"] for t in stamps)
+
+
+def chunks_reached(stamps):
+    """How many VOICE_CHUNK pieces the stretches of voice reach into."""
+    heard = set()
+    for t in stamps:
+        heard.update(range(int(t["start"]) // VOICE_CHUNK, -(-int(t["end"]) // VOICE_CHUNK)))
+    return len(heard)
+
+
+def voiced_chunks(audio, stamps):
+    """How many of the pass's chunks hold a voice, as the phones count them.
+
+    A phone takes a chunk's eight frames together (SileroScores.noisyOr), so
+    several unsure ones make a voiced chunk, and its limits were measured
+    that way. The stretches alone came out lower: of 108 cuts of 0.35 s from
+    FLEURS Hebrew speech, 84 reached two chunks and 99 did on the phone's
+    count, and a real thank-you under two is dropped. Silero looks a second
+    time for that, but not at a line with plenty of voice, where a chunk
+    more or less changes nothing."""
+    reached = chunks_reached(stamps)
+    if reached >= PLENTY_OF_CHUNKS or not len(audio):
+        return reached
+    whole = np.pad(audio, (0, -len(audio) % VOICE_CHUNK))
+    with SILERO_LOCK:
+        frames = np.asarray(get_vad_model()(whole))
+    quiet = np.prod(1 - frames.reshape(-1, VOICE_CHUNK // VOICE_FRAME), axis=1)
+    return int(np.count_nonzero(1 - quiet >= 0.5))
 
 
 def model_path(name):
@@ -253,12 +294,12 @@ def model_path(name):
     return path if all(os.path.isfile(os.path.join(path, part)) for part in needed) else name
 
 
-def lacks_voice(audio, gate):
+def lacks_voice(audio, gate, stamps=None):
     """Under `gate` of the line is voice, and not even a short word's worth.
 
     The share alone would drop a sentence that clatter kept the line open
     around for half a minute; household noise measured zero voice."""
-    voiced = voice_samples(audio)
+    voiced = voice_samples(speech_stamps(audio) if stamps is None else stamps)
     return voiced / max(len(audio), 1) < gate and voiced < MIN_VOICE_SECONDS * RATE
 
 
@@ -529,8 +570,12 @@ class Transcriber:
 
     def _run(self, audio, language, prompt, final, hotwords=None, gate=True, beam=None):
         self.model_ran = False
-        if gate and self.speech_gate and lacks_voice(audio, self.speech_gate):
-            return "", None, []
+        voiced = None
+        if gate and self.speech_gate:
+            stamps = speech_stamps(audio)
+            if lacks_voice(audio, self.speech_gate, stamps):
+                return "", None, [], chunks_reached(stamps)
+            voiced = voiced_chunks(audio, stamps)
         model = self.final_model if final else self.model
         segments, _ = model.transcribe(
             speech_gain(audio), language=language, task="transcribe",
@@ -567,7 +612,7 @@ class Transcriber:
         if not math.isnan(mean):
             confidence = min(max(math.exp(mean), 0.0), 1.0)
         self.model_ran = True
-        return text, confidence, pieces
+        return text, confidence, pieces, voiced
 
 
 def smaller_compute_type(error, device, compute_type):
@@ -1057,7 +1102,7 @@ class Session:
             if final and pause_reached:
                 self.final_lag_seconds.append(max(0, total - line_end - pause) / R)
             started = time.monotonic()
-            text, confidence, pieces = await self.t.transcribe(
+            text, confidence, pieces, voiced = await self.t.transcribe(
                 window.copy(), self.language, self.prompt(), final, self.hotwords(),
                 beam=self.beam)
             if final:
@@ -1081,6 +1126,8 @@ class Session:
                     "type": "text", "utterance": self.utterance, "text": text,
                     "final": final, "confidence": confidence, "segments": pieces,
                     "end_s": round((self.offset + len(window)) / R, 3)}
+                if voiced is not None:
+                    frame["voiced_chunks"] = voiced
                 await self.ws.send(json.dumps(frame, ensure_ascii=False))
                 self.live_frame = None if final else frame
             self.live_read = 0 if final else len(window)

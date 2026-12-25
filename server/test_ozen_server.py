@@ -29,6 +29,7 @@ fake_utils.download_model = lambda name, **kw: name
 fake_vad = types.ModuleType("faster_whisper.vad")
 fake_vad.VadOptions = lambda **kw: kw
 fake_vad.get_speech_timestamps = lambda *a, **kw: []
+fake_vad.get_vad_model = lambda: lambda audio: np.zeros((len(audio) // 512, 1), dtype=np.float32)
 sys.modules.setdefault("faster_whisper", fake)
 sys.modules.setdefault("faster_whisper.vad", fake_vad)
 sys.modules.setdefault("faster_whisper.utils", fake_utils)
@@ -146,13 +147,71 @@ class VoiceGate(unittest.TestCase):
         t.beam, t.context = 5, 0
         with voice() as detector:
             t.speech_gate = 0.05
-            self.assertEqual(t._run(self.line(2), "he", None, True), ("", None, []))
+            self.assertEqual(t._run(self.line(2), "he", None, True), ("", None, [], 0))
             self.assertEqual(t.model.beams, [])
             detector.reset_mock()
             t.speech_gate = 0.0
             t._run(self.line(2), "he", None, True)
             self.assertEqual(t.model.beams, [5])
             detector.assert_not_called()
+
+
+def silero(at):
+    """Silero's scores for a line: `at` maps a 512-sample frame to its own."""
+    def model():
+        def score(audio):
+            scores = np.zeros((len(audio) // 512, 1), dtype=np.float32)
+            for frame, value in at.items():
+                scores[frame] = value
+            return scores
+        return score
+    return mock.patch.object(S, "get_vad_model", side_effect=model)
+
+
+class VoiceCount(unittest.TestCase):
+    """How much voice a pass held, counted as the phones count their own: the
+    0.256 s chunks whose eight Silero frames, taken together, are a voice."""
+
+    def heard(self, seconds, stretches, at, gate=0.05):
+        t = S.Transcriber.__new__(S.Transcriber)
+        t.model = t.final_model = OddScores()
+        t.beam, t.context, t.speech_gate = 5, 0, gate
+        with voice(*stretches) as detector, silero(at) as scored:
+            result = t._run(np.zeros(int(seconds * S.RATE), dtype=np.float32), "he", None, True)
+        return result, detector.call_count, scored.call_count
+
+    def test_the_chunk_is_as_long_as_the_phones(self):
+        swift = swift_source("OzenKit", "VoiceEvidence.swift")
+        self.assertEqual(S.VOICE_CHUNK, int(re.search(r"chunkSamples = (\d+)", swift).group(1)))
+        self.assertIn("voiceThreshold: Float = 0.5", swift)
+
+    def test_a_chunk_counts_when_its_frames_together_are_a_voice(self):
+        for name, at, chunks in (
+                ("no voice", {}, 0),
+                ("one sure frame", {3: 0.9}, 1),
+                ("two frames at the edge of two chunks", {7: 0.6, 8: 0.6}, 2),
+                ("three unsure frames in one chunk", {0: 0.25, 1: 0.25, 2: 0.25}, 1),
+                ("the same three in three chunks", {0: 0.25, 8: 0.25, 16: 0.25}, 0),
+                ("a voice in the last, unfinished chunk", {30: 0.9}, 1)):
+            with self.subTest(name), silero(at):
+                self.assertEqual(S.voiced_chunks(np.zeros(31 * 512, dtype=np.float32), []), chunks)
+        self.assertEqual(S.voiced_chunks(np.zeros(0, dtype=np.float32), []), 0)
+
+    def test_a_pass_says_how_much_voice_it_held(self):
+        result, _, _ = self.heard(3, [(0.3, 0.4)], {9: 0.9, 17: 0.9, 40: 0.9})
+        self.assertEqual((result[0], result[3]), ("שלום לך", 3))
+
+    def test_a_line_with_plenty_of_voice_is_not_looked_at_twice(self):
+        result, detected, scored = self.heard(8, [(0, 7)], {})
+        self.assertEqual((result[3], detected, scored), (28, 1, 0))
+
+    def test_a_line_the_gate_dropped_says_how_little_it_held(self):
+        self.assertEqual(self.heard(10, [], {}), (("", None, [], 0), 1, 0))
+        self.assertEqual(self.heard(10, [(4, 0.05)], {}), (("", None, [], 1), 1, 0))
+
+    def test_with_the_gate_off_nothing_is_counted_which_is_not_zero(self):
+        result, detected, scored = self.heard(3, [(0.3, 0.4)], {9: 0.9}, gate=0.0)
+        self.assertEqual((result[0], result[3], detected, scored), ("שלום לך", None, 0, 0))
 
 
 class OddScores:
@@ -200,7 +259,7 @@ class OddNumbers(unittest.TestCase):
         t = S.Transcriber.__new__(S.Transcriber)
         t.model = t.final_model = OddScores()
         t.beam, t.context, t.speech_gate = 5, 0, 0.0
-        text, confidence, pieces = t._run(np.zeros(1600, dtype=np.float32), "he", None, True)
+        text, confidence, pieces, _ = t._run(np.zeros(1600, dtype=np.float32), "he", None, True)
 
         def refuse(constant):
             raise ValueError(constant)
@@ -228,7 +287,7 @@ class PassText(unittest.TestCase):
         t = S.Transcriber.__new__(S.Transcriber)
         t.model = t.final_model = MixedSegments()
         t.beam, t.context, t.speech_gate = 5, 0, 0.0
-        text, confidence, pieces = t._run(np.zeros(1600, dtype=np.float32), "he", None, True)
+        text, confidence, pieces, _ = t._run(np.zeros(1600, dtype=np.float32), "he", None, True)
         self.assertEqual(text, "שלום מה נשמע")
         self.assertAlmostEqual(confidence, math.exp(-0.2), places=6)
         self.assertEqual([p["text"] for p in pieces], ["שלום", "אחת שתיים אחת שתיים אחת שתיים אחת שתיים", "מה נשמע"])
@@ -322,7 +381,7 @@ class Restart(unittest.TestCase):
         speech = np.full(1600, 0.1, dtype=np.float32)
         noise = np.zeros(1600, dtype=np.float32)
         real_gate, real_exit, real_shutdown = S.lacks_voice, S.os._exit, S.logging.shutdown
-        S.lacks_voice = lambda audio, gate: not audio.any()
+        S.lacks_voice = lambda audio, gate, stamps=None: not audio.any()
         S.os._exit = exits.append
         S.logging.shutdown = lambda: None
         try:
@@ -935,7 +994,7 @@ class PassResult(unittest.TestCase):
             t.lock = asyncio.Lock()
             return await t.transcribe(np.zeros(1600, dtype=np.float32), "he", None, True)
 
-        text, confidence, pieces = asyncio.run(ask())
+        text, confidence, pieces, _ = asyncio.run(ask())
         self.assertEqual(text, "the doctor comes at ten")
         self.assertAlmostEqual(confidence, float(np.exp(-0.1)))
         self.assertEqual([piece["text"] for piece in pieces], ["the doctor comes at ten"])
@@ -952,7 +1011,7 @@ class SlowGPU:
     async def transcribe(self, audio, language, prompt, final, hotwords=None, gate=True, beam=None):
         self.passes.append((time.monotonic(), final))
         await asyncio.sleep(0.05 if final else self.live_seconds)
-        return ("שלום" if final else "של"), 0.9, []
+        return ("שלום" if final else "של"), 0.9, [], None
 
 
 class Socket:
@@ -1019,7 +1078,7 @@ class SlowFinalGPU(SlowGPU):
     async def transcribe(self, audio, language, prompt, final, hotwords=None, gate=True, beam=None):
         self.passes.append((len(audio), final))
         await asyncio.sleep(0.5 if final else 0.01)
-        return ("שלום" if final else "של"), 0.9, []
+        return ("שלום" if final else "של"), 0.9, [], None
 
 
 class StopWithALineWaiting(unittest.TestCase):
@@ -1143,7 +1202,7 @@ class WindowGPU(SlowGPU):
     async def transcribe(self, audio, language, prompt, final, hotwords=None, gate=True, beam=None):
         self.passes.append((len(audio), final))
         await asyncio.sleep(0.05 if final else self.live_seconds)
-        return ("שלום" if final else "של"), 0.9, []
+        return ("שלום" if final else "של"), 0.9, [], None
 
 
 class GateGPU(SlowGPU):
@@ -1154,9 +1213,9 @@ class GateGPU(SlowGPU):
     async def transcribe(self, audio, language, prompt, final, hotwords=None, gate=True, beam=None):
         voiced = np.count_nonzero(np.abs(audio) > 0.1) / S.RATE
         if final and voiced < 0.5:
-            return "", None, []
+            return "", None, [], 0
         await asyncio.sleep(0.2 if final else 0.01)
-        return "hello", 0.9, []
+        return "hello", 0.9, [], 4
 
 
 class RepeatGPU(SlowGPU):
@@ -1165,7 +1224,7 @@ class RepeatGPU(SlowGPU):
 
     async def transcribe(self, audio, language, prompt, final, hotwords=None, gate=True, beam=None):
         await asyncio.sleep(0.01)
-        return "", None, [{"text": "a b c d e. a b c d e.", "no_speech": 0.0, "logprob": -0.01, "compression": 2.9}]
+        return "", None, [{"text": "a b c d e. a b c d e.", "no_speech": 0.0, "logprob": -0.01, "compression": 2.9}], None
 
 
 class DigitalSilence(unittest.TestCase):
@@ -1863,7 +1922,7 @@ class RepeatGPU(SlowGPU):
         self.passes.append((time.monotonic(), final))
         await asyncio.sleep(0.05)
         return "", None, [{"text": "one two three four five one two three four five",
-                           "no_speech": 0.0, "logprob": -0.1, "compression": 2.9}]
+                           "no_speech": 0.0, "logprob": -0.1, "compression": 2.9}], None
 
 
 class DroppedLivePass(unittest.TestCase):
@@ -2437,7 +2496,7 @@ class LoadedGPU:
     async def transcribe(self, audio, language, prompt, final, hotwords=None, gate=True, beam=None):
         async with self.lock:
             self.passes += 1
-            return "shalom", 0.9, []
+            return "shalom", 0.9, [], None
 
 
 class OnDemand(unittest.TestCase):
@@ -2489,7 +2548,7 @@ class OnDemand(unittest.TestCase):
 
         with self.assertLogs(S.log, "INFO"):
             results = asyncio.run(two())
-        self.assertEqual([text for text, _, _ in results], ["shalom", "shalom"])
+        self.assertEqual([result[0] for result in results], ["shalom", "shalom"])
         self.assertEqual(self.loads, [1])
 
     def test_a_phone_saying_hello_starts_the_load_before_any_sound(self):
@@ -3177,7 +3236,7 @@ class PhoneContract(unittest.TestCase):
         class Words(NamesGPU):
             async def transcribe(self, audio, language, prompt, final, hotwords=None, gate=True, beam=None):
                 await asyncio.sleep(0.01)
-                return "shalom", 0.9, [{"text": "shalom", "no_speech": 0.01, "logprob": -0.2, "compression": 1.1}]
+                return "shalom", 0.9, [{"text": "shalom", "no_speech": 0.01, "logprob": -0.2, "compression": 1.1}], 4
 
         frames, segment_keys = self.phone_reads()
         hello = {"type": "hello", "token": "example-code-123"}

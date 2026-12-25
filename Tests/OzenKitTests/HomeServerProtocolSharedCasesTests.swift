@@ -6,16 +6,28 @@ private struct Closed: Error {}
 
 private actor OneReplySocket: HomeServerSocket {
     let reply: String?
+    private let afterEnd: [String]
     private var queue: [String] = []
     private var waiter: CheckedContinuation<String, Error>?
     private var isClosed = false
 
-    init(reply: String?) { self.reply = reply }
+    init(reply: String?, afterEnd: [String] = []) {
+        self.reply = reply
+        self.afterEnd = afterEnd
+    }
 
     func send(text: String) async throws {
         if isClosed { throw Closed() }
+        if text == HomeServer.end {
+            afterEnd.forEach(deliver)
+            close()
+        }
         guard text.contains(#""type":"hello""#), let reply else { return }
-        if let waiter { self.waiter = nil; waiter.resume(returning: reply) } else { queue.append(reply) }
+        deliver(reply)
+    }
+
+    private func deliver(_ frame: String) {
+        if let waiter { self.waiter = nil; waiter.resume(returning: frame) } else { queue.append(frame) }
     }
 
     func send(data: Data) async throws {}
@@ -28,7 +40,7 @@ private actor OneReplySocket: HomeServerSocket {
 
     func ping() async throws {}
 
-    func close() async {
+    func close() {
         isClosed = true
         waiter?.resume(throwing: Closed())
         waiter = nil
@@ -76,14 +88,16 @@ struct HomeServerProtocolSharedCasesTests {
             return ["kind": "refused", "code": code, "detail": detail]
         case .reportSaved(let name)?:
             return ["kind": "reportSaved", "name": name]
-        case .text(let utterance, let text, let isFinal, let confidence, let segments)?:
-            return [
+        case .text(let utterance, let text, let isFinal, let confidence, let segments, let voicedChunks)?:
+            var view: [String: Any] = [
                 "kind": "text", "utterance": utterance, "text": text, "final": isFinal,
                 "confidence": confidence.map { Double($0) } ?? NSNull(),
                 "segments": segments.map { list in
                     list.map { ["text": $0.text, "noSpeech": Double($0.noSpeechProb), "logprob": Double($0.avgLogprob), "compression": Double($0.compressionRatio)] as [String: Any] }
                 } ?? NSNull(),
             ]
+            if let voicedChunks { view["voicedChunks"] = voicedChunks }
+            return view
         }
     }
 
@@ -158,5 +172,47 @@ struct HomeServerProtocolSharedCasesTests {
                 #expect(outcome["detail"] as? String == why.detail, "\(item["name"] as! String)")
             }
         }
+    }
+
+    /// What a person sees of these frames, sent one after another: each goes
+    /// through the engine and then the pipeline's quiet-room guard.
+    private static func shown(_ frames: [[String: Any]], names: [String], language: String) async throws -> [String] {
+        var guardian = SilencePhraseGuard()
+        guardian.setListedWords(names)
+        var shown: [String] = []
+        for frame in frames {
+            let text = String(decoding: try JSONSerialization.data(withJSONObject: frame["json"] as Any, options: [.sortedKeys]), as: UTF8.self)
+            let socket = OneReplySocket(reply: #"{"type":"ready","model":"m","version":1}"#, afterEnd: [text])
+            let engine = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: OneSocketConnector(socket: socket), handshakeSeconds: 30, client: "")
+            await engine.setVocabulary(names)
+            let audio = AsyncStream<[Float]> { $0.finish() }
+            let at = (frame["at"] as! NSNumber).doubleValue
+            for try await token in engine.stream(languageCode: language, audio: audio) {
+                if guardian.admits(token, at: at) { shown.append(token.text) }
+            }
+        }
+        return shown
+    }
+
+    @Test("a line from the computer is shown or dropped as the table says, with its voice count and without one")
+    func captions() async throws {
+        let cases = Self.list(try Self.table(), "captions")
+        for item in cases {
+            let frames = item["frames"] as! [[String: Any]]
+            let names = item["names"] as! [String]
+            let language = item["language"] as! String
+            let counted = try await Self.shown(frames, names: names, language: language)
+            #expect(counted == item["shown"] as! [String], "\(item["name"] as! String)")
+            var older: [[String: Any]] = []
+            for frame in frames {
+                var json = frame["json"] as! [String: Any]
+                let count = json.removeValue(forKey: "voiced_chunks")
+                #expect(count != nil, "\(item["name"] as! String) has a frame without a count")
+                older.append(["at": frame["at"] as Any, "json": json])
+            }
+            let uncounted = try await Self.shown(older, names: names, language: language)
+            #expect(uncounted == item["shownWithoutCount"] as! [String], "\(item["name"] as! String), from an older server")
+        }
+        #expect(cases.count > 10)
     }
 }

@@ -90,12 +90,12 @@ struct SilencePhraseGuardTests {
         ]) == [false, false, false])
     }
 
-    @Test("a voiced repeat seconds after a shown thanks, or a lone thanks seconds after a shown repeat, is still a thanks coming back")
-    func voicedRepeatStillComesBack() {
+    @Test("a voiced repeat seconds after a shown thanks is somebody else's and shows, a lone thanks nobody counted the voice of is still one coming back")
+    func voicedThanksIsNotComingBack() {
         #expect(admitted([
             line("תודה", at: 0),
             line("תודה, תודה", voiced: 5, at: 5),
-        ]) == [true, false])
+        ]) == [true, true])
         #expect(admitted([
             line("תודה, תודה", voiced: 5, at: 0),
             line("תודה", at: 5),
@@ -121,14 +121,14 @@ struct SilencePhraseGuardTests {
         ]) == [false, true, false])
     }
 
-    @Test("a repeated thanks hidden as coming back stays hidden on that line however much voice follows")
-    func comingBackStaysHidden() {
+    @Test("a repeated thanks hidden as coming back shows once that line holds enough voice")
+    func comingBackShowsOnceVoiced() {
         let repeatLine = UUID()
         #expect(admitted([
             line("תודה", at: 0),
             line("תודה, תודה", id: repeatLine, final: false, voiced: 2, at: 5),
             line("תודה, תודה", id: repeatLine, voiced: 5, at: 6),
-        ]) == [true, false, false])
+        ]) == [true, false, true])
     }
 
     @Test("thanks and thank-you-very-much in one clearly voiced breath shows, with too little voice it stays hidden")

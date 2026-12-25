@@ -129,8 +129,10 @@ less than a fifth of a second in all) is skipped before the model sees it:
 kitchen clatter and a TV room hum turned into about ten invented lines a
 minute, and none with the check, with no change on real speech. On 225
 recordings of household sounds and noise it skipped 210; without it, the
-full model wrote "toda raba" (thank you) on 139 of them. `--speech-gate 0`
-turns it off.
+full model wrote "toda raba" (thank you) on 139 of them. The phone is also
+told how much voice each line held, so it can keep a warning said four times
+or "thank you, thank you" and still drop the same words written on silence.
+`--speech-gate 0` turns both off.
 
 The phone's names list goes to the model twice, as a prompt and as
 hotwords, and each copy is limited to about 100 tokens (two dozen names or

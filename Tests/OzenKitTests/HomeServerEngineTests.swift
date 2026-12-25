@@ -1073,13 +1073,13 @@ struct HomeServerEngineTests {
     @Test("a text frame's sureness, which marks an unsure line, and its per-segment numbers are read; a frame without them still parses")
     func segmentsParse() {
         let frame = #"{"type":"text","utterance":2,"text":"כן","final":true,"confidence":0.8,"segments":[{"text":"כן","no_speech":0.1,"logprob":-0.3,"compression":1.2}]}"#
-        guard case .text(_, _, _, let confidence, let segments)? = HomeServerMessage(json: frame) else {
+        guard case .text(_, _, _, let confidence, let segments, _)? = HomeServerMessage(json: frame) else {
             Issue.record("not a text frame")
             return
         }
         #expect(confidence == 0.8)
         #expect(segments == [WhisperSegmentSummary(text: "כן", noSpeechProb: 0.1, avgLogprob: -0.3, compressionRatio: 1.2)])
-        guard case .text(_, _, _, let unscored, let none)? = HomeServerMessage(json: #"{"type":"text","utterance":0,"text":"כן","final":true}"#) else {
+        guard case .text(_, _, _, let unscored, let none, _)? = HomeServerMessage(json: #"{"type":"text","utterance":0,"text":"כן","final":true}"#) else {
             Issue.record("not a text frame")
             return
         }
@@ -1112,7 +1112,7 @@ struct HomeServerEngineTests {
     @Test("a segment missing no_speech, logprob or compression falls back to defaults instead of being dropped")
     func segmentMissingNumbersFallBack() {
         let frame = #"{"type":"text","utterance":0,"text":"כן","final":true,"segments":[{"text":"כן"}]}"#
-        guard case .text(_, _, _, _, let segments)? = HomeServerMessage(json: frame) else {
+        guard case .text(_, _, _, _, let segments, _)? = HomeServerMessage(json: frame) else {
             Issue.record("not a text frame")
             return
         }

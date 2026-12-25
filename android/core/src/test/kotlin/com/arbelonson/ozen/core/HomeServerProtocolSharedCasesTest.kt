@@ -3,6 +3,9 @@ package com.arbelonson.ozen.core
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -11,6 +14,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -83,7 +87,7 @@ class HomeServerProtocolSharedCasesTest {
                         )
                     } ?: JsonNull
                     ),
-            ),
+            ) + listOfNotNull(message.voicedChunks?.let { "voicedChunks" to JsonPrimitive(it) }),
         )
     }
 
@@ -184,6 +188,51 @@ class HomeServerProtocolSharedCasesTest {
                 }
             }
         }
+        assertTrue(failures.isEmpty(), failures.joinToString("\n"))
+    }
+
+    /**
+     * What a person sees of these frames, sent one after another: each goes
+     * through the engine and then the pipeline's quiet-room guard.
+     */
+    private suspend fun TestScope.shown(frames: List<Pair<Double, JsonObject>>, names: List<String>, language: String): List<String> {
+        val guardian = SilencePhraseGuard()
+        guardian.setListedWords(names)
+        val shown = mutableListOf<String>()
+        for ((at, frame) in frames) {
+            val socket = ScriptedSocket("""{"type":"ready","model":"m","version":1}""", listOf(frame.toString()), testScheduler.timeSource)
+            val engine = HomeServerEngine(
+                address = "10.0.0.5",
+                token = { "1234" },
+                connector = ScriptedConnector(socket),
+                handshakeSeconds = 1.0,
+                client = "",
+                timeSource = testScheduler.timeSource,
+            )
+            engine.setVocabulary(names)
+            engine.stream(language, emptyFlow()).toList().filter { guardian.admits(it, at) }.mapTo(shown) { it.text }
+        }
+        return shown
+    }
+
+    @Test
+    fun `a line from the computer is shown or dropped as the table says, with its voice count and without one`() = runTest {
+        val failures = mutableListOf<String>()
+        val cases = list("captions")
+        for (item in cases) {
+            val frames = item.getValue("frames").jsonArray.map { it.jsonObject }.map { it.getValue("at").jsonPrimitive.double to it.getValue("json").jsonObject }
+            val names = item.getValue("names").jsonArray.map { it.jsonPrimitive.content }
+            val language = item.getValue("language").jsonPrimitive.content
+            fun wanted(key: String) = item.getValue(key).jsonArray.map { it.jsonPrimitive.content }
+            val counted = shown(frames, names, language)
+            if (counted != wanted("shown")) failures += "${name(item)}: table ${wanted("shown")}, Kotlin $counted"
+            if (frames.any { (_, json) -> "voiced_chunks" !in json }) failures += "${name(item)} has a frame without a count"
+            val uncounted = shown(frames.map { (at, json) -> at to JsonObject(json - "voiced_chunks") }, names, language)
+            if (uncounted != wanted("shownWithoutCount")) {
+                failures += "${name(item)}, from an older server: table ${wanted("shownWithoutCount")}, Kotlin $uncounted"
+            }
+        }
+        assertTrue(cases.size > 10)
         assertTrue(failures.isEmpty(), failures.joinToString("\n"))
     }
 }

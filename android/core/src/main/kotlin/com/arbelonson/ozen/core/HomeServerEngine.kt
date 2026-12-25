@@ -371,11 +371,12 @@ class HomeServerEngine(
             // The same checks the phone's own model gets: the names list
             // read back in a quiet moment, a TV sign-off, a "thanks" the
             // model barely heard. A server that sends no segments gets its
-            // whole text checked as one, without Whisper's numbers.
+            // whole text checked as one, without Whisper's numbers; one
+            // that sends no voice count is judged as before it had one.
             val echo = synchronized(lock) { echo }
             val pass = speechFilter.passText(
                 message.segments ?: listOf(WhisperSegmentSummary(message.text, 0f, 0f, 1f)),
-                null,
+                message.voicedChunks,
                 echo,
             )
             val text = pass.text
@@ -399,6 +400,7 @@ class HomeServerEngine(
                     isFinal = message.isFinal,
                     timestamp = nowSeconds(),
                     confidence = message.confidence,
+                    voicedChunks = if (text.isEmpty()) null else message.voicedChunks,
                 ),
             )
         }

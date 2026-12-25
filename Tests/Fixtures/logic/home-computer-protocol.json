@@ -1,5 +1,5 @@
 {
- "about": "One table for the home-computer protocol (server/ozen_server.py docstring, version 1), read by three tests: OzenKitTests HomeServerProtocolSharedCasesTests (iPhone, Swift), core HomeServerProtocolSharedCasesTest (Android, Kotlin) and server/test_protocol_shared_cases.py (Python). Every JSON value is compared as parsed JSON, never as text. hellos: what the server does with each first frame (answer ready, or an error code; language, vocabulary, beam as the session gets them; purpose and client as its log line says them, client '' meaning none). phoneHellos: what HomeServer.hello encodes for the arguments. phoneMessages: what the phone encodes mid-session. sessionMessages: what the server does with a frame after ready. audio: PCM16 bytes the phones encode for samples (a string sample is a non-finite number) and the floats the server decodes from them. serverFrames: the exact frames the server sends for a scenario (end_s is a timing and only has to be a number), and what each phone decodes from them. oddFrames: frames the server never sends today that a phone still has to read, or ignore, the same way. handshake: what each phone's engine does with the first reply to its hello. decoded is {kind: ready|refused|reportSaved|text, ...} or null when the phone does not understand the frame; outOfDate is HomeServerRelease.isOutOfDate of the release. A swift or kotlin key replaces decoded for that phone alone, and always comes with a reason; a risk of 'stops captions' marks a difference that could keep a person from reading captions. Nothing in version 1 names a speaker. No phone reads end_s. No phone reads skipped or behind yet: both are ignored, as any type a phone does not know; waiting in their scenarios is how many seconds of speech lie unread. The server ignores the version in the hello and the phones ignore the version in ready, so the version is stamped but never negotiated.",
+ "about": "One table for the home-computer protocol (server/ozen_server.py docstring, version 1), read by three tests: OzenKitTests HomeServerProtocolSharedCasesTests (iPhone, Swift), core HomeServerProtocolSharedCasesTest (Android, Kotlin) and server/test_protocol_shared_cases.py (Python). Every JSON value is compared as parsed JSON, never as text. hellos: what the server does with each first frame (answer ready, or an error code; language, vocabulary, beam as the session gets them; purpose and client as its log line says them, client '' meaning none). phoneHellos: what HomeServer.hello encodes for the arguments. phoneMessages: what the phone encodes mid-session. sessionMessages: what the server does with a frame after ready. audio: PCM16 bytes the phones encode for samples (a string sample is a non-finite number) and the floats the server decodes from them. serverFrames: the exact frames the server sends for a scenario (end_s is a timing and only has to be a number), and what each phone decodes from them. oddFrames: frames the server never sends today that a phone still has to read, or ignore, the same way. handshake: what each phone's engine does with the first reply to its hello. captions: frames sent through each phone's engine and then its quiet-room guard, one after another ('at' in seconds, names the person's list): the finished lines shown, and shownWithoutCount the ones shown when the same frames come without voiced_chunks, as an older server sends them; those are also what a phone from before the field shows either way. decoded is {kind: ready|refused|reportSaved|text, ...} or null when the phone does not understand the frame; voicedChunks is in it only when the phone read a count, and 0 is one; outOfDate is HomeServerRelease.isOutOfDate of the release. A swift or kotlin key replaces decoded for that phone alone, and always comes with a reason; a risk of 'stops captions' marks a difference that could keep a person from reading captions. Nothing in version 1 names a speaker. No phone reads end_s. No phone reads skipped or behind yet: both are ignored, as any type a phone does not know; waiting in their scenarios is how many seconds of speech lie unread. The server ignores the version in the hello and the phones ignore the version in ready, so the version is stamped but never negotiated.",
  "hellos": [
   {
    "name": "every field",
@@ -265,6 +265,27 @@
    "decoded": {"kind": "text", "utterance": 0, "text": "", "final": true, "confidence": null, "segments": []}
   },
   {
+  "name": "words still forming, with the voice counted",
+  "scenario": {"kind": "text", "final": false, "gpu": {"text": "שלום עולם", "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}], "voicedChunks": 3}},
+  "json": {"type": "text", "utterance": 0, "text": "שלום עולם", "final": false, "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}], "voiced_chunks": 3},
+  "decoded": {"kind": "text", "utterance": 0, "text": "שלום עולם", "final": false, "confidence": 0.75, "segments": [{"text": "שלום עולם", "noSpeech": 0.25, "logprob": -0.5, "compression": 1.5}], "voicedChunks": 3},
+  "reason": "a phone from before voiced_chunks ignores it like any field it does not know"
+ },
+ {
+  "name": "the finished line, with the voice counted",
+  "scenario": {"kind": "text", "final": true, "gpu": {"text": "שלום עולם", "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}], "voicedChunks": 4}},
+  "json": {"type": "text", "utterance": 0, "text": "שלום עולם", "final": true, "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}], "voiced_chunks": 4},
+  "decoded": {"kind": "text", "utterance": 0, "text": "שלום עולם", "final": true, "confidence": 0.75, "segments": [{"text": "שלום עולם", "noSpeech": 0.25, "logprob": -0.5, "compression": 1.5}], "voicedChunks": 4},
+  "reason": "the frames above without voiced_chunks are what a server with --speech-gate 0, or from before the field, sends"
+ },
+ {
+  "name": "a finished line the computer heard no voice in",
+  "scenario": {"kind": "text", "final": true, "gpu": {"text": "", "confidence": null, "segments": [], "voicedChunks": 0}},
+  "json": {"type": "text", "utterance": 0, "text": "", "final": true, "confidence": null, "segments": [], "voiced_chunks": 0},
+  "decoded": {"kind": "text", "utterance": 0, "text": "", "final": true, "confidence": null, "segments": [], "voicedChunks": 0},
+  "reason": "a count of zero is sent: it says no voice was heard, where a missing count says nothing"
+ },
+ {
    "name": "speech dropped because the computer is too slow",
    "scenario": {"kind": "skipped", "waiting": 130},
    "json": {"type": "skipped", "seconds": 100, "end_s": 100.0},
@@ -319,7 +340,14 @@
   {"name": "a frame whose type is not text", "json": {"type": 5}, "decoded": null},
   {"name": "a frame that is not JSON", "raw": "not json", "decoded": null},
   {"name": "a frame that is a list", "raw": "[{\"type\":\"ready\"}]", "decoded": null},
-  {"name": "an empty frame", "raw": "", "decoded": null}
+  {"name": "an empty frame", "raw": "", "decoded": null},
+  {"name": "text with a voice count of zero, which is not a missing one", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "voiced_chunks": 0}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": null, "voicedChunks": 0}},
+  {"name": "text with a voice count written with a point", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "voiced_chunks": 2.0}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": null, "voicedChunks": 2}},
+  {"name": "text with a voice count of null", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "voiced_chunks": null}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": null}, "reason": "nothing counted, never silence"},
+  {"name": "text with a voice count that is text", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "voiced_chunks": "5"}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": null}, "reason": "a count the phone cannot read is no count, never silence"},
+  {"name": "text with a voice count that is not whole", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "voiced_chunks": 2.5}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": null}},
+  {"name": "text with a voice count below zero", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "voiced_chunks": -1}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": null}},
+  {"name": "text with a voice count past any line", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "voiced_chunks": 4000000000}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": null}}
  ],
  "handshake": [
   {"name": "ready", "reply": {"type": "ready", "model": "ivrit", "version": 1}, "outcome": {"result": "available"}},
@@ -335,5 +363,133 @@
   {"name": "a report kept before ready", "reply": {"type": "report_saved", "name": "r"}, "outcome": {"result": "homeServerUnreachable", "detail": "the computer answered, but not as expected: unexpected reply"}},
   {"name": "a frame of a type this phone does not know", "reply": {"type": "future"}, "outcome": {"result": "homeServerUnreachable", "detail": "the computer answered, but not as expected: unexpected reply"}},
   {"name": "something that is not JSON", "raw": "hello!", "outcome": {"result": "homeServerUnreachable", "detail": "the computer answered, but not as expected: unexpected reply"}}
+ ],
+ "captions": [
+ {
+  "name": "a warning called four times",
+  "language": "he",
+  "names": [],
+  "frames": [
+   {"at": 0, "json": {"type": "text", "utterance": 0, "text": "", "final": true, "confidence": 0.8, "segments": [{"text": "יש פה שריפה! יש פה שריפה! יש פה שריפה! יש פה שריפה!", "no_speech": 0.02, "logprob": -0.2, "compression": 2.75}], "voiced_chunks": 14}}
+  ],
+  "shown": ["יש פה שריפה! יש פה שריפה! יש פה שריפה!"],
+  "shownWithoutCount": []
+ },
+ {
+  "name": "a warning called five times",
+  "language": "en",
+  "names": [],
+  "frames": [
+   {"at": 0, "json": {"type": "text", "utterance": 0, "text": "", "final": true, "confidence": 0.8, "segments": [{"text": "Get out now! Get out now! Get out now! Get out now! Get out now!", "no_speech": 0.02, "logprob": -0.2, "compression": 2.84}], "voiced_chunks": 15}}
+  ],
+  "shown": ["Get out now! Get out now! Get out now!"],
+  "shownWithoutCount": []
+ },
+ {
+  "name": "the same four copies with hardly any voice under them",
+  "language": "he",
+  "names": [],
+  "frames": [
+   {"at": 0, "json": {"type": "text", "utterance": 0, "text": "", "final": true, "confidence": 0.8, "segments": [{"text": "יש פה שריפה! יש פה שריפה! יש פה שריפה! יש פה שריפה!", "no_speech": 0.02, "logprob": -0.2, "compression": 2.75}], "voiced_chunks": 1}}
+  ],
+  "shown": [],
+  "shownWithoutCount": []
+ },
+ {
+  "name": "a phrase written over on silence",
+  "language": "he",
+  "names": [],
+  "frames": [
+   {"at": 0, "json": {"type": "text", "utterance": 0, "text": "", "final": true, "confidence": 0.8, "segments": [{"text": "התקדם בנושא הזה התקדם בנושא הזה התקדם בנושא הזה התקדם בנושא הזה", "no_speech": 0.02, "logprob": -0.2, "compression": 2.76}], "voiced_chunks": 0}},
+   {"at": 30, "json": {"type": "text", "utterance": 1, "text": "", "final": true, "confidence": 0.8, "segments": [{"text": "התקדם בנושא הזה התקדם בנושא הזה התקדם בנושא הזה התקדם בנושא הזה", "no_speech": 0.02, "logprob": -0.2, "compression": 2.76}], "voiced_chunks": 1}}
+  ],
+  "shown": [],
+  "shownWithoutCount": []
+ },
+ {
+  "name": "a list of two written back in a quiet room",
+  "language": "he",
+  "names": ["סבתא", "תרופה"],
+  "frames": [
+   {"at": 0, "json": {"type": "text", "utterance": 0, "text": "סבתא, תרופה.", "final": true, "confidence": 0.8, "segments": [{"text": "סבתא, תרופה.", "no_speech": 0.02, "logprob": -0.75, "compression": 1.0}], "voiced_chunks": 0}},
+   {"at": 30, "json": {"type": "text", "utterance": 1, "text": "סבתא, תרופה.", "final": true, "confidence": 0.8, "segments": [{"text": "סבתא, תרופה.", "no_speech": 0.02, "logprob": -0.75, "compression": 1.0}], "voiced_chunks": 1}}
+  ],
+  "shown": [],
+  "shownWithoutCount": ["סבתא, תרופה.", "סבתא, תרופה."]
+ },
+ {
+  "name": "the same two called out",
+  "language": "he",
+  "names": ["סבתא", "תרופה"],
+  "frames": [
+   {"at": 0, "json": {"type": "text", "utterance": 0, "text": "סבתא, תרופה!", "final": true, "confidence": 0.8, "segments": [{"text": "סבתא, תרופה!", "no_speech": 0.02, "logprob": -0.2, "compression": 1.0}], "voiced_chunks": 6}}
+  ],
+  "shown": ["סבתא, תרופה!"],
+  "shownWithoutCount": ["סבתא, תרופה!"]
+ },
+ {
+  "name": "thanks said twice in one breath",
+  "language": "he",
+  "names": [],
+  "frames": [
+   {"at": 0, "json": {"type": "text", "utterance": 0, "text": "תודה, תודה!", "final": true, "confidence": 0.8, "segments": [{"text": "תודה, תודה!", "no_speech": 0.02, "logprob": -0.2, "compression": 1.0}], "voiced_chunks": 5}}
+  ],
+  "shown": ["תודה, תודה!"],
+  "shownWithoutCount": []
+ },
+ {
+  "name": "a second guest's thanks seconds after the first",
+  "language": "he",
+  "names": [],
+  "frames": [
+   {"at": 0, "json": {"type": "text", "utterance": 0, "text": "תודה!", "final": true, "confidence": 0.8, "segments": [{"text": "תודה!", "no_speech": 0.02, "logprob": -0.2, "compression": 1.0}], "voiced_chunks": 2}},
+   {"at": 4, "json": {"type": "text", "utterance": 1, "text": "תודה רבה!", "final": true, "confidence": 0.8, "segments": [{"text": "תודה רבה!", "no_speech": 0.02, "logprob": -0.2, "compression": 1.0}], "voiced_chunks": 3}}
+  ],
+  "shown": ["תודה!", "תודה רבה!"],
+  "shownWithoutCount": ["תודה!"]
+ },
+ {
+  "name": "thanks written over and over in an empty room",
+  "language": "he",
+  "names": [],
+  "frames": [
+   {"at": 0, "json": {"type": "text", "utterance": 0, "text": "תודה.", "final": true, "confidence": 0.8, "segments": [{"text": "תודה.", "no_speech": 0.02, "logprob": -0.2, "compression": 1.0}], "voiced_chunks": 1}},
+   {"at": 12, "json": {"type": "text", "utterance": 1, "text": "תודה.", "final": true, "confidence": 0.8, "segments": [{"text": "תודה.", "no_speech": 0.02, "logprob": -0.2, "compression": 1.0}], "voiced_chunks": 1}},
+   {"at": 24, "json": {"type": "text", "utterance": 2, "text": "תודה. תודה. תודה.", "final": true, "confidence": 0.8, "segments": [{"text": "תודה. תודה. תודה.", "no_speech": 0.02, "logprob": -0.2, "compression": 1.0}], "voiced_chunks": 1}}
+  ],
+  "shown": [],
+  "shownWithoutCount": ["תודה."]
+ },
+ {
+  "name": "thanks in a line with no voice in it",
+  "language": "he",
+  "names": [],
+  "frames": [
+   {"at": 0, "json": {"type": "text", "utterance": 0, "text": "תודה.", "final": true, "confidence": 0.8, "segments": [{"text": "תודה.", "no_speech": 0.02, "logprob": -0.2, "compression": 1.0}], "voiced_chunks": 0}}
+  ],
+  "shown": [],
+  "shownWithoutCount": ["תודה."]
+ },
+ {
+  "name": "a sign-off however much voice is counted",
+  "language": "he",
+  "names": [],
+  "frames": [
+   {"at": 0, "json": {"type": "text", "utterance": 0, "text": "תודה רבה, צפייה מהנה", "final": true, "confidence": 0.8, "segments": [{"text": "תודה רבה, צפייה מהנה", "no_speech": 0.02, "logprob": -0.2, "compression": 1.0}], "voiced_chunks": 10}}
+  ],
+  "shown": [],
+  "shownWithoutCount": []
+ },
+ {
+  "name": "an ordinary sentence, whatever is counted",
+  "language": "he",
+  "names": [],
+  "frames": [
+   {"at": 0, "json": {"type": "text", "utterance": 0, "text": "האוכל מוכן, בואו לשולחן", "final": true, "confidence": 0.8, "segments": [{"text": "האוכל מוכן, בואו לשולחן", "no_speech": 0.02, "logprob": -0.2, "compression": 1.0}], "voiced_chunks": 0}},
+   {"at": 5, "json": {"type": "text", "utterance": 1, "text": "אני כבר בא", "final": true, "confidence": 0.8, "segments": [{"text": "אני כבר בא", "no_speech": 0.02, "logprob": -0.2, "compression": 1.0}], "voiced_chunks": 4}}
+  ],
+  "shown": ["האוכל מוכן, בואו לשולחן", "אני כבר בא"],
+  "shownWithoutCount": ["האוכל מוכן, בואו לשולחן", "אני כבר בא"]
+ }
  ]
 }

@@ -48,8 +48,9 @@ public struct TranscriptToken: Sendable, Equatable {
     /// from another (see `UncertainWords`). Empty means nothing to mark.
     public var uncertainWords: [String]
     /// How many of the voice model's 0.256 s chunks heard a voice in the
-    /// audio behind this text, when the phone's own Whisper scored it (see
-    /// `WhisperResultFilter.isUnvoicedPhrase`). Nil means nothing counted.
+    /// audio behind this text, when the phone's own Whisper or the home
+    /// computer scored it (see `WhisperResultFilter.isUnvoicedPhrase`). Nil
+    /// means nothing counted.
     public var voicedChunks: Int?
     /// Where the speech behind this text begins, in samples counted from the
     /// first sample the engine was given on this stream (as

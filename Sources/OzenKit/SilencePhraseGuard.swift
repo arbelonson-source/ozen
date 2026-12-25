@@ -40,13 +40,14 @@ public struct SilencePhraseGuard: Sendable {
             waitingForVoice = nil
             return true
         }
-        let plausible = matched.count == 1 || Self.isVoicedRepeat(matched, voicedChunks: token.voicedChunks)
+        let voiced = Self.isVoiced(matched, voicedChunks: token.voicedChunks)
+        let plausible = matched.count == 1 || voiced
         if token.utteranceID == shownPhraseLine, plausible {
             lastPhraseAt = time
             return true
         }
         let stillThisLine = token.utteranceID == waitingForVoice
-        let cameBack = !stillThisLine && (lastPhraseAt.map { time - $0 < Self.quietSeconds } ?? false)
+        let cameBack = !voiced && !stillThisLine && (lastPhraseAt.map { time - $0 < Self.quietSeconds } ?? false)
         lastPhraseAt = time
         if cameBack {
             waitingForVoice = nil
@@ -66,7 +67,7 @@ public struct SilencePhraseGuard: Sendable {
             && !WhisperResultFilter.isBracketed(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    private static func isVoicedRepeat(_ matched: [String], voicedChunks: Int?) -> Bool {
+    private static func isVoiced(_ matched: [String], voicedChunks: Int?) -> Bool {
         guard let voicedChunks, let phrase = matched.first, !soundTags.contains(phrase) else { return false }
         guard Set(matched.map { $0.split(separator: " ").first.map(String.init) ?? $0 }).count == 1 else { return false }
         return voicedChunks >= minimumVoicedChunksPerPhrase * matched.count

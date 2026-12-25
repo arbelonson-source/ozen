@@ -716,6 +716,7 @@ sealed class HomeServerMessage {
         val isFinal: Boolean,
         val confidence: Float?,
         val segments: List<WhisperSegmentSummary>?,
+        val voicedChunks: Int? = null,
     ) : HomeServerMessage()
 
     companion object {
@@ -736,7 +737,10 @@ sealed class HomeServerMessage {
                     val utterance = integer(root["utterance"]) ?: return null
                     val said = text(root["text"]) ?: return null
                     val isFinal = boolean(root["final"]) ?: return null
-                    Text(utterance, said, isFinal, number(root["confidence"])?.toFloat(), segments(root["segments"]))
+                    // An older computer sends no count, and one nobody can read is no
+                    // count either: null, never 0, which says no voice was heard.
+                    val voicedChunks = integer(root["voiced_chunks"])?.takeIf { it in 0..Int.MAX_VALUE }?.toInt()
+                    Text(utterance, said, isFinal, number(root["confidence"])?.toFloat(), segments(root["segments"]), voicedChunks)
                 }
                 else -> null
             }

@@ -74,8 +74,9 @@ data class TranscriptToken(
     val languageCode: String? = null,
     /**
      * How many of the voice model's 0.256 s chunks heard a voice in the
-     * audio behind this text, when the phone's own Whisper scored it (see
-     * `WhisperResultFilter.isUnvoicedPhrase`). Null means nothing counted.
+     * audio behind this text, when the phone's own Whisper or the home
+     * computer scored it (see `WhisperResultFilter.isUnvoicedPhrase`). Null
+     * means nothing counted.
      */
     val voicedChunks: Int? = null,
     /**

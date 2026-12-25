@@ -581,7 +581,7 @@ public enum HomeServerMessage: Sendable, Equatable {
     case ready(model: String, release: String? = nil)
     case refused(code: String, detail: String)
     case reportSaved(name: String)
-    case text(utterance: Int, text: String, isFinal: Bool, confidence: Float?, segments: [WhisperSegmentSummary]?)
+    case text(utterance: Int, text: String, isFinal: Bool, confidence: Float?, segments: [WhisperSegmentSummary]?, voicedChunks: Int? = nil)
 
     public init?(json: String) {
         guard let data = json.data(using: .utf8),
@@ -615,7 +615,10 @@ public enum HomeServerMessage: Sendable, Equatable {
                     )
                 }
             }
-            self = .text(utterance: utterance, text: text, isFinal: isFinal, confidence: confidence, segments: segments)
+            // An older computer sends no count, and one nobody can read is no
+            // count either: nil, never 0, which says no voice was heard.
+            let voicedChunks = (object["voiced_chunks"] as? Int).flatMap { (0...Int(Int32.max)).contains($0) ? $0 : nil }
+            self = .text(utterance: utterance, text: text, isFinal: isFinal, confidence: confidence, segments: segments, voicedChunks: voicedChunks)
         default:
             return nil
         }

@@ -36,13 +36,14 @@ class SilencePhraseGuard(
             waitingForVoice = null
             return true
         }
-        val plausible = matched.size == 1 || isVoicedRepeat(matched, token.voicedChunks)
+        val voiced = isVoiced(matched, token.voicedChunks)
+        val plausible = matched.size == 1 || voiced
         if (token.utteranceID == shownPhraseLine && plausible) {
             lastPhraseAt = time
             return true
         }
         val stillThisLine = token.utteranceID == waitingForVoice
-        val cameBack = !stillThisLine && (lastPhraseAt?.let { time - it < QUIET_SECONDS } ?: false)
+        val cameBack = !voiced && !stillThisLine && (lastPhraseAt?.let { time - it < QUIET_SECONDS } ?: false)
         lastPhraseAt = time
         if (cameBack) {
             waitingForVoice = null
@@ -97,7 +98,7 @@ class SilencePhraseGuard(
         private val soundTags: Set<String> =
             setOf("מוזיקה", "שירה", "צחוק").map { WhisperResultFilter.normalize(it) }.toSet()
 
-        private fun isVoicedRepeat(matched: List<String>, voicedChunks: Int?): Boolean {
+        private fun isVoiced(matched: List<String>, voicedChunks: Int?): Boolean {
             if (voicedChunks == null || matched.first() in soundTags) return false
             if (matched.map { it.substringBefore(' ') }.toSet().size != 1) return false
             return voicedChunks >= MINIMUM_VOICED_CHUNKS_PER_PHRASE * matched.size

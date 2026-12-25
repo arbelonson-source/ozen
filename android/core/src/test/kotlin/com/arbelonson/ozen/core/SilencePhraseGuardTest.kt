@@ -116,9 +116,9 @@ class SilencePhraseGuardTest {
     }
 
     @Test
-    fun `a voiced repeat seconds after a shown thanks, or a lone thanks seconds after a shown repeat, is still a thanks coming back`() {
+    fun `a voiced repeat seconds after a shown thanks is somebody else's and shows, a lone thanks nobody counted the voice of is still one coming back`() {
         assertEquals(
-            listOf(true, false),
+            listOf(true, true),
             admitted(listOf(line("תודה", at = 0.0), line("תודה, תודה", voiced = 5, at = 5.0))),
         )
         assertEquals(
@@ -157,10 +157,10 @@ class SilencePhraseGuardTest {
     }
 
     @Test
-    fun `a repeated thanks hidden as coming back stays hidden on that line however much voice follows`() {
+    fun `a repeated thanks hidden as coming back shows once that line holds enough voice`() {
         val repeat = UUID.randomUUID()
         assertEquals(
-            listOf(true, false, false),
+            listOf(true, false, true),
             admitted(
                 listOf(
                     line("תודה", at = 0.0),

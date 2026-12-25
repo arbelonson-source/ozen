@@ -332,7 +332,7 @@ public actor HomeServerEngine: TranscriptionEngine {
             guard let message = HomeServerMessage(json: frame) else { continue }
             noteReply()
             if case .refused(let code, _) = message, !code.isEmpty { closedBecause = code }
-            guard case .text(let number, let received, let isFinal, let confidence, let segments) = message,
+            guard case .text(let number, let received, let isFinal, let confidence, let segments, let voicedChunks) = message,
                   !finished.contains(number)
             else { continue }
             let id = ids[number] ?? UUID()
@@ -340,10 +340,11 @@ public actor HomeServerEngine: TranscriptionEngine {
             // The same checks the phone's own model gets: the names list
             // read back in a quiet moment, a TV sign-off, a "thanks" the
             // model barely heard. A server that sends no segments gets its
-            // whole text checked as one, without Whisper's numbers.
+            // whole text checked as one, without Whisper's numbers; one
+            // that sends no voice count is judged as before it had one.
             let pass = filter.passText(
                 from: segments ?? [WhisperSegmentSummary(text: received, noSpeechProb: 0, avgLogprob: 0, compressionRatio: 1)],
-                voicedChunks: nil,
+                voicedChunks: voicedChunks,
                 echo: echo
             )
             let text = pass.text
@@ -365,7 +366,8 @@ public actor HomeServerEngine: TranscriptionEngine {
                 text: words,
                 isFinal: isFinal,
                 timestamp: Date().timeIntervalSince1970,
-                confidence: confidence
+                confidence: confidence,
+                voicedChunks: text.isEmpty ? nil : voicedChunks
             ))
         }
     }

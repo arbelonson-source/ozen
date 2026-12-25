@@ -137,7 +137,7 @@ class WhatTheServerSends(unittest.TestCase):
             class Words(T.NamesGPU):
                 async def transcribe(self, audio, language, prompt, final, hotwords=None, gate=True, beam=None):
                     await asyncio.sleep(0.01)
-                    return gpu["text"], gpu["confidence"], gpu["segments"]
+                    return gpu["text"], gpu["confidence"], gpu["segments"], gpu.get("voicedChunks")
 
             ws = run_session(hello, [*T.speech_frames(1.5), 0.6, json.dumps({"type": "end"})], Words(), 0.1)[0]
             sent = [json.loads(text) for text in ws.sent[1:]]
@@ -152,6 +152,17 @@ class WhatTheServerSends(unittest.TestCase):
         for case in table()["serverFrames"]:
             with self.subTest(case["name"]):
                 self.assertEqual(self.frames_for(case["scenario"]), [case["json"]])
+
+    def test_the_voice_count_is_the_only_thing_an_older_phone_does_not_know_in_a_text_frame(self):
+        known = {"type", "utterance", "text", "final", "confidence", "segments"}
+        counts = []
+        for case in table()["serverFrames"]:
+            if case["scenario"]["kind"] == "text":
+                frame = self.frames_for(case["scenario"])[0]
+                counts.append(frame.pop("voiced_chunks", None))
+                self.assertEqual(set(frame), known, case["name"])
+        self.assertIn(None, counts)
+        self.assertIn(0, counts)
 
     def test_the_version_in_ready_is_the_one_the_phones_say(self):
         self.assertEqual(S.PROTOCOL_VERSION, 1)
