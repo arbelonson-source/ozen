@@ -4983,7 +4983,9 @@ class CaptionPipeline(
                 return
             }
             if (soundsOnlyChosen) {
-                if (otherAppWait.attempts == 0) soundsOnlyAttempts = 0
+                // Taken again and again: opening it is not hearing with it, so it
+                // is called listening only once sound arrives.
+                if (otherAppWait.attempts == 0) soundsOnlyAttempts = 0 else soundsOnlyOutLong = true
                 val delaySeconds = otherAppWait.nextDelaySeconds()
                 cancelSoundsOnlyRetry()
                 soundsOnlyRetryTask = scope.launch {

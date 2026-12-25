@@ -97,7 +97,9 @@ class AlertNotifier(private val context: Context) {
 
     fun deliver(content: AlertNotificationContent, quiet: Boolean = false, showing: List<Pair<String?, Long>> = emptyList(), keepTime: Boolean = quiet): Delivery {
         val manager = context.getSystemService(NotificationManager::class.java)
-        val channelId = AwayAlerts.channelFor(content)
+        val alerts = manager.getNotificationChannel(CHANNEL_ID)
+        val own = AwayAlerts.channelFor(content)
+        val channelId = if (own != ALARM_CHANNEL_ID && manager.getNotificationChannel(own) == null && staysOnAlerts(alerts?.canBypassDnd() == true, alerts?.lockscreenVisibility)) CHANNEL_ID else own
         val alarm = channelId == ALARM_CHANNEL_ID
         val vibration = AwayAlerts.vibrationFor(content)
         // Alerts turned off in the phone's settings turns the sounds' own
@@ -107,7 +109,7 @@ class AlertNotifier(private val context: Context) {
         val channel = when (channelId) {
             ALARM_CHANNEL_ID -> alarmChannel()
             CHANNEL_ID -> alertsChannel(vibration)
-            else -> manager.getNotificationChannel(channelId) ?: soundsChannel(channelId, manager.getNotificationChannel(CHANNEL_ID))
+            else -> manager.getNotificationChannel(channelId) ?: soundsChannel(channelId, alerts)
         }
         manager.createNotificationChannel(channel)
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -224,6 +226,15 @@ class AlertNotifier(private val context: Context) {
                 enableVibration(true)
                 vibrationPattern = vibration.waveform().first
             }
+
+        /**
+         * A new channel can't take over that the person let Alerts through
+         * Do Not Disturb or hid it on a locked phone: Android leaves both to
+         * the person alone. A doorbell that used to come at night would go
+         * silent, so with either set the sounds stay on Alerts.
+         */
+        fun staysOnAlerts(alertsPassDoNotDisturb: Boolean, alertsOnLockScreen: Int?): Boolean =
+            alertsPassDoNotDisturb || alertsOnLockScreen == Notification.VISIBILITY_SECRET || alertsOnLockScreen == Notification.VISIBILITY_PRIVATE
 
         /**
          * The channel of the sounds that aren't urgent. These used to go

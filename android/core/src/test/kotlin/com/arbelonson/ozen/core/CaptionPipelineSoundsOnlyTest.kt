@@ -757,6 +757,23 @@ class CaptionPipelineSoundsOnlyTest {
     }
 
     @Test
+    fun `a microphone another app takes again and again is called listening only once it hears`() = runTest {
+        val detector = FakeSoundDetector()
+        val (pipeline, audio, _) = makePipeline(soundDetector = detector)
+        pipeline.listenForSoundsOnly(AppSettings.default)
+        audio.push(chunk())
+        assertTrue(eventually { detector.chunksSeen >= 1 })
+        repeat(2) {
+            pipeline.systemInterruptionChanged(true)
+            pipeline.systemInterruptionChanged(false)
+            assertTrue(eventually(within = 5.seconds) { pipeline.isListeningForSoundsOnly })
+        }
+        assertTrue(pipeline.soundsOnlyStartingAgain, "open, but nothing heard yet")
+        audio.push(chunk())
+        assertTrue(eventually(within = 10.seconds) { !pipeline.soundsOnlyStartingAgain })
+    }
+
+    @Test
     fun `a microphone that opens and dies each time is not called listening between the tries`() = runTest {
         val audio = FakeAudioCapturer().apply { captureFlow = { emptyFlow() } }
         val (pipeline, _, _) = makePipeline(audio = audio, soundDetector = FakeSoundDetector())
