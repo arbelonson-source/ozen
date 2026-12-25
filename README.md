@@ -195,7 +195,8 @@ Open a section for the details.
   - Long stretches of speech broken into short paragraphs at sentence
     ends.
   - The screen stays awake while listening (and locks as usual after a
-    quarter hour with nothing said, while captions and alerts carry on).
+    quarter hour with nothing said, while captions and alerts carry on; on a
+    charger it stays on).
   - Auto-scroll that stops when you scroll up to re-read, with a "To the
     last line" (la-shura ha-achrona) pill that turns into a count of the
     lines said meanwhile, like "3 new lines".

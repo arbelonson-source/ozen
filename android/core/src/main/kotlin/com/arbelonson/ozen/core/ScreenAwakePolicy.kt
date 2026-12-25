@@ -8,10 +8,11 @@ object ScreenAwakePolicy {
         keepAwakeWhileListening: Boolean,
         lastActivityAt: Double? = null,
         now: Double = 0.0,
+        isOnCharger: Boolean = false,
     ): Boolean {
         if (phase.isTransitioning) return true
         if (!(phase.isListening && keepAwakeWhileListening)) return false
-        if (lastActivityAt == null) return true
+        if (lastActivityAt == null || isOnCharger) return true
         return now - lastActivityAt < quietLockSeconds
     }
 }
