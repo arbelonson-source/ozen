@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import android.app.Notification
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.BackgroundAlertPolicy
@@ -20,6 +21,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -51,6 +53,15 @@ class AwayAlertsTest {
         val quiet = AppSettings.default.also { it.quietHours = QuietHours(isEnabled = true, startHour = 0, endHour = 0) }
         assertEquals(emptyList(), away.forWords(listOf(hit(UUID.randomUUID())), "Grandma", appIsActive = false, quiet, now, 0))
         assertEquals(1, away.forWords(listOf(hit(UUID.randomUUID())), "Grandma", appIsActive = false, AppSettings.default, now, 0).size)
+    }
+
+    @Test
+    fun `sounds stay on Alerts when it passes Do Not Disturb or is hidden on a locked phone`() {
+        assertTrue(AlertNotifier.staysOnAlerts(alertsPassDoNotDisturb = true, alertsOnLockScreen = null))
+        assertTrue(AlertNotifier.staysOnAlerts(alertsPassDoNotDisturb = false, alertsOnLockScreen = Notification.VISIBILITY_SECRET))
+        assertTrue(AlertNotifier.staysOnAlerts(alertsPassDoNotDisturb = false, alertsOnLockScreen = Notification.VISIBILITY_PRIVATE))
+        assertFalse(AlertNotifier.staysOnAlerts(alertsPassDoNotDisturb = false, alertsOnLockScreen = -1_000))
+        assertFalse(AlertNotifier.staysOnAlerts(alertsPassDoNotDisturb = false, alertsOnLockScreen = null))
     }
 
     private fun sound(identifier: String) = SoundAlert(event = SoundEventCatalog.event(identifier)!!, confidence = 0.9, timestamp = now)

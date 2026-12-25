@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -154,6 +155,26 @@ class AwayAlertsDeviceTest {
         assertEquals(AlertNotifier.OTHER_SOUNDS_CHANNEL_ID, thunder.channelId)
         assertArrayEquals(AlertVibration.pattern(SoundEvent.Importance.Medium).waveform().first, manager.getNotificationChannel(thunder.channelId).vibrationPattern)
     }
+
+    // Only the person can let a channel through Do Not Disturb, so a doorbell
+    // moved to a new channel went silent at night after the update.
+    @Test
+    fun aDoorbellStaysOnTheAlertsThatPassDoNotDisturb() {
+        shell("cmd notification allow_dnd ${context.packageName}")
+        try {
+            manager.deleteNotificationChannel(AlertNotifier.IMPORTANT_SOUNDS_CHANNEL_ID)
+            manager.createNotificationChannel(AlertNotifier.alertsChannel().apply { setBypassDnd(true) })
+            assertTrue(manager.getNotificationChannel(AlertNotifier.CHANNEL_ID).canBypassDnd())
+            assertEquals(AlertNotifier.CHANNEL_ID, postedWhileAway("door_bell").channelId)
+            assertNull(manager.getNotificationChannel(AlertNotifier.IMPORTANT_SOUNDS_CHANNEL_ID))
+        } finally {
+            manager.createNotificationChannel(AlertNotifier.alertsChannel().apply { setBypassDnd(false) })
+            shell("cmd notification disallow_dnd ${context.packageName}")
+        }
+        assertEquals(AlertNotifier.IMPORTANT_SOUNDS_CHANNEL_ID, postedWhileAway("door_bell").channelId)
+    }
+
+    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
 
     // An update must not make a phone ring that the person had made silent.
     @Test

@@ -137,6 +137,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class CaptionSession(
@@ -512,8 +514,8 @@ class CaptionSession(
      * instead of ending the app the same way. Only done after such a crash,
      * never on an ordinary start.
      */
-    suspend fun removeDamagedAfterCrash() {
-        val crashed = loadCrash.showing.value?.crashed ?: return
+    suspend fun removeDamagedAfterCrash() = crashedModelCheck.withLock {
+        val crashed = loadCrash.showing.value?.crashed ?: return@withLock
         DamagedModelCleanup(PhoneModelDownloader(File(modelFolder, crashed.file), crashed.source, modelFetcher)).run {
             note("${crashed.file} did not match the published file after the app was ended while it set up; removed")
             loadCrash.dismiss()
@@ -521,6 +523,8 @@ class CaptionSession(
             damagedModelNotice.value = true
         }
     }
+
+    private val crashedModelCheck = Mutex()
 
     private var screensInFront = 0
     private var screenHasFocus = false
@@ -1041,6 +1045,9 @@ class CaptionSession(
             return
         }
         scope.launch {
+            // "Try again" takes the card away while its model may still be
+            // checked: a damaged file opened then ends the app once more.
+            removeDamagedAfterCrash()
             val current = chosenSettings()
             when (pipeline.phase) {
                 PipelinePhase.Idle -> pipeline.start(current)
