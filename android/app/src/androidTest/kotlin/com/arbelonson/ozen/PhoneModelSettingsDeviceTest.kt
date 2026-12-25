@@ -69,7 +69,7 @@ class PhoneModelSettingsDeviceTest {
             it.whisperModelVariant = before.whisperModelVariant
             it.engine = before.engine
         }
-        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("settings put system font_scale 1.0")).close()
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("settings put system font_scale 1.0")).use { it.readBytes() }
     }
 
     private fun openSection() {
