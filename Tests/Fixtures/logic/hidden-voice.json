@@ -1,0 +1,871 @@
+{
+ "about": "Cases for who is certainly a person whose captions are turned off, read by OzenKitTests (HiddenVoiceSharedCasesTests, Swift) and core HiddenVoiceSharedCasesTest (Kotlin). bar: the numbers both phones must hold. windows: saved are the saved voice prints (hidden = this print's own switch; a person is hidden only when every print of that name is), unnamed are the unnamed voices of this conversation, window is the voice print of one stretch of sound; named, when given, is the name EmbeddingClusterer puts on that window at separation 0.45 with only the saved prints enrolled (a guest carries a saved name from 0.20 up, which is why the name must not decide); expect is hidden, someoneElse or unsure. scores: the same answer from two numbers, the best likeness to a hidden person's print and the best likeness to any other voice (null = no other voice known, \"nan\" = not a number). lines: the answers for the windows of one line in order, whether the line is over, and the seconds since its first text; expect is hide, show (someone else was heard: never hidden), wait, or unsure (out of time: shown unless a later rule says otherwise).",
+ "bar": {
+  "hidden": 0.5,
+  "lead": 0.15,
+  "someoneElse": 0.35,
+  "windowsInARow": 2,
+  "longestWait": 4.0
+ },
+ "windows": [
+  {
+   "note": "a guest 0.30 like the hidden person carries their name today, and is still someone else",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.3,
+    0.953939,
+    0.0,
+    0.0
+   ],
+   "named": "Mom",
+   "expect": "someoneElse"
+  },
+  {
+   "note": "a guest 0.20 like the hidden person carries their name today, and is someone else",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.21,
+    0.977701,
+    0.0,
+    0.0
+   ],
+   "named": "Mom",
+   "expect": "someoneElse"
+  },
+  {
+   "note": "a guest 0.40 like the hidden person carries their name, and is unsure",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.4,
+    0.916515,
+    0.0,
+    0.0
+   ],
+   "named": "Mom",
+   "expect": "unsure"
+  },
+  {
+   "note": "0.47 is a match for the name and not enough to hide",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.47,
+    0.882666,
+    0.0,
+    0.0
+   ],
+   "named": "Mom",
+   "expect": "unsure"
+  },
+  {
+   "note": "0.70 like the hidden person with nobody else known",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.7,
+    0.714143,
+    0.0,
+    0.0
+   ],
+   "named": "Mom",
+   "expect": "hidden"
+  },
+  {
+   "note": "a saved daughter 0.10 behind: no clear lead",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "name": "Dana",
+     "hidden": false,
+     "v": [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.7,
+    0.6,
+    0.387298,
+    0.0
+   ],
+   "expect": "unsure"
+  },
+  {
+   "note": "a saved daughter 0.20 behind: a clear lead",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "name": "Dana",
+     "hidden": false,
+     "v": [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.7,
+    0.5,
+    0.509902,
+    0.0
+   ],
+   "expect": "hidden"
+  },
+  {
+   "note": "the saved daughter scores higher",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "name": "Dana",
+     "hidden": false,
+     "v": [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.55,
+    0.6,
+    0.580948,
+    0.0
+   ],
+   "named": "Dana",
+   "expect": "someoneElse"
+  },
+  {
+   "note": "two saved people almost equal",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "name": "Dana",
+     "hidden": false,
+     "v": [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.62,
+    0.61,
+    0.493457,
+    0.0
+   ],
+   "expect": "unsure"
+  },
+  {
+   "note": "an unnamed voice of this conversation scores higher",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "unnamed": [
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "window": [
+    0.6,
+    0.75,
+    0.278388,
+    0.0
+   ],
+   "expect": "someoneElse"
+  },
+  {
+   "note": "an unnamed voice of this conversation is 0.10 behind",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "unnamed": [
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "window": [
+    0.7,
+    0.6,
+    0.387298,
+    0.0
+   ],
+   "expect": "unsure"
+  },
+  {
+   "note": "an unnamed voice far behind does not stop it",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "unnamed": [
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "window": [
+    0.8,
+    0.1,
+    0.591608,
+    0.0
+   ],
+   "expect": "hidden"
+  },
+  {
+   "note": "two prints of the hidden person: the nearer one counts",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.7,
+    0.3,
+    0.648074,
+    0.0
+   ],
+   "expect": "hidden"
+  },
+  {
+   "note": "one print hidden and one shown is a shown person",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "name": "Mom",
+     "hidden": false,
+     "v": [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.9,
+    0.1,
+    0.424264,
+    0.0
+   ],
+   "expect": "someoneElse"
+  },
+  {
+   "note": "two hidden people need no lead over each other",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "name": "Grandma",
+     "hidden": true,
+     "v": [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.62,
+    0.61,
+    0.493457,
+    0.0
+   ],
+   "expect": "hidden"
+  },
+  {
+   "note": "a hidden print of another length cannot be compared",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.9,
+    0.43589,
+    0.0,
+    0.0
+   ],
+   "expect": "someoneElse"
+  },
+  {
+   "note": "a shown print of another length is no rival",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "name": "Dana",
+     "hidden": false,
+     "v": [
+      1.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.7,
+    0.714143,
+    0.0,
+    0.0
+   ],
+   "expect": "hidden"
+  },
+  {
+   "note": "a silent window",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "expect": "someoneElse"
+  },
+  {
+   "note": "nobody saved",
+   "saved": [],
+   "window": [
+    0.9,
+    0.43589,
+    0.0,
+    0.0
+   ],
+   "expect": "someoneElse"
+  },
+  {
+   "note": "nobody hidden",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": false,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    0.9,
+    0.43589,
+    0.0,
+    0.0
+   ],
+   "named": "Mom",
+   "expect": "someoneElse"
+  },
+  {
+   "note": "the opposite voice",
+   "saved": [
+    {
+     "name": "Mom",
+     "hidden": true,
+     "v": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "window": [
+    -1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "expect": "someoneElse"
+  }
+ ],
+ "scores": [
+  {
+   "note": "exactly at the bar",
+   "hidden": 0.5,
+   "other": null,
+   "expect": "hidden"
+  },
+  {
+   "note": "just under the bar",
+   "hidden": 0.49,
+   "other": null,
+   "expect": "unsure"
+  },
+  {
+   "note": "exactly at the lower bar is unsure",
+   "hidden": 0.35,
+   "other": null,
+   "expect": "unsure"
+  },
+  {
+   "note": "just under the lower bar",
+   "hidden": 0.34,
+   "other": null,
+   "expect": "someoneElse"
+  },
+  {
+   "note": "a lead of 0.16",
+   "hidden": 0.66,
+   "other": 0.5,
+   "expect": "hidden"
+  },
+  {
+   "note": "a lead of 0.14",
+   "hidden": 0.64,
+   "other": 0.5,
+   "expect": "unsure"
+  },
+  {
+   "note": "a tie is unsure",
+   "hidden": 0.7,
+   "other": 0.7,
+   "expect": "unsure"
+  },
+  {
+   "note": "the other voice ahead by a hair",
+   "hidden": 0.7,
+   "other": 0.71,
+   "expect": "someoneElse"
+  },
+  {
+   "note": "a rival that is the opposite voice",
+   "hidden": 0.55,
+   "other": -0.2,
+   "expect": "hidden"
+  },
+  {
+   "note": "a very high score with a rival close behind",
+   "hidden": 0.95,
+   "other": 0.85,
+   "expect": "unsure"
+  },
+  {
+   "note": "a score that is not a number",
+   "hidden": "nan",
+   "other": null,
+   "expect": "someoneElse"
+  },
+  {
+   "note": "a rival score that is not a number",
+   "hidden": 0.8,
+   "other": "nan",
+   "expect": "unsure"
+  }
+ ],
+ "lines": [
+  {
+   "note": "no window yet",
+   "windows": [],
+   "ended": false,
+   "waited": 0.0,
+   "expect": "wait"
+  },
+  {
+   "note": "no window and the line is over",
+   "windows": [],
+   "ended": true,
+   "waited": 0.5,
+   "expect": "unsure"
+  },
+  {
+   "note": "no window after 3.9 s",
+   "windows": [],
+   "ended": false,
+   "waited": 3.9,
+   "expect": "wait"
+  },
+  {
+   "note": "no window after 4 s",
+   "windows": [],
+   "ended": false,
+   "waited": 4.0,
+   "expect": "unsure"
+  },
+  {
+   "note": "one clear window is not enough while the line runs",
+   "windows": [
+    "hidden"
+   ],
+   "ended": false,
+   "waited": 1.0,
+   "expect": "wait"
+  },
+  {
+   "note": "one clear window is not enough when the line is over",
+   "windows": [
+    "hidden"
+   ],
+   "ended": true,
+   "waited": 1.0,
+   "expect": "unsure"
+  },
+  {
+   "note": "one clear window after 4 s",
+   "windows": [
+    "hidden"
+   ],
+   "ended": false,
+   "waited": 4.0,
+   "expect": "unsure"
+  },
+  {
+   "note": "two clear windows in a row",
+   "windows": [
+    "hidden",
+    "hidden"
+   ],
+   "ended": false,
+   "waited": 2.0,
+   "expect": "hide"
+  },
+  {
+   "note": "two clear windows, line over",
+   "windows": [
+    "hidden",
+    "hidden"
+   ],
+   "ended": true,
+   "waited": 2.0,
+   "expect": "hide"
+  },
+  {
+   "note": "two clear windows stay hidden after 4 s",
+   "windows": [
+    "hidden",
+    "hidden"
+   ],
+   "ended": false,
+   "waited": 9.0,
+   "expect": "hide"
+  },
+  {
+   "note": "three clear windows",
+   "windows": [
+    "hidden",
+    "hidden",
+    "hidden"
+   ],
+   "ended": false,
+   "waited": 4.5,
+   "expect": "hide"
+  },
+  {
+   "note": "someone else in the first window",
+   "windows": [
+    "someoneElse"
+   ],
+   "ended": false,
+   "waited": 0.2,
+   "expect": "show"
+  },
+  {
+   "note": "the hidden person then someone else",
+   "windows": [
+    "hidden",
+    "hidden",
+    "someoneElse"
+   ],
+   "ended": false,
+   "waited": 4.0,
+   "expect": "show"
+  },
+  {
+   "note": "someone else then the hidden person",
+   "windows": [
+    "someoneElse",
+    "hidden",
+    "hidden"
+   ],
+   "ended": true,
+   "waited": 4.0,
+   "expect": "show"
+  },
+  {
+   "note": "someone else in the middle",
+   "windows": [
+    "hidden",
+    "someoneElse",
+    "hidden",
+    "hidden"
+   ],
+   "ended": false,
+   "waited": 5.0,
+   "expect": "show"
+  },
+  {
+   "note": "unsure only",
+   "windows": [
+    "unsure"
+   ],
+   "ended": false,
+   "waited": 1.0,
+   "expect": "wait"
+  },
+  {
+   "note": "unsure only, line over",
+   "windows": [
+    "unsure",
+    "unsure"
+   ],
+   "ended": true,
+   "waited": 3.0,
+   "expect": "unsure"
+  },
+  {
+   "note": "an unsure window between two clear ones",
+   "windows": [
+    "hidden",
+    "unsure",
+    "hidden"
+   ],
+   "ended": false,
+   "waited": 3.5,
+   "expect": "wait"
+  },
+  {
+   "note": "an unsure window between two clear ones, line over",
+   "windows": [
+    "hidden",
+    "unsure",
+    "hidden"
+   ],
+   "ended": true,
+   "waited": 3.5,
+   "expect": "unsure"
+  },
+  {
+   "note": "unsure then two clear windows",
+   "windows": [
+    "unsure",
+    "hidden",
+    "hidden"
+   ],
+   "ended": true,
+   "waited": 4.2,
+   "expect": "unsure"
+  },
+  {
+   "note": "two clear windows then an unsure one",
+   "windows": [
+    "hidden",
+    "hidden",
+    "unsure"
+   ],
+   "ended": false,
+   "waited": 3.9,
+   "expect": "wait"
+  },
+  {
+   "note": "two clear windows then an unsure one, after 4 s",
+   "windows": [
+    "hidden",
+    "hidden",
+    "unsure"
+   ],
+   "ended": false,
+   "waited": 4.4,
+   "expect": "unsure"
+  },
+  {
+   "note": "unsure and someone else",
+   "windows": [
+    "unsure",
+    "someoneElse"
+   ],
+   "ended": false,
+   "waited": 1.0,
+   "expect": "show"
+  }
+ ]
+}
