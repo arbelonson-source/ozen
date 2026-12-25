@@ -3561,11 +3561,12 @@ class CaptionPipeline(
         // for what they say now as they are shown, and the second does not
         // ring for it again.
         val alreadyAlerted = ArrayList<KeywordMatch>()
+        val firstOfTail = HebrewText.captionWordStarts(head.text).size
         keywordHits = keywordHits.map { hit ->
-            if (hit.segmentID != line || hit.match.wordIndex < shownCut) {
+            if (hit.segmentID != line || hit.match.wordIndex < firstOfTail) {
                 hit
             } else {
-                val moved = hit.match.copy(wordIndex = hit.match.wordIndex - shownCut)
+                val moved = hit.match.copy(wordIndex = hit.match.wordIndex - firstOfTail)
                 alreadyAlerted.add(moved)
                 hit.copy(segmentID = tailID, match = moved)
             }

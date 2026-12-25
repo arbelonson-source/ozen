@@ -560,6 +560,32 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(pipeline.keywordHits.count == 1)
     }
 
+    @Test("after a word with a hyphen the first person's name stays on their line, and the second person's own call is told")
+    func hyphenBeforeTheSplit() async throws {
+        for (first, second, told) in [
+            ("Tel-Aviv Dana", "where are you", 0),
+            ("the well-known doctor", "please call Dana", 1),
+        ] {
+            var settings = AppSettings.default
+            settings.languageCode = "en"
+            settings.keywordAlerts = [KeywordAlert(phrase: "Dana")]
+            let (pipeline, engine, audio) = await start(settings: settings)
+            defer { pipeline.stop() }
+            let id = await startLine(pipeline, engine, audio, text: first, voice: voiceA)
+            engine.emit(token(id, first + " " + second))
+            #expect(await eventually { pipeline.keywordHits.count == 1 })
+            audio.push(voiceB)
+            audio.push(voiceB)
+            #expect(await eventually { pipeline.segments.count == 2 })
+            #expect(pipeline.segments.map(\.text) == [first, second])
+            #expect(pipeline.keywordHits.map(\.segmentID) == [pipeline.segments[safe: told]?.id], "\(first)")
+            #expect(pipeline.keywordHits.map(\.match.wordIndex) == [2], "\(first)")
+            engine.emit(token(id, first + " " + second + " Dana"))
+            #expect(await eventually { pipeline.segments[safe: 1]?.text == second + " Dana" })
+            #expect(await eventually { pipeline.keywordHits.count == 2 }, "\(first): the second person's call is not told")
+        }
+    }
+
     @Test("a keyword that arrives with the words that complete a waiting split is read on the lines after the split")
     func keywordScanAfterRetriedSplit() async throws {
         var settings = AppSettings.default

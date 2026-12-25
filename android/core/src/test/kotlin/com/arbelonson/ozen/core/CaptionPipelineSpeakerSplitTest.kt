@@ -579,6 +579,34 @@ class CaptionPipelineSpeakerSplitTest {
     }
 
     @Test
+    fun `after a word with a hyphen the first person's name stays on their line, and the second person's own call is told`() = runTest {
+        for ((first, second, told) in listOf(
+            Triple("Tel-Aviv Dana", "where are you", 0),
+            Triple("the well-known doctor", "please call Dana", 1),
+        )) {
+            val engine = FakeEngine()
+            val audio = FakeAudioCapturer()
+            val pipeline = captionPipeline(audio = audio, engineFactory = { engine }, now = { 1_000.0 })
+            pipeline.start(AppSettings.default.apply { keywordAlerts = listOf(KeywordAlert(phrase = "Dana")) })
+            val id = UUID.randomUUID()
+
+            engine.say(id, first)
+            audio.window(voiceA)
+            engine.say(id, "$first $second")
+            engine.say(id, "$first $second")
+            audio.window(voiceB)
+            audio.window(voiceB)
+
+            assertEquals(listOf(first, second), pipeline.segments.map { it.text })
+            assertEquals(listOf(pipeline.segments[told].id), pipeline.keywordHits.map { it.segmentID }, first)
+            assertEquals(listOf(2), pipeline.keywordHits.map { it.match.wordIndex }, first)
+            engine.say(id, "$first $second Dana")
+            assertEquals(2, pipeline.keywordHits.size, "$first: the second person's call is not told")
+            pipeline.stop()
+        }
+    }
+
+    @Test
     fun `a keyword said in the second half moves its highlight and alerts once`() = runTest {
         val engine = FakeEngine()
         val audio = FakeAudioCapturer()

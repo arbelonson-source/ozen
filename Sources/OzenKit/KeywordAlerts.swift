@@ -145,6 +145,26 @@ public enum HebrewText {
     /// Hyphen, Hebrew maqaf, hyphen variants, en and em dashes, slash.
     static let wordJoiners: Set<Unicode.Scalar> = ["-", "\u{05BE}", "\u{2010}", "\u{2011}", "\u{2013}", "\u{2014}", "/"]
 
+    /// Where each word of a caption starts, split the way the matcher splits
+    /// a line, so a `KeywordMatch`'s `wordIndex` is a place in this list. A
+    /// hyphen parts two words here: counted at spaces alone, every word
+    /// after "Tel-Aviv" is one place off.
+    static func captionWordStarts(in text: String) -> [String.Index] {
+        var starts: [String.Index] = []
+        var inWord = false
+        for index in text.unicodeScalars.indices {
+            let scalar = text.unicodeScalars[index]
+            if directionMarks.contains(scalar) { continue }
+            if scalar.properties.isWhitespace || wordJoiners.contains(scalar) {
+                inWord = false
+            } else if !inWord {
+                inWord = true
+                starts.append(index)
+            }
+        }
+        return starts
+    }
+
     /// Turns characters that join two words into spaces, so a hyphenated
     /// "Tel-Aviv", the same with a maqaf (the Hebrew dash) in place of the
     /// hyphen, and a plain "Tel Aviv" all split into the same two words. Must

@@ -247,6 +247,29 @@ object HebrewText {
     /** Hyphen, Hebrew maqaf, hyphen variants, en and em dashes, slash. */
     internal val wordJoiners: Set<Int> = setOf('-'.code, 0x05BE, 0x2010, 0x2011, 0x2013, 0x2014, '/'.code)
 
+    /**
+     * Where each word of a caption starts, split the way the matcher splits a
+     * line, so a [KeywordMatch.wordIndex] is a place in this list. A hyphen
+     * parts two words here: counted at spaces alone, every word after
+     * "Tel-Aviv" is one place off.
+     */
+    internal fun captionWordStarts(text: String): List<Int> {
+        val starts = ArrayList<Int>()
+        var inWord = false
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            if (isKeywordWhitespace(codePoint) || isWordJoiner(codePoint)) {
+                inWord = false
+            } else if (!inWord && !isDirectionMark(codePoint)) {
+                inWord = true
+                starts.add(index)
+            }
+            index += Character.charCount(codePoint)
+        }
+        return starts
+    }
+
     /** Whether [codePoint] is one of [wordJoiners], without boxing it. */
     internal fun isWordJoiner(codePoint: Int): Boolean = when (codePoint) {
         '-'.code, 0x05BE, 0x2010, 0x2011, 0x2013, 0x2014, '/'.code -> true

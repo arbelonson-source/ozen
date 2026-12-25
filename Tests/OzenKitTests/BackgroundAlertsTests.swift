@@ -133,6 +133,33 @@ struct BackgroundAlertPolicyTests {
         #expect(cut.dropLast().hasSuffix("מילה"))
     }
 
+    private struct ExcerptTable: Decodable {
+        struct Case: Decodable {
+            let name: String
+            let names: [String]
+            let text: String
+            let mention: Int
+            let shown: String
+        }
+
+        let cases: [Case]
+    }
+
+    @Test("a long line is quoted where the name was said, the same on both phones")
+    func quotesThePartWithTheName() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/logic/alert-excerpt.json")
+        let table = try JSONDecoder().decode(ExcerptTable.self, from: Data(contentsOf: file))
+        #expect(table.cases.count >= 9)
+        for item in table.cases {
+            let matches = KeywordAlertMatcher(alerts: item.names.map { KeywordAlert(phrase: $0) }).matches(in: item.text)
+            let match = try #require(matches[safe: item.mention], "\(item.name)")
+            var policy = BackgroundAlertPolicy()
+            let hit = KeywordHit(segmentID: UUID(), match: match, timestamp: 0)
+            let body = try #require(policy.notification(for: hit, lineText: item.text, appIsActive: false, now: 0)?.body)
+            #expect(HebrewText.removingDirectionMarks(body) == item.shown, "\(item.name)")
+        }
+    }
+
     @Test("a phone number quoted in a keyword notification reads left to right on the lock screen, as on the caption screen")
     func numbersIsolatedInBody() {
         var policy = BackgroundAlertPolicy()

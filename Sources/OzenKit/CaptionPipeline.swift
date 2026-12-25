@@ -3299,7 +3299,7 @@ public final class CaptionPipeline {
         if let shown = previously?.speakerClusterID { kept.speakerClusterID = shown }
         // Before either half is shown, and so read for saved words: the
         // second does not ring again for one the whole line said.
-        moveKeywordHits(from: line, to: rest, cut: shownCut)
+        moveKeywordHits(from: line, to: newID, cut: HebrewText.captionWordStarts(in: kept.text).count)
         show(kept, previously: previously)
         show(rest, previously: nil, isNew: true)
         stats.hasOpenLine = stabilizer.hasOpenLine
@@ -3352,9 +3352,7 @@ public final class CaptionPipeline {
         })
     }
 
-    private func moveKeywordHits(from line: UUID, to rest: TranscriptSegment, cut: Int) {
-        guard !keywordReader.matches(inLiveText: rest.text, with: keywordMatcher).isEmpty else { return }
-        let newID = rest.id
+    private func moveKeywordHits(from line: UUID, to newID: UUID, cut: Int) {
         var alreadyAlerted: [KeywordMatch] = []
         keywordHits = keywordHits.map { hit in
             guard hit.segmentID == line, hit.match.wordIndex >= cut else { return hit }

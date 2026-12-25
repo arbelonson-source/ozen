@@ -1,6 +1,10 @@
 package com.arbelonson.ozen.core
 
 import java.util.UUID
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -205,5 +209,20 @@ class BackgroundAlertPolicyTest {
         assertTrue(BackgroundAlertPolicy.isAwayAlertTag(said?.identifier))
         assertFalse(BackgroundAlertPolicy.isAwayAlertTag(null))
         assertFalse(BackgroundAlertPolicy.isAwayAlertTag(BackgroundAlertPolicy.testNotification.identifier))
+    }
+
+    @Test
+    fun `a long line is quoted where the name was said, the same on both phones`() {
+        val file = java.io.File(System.getProperty("ozen.fixtures"), "logic/alert-excerpt.json")
+        val cases = Json.parseToJsonElement(file.readText(Charsets.UTF_8)).jsonObject.getValue("cases").jsonArray.map { it.jsonObject }
+        assertTrue(cases.size >= 9)
+        for (item in cases) {
+            fun text(key: String) = item.getValue(key).jsonPrimitive.content
+            val alerts = item.getValue("names").jsonArray.map { KeywordAlert(phrase = it.jsonPrimitive.content) }
+            val match = KeywordAlertMatcher(alerts).matches(text("text"))[text("mention").toInt()]
+            val hit = KeywordHit(segmentID = UUID.randomUUID(), match = match, timestamp = 0.0)
+            val body = BackgroundAlertPolicy().notification(hit, text("text"), appIsActive = false, now = 0.0)!!.body
+            assertEquals(text("shown"), HebrewText.removingDirectionMarks(body), text("name"))
+        }
     }
 }

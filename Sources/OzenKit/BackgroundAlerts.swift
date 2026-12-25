@@ -141,7 +141,7 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
             // On the lock screen too, a line opening with an English word
             // would otherwise read out of order, and a phone number said in
             // it would read from its last group ("4567 123 050").
-            body: Self.rightToLeft(CaptionLayout.isolatingNumbers(Self.excerpt(lineText))),
+            body: Self.rightToLeft(CaptionLayout.isolatingNumbers(Self.excerpt(lineText, around: hit.match))),
             threadIdentifier: "keywords",
             isUrgent: false
         )
@@ -181,6 +181,27 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
 
     private static func rightToLeft(_ text: String) -> String {
         CaptionLayout.marked(text)
+    }
+
+    /// `excerpt` with the word that was said in it. A long line was quoted
+    /// from its start, so the lock screen could show 120 letters of other
+    /// talk and not the call. A name early in the line still gives its
+    /// start; otherwise the quote starts a few words before the name.
+    static func excerpt(_ text: String, around match: KeywordMatch, limit: Int = 120) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let starts = HebrewText.captionWordStarts(in: trimmed)
+        guard trimmed.count > limit, starts.indices.contains(match.wordIndex) else { return excerpt(trimmed, limit: limit) }
+        let word = starts[match.wordIndex]
+        // Chinese is written without spaces: the word is the whole run.
+        let name = trimmed.range(of: match.matchedText, options: .literal, range: word..<trimmed.endIndex)?.lowerBound ?? word
+        let offset = trimmed[..<name].count
+        guard offset + match.matchedText.count > limit - 20 else { return excerpt(trimmed, limit: limit) }
+        let from = max(0, min(offset - 40, trimmed.count - limit))
+        var start = trimmed.index(trimmed.startIndex, offsetBy: from)
+        if from > 0, let space = trimmed[trimmed.index(before: start)..<name].firstIndex(of: " ") {
+            start = trimmed.index(after: space)
+        }
+        return "…" + excerpt(String(trimmed[start...]), limit: limit)
     }
 
     /// Notification bodies get cut off by the system anyway; cut at a word

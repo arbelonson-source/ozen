@@ -73,7 +73,7 @@ class BackgroundAlertPolicy(
             // On the lock screen too, a line opening with an English word
             // would otherwise read out of order, and a phone number said in
             // it would read from its last group ("4567 123 050").
-            body = rightToLeft(CaptionLayout.isolatingNumbers(excerpt(lineText))),
+            body = rightToLeft(CaptionLayout.isolatingNumbers(excerpt(lineText, hit.match))),
             threadIdentifier = "keywords",
             isUrgent = false,
         )
@@ -151,6 +151,35 @@ class BackgroundAlertPolicy(
             CaptionLayout.marked(text)
 
         private fun isPlainSpace(character: Char): Boolean = character.isWhitespace() && character != '\n' && character != '\r'
+
+        /**
+         * [excerpt] with the word that was said in it. A long line was quoted
+         * from its start, so the lock screen could show 120 letters of other
+         * talk and not the call. A name early in the line still gives its
+         * start; otherwise the quote starts a few words before the name.
+         */
+        internal fun excerpt(text: String, match: KeywordMatch, limit: Int = 120): String {
+            val trimmed = text.trim { it.isWhitespace() }
+            val word = HebrewText.captionWordStarts(trimmed).getOrNull(match.wordIndex) ?: return excerpt(trimmed, limit)
+            // Chinese is written without spaces: the word is the whole run.
+            val name = trimmed.indexOf(match.matchedText, word).takeIf { it >= 0 } ?: word
+            val before = letterStarts(trimmed.substring(0, name))
+            val total = before.size + letterStarts(trimmed.substring(name)).size
+            if (total <= limit || before.size + letterStarts(match.matchedText).size <= limit - 20) return excerpt(trimmed, limit)
+            val from = minOf(before.size - 40, total - limit).coerceAtLeast(0)
+            var start = before.getOrElse(from) { name }
+            if (from > 0) {
+                val space = trimmed.indexOf(' ', before[from - 1])
+                if (space in 0 until name) start = space + 1
+            }
+            return "…" + excerpt(trimmed.substring(start), limit)
+        }
+
+        private fun letterStarts(text: String): List<Int> {
+            val boundaries = BreakIterator.getCharacterInstance(Locale.ROOT)
+            boundaries.setText(text)
+            return generateSequence(boundaries.first()) { boundaries.next() }.takeWhile { it != BreakIterator.DONE && it < text.length }.toList()
+        }
 
         // Notification bodies get cut off by the system anyway; cut at a
         // word so the reader sees whole words and an ellipsis.
