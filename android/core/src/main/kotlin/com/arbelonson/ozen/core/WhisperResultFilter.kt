@@ -366,8 +366,10 @@ class WhisperResultFilter(
         val entries = candidates.map { echo.entriesReadBack(stripSpecialTokens(it.text)) }
         val alone = null !in entries
         val said = entries.sumOf { it ?: 0 }
+        val otherWords = candidates.indices.filter { entries[it] == null }
+            .sumOf { index -> normalize(stripSpecialTokens(candidates[index].text)).split(' ').count { it.isNotEmpty() } }
         val kept = candidates.filterIndexed { index, segment ->
-            val readBack = entries[index] != null && isReadBack(segment, said, alone, voicedChunks, echo)
+            val readBack = entries[index] != null && isReadBack(segment, said, alone, otherWords, voicedChunks, echo)
             if (readBack) dropped.add(DropReason.NamesList)
             !readBack
         }
@@ -396,15 +398,19 @@ class WhisperResultFilter(
      * of, needs only what a lone phrase does ([isUnvoicedPhrase]), and with
      * the longer count it stays even from an unsure model, as any other shout
      * in a noisy room does.
+     *
+     * With other speech in the pass, that speech used some of the voice: in 72
+     * read sentences a word held 1.7 chunks, and nine in ten sentences no more
+     * than 2.1 a word. What is left over two a word is the call's.
      */
-    private fun isReadBack(segment: WhisperSegmentSummary, said: Int, alone: Boolean, voicedChunks: Int?, echo: PromptEchoDetector): Boolean {
+    private fun isReadBack(segment: WhisperSegmentSummary, said: Int, alone: Boolean, otherWords: Int, voicedChunks: Int?, echo: PromptEchoDetector): Boolean {
         val text = stripSpecialTokens(segment.text)
         val calledOut = PromptEchoDetector.isCalledOut(text)
         if (alone && calledOut && voicedChunks != null && voicedChunks > said) return false
         if (!isSure(segment)) return true
         if (voicedChunks != null) {
             if (voicedChunks < (if (calledOut) minimumPhraseVoicedChunks else said + 1)) return true
-            if (alone) return false
+            if (voicedChunks > said + VOICED_CHUNKS_PER_OTHER_WORD * otherWords) return false
         }
         return echo.isLikelyReadBack(text)
     }
@@ -530,9 +536,19 @@ class WhisperResultFilter(
             // because that is as many as a loop on silence was seen to write
             // ("hitkadem banose haze" four times). Those are shown cut to three.
             val said = if (isSure(segment)) phraseSaidOver(text) else null
-            if (said != null && !isKnownHallucination(said.phrase) && normalize(said.phrase) !in ambiguousHallucinations) {
-                if (said.copies <= 3) return Verdict.Kept
-                if (said.copies <= 5 && voicedChunks != null && voicedChunks >= VOICED_CHUNKS_PER_COPY * said.copies) return Verdict.Kept
+            if (said != null && !isStockPhrase(said.phrase)) {
+                if (said.words >= 3 && said.copies <= 3) return Verdict.Kept
+                if (said.words >= 3 && said.copies <= 5 && voicedChunks != null && voicedChunks >= VOICED_CHUNKS_PER_COPY * said.copies) return Verdict.Kept
+                // "Help!" eight times over, and any longer call. A loop costs
+                // no sound, so what tells the two apart is how much voice
+                // there was for each copy (see [hasVoice]).
+                if (hasVoice(said, voicedChunks)) return Verdict.Kept
+            }
+            // The same call with other words around it, by all of its words.
+            if (voicedChunks != null && isSure(segment) && (wordsBesideEmphasis(text) ?: 0) >= 2 &&
+                !isStockPhrase(collapsingRepeats(text)) && 2 * voicedChunks >= 3 * normalized.split(' ').count { it.isNotEmpty() }
+            ) {
+                return Verdict.Kept
             }
             // Two or three copies of a sentence measured 2.5 to 3.6; the loops
             // Whisper wrote on household noise 11 to 25.
@@ -565,6 +581,10 @@ class WhisperResultFilter(
         }
         return Verdict.Kept
     }
+
+    /** A listed phrase, or one that is once doubled ("xie xie", thanks). */
+    private fun isStockPhrase(phrase: String): Boolean =
+        listOf(phrase, phrase + phrase).any { isKnownHallucination(it) || normalize(it) in ambiguousHallucinations }
 
     /**
      * Case-, punctuation- and bracket-insensitive lookup, so "[toda raba]",
@@ -871,7 +891,7 @@ class WhisperResultFilter(
             value in 0x1100..0x11FF || value in 0x3130..0x318F || value in 0xAC00..0xD7AF ||
             value in 0x0E01..0x0EFF || value in 0x1000..0x109F || value in 0x1780..0x17FF
 
-        private fun isUnspacedNumeral(value: Int): Boolean = "零〇一二三四五六七八九十百千万萬亿億两兩".any { it.code == value }
+        private fun isUnspacedNumeral(value: Int): Boolean = "零〇一二三四五六七八九十百千万萬亿億两兩幺壹贰貳叁參肆伍陆陸柒捌玖拾佰仟".any { it.code == value }
 
         /**
          * Whether a word, already through [normalize], is a number: written in
@@ -939,17 +959,38 @@ class WhisperResultFilter(
 
         internal const val VOICED_CHUNKS_PER_COPY = 2
 
-        internal class PhraseSaidOver(val phrase: String, val copies: Int)
+        internal const val VOICED_CHUNKS_PER_OTHER_WORD = 2
+
+        internal class PhraseSaidOver(val phrase: String, val words: Int, val copies: Int)
 
         /**
-         * [text] when it is nothing but one phrase of three words or more said
-         * over, its last copy perhaps cut off, and how many whole copies.
+         * [text] when it is nothing but one phrase said over, its last copy
+         * perhaps cut off: the phrase, how many words it has, and how many
+         * whole copies. A script written without spaces counts a character as
+         * a word, so "jiuming!" (help!) in Chinese, eight times over, is one too.
          */
         internal fun phraseSaidOver(text: String): PhraseSaidOver? {
             val tokens = splitOnWhisperWhitespace(text).filter { normalize(it).isNotEmpty() }
-            val said = TextRepetition.saidOver(tokens.map { normalize(it) }) ?: return null
-            return if (said.size < 3) null else PhraseSaidOver(tokens.subList(0, said.size).joinToString(" "), said.copies)
+            val keys = tokens.map { normalize(it) }
+            if (keys.isNotEmpty() && keys.all { key -> key.codePoints().allMatch { isUnspacedScript(it) } }) {
+                val characters = keys.flatMap { key -> key.codePoints().toArray().map { String(Character.toChars(it)) } }
+                val said = TextRepetition.saidOver(characters) ?: return null
+                return PhraseSaidOver(characters.subList(0, said.size).joinToString(""), said.size, said.copies)
+            }
+            val said = TextRepetition.saidOver(keys) ?: return null
+            return PhraseSaidOver(tokens.subList(0, said.size).joinToString(" "), said.size, said.copies)
         }
+
+        /**
+         * Whether somebody said [said] over that often: half a chunk of voice
+         * for each word in every copy, and one chunk more a copy.
+         * Forty recordings of dripping water, where the "pak pak pak..." loops
+         * came from, held four voiced chunks at most in five seconds, whatever
+         * the loop's length. "Help!" over and over, in a computer voice at an
+         * ordinary speed, held 1.4 to 2 a copy, a three-word call 2.4 to 3.5.
+         */
+        internal fun hasVoice(said: PhraseSaidOver, voicedChunks: Int?): Boolean =
+            voicedChunks != null && 2 * voicedChunks >= said.copies * (said.words + 2)
 
         /**
          * Whether something in [text] comes back to back: two words or more
@@ -982,8 +1023,16 @@ class WhisperResultFilter(
          */
         internal fun withoutExactCopies(text: String): String {
             val tokens = splitOnWhisperWhitespace(text).filter { normalize(it).isNotEmpty() }
-            val said = TextRepetition.saidOver(tokens.map { normalize(it) }) ?: return text
-            if (said.size < 5) return text
+            val keys = tokens.map { normalize(it) }
+            val said = TextRepetition.saidOver(keys) ?: return text
+            if (said.size < 2) return text
+            // "There's a fire! There's a fire! There's a": the cut-off copy
+            // says nothing the whole ones don't. A number read out keeps every
+            // digit.
+            if (said.size < 5) {
+                if (said.rest == 0 || keys.subList(0, said.size).any { isSpokenNumber(it) }) return text
+                return tokens.subList(0, said.copies * said.size).joinToString(" ")
+            }
             if (said.copies <= 3) return if (said.rest == 0) tokens.subList(0, said.size).joinToString(" ") else text
             return (tokens.subList(0, 2 * said.size) + tokens.subList((said.copies - 1) * said.size, tokens.size)).joinToString(" ")
         }

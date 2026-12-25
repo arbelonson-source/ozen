@@ -378,9 +378,10 @@ public struct WhisperResultFilter: Sendable, Equatable {
         let entries = candidates.map { echo.entriesReadBack(Self.stripSpecialTokens($0.text)) }
         let alone = !entries.contains { $0 == nil }
         let said = entries.reduce(0) { $0 + ($1 ?? 0) }
+        let otherWords = zip(candidates, entries).reduce(0) { $1.1 == nil ? $0 + Self.normalize(Self.stripSpecialTokens($1.0.text)).split(separator: " ").count : $0 }
         var kept: [WhisperSegmentSummary] = []
         for (segment, count) in zip(candidates, entries) {
-            if count != nil, isReadBack(segment, entries: said, alone: alone, voicedChunks: voicedChunks, echo: echo) {
+            if count != nil, isReadBack(segment, entries: said, alone: alone, otherWords: otherWords, voicedChunks: voicedChunks, echo: echo) {
                 dropped.append(.namesList)
             } else {
                 kept.append(segment)
@@ -411,14 +412,18 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// the prompt has none of, needs only what a lone phrase does
     /// (`isUnvoicedPhrase`), and with the longer count it stays even from
     /// an unsure model, as any other shout in a noisy room does.
-    private func isReadBack(_ segment: WhisperSegmentSummary, entries said: Int, alone: Bool, voicedChunks: Int?, echo: PromptEchoDetector) -> Bool {
+    ///
+    /// With other speech in the pass, that speech used some of the voice: in
+    /// 72 read sentences a word held 1.7 chunks, and nine in ten sentences no
+    /// more than 2.1 a word. What is left over two a word is the call's.
+    private func isReadBack(_ segment: WhisperSegmentSummary, entries said: Int, alone: Bool, otherWords: Int, voicedChunks: Int?, echo: PromptEchoDetector) -> Bool {
         let text = Self.stripSpecialTokens(segment.text)
         let calledOut = PromptEchoDetector.isCalledOut(text)
         if alone, calledOut, let voicedChunks, voicedChunks > said { return false }
         guard isSure(segment) else { return true }
         if let voicedChunks {
             if voicedChunks < (calledOut ? minimumPhraseVoicedChunks : said + 1) { return true }
-            if alone { return false }
+            if voicedChunks > said + Self.voicedChunksPerOtherWord * otherWords { return false }
         }
         return echo.isLikelyReadBack(text)
     }
@@ -599,7 +604,7 @@ public struct WhisperResultFilter: Sendable, Equatable {
     }
 
     private static func isUnspacedNumeral(_ value: UInt32) -> Bool {
-        "零〇一二三四五六七八九十百千万萬亿億两兩".unicodeScalars.contains { $0.value == value }
+        "零〇一二三四五六七八九十百千万萬亿億两兩幺壹贰貳叁參肆伍陆陸柒捌玖拾佰仟".unicodeScalars.contains { $0.value == value }
     }
 
     /// Whether a word, already through `normalize`, is a number: written in
@@ -746,11 +751,17 @@ public struct WhisperResultFilter: Sendable, Equatable {
             // sure are speech; four or five also need two voiced chunks each,
             // because that is as many as a loop on silence was seen to write
             // ("hitkadem banose haze" four times). Those are shown cut to three.
-            if isSure(segment), let said = Self.phraseSaidOver(text),
-               !isKnownHallucination(said.phrase), !ambiguousHallucinations.contains(Self.normalize(said.phrase)) {
-                if said.copies <= 3 { return .kept }
-                if said.copies <= 5, let voicedChunks, voicedChunks >= Self.voicedChunksPerCopy * said.copies { return .kept }
+            if isSure(segment), let said = Self.phraseSaidOver(text), !isStockPhrase(said.phrase) {
+                if said.words >= 3, said.copies <= 3 { return .kept }
+                if said.words >= 3, said.copies <= 5, let voicedChunks, voicedChunks >= Self.voicedChunksPerCopy * said.copies { return .kept }
+                // "Help!" eight times over, and any longer call. A loop costs
+                // no sound, so what tells the two apart is how much voice
+                // there was for each copy (see `hasVoice(under:voicedChunks:)`).
+                if Self.hasVoice(under: said, voicedChunks: voicedChunks) { return .kept }
             }
+            // The same call with other words around it, by all of its words.
+            if isSure(segment), let voicedChunks, let beside = Self.wordsBesideEmphasis(text), beside >= 2,
+               !isStockPhrase(Self.collapsingRepeats(text)), 2 * voicedChunks >= 3 * Self.normalize(text).split(separator: " ").count { return .kept }
             // Two or three copies of a sentence measured 2.5 to 3.6; the
             // loops Whisper wrote on household noise 11 to 25.
             guard segment.compressionRatio <= 2 * compressionRatioThreshold else { return .dropped(.loop) }
@@ -783,13 +794,36 @@ public struct WhisperResultFilter: Sendable, Equatable {
     }
 
     static let voicedChunksPerCopy = 2
+    static let voicedChunksPerOtherWord = 2
 
-    /// `text` when it is nothing but one phrase of three words or more said
-    /// over, its last copy perhaps cut off, and how many whole copies.
-    static func phraseSaidOver(_ text: String) -> (phrase: String, copies: Int)? {
+    /// `text` when it is nothing but one phrase said over, its last copy
+    /// perhaps cut off: the phrase, how many words it has, and how many whole
+    /// copies. A script written without spaces counts a character as a word,
+    /// so "jiuming!" (help!) in Chinese, eight times over, is one too.
+    static func phraseSaidOver(_ text: String) -> (phrase: String, words: Int, copies: Int)? {
         let tokens = text.split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { !normalize($0).isEmpty }
-        guard let said = TextRepetition.saidOver(tokens.map(normalize)), said.size >= 3 else { return nil }
-        return (tokens[..<said.size].joined(separator: " "), said.copies)
+        let keys = tokens.map(normalize)
+        if !keys.isEmpty, keys.allSatisfy({ $0.unicodeScalars.allSatisfy(isUnspacedScript) }) {
+            let characters = keys.flatMap { $0.unicodeScalars.map { String($0) } }
+            return TextRepetition.saidOver(characters).map { (characters[..<$0.size].joined(), $0.size, $0.copies) }
+        }
+        return TextRepetition.saidOver(keys).map { (tokens[..<$0.size].joined(separator: " "), $0.size, $0.copies) }
+    }
+
+    /// A listed phrase, or one that is once doubled ("xie xie", thanks).
+    private func isStockPhrase(_ phrase: String) -> Bool {
+        [phrase, phrase + phrase].contains { isKnownHallucination($0) || ambiguousHallucinations.contains(Self.normalize($0)) }
+    }
+
+    /// Whether somebody said `said` over that often: half a chunk of voice
+    /// for each word in every copy, and one chunk more a copy.
+    /// Forty recordings of dripping water, where the "pak pak pak..." loops
+    /// came from, held four voiced chunks at most in five seconds, whatever
+    /// the loop's length. "Help!" over and over, in a computer voice at an
+    /// ordinary speed, held 1.4 to 2 a copy, a three-word call 2.4 to 3.5.
+    static func hasVoice(under said: (phrase: String, words: Int, copies: Int), voicedChunks: Int?) -> Bool {
+        guard let voicedChunks else { return false }
+        return 2 * voicedChunks >= said.copies * (said.words + 2)
     }
 
     /// Whether something in `text` comes back to back: two words or more
@@ -818,7 +852,14 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// to three, as `collapsingRepeats` does for phrases up to four words.
     static func withoutExactCopies(_ text: String) -> String {
         let tokens = text.split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { !normalize($0).isEmpty }
-        guard let said = TextRepetition.saidOver(tokens.map(normalize)), said.size >= 5 else { return text }
+        let keys = tokens.map(normalize)
+        guard let said = TextRepetition.saidOver(keys), said.size >= 2 else { return text }
+        // "There's a fire! There's a fire! There's a": the cut-off copy says
+        // nothing the whole ones don't. A number read out keeps every digit.
+        if said.size < 5 {
+            guard said.rest > 0, !keys[..<said.size].contains(where: isSpokenNumber) else { return text }
+            return tokens[..<(said.copies * said.size)].joined(separator: " ")
+        }
         if said.copies <= 3 { return said.rest == 0 ? tokens[..<said.size].joined(separator: " ") : text }
         return (tokens[..<(2 * said.size)] + tokens[((said.copies - 1) * said.size)...]).joined(separator: " ")
     }
