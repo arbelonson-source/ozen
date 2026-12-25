@@ -341,7 +341,9 @@ class TranscribeRecordingDeviceTest {
     @Test
     fun aVoiceNoteWithNoModelOnThePhoneOffersTheNormalDownload() {
         val aside = ModelFilesAside(context.filesDir)
+        val before = app.settings.current.value.copy()
         aside.hold()
+        app.settings.change { it.forgetMeasuredSpeed() }
         try {
             val uri = lecture(5, "Needs a model.wav")
             share(uri, "audio/wav").use {
@@ -351,6 +353,7 @@ class TranscribeRecordingDeviceTest {
                 assertEquals(null, ready.model)
             }
         } finally {
+            app.settings.change { it.takeMeasuredSpeedFrom(before) }
             aside.putBack()
         }
     }

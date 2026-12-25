@@ -410,8 +410,12 @@ class LargestTextNewPiecesDeviceTest {
             Thread.sleep(1_200)
         }
         val body = tr("ההורדה נכשלה. כדי לנסות שוב, בחרו את המודל מחדש בהגדרות.", "The download failed. To try again, choose the model again in Settings.")
-        val deadline = System.currentTimeMillis() + 5_000
-        while (!shadeShows(body) && System.currentTimeMillis() < deadline) Thread.sleep(300)
+        val deadline = System.currentTimeMillis() + 15_000
+        // Another notification can fill this small screen: Android's own "Set a screen lock" stands above Ozen's on a fresh emulator.
+        while (!shadeShows(body) && System.currentTimeMillis() < deadline) {
+            shell("input swipe 360 1000 360 700 300")
+            Thread.sleep(1_000)
+        }
         if (!shadeShows(body)) {
             picture("stuck-no-ozen-notification")
             error("$prefix: no Ozen notification is visible in the notification shade")

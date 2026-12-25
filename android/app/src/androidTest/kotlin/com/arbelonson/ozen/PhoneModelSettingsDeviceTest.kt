@@ -55,7 +55,7 @@ class PhoneModelSettingsDeviceTest {
         app.settings.change {
             it.languageCode = "he"
             it.phoneModelFile = null
-            it.phoneSpeed = null
+            it.forgetMeasuredSpeed()
         }
     }
 
@@ -65,12 +65,11 @@ class PhoneModelSettingsDeviceTest {
         app.settings.change {
             it.languageCode = before.languageCode
             it.phoneModelFile = before.phoneModelFile
-            it.phoneSpeed = before.phoneSpeed
-            it.phoneLiveMeasurement = before.phoneLiveMeasurement
+            it.takeMeasuredSpeedFrom(before)
             it.whisperModelVariant = before.whisperModelVariant
             it.engine = before.engine
         }
-        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("settings put system font_scale 1.0")).close()
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("settings put system font_scale 1.0")).use { it.readBytes() }
     }
 
     private fun openSection() {

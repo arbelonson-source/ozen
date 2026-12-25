@@ -281,14 +281,14 @@ class StrictModeSessionDeviceTest {
                 press("Copy report")
                 press("Send the report to the home computer")
                 press("Send report")
-                back()
+                backFromTheShareSheet()
                 press("Mark a problem now")
                 node("what was kept") { it == ProblemNotes.marked(keptSound = true, keptCaptions = true) }
                 tap("OK")
                 press("Delete the caption lines kept here")
                 val title = DiagnosticsReport.clipLabel(seeded.name)
                 press(title)
-                back()
+                backFromTheShareSheet()
                 deleteByAction(title)
                 SystemClock.sleep(5_000)
                 stopCaptions()
@@ -366,6 +366,7 @@ class StrictModeSessionDeviceTest {
         val samples = DeviceClips.readWav(clip)
         val history = TranscriptHistoryStore(File(app.filesDir, CaptionSession.HISTORY_FOLDER))
         val saved = savedConversations()
+        val before = app.settings.current.value.copy()
         val alertsBefore = app.settings.current.value.keywordAlerts
         val hideBefore = app.settings.current.value.display.autoHideControls
         watched(
@@ -375,6 +376,7 @@ class StrictModeSessionDeviceTest {
                 app.settings.change {
                     it.keywordAlerts = alertsBefore
                     it.display = it.display.copy(autoHideControls = hideBefore)
+                    it.takeMeasuredSpeedFrom(before)
                 }
             },
         ) {
@@ -565,6 +567,12 @@ class StrictModeSessionDeviceTest {
     private fun back() {
         automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
         SystemClock.sleep(2_000)
+    }
+
+    // Back pressed before the slow sheet has a window makes Android call it frozen, and that box then covers every later screen.
+    private fun backFromTheShareSheet() {
+        waitFor(60, "share sheet") { automation.rootInActiveWindow?.packageName?.let { it != app.packageName } == true }
+        back()
     }
 
     private fun shell(command: String) {
