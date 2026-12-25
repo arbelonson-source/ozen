@@ -248,4 +248,15 @@ class ModelLoadCrashDeviceTest {
         published.mayEnd.countDown()
         compose.waitUntil(10_000) { app.captions.pipeline.phase != PipelinePhase.Idle }
     }
+
+    @Test
+    fun aPauseWhileTheFileIsCheckedIsNotUndoneWhenTheCheckEnds() = openAfterBaseCrashed(damaged = false) { _, published ->
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("model-load-crash").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("the file was never checked", published.checking.await(10, TimeUnit.SECONDS))
+        compose.onNodeWithTag("model-load-crash-retry").performClick()
+        compose.runOnUiThread { app.captions.pause() }
+        published.mayEnd.countDown()
+        Thread.sleep(2_000)
+        assertEquals("captions started after they were paused", PipelinePhase.Idle, app.captions.pipeline.phase)
+    }
 }

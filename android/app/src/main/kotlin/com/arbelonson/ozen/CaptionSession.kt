@@ -1026,6 +1026,7 @@ class CaptionSession(
         CaptionState.startRefused(false)
         replies.userTookControl()
         dropRecordingHandover()
+        choices += 1
         scope.launch { pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = comingBack) }
     }
 
@@ -1044,10 +1045,13 @@ class CaptionSession(
             scope.launch { pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = true) }
             return
         }
+        choices += 1
+        val asked = choices
         scope.launch {
             // "Try again" takes the card away while its model may still be
             // checked: a damaged file opened then ends the app once more.
             removeDamagedAfterCrash()
+            if (asked != choices) return@launch
             val current = chosenSettings()
             when (pipeline.phase) {
                 PipelinePhase.Idle -> pipeline.start(current)
@@ -1058,7 +1062,11 @@ class CaptionSession(
         }
     }
 
+    /** Counts what she chose: a start that waited for the model check gives way to a pause, a stop or another start since. */
+    private var choices = 0
+
     fun pause() {
+        choices += 1
         dropRecordingHandover()
         light.stop()
         replies.userTookControl()
@@ -1066,6 +1074,7 @@ class CaptionSession(
     }
 
     fun stopFromNotification() {
+        choices += 1
         light.stop()
         replies.userTookControl()
         // Stopped first: letting go of the hand-over before would save the temporary sounds-only as her night choice.

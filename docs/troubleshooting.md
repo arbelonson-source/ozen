@@ -319,6 +319,8 @@ says where to look on the common ones.
   nothing said, the phone locks as usual to save the battery. Captions and
   doorbell or alarm alerts keep running; unlock to read. On a charger the
   screen stays on: keep a phone or tablet that captions all day plugged in.
+  Both need "Screen doesn't turn off while listening" to be on in Settings;
+  it is on unless it was turned off.
 - **An empty screen with a card about "The conversation from … minutes ago"
   (ha-sicha mi-lifnei … dakot).** iOS closed the
   app in the background mid-conversation. The card opens what was said. If

@@ -83,9 +83,8 @@ class AndroidNetworkMonitorDeviceTest {
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
     }
 
-    private fun airplaneMode(on: Boolean) {
-        instrumentation.uiAutomation.executeShellCommand("cmd connectivity airplane-mode ${if (on) "enable" else "disable"}").close()
-    }
+    // Waited for: the "disable" after one test could still be running when the next test's "enable" came, and undo it.
+    private fun airplaneMode(on: Boolean) = shell("cmd connectivity airplane-mode ${if (on) "enable" else "disable"}")
 
     private fun within(millis: Long, condition: () -> Boolean): Boolean {
         val end = SystemClock.elapsedRealtime() + millis
