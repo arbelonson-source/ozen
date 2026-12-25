@@ -220,6 +220,26 @@ jobs:
           if failed:
               sys.exit(f"{len(failed)} device test(s) failed.")
           EOF
+      # Every test above runs the debug build. The release build leaves out
+      # what it takes for unused: 0.4.0 went out without a constructor its
+      # libraries need and closed at every opening.
+      - name: Build the release app
+        if: ${{ !cancelled() }}
+        working-directory: android
+        run: ./gradlew :app:assembleRelease -Pandroid.injected.build.abi=x86_64
+      - name: The release app opens and stays open
+        if: ${{ !cancelled() }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: google_apis
+          arch: x86_64
+          profile: ${{ env.PROFILE }}
+          ram-size: ${{ env.RAM }}
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash scripts/device-tests/release-opens.sh android/app/build/outputs/apk/release/app-release-unsigned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
