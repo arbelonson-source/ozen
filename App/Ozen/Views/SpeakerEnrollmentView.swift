@@ -9,6 +9,7 @@ struct SpeakerEnrollmentView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var editingName: Bool
 
     @State private var name = ""
     @State private var isRecording = false
@@ -24,7 +25,8 @@ struct SpeakerEnrollmentView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 enrollmentForm.onChange(of: isRecording) { _, started in
-                    if started { proxy.scrollTo("recordingControls") }
+                    // Stop is last even when the controls are taller than the viewport.
+                    proxy.scrollTo("recordingControls", anchor: started ? .bottom : .center)
                 }
             }
             .navigationTitle(tr("דובר חדש", "New speaker"))
@@ -61,17 +63,18 @@ struct SpeakerEnrollmentView: View {
                 TextField(tr("לדוגמה: סבתא", "For example: Grandma"), text: $name)
                     .accessibilityLabel(tr("שם", "Name"))
                     .textInputAutocapitalization(.words)
+                    .focused($editingName)
                     .submitLabel(.done)
+                    .onSubmit { editingName = false }
                     .frame(minHeight: 44)
                     .disabled(isRecording || askingForMicrophone)
             }
 
             Section {
-                Text(tr("בקשו מהאדם לדבר בטבעיות, במרחק רגיל מהמיקרופון שנבחר. אם הפס לא זז כשמדברים, המיקרופון לא קולט כלום. הכתוביות מושהות בזמן ההקלטה.", "Ask the person to speak naturally, at a normal distance from the selected microphone. If the bar doesn’t move while the person speaks, the microphone isn’t hearing anything. Captions are paused during recording."))
-                    .font(.body)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !isRecording { instructions }
                 recordingControls
                     .id("recordingControls")
+                if isRecording { instructions }
             } header: {
                 Text(tr("הקלטה", "Recording"))
             } footer: {
@@ -83,7 +86,14 @@ struct SpeakerEnrollmentView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("speakerEnrollmentScreen")
+    }
+
+    private var instructions: some View {
+        Text(tr("בקשו מהאדם לדבר בטבעיות, במרחק רגיל מהמיקרופון שנבחר. אם הפס לא זז כשמדברים, המיקרופון לא קולט כלום. הכתוביות מושהות בזמן ההקלטה.", "Ask the person to speak naturally, at a normal distance from the selected microphone. If the bar doesn’t move while the person speaks, the microphone isn’t hearing anything. Captions are paused during recording."))
+            .font(.body)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var recordingControls: some View {
@@ -94,36 +104,42 @@ struct SpeakerEnrollmentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || askingForMicrophone)
-            } else if progress >= 1 {
-                Text(tr("שומרים את טביעת הקול…", "Saving the voiceprint…"))
-                    .font(.title3.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                if !reduceMotion {
-                    ProgressView()
-                        .accessibilityHidden(true)
-                }
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    SpeakerEnrollmentTime(fraction: progress, targetSeconds: targetSeconds)
-                    ProgressView(value: progress)
-                        .accessibilityHidden(true)
+                recordingProgress
+                if progress < 1 {
+                    LiveInputMeter(viewModel: viewModel)
+                    Button(role: .destructive) {
+                        recording?.cancel()
+                    } label: {
+                        actionLabel(tr("עצירה בלי לשמור", "Stop without saving"), systemImage: "stop.fill")
+                    }
+                    .buttonStyle(.bordered)
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(tr("עוצמת קליטה", "Input level"))
-                        .font(.headline)
-                        .accessibilityHidden(true)
-                    LevelMeter(level: viewModel.inputLevel, isActive: true)
-                        .transaction { if reduceMotion { $0.disablesAnimations = true } }
-                }
-                Button(role: .destructive) {
-                    recording?.cancel()
-                } label: {
-                    actionLabel(tr("עצירה בלי לשמור", "Stop without saving"), systemImage: "stop.fill")
-                }
-                .buttonStyle(.bordered)
             }
         }
         .buttonBorderShape(.roundedRectangle)
+    }
+
+    private var recordingProgress: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if progress >= 1 {
+                HStack(spacing: 12) {
+                    if !reduceMotion && !dynamicTypeSize.isAccessibilitySize {
+                        ProgressView()
+                            .accessibilityHidden(true)
+                    }
+                    Text(tr("שומרים את טביעת הקול…", "Saving the voiceprint…"))
+                        .font(.title3.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                SpeakerEnrollmentTime(fraction: progress, targetSeconds: targetSeconds)
+                    .equatable()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: Int(progress * targetSeconds))
+            }
+            SpeakerRecordingProgress(fraction: progress, targetSeconds: targetSeconds)
+        }
     }
 
     private func actionLabel(_ title: String, systemImage: String) -> some View {
@@ -147,6 +163,7 @@ struct SpeakerEnrollmentView: View {
     /// the screen has closed.
     private func record() {
         guard !askingForMicrophone, !isRecording else { return }
+        editingName = false
         askingForMicrophone = true
         recording = Task {
             let allowed = await AVAudioApplication.requestRecordPermission()
@@ -182,7 +199,36 @@ struct SpeakerEnrollmentView: View {
     }
 }
 
-struct SpeakerEnrollmentTime: View {
+private struct SpeakerRecordingProgress: View {
+    let fraction: Double
+    let targetSeconds: Double
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 10
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Color.primary.opacity(contrast == .increased ? 0.36 : 0.16)
+                Rectangle()
+                    .fill(.readable(.blue))
+                    .frame(width: geometry.size.width * CGFloat(fraction))
+                    .animation(reduceMotion ? nil : .linear(duration: 0.08), value: fraction)
+                ForEach(1..<max(1, Int(targetSeconds / 5)), id: \.self) { interval in
+                    Circle()
+                        .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                        .frame(width: 3, height: 3)
+                        .position(x: geometry.size.width * CGFloat(interval * 5) / CGFloat(targetSeconds), y: geometry.size.height / 2)
+                }
+            }
+            .clipShape(Capsule())
+        }
+        .frame(height: min(16, max(10, height)))
+        .accessibilityHidden(true)
+    }
+}
+
+struct SpeakerEnrollmentTime: View, Equatable {
     private let elapsed: Int
     private let total: Int
 
@@ -195,13 +241,22 @@ struct SpeakerEnrollmentTime: View {
         tr("%1 מתוך %2", "%1 of %2", args: ["\(ConversationStats.secondsText(elapsed))", "\(ConversationStats.secondsText(total))"])
     }
 
+    private func timer(_ seconds: Int) -> Text {
+        Text(tr("מקליטים… %1/%2 שניות", "Recording… %1/%2 seconds", args: ["\(NumberText.numeral(seconds))", "\(NumberText.numeral(total))"]))
+    }
+
     var body: some View {
-        Text(tr("מקליטים… %1/%2 שניות", "Recording… %1/%2 seconds", args: ["\(NumberText.numeral(elapsed))", "\(NumberText.numeral(total))"]))
-            .font(.title3.weight(.semibold))
-            .monospacedDigit()
-            .lineLimit(nil)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel(tr("הקלטה", "Recording"))
-            .accessibilityValue(spokenTime)
+        // Reserve the final digit count so the controls stay put at 10 seconds.
+        ZStack(alignment: .leading) {
+            timer(total).hidden()
+            timer(elapsed)
+        }
+        .font(.title3.weight(.semibold))
+        .monospacedDigit()
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tr("הקלטה", "Recording"))
+        .accessibilityValue(spokenTime)
     }
 }
