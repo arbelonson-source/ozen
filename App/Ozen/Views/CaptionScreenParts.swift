@@ -1,12 +1,9 @@
 import SwiftUI
 import OzenKit
 
-/// One utterance. `isCommitted` drives the only visual difference that
-/// matters here: committed text is at full strength and permanent, pending
-/// text is dimmer to signal "still settling" — nothing is ever truncated in
-/// either state. Only the colour changes, never the slant or weight: Hebrew
-/// has no italic, so iOS would skew the letters of the very line being read,
-/// and a change of weight re-wraps the line at the moment it locks in.
+/// Pending speech keeps a stroke in the reading margin even when Increase
+/// Contrast gives it the same colour as finished speech. The words keep
+/// their weight and width when the stroke goes away.
 struct CaptionRow: View {
     let segment: TranscriptSegment
     let speakerName: String?
@@ -21,85 +18,115 @@ struct CaptionRow: View {
     /// The spoken language's code, for a line with no letters of its own.
     let languageCode: String
     @Environment(\.openURL) private var openURL
+    @ScaledMetric(relativeTo: .subheadline) private var nameSize: Double = 16
+
+    // The scroll view gives each side 20 points. Keep the speaker dot
+    // and pending stroke on the same axis inside the leading margin.
+    private static let margin: CGFloat = 16
+    private static let dot: CGFloat = 10
+
+    private var heading: String? { showsSpeakerLabel ? speakerName : nil }
+
+    private var headingSize: Double {
+        let preferred = max(16, nameSize, display.fontSize * 0.5)
+        return min(preferred, display.fontSize * 0.8, 32)
+    }
 
     private var markCount: Int {
         (isStarred ? 1 : 0) + (isKeywordHit ? 1 : 0) + (isUncertain ? 1 : 0)
     }
 
-    // One column even when the reader stars a highlighted, uncertain line.
-    // Adding a mark then leaves the words in the same place.
+    @ViewBuilder
     private var marks: some View {
-        VStack(spacing: 2) {
-            if isStarred {
-                Image(systemName: "star.fill")
-                    .foregroundStyle(Color.yellow.readable(on: theme.colorScheme))
-            }
-            if isKeywordHit {
-                Image(systemName: "bell.fill")
-                    .foregroundStyle(theme.text)
-            }
-            if isUncertain {
-                Image(systemName: "questionmark.circle")
-                    .foregroundStyle(theme.pendingText)
+        if isStarred {
+            Image(systemName: "star.fill")
+                .foregroundStyle(Color.yellow.readable(on: theme.colorScheme))
+        }
+        if isKeywordHit {
+            Image(systemName: "bell.fill")
+                .foregroundStyle(theme.text)
+        }
+        if isUncertain {
+            Image(systemName: "questionmark.circle")
+                .foregroundStyle(theme.pendingText)
+        }
+    }
+
+    private func speakerHeading(_ name: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Self.margin - Self.dot) {
+            Circle()
+                .frame(width: Self.dot, height: Self.dot)
+            Text(name)
+                .font(.system(size: headingSize, weight: .semibold))
+                .multilineTextAlignment(.leading)
+                .lineSpacing(headingSize * 0.1)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if markCount > 0 {
+                HStack(spacing: 6) { marks }
+                    .font(.system(size: min(22, headingSize)))
+                    .fixedSize()
             }
         }
-        .font(.system(size: max(14, display.fontSize * (markCount > 1 ? 0.5 : 0.6))))
-        .frame(width: max(18, display.fontSize * 0.75))
-        .fixedSize()
+        .foregroundStyle(SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: name, slots: speakerSlots, on: theme.colorScheme))
+    }
+
+    private var words: some View {
+        Text(
+            caption: CaptionLayout.displayText(segment.text, languageCode: languageCode),
+            emphasizingNumbers: display.emphasizeNumbers,
+            languageCode: languageCode,
+            size: display.fontSize,
+            numberColor: segment.isCommitted ? theme.numberText : nil,
+            uncertainWords: marksUncertainWords && segment.isCommitted ? segment.uncertainWords : [],
+            linkingPhoneNumbers: segment.isSettled,
+            boxingNumbers: theme.boxesNumbers
+        )
+        .font(.system(size: display.fontSize, weight: display.boldText ? .bold : .medium))
+        .contentTransition(.identity)
+        .foregroundStyle(segment.isCommitted ? theme.text : theme.pendingText)
+        .tint(theme.numberText)
+        .boxingNumbers(theme.boxesNumbers, color: theme.numberText, fontSize: display.fontSize)
+        .multilineTextAlignment(.leading)
+        .lineSpacing(display.fontSize * 0.15)
+        .fixedSize(horizontal: false, vertical: true)
+        .background {
+            if isKeywordHit {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(rgb: CaptionColors.highlightField(onDark: theme.colorScheme == .dark)))
+                    .padding(.horizontal, -6)
+                    .padding(.vertical, -3)
+            }
+        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if showsSpeakerLabel, let speakerName {
-                let dotSize = max(10, display.fontSize * 0.25)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Circle()
-                        .frame(width: dotSize, height: dotSize)
-                    Text(speakerName)
-                        .font(.system(size: max(16, display.fontSize * 0.5), weight: .semibold))
-                        .lineSpacing(display.fontSize * 0.05)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .foregroundStyle(SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: speakerName, slots: speakerSlots, on: theme.colorScheme))
-            }
-
+        VStack(alignment: .leading, spacing: max(5, display.fontSize * 0.12)) {
+            if let heading { speakerHeading(heading) }
             HStack(alignment: markCount > 1 ? .top : .firstTextBaseline, spacing: 8) {
-                if markCount > 0 { marks }
-                Text(
-                    caption: CaptionLayout.displayText(segment.text, languageCode: languageCode),
-                    emphasizingNumbers: display.emphasizeNumbers,
-                    languageCode: languageCode,
-                    size: display.fontSize,
-                    // A line still being written keeps its dimmer colour
-                    // throughout, numbers included, so it reads as unfinished.
-                    numberColor: segment.isCommitted ? theme.numberText : nil,
-                    uncertainWords: marksUncertainWords && segment.isCommitted ? segment.uncertainWords : [],
-                    // Only once the engine says the line is final: a
-                    // number still being heard can change under her finger.
-                    linkingPhoneNumbers: segment.isSettled,
-                    boxingNumbers: theme.boxesNumbers
-                )
-                    .font(.system(size: display.fontSize, weight: display.boldText ? .bold : .medium))
-                    .contentTransition(.identity)
-                    .foregroundStyle(segment.isCommitted ? theme.text : theme.pendingText)
-                    // A tappable number takes the theme's own number colour,
-                    // not the system blue, which is dim on the light theme.
-                    .tint(theme.numberText)
-                    .boxingNumbers(theme.boxesNumbers, color: theme.numberText, fontSize: display.fontSize)
-                    .multilineTextAlignment(.leading)
-                    .lineSpacing(display.fontSize * 0.15)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, isKeywordHit ? 8 : 0)
-                    .padding(.vertical, isKeywordHit ? 4 : 0)
-                    .background(
-                        // A keyword line keeps a soft yellow field behind it,
-                        // so the reader can find "where my name was said"
-                        // after the buzz, even a screenful later.
-                        isKeywordHit ? Color(rgb: CaptionColors.highlightField(onDark: theme.colorScheme == .dark)) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 8)
-                    )
+                // A repeated speaker has no heading. Keep all the marks
+                // in one narrow column beside those words.
+                if heading == nil, markCount > 0 {
+                    VStack(spacing: 2) { marks }
+                        .font(.system(size: min(24, max(14, display.fontSize * 0.5))))
+                        .frame(width: min(30, max(18, display.fontSize * 0.65)))
+                        .fixedSize()
+                }
+                words
+            }
+            .padding(.leading, Self.margin)
+            .background(alignment: .leading) {
+                if !segment.isCommitted {
+                    Capsule()
+                        .fill(display.theme == .highContrast ? Color.white : Color.green.readable(on: theme.colorScheme))
+                        .frame(width: 3)
+                        .frame(width: Self.dot)
+                        .padding(.vertical, 2)
+                        .transition(.identity)
+                }
             }
         }
+        .padding(.leading, -Self.margin)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
         // Each line reads the way its own words do, whatever language the
@@ -147,6 +174,7 @@ struct NameSpeakerSheet: View {
     @State private var renaming: String?
     @FocusState private var typing: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var tooOldText: String {
         tr("השורה הזו ישנה מדי כדי לזהות ממנה את הקול. אפשר ללחוץ לחיצה ארוכה על שורה חדשה יותר של אותו אדם.", "This line is too old to recognize the voice from. Press and hold a newer line by the same person.")
@@ -209,6 +237,10 @@ struct NameSpeakerSheet: View {
                                 name = saved
                             } label: {
                                 Label(saved, systemImage: chosen ? "checkmark.circle.fill" : "person.wave.2")
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
                             .accessibilityAddTraits(chosen ? .isSelected : [])
                         }
@@ -227,7 +259,7 @@ struct NameSpeakerSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .confirmationDialog(renamingTitle, isPresented: askingAboutRename, titleVisibility: .visible) {
             Button(tr("לשנות בכל מקום", "Change everywhere")) { save(onlyThisLine: false) }
             Button(tr("רק בשורה הזו", "Only this line")) { save(onlyThisLine: true) }
@@ -298,6 +330,8 @@ struct SoundAlertBanner: View {
     var heardAt: String? = nil
     let onDismiss: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .title3) private var iconSize: CGFloat = 30
     @State private var rung = false
 
     private var heardWhileAway: String? {
@@ -313,28 +347,44 @@ struct SoundAlertBanner: View {
         SoundAlertSpeech.spoken(alert.event)
     }
 
-    var body: some View {
-        Button(action: onDismiss) {
-            HStack(spacing: 14) {
-                // One hop as it arrives, to catch the eye.
-                Image(systemName: alert.event.systemImage)
-                    .font(.system(size: 30, weight: .semibold))
-                    .symbolEffect(.bounce, value: rung)
-                    .onAppear { if !reduceMotion, heardAt == nil { rung = true } }
-                VStack(alignment: .leading, spacing: 2) {
+    private var soundAndTime: some View {
+        let layout = BannerIconLayout.layout(at: dynamicTypeSize)
+        return layout {
+            Image(systemName: alert.event.systemImage)
+                .font(.system(size: min(iconSize, 40), weight: .semibold))
+                .frame(minHeight: 32)
+                .symbolEffect(.bounce, value: rung)
+                .onAppear { if !reduceMotion, heardAt == nil { rung = true } }
+            VStack(alignment: .leading, spacing: 4) {
+                if dynamicTypeSize.isAccessibilitySize {
+                    BannerTitle(alert.event.name)
+                } else {
                     Text(alert.event.name)
                         .font(.title3.weight(.bold))
-                    Text(heardWhileAway ?? (alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
-                        .font(.subheadline)
-                        .opacity(BannerPalette.subtitleOpacity)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                Text(heardWhileAway ?? (alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .opacity(BannerPalette.subtitleOpacity)
+            }
+            .multilineTextAlignment(.leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    var body: some View {
+        Button(action: onDismiss) {
+            BannerFrame {
+                soundAndTime
+            } close: {
                 Image(systemName: "xmark")
                     .font(.headline)
-                    .opacity(0.7)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .frame(width: 44, height: 44)
+                    .padding(.trailing, 6)
+                    .opacity(BannerPalette.subtitleOpacity)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
             .frame(maxWidth: .infinity)
             // White on the system orange of a doorbell alert is under 3:1;
             // the deeper shade keeps the words readable at a glance.
