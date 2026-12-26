@@ -10,6 +10,7 @@ extension AnyTransition {
 struct PresentedAlertStack<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let soundID: UUID?
+    var keywordID: UUID? = nil
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -18,8 +19,11 @@ struct PresentedAlertStack<Content: View>: View {
             stack.fixedSize(horizontal: false, vertical: true)
             ScrollView { stack }
                 .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.visible)
                 .scrollIndicatorsFlash(onAppear: !reduceMotion)
-                .id(soundID)
+                // A new word starts at its beginning, but never scroll a
+                // reader away from a sound they are still reading.
+                .id(soundID ?? keywordID)
         }
     }
 }
@@ -58,7 +62,7 @@ private struct AlertOverlay: ViewModifier {
         content
             .overlay(alignment: .top) {
                 if shown != nil || shownHit != nil {
-                    PresentedAlertStack(soundID: shown?.id) {
+                    PresentedAlertStack(soundID: shown?.id, keywordID: shownHit?.id) {
                         if let shown {
                             let close: () -> Void = {
                                 guard self.shown?.id == shown.id else { return }
@@ -82,10 +86,13 @@ private struct AlertOverlay: ViewModifier {
                                 languageCode: line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode,
                                 onDismiss: close
                             )
+                            .accessibilityAddTraits(.isHeader)
                             .accessibilityAction(.escape) { close() }
                             .transition(.banner(from: .top, reduceMotion: reduceMotion))
                         }
                     }
+                    .accessibilityElement(children: .contain)
+                    .accessibilitySortPriority(1)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                 }
