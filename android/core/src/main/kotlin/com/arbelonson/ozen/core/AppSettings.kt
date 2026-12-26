@@ -168,7 +168,10 @@ data class DisplayPreferences(
          * light/dark setting, so it changes with the room when the phone is
          * set to switch automatically at sunset.
          */
-        MatchPhone("matchPhone");
+        MatchPhone("matchPhone"),
+
+        Ocean("ocean"),
+        Paper("paper");
 
         companion object {
             fun fromRawValue(rawValue: String): Theme? = entries.firstOrNull { it.rawValue == rawValue }
