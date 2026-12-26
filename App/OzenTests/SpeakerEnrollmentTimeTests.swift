@@ -24,7 +24,7 @@ struct SpeakerEnrollmentTimeTests {
                     .environment(\.layoutDirection, language == .hebrew ? .rightToLeft : .leftToRight)
                 let host = UIHostingController(rootView: timer)
                 let wide = host.sizeThatFits(in: CGSize(width: CGFloat.infinity, height: .infinity))
-                let narrow = host.sizeThatFits(in: CGSize(width: 248, height: .infinity))
+                let narrow = host.sizeThatFits(in: CGSize(width: 248, height: CGFloat.infinity))
                 #expect(narrow.width <= 248.5)
                 #expect(narrow.height > wide.height * 1.5)
             }
