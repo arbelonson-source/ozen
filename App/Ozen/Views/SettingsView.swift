@@ -13,6 +13,7 @@ struct SettingsView: View {
 
     @Bindable var viewModel: LiveCaptionViewModel
     var focus: Focus?
+    @State private var initialFocusHandled = false
     @State private var showingEnrollment = false
     @State private var showingRecordingImporter = false
     @State private var importingRecordings = false
@@ -72,65 +73,36 @@ struct SettingsView: View {
     @State private var homeServerAddressNotKept = false
     @State private var addressNotKeptAlert = false
     @State private var keyAlsoNotKept = false
-    @AccessibilityFocusState private var savedFieldFocus: HomeServerField?
+    @FocusState private var editingField: EntryField?
+    @AccessibilityFocusState private var savedFieldFocus: EntryField?
     @AccessibilityFocusState private var sectionFocus: SettingsSection?
 
-    private enum HomeServerField { case address, code }
+    private enum EntryField { case address, code, cloudKey }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    // A slider's own label ("רגישות הפרדת דוברים" — "Speaker separation
-    // sensitivity" is three words) can wrap at the largest accessibility
-    // text size; a plain HStack then let its trailing value or extreme
-    // label interleave with the wrapped line instead of sitting below it.
-    private var sliderLabelLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout())
-    }
-
-    /// The words under a slider for its two ends. At the largest text
-    /// sizes they stack, and both kept to the start, as if they named the
-    /// same end ("Faster" over "More accurate"); the second keeps to the
-    /// far end, where its side of the slider is.
+    /// Keep each label by its end of the slider, even when the two
+    /// translations need separate lines.
     private func sliderEnds(_ low: String, _ high: String) -> some View {
-        sliderLabelLayout {
-            Text(low)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(high)
-                .multilineTextAlignment(.trailing)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Text(low).fixedSize()
+                Spacer(minLength: 0)
+                Text(high).fixedSize()
+            }
+            VStack(spacing: 2) {
+                Text(low)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(high)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .font(.caption)
         .foregroundStyle(.secondary)
         .accessibilityHidden(true)
-    }
-
-    /// A translated label and its value can run out of space on a small
-    /// phone even before the accessibility sizes start.
-    @ViewBuilder
-    private func summaryRow<Title: View>(value: String, @ViewBuilder title: () -> Title) -> some View {
-        let stacked = VStack(alignment: .leading, spacing: 4) {
-            title()
-            Text(value)
-                .foregroundStyle(.secondary)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        if dynamicTypeSize.isAccessibilitySize {
-            stacked
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    title().fixedSize()
-                    Spacer(minLength: 0)
-                    Text(value)
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                }
-                stacked
-            }
-        }
     }
 
     private func heading(_ section: SettingsSection) -> some View {
@@ -143,6 +115,15 @@ struct SettingsView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @ViewBuilder
+    private var busyIndicator: some View {
+        if reduceMotion {
+            Image(systemName: "hourglass")
+        } else {
+            ProgressView()
+        }
+    }
 
     private static var voiceSample: String { tr("שלום, זה קול הטלפון. ככה אני נשמע.", "Hello, this is the phone’s voice. This is how I sound.") }
 
@@ -160,6 +141,7 @@ struct SettingsView: View {
         ScrollViewReader { proxy in
             Form {
                 displaySection.id(SettingsSection.display)
+                displayOptionsSection
                 alertsSection.id(SettingsSection.alerts)
                 speechSection.id(SettingsSection.speech)
                 spokenLanguageSection.id(SettingsSection.spokenLanguage)
@@ -207,10 +189,12 @@ struct SettingsView: View {
             // rows in and out rather than having the form jump.
             .animation(reduceMotion ? nil : .default, value: viewModel.settings.engine)
             .animation(reduceMotion ? nil : .default, value: viewModel.quietHours.isEnabled)
-            .modifier(ScrollsToFocus(focus: focus, proxy: proxy))
+            .modifier(ScrollsToFocus(focus: focus, proxy: proxy, handled: $initialFocusHandled))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     SettingsSectionsMenu(engine: viewModel.settings.engine) { section in
+                        initialFocusHandled = true
+                        editingField = nil
                         withAnimation(reduceMotion ? nil : .default, completionCriteria: .removed) {
                             proxy.scrollTo(section, anchor: .top)
                         } completion: {
@@ -333,23 +317,6 @@ struct SettingsView: View {
         }
     }
 
-    /// A menu shows the chosen theme's name beside the label, and at the
-    /// largest text sizes there is room for two letters of it. There,
-    /// the themes are rows of their own with a checkmark.
-    @ViewBuilder
-    private var themePicker: some View {
-        let picker = Picker(tr("צבעים", "Colors"), selection: $viewModel.display.theme) {
-            ForEach(DisplayPreferences.Theme.allCases, id: \.self) { theme in
-                Text(CaptionTheme.name(for: theme)).tag(theme)
-            }
-        }
-        if dynamicTypeSize.isAccessibilitySize {
-            picker.pickerStyle(.inline)
-        } else {
-            picker
-        }
-    }
-
     private var helperSettingsNote: some View {
         Section {
             Label(tr("ההגדרות מכאן והלאה מיועדות למי שהגדיר את הטלפון", "The settings from here on are for whoever set up the phone"), systemImage: "wrench.and.screwdriver")
@@ -425,9 +392,7 @@ struct SettingsView: View {
             NavigationLink {
                 ModelManagerView(viewModel: viewModel)
             } label: {
-                summaryRow(value: currentModelLabel) {
-                    Text(tr("מודל", "Model"))
-                }
+                SettingsValueLabel(title: tr("מודל", "Model"), value: currentModelLabel)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("modelManagerRow")
@@ -535,9 +500,7 @@ struct SettingsView: View {
                 }
                 .navigationTitle(title)
             } label: {
-                summaryRow(value: value) {
-                    Text(title)
-                }
+                SettingsValueLabel(title: title, value: value)
             }
             .accessibilityElement(children: .combine)
         } else {
@@ -585,6 +548,7 @@ struct SettingsView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onSubmit(askCloudConsent)
+                .focused($editingField, equals: .cloudKey)
                 .accessibilityIdentifier("cloudKeyField")
             if hasUnsavedCloudKey {
                 Button(tr("שמירת המפתח", "Save key"), action: askCloudConsent)
@@ -681,6 +645,7 @@ struct SettingsView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onSubmit(saveHomeServerAddressAndSay)
+                .focused($editingField, equals: .address)
                 .accessibilityFocused($savedFieldFocus, equals: .address)
                 .onAppear {
                     let saved = viewModel.settings.homeServerAddress
@@ -713,6 +678,7 @@ struct SettingsView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onSubmit(saveHomeServerCodeAndSay)
+                .focused($editingField, equals: .code)
                 .accessibilityFocused($savedFieldFocus, equals: .code)
             if !homeServerCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button(tr("שמירת הקוד", "Save code"), action: saveHomeServerCodeAndSay)
@@ -775,7 +741,7 @@ struct SettingsView: View {
                         Text(tr("בדיקת חיבור", "Test connection"))
                         if isCheckingHomeServer {
                             Spacer()
-                            ProgressView()
+                            busyIndicator.accessibilityHidden(true)
                         }
                     }
                 }
@@ -791,13 +757,8 @@ struct SettingsView: View {
                     .id(Focus.homeServerBackup)
             }
             VStack(alignment: .leading, spacing: 8) {
-                sliderLabelLayout {
-                    Text(tr("מהירות מול דיוק", "Speed or accuracy"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(Self.homeServerBeamDescription(Int(viewModel.homeServerBeam)))
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityHidden(true)
+                Self.homeServerBeamLabel(Int(viewModel.homeServerBeam))
+                    .accessibilityHidden(true)
                 Slider(value: $viewModel.homeServerBeam, in: Double(AppSettings.homeServerBeamRange.lowerBound)...Double(AppSettings.homeServerBeamRange.upperBound), step: 1)
                     .accessibilityLabel(tr("מהירות מול דיוק במחשב", "Speed or accuracy on the computer"))
                     .accessibilityValue(Self.homeServerBeamDescription(Int(viewModel.homeServerBeam)))
@@ -835,6 +796,14 @@ struct SettingsView: View {
             Text(tr("הדרך הקלה: מכוונים את המצלמה של ה־%1 אל קוד ה־QR שמוצג במחשב, וכל השדות מתמלאים לבד. הקול נשלח למחשב שלכם, שכותב את הכתוביות ומחזיר אותן לטלפון, רק בזמן שהכתוביות פועלות. כשהטלפון והמחשב מחוברים לאותה רשת Wi‑Fi, כותבים את כתובת המחשב (למשל ‎192.168.1.20‎), ומכל מקום אחר, כתובת שמתחילה ב־wss://. הקוד נשמר רק בטלפון. כשאין חיבור למחשב, מודל ה־Whisper שבטלפון ממשיך לבד, בתנאי שהגיבוי שלמעלה כבר הורד. ״מהירות מול דיוק״: כשמשפט נגמר, המחשב שוקל כמה ניסוחים אפשריים ובוחר את הטוב ביותר. פחות ניסוחים מביאים את המשפט מהר יותר, אבל עם יותר טעויות.", "The easy way: point the %1’s Camera at the QR code the computer shows, and everything fills in by itself. The audio goes to your own computer, which writes the captions and sends them back, only while captions are on. On the same Wi‑Fi, enter the computer’s address (for example 192.168.1.20); from anywhere else, an address starting with wss://. The code is saved only on the phone. When the computer can’t be reached, the Whisper model on the phone carries on by itself, once the backup above has been downloaded. “Speed or accuracy”: when a sentence ends, the computer weighs several possible wordings and picks the best. Fewer wordings bring the sentence sooner, with more mistakes.", args: ["\(DeviceWord.brand)"]) + " " + tr("בלי Wi‑Fi משתמשים בחבילת הגלישה, בערך 120 MB לשעה.", "Away from Wi‑Fi it uses about 120 MB of cellular data an hour."))
         }
         .onChange(of: viewModel.homeServerBeam) { forgetHomeServerCheck() }
+    }
+
+    static func homeServerBeamLabel(_ beam: Int) -> some View {
+        SettingsValueLabel(
+            title: tr("מהירות מול דיוק", "Speed or accuracy"),
+            value: homeServerBeamDescription(beam),
+            alternatives: AppSettings.homeServerBeamRange.map { homeServerBeamDescription($0) }
+        )
     }
 
     static func homeServerBeamDescription(_ beam: Int) -> String {
@@ -1120,6 +1089,7 @@ struct SettingsView: View {
                     Text(appLanguageName(language)).tag(language)
                 }
             }
+            .accessibilityAddTraits(.isHeader)
             .accessibilityFocused($sectionFocus, equals: .appLanguage)
         } footer: {
             Text(tr("השפה של הכפתורים וההגדרות, לא של הכתוביות.", "The language of the buttons and settings, not of the captions."))
@@ -1142,6 +1112,7 @@ struct SettingsView: View {
                     Text(language.spokenName).tag(language)
                 }
             }
+            .accessibilityAddTraits(.isHeader)
             .accessibilityFocused($sectionFocus, equals: .spokenLanguage)
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
@@ -1172,10 +1143,17 @@ struct SettingsView: View {
     private var displaySection: some View {
         Section {
             CaptionSizeControl(viewModel: viewModel, identifier: "settingsTextSize")
-
-            themePicker
-
+            SettingsThemePicker(selection: $viewModel.display.theme)
             Toggle(tr("טקסט מודגש", "Bold text"), isOn: $viewModel.display.boldText)
+            Toggle(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), isOn: $viewModel.display.emphasizeNumbers)
+        } header: {
+            heading(.display)
+        }
+        .sensoryFeedback(.selection, trigger: viewModel.display.theme)
+    }
+
+    private var displayOptionsSection: some View {
+        Section {
             Toggle(tr("הצגת שמות הדוברים", "Show speaker names"), isOn: $viewModel.display.showSpeakerNames)
             Toggle(tr("המסך לא נכבה בזמן ההאזנה", "Screen doesn’t turn off while listening"), isOn: $viewModel.display.keepScreenAwake)
             // The Hebrew says "while listening", as the row above does: in
@@ -1189,14 +1167,11 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Toggle(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), isOn: $viewModel.display.emphasizeNumbers)
             Toggle(tr("כתוביות גם במסך הנעילה", "Captions on the lock screen too"), isOn: $viewModel.display.lockScreenCaptions)
             if viewModel.display.lockScreenCaptions && lockScreenBlocked {
                 lockScreenBlockedNotice
             }
             Toggle(tr("VoiceOver מקריא שורות חדשות", "VoiceOver reads new lines aloud"), isOn: $viewModel.display.announceNewLines)
-        } header: {
-            heading(.display)
         } footer: {
             Text(tr("סימן שאלה ליד שורה אומר שייתכן שהיא לא נשמעה נכון. מספרים כמו שעה, כמות כדורים או מספר טלפון מודגשים בצבע אחר, כדי שלא יתפספסו. לחיצה ארוכה על שורה מאפשרת לבקש שיחזרו עליה. כש־VoiceOver פועל, כל שורה שהסתיימה מוקראת או נשלחת לצג ברייל מעצמה. אחרי רבע שעה בלי דיבור המסך ננעל כרגיל, והכתוביות וההתראות ממשיכות. כשהכתוביות פועלות לבד, הכפתורים שבתחתית נעלמים אחרי כמה שניות כדי לא להסתיר את השורה החדשה; נגיעה במסך מחזירה אותם. השורות האחרונות מופיעות גם במסך הנעילה, בלי לפתוח את הנעילה, ולכן כל מי שמסתכל בטלפון יכול לקרוא אותן.", "A question mark next to a line means it may not have been heard correctly. Numbers like the time, a pill count, or a phone number are highlighted in another color so they aren’t missed. A long press on a line lets you ask for it to be repeated. When VoiceOver is on, every finished line is read aloud or sent to a braille display on its own. After a quarter hour without speech the screen locks as usual, and captions and alerts keep going. While captions are running on their own, the buttons at the bottom drop away after a few seconds so they don’t hide the new line; touching the screen brings them back. The last lines also appear on the lock screen without unlocking the phone; anyone looking at the phone can read them."))
         }
@@ -1253,8 +1228,13 @@ struct SettingsView: View {
             NavigationLink {
                 KeywordAlertsView(viewModel: viewModel)
             } label: {
-                summaryRow(value: viewModel.keywordAlerts.isEmpty ? tr("אין", "None") : "\(viewModel.keywordAlerts.filter(\.isEnabled).count)") {
-                    Label(tr("מילים חשובות", "Important words"), systemImage: "text.badge.star")
+                Label {
+                    SettingsValueLabel(
+                        title: tr("מילים חשובות", "Important words"),
+                        value: viewModel.keywordAlerts.isEmpty ? tr("אין", "None") : "\(viewModel.keywordAlerts.filter(\.isEnabled).count)"
+                    )
+                } icon: {
+                    Image(systemName: "text.badge.star")
                 }
             }
             .accessibilityElement(children: .combine)
@@ -1262,8 +1242,13 @@ struct SettingsView: View {
             NavigationLink {
                 SoundAlertsView(viewModel: viewModel)
             } label: {
-                summaryRow(value: viewModel.soundAlertPreferences.isEnabled ? SoundAlertsView.floorName(viewModel.soundAlertPreferences.minimumImportance) : tr("כבוי", "Off")) {
-                    Label(tr("צלילים בבית", "Sounds at home"), systemImage: "bell.badge")
+                Label {
+                    SettingsValueLabel(
+                        title: tr("צלילים בבית", "Sounds at home"),
+                        value: viewModel.soundAlertPreferences.isEnabled ? SoundAlertsView.floorName(viewModel.soundAlertPreferences.minimumImportance) : tr("כבוי", "Off")
+                    )
+                } icon: {
+                    Image(systemName: "bell.badge")
                 }
             }
             .accessibilityElement(children: .combine)
@@ -1388,13 +1373,11 @@ struct SettingsView: View {
     private var speechSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 8) {
-                sliderLabelLayout {
-                    Text(tr("מהירות דיבור", "Speech rate"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(NumberText.decimal(Double(viewModel.speechRate), places: 2))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
+                SettingsValueLabel(
+                    title: tr("מהירות דיבור", "Speech rate"),
+                    value: NumberText.decimal(Double(viewModel.speechRate), places: 2),
+                    emphasizesValue: true
+                )
                 .accessibilityHidden(true)
                 Slider(value: $viewModel.speechRate, in: 0.2...0.7, step: 0.05)
                     .accessibilityLabel(tr("מהירות דיבור", "Speech rate"))
@@ -1451,12 +1434,18 @@ struct SettingsView: View {
             NavigationLink {
                 VocabularyView(viewModel: viewModel)
             } label: {
-                summaryRow(value: viewModel.vocabulary.isEmpty ? tr("הרשימה ריקה", "Empty") : "\(viewModel.vocabulary.count)") {
-                    Label(SettingsSection.vocabulary.title, systemImage: SettingsSection.vocabulary.symbol)
+                Label {
+                    SettingsValueLabel(
+                        title: SettingsSection.vocabulary.title,
+                        value: viewModel.vocabulary.isEmpty ? tr("הרשימה ריקה", "Empty") : "\(viewModel.vocabulary.count)"
+                    )
+                } icon: {
+                    Image(systemName: SettingsSection.vocabulary.symbol)
                 }
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("vocabularyRow")
+            .accessibilityAddTraits(.isHeader)
             .accessibilityFocused($sectionFocus, equals: .vocabulary)
         } footer: {
             Text(tr("הרשימה עוזרת לכל המנועים לכתוב נכון את המילים שבה, למשל את השמות של בני המשפחה.", "Every engine gets the list as a hint, so family members’ names are spelled correctly."))
@@ -1513,11 +1502,12 @@ struct SettingsView: View {
                     Label(tr("הוספה מהקלטות קיימות", "Add from existing recordings"), systemImage: "waveform.badge.plus")
                     if importingRecordings {
                         Spacer()
-                        ProgressView()
+                        busyIndicator.accessibilityHidden(true)
                     }
                 }
             }
             .disabled(importingRecordings)
+            .accessibilityValue(importingRecordings ? tr("רק רגע", "Just a moment") : "")
             .accessibilityIdentifier("importRecordingsButton")
         } header: {
             heading(.speakers)
@@ -1533,13 +1523,11 @@ struct SettingsView: View {
             Toggle(tr("רטט כשמישהו מתחיל לדבר אחרי שקט", "Vibrate when someone starts talking after silence"), isOn: $viewModel.hapticOnSpeechResume)
 
             VStack(alignment: .leading, spacing: 8) {
-                sliderLabelLayout {
-                    Text(tr("רגישות הפרדת דוברים", "Speaker separation sensitivity"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(NumberText.decimal(Double(viewModel.speakerSimilarityThreshold), places: 2))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
+                SettingsValueLabel(
+                    title: tr("רגישות הפרדת דוברים", "Speaker separation sensitivity"),
+                    value: NumberText.decimal(Double(viewModel.speakerSimilarityThreshold), places: 2),
+                    emphasizesValue: true
+                )
                 .accessibilityHidden(true)
                 // Steps of 0.05 rather than 0.01: 15 swipes from end to
                 // end instead of 75, and the usual value is one of them.
@@ -1632,12 +1620,15 @@ struct SettingsView: View {
 
     private var aboutSection: some View {
         Section {
-            LabeledContent(tr("נוצר על ידי", "Made by"), value: viewModel.settings.creditLine)
-            LabeledContent(tr("גרסה", "Version"), value: Self.versionString)
+            SettingsValueLabel(title: tr("נוצר על ידי", "Made by"), value: viewModel.settings.creditLine)
+                .accessibilityElement(children: .combine)
+            SettingsValueLabel(title: tr("גרסה", "Version"), value: Self.versionString)
+                .accessibilityElement(children: .combine)
             if let expiresAt = InstallExpiryStatus.shared.expiresAt {
                 // Installed with a free Apple ID: when it has to be
                 // installed again, for whoever does that.
-                LabeledContent(tr("ההתקנה תקפה עד", "Install valid until"), value: expiresAt.formatted(inAppLanguage: .abbreviated, time: .shortened))
+                SettingsValueLabel(title: tr("ההתקנה תקפה עד", "Install valid until"), value: expiresAt.formatted(inAppLanguage: .abbreviated, time: .shortened))
+                    .accessibilityElement(children: .combine)
             }
             Link(destination: Self.privacyPolicyURL) {
                 Label(tr("מדיניות הפרטיות", "Privacy policy"), systemImage: "hand.raised")
@@ -1668,22 +1659,11 @@ struct SettingsView: View {
         return "\(version) (\(build))"
     }
 
-    /// At the largest text sizes the stepper leaves little room beside it:
-    /// side by side, "Starts" broke mid-word and "22:00" split in two. The
-    /// hour goes under the word there, and never wraps.
     private func quietHoursRow(_ title: String, hour: Int) -> some View {
-        sliderLabelLayout {
-            // One word: shrink a little rather than break it in the middle.
-            Text(title)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-            if !dynamicTypeSize.isAccessibilitySize { Spacer() }
-            Text(Self.hourLabel(hour))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .fixedSize()
-        }
-        .accessibilityElement(children: .combine)
+        SettingsValueLabel(title: title, value: Self.hourLabel(hour))
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .accessibilityElement(children: .combine)
     }
 
     private static var allDayQuietHoursText: String {
@@ -1700,43 +1680,90 @@ struct SettingsView: View {
 private struct ScrollsToFocus: ViewModifier {
     let focus: SettingsView.Focus?
     let proxy: ScrollViewProxy
+    @Binding var handled: Bool
     /// Straight to the section, without a long animated scroll, as History
     /// and the caption screen do.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content.task {
-            guard let focus else { return }
+            guard let focus, !handled else { return }
             try? await Task.sleep(for: .milliseconds(350))
+            // A menu jump takes priority, including on return from a child page.
+            guard !Task.isCancelled, !handled else { return }
+            handled = true
             withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(focus, anchor: .center) }
         }
     }
 }
 
+struct SettingsValueLabel: View {
+    let title: String
+    let value: String
+    var emphasizesValue = false
+    var alternatives: [String] = []
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    // Keep a slider or the color samples still as longer values appear.
+    private func detail(alignment: Alignment) -> some View {
+        Group {
+            if alternatives.isEmpty {
+                Text(value)
+            } else {
+                ZStack(alignment: alignment) {
+                    ForEach(alternatives.indices, id: \.self) { index in
+                        Text(alternatives[index])
+                            .hidden()
+                            .accessibilityHidden(true)
+                    }
+                    Text(value)
+                }
+            }
+        }
+        .monospacedDigit()
+        .fontWeight(emphasizesValue ? .semibold : nil)
+        .foregroundStyle(emphasizesValue ? .primary : .secondary)
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+            detail(alignment: .topLeading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            stacked
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title).fixedSize()
+                    Spacer(minLength: 0)
+                    detail(alignment: .trailing).fixedSize()
+                }
+                stacked
+            }
+        }
+    }
+}
 
 struct CaptionSizeControl: View {
     @Bindable var viewModel: LiveCaptionViewModel
     let identifier: String
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.colorSchemeContrast) private var contrast
     private var previewTheme: CaptionTheme { CaptionTheme(viewModel.display.theme, system: systemScheme, contrast: contrast) }
 
-    private var labelLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout())
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            labelLayout {
-                Text(tr("גודל טקסט", "Text size"))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text("\(Int(viewModel.display.fontSize))")
-                    .fontWeight(.semibold)
-                    .monospacedDigit()
-            }
+            SettingsValueLabel(
+                title: tr("גודל טקסט", "Text size"),
+                value: "\(Int(viewModel.display.fontSize))",
+                emphasizesValue: true
+            )
             .accessibilityHidden(true)
             Slider(
                 value: $viewModel.display.fontSize,
@@ -1778,7 +1805,12 @@ struct CaptionSizeControl: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
-                .background(previewTheme.background, in: RoundedRectangle(cornerRadius: 10))
+                .background(previewTheme.background, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.75 : 0.22))
+                        .allowsHitTesting(false)
+                }
                 .foregroundStyle(previewTheme.text)
         }
     }
