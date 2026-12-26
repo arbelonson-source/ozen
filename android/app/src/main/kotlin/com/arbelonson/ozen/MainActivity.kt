@@ -18,13 +18,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -58,6 +62,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -107,6 +112,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1331,7 +1337,7 @@ private fun CaptionScreen(
             .padding(horizontal = OzenSpacing.Page, vertical = edge),
         verticalArrangement = Arrangement.spacedBy(edge),
     ) {
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().absolutePadding(left = placement?.captionsLeft ?: 0.dp, right = placement?.captionsRight ?: 0.dp).padding(bottom = placement?.captionsBottom ?: 0.dp).padding(horizontal = OzenSpacing.Unit)) {
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().captionContentPadding(placement)) {
             // A few banners at once, at large text on a small phone, took
             // all the room and left no line of the captions: past about
             // two thirds of the room they scroll. Half cut the "Attention!"
@@ -1523,7 +1529,7 @@ private fun CaptionScreen(
         var askingToClear by rememberSaveable { mutableStateOf(false) }
         var clearTries by remember { mutableIntStateOf(0) }
         val toolbar: @Composable () -> Unit = {
-            AnimatedVisibility(visible = !hidden) {
+            CaptionControlsVisibility(hidden, onReveal = { lastTouchAt = secondsNow() }) {
                 onScreenPartComposed?.invoke("toolbar")
                 // Extra rows fit on a tall screen. Keep room for the newest
                 // words when the controls wrap on a short one.
@@ -1550,8 +1556,12 @@ private fun CaptionScreen(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     CompositionLocalProvider(LocalDensity provides if (shortWindow) Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE)) else density) {
-                        Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll).verticalScroll(barScroll) else Modifier) {
+                        Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll, fadeHeight = 8.dp).verticalScroll(barScroll) else Modifier) {
                             StatusLine(state.status, look, live = state.captionsRunning, onTap = onStatusTap)
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = OzenSpacing.Page),
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            )
                             val labelScale = if (shortWindow) TOOLBAR_FONT_SCALE else LARGEST_ORDINARY_FONT_SCALE
                             CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, labelScale))) {
                                 CaptionToolbar(
@@ -1579,7 +1589,6 @@ private fun CaptionScreen(
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 toolbar()
-                if (hidden) ShowButtonsButton { lastTouchAt = secondsNow() }
             }
         }
         if (askingToClear) {
@@ -1605,7 +1614,49 @@ private fun CaptionScreen(
                 dismissButton = { TextButton(onClick = { askingToClear = false }) { Text(tr("ביטול", "Cancel")) } },
             )
         }
-        if (hidden && placement == null) ShowButtonsButton { lastTouchAt = secondsNow() }
+    }
+}
+
+// FoldPlacement already subtracts the outer page padding. At a vertical
+// hinge, reserve the full 16 dp for the speaker dot and unfinished-line mark.
+internal fun Modifier.captionContentPadding(placement: FoldPlacement?): Modifier {
+    fun margin(hinge: Dp?): Dp = if (hinge != null && hinge > 0.dp) hinge + OzenSpacing.Page else OzenSpacing.Unit
+    return absolutePadding(
+        left = margin(placement?.captionsLeft),
+        right = margin(placement?.captionsRight),
+        bottom = placement?.captionsBottom ?: 0.dp,
+    )
+}
+
+// Give both states one place at the bottom. Adding the reveal button
+// below an exiting toolbar pushed the newest line up first.
+@Composable
+internal fun CaptionControlsVisibility(hidden: Boolean, onReveal: () -> Unit, controls: @Composable () -> Unit) {
+    if (ReducedMotion.isOn()) {
+        if (hidden) ShowButtonsButton(onReveal) else controls()
+        return
+    }
+    val travel = with(LocalDensity.current) { OzenSpacing.Page.roundToPx() }
+    AnimatedContent(
+        targetState = hidden,
+        contentAlignment = Alignment.BottomCenter,
+        transitionSpec = {
+            val enter = if (targetState) {
+                scaleIn(tween(160, delayMillis = 80), initialScale = 0.82f)
+            } else {
+                slideInVertically(tween(160, delayMillis = 80)) { travel }
+            }
+            val exit = if (targetState) {
+                slideOutVertically(tween(80)) { travel }
+            } else {
+                scaleOut(tween(80), targetScale = 0.82f)
+            }
+            ((enter + fadeIn(tween(160, delayMillis = 80))) togetherWith (exit + fadeOut(tween(80))))
+                .using(SizeTransform { _, _ -> tween(240) })
+        },
+        label = "caption controls",
+    ) { collapsed ->
+        if (collapsed) ShowButtonsButton(onReveal) else controls()
     }
 }
 
@@ -1678,9 +1729,8 @@ private fun pointerAccessOn(): Boolean {
 }
 
 /**
- * The one control left while the buttons are away, as on the iPhone: at
- * least the 44-point target a shaky finger needs. A touch anywhere on the
- * screen brings the buttons back too.
+ * A touch anywhere brings the buttons back. Keep a full touch target for
+ * people who prefer an explicit control.
  */
 @Composable
 private fun ShowButtonsButton(onTap: () -> Unit) {
@@ -1688,7 +1738,7 @@ private fun ShowButtonsButton(onTap: () -> Unit) {
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Surface(
             onClick = onTap,
-            modifier = Modifier.size(width = 64.dp, height = 48.dp).semantics { contentDescription = label },
+            modifier = Modifier.size(width = 80.dp, height = OzenSpacing.MinTouch).semantics { contentDescription = label },
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {

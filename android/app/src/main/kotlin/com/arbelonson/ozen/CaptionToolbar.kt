@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Keyboard
@@ -76,7 +77,7 @@ internal fun CaptionToolbar(
             selected = speaking,
             alternateLabel = if (speaking) sayLabel else stopLabel,
         ),
-        CaptionTool(Icons.Rounded.DeleteSweep, tr("ניקוי", "Clear"), onClear, enabled = hasLines),
+        CaptionTool(if (hasLines) Icons.Rounded.DeleteSweep else Icons.Outlined.DeleteSweep, tr("ניקוי", "Clear"), onClear, enabled = hasLines),
         CaptionTool(Icons.Rounded.Settings, tr("הגדרות", "Settings"), onSettings),
     )
     val density = LocalDensity.current
@@ -94,19 +95,19 @@ internal fun CaptionToolbar(
         smallest..maxOf(smallest, width(it, style))
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = OzenSpacing.Unit / 2).padding(bottom = 4.dp)) {
-        val room = constraints.maxWidth
-        val columns = captionToolColumns(room, sizes)
+        val rows = captionToolRows(constraints.maxWidth, sizes)
         Column {
-            for (start in tools.indices step columns) {
-                val row = sizes.subList(start, minOf(start + columns, tools.size))
-                val widths = captionToolWidths(room, row)
+            var next = 0
+            for (widths in rows) {
+                val start = next
+                next += widths.size
                 Row {
                     widths.forEachIndexed { index, pixels ->
                         val tool = tools[start + index]
                         val slot = with(density) { pixels.toDp() }
                         ToolbarButton(
                             tool.icon, tool.label, tool.onClick, Modifier.width(slot).then(tool.modifier),
-                            selected = tool.selected, enabled = tool.enabled, compact = columns < tools.size,
+                            selected = tool.selected, enabled = tool.enabled, compact = rows.size > 1,
                         )
                     }
                 }
@@ -118,6 +119,47 @@ internal fun CaptionToolbar(
 // If four fit, prefer three then two so Clear and Settings stay together.
 internal fun captionToolColumns(room: Int, sizes: List<IntRange>): Int =
     listOf(5, 3, 2).firstOrNull { count -> sizes.chunked(count).all { row -> row.sumOf { it.first } <= room } } ?: 1
+
+internal fun captionToolRows(room: Int, sizes: List<IntRange>): List<List<Int>> {
+    val columns = captionToolColumns(room, sizes)
+    if (columns == 5) return listOf(captionRowWidths(room, sizes))
+    if (columns == 3) {
+        // Move Say down if that saves shrinking the first three labels.
+        val moveSay = sizes.take(3).sumOf { it.last } > room && sizes.drop(2).sumOf { it.last } <= room
+        val split = if (moveSay) 2 else 3
+        return listOf(captionRowWidths(room, sizes.take(split)), captionRowWidths(room, sizes.drop(split)))
+    }
+
+    // A long microphone name can rule out a fixed grid. Pack from the end
+    // to keep Clear and Settings together and leave more room for captions.
+    val rows = mutableListOf<List<Int>>()
+    var end = sizes.size
+    while (end > 0) {
+        var start = end - 1
+        var spare = room - sizes[start].first
+        while (start > 0 && end - start < 3 && sizes[start - 1].first <= spare) {
+            start--
+            spare -= sizes[start].first
+        }
+        rows.add(0, captionRowWidths(room, sizes.subList(start, end)))
+        end = start
+    }
+    return rows
+}
+
+// Space icons evenly wherever possible. Only a label wider than an equal
+// share needs its own width. In a tight row preserve every readable minimum.
+private fun captionRowWidths(room: Int, row: List<IntRange>): List<Int> {
+    if (row.sumOf { it.last } > room) return captionToolWidths(room, row)
+    var remaining = room
+    val widths = IntArray(row.size)
+    row.indices.sortedByDescending { row[it].last }.forEachIndexed { placed, index ->
+        val slot = maxOf(row[index].last, remaining / (row.size - placed))
+        widths[index] = slot
+        remaining -= slot
+    }
+    return widths.asList()
+}
 
 // A weight based on letter count let a long name shrink neighbouring targets
 // below 48 dp. Give each its minimum readable width first, then share spare
