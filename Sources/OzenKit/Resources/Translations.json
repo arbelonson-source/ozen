@@ -1,5 +1,10 @@
 {
  "amharic": {
+  "Ocean": "ውቅያኖስ",
+  "Paper": "ወረቀት",
+  "While listening": "በማዳመጥ ላይ እያለ",
+  "Show all conversations": "ሁሉንም ውይይቶች አሳይ",
+  "Hide keyboard": "የቁልፍ ሰሌዳውን ደብቅ",
   "More": "ተጨማሪ",
   "Settings sections": "የቅንብሮች ክፍሎች",
   "Previous match": "ቀዳሚው ተዛማጅ ውጤት",
@@ -1280,6 +1285,11 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
+  "Ocean": "المحيط",
+  "Paper": "ورق",
+  "While listening": "أثناء الاستماع",
+  "Show all conversations": "عرض كل المحادثات",
+  "Hide keyboard": "إخفاء لوحة المفاتيح",
   "More": "المزيد",
   "Settings sections": "أقسام الإعدادات",
   "Previous match": "النتيجة السابقة",
@@ -2560,6 +2570,11 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
+  "Ocean": "海洋",
+  "Paper": "纸张",
+  "While listening": "聆听时",
+  "Show all conversations": "显示所有对话",
+  "Hide keyboard": "隐藏键盘",
   "More": "更多",
   "Settings sections": "设置分区",
   "Previous match": "上一个匹配项",
@@ -3840,6 +3855,11 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
+  "Ocean": "Océan",
+  "Paper": "Papier",
+  "While listening": "Pendant l’écoute",
+  "Show all conversations": "Afficher toutes les conversations",
+  "Hide keyboard": "Masquer le clavier",
   "More": "Plus",
   "Settings sections": "Rubriques des réglages",
   "Previous match": "Résultat précédent",
@@ -5120,6 +5140,11 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
+  "Ocean": "Ozean",
+  "Paper": "Papier",
+  "While listening": "Beim Zuhören",
+  "Show all conversations": "Alle Gespräche anzeigen",
+  "Hide keyboard": "Tastatur ausblenden",
   "More": "Mehr",
   "Settings sections": "Einstellungsbereiche",
   "Previous match": "Vorheriger Treffer",
@@ -6400,6 +6425,11 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
+  "Ocean": "महासागर",
+  "Paper": "कागज़",
+  "While listening": "सुनते समय",
+  "Show all conversations": "सभी बातचीत दिखाएँ",
+  "Hide keyboard": "कीबोर्ड छिपाएँ",
   "More": "और",
   "Settings sections": "सेटिंग के सेक्शन",
   "Previous match": "पिछला मिलान",
@@ -7680,6 +7710,11 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
+  "Ocean": "Oceano",
+  "Paper": "Papel",
+  "While listening": "Durante a escuta",
+  "Show all conversations": "Mostrar todas as conversas",
+  "Hide keyboard": "Ocultar teclado",
   "More": "Mais",
   "Settings sections": "Secções das definições",
   "Previous match": "Resultado anterior",
@@ -8960,6 +8995,11 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
+  "Ocean": "Океан",
+  "Paper": "Бумага",
+  "While listening": "Во время прослушивания",
+  "Show all conversations": "Показать все разговоры",
+  "Hide keyboard": "Скрыть клавиатуру",
   "More": "Ещё",
   "Settings sections": "Разделы настроек",
   "Previous match": "Предыдущее совпадение",
@@ -10240,6 +10280,11 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
+  "Ocean": "Océano",
+  "Paper": "Papel",
+  "While listening": "Durante la escucha",
+  "Show all conversations": "Mostrar todas las conversaciones",
+  "Hide keyboard": "Ocultar teclado",
   "More": "Más",
   "Settings sections": "Secciones de ajustes",
   "Previous match": "Coincidencia anterior",
@@ -11520,6 +11565,11 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
+  "Ocean": "Океан",
+  "Paper": "Папір",
+  "While listening": "Під час прослуховування",
+  "Show all conversations": "Показати всі розмови",
+  "Hide keyboard": "Сховати клавіатуру",
   "More": "Ще",
   "Settings sections": "Розділи налаштувань",
   "Previous match": "Попередній збіг",
