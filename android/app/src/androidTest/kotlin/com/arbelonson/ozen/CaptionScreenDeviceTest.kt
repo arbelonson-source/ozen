@@ -2573,6 +2573,9 @@ class CaptionScreenDeviceTest {
             CaptionState.show(PipelinePhase.Listening, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList())
         }
         compose.onNodeWithText("Listening.").assertExists()
+        compose.onNodeWithText("When someone talks, the words will appear here in real time.").assertExists()
+        compose.onNodeWithText("Press and hold a line", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Tips").performClick()
         compose.onNodeWithText("Press and hold a line to mark it as important or name the speaker", substring = true).assertExists()
         compose.onNodeWithText("pinch with two fingers to make the text bigger or smaller", substring = true).assertExists()
         compose.onNodeWithText("Captions will appear here.").assertDoesNotExist()
@@ -3065,6 +3068,8 @@ class CaptionScreenDeviceTest {
                 CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList(), pausedForSpeech = true)
             }
             compose.onNodeWithText("The phone is talking").assertExists()
+            compose.onNodeWithContentDescription("Stop speaking").assert(hasText("Stop"))
+            compose.onNodeWithTag(STATUS_BUTTON).assert(hasText("Stop speaking"))
             compose.onNodeWithTag(STATUS_BUTTON).performClick()
             compose.waitUntil(3_000) { !CaptionState.screen.value.speaking }
             Thread.sleep(2_000)
@@ -3218,10 +3223,12 @@ class CaptionScreenDeviceTest {
             compose.runOnUiThread { CaptionState.show(phase, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList()) }
             compose.waitForIdle()
         }
-        val ready = "The speech model is getting ready. The progress is shown below, and captions start on their own."
+        val ready = "Listening starts automatically when the model is ready."
         val hint = "You can choose a microphone with the microphone button"
 
         show(PipelinePhase.PreparingEngine(EnginePreparationProgress(EnginePreparationProgress.Stage.DownloadingModel, fraction = 0.42, detail = "small")))
+        compose.onNodeWithText("Preparing captions").assertExists()
+        compose.onNodeWithText("Have the phone buzz", substring = true).assertDoesNotExist()
         compose.onNodeWithText(ready).assertExists()
         compose.onNodeWithText(hint, substring = true).assertDoesNotExist()
 

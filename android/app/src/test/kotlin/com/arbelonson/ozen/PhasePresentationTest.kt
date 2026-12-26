@@ -566,6 +566,8 @@ class PhasePresentationTest {
         val speaking = present(PipelinePhase.Paused, TranscriptionEngineKind.WhisperKit, pausedForSpeech = true)
         assertEquals("הטלפון מדבר", speaking.title)
         assertEquals(Action.StopSpeaking, speaking.action)
+        assertEquals("הכתוביות ימשיכו לבד כשהטלפון יסיים לדבר", speaking.stateDetail)
+        assertTrue(speaking.detail?.contains("הקישו כדי לעצור אותו") == true)
         val byHand = present(PipelinePhase.Paused, TranscriptionEngineKind.WhisperKit)
         assertEquals("מושהה", byHand.title)
         assertEquals("הקישו כדי להמשיך", byHand.detail)

@@ -23,11 +23,11 @@ struct FixWordSheet: View {
     /// trying again could not help. Trying again helps only when History
     /// couldn't read the conversation just now, and that note says so.
     @State private var refused: WordFixResult?
-    /// After a word is picked the keyboard opens on how it should be
-    /// written: at large text the fields sat below the edge, and a grey
-    /// Save was all she had to go on.
-    @FocusState private var writing: Bool
+    /// Picking a word moves typing to the replacement, which may be
+    /// below the visible part of the form at large text sizes.
+    @FocusState private var focus: WordFixField.Kind?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// As on Android: a comma or full stop after a word stays off its tile,
     /// and a name's ending geresh stays on it and in what Save keeps.
@@ -38,6 +38,12 @@ struct FixWordSheet: View {
     /// worked and the word still went into the list. As on Android.
     private var canSave: Bool { FixWordForm.changes(line: text, heard: heard, written: written) }
     private var note: FixWordForm.Note? { FixWordForm.note(line: text, heard: heard, written: written) }
+    private var lengthNote: String? {
+        let tooLong = [heard, written].contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).count > WordFixes.maximumLength
+        }
+        return tooLong ? WordFixes.refusalNote(.tooLong) : nil
+    }
     /// With the list full, a new fix kept for next time pushed another one
     /// off the end without a word. The toggle now stays off and says why,
     /// and Save still fixes this line.
@@ -47,39 +53,38 @@ struct FixWordSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let note = refused?.note {
-                    Section {
-                        Text(note)
-                            .foregroundStyle(ReadableColor(color: .red))
-                            .accessibilityIdentifier("fixWordNotSaved")
-                    }
-                }
                 Section {
                     FixWordFlow {
                         ForEach(Array(words.enumerated()), id: \.offset) { index, word in
                             wordButton(index, word)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(text, languageCode: languageCode) ? .rightToLeft : .leftToRight)
                 } header: {
                     Text(tr("הקישו על המילים שנכתבו לא נכון", "Tap the words that came out wrong"))
+                        .textCase(nil)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Section {
-                    // Names and words the dictionary doesn't know are what
-                    // this sheet is for: autocorrect turned them into other
-                    // words, and a misheard word it "repaired" no longer
-                    // matched the line. As in Settings' word fixes.
-                    TextField(tr("או הקלידו את המילה השגויה", "Or type the wrong word"), text: $heard)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    TextField(tr("איך זה צריך להיכתב", "How it should be written"), text: $written)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .focused($writing)
+                    WordFixField(title: tr("או הקלידו את המילה השגויה", "Or type the wrong word"), text: $heard, kind: .heard, focus: $focus)
+                    WordFixField(title: tr("איך זה צריך להיכתב", "How it should be written"), text: $written, kind: .written, focus: $focus)
                     if let note {
                         Text(noteText(note))
-                            .font(.footnote)
+                            .font(.subheadline)
                             .foregroundStyle(ReadableColor(color: note == .notInLine ? .red : .secondary))
+                    }
+                    if let lengthNote {
+                        Text(lengthNote)
+                            .font(.subheadline)
+                            .foregroundStyle(.readable(.red))
+                    }
+                    if let note = refused?.note {
+                        Text(note)
+                            .foregroundStyle(.readable(.red))
+                            .accessibilityIdentifier("fixWordNotSaved")
                     }
                 }
                 Section {
@@ -88,11 +93,12 @@ struct FixWordSheet: View {
                         .accessibilityHint(keepNote ?? "")
                     if let keepNote {
                         Text(keepNote)
-                            .font(.footnote)
+                            .font(.subheadline)
                             .foregroundStyle(ReadableColor(color: .secondary))
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(tr("תיקון מילה", "Fix a word"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -100,6 +106,7 @@ struct FixWordSheet: View {
                     Button(tr("שמירה", "Save")) {
                         let result = onSave(fix, keeps)
                         if let note = result.note {
+                            focus = nil
                             refused = result
                             Announcement.post(note)
                         } else {
@@ -124,12 +131,11 @@ struct FixWordSheet: View {
         .onChange(of: note) { _, note in
             if let note { Announcement.post(noteText(note)) }
         }
-        .onChange(of: keepNote) { _, note in
-            if let note { Announcement.post(note) }
-        }
+        .announcingEachChange(of: lengthNote)
+        .announcingEachChange(of: keepNote)
         // Half the screen left Fix it every time below the edge of an
         // iPhone SE; seven tenths still shows the caption above the sheet.
-        .presentationDetents([.fraction(0.7), .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.fraction(0.7), .large])
     }
 
     private func noteText(_ note: FixWordForm.Note) -> String {
@@ -146,9 +152,10 @@ struct FixWordSheet: View {
         let selected = picked?.contains(index) == true
         return Button { tap(index) } label: {
             Text(word)
-                .font(selected ? .body.weight(.bold) : .body)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .font(.body.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
                 // 44 points is the smallest target a shaky finger hits
                 // reliably; the padding alone left about 34. iOS 26 draws
                 // the sheet at its seven-tenths height floating inside the
@@ -156,15 +163,15 @@ struct FixWordSheet: View {
                 // 42.25 points under the finger. At 48, as Android's words
                 // to tap, it stays above 44 on every iPhone.
                 .frame(minWidth: 48, minHeight: 48)
-                .background(selected ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                .background(selected ? Color.accentColor.opacity(0.18) : Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
                 // The tint alone was hard to see with low vision or in a
                 // bright room.
                 .overlay {
                     if selected {
-                        RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 3)
+                        RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 3)
                     }
                 }
-                .contentShape(RoundedRectangle(cornerRadius: 8))
+                .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(CaptionSpeechText.label(before: "", caption: word, languageCode: languageCode)))
@@ -179,10 +186,38 @@ struct FixWordSheet: View {
         picked = FixWordForm.tapped(picked, index: index, line: text)
         if let picked {
             heard = pickedText(picked)
-            if written.isEmpty { writing = true }
+            if written.isEmpty { focus = .written }
         } else {
             heard = ""
         }
+    }
+}
+
+struct WordFixField: View {
+    enum Kind: Hashable { case heard, written }
+
+    let title: String
+    @Binding var text: String
+    let kind: Kind
+    let focus: FocusState<Kind?>.Binding
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
+            TextField("", text: $text)
+                .accessibilityLabel(title)
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused(focus, equals: kind)
+                .submitLabel(kind == .heard ? .next : .done)
+                .onSubmit { focus.wrappedValue = kind == .heard ? .written : nil }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { focus.wrappedValue = kind }
     }
 }
 
@@ -207,12 +242,13 @@ private struct FixWordFlow: Layout {
             size.width = min(size.width, width)
             if x > 0, x + size.width > width {
                 x = 0
-                y += rowHeight + 6
+                y += rowHeight + 8
                 rowHeight = 0
             }
             points.append(CGPoint(x: x, y: y))
-            x += size.width + 6
+            x += size.width
             widest = max(widest, x)
+            x += 8
             rowHeight = max(rowHeight, size.height)
         }
         return (CGSize(width: widest, height: y + rowHeight), points)

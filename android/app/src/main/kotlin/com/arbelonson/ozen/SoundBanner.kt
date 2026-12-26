@@ -8,16 +8,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.text.style.TextOverflow
 import com.arbelonson.ozen.core.TimeArticle
 import com.arbelonson.ozen.ui.OzenColors
 import androidx.compose.foundation.clickable
@@ -26,7 +23,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Air
@@ -66,7 +62,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.arbelonson.ozen.ui.IconBadge
 import com.arbelonson.ozen.ui.OzenSpacing
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,22 +70,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.arbelonson.ozen.core.AlertFlash
 import com.arbelonson.ozen.core.CaptionColours
 import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SoundEvent
 import com.arbelonson.ozen.core.tr
 import kotlinx.coroutines.delay
+
+private fun Modifier.dismissSound(onDismiss: () -> Unit): Modifier =
+    clickable(onClickLabel = tr("סגירה", "Close"), role = Role.Button, onClick = onDismiss)
+        .semantics {
+            dismiss {
+                onDismiss()
+                true
+            }
+        }
 
 @Composable
 internal fun SoundAlertBanner(alert: SoundAlert, onDismiss: () -> Unit) {
@@ -101,7 +103,7 @@ internal fun SoundAlertBanner(alert: SoundAlert, onDismiss: () -> Unit) {
         alert.event.name,
         if (critical) tr("שימו לב!", "Attention!") else tr("נשמע עכשיו", "Heard just now"),
         Modifier
-            .clickable(onClickLabel = tr("סגירה", "Close"), role = Role.Button, onClick = onDismiss)
+            .dismissSound(onDismiss)
             .semantics { contentDescription = tr("התראה: %1", "Alert: %1", listOf(alert.event.name)) },
     ) { Icon(Icons.Rounded.Close, contentDescription = null) }
 }
@@ -118,7 +120,7 @@ internal fun MissedSoundBanner(missed: MissedSound, onDismiss: () -> Unit) {
         missedSoundNote(missed.at),
         Modifier
             .testTag(MISSED_SOUND)
-            .clickable(onClickLabel = tr("סגירה", "Close"), role = Role.Button, onClick = onDismiss),
+            .dismissSound(onDismiss),
     ) { Icon(Icons.Rounded.Close, contentDescription = null) }
 }
 
@@ -147,7 +149,7 @@ internal fun NoticeBanner(
     title: String,
     detail: String,
     modifier: Modifier = Modifier,
-    trailing: @Composable () -> Unit = {},
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < 0.5f
@@ -171,16 +173,24 @@ internal fun NoticeBanner(
     ) {
         if (tone == NoticeTone.Emergency) Box(Modifier.width(4.dp).fillMaxHeight().background(colors.error))
         val start = OzenSpacing.Page - if (tone == NoticeTone.Emergency) 4.dp else 0.dp
-        val badge = @Composable { IconBadge(icon, size = 40.dp, container = content.copy(alpha = 0.12f), content = content) }
+        val badge = @Composable {
+            if (tone == NoticeTone.Emergency) {
+                IconBadge(icon, size = 40.dp, container = colors.error, content = colors.onError)
+            } else {
+                IconBadge(icon, size = 40.dp, container = content.copy(alpha = 0.12f), content = content)
+            }
+        }
         val words = @Composable { modifier: Modifier ->
-            Column(modifier) {
-                WholeWordsText(title, MaterialTheme.typography.titleMedium, content)
-                WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                WholeWordsText(title, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), content)
+                if (detail.isNotBlank()) WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
             }
         }
         val end = @Composable { modifier: Modifier ->
-            Box(modifier.padding(end = 4.dp).size(OzenSpacing.MinTouch), contentAlignment = Alignment.Center) {
-                CompositionLocalProvider(LocalContentColor provides content) { trailing() }
+            if (trailing != null) {
+                Box(modifier.padding(end = 4.dp).size(OzenSpacing.MinTouch), contentAlignment = Alignment.Center) {
+                    CompositionLocalProvider(LocalContentColor provides content) { trailing() }
+                }
             }
         }
         // At the largest text the icon and the close button grew beside the
@@ -198,8 +208,8 @@ internal fun NoticeBanner(
             }
         } else {
             Row(
-                Modifier.weight(1f).padding(start = start, top = 12.dp, bottom = 12.dp, end = 4.dp),
-                verticalAlignment = Alignment.Top,
+                Modifier.weight(1f).padding(start = start, top = 12.dp, bottom = 12.dp, end = if (trailing == null) OzenSpacing.Page else 4.dp),
+                verticalAlignment = if (detail.isBlank()) Alignment.CenterVertically else Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 badge()

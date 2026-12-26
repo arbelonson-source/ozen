@@ -11,8 +11,7 @@ struct TypeToSpeakView: View {
     /// Shortcut opening the big-letters pad threw away a reply she had
     /// typed but not yet said.
     private var text: String { viewModel.typeToSpeakDraft }
-    /// The typed sentence last said, kept after the field clears so it can
-    /// be said again when the other person didn't catch it.
+    /// Keep the last spoken draft available even while typing the next one.
     @State private var lastTyped: String?
     @State private var editingPhrases = false
     @State private var showingBigText = false
@@ -30,21 +29,13 @@ struct TypeToSpeakView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// Stop and Play side by side, stacked when the text is too big to
-    /// share one row.
-    private var playButtonsLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 12))
-            : AnyLayout(HStackLayout(spacing: 12))
-    }
-
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     VStack(spacing: 0) {
                         composer
-                            .padding(16)
+                            .padding(.vertical, 12)
 
                         // On this leaf view, not the VStack that wraps the
                         // composer: putting it there made the VStack swallow
@@ -61,42 +52,24 @@ struct TypeToSpeakView: View {
                 }
 
                 Section {
-                    ForEach(viewModel.quickPhrases, id: \.self) { phrase in
-                        Button {
-                            viewModel.speak(phrase)
-                        } label: {
-                            HStack {
-                                Text(phrase)
-                                    .font(.title3)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Image(systemName: "speaker.wave.2")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .foregroundStyle(viewModel.canSay(phrase) ? .primary : .secondary)
-                        .disabled(!viewModel.canSay(phrase))
-                        .accessibilityLabel(phrase)
-                        .accessibilityHint(tr("השמעה", "Play"))
+                    if editingPhrases {
+                        QuickPhrasesEditor(viewModel: viewModel)
+                    } else {
+                        quickPhrases
                     }
                 } header: {
-                    HStack {
-                        Text(tr("משפטים מוכנים", "Quick phrases"))
-                            .accessibilityIdentifier("quickPhrasesHeader")
-                        Spacer()
-                        Button(editingPhrases ? tr("סיום", "Done") : tr("עריכה", "Edit")) {
-                            editingPhrases.toggle()
-                            // The keyboard covered the editor that just opened.
-                            if editingPhrases { isTyping = false }
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            phrasesTitle
+                            Spacer(minLength: 12)
+                            editButton
                         }
-                            .font(.subheadline.weight(.semibold))
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+                        VStack(alignment: .leading, spacing: 4) {
+                            phrasesTitle
+                            editButton
+                        }
                     }
-                }
-
-                if editingPhrases {
-                    QuickPhrasesEditor(viewModel: viewModel)
+                    .textCase(nil)
                 }
             }
             // Without edit mode the editor's rows had no delete or move
@@ -112,6 +85,7 @@ struct TypeToSpeakView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(tr("סגירה", "Close")) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
                 }
             }
             .onAppear { isTyping = true }
@@ -147,6 +121,49 @@ struct TypeToSpeakView: View {
         }
     }
 
+    private var phrasesTitle: some View {
+        Text(editingPhrases ? tr("עריכת המשפטים", "Edit phrases") : tr("משפטים מוכנים", "Quick phrases"))
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("quickPhrasesHeader")
+    }
+
+    private var editButton: some View {
+        Button {
+            editingPhrases.toggle()
+            if editingPhrases { isTyping = false }
+        } label: {
+            Text(editingPhrases ? tr("סיום", "Done") : tr("עריכה", "Edit"))
+                .font(.subheadline.weight(.semibold))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+    }
+
+    private var quickPhrases: some View {
+        ForEach(viewModel.quickPhrases, id: \.self) { phrase in
+            let canSay = viewModel.canSay(phrase)
+            Button {
+                viewModel.speak(phrase)
+            } label: {
+                HStack {
+                    Text(phrase)
+                        .font(.title3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    Image(systemName: "speaker.wave.2")
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .foregroundStyle(canSay ? .primary : .secondary)
+            .disabled(!canSay)
+            .accessibilityLabel(phrase)
+            .accessibilityHint(tr("השמעה", "Play"))
+        }
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 12) {
             TextField(tr("הקלידו מה להגיד…", "Type what to say…"), text: $viewModel.typeToSpeakDraft, axis: .vertical)
@@ -156,31 +173,20 @@ struct TypeToSpeakView: View {
                 .submitLabel(.send)
                 .onSubmit(speakTyped)
                 .textFieldStyle(.roundedBorder)
+                .controlSize(.large)
 
             // Stop is always there, dimmed until the phone talks: it used to
             // appear where Play had been, so a second tap on Play, by someone
             // who can't hear that the sentence had started, cut it off.
-            playButtonsLayout {
-                Button(action: speakTyped) {
-                    Label(tr("השמעה", "Play"), systemImage: "speaker.wave.3.fill")
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    playbackButtons(stacked: false)
                 }
-                .ozenGlassButton(prominent: true)
-                .controlSize(.large)
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !viewModel.canSay(text))
-                Button {
-                    viewModel.stopSpeaking()
-                } label: {
-                    Label(tr("עצירה", "Stop"), systemImage: "stop.fill")
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity)
+                VStack(spacing: 8) {
+                    playbackButtons(stacked: true)
                 }
-                .ozenGlassButton()
-                .controlSize(.large)
-                .disabled(!viewModel.isSpeaking)
-                .accessibilityIdentifier("stopSpeakingButton")
             }
+            .controlSize(.large)
 
             if let silentNotice {
                 MediaVolumeNotice(notice: silentNotice)
@@ -207,7 +213,8 @@ struct TypeToSpeakView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity)
             }
-            .ozenGlassButton()
+            .buttonStyle(.bordered)
+            .controlSize(.large)
             .accessibilityHint(tr("כדי שמישהו יוכל לכתוב לכם, או כדי להראות למי שמולכם מה כתבתם", "Let someone write to you, or show the person you’re talking with what you wrote"))
             .accessibilityIdentifier("bigTextButton")
 
@@ -229,6 +236,27 @@ struct TypeToSpeakView: View {
         }
     }
 
+    @ViewBuilder
+    private func playbackButtons(stacked: Bool) -> some View {
+        Button(action: speakTyped) {
+            Label(tr("השמעה", "Play"), systemImage: "speaker.wave.3.fill")
+                .fixedSize(horizontal: !stacked, vertical: true)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !viewModel.canSay(text))
+        Button {
+            viewModel.stopSpeaking()
+        } label: {
+            Label(tr("עצירה", "Stop"), systemImage: "stop.fill")
+                .fixedSize(horizontal: !stacked, vertical: true)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .disabled(!viewModel.isSpeaking)
+        .accessibilityIdentifier("stopSpeakingButton")
+    }
+
     private func sayAgainRow(_ phrase: String) -> some View {
         HStack(spacing: 12) {
             Button {
@@ -236,10 +264,9 @@ struct TypeToSpeakView: View {
             } label: {
                 Label(phrase, systemImage: "arrow.counterclockwise")
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                    .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             }
-            .ozenGlassButton()
+            .buttonStyle(.bordered)
             .disabled(!viewModel.canSay(phrase))
             .accessibilityLabel(tr("השמעה חוזרת: %1", "Play again: %1", args: ["\(phrase)"]))
 
@@ -250,8 +277,9 @@ struct TypeToSpeakView: View {
                 } label: {
                     Image(systemName: "plus.bubble")
                         .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .ozenGlassButton()
+                .buttonStyle(.borderless)
                 .accessibilityLabel(tr("הוספה למשפטים המוכנים", "Add to quick phrases"))
             }
         }
@@ -275,7 +303,7 @@ private struct QuickPhrasesEditor: View {
     @State private var confirmingReset = false
 
     var body: some View {
-        Section(tr("עריכת המשפטים", "Edit phrases")) {
+        Group {
             HStack {
                 TextField(tr("משפט חדש", "New phrase"), text: $newPhrase)
                     .onSubmit(add)

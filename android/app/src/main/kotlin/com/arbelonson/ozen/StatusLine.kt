@@ -8,7 +8,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,10 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,12 +35,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.arbelonson.ozen.ui.OzenColors
@@ -67,40 +65,45 @@ internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boo
     val button = statusAction(status.action)
     val detail = status.stateDetail
     val largeText = LocalDensity.current.fontScale > 1.3f
+    val titleStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+    val actionStyle = MaterialTheme.typography.titleMedium
+    val stateIconSize = 18.dp
+    val actionIconSize = 22.dp
     val state = @Composable { modifier: Modifier ->
         Column(
             // A download's bar is read with the state, in one stop: the bar
             // alone is an item of its own to TalkBack.
             modifier = modifier.testTag(STATUS_STATE).semantics(mergeDescendants = true) { status.progress?.let { progressBarRangeInfo = ProgressBarRangeInfo(it.toFloat(), 0f..1f) } },
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                 // The title already says what it is busy with; only a download's bar is read out.
                 if (status.isBusy) {
-                    CircularProgressIndicator(color = colors.primary, strokeWidth = 2.dp, modifier = Modifier.size(16.dp).testTag(STATUS_BUSY).clearAndSetSemantics {})
+                    val busy = Modifier.size(stateIconSize).testTag(STATUS_BUSY).clearAndSetSemantics {}
+                    if (status.progress != null || ReducedMotion.isOn()) {
+                        Icon(status.icon, contentDescription = null, tint = colors.primary, modifier = busy)
+                    } else {
+                        CircularProgressIndicator(color = colors.primary, strokeWidth = 2.dp, modifier = busy)
+                    }
                 } else if (live) {
                     LiveDot(OzenColors.statusGood(dark = !look.isLight))
                 } else {
-                    Icon(status.icon, contentDescription = null, tint = tone, modifier = Modifier.size(18.dp).testTag(STATUS_ICON))
+                    Icon(status.icon, contentDescription = null, tint = tone, modifier = Modifier.size(stateIconSize).testTag(STATUS_ICON))
                 }
-                // Beside the title at large text, a long detail got a third of the width.
-                val inline = detail != null && !largeText && !status.isBusy && status.progress == null
-                Text(
+                WholeWordsText(
                     text = status.title,
                     color = if (quiet) tone else colors.onSurface,
-                    style = if (quiet) MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold) else MaterialTheme.typography.labelLarge,
+                    style = titleStyle,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (inline) {
-                    Text(text = "·", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clearAndSetSemantics {})
-                    Text(text = detail.orEmpty(), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f, fill = false))
-                }
             }
-            if (detail != null && (largeText || status.isBusy || status.progress != null)) {
-                Text(text = detail, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+            if (detail != null) {
+                WholeWordsText(detail, MaterialTheme.typography.bodyMedium, colors.onSurfaceVariant, textAlign = TextAlign.Center)
             }
             status.progress?.let { progress ->
-                LinearProgressIndicator(progress = { progress.toFloat() }, color = colors.primary, trackColor = colors.outlineVariant, modifier = Modifier.padding(top = 8.dp).widthIn(max = 200.dp).clearAndSetSemantics {})
+                LinearProgressIndicator(progress = { progress.toFloat() }, color = colors.primary, trackColor = colors.outlineVariant, modifier = Modifier.padding(top = 8.dp).widthIn(max = 280.dp).fillMaxWidth().clearAndSetSemantics {})
             }
         }
     }
@@ -108,26 +111,42 @@ internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boo
         button?.let { (label, icon) ->
             Button(
                 onClick = onTap,
+                contentPadding = PaddingValues(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit),
                 modifier = modifier.heightIn(min = STATUS_BUTTON_HEIGHT).testTag(STATUS_BUTTON).semantics { stateDescription = status.title },
             ) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+                Icon(icon, contentDescription = null, modifier = Modifier.size(actionIconSize))
                 Spacer(Modifier.width(OzenSpacing.Unit))
-                WholeWordsText(label, MaterialTheme.typography.titleMedium, LocalContentColor.current, textAlign = TextAlign.Center)
+                WholeWordsText(label, actionStyle, LocalContentColor.current, textAlign = TextAlign.Center)
             }
         }
     }
     val padding = Modifier.fillMaxWidth().heightIn(min = OzenSpacing.MinTouch).padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit)
-    // With large text the button gets a row of its own rather than squeezing
-    // its words; it is never only an icon.
-    if (button == null || largeText) {
-        Column(padding, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit, Alignment.CenterVertically)) {
-            state(Modifier)
-            action(Modifier.fillMaxWidth())
+    // Only use a shared row when both labels fit at their intended sizes.
+    // An unweighted button could take all the width and squeeze a warning
+    // into a strip a few letters wide, even at the default text size.
+    BoxWithConstraints(padding, contentAlignment = Alignment.Center) {
+        val inline = if (button == null || largeText || detail != null) {
+            false
+        } else {
+            val measurer = rememberTextMeasurer()
+            val titleWidth = measurer.measure(status.title, titleStyle, softWrap = false).size.width
+            val actionWidth = measurer.measure(button.first, actionStyle, softWrap = false).size.width
+            val chrome = with(LocalDensity.current) {
+                stateIconSize.roundToPx() + actionIconSize.roundToPx() +
+                    2 * OzenSpacing.Unit.roundToPx() + 3 * OzenSpacing.Page.roundToPx()
+            }
+            titleWidth + actionWidth + chrome <= constraints.maxWidth
         }
-    } else {
-        Row(padding, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Page)) {
-            state(Modifier.weight(1f))
-            action(Modifier)
+        if (inline) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Page)) {
+                state(Modifier.weight(1f))
+                action(Modifier)
+            }
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+                state(Modifier)
+                action(Modifier.fillMaxWidth())
+            }
         }
     }
 }
@@ -148,16 +167,20 @@ internal const val STATUS_ICON = "statusIcon"
  */
 @Composable
 private fun LiveDot(colour: Color) {
-    val breathing = !ReducedMotion.isOn()
-    val glow = if (breathing) {
+    val glow = if (!ReducedMotion.isOn()) {
         rememberInfiniteTransition(label = "live").animateFloat(
             initialValue = 1f,
-            targetValue = 0.35f,
+            targetValue = 0.12f,
             animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
             label = "live dot",
-        ).value
+        )
     } else {
-        1f
+        null
     }
-    Box(Modifier.size(8.dp).graphicsLayer { alpha = glow }.background(colour, CircleShape).clearAndSetSemantics {})
+    // Keep the centre solid for contrast. Only the halo animates, with
+    // its value read in the layer so each frame skips composition.
+    Box(Modifier.size(16.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(16.dp).graphicsLayer { alpha = (glow?.value ?: 0.5f) * 0.3f }.background(colour, CircleShape))
+        Box(Modifier.size(8.dp).background(colour, CircleShape))
+    }
 }

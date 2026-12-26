@@ -33,11 +33,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.unit.dp
 
-/**
- * Icon-over-label toolbar button (visible label always; icon is decorative). [selected]
- * shows a tonal pill behind the icon and is announced to TalkBack. Give it `Modifier.weight(1f)`
- * inside OzenBottomToolbar.
- */
+internal val ToolbarLabelMinimum = 13.sp
+internal val ToolbarLabelPadding = 5.dp
+
 @Composable
 fun ToolbarButton(
     icon: ImageVector,
@@ -46,30 +44,39 @@ fun ToolbarButton(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     enabled: Boolean = true,
+    compact: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
         modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 64.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = if (compact) 52.dp else 64.dp)
             .clip(MaterialTheme.shapes.medium)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
             .alpha(if (enabled) 1f else 0.5f)
-            .padding(horizontal = 2.dp, vertical = 8.dp),
+            .padding(horizontal = ToolbarLabelPadding, vertical = if (compact) 4.dp else 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp, Alignment.CenterVertically),
     ) {
         Box(
-            Modifier.size(width = 56.dp, height = 32.dp).clip(CircleShape).background(if (selected) colors.secondaryContainer else Color.Transparent),
+            Modifier.size(width = 56.dp, height = if (compact) 22.dp else 32.dp).clip(CircleShape).background(if (selected) colors.secondaryContainer else Color.Transparent),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant)
+            Icon(icon, contentDescription = null, modifier = Modifier.size(if (compact) 20.dp else 24.dp), tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant)
         }
-        Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) colors.onSurface else colors.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp))
+        val style = MaterialTheme.typography.labelMedium
+        Text(
+            label,
+            style = style,
+            color = if (selected) colors.onSurface else colors.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = if (style.fontSize > ToolbarLabelMinimum) TextAutoSize.StepBased(minFontSize = ToolbarLabelMinimum, maxFontSize = style.fontSize) else null,
+        )
     }
 }
 
-/** The bar that holds ToolbarButtons: surfaceContainer, evenly spaced, above the navigation bar. */
 @Composable
 fun OzenBottomToolbar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer) {

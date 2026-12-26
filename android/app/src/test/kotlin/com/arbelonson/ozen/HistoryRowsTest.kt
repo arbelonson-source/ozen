@@ -55,6 +55,18 @@ class HistoryRowsTest {
     }
 
     @Test
+    fun `history previews keep the matched language and the reading side of the actual words`() {
+        val saved = summary().copy(languageCode = "he", preview = "בשעה 10:30")
+        val hebrew = ConversationRow.of(saved, jerusalem, languageCode = "en")
+        assertEquals("he", hebrew.previewLanguage)
+        assertTrue(hebrew.previewRightToLeft)
+        val english = ConversationRow.of(saved.copy(preview = "Good morning"), jerusalem, languageCode = "he")
+        assertFalse(english.previewRightToLeft)
+        val earlier = ConversationRow.of(summary().copy(preview = "10:30"), jerusalem, languageCode = "he")
+        assertTrue(earlier.previewRightToLeft)
+    }
+
+    @Test
     fun `a row shows how many of its lines are starred, said in words to a screen reader, and nothing when none are`() = Localization.withLanguage(UILanguage.English) {
         val starred = ConversationRow.of(summary(starred = 2), jerusalem, languageCode = "he")
         assertEquals(2, starred.starred)
@@ -144,6 +156,18 @@ class HistoryRowsTest {
         val second = UUID.randomUUID()
         assertEquals(2, SearchMatches.position(1, old = listOf(first, second), new = listOf(UUID.randomUUID(), first, second)))
         assertNull(SearchMatches.position(1, old = listOf(first, second), new = listOf(first)))
+    }
+
+    @Test
+    fun `stepping back reaches the previous line or wraps to the last, even before the first jump`() {
+        assertEquals(2, SearchMatches.step(null, 3, backwards = true))
+        assertEquals(0, SearchMatches.step(null, 3, backwards = false))
+        assertEquals(2, SearchMatches.step(0, 3, backwards = true))
+        assertEquals(0, SearchMatches.step(2, 3, backwards = false))
+        assertEquals(1, SearchMatches.step(2, 3, backwards = true))
+        assertEquals(2, SearchMatches.step(1, 3, backwards = false))
+        assertEquals(0, SearchMatches.step(2, 1, backwards = true))
+        assertEquals(0, SearchMatches.step(2, 1, backwards = false))
     }
 
     @Test

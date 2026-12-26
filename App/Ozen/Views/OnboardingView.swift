@@ -3,7 +3,7 @@ import UIKit
 import OzenKit
 import OzenPlatform
 
-/// First launch. Seven short pages in large type: what the app is, how it
+/// First launch. Short pages in large type: what the app is, how it
 /// works, the language people around her speak, which engine (with the model download explained before it
 /// happens), the microphone permission asked with a reason, the words
 /// that should buzz the phone (her name), and go.
@@ -32,6 +32,7 @@ struct OnboardingView: View {
     /// without a word as it opened.
     @State private var pickedModel: Bool
     @State private var finishing = false
+    @State private var storage: (variant: String, installed: Bool, shortfall: Int?)?
 
     init(viewModel: LiveCaptionViewModel) {
         self.viewModel = viewModel
@@ -90,12 +91,16 @@ struct OnboardingView: View {
             VStack(spacing: 0) {
                 Color.clear.frame(height: 24)
                 footer
+                    .frame(maxWidth: 520)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 16)
             }
+            .frame(maxWidth: .infinity)
             .background(Color(.systemBackground))
         }
+        .disabled(finishing)
         .background(Color(.systemBackground))
+        .task(id: storageRequest) { await checkModelStorage() }
         // Only the caption screen carries out Siri and Shortcut requests.
         // One made during these pages would otherwise wait and happen when
         // she finishes, long after it was asked: a sentence said out loud
@@ -148,15 +153,14 @@ struct OnboardingView: View {
         case .model: return tr("בחירת מודל הדיבור", "Choose the speech model")
         case .microphone: return tr("המיקרופון", "The microphone")
         case .name: return tr("כשקוראים לכם", "When you’re called")
-        case .ready: return tr("הכול מוכן", "Ready")
+        case .ready: return summary.title
         }
     }
 
     private func announce(page newPage: Int) {
         guard UIAccessibility.isVoiceOverRunning else { return }
-        let titles = steps.map(title(of:))
-        guard titles.indices.contains(newPage) else { return }
-        let text = OnboardingPageAnnouncement.text(page: newPage, total: titles.count, title: titles[newPage])
+        guard steps.indices.contains(newPage) else { return }
+        let text = OnboardingPageAnnouncement.text(page: newPage, total: steps.count, title: title(of: steps[newPage]))
         let announcement = NSAttributedString(string: text, attributes: [.accessibilitySpeechQueueAnnouncement: true])
         UIAccessibility.post(notification: .announcement, argument: announcement)
     }
@@ -166,12 +170,20 @@ struct OnboardingView: View {
     private var welcomePage: some View {
         OnboardingPage(symbol: "ear", title: tr("אוזן", "Ozen")) {
             Text(tr("כתוביות בזמן אמת לכל שיחה.", "Live captions for conversation."))
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.tint)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
             Text(tr("מה שאומרים לידכם מופיע על המסך באותיות גדולות, תוך כדי הדיבור.", "What’s said near you appears on the screen, in large letters, as it’s spoken."))
             if viewModel.settings.engine == .homeServer {
                 Text(tr("הקול נשלח רק למחשב של המשפחה בבית, ורק בזמן שהכתוביות פועלות.", "The audio goes only to the family’s computer at home, and only while captions are on."))
             } else if !viewModel.settings.audioLeavesPhone {
                 Text(tr("כברירת מחדל, הכול קורה בתוך הטלפון.", "By default it all happens on the phone."))
             }
+            CaptionSizeControl(viewModel: viewModel, identifier: "onboardingTextSize")
+                .font(.body)
+                .padding(16)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
     }
 
@@ -404,11 +416,38 @@ struct OnboardingView: View {
         }
     }
 
+    private var summary: OnboardingSummary {
+        let note = viewModel.settings.engine.firstRunNote
+        return OnboardingSummary(microphone: microphone.map { $0 == .granted }, note: note, modelInstalled: currentStorage?.installed)
+    }
+
     private var readyPage: some View {
-        OnboardingPage(symbol: "checkmark.seal", title: tr("הכול מוכן", "Ready")) {
+        let current = summary
+        return OnboardingPage(symbol: current.symbol, title: current.title) {
+            if current.heading == .microphoneDenied {
+                Text(tr("בלי מיקרופון אין כתוביות. אפשר לאשר גישה למיקרופון בהגדרות הטלפון.", "Without a microphone there are no captions. You can allow microphone access in the phone’s Settings."))
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                } label: {
+                    Label(tr("פתיחת הגדרות הטלפון", "Open phone settings"), systemImage: "gear")
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity)
+                }
+                .ozenGlassButton()
+                .controlSize(.large)
+            }
+            summaryRows(current)
             switch viewModel.settings.engine.firstRunNote {
             case .modelDownload:
-                Text(tr("בהפעלה הראשונה אוזן תוריד את מודל הדיבור (%1). זה לוקח כמה דקות, וההתקדמות מוצגת על המסך. בפעמים הבאות הכתוביות יתחילו מיד.", "The first time it runs, Ozen will download the speech model (%1). This takes a few minutes and shows on the screen. After that, it starts instantly.", args: ["\(modelSizeText)"]))
+                if current.needsDownload {
+                    Text(tr("זה עשוי לקחת כמה דקות", "It can take a few minutes") + " · " + tr("השאירו את האפליקציה פתוחה", "Leave the app open"))
+                    if !viewModel.settings.allowCellularModelDownload {
+                        Text(tr("ההורדה דורשת Wi‑Fi. אפשר לאשר הורדה גם בחבילת הגלישה בהגדרות.", "The download needs Wi‑Fi. Downloads on mobile data can be allowed in Settings."))
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             case .speechPermission:
                 Text(tr("בהפעלה הראשונה ייתכן ש־iOS יבקש אישור לזיהוי דיבור.", "The first time it runs, iOS may ask for permission to recognize speech."))
             case .homeComputer:
@@ -416,8 +455,36 @@ struct OnboardingView: View {
             case .none:
                 EmptyView()
             }
-            Text(tr("הכפתור למטה מפעיל את הכתוביות. בהצלחה, סבתא.", "The button below starts the captions. Good luck, Grandma."))
         }
+        .task(id: scenePhase) {
+            guard scenePhase == .active, page == steps.count - 1, microphone == .denied else { return }
+            microphone = await viewModel.requestMicrophonePermission()
+        }
+    }
+
+    private func summaryRows(_ current: OnboardingSummary) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            OnboardingSummaryRow(symbol: "globe", label: tr("שפת הדיבור", "Spoken language"), value: viewModel.settings.spokenLanguage.spokenName)
+            if viewModel.settings.engine.firstRunNote == .modelDownload,
+               let option = WhisperModelCatalog.option(for: viewModel.settings.whisperModelVariant) {
+                Divider()
+                OnboardingSummaryRow(
+                    symbol: "waveform",
+                    label: tr("מודל הדיבור", "The speech model"),
+                    value: option.displayName,
+                    detail: currentStorage.map { result in
+                        result.installed ? tr("כבר בטלפון", "Already on the phone") : tr("הורדה של %1", "Download of %1", args: ["\(option.sizeLabel)"])
+                    },
+                    downloadOnStart: current.needsDownload
+                )
+            }
+            if microphone == .granted {
+                Divider()
+                OnboardingSummaryRow(symbol: "mic.fill", label: tr("מיקרופון", "Microphone"), value: tr("המיקרופון מאושר", "Microphone approved"))
+            }
+        }
+        .padding(16)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     // MARK: - Footer
@@ -448,9 +515,12 @@ struct OnboardingView: View {
                 Button {
                     finish()
                 } label: {
-                    Label(tr("התחלה", "Start"), systemImage: "captions.bubble.fill")
+                    Label(microphone == .denied ? tr("סיום", "Done") : tr("התחלה", "Start"), systemImage: microphone == .denied ? "checkmark" : "captions.bubble.fill")
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity)
                 }
+                .accessibilityIdentifier("onboardingFinishButton")
                 .ozenGlassButton(prominent: true)
                 .controlSize(.large)
             }
@@ -556,7 +626,9 @@ struct OnboardingView: View {
         finishing = true
         Task {
             await viewModel.checkPhoneIfNeverChecked(modelPicked: pickedModel)
-            withAnimation(reduceMotion ? nil : .default) { viewModel.completeOnboarding() }
+            withAnimation(reduceMotion ? nil : .default) {
+                viewModel.completeOnboarding(microphoneDenied: microphone == .denied)
+            }
         }
     }
 
@@ -568,15 +640,78 @@ struct OnboardingView: View {
         WhisperModelCatalog.option(for: viewModel.settings.whisperModelVariant)?.sizeLabel ?? ByteSize.megabytes(500)
     }
 
-    /// How much room to free before the chosen model fits, said up front
-    /// rather than after the download has been started.
-    private var modelStorageShortfall: Int? {
-        guard let size = WhisperModelCatalog.option(for: viewModel.settings.whisperModelVariant)?.installMegabytes,
-              !WhisperModelStore().isInstalled(viewModel.settings.whisperModelVariant)
-        else { return nil }
-        return StorageSpaceGate.shortfallMegabytes(downloadMegabytes: size, availableBytes: DeviceStorage.availableBytes())
+    private var storageRequest: String? {
+        guard scenePhase == .active, viewModel.settings.engine == .whisperKit else { return nil }
+        return viewModel.settings.whisperModelVariant
     }
 
+    private var currentStorage: (variant: String, installed: Bool, shortfall: Int?)? {
+        storage?.variant == viewModel.settings.whisperModelVariant ? storage : nil
+    }
+
+    private var modelStorageShortfall: Int? { currentStorage?.shortfall }
+
+    // TabView builds neighbouring pages too. Inspect the files once for the
+    // selection, away from the main actor, and refresh on return from Settings.
+    private func checkModelStorage() async {
+        guard let variant = storageRequest else { return }
+        let result = await Task.detached(priority: .userInitiated) { () -> (Bool, Int?) in
+            if WhisperModelStore().isInstalled(variant) { return (true, nil) }
+            guard let size = WhisperModelCatalog.option(for: variant)?.installMegabytes else { return (false, nil) }
+            return (false, StorageSpaceGate.shortfallMegabytes(downloadMegabytes: size, availableBytes: DeviceStorage.availableBytes()))
+        }.value
+        guard !Task.isCancelled, storageRequest == variant else { return }
+        storage = (variant, result.0, result.1)
+    }
+
+}
+
+private extension OnboardingSummary {
+    var title: String {
+        switch heading {
+        case .microphoneDenied: tr("אין גישה למיקרופון", "No microphone access")
+        case .pending: tr("כמעט מוכנים", "Almost ready")
+        case .ready: tr("הכול מוכן", "Ready")
+        }
+    }
+
+    var symbol: String {
+        switch heading {
+        case .microphoneDenied: "mic.slash"
+        case .pending: "captions.bubble"
+        case .ready: "checkmark.seal"
+        }
+    }
+}
+
+private struct OnboardingSummaryRow: View {
+    let symbol: String
+    let label: String
+    let value: String
+    var detail: String? = nil
+    var downloadOnStart = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 23, weight: .medium))
+                .foregroundStyle(.tint)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label).font(.subheadline).foregroundStyle(.secondary)
+                Text(value).font(.headline)
+                if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
+                if downloadOnStart {
+                    Text(tr("נבחר · יירד כשהכתוביות יופעלו", "Selected · downloads when captions start"))
+                        .font(.subheadline)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
 }
 
 private struct OnboardingPage<Content: View>: View {
@@ -602,7 +737,10 @@ private struct OnboardingPage<Content: View>: View {
     private static var dotsClearance: CGFloat { 46 }
     private static var pageEnd: String { "onboardingPageEnd" }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var arrived = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var compact: Bool { verticalSizeClass == .compact || dynamicTypeSize.isAccessibilitySize }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -639,29 +777,32 @@ private struct OnboardingPage<Content: View>: View {
     }
 
     private var pageContent: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: compact ? 12 : 18) {
             Image(systemName: symbol)
-                .font(.system(size: 72, weight: .light))
+                .font(.system(size: compact ? 24 : 38, weight: .medium))
                 .foregroundStyle(.tint)
-                // The page's picture gives one hop as the page arrives.
-                .symbolEffect(.bounce, value: arrived)
-                .onAppear { if !reduceMotion { arrived = true } }
+                .frame(width: compact ? 52 : 88, height: compact ? 52 : 88)
+                .background(Color.accentColor.opacity(0.12), in: Circle())
+                .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.24)))
                 .frame(maxWidth: .infinity)
-                .padding(.top, 32)
+                .padding(.top, compact ? 12 : 32)
                 .accessibilityHidden(true)
             Text(title)
                 // Scales with the phone's text size, like everything
                 // else here: the largest sizes are the ones she may use.
                 .font(.largeTitle.bold())
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.bottom, 8)
+                .padding(.bottom, compact ? 0 : 4)
             content
                 .font(.title3)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 28)
+        .frame(maxWidth: 520)
+        .padding(.horizontal, compact ? 18 : 28)
         .padding(.bottom, bottomPadding + Self.dotsClearance)
     }
 }
@@ -673,7 +814,7 @@ private struct OnboardingRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: symbol)
-                .font(.title2)
+                .font(.system(size: 23, weight: .medium))
                 .foregroundStyle(.tint)
                 .frame(width: 32)
                 .accessibilityHidden(true)
@@ -692,7 +833,7 @@ private struct LanguageChoiceRow: View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
+                    .font(.system(size: 23))
                     .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                     .accessibilityHidden(true)
                 Text(name)
@@ -701,6 +842,7 @@ private struct LanguageChoiceRow: View {
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 14)
+            .frame(minHeight: 48)
             .background(
                 RoundedRectangle(cornerRadius: 12)
                     .fill(Color(.secondarySystemBackground))
@@ -726,7 +868,7 @@ private struct EngineCard: View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 14) {
                 Image(systemName: selected ? "checkmark.circle.fill" : symbol)
-                    .font(.title)
+                    .font(.system(size: 26))
                     .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                     .frame(width: 36)
                     // "Selected" comes from the trait below; the icon's own

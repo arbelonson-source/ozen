@@ -22,39 +22,49 @@ struct CaptionRow: View {
     let languageCode: String
     @Environment(\.openURL) private var openURL
 
+    private var markCount: Int {
+        (isStarred ? 1 : 0) + (isKeywordHit ? 1 : 0) + (isUncertain ? 1 : 0)
+    }
+
+    // One column even when the reader stars a highlighted, uncertain line.
+    // Adding a mark then leaves the words in the same place.
+    private var marks: some View {
+        VStack(spacing: 2) {
+            if isStarred {
+                Image(systemName: "star.fill")
+                    .foregroundStyle(Color.yellow.readable(on: theme.colorScheme))
+            }
+            if isKeywordHit {
+                Image(systemName: "bell.fill")
+                    .foregroundStyle(theme.text)
+            }
+            if isUncertain {
+                Image(systemName: "questionmark.circle")
+                    .foregroundStyle(theme.pendingText)
+            }
+        }
+        .font(.system(size: max(14, display.fontSize * (markCount > 1 ? 0.5 : 0.6))))
+        .frame(width: max(18, display.fontSize * 0.75))
+        .fixedSize()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if showsSpeakerLabel, let speakerName {
-                HStack(spacing: 6) {
-                    Text(speakerName)
-                        .font(.system(size: max(15, display.fontSize * 0.5), weight: .semibold))
+                let dotSize = max(10, display.fontSize * 0.25)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Circle()
-                        .frame(width: 10, height: 10)
+                        .frame(width: dotSize, height: dotSize)
+                    Text(speakerName)
+                        .font(.system(size: max(16, display.fontSize * 0.5), weight: .semibold))
+                        .lineSpacing(display.fontSize * 0.05)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .foregroundStyle(SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: speakerName, slots: speakerSlots, on: theme.colorScheme))
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if isStarred {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: max(14, display.fontSize * 0.6)))
-                        .foregroundStyle(Color.yellow.readable(on: theme.colorScheme))
-                }
-                if isKeywordHit {
-                    // The yellow field alone is easy to miss scrolling back
-                    // with weak eyes; a bell marks the line the way the star
-                    // and question mark mark theirs.
-                    Image(systemName: "bell.fill")
-                        .font(.system(size: max(14, display.fontSize * 0.6)))
-                        .foregroundStyle(theme.text)
-                }
-                if isUncertain {
-                    // Not a colour change: the words stay as readable as
-                    // every other line, with a mark saying they may be wrong.
-                    Image(systemName: "questionmark.circle")
-                        .font(.system(size: max(14, display.fontSize * 0.6)))
-                        .foregroundStyle(theme.pendingText)
-                }
+            HStack(alignment: markCount > 1 ? .top : .firstTextBaseline, spacing: 8) {
+                if markCount > 0 { marks }
                 Text(
                     caption: CaptionLayout.displayText(segment.text, languageCode: languageCode),
                     emphasizingNumbers: display.emphasizeNumbers,
@@ -70,6 +80,7 @@ struct CaptionRow: View {
                     boxingNumbers: theme.boxesNumbers
                 )
                     .font(.system(size: display.fontSize, weight: display.boldText ? .bold : .medium))
+                    .contentTransition(.identity)
                     .foregroundStyle(segment.isCommitted ? theme.text : theme.pendingText)
                     // A tappable number takes the theme's own number colour,
                     // not the system blue, which is dim on the light theme.
@@ -84,12 +95,13 @@ struct CaptionRow: View {
                         // A keyword line keeps a soft yellow field behind it,
                         // so the reader can find "where my name was said"
                         // after the buzz, even a screenful later.
-                        isKeywordHit ? Color(rgb: CaptionColors.keywordHighlight).opacity(theme.colorScheme == .dark ? CaptionColors.keywordHighlightAlphaOnDark : CaptionColors.keywordHighlightAlphaOnLight) : Color.clear,
+                        isKeywordHit ? Color(rgb: CaptionColors.highlightField(onDark: theme.colorScheme == .dark)) : Color.clear,
                         in: RoundedRectangle(cornerRadius: 8)
                     )
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
         // Each line reads the way its own words do, whatever language the
         // buttons around it are in: Hebrew from the right, English from
         // the left.
@@ -264,6 +276,18 @@ struct NameSpeakerSheet: View {
     }
 }
 
+// Alerts can sit over a sheet. Keep the theme's tint over a solid base
+// so text behind an alert never shows through its words.
+private struct CaptionAlertBackground: View {
+    let tint: Color
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        shape.fill(Color(uiColor: .systemBackground))
+            .overlay(shape.fill(tint))
+    }
+}
+
 /// The sound-event banner: big icon, the Hebrew name, importance colour.
 /// Tapping dismisses. Critical alerts (sirens, smoke detector) are red and
 /// stay longer; everything else is calm.
@@ -314,7 +338,7 @@ struct SoundAlertBanner: View {
             .frame(maxWidth: .infinity)
             // White on the system orange of a doorbell alert is under 3:1;
             // the deeper shade keeps the words readable at a glance.
-            .background(SoundAlertsView.tint(alert.event.importance).deepShade.opacity(BannerPalette.fillAlpha), in: RoundedRectangle(cornerRadius: 16))
+            .background(CaptionAlertBackground(tint: SoundAlertsView.tint(alert.event.importance).deepShade.opacity(BannerPalette.fillAlpha)))
             .foregroundStyle(.white)
             .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
         }
@@ -454,11 +478,13 @@ struct KeywordHitPill: View {
         Button(action: onDismiss) {
             Label(text, systemImage: "text.badge.star")
                 .font(.headline)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(Color(rgb: CaptionColors.keywordHighlight).opacity(CaptionColors.keywordPillAlpha), in: Capsule())
-                .foregroundStyle(.black)
                 .frame(minHeight: 44)
+                .background(CaptionAlertBackground(tint: Color(rgb: CaptionColors.keywordHighlight).opacity(CaptionColors.keywordPillAlpha)))
+                .foregroundStyle(.black)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
