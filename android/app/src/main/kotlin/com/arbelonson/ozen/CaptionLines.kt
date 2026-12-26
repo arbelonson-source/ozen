@@ -2,6 +2,16 @@ package com.arbelonson.ozen
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -65,12 +74,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import com.arbelonson.ozen.core.CaptionColours
 import com.arbelonson.ozen.core.ConversationStats
 import com.arbelonson.ozen.core.DisplayPreferences
 import com.arbelonson.ozen.core.EnginePreparationProgress
@@ -78,6 +88,7 @@ import com.arbelonson.ozen.core.PhoneNumbers
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.UncertainWords
 import com.arbelonson.ozen.core.tr
+import com.arbelonson.ozen.ui.OzenColors
 import java.util.UUID
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -280,16 +291,18 @@ private fun QuietGapDivider(gap: QuietGap, captionSize: Double, look: CaptionThe
     val spoken = tr("אחרי הפסקה, מהשעה %1", "After a break, from %1", listOf(time))
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clearAndSetSemantics { contentDescription = spoken },
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.weight(1f).height(1.dp).background(look.pendingText.copy(alpha = 0.5f)))
         Text(
             text = time,
+            modifier = Modifier.padding(horizontal = 10.dp),
             color = look.pendingText,
             fontSize = maxOf(15.0, captionSize * 0.45).sp,
+            lineHeight = 1.35.em,
+            textAlign = TextAlign.Center,
             fontWeight = FontWeight.Medium,
-            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum", lineBreak = LineBreak.Heading),
         )
         Box(modifier = Modifier.weight(1f).height(1.dp).background(look.pendingText.copy(alpha = 0.5f)))
     }
@@ -400,8 +413,8 @@ private fun CaptionLineContent(
 ) {
     val speaker = line.speaker?.takeIf { display.showSpeakerNames }
     CompositionLocalProvider(LocalLayoutDirection provides if (line.rightToLeft) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (speaker != null && line.showsSpeaker) SpeakerLabel(speaker, line.speakerCluster, line.speakerSlot, display.fontSize, look)
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (speaker != null && line.showsSpeaker) SpeakerLabel(speaker, line, display, look)
             CaptionLineWords(line, display, look, doubtful, spoken, colour, actions, speaker)
         }
     }
@@ -413,22 +426,25 @@ private fun CaptionLineContent(
  * every line instead, so the label itself is skipped.
  */
 @Composable
-private fun SpeakerLabel(name: String, cluster: Int?, slot: Int?, captionSize: Double, look: CaptionTheme) {
-    val colour = SpeakerColour.of(cluster, name, look.isLight, slot)
-    val dot = maxOf(10.0, captionSize * 0.25).dp
+private fun SpeakerLabel(name: String, line: CaptionLine, display: DisplayPreferences, look: CaptionTheme) {
+    val colour = SpeakerColour.of(line.speakerCluster, name, look.isLight, line.speakerSlot)
+    val labelSize = maxOf(16.0, display.fontSize * 0.5).sp
     Row(
-        modifier = Modifier.semantics { hideFromAccessibility() },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth()
+            .drawBehind { drawSpeakerDot(colour, labelSize) }
+            .semantics { hideFromAccessibility() },
     ) {
-        Box(modifier = Modifier.size(dot).background(colour, CircleShape).alignBy { it.measuredHeight })
-        Text(
-            name,
-            modifier = Modifier.alignByBaseline(),
-            color = colour,
-            fontSize = maxOf(16.0, captionSize * 0.5).sp,
-            lineHeight = 1.35.em,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Box(Modifier.weight(1f)) {
+            Text(
+                name,
+                color = colour,
+                fontSize = labelSize,
+                lineHeight = 1.35.em,
+                textAlign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        LineMarks(line, display, look, inHeading = true)
     }
 }
 
@@ -464,19 +480,18 @@ private fun CaptionLineWords(
     val layout = if (boxes || dots) remember { mutableStateOf<TextLayoutResult?>(null) } else null
     // A plain line needs no extra drawing pass. Read the layout of a
     // marked line only while drawing, so a word never composes it twice.
-    val marks = if (layout == null) Modifier else Modifier.drawBehind {
-        layout.value?.let {
+    val marks = if (layout == null && !line.important) Modifier else Modifier.drawBehind {
+        if (line.important) drawKeywordField(look.isLight)
+        layout?.value?.let {
             if (boxes) drawNumberBoxes(it, look.numberText)
             if (dots) drawDoubtDots(it, colour)
         }
     }
-    Row(modifier = Modifier.fillMaxWidth()) {
-        CaptionMarks(
-            display.fontSize,
-            star = if (line.starred) starColour(look.isLight) else null,
-            bell = if (line.important) look.text else null,
-            unsure = if (display.markUncertainLines && line.unsure) look.pendingText else null,
-        )
+    val pending = if (line.isFinal) Modifier else Modifier.drawBehind {
+        drawPendingMarker(if (look.boxesNumbers) look.numberText else OzenColors.statusGood(dark = !look.isLight))
+    }
+    Row(modifier = Modifier.fillMaxWidth().then(pending)) {
+        if (speaker == null || !line.showsSpeaker) LineMarks(line, display, look, inHeading = false)
         Text(
             text = text,
             style = LocalTextStyle.current.copy(textDirection = TextDirection.Content),
@@ -487,7 +502,6 @@ private fun CaptionLineWords(
             onTextLayout = { layout?.value = it },
             modifier = Modifier
                 .weight(1f, fill = false)
-                .then(if (line.important) Modifier.background(importantField(look.isLight), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp) else Modifier)
                 .then(marks)
                 // One stop for a screen reader, as on the iPhone: the marks
                 // beside the words are heard here, not each on its own.
@@ -501,8 +515,21 @@ private fun CaptionLineWords(
     }
 }
 
-// The iPhone's soft yellow field, so the line where a name was said is found again scrolling back.
-private fun importantField(light: Boolean) = CaptionColours.highlightField(dark = !light).colour()
+@Composable
+private fun LineMarks(line: CaptionLine, display: DisplayPreferences, look: CaptionTheme, inHeading: Boolean) {
+    val visible = remember(line.id) { MutableTransitionState(line.starred) }
+    visible.targetState = line.starred
+    val star: (@Composable (Modifier) -> Unit)? = if (visible.isIdle && !line.starred) null else {
+        { modifier -> CaptionStar(visible, starColour(look.isLight), modifier) }
+    }
+    CaptionMarks(
+        display.fontSize,
+        star = star,
+        bell = if (line.important) look.text else null,
+        unsure = if (display.markUncertainLines && line.unsure) look.pendingText else null,
+        inHeading = inHeading,
+    )
+}
 
 @Composable
 internal fun UnsureMark(fontSize: Double, colour: Color) {
@@ -510,10 +537,27 @@ internal fun UnsureMark(fontSize: Double, colour: Color) {
 }
 
 @Composable
-private fun CaptionMarks(fontSize: Double, star: Color? = null, bell: Color? = null, unsure: Color? = null) {
+private fun CaptionMarks(
+    fontSize: Double,
+    star: (@Composable (Modifier) -> Unit)? = null,
+    bell: Color? = null,
+    unsure: Color? = null,
+    inHeading: Boolean = false,
+) {
     if (star == null && bell == null && unsure == null) return
+    // A speaker heading already has room beside the name. Keep the
+    // words below at full width even as a star or an alert arrives.
+    if (inHeading) {
+        val label = with(LocalDensity.current) { maxOf(16.0, fontSize * 0.5).sp.toDp() }
+        val side = label.coerceIn(16.dp, 22.dp)
+        val top = maxOf(0.dp, (label * 1.35f - side) / 2)
+        Row(Modifier.padding(start = 8.dp, top = top), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            CaptionMarkIcons(star, bell, unsure, Modifier.size(side))
+        }
+        return
+    }
     // Adding a star to a marked line should not rewrap the words.
-    val count = listOfNotNull(star, bell, unsure).size
+    val count = (if (star != null) 1 else 0) + listOfNotNull(bell, unsure).size
     val width = with(LocalDensity.current) { maxOf(14.0, fontSize * 0.6).sp.toDp() }
     val size = if (count == 1) width else with(LocalDensity.current) { maxOf(14.0, fontSize * 0.5).sp.toDp() }
     val lineHeight = with(LocalDensity.current) { (fontSize * 1.25).sp.toDp() }
@@ -524,10 +568,34 @@ private fun CaptionMarks(fontSize: Double, star: Color? = null, bell: Color? = n
         verticalArrangement = Arrangement.spacedBy(gap),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val mark = Modifier.size(size)
-        if (star != null) CaptionMark(Icons.Rounded.Star, star, tr("מסומנת כחשובה. ", "Marked as important. ").trim(), mark)
-        if (bell != null) CaptionMark(Icons.Rounded.Notifications, bell, tr("מכילה מילה חשובה", "Contains an important word"), mark)
-        if (unsure != null) CaptionMark(Icons.Rounded.HelpOutline, unsure, tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim(), mark)
+        CaptionMarkIcons(star, bell, unsure, Modifier.size(size))
+    }
+}
+
+@Composable
+private fun CaptionMarkIcons(star: (@Composable (Modifier) -> Unit)?, bell: Color?, unsure: Color?, modifier: Modifier) {
+    star?.invoke(modifier)
+    if (bell != null) CaptionMark(Icons.Rounded.Notifications, bell, tr("מכילה מילה חשובה", "Contains an important word"), modifier)
+    if (unsure != null) CaptionMark(Icons.Rounded.HelpOutline, unsure, tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim(), modifier)
+}
+
+// Start in the line's saved state. Only a change while the row is on
+// screen animates, and scaling the icon keeps the word positions steady.
+@Composable
+internal fun CaptionStar(visible: MutableTransitionState<Boolean>, colour: Color, modifier: Modifier = Modifier) {
+    val still = ReducedMotion.isOn()
+    AnimatedVisibility(
+        visibleState = visible,
+        enter = if (still) EnterTransition.None else fadeIn(tween(80)) + scaleIn(
+            initialScale = 0.55f,
+            animationSpec = keyframes {
+                durationMillis = 220
+                1.16f at 110
+            },
+        ),
+        exit = if (still) ExitTransition.None else fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.5f),
+    ) {
+        CaptionMark(Icons.Rounded.Star, colour, tr("מסומנת כחשובה. ", "Marked as important. ").trim(), modifier)
     }
 }
 

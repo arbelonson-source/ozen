@@ -1,0 +1,170 @@
+package com.arbelonson.ozen
+
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.arbelonson.ozen.core.DisplayPreferences
+import com.arbelonson.ozen.core.tr
+import java.util.UUID
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CaptionMarginDeviceTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    private fun show(display: DisplayPreferences, direction: LayoutDirection, scale: Float = 1f, line: () -> CaptionLine) {
+        val look = CaptionTheme.of(display.theme, systemDark = true, moreContrast = true)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides direction,
+                    LocalDensity provides Density(LocalDensity.current.density, fontScale = scale),
+                ) {
+                    Box(Modifier.size(300.dp).background(look.background).testTag("page").padding(horizontal = 24.dp)) {
+                        CaptionLines(
+                            { listOf(line()) }, null, null, display, look, rememberLazyListState(),
+                            false, FollowMarks(), Modifier, null, onStar = {}, onOpen = { _, _ -> }, onFix = {}, onName = {},
+                            onAskToRepeat = null, onMarkProblem = {},
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun checkMargin(words: String, rtl: Boolean, theme: DisplayPreferences.Theme) {
+        val speaker = "Reception"
+        val line = mutableStateOf(CaptionLine(UUID.randomUUID(), words, false, speaker = speaker, showsSpeaker = true, rightToLeft = rtl))
+        show(DisplayPreferences(theme = theme), if (rtl) LayoutDirection.Ltr else LayoutDirection.Rtl) { line.value }
+        val page = compose.onNodeWithTag("page")
+        val frame = page.fetchSemanticsNode().boundsInRoot
+        val caption = compose.onNodeWithText(words, substring = true, useUnmergedTree = true)
+        val before = caption.fetchSemanticsNode().boundsInRoot
+        val name = compose.onNodeWithText(speaker, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        fun markedRows(right: Boolean): Int {
+            val pixels = page.captureToImage().toPixelMap()
+            val margin = with(compose.density) { 20.dp.roundToPx() }
+            val xs = if (right) pixels.width - margin until pixels.width else 0 until margin
+            return ((before.top - frame.top).toInt() until (before.bottom - frame.top).toInt()).count { y ->
+                xs.any { x -> pixels[x, y].green > 0.5f }
+            }
+        }
+        assertTrue("no cue beside the unfinished words", markedRows(rtl) > before.height * 0.6f)
+        assertEquals(0, markedRows(!rtl))
+        assertEquals(if (rtl) name.right else name.left, if (rtl) before.right else before.left, 1f)
+        compose.runOnIdle { line.value = line.value.copy(isFinal = true) }
+        assertEquals(before, caption.fetchSemanticsNode().boundsInRoot)
+        assertEquals(0, markedRows(rtl))
+    }
+
+    @Test
+    fun unfinishedEnglishHasALeftMarkerWithoutMovingTheWords() =
+        checkMargin("Meet me by the entrance", rtl = false, theme = DisplayPreferences.Theme.Dark)
+
+    @Test
+    fun unfinishedHebrewHasARightMarkerAtFullContrast() =
+        checkMargin("ניפגש ליד הכניסה", rtl = true, theme = DisplayPreferences.Theme.HighContrast)
+
+    @Test
+    fun addingMarksToANamedSpeakerKeepsTheFullWidthForLargeWords() {
+        val words = "The train is here"
+        val line = mutableStateOf(CaptionLine(UUID.randomUUID(), words, true, speaker = "Sam", showsSpeaker = true, rightToLeft = false))
+        show(DisplayPreferences(fontSize = 48.0), LayoutDirection.Ltr) { line.value }
+        val caption = compose.onNodeWithText(words, substring = true, useUnmergedTree = true)
+        val before = caption.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { line.value = line.value.copy(starred = true, important = true, unsure = true) }
+        val after = caption.fetchSemanticsNode().boundsInRoot
+        assertEquals(before.left, after.left, 1f)
+        assertEquals(before.width, after.width, 1f)
+        assertEquals(before.height, after.height, 1f)
+        val name = compose.onNodeWithText("Sam", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        listOf(
+            tr("מסומנת כחשובה. ", "Marked as important. ").trim(),
+            tr("מכילה מילה חשובה", "Contains an important word"),
+            tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim(),
+        ).forEach {
+            val mark = compose.onNodeWithContentDescription(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertTrue("mark $mark should sit beside $name, above $after", mark.left > name.right && mark.bottom < after.top)
+        }
+    }
+
+    private fun checkStarChange(reduced: Boolean) {
+        val previous = ReducedMotion.isOn
+        val caption = mutableStateOf(CaptionLine(UUID.randomUUID(), "Hello", true, starred = true, rightToLeft = false))
+        try {
+            ReducedMotion.isOn = { reduced }
+            show(DisplayPreferences(fontSize = 48.0), LayoutDirection.Ltr) { caption.value }
+            val star = compose.onNodeWithContentDescription(tr("מסומנת כחשובה. ", "Marked as important. ").trim(), useUnmergedTree = true)
+            val width = star.fetchSemanticsNode().boundsInRoot.width
+            compose.mainClock.autoAdvance = false
+            compose.runOnUiThread { caption.value = caption.value.copy(starred = false) }
+            compose.mainClock.advanceTimeBy(80)
+            if (reduced) {
+                star.assertDoesNotExist()
+            } else {
+                val leaving = star.fetchSemanticsNode().boundsInRoot.width
+                assertTrue("star should shrink before leaving, $width to $leaving", leaving > 0f && leaving < width * 0.95f)
+            }
+            compose.mainClock.advanceTimeBy(240)
+            star.assertDoesNotExist()
+            compose.runOnUiThread { caption.value = caption.value.copy(starred = true) }
+            compose.mainClock.advanceTimeBy(144)
+            val entering = star.fetchSemanticsNode().boundsInRoot.width
+            if (reduced) assertEquals(width, entering, 1f) else assertTrue("star should briefly grow, $width to $entering", entering > width * 1.06f)
+            compose.mainClock.advanceTimeBy(240)
+            assertEquals(width, star.fetchSemanticsNode().boundsInRoot.width, 1f)
+        } finally {
+            compose.mainClock.autoAdvance = true
+            ReducedMotion.isOn = previous
+        }
+    }
+
+    @Test fun aStarShrinksOnRemovalAndSettlesAfterBeingAdded() = checkStarChange(reduced = false)
+
+    @Test fun reducedMotionSkipsBothStarEffects() = checkStarChange(reduced = true)
+
+    @Test
+    fun acrossMidnightTheWrappedDateAndTimeHaveSeparateCenteredLines() {
+        val gap = QuietGap(0.0, 200_000.0)
+        val caption = CaptionLine(UUID.randomUUID(), "Hi", isFinal = true, afterQuiet = gap)
+        show(DisplayPreferences(fontSize = DisplayPreferences.maximumFontSize), LayoutDirection.Rtl, scale = 2f) { caption }
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(resumedTime(gap), useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        val text = results.single()
+        val em = with(text.layoutInput.density) { text.layoutInput.style.fontSize.toPx() }
+        assertTrue(text.lineCount >= 2)
+        for (row in 0 until text.lineCount) {
+            assertEquals(text.getLineLeft(row), text.size.width - text.getLineRight(row), em * 0.12f)
+            if (row > 0) assertTrue(text.getLineBaseline(row) - text.getLineBaseline(row - 1) >= em * 1.2f)
+        }
+    }
+}
