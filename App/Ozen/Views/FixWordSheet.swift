@@ -33,24 +33,10 @@ struct FixWordSheet: View {
     /// and a name's ending geresh stays on it and in what Save keeps.
     private var words: [String] { WordFixes.wordsOf(text) }
     private var fix: WordFix { WordFix(heard: heard, written: written) }
-    /// Saving needs a fix that changes this line: a typed word the line
-    /// doesn't have changed nothing, yet Save closed the sheet as if it had
-    /// worked and the word still went into the list. As on Android.
-    private var canSave: Bool { FixWordForm.changes(line: text, heard: heard, written: written) }
-    private var note: FixWordForm.Note? { FixWordForm.note(line: text, heard: heard, written: written) }
-    private var lengthNote: String? {
-        let tooLong = [heard, written].contains {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines).count > WordFixes.maximumLength
-        }
-        return tooLong ? WordFixes.refusalNote(.tooLong) : nil
-    }
-    /// With the list full, a new fix kept for next time pushed another one
-    /// off the end without a word. The toggle now stays off and says why,
-    /// and Save still fixes this line.
-    private var keepNote: String? { WordFixes.refusalNote(FixWordForm.keepRefusal(line: text, heard: heard, written: written, to: fixes)) }
-    private var keeps: Bool { always && keepNote == nil }
 
     var body: some View {
+        let feedback = WordFixFeedback(line: text, fix: fix, fixes: fixes)
+        let keeps = always && feedback.keepNote == nil
         NavigationStack {
             Form {
                 Section {
@@ -71,30 +57,25 @@ struct FixWordSheet: View {
                 Section {
                     WordFixField(title: tr("או הקלידו את המילה השגויה", "Or type the wrong word"), text: $heard, kind: .heard, focus: $focus)
                     WordFixField(title: tr("איך זה צריך להיכתב", "How it should be written"), text: $written, kind: .written, focus: $focus)
-                    if let note {
-                        Text(noteText(note))
-                            .font(.subheadline)
-                            .foregroundStyle(ReadableColor(color: note == .notInLine ? .red : .secondary))
-                    }
-                    if let lengthNote {
-                        Text(lengthNote)
-                            .font(.subheadline)
-                            .foregroundStyle(.readable(.red))
-                    }
-                    if let note = refused?.note {
-                        Text(note)
-                            .foregroundStyle(.readable(.red))
-                            .accessibilityIdentifier("fixWordNotSaved")
-                    }
+                    correctionStatus(feedback)
                 }
                 Section {
-                    Toggle(tr("תיקון בכל פעם", "Fix it every time"), isOn: Binding(get: { keeps }, set: { always = $0 }))
-                        .disabled(keepNote != nil)
-                        .accessibilityHint(keepNote ?? "")
-                    if let keepNote {
+                    Toggle(isOn: Binding(get: { keeps }, set: { always = $0 })) {
+                        Text(tr("תיקון בכל פעם", "Fix it every time"))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(minHeight: 48)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                    .disabled(feedback.keepNote != nil)
+                    .accessibilityHint(feedback.keepNote ?? "")
+                    if let keepNote = feedback.keepNote {
                         Text(keepNote)
                             .font(.subheadline)
-                            .foregroundStyle(ReadableColor(color: .secondary))
+                            .foregroundStyle(.readable(.secondary))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if refused == nil, let preview = feedback.preview {
+                        WordFixPreview(text: preview, languageCode: languageCode)
                     }
                 }
             }
@@ -104,7 +85,7 @@ struct FixWordSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(tr("שמירה", "Save")) {
-                        let result = onSave(fix, keeps)
+                        let result = onSave(feedback.fix, keeps)
                         if let note = result.note {
                             focus = nil
                             refused = result
@@ -114,7 +95,8 @@ struct FixWordSheet: View {
                             dismiss()
                         }
                     }
-                    .disabled(!canSave)
+                    .disabled(!feedback.canSave)
+                    .accessibilityHint(feedback.problem ?? feedback.prompt ?? "")
                 }
                 ToolbarItem(placement: .cancellationAction) {
                     Button(tr("ביטול", "Cancel")) { dismiss() }
@@ -126,22 +108,27 @@ struct FixWordSheet: View {
         .onChange(of: heard) { _, typed in
             if let picked, typed != pickedText(picked) { self.picked = nil }
         }
-        // VoiceOver heard neither why Save stayed grey nor that a typed
-        // word isn't in the line; Android's note is a live region.
-        .onChange(of: note) { _, note in
-            if let note { Announcement.post(noteText(note)) }
-        }
-        .announcingEachChange(of: lengthNote)
-        .announcingEachChange(of: keepNote)
+        .onChange(of: fix) { refused = nil }
+        .announcingEachChange(of: feedback.problem ?? feedback.prompt)
+        .announcingEachChange(of: feedback.keepNote)
         // Half the screen left Fix it every time below the edge of an
         // iPhone SE; seven tenths still shows the caption above the sheet.
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.fraction(0.7), .large])
+        .presentationDetents(typeSize >= .xxLarge ? [.large] : [.fraction(0.7), .large])
     }
 
-    private func noteText(_ note: FixWordForm.Note) -> String {
-        note == .notInLine
-            ? tr("המילה הזו לא מופיעה בשורה", "This word is not in the line")
-            : tr("עכשיו כתבו איך זה צריך להיכתב", "Now type how it should be written")
+    @ViewBuilder
+    private func correctionStatus(_ feedback: WordFixFeedback) -> some View {
+        if let note = refused?.note {
+            WordFixWarning(note: note)
+                .accessibilityIdentifier("fixWordNotSaved")
+        } else if let problem = feedback.problem {
+            WordFixWarning(note: problem)
+        } else if let prompt = feedback.prompt {
+            Text(prompt)
+                .font(.subheadline)
+                .foregroundStyle(.readable(.secondary))
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func pickedText(_ range: ClosedRange<Int>) -> String {
@@ -168,7 +155,7 @@ struct FixWordSheet: View {
                 // bright room.
                 .overlay {
                     if selected {
-                        RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 3)
+                        RoundedRectangle(cornerRadius: 12).strokeBorder(.readable(.blue), lineWidth: 3)
                     }
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 12))
@@ -193,6 +180,80 @@ struct FixWordSheet: View {
     }
 }
 
+struct WordFixFeedback {
+    let fix: WordFix
+    let canSave: Bool
+    let preview: String?
+    let keepNote: String?
+    let problem: String?
+    let prompt: String?
+
+    init(line: String, fix input: WordFix, fixes: [WordFix]) {
+        let fix = WordFix(heard: FixWordForm.cleaned(input.heard), written: input.written.trimmingCharacters(in: .whitespacesAndNewlines))
+        self.fix = fix
+        canSave = FixWordForm.changes(line: line, heard: fix.heard, written: fix.written)
+        if canSave {
+            let corrected = WordFixes.apply([fix], to: line)
+            preview = corrected == line ? nil : corrected
+            keepNote = WordFixes.refusalNote(FixWordForm.keepRefusal(line: line, heard: fix.heard, written: fix.written, to: fixes))
+            problem = nil
+            prompt = nil
+            return
+        }
+
+        preview = nil
+        keepNote = nil
+        let note = FixWordForm.note(line: line, heard: fix.heard, written: fix.written)
+        // An empty replacement masks a malformed phrase as a missing field.
+        // Probe the heard words as FixWordForm.note does, only for feedback.
+        let probe = fix.written.isEmpty ? WordFix(heard: fix.heard, written: "_") : fix
+        let refusal = FixWordForm.refusal(probe, to: [])
+        let tooLong = [fix.heard, fix.written].contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).count > WordFixes.maximumLength
+        }
+        if tooLong {
+            problem = WordFixes.refusalNote(.tooLong)
+        } else if refusal == .heardWords {
+            problem = WordFixes.refusalNote(.heardWords)
+        } else if note == .notInLine {
+            problem = tr("המילה הזו לא מופיעה בשורה", "This word is not in the line")
+        } else {
+            problem = WordFixes.refusalNote(refusal)
+        }
+        prompt = note == .nowWrite ? tr("עכשיו כתבו איך זה צריך להיכתב", "Now type how it should be written") : nil
+    }
+}
+
+struct WordFixPreview: View {
+    let text: String
+    let languageCode: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(tr("מה שייכתב", "Written"), systemImage: "captions.bubble")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.readable(.secondary))
+            Text(CaptionSpeechText.preview(text, languageCode: languageCode))
+                .font(.body.weight(.medium))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(text, languageCode: languageCode) ? .rightToLeft : .leftToRight)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct WordFixWarning: View {
+    let note: String
+
+    var body: some View {
+        Label(note, systemImage: "exclamationmark.circle")
+            .font(.subheadline)
+            .foregroundStyle(.readable(.red))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct WordFixField: View {
     enum Kind: Hashable { case heard, written }
 
@@ -202,22 +263,61 @@ struct WordFixField: View {
     let focus: FocusState<Kind?>.Binding
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityHidden(true)
+        WordEntryBox(title: title, focused: focus.wrappedValue == kind) {
             TextField("", text: $text)
                 .accessibilityLabel(title)
-                .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .focused(focus, equals: kind)
                 .submitLabel(kind == .heard ? .next : .done)
                 .onSubmit { focus.wrappedValue = kind == .heard ? .written : nil }
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 48)
+            if !text.isEmpty && focus.wrappedValue == kind {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.readable(.secondary))
+                        .frame(minWidth: 48, minHeight: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(tr("ניקוי", "Clear"))
+                .accessibilityValue(title)
+            }
         }
         .contentShape(Rectangle())
         .onTapGesture { focus.wrappedValue = kind }
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+    }
+}
+
+struct WordEntryBox<Content: View>: View {
+    let title: String
+    let focused: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
+            HStack(spacing: 0) {
+                content
+            }
+            .textFieldStyle(.plain)
+            .font(.body)
+            .padding(.leading, 12)
+            .padding(.trailing, 4)
+            .frame(minHeight: 48)
+            .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(.readable(focused ? .blue : Color(.separator)), lineWidth: focused ? 2 : 1)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 
