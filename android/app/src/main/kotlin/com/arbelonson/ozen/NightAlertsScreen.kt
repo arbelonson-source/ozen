@@ -4,7 +4,10 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -12,8 +15,8 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,14 +24,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.arbelonson.ozen.core.BackgroundAlertPolicy
 import com.arbelonson.ozen.core.tr
+import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.SettingsGroup
 
 /**
@@ -37,8 +45,8 @@ import com.arbelonson.ozen.ui.SettingsGroup
  * battery rules, its maker's battery manager, Do Not Disturb, and silent
  * mode. An app can't change the phone's rules for itself, so each is checked
  * where it can be, said plainly, and led to the phone's own page. Checked
- * again on coming back, where she may just have changed one. Notifications
- * turned off in the phone stop all of it, so that comes first.
+ * again on returning from the phone’s settings. Disabled notifications
+ * stop every alert with the screen off, so that check comes first.
  */
 @Composable
 internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose: () -> Unit) {
@@ -63,17 +71,17 @@ internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose:
     val maker = NightAlerts.makerAdvice(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty())
     val phoneLabel = remember(context) { { name: String -> SystemLabels.lookup(context, name) } }
     SettingsPageFrame(tr("התראות במהלך הלילה", "Alerts through the night"), onClose = onClose, closeLabel = tr("חזרה", "Back")) {
-        SettingsGroup(dividerInset = 56.dp) {
+        SettingsGroup {
             if (blocked) {
                 item {
-                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                        Text(
-                            tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off."),
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                        TextButton(onClick = { openNotificationSettings(context) }) { Text(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings")) }
-                    }
+                    Step(
+                        done = false,
+                        title = tr("התראות", "Notifications"),
+                        text = NightStartCheck.text(NightStartCheck.Problem.NotificationsOff),
+                        button = tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"),
+                        onButton = { openNotificationSettings(context) },
+                        blocking = true,
+                    )
                 }
             }
             item {
@@ -112,6 +120,7 @@ internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose:
                     text = NightAlerts.dndText(dnd, alarmsAllowed, phoneLabel = phoneLabel, alarmsSilent = alarmsSilent),
                     button = if (dnd) null else tr("פתחו את הגדרות החירום", "Open the Emergency settings"),
                     onButton = { AlertNotifier.openAlarmSettings(context) },
+                    sharesButtonLabel = noBuzz,
                 )
             }
             if (noBuzz) {
@@ -122,6 +131,7 @@ internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose:
                         text = EmergencyChannelNotice.detail(EmergencyChannelNotice.Warning.NoBuzz),
                         button = tr("פתחו את הגדרות החירום", "Open the Emergency settings"),
                         onButton = { AlertNotifier.openAlarmSettings(context) },
+                        sharesButtonLabel = !dnd,
                     )
                 }
             }
@@ -149,27 +159,67 @@ internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose:
 }
 
 @Composable
-private fun Step(done: Boolean?, title: String, text: String, button: String?, onButton: () -> Unit) {
-    Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        val icon: ImageVector = when (done) {
-            true -> Icons.Rounded.CheckCircle
-            false -> Icons.Rounded.ErrorOutline
-            null -> Icons.Rounded.Info
-        }
-        val label = when (done) {
-            true -> tr("הושלם", "Completed")
-            false -> tr("דורש בדיקה", "Needs checking")
-            null -> null
-        }
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        Column(modifier = Modifier.weight(1f)) {
-            // The title, its text and whether it is done are heard as one
-            // stop; the button after it stays a stop of its own.
-            Column(modifier = Modifier.semantics(mergeDescendants = true) { if (label != null) stateDescription = label }) {
-                Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-                Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun Step(
+    done: Boolean?,
+    title: String,
+    text: String,
+    button: String?,
+    onButton: () -> Unit,
+    blocking: Boolean = false,
+    sharesButtonLabel: Boolean = false,
+) {
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val (icon, tint) = when (done) {
+        true -> Icons.Rounded.CheckCircle to savedGreen()
+        false -> Icons.Rounded.ErrorOutline to if (blocking) colors.error else cautionOrange()
+        null -> Icons.Rounded.Info to colors.onSurfaceVariant
+    }
+    val label = when (done) {
+        true -> tr("הושלם", "Completed")
+        false -> tr("דורש בדיקה", "Needs checking")
+        null -> null
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
+    ) {
+        // Each heading carries the instructions and status in one stop.
+        // The action stays separate, even when the instructions wrap.
+        Column(
+            modifier = Modifier.semantics(mergeDescendants = true) {
+                heading()
+                if (label != null) stateDescription = label
+            },
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+                Icon(icon, contentDescription = null, tint = tint)
+                Text(
+                    title,
+                    style = type.titleMedium.copy(lineBreak = LineBreak.Heading),
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (blocking) colors.error else colors.onSurface,
+                )
             }
-            if (button != null) TextButton(onClick = onButton) { Text(button) }
+            Text(
+                text,
+                modifier = Modifier.fillMaxWidth(),
+                style = type.bodyMedium.copy(lineBreak = LineBreak.Paragraph),
+                color = if (blocking) colors.onSurface else colors.onSurfaceVariant,
+            )
+        }
+        if (button != null) {
+            OutlinedButton(
+                onClick = onButton,
+                modifier = Modifier.fillMaxWidth().heightIn(min = OzenSpacing.MinTouch).semantics {
+                    if (sharesButtonLabel) contentDescription = "$button, $title"
+                },
+                shape = MaterialTheme.shapes.medium,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(button, style = type.labelLarge.copy(lineBreak = LineBreak.Heading), textAlign = TextAlign.Center)
+            }
         }
     }
 }
