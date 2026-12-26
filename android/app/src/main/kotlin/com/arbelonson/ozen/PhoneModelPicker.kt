@@ -1,20 +1,32 @@
 package com.arbelonson.ozen
 
 import android.os.Build
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -25,12 +37,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -39,7 +56,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.ByteSize
@@ -55,6 +74,7 @@ import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.core.PhoneModelShelf
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.TranscriptionProgress
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.DialogText
@@ -143,9 +163,9 @@ private fun PhoneTest(check: PhoneCheckState, tested: Boolean, captionsBusy: Boo
         val label = if (tested) tr("בדיקה חוזרת של הטלפון", "Test this phone again") else tr("בדיקת הטלפון הזה", "Test this phone")
         TonalButton(label, onTest, Modifier.fillMaxWidth().testTag("phone-test"), icon = Icons.Rounded.Speed, enabled = running == null && !captionsBusy)
         if (running != null) {
-            val percent = (running.fraction * 100).toInt()
+            val percent = TranscriptionProgress.percent(running.fraction)
             val text = tr("בודקים את הטלפון… %1%", "Testing this phone… %1%", listOf("$percent"))
-            LinearProgressIndicator(progress = { running.fraction }, modifier = Modifier.fillMaxWidth().clearAndSetSemantics {})
+            ModelProgress(running.fraction)
             Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         } else if (check == PhoneCheckState.Failed) {
             Warning(tr("לא היה אפשר להריץ את הבדיקה. נסו שוב.", "The test could not run. Try again."))
@@ -192,7 +212,8 @@ private fun ModelRow(
     var failed by rememberSaveable(model.file) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth()) {
+    val row = key(model.file) { Modifier.fillMaxWidth().modelHighlight(selected) }
+    Column(row) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -208,13 +229,15 @@ private fun ModelRow(
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) colors.primary else colors.onSurface,
+                    color = if (selected) colors.onPrimaryContainer else colors.onSurface,
                 )
                 RadioButton(selected = selected, onClick = null, enabled = choosable)
             }
-            tag?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = colors.primary) }
+            tag?.let { Text(it, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.primary) }
             ModelFileStatus(model, choosable, onPhone, leftoverBytes, progress)
-            if (!choosable) {
+            if (choosable) {
+                ModelComparison(model, language, speed?.let { PhoneModelEstimate.fit(model, it, memory) })
+            } else {
                 Text(tr("מתאים לעברית בלבד, ולכן אי אפשר לבחור בו בשפה הזו.", "For Hebrew only, so it can’t be chosen in this language."), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.testTag("phone-model-hebrew-only-note-" + model.file))
             }
             Text(model.note, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
@@ -222,8 +245,6 @@ private fun ModelRow(
             if (choosable && PhoneModelLanguage.anyModelWrites(language)) {
                 PhoneModelLanguage.note(model.variant, language)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             }
-            if (choosable) Rating(if (language == UILanguage.Hebrew) tr("עברית", "Hebrew") else tr("דיוק", "Accuracy"), model.quality(language))
-            if (choosable) speed?.let { FitLabel(PhoneModelEstimate.fit(model, it, memory)) }
         }
         // Outside the row's merged radio button, so TalkBack reads it out when
         // it appears instead of folding it silently into the row.
@@ -275,6 +296,27 @@ private fun ModelRow(
     }
 }
 
+// Keep the choice visible when large text pushes its radio button above the viewport.
+// Only the new mark grows. Remove the old one as soon as the selection changes.
+@Composable
+private fun Modifier.modelHighlight(selected: Boolean): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val reveal = if (ReducedMotion.isOn()) null else animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = if (selected) tween(200, easing = LinearOutSlowInEasing) else snap(),
+        label = "Phone model selection",
+    )
+    if (!selected) return this
+    return drawBehind {
+        val amount = reveal?.value ?: 1f
+        drawRect(colors.primaryContainer.copy(alpha = 0.2f + 0.4f * amount))
+        val radius = (center.y - 12.dp.toPx()) * (0.2f + 0.8f * amount)
+        val margin = OzenSpacing.Unit.toPx()
+        val x = if (layoutDirection == LayoutDirection.Rtl) size.width - margin else margin
+        drawLine(colors.primary, Offset(x, center.y - radius), Offset(x, center.y + radius), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+    }
+}
+
 @Composable
 private fun ModelFileStatus(
     model: PhoneModel,
@@ -283,26 +325,62 @@ private fun ModelFileStatus(
     leftoverBytes: Long?,
     progress: PhoneModelSwitch.Downloading?,
 ) {
-    val place = when {
-        progress?.checking == true -> tr("בודקים את הקובץ…", "Checking the file…")
-        progress != null -> tr("מורידים… %1%", "Downloading… %1%", listOf("${(progress.fraction * 100).toInt()}"))
-        onPhone -> tr("כבר בטלפון", "Already on the phone")
-        leftoverBytes != null -> tr("הורדה שלא הושלמה, %1 בטלפון", "Unfinished download, %1 on the phone", listOf(ByteSize.text(leftoverBytes)))
-        else -> tr("הורדה של %1", "Download of %1", listOf(ByteSize.text(model.bytes)))
+    val colors = MaterialTheme.colorScheme
+    val fraction = progress?.fraction?.toFloat()
+    val (place, icon, tint) = when {
+        progress?.checking == true -> Triple(tr("בודקים את הקובץ…", "Checking the file…"), Icons.Rounded.FactCheck, colors.primary)
+        fraction != null -> {
+            val percent = TranscriptionProgress.percent(fraction)
+            Triple(tr("מורידים… %1%", "Downloading… %1%", listOf("$percent")), Icons.Rounded.Download, colors.primary)
+        }
+        onPhone -> Triple(tr("כבר בטלפון", "Already on the phone"), Icons.Rounded.CheckCircle, if (choosable) savedGreen() else colors.onSurfaceVariant)
+        leftoverBytes != null -> Triple(
+            tr("הורדה שלא הושלמה, %1 בטלפון", "Unfinished download, %1 on the phone", listOf(ByteSize.text(leftoverBytes))),
+            Icons.Rounded.PauseCircle,
+            OzenColors.statusWarn(dark = !onLightScreen()),
+        )
+        else -> Triple(tr("הורדה של %1", "Download of %1", listOf(ByteSize.text(model.bytes))), Icons.Rounded.Download, colors.onSurfaceVariant)
     }
     val hebrewOnly = if (model.isHebrewOnly && choosable) " · " + tr("עברית בלבד", "Hebrew only") else ""
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-        if (onPhone && choosable && progress == null) {
-            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = savedGreen(), modifier = Modifier.size(18.dp))
-        }
-        Text(place + hebrewOnly, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Text(place + hebrewOnly, style = MaterialTheme.typography.labelLarge, color = if (progress != null) colors.primary else colors.onSurface)
     }
-    if (progress != null && !progress.checking) {
-        LinearProgressIndicator(
-            progress = { progress.fraction.toFloat() },
-            trackColor = MaterialTheme.colorScheme.outlineVariant,
-            modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
+    if (fraction != null) key(model.file) { ModelProgress(fraction, checking = progress?.checking == true) }
+}
+
+@Composable
+private fun ModelProgress(fraction: Float, checking: Boolean = false) {
+    val bar = Modifier.fillMaxWidth().height(6.dp).clearAndSetSemantics {}
+    val track = MaterialTheme.colorScheme.outlineVariant
+    val still = ReducedMotion.isOn()
+    if (checking && !still) {
+        LinearProgressIndicator(modifier = bar, trackColor = track)
+    } else {
+        val fill = if (still) null else animateFloatAsState(
+            targetValue = fraction,
+            animationSpec = tween(150, easing = LinearOutSlowInEasing),
+            label = "Phone model progress",
         )
+        // Ease the last percentage point only. Resuming a partial file must not
+        // replay the earlier download, and a retry must never show extra bytes.
+        LinearProgressIndicator(
+            progress = { fill?.value?.coerceIn(fraction - 0.01f, fraction) ?: fraction },
+            modifier = bar,
+            trackColor = track,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModelComparison(model: PhoneModel, language: UILanguage, fit: PhoneModelFit?) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Page),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Rating(if (language == UILanguage.Hebrew) tr("עברית", "Hebrew") else tr("דיוק", "Accuracy"), model.quality(language))
+        fit?.let { FitLabel(it) }
     }
 }
 
@@ -310,9 +388,20 @@ private fun ModelFileStatus(
 @Composable
 private fun Rating(label: String, value: Int) {
     val spoken = tr("%1 %2 מתוך 5", "%1 %2 out of 5", listOf(label, "$value"))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit), modifier = Modifier.clearAndSetSemantics { contentDescription = spoken }) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("●".repeat(value) + "○".repeat(5 - value), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+    val colors = MaterialTheme.colorScheme
+    val diameter = with(LocalDensity.current) { 9.sp.toDp() }
+    FlowRow(
+        modifier = Modifier.clearAndSetSemantics { contentDescription = spoken },
+        horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+        Row(Modifier.align(Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            repeat(5) { index ->
+                val mark = if (index < value) Modifier.background(colors.primary, CircleShape) else Modifier.border(1.5.dp, colors.outline, CircleShape)
+                Box(Modifier.size(diameter).then(mark))
+            }
+        }
     }
 }
 
