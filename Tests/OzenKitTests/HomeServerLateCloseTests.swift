@@ -8,7 +8,8 @@ private actor SlowCloseSocket: HomeServerSocket {
     private(set) var sentTexts: [String] = []
     private(set) var sentBytes = 0
     private(set) var closeRequested = false
-    private(set) var receiveEnded = false
+    private var receiveEnded = false
+    private(set) var closedAfterReceive = false
     var waitingForFrame: Bool { waiter != nil }
     private var released = false
     private var queue: [String] = []
@@ -29,7 +30,10 @@ private actor SlowCloseSocket: HomeServerSocket {
 
     func ping() async throws {}
 
-    func close() async { closeRequested = true }
+    func close() async {
+        closeRequested = true
+        if receiveEnded { closedAfterReceive = true }
+    }
 
     func release() {
         released = true
@@ -139,11 +143,7 @@ struct HomeServerLateCloseTests {
         #expect(await until { await fresh.sentBytes > 0 })
 
         await old.release()
-        #expect(await until { await old.receiveEnded })
-        for _ in 0..<50 {
-            await Task.yield()
-            _ = await engine.diagnosticsSummary()
-        }
+        #expect(await until { await old.closedAfterReceive })
         await engine.setVocabulary(["LateName"])
         let reached = await until { await fresh.sentTexts.contains { $0.contains("LateName") } }
         #expect(reached, "the new connection never got the name added after the old run ended")
