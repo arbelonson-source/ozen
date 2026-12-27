@@ -163,6 +163,45 @@ struct URLSessionReleaseFileFetcherTests {
         #expect(sorted.cancel == [1])
     }
 
+    @Test("a change of mobile data choice replaces an old task and skips its resume data")
+    func changedNetworkChoice() async throws {
+        let session = downloads()
+        let destination = placement(try file("model.bin"), from: 3)
+        let url = try #require(URL(string: destination.source))
+        func pending(_ allow: Bool) async -> URLSessionDownloadTask {
+            var request = URLRequest(url: url)
+            request.allowsExpensiveNetworkAccess = allow
+            request.allowsConstrainedNetworkAccess = allow
+            return await session.start(request, placement: destination, received: { _ in })
+        }
+
+        let wifi = await pending(false)
+        defer { wifi.cancel() }
+        let wifiKey = try #require(ReleaseDownloadSession.placement(of: wifi))
+        let legacy = ReleaseDownloadSession.sort([(destination, true)], for: wifiKey)
+        #expect(legacy.join == nil)
+        #expect(legacy.cancel == [0])
+        let same = await pending(false)
+        #expect(same.taskIdentifier == wifi.taskIdentifier)
+        let mobile = await pending(true)
+        defer { mobile.cancel() }
+        let mobileKey = try #require(ReleaseDownloadSession.placement(of: mobile))
+        #expect(mobile.taskIdentifier != wifi.taskIdentifier)
+        #expect(mobileKey != wifiKey)
+        let next = await pending(false)
+        defer { next.cancel() }
+        #expect(next.taskIdentifier != mobile.taskIdentifier)
+        let resume = Data("resume".utf8)
+        session.keep(resumeData: resume, for: wifiKey)
+        #expect(session.takeResumeData(for: mobileKey) == nil)
+        #expect(session.takeResumeData(for: wifiKey)?.0 == resume)
+        var whole = mobileKey
+        whole.offset = 0
+        session.keep(resumeData: resume, for: whole)
+        #expect(session.takeResumeData(for: wifiKey) == nil)
+        #expect(session.takeResumeData(for: mobileKey)?.0 == resume)
+    }
+
     @Test("the checksum is the file's SHA-256")
     func checksum() throws {
         let checked = try file("tokenizer.json", holding: "abc")
