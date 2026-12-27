@@ -1271,6 +1271,7 @@ class CaptionPipeline(
                         EngineUnavailability.Kind.WaitingForWiFi,
                         "cellular or Low Data Mode after: ${why.detail}",
                         pending,
+                        connectionLost = why.connectionLost,
                     )
                 }
             }

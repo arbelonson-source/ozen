@@ -1028,7 +1028,8 @@ public final class CaptionPipeline {
                 guard runID == run else { return abandon(earlyFan) }
                 let allowCellularNow = (activeSettings?.allowCellularModelDownload ?? allowCellular) || cellularDownloadApproved
                 if let megabytes, ModelDownloadGate.decide(network: network?.current, allowCellular: allowCellularNow) == .waitForWiFi {
-                    why = EngineUnavailability(kind: .waitingForWiFi, detail: "cellular or Low Data Mode after: \(why.detail)", downloadMegabytes: megabytes, modelWasRemoved: why.modelWasRemoved)
+                    why = EngineUnavailability(kind: .waitingForWiFi, detail: "cellular or Low Data Mode after: \(why.detail)", downloadMegabytes: megabytes,
+                                              modelWasRemoved: why.modelWasRemoved, connectionLost: why.connectionLost)
                 }
             }
             fail(.engineUnavailable, detail: why.detail, engineUnavailability: why)
