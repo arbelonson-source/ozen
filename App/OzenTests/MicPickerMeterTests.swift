@@ -18,6 +18,20 @@ struct MicPickerMeterTests {
         }
     }
 
+    @Test func aRepeatTapMustSettleAgainEvenWhenTheRefusalIsIdentical() {
+        let previous = MicPickerView.SwitchCheck(tapNumber: 1, selectedUID: "phone", message: "Try again")
+        let repeated = MicPickerView.SwitchCheck(tapNumber: 2, selectedUID: "phone", message: "Try again")
+        #expect(previous.warning(ifCurrent: repeated) == nil)
+        #expect(repeated.warning(ifCurrent: repeated) == "Try again")
+    }
+
+    @Test func aRouteChangeCancelsTheWarningEvenWhenTheInputNamesMatch() {
+        let previous = MicPickerView.SwitchCheck(tapNumber: 1, selectedUID: "first", message: "Try again")
+        let changed = MicPickerView.SwitchCheck(tapNumber: 1, selectedUID: "other", message: "Try again")
+        #expect(previous.warning(ifCurrent: changed) == nil)
+        #expect(previous.warning(ifCurrent: nil) == nil)
+    }
+
     @Test func aQuietSignalKeepsTheWholeTickInsideTheLeadingEdge() {
         for rtl in [false, true] {
             #expect(LevelMeter.peakTickOffset(width: 200, peak: 0.001, rightToLeft: rtl) == 0)

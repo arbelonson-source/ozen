@@ -13,9 +13,23 @@ struct MicPickerView: View {
     /// The microphone last tapped; the warning follows whether the phone
     /// is recording from it (see `MicSwitchCheck`).
     @State private var tapped: AudioInputDescriptor?
+    @State private var tapNumber = 0
+    @State private var settleAt = ContinuousClock.now
+    @State private var settled: SwitchCheck?
 
-    private var switchWarning: String? {
-        Self.warning(tapped: tapped, selected: viewModel.selectedInput, listening: viewModel.captionsAreRunning)
+    struct SwitchCheck: Equatable {
+        let tapNumber: Int
+        let selectedUID: String?
+        let message: String
+
+        func warning(ifCurrent current: Self?) -> String? {
+            self == current ? message : nil
+        }
+    }
+
+    private var switchCheck: SwitchCheck? {
+        guard let message = Self.warning(tapped: tapped, selected: viewModel.selectedInput, listening: viewModel.captionsAreRunning) else { return nil }
+        return SwitchCheck(tapNumber: tapNumber, selectedUID: viewModel.selectedInputUID, message: message)
     }
 
     static func warning(tapped: AudioInputDescriptor?, selected: AudioInputDescriptor?, listening: Bool) -> String? {
@@ -27,6 +41,7 @@ struct MicPickerView: View {
     }
 
     var body: some View {
+        let check = switchCheck
         NavigationStack {
             List {
                 Section {
@@ -57,7 +72,7 @@ struct MicPickerView: View {
                     ForEach(viewModel.availableInputs) { input in
                         choice(input)
                     }
-                    if let switchWarning {
+                    if let switchWarning = settled?.warning(ifCurrent: check) {
                         Label(switchWarning, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.readable(.orange))
                             .font(.subheadline)
@@ -81,11 +96,18 @@ struct MicPickerView: View {
             // Opened before captions ever set up the microphone, the list
             // would otherwise be empty until someone found the refresh button.
             .onAppear { viewModel.refreshInputs() }
-            // Refused at the tap, or taken back seconds later: VoiceOver
-            // focus stays on the row, which just doesn't become selected,
-            // and nothing else told a VoiceOver or braille user.
-            .onChange(of: switchWarning) { _, warning in
-                if let warning { Announcement.post(warning) }
+            // Bluetooth can still be connecting. A new tap (even on the
+            // same row), a route change or closing the sheet cancels this.
+            .task(id: check) {
+                settled = nil
+                guard let check else { return }
+                do { try await Task.sleep(until: settleAt, clock: .continuous) } catch { return }
+                guard !Task.isCancelled, check == switchCheck else { return }
+                // The route callback and this timer can arrive together.
+                if viewModel.captionsAreRunning { viewModel.refreshInputs() }
+                guard let warning = check.warning(ifCurrent: switchCheck) else { return }
+                settled = check
+                Announcement.post(warning)
             }
             .accessibilityIdentifier("micPickerScreen")
             .navigationTitle(tr("בחירת מיקרופון", "Choose microphone"))
@@ -109,13 +131,10 @@ struct MicPickerView: View {
         let isSelected = input.uid == viewModel.selectedInputUID
         return VStack(alignment: .leading, spacing: 12) {
             Button {
-                let before = switchWarning
+                tapNumber += 1
+                settleAt = .now + .seconds(RoutedElsewhere.settleSeconds)
                 tapped = input
                 viewModel.selectInput(uid: input.uid)
-                // Repeating the same refusal doesn't trigger onChange.
-                if let warning = switchWarning, warning == before {
-                    Announcement.post(warning)
-                }
             } label: {
                 InputRow(input: input, isSelected: isSelected)
             }
@@ -129,7 +148,7 @@ struct MicPickerView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .listRowBackground(isSelected ? Color.green.opacity(contrast == .increased ? 0.18 : 0.09) : nil)
+        .listRowBackground(isSelected ? OzenPalette.teal.opacity(contrast == .increased ? 0.18 : 0.09) : nil)
     }
 
     private var meterNote: some View {
