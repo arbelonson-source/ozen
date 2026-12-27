@@ -170,6 +170,21 @@ public struct EnergyVoiceDetector: Sendable {
         return speech
     }
 
+    /// Locate the start inside a chunk already classified as speech.
+    /// Scan 10 ms at a time without updating the room's noise estimate.
+    func speechOffset(in samples: [Float], frame: Int) -> Int {
+        let level = threshold
+        var peak = level
+        for start in stride(from: 0, to: samples.count, by: frame) {
+            let part = samples[start..<min(start + frame, samples.count)]
+            if Self.rms(Array(part)) > level {
+                return part.firstIndex { abs($0) > peak } ?? start
+            }
+            for sample in part { peak = max(peak, abs(sample)) }
+        }
+        return 0
+    }
+
     private mutating func followQuietestRecentLevel(_ level: Float, samples: Int) {
         guard recentWindowSamples > 0, samples > 0 else { return }
         recentLevels.append((level, samples))

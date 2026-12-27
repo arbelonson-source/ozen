@@ -3293,6 +3293,7 @@ public final class CaptionPipeline {
         var speechFrom: Int?
         var speechTo = 0
         var bufferGeneration = voiceGeneration
+        var leadingQuiet = 0
         let windowSamples = Int(Self.embeddingWindowSeconds * Self.sampleRate)
         let minimumSpeech = Int((Double(windowSamples) * Self.minimumSpeechFractionForEmbedding).rounded(.up))
         for await chunk in audioStream {
@@ -3308,6 +3309,7 @@ public final class CaptionPipeline {
             if voiceGate.isEnabled {
                 if bufferGeneration != voiceGeneration {
                     bufferGeneration = voiceGeneration
+                    leadingQuiet = 0
                     buffer.removeAll(keepingCapacity: true)
                     speechSamples = 0
                     silentSamples = 0
@@ -3318,32 +3320,53 @@ public final class CaptionPipeline {
                     continue
                 }
             }
-            buffer.append(contentsOf: chunk)
             let isSpeech = embeddingVoiceDetector.isSpeech(chunk)
             stats.inputLevels.add(rms: embeddingVoiceDetector.lastLevel)
             if embeddingVoiceDetector.noiseFloor > 0 {
                 stats.noiseFloorDecibels = Double(20 * log10(embeddingVoiceDetector.noiseFloor))
             }
             stats.noiseMarginDecibels = Double(20 * log10(embeddingVoiceDetector.currentNoiseFloorRatio))
+            let startsSpeech = voiceGate.isEnabled && isSpeech && speechSamples == 0 && (leadingQuiet > 0 || heardSamples == 0)
+            let onset = startsSpeech ? embeddingVoiceDetector.speechOffset(in: chunk, frame: Int(Self.sampleRate / 100)) : 0
             if isSpeech {
                 lastSpeechAt = now()
-                speechSamples += chunk.count
+                speechSamples += chunk.count - onset
                 stats.speechChunks += 1
-                speechFrom = speechFrom ?? heardSamples
+                speechFrom = speechFrom ?? (heardSamples + onset)
                 speechTo = heardSamples + chunk.count
+                leadingQuiet = min(windowSamples, leadingQuiet + onset)
             }
             heardSamples += chunk.count
+            // Keep the sample clock running through a pause, but start
+            // the reader's voice window with the first sound of speech.
+            if voiceGate.isEnabled && speechSamples == 0 {
+                leadingQuiet = min(windowSamples, leadingQuiet + chunk.count)
+                voiceCheckedThrough = heardSamples
+                if !voiceChecks.isEmpty { releaseVoiceChecks(at: now()) }
+                continue
+            }
+            buffer.append(contentsOf: chunk.dropFirst(onset))
             if voiceGate.isEnabled, let speechFrom {
-                // Silence already in the buffer can leave too little
-                // space for a second voice match, even if speech resumes.
+                // At Stop, a short reply after a long pause may still
+                // have too little speech for a pending match.
+                let remaining = max(0, windowSamples - leadingQuiet - buffer.count)
                 let eligible = speechSamples >= Self.partialWindowSpeechSamples &&
-                    speechSamples + (windowSamples - buffer.count) >= minimumSpeech
+                    speechSamples + remaining >= minimumSpeech
                 bufferedSpeech = eligible ? AudioSpan(start: speechFrom, end: speechTo) : nil
             }
             if isSpeech { silentSamples = 0 } else { silentSamples += chunk.count }
-            let partialReady = speechSamples >= Self.partialWindowSpeechSamples && silentSamples >= Self.partialWindowSilenceSamples
+            // Use the full window when it has enough speech. Closing it
+            // early can change a match just because the last chunk moved.
+            // A short reply still gets a check after 0.3 s of quiet.
+            let partialReady = speechSamples >= Self.partialWindowSpeechSamples &&
+                silentSamples >= Self.partialWindowSilenceSamples && (!voiceGate.isEnabled || speechSamples < minimumSpeech)
             guard buffer.count >= windowSamples || partialReady else { continue }
-            let window = buffer
+            // The model takes one fixed window. Keep speech over its
+            // right edge for the next match, without moving the clock.
+            let extra = voiceGate.isEnabled && chunk.count <= windowSamples
+                ? max(0, buffer.count - windowSamples) : 0
+            let window = extra == 0 ? buffer : Array(buffer.dropLast(extra))
+            let boundary = heardSamples - extra
             let openLine = stabilizer.segments.last(where: { !$0.isSettled })
             let wordsBefore = openLine.map { lineVoices[$0.id]?.boundaryWords ?? 0 } ?? 0
             let prefixBefore = openLine.map { lineVoices[$0.id]?.boundaryText ?? [] } ?? []
@@ -3353,17 +3376,23 @@ public final class CaptionPipeline {
                 lineVoices[openLine.id, default: LineVoice()].boundaryWords = wordsNow
                 lineVoices[openLine.id]?.boundaryText = Self.comparableWords(incomingText[openLine.id] ?? openLine.text)
             }
-            let speechFraction = Double(speechSamples) / Double(window.count)
+            let speechFraction = Double(speechSamples - (isSpeech ? extra : 0)) / Double(window.count)
             buffer.removeAll(keepingCapacity: true)
-            speechSamples = 0
             silentSamples = 0
-            let speech = AudioSpan(start: speechFrom ?? heardSamples, end: speechTo)
-            speechFrom = nil
+            let speech = AudioSpan(start: speechFrom ?? boundary, end: min(speechTo, boundary))
+            leadingQuiet = 0
+            if isSpeech && extra > 0 {
+                let tail = Array(chunk.suffix(extra))
+                if EnergyVoiceDetector.rms(tail) > embeddingVoiceDetector.threshold { buffer = tail }
+            }
+            speechSamples = buffer.count
+            speechFrom = speechSamples > 0 ? boundary : nil
+            let checkedThrough = heardSamples - speechSamples
             if voiceGate.isEnabled { bufferedSpeech = nil }
             let generation = voiceGeneration
             defer {
                 if voiceGate.isEnabled && voiceGeneration == generation && runID == run && !systemInterrupted {
-                    voiceCheckedThrough = heardSamples
+                    voiceCheckedThrough = checkedThrough
                     if !voiceChecks.isEmpty { releaseVoiceChecks(at: now()) }
                 }
             }
