@@ -47,6 +47,7 @@ public final class CarbonMonoxideAlarmPattern {
         let start: Double
         let end: Double
         let pitches: [Int]
+        let sustained: Bool
         var beep: Bool { !pitches.isEmpty }
     }
 
@@ -59,6 +60,7 @@ public final class CarbonMonoxideAlarmPattern {
         var framesWith: [Int]
         var framesOn: [Int]
         var count = 0
+        var strongFrames = 0
 
         init(capacity: Int, shortest: Double, held: Int = 0) {
             self.capacity = capacity
@@ -79,6 +81,7 @@ public final class CarbonMonoxideAlarmPattern {
             start = -1
             last = -1
             count = 0
+            strongFrames = 0
             for i in framesWith.indices { framesWith[i] = 0 }
             for i in framesOn.indices { framesOn[i] = 0 }
         }
@@ -174,7 +177,10 @@ public final class CarbonMonoxideAlarmPattern {
             }
         }
         levels[now % Self.levelFrames] = level
-        if beep { countPeaks(power[bandBin] * Self.partialShare) }
+        if beep {
+            if level > loudest - Self.strongDropDb { beepRun.strongFrames += 1 }
+            countPeaks(power[bandBin] * Self.partialShare)
+        }
         let tone = !beep && isTone(wideBin, floor, Self.prominenceDb) && decibels(wideBin) > loudest - Self.otherToneDropDb
         let low = !beep && isTone(lowBin, lowFloor, Self.lowProminenceDb) && decibels(lowBin) > loudest - Self.otherToneDropDb
         follow(&beepRun, beep, now, beepBin, beeps: true)
@@ -225,7 +231,7 @@ public final class CarbonMonoxideAlarmPattern {
             pitches = pitchesOf(run)
         }
         if !pitches.isEmpty || seconds >= run.shortest {
-            let sound = Sound(start: start, end: start + seconds, pitches: pitches)
+            let sound = Sound(start: start, end: start + seconds, pitches: pitches, sustained: run.strongFrames >= Self.sustainedFrames)
             var at = sounds.count
             while at > 0 && sounds[at - 1].start > start { at -= 1 }
             sounds.insert(sound, at: at)
@@ -277,7 +283,8 @@ public final class CarbonMonoxideAlarmPattern {
         for j in (round.startIndex + 1)..<round.endIndex {
             let before = round[j - 1]
             let beep = round[j]
-            if !Self.spacingSeconds.contains(beep.start - before.start) || !Self.gapSeconds.contains(beep.start - before.end) { return false }
+            let gaps = before.sustained && beep.sustained ? Self.echoGapSeconds : Self.gapSeconds
+            if !Self.spacingSeconds.contains(beep.start - before.start) || !gaps.contains(beep.start - before.end) { return false }
         }
         return true
     }
@@ -364,6 +371,11 @@ public final class CarbonMonoxideAlarmPattern {
     private static let steadyPitchRatio = 1.1
     private static let spacingSeconds = 0.15...0.30
     private static let gapSeconds = 0.04...0.19
+    // An echo can leave only two quiet hops (32 ms). Allow that gap
+    // only between two strong beeps, never on the strength of a short chirp.
+    private static let echoGapSeconds = 0.03...0.19
+    private static let strongDropDb = 6.0
+    private static let sustainedFrames = 7
     private static let samePitchRatio = 1.11
     private static let pauseSeconds = 2.5
     private static let cycleSeconds = 4.4...7.0

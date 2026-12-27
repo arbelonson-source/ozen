@@ -49,7 +49,7 @@ class CarbonMonoxideAlarmPattern {
     private val lowRun = Run(0, LOW_SOUND_SECONDS)
     private val sounds = ArrayList<Sound>()
 
-    private class Sound(val start: Double, val end: Double, val pitches: IntArray) {
+    private class Sound(val start: Double, val end: Double, val pitches: IntArray, val sustained: Boolean) {
         val beep get() = pitches.isNotEmpty()
     }
 
@@ -60,6 +60,7 @@ class CarbonMonoxideAlarmPattern {
         val framesWith = IntArray(held)
         val framesOn = IntArray(held)
         var count = 0
+        var strongFrames = 0
 
         fun extend(now: Long, bin: Int) {
             if (start < 0) start = now
@@ -72,6 +73,7 @@ class CarbonMonoxideAlarmPattern {
             start = -1
             last = -1
             count = 0
+            strongFrames = 0
             framesWith.fill(0)
             framesOn.fill(0)
         }
@@ -142,7 +144,10 @@ class CarbonMonoxideAlarmPattern {
             }
         }
         levels[(now % LEVEL_FRAMES).toInt()] = level
-        if (beep) countPeaks(power[bandBin] * PARTIAL_SHARE)
+        if (beep) {
+            if (level > loudest - STRONG_DROP_DB) beepRun.strongFrames++
+            countPeaks(power[bandBin] * PARTIAL_SHARE)
+        }
         val tone = !beep && isTone(wideBin, floor, PROMINENCE_DB) && decibels(wideBin) > loudest - OTHER_TONE_DROP_DB
         val low = !beep && isTone(lowBin, lowFloor, LOW_PROMINENCE_DB) && decibels(lowBin) > loudest - OTHER_TONE_DROP_DB
         follow(beepRun, beep, now, beepBin)
@@ -186,7 +191,7 @@ class CarbonMonoxideAlarmPattern {
         val start = run.start * SECONDS_PER_HOP
         val pitches = if (run === beepRun && frames <= run.bins.size && seconds in BEEP_SECONDS) pitchesOf(run) else NO_PITCH
         if (pitches.isNotEmpty() || seconds >= run.shortest) {
-            val sound = Sound(start, start + seconds, pitches)
+            val sound = Sound(start, start + seconds, pitches, run.strongFrames >= SUSTAINED_FRAMES)
             var at = sounds.size
             while (at > 0 && sounds[at - 1].start > start) at--
             sounds.add(at, sound)
@@ -238,7 +243,10 @@ class CarbonMonoxideAlarmPattern {
 
     private fun spaced(round: List<Sound>): Boolean {
         for (j in 1 until round.size) {
-            if (round[j].start - round[j - 1].start !in SPACING_SECONDS || round[j].start - round[j - 1].end !in GAP_SECONDS) return false
+            val before = round[j - 1]
+            val beep = round[j]
+            val gaps = if (before.sustained && beep.sustained) ECHO_GAP_SECONDS else GAP_SECONDS
+            if (beep.start - before.start !in SPACING_SECONDS || beep.start - before.end !in gaps) return false
         }
         return true
     }
@@ -309,6 +317,11 @@ class CarbonMonoxideAlarmPattern {
         private const val STEADY_PITCH = 1.1
         private val SPACING_SECONDS = 0.15..0.30
         private val GAP_SECONDS = 0.04..0.19
+        // An echo can leave only two quiet hops (32 ms). Allow that gap
+        // only between two strong beeps, never on the strength of a short chirp.
+        private val ECHO_GAP_SECONDS = 0.03..0.19
+        private const val STRONG_DROP_DB = 6.0
+        private const val SUSTAINED_FRAMES = 7
         private const val SAME_PITCH = 1.11
         private const val PAUSE_SECONDS = 2.5
         private val CYCLE_SECONDS = 4.4..7.0

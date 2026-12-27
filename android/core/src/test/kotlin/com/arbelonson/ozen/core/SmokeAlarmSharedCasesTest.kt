@@ -3,6 +3,7 @@ package com.arbelonson.ozen.core
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -112,6 +113,11 @@ class SmokeAlarmSharedCasesTest {
 
     private fun soundOf(item: JsonObject): FloatArray {
         val sound = build(item.getValue("signal").jsonArray)
+        item["echo"]?.jsonObject?.let { echo ->
+            val delay = (echo.getValue("seconds").jsonPrimitive.double * rate).roundToInt()
+            val gain = echo.getValue("gain").jsonPrimitive.double.toFloat()
+            for (i in sound.lastIndex downTo delay) sound[i] += gain * sound[i - delay]
+        }
         val level = item["noise"]?.jsonPrimitive?.double ?: return sound
         return withNoise(sound, level, table.getValue("noiseSeed").jsonPrimitive.int.toLong())
     }

@@ -101,6 +101,11 @@ struct SmokeAlarmSharedCasesTests {
         var yes = 0, no = 0
         for item in table["cases"] as! [[String: Any]] {
             var sound = build(item["signal"] as! [[String: Any]])
+            if let echo = item["echo"] as? [String: Any] {
+                let delay = Int((number(echo["seconds"]) * Double(rate)).rounded())
+                let gain = Float(number(echo["gain"]))
+                for i in (delay..<sound.count).reversed() { sound[i] += gain * sound[i - delay] }
+            }
             if let level = item["noise"] { sound = withNoise(sound, number(level), seed: UInt64(table["noiseSeed"] as! Int)) }
             let heard = heardAt(sound, chunk: table["chunk"] as! Int, add: listen())
             let id = item["id"] as! String
