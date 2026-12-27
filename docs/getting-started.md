@@ -4,7 +4,7 @@ For the person who will use Ozen, and anyone helping to set up the phone.
 
 Get Ozen free from the [App Store](https://apps.apple.com/app/id6821325968)
 for iPhone and iPad (iOS or iPadOS 17 or later), or follow
-[Installing on Android](../README.md#installing-on-android) for 64-bit
+[Installing on Android](install.md#android) for 64-bit
 Android 8 or later. This guide follows [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
 and points out where Android differs from iPhone. See
 [Changes in development](#changes-in-development) for newer screens.
@@ -445,4 +445,4 @@ shows the Android preview.
 - [Privacy](privacy.md) covers saved conversations, audio and sharing.
 - [Troubleshooting](troubleshooting.md) explains the status messages and
   what to do if captions stop.
-- [The README](../README.md) covers the rest of Ozen and how it is built.
+- [All features](features.md) and [build instructions](building.md).

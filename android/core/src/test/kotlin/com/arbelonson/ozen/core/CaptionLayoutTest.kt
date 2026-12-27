@@ -294,9 +294,9 @@ class CaptionLayoutOnScreenTest {
     }
 
     @Test
-    fun `the README and the troubleshooting guide give the screen's line limit`() {
+    fun `the features page and the troubleshooting guide give the screen's line limit`() {
         val root = File(System.getProperty("ozen.fixtures")).parentFile.parentFile
-        for (doc in listOf("README.md", "docs/troubleshooting.md")) {
+        for (doc in listOf("docs/features.md", "docs/troubleshooting.md")) {
             val text = File(root, doc).readText(Charsets.UTF_8)
             assertTrue(text.contains("newest ${CaptionLayout.ON_SCREEN_LINE_LIMIT} lines"), doc)
         }

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import OzenKit
 
-/// The numbers the README and the troubleshooting guide promise her,
+/// The numbers the features page, the README and the troubleshooting guide describe,
 /// checked against the code that keeps them. Each phrase is built from the
 /// code's value where it can be, so changing one without the other fails
 /// here. Whitespace is flattened, so rewrapping a paragraph changes nothing.
@@ -27,7 +27,7 @@ struct DocNumbersTests {
 
     @Test("quiet times: the screen locks after a quarter hour, the lock screen notes a quiet minute and clears after a quarter hour")
     func quietTimes() throws {
-        let readme = try doc("README.md"), guide = try doc("docs/troubleshooting.md")
+        let readme = try doc("docs/features.md"), guide = try doc("docs/troubleshooting.md")
         #expect(ScreenAwakePolicy.quietLockSeconds == 15 * 60)
         #expect(readme.contains("locks as usual after a quarter hour with nothing said"))
         #expect(guide.contains("After \(word(minutes(ScreenAwakePolicy.quietLockSeconds))) minutes with nothing said, the phone locks"))
@@ -59,16 +59,16 @@ struct DocNumbersTests {
 
     @Test("alerts: how often a name or a sound buzzes, and what a name's buzz feels like")
     func alerts() throws {
-        let readme = try doc("README.md"), guide = try doc("docs/troubleshooting.md")
+        let readme = try doc("docs/features.md"), guide = try doc("docs/troubleshooting.md")
         #expect(readme.contains("at most once every \(Int(KeywordAttentionPolicy().cooldownSeconds)) seconds"))
         #expect(readme.contains("\(Int(BackgroundAlertPolicy().cooldownSeconds)) seconds per sound or word"))
-        #expect(readme.contains("\(word(AlertVibration.keyword.pulses.count)) quick taps for her name"))
+        #expect(readme.contains("\(word(AlertVibration.keyword.pulses.count)) quick taps for your name"))
         #expect(guide.contains("under the \(Int((SoundEventPolicy().minimumConfidence * 100).rounded()))% sureness"))
     }
 
     @Test("the lock screen, the catch-up mark and the battery warnings")
     func screens() throws {
-        let readme = try doc("README.md"), guide = try doc("docs/troubleshooting.md")
+        let readme = try doc("docs/features.md"), guide = try doc("docs/troubleshooting.md")
         #expect(readme.contains("The newest \(word(LockScreenCaptions.lineCount)) lines"))
         let away = AwayCatchUp()
         #expect(away.minimumLines == 2)
@@ -80,7 +80,7 @@ struct DocNumbersTests {
 
     @Test("sounds, the download's own retries and how long History keeps a conversation")
     func soundsDownloadsHistory() throws {
-        let readme = try doc("README.md"), guide = try doc("docs/troubleshooting.md")
+        let readme = try doc("docs/features.md"), guide = try doc("docs/troubleshooting.md")
         #expect(readme.contains("the newest \(word(LockScreenCaptions.lineCount)) lines show on the lock screen"))
         let named = 5
         #expect((40...50).contains(SoundEventCatalog.events.count - named))
@@ -99,7 +99,7 @@ struct DocNumbersTests {
 
     @Test("models and languages: how many, how big, and the recommended one's size")
     func catalog() throws {
-        let readme = try doc("README.md")
+        let readme = try doc("docs/features.md")
         let sizes = WhisperModelCatalog.options.map(\.sizeMB)
         let smallest = try #require(sizes.min()), largest = try #require(sizes.max())
         #expect(readme.contains("\(word(sizes.count)) models from \(smallest) MB to \(Int((Double(largest) / 1000).rounded())) GB"))
@@ -108,11 +108,13 @@ struct DocNumbersTests {
         let languages = AppLanguage.allCases.filter { $0 != .system }.count
         #expect(readme.contains("\(word(languages, capitalized: true)) languages"))
         #expect(readme.contains("\(word(languages, capitalized: true)) interface languages"))
+        #expect(try doc("README.md").contains("### \(word(languages, capitalized: true)) languages"))
+        #expect(try doc("README.md").contains("Choose from Hebrew, English, Arabic"))
     }
 
     @Test("The setup guides describe the warning window and the earliest expiry after a daytime reminder")
     func installExpiry() throws {
-        let readme = try doc("README.md"), guide = try doc("docs/troubleshooting.md")
+        let readme = try doc("docs/features.md"), guide = try doc("docs/troubleshooting.md")
         let days = Int(InstallExpiry.warnAheadSeconds / 86_400)
         let hours = Int(InstallExpiry.reminderAheadSeconds / 3_600)
         for text in [readme, guide] {
@@ -127,7 +129,7 @@ struct DocNumbersTests {
 
     @Test("the home computer, the better-model offer, voices and the voice levels in the report")
     func behind() throws {
-        let readme = try doc("README.md"), guide = try doc("docs/troubleshooting.md")
+        let readme = try doc("docs/features.md"), guide = try doc("docs/troubleshooting.md")
         let captions = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder(), recovery: .disabled)
         let wait = Int(captions.homeServerWaitSeconds)
         #expect(readme.contains("within about \(wait) seconds of it answering"))
@@ -135,7 +137,7 @@ struct DocNumbersTests {
         #expect(try doc("server/README.md").contains("within about \(wait) seconds of the server answering"))
         let slower = "asks less often after \(word(Int(WaitingPace.steadySeconds / 60))) minutes, " +
             "up to every \(word(Int(WaitingPace.longestSeconds / 60))) minutes, and asks at once when it joins a network or Ozen is back on screen"
-        for name in ["README.md", "docs/troubleshooting.md", "server/README.md", "docs/home-computer.md"] {
+        for name in ["docs/features.md", "docs/troubleshooting.md", "server/README.md", "docs/home-computer.md"] {
             #expect(try doc(name).contains("Ozen out of sight or the screen off, the phone \(slower)"), "\(name)")
         }
         let snooze = AppSettings.betterModelOfferSnoozeDays
