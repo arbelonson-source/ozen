@@ -1571,10 +1571,10 @@ public final class CaptionPipeline {
         historyExcludedIDs.formUnion(stabilizer.stillChangingIDs)
     }
 
-    /// A replacement recognizer gives replayed speech new IDs. Its sample
-    /// zero precedes the live microphone by the length of the replay.
-    private func excludePrivateReplay(_ token: TranscriptToken, afterPrefix: Int?) {
-        guard replayedSamples > 0, historyAudioBoundary > 0 else { return }
+    /// A late first caption or a replacement recognizer can give private
+    /// speech a new ID. Sample zero includes any replay before the live mic.
+    private func excludePrivateSpeech(_ token: TranscriptToken, afterPrefix: Int?) {
+        guard historyAudioBoundary > 0 else { return }
         let firstPublicSample = historyAudioBoundary - (sessionAudioStart - replayedSamples)
         guard firstPublicSample > 0 else { return }
         if let afterPrefix, afterPrefix + replayedSamples >= firstPublicSample { return }
@@ -1583,7 +1583,8 @@ public final class CaptionPipeline {
                 untimedReplayOpen = false
                 return
             }
-        } else if !untimedReplayOpen {
+        } else if !untimedReplayOpen && recentAudio.totalAppended > historyAudioBoundary {
+            // Until new audio arrives, even an untimed result is private.
             guard let end = token.speechEndSample, end <= firstPublicSample else { return }
         }
         historyExcludedIDs.insert(token.utteranceID)
@@ -3034,7 +3035,7 @@ public final class CaptionPipeline {
         var cleaned = HebrewText.removingDirectionMarks(incoming.text)
         guard let trimmed = trimmingReplayedWords(incoming, cleaned: cleaned) else { return }
         let afterPrefix = trimmed != cleaned ? replayPrefixEnd : nil
-        excludePrivateReplay(incoming, afterPrefix: afterPrefix)
+        excludePrivateSpeech(incoming, afterPrefix: afterPrefix)
         cleaned = trimmed
         if replayDedupe.isEmpty {
             if utteranceFirstHeard.count > 64 { utteranceFirstHeard = [:] }

@@ -121,4 +121,33 @@ struct HiddenVoiceHistoryBoundaryTests {
         let eligible = pipeline.segments.filter { !pipeline.historyExcludedIDs.contains($0.id) }
         #expect(eligible.map(\.id) == [guest])
     }
+
+    @Test("Speech before saving began stays private even if its first caption arrives afterward",
+          arguments: [true, false])
+    func firstTokenAfterEnablingHistory(timed: Bool) async throws {
+        let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
+        await pipeline.start(settings: settings)
+
+        let delayed = UUID(), guest = UUID()
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        try #require(await eventually { pipeline.stats.audioChunksReceived == 1 && !pipeline.isReadingVoice })
+        try #require(pipeline.stats.tokensReceived == 0)
+        pipeline.excludePendingFromHistory()
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: delayed, text: "The bus leaves at six", isFinal: true, timestamp: 1_002,
+            speechStartSample: timed ? 0 : nil, speechEndSample: timed ? 24_000 : nil
+        ))
+        try #require(pipeline.segments.map(\.id) == [delayed])
+
+        audio.push([Float](repeating: -0.5, count: 24_000))
+        try #require(await eventually { pipeline.stats.audioChunksReceived == 2 && !pipeline.isReadingVoice })
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: guest, text: "I can meet you there", isFinal: true, timestamp: 1_004,
+            speechStartSample: timed ? 24_000 : nil, speechEndSample: timed ? 48_000 : nil
+        ))
+        try #require(pipeline.segments.map(\.id) == [delayed, guest])
+        let eligible = pipeline.segments.filter { !pipeline.historyExcludedIDs.contains($0.id) }
+        #expect(eligible.map(\.id) == [guest])
+    }
 }
