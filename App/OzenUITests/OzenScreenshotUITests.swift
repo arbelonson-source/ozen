@@ -1222,6 +1222,64 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertLessThan(knob.frame.midX, width / 2, "settings direction: a switch sits on the right, so Settings is laid out left to right")
     }
 
+    func testHideOnlyOneSavedSpeaker() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "galleryDark", "-uiTestWalk", "savedVoices"]
+        app.launch()
+        let form = app.descendants(matching: .any)["settingsScreen"]
+        let names = ["Dana", "Dana Abrahami"]
+
+        func check(_ control: XCUIElement, on: Bool) {
+            let value = NSPredicate(format: "value == %@ OR value == %@", on ? "1" : "0", NSNumber(value: on))
+            let state = XCTNSPredicateExpectation(predicate: value, object: control)
+            XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 5), .completed,
+                           "\(control.identifier) expected \(on ? "on" : "off"), got \(String(describing: control.value))")
+        }
+
+        for reopened in [false, true] {
+            openSettings(app, "saved speakers")
+            let rows = names.map { name in
+                app.descendants(matching: .any).matching(identifier: "hideSpeakerToggle-\(name)").firstMatch
+            }
+            // Drag within the iPad sheet and hold before lifting so both rows stay in view.
+            let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.78))
+            let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.34))
+            let bounds = form.frame.insetBy(dx: -1, dy: -1)
+            func visible() -> Bool {
+                rows.allSatisfy { $0.exists && bounds.contains($0.frame) && $0.isHittable }
+            }
+            for _ in 0..<30 {
+                if visible() { break }
+                start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.2)
+            }
+            guard visible() else {
+                capture(app, name: "saved-speakers-not-found")
+                XCTFail("Both saved speaker switches must be visible in Settings")
+                return
+            }
+
+            let controls = zip(rows, names).map { row, name in
+                let knob = row.switches.firstMatch
+                let control = knob.exists ? knob : row
+                XCTAssertTrue(control.elementType == .switch || control.elementType == .toggle)
+                XCTAssertTrue(control.isEnabled && control.isHittable)
+                XCTAssertTrue(row.label.contains(name) && row.label.contains("Don't caption this person"), row.label)
+                return control
+            }
+            XCTAssertFalse(rows[0].label.contains("Abrahami"))
+            check(controls[0], on: reopened)
+            check(controls[1], on: false)
+            capture(app, name: reopened ? "saved-speakers-dana-hidden" : "saved-speakers-default")
+            if reopened { return }
+
+            controls[0].tap()
+            check(controls[0], on: true)
+            check(controls[1], on: false)
+            barControl(app, named: "Close").tap()
+            XCTAssertTrue(form.waitForNonExistence(timeout: 10), "Settings did not close")
+        }
+    }
+
     /// Settings is a long Form with over a dozen sections -- rows pairing a
     /// label with a value, a segmented picker, sliders -- none of it ever
     /// seen at the largest accessibility text size before.
