@@ -286,6 +286,19 @@ class HiddenVoiceGateTest {
     }
 
     @Test
+    fun anEditMustPreserveEveryMatchBeforeAGuestCanTakeOver() {
+        val other = SpeakerProfile(name = "Other", embedding = guest, hidden = true)
+        gate.setSpeakerProfiles(listOf(profile, other))
+        hear(line, reader, reader)
+        hear(reply, reader, guest)
+        gate.setSpeakerProfiles(listOf(profile, other.copy(hidden = false)))
+        assertEquals(HiddenVoice.Line.HIDE, gate.decision(line, false, 0.0))
+        assertEquals(HiddenVoice.Line.WAIT, gate.decision(reply, false, 0.0))
+        gate.heard(line, guest)
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(line, true, 4.5))
+    }
+
+    @Test
     fun aMergeThatShowsTheReaderClearsEarlierMatchesEvenWithAnotherReaderHidden() {
         val shown = SpeakerProfile(name = "Guest", embedding = guest)
         val another = SpeakerProfile(name = "Other", embedding = floatArrayOf(-1f, 0f), hidden = true)

@@ -249,6 +249,31 @@ class HiddenVoiceLiveTest {
     }
 
     @Test
+    fun `editing another profile keeps a guest finishing the same utterance visible`() = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        val other = SpeakerProfile(name = "Pat", embedding = floatArrayOf(0f, 0f, 1f), hidden = true)
+        live.pipeline.setSpeakerProfiles(listOf(hidden, other))
+        val id = UUID.randomUUID()
+        live.words("Ask", utteranceID = id)
+        repeat(2) { live.window(0.5f) }
+        live.pipeline.setSpeakerProfiles(listOf(hidden, other.copy(hidden = false)))
+        live.assertNothingPublished()
+        assertEquals(setOf(id), live.pipeline.pendingLineIDs())
+
+        live.window(-0.5f)
+        val reply = "Ask Avi about tomorrow"
+        live.words(reply, final = true, utteranceID = id)
+        live.waitMillis(4_000)
+        val line = live.pipeline.segments.single()
+        assertEquals(id, line.id)
+        assertEquals(reply, line.text)
+        assertTrue(line.isSettled)
+        assertEquals(listOf(reply), live.shown.map { it.text }.distinct())
+        assertEquals(id, live.alerts.single().id)
+    }
+
+    @Test
     fun `a guest's latest words appear four seconds after the first partial`() = runTest {
         val live = Live(this)
         live.start(hidden)

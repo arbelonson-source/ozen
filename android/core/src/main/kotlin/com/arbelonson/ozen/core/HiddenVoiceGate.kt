@@ -5,10 +5,11 @@ import kotlin.math.sqrt
 
 internal class HiddenVoiceGate {
     private val windows = mutableMapOf<UUID, MutableList<HiddenVoice.Window>>()
-    private val firstMatch = mutableMapOf<UUID, Pair<FloatArray, Float?>>()
-    // Check only the narrow band just below the guest cutoff. The weak
-    // part must clear it by as much against the strong parts of the turn.
+    private val matches = mutableMapOf<UUID, MutableList<Pair<FloatArray, Float?>>>()
     companion object {
+        private const val MAX_WINDOWS = 8
+        // Only a small dip below the guest cutoff is eligible. Other
+        // weak syllables can fall between the guest and reader thresholds.
         private const val MARGIN = 0.05f
         private const val WEAKEST = HiddenVoice.SOMEONE_ELSE_BELOW - MARGIN
         const val COMPETING_FROM = WEAKEST - HiddenVoice.LEAD
@@ -39,8 +40,12 @@ internal class HiddenVoiceGate {
             .filterValues { group -> group.any { it.hidden } }
         if (changed) {
             samples.clear()
-            firstMatch.entries.removeAll { (_, sample) -> match(sample.first, sample.second)?.window != HiddenVoice.Window.HIDDEN }
-            windows.keys.retainAll(firstMatch.keys)
+            // Preserve a run of clear matches only if all still match.
+            // A later guest can finish this line or split onto the next.
+            matches.entries.removeAll { (_, turn) ->
+                turn.any { (voice, unnamed) -> match(voice, unnamed)?.window != HiddenVoice.Window.HIDDEN }
+            }
+            windows.keys.retainAll(matches.keys)
         }
     }
 
@@ -51,13 +56,14 @@ internal class HiddenVoiceGate {
         val sample = match(embedding, unnamed) ?: return
         val window = sample.window
         val line = windows.getOrPut(id) { mutableListOf() }
-        if (line.isEmpty() && window == HiddenVoice.Window.HIDDEN) firstMatch[id] = embedding to unnamed
-        else firstMatch.remove(id)
+        if (line.isEmpty()) matches[id] = mutableListOf()
+        if (window != HiddenVoice.Window.HIDDEN || line.size >= MAX_WINDOWS) matches.remove(id)
+        matches[id]?.add(embedding to unnamed)
         line.add(window)
         // Retain references only for a short, intact CAM++ turn. Never
         // judge a longer conversation from a subset of its windows.
         if (line.size == 1 && embedding.size == 512) samples[id] = mutableListOf()
-        if (line.size > 8 || embedding.size != 512 || !sample.favorsReader(sample.hidden)) samples.remove(id)
+        if (line.size > MAX_WINDOWS || embedding.size != 512 || !sample.favorsReader(sample.hidden)) samples.remove(id)
         samples[id]?.add(sample)
     }
 
@@ -137,7 +143,8 @@ internal class HiddenVoiceGate {
         val line = windows[id] ?: return
         samples.remove(id)
         samples.remove(tail)
-        firstMatch.remove(tail)
+        matches.remove(id)
+        matches.remove(tail)
         val moved = line.subList((line.size - count).coerceAtLeast(0), line.size)
         windows.getOrPut(tail) { mutableListOf() }.addAll(0, moved)
         moved.clear()
@@ -146,13 +153,13 @@ internal class HiddenVoiceGate {
 
     fun forget(id: UUID) {
         samples.remove(id)
-        firstMatch.remove(id)
+        matches.remove(id)
         windows.remove(id)
     }
 
     fun clear() {
         samples.clear()
-        firstMatch.clear()
+        matches.clear()
         windows.clear()
     }
 
