@@ -2,6 +2,8 @@ package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.AudioInputDescriptor
 import com.arbelonson.ozen.core.AwayCatchUp
+import com.arbelonson.ozen.core.AwaySounds
+import com.arbelonson.ozen.core.SoundEventCatalog
 import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ControlBarAutoHide
@@ -83,7 +85,9 @@ data class AwayMark(val line: UUID, val count: Int, val offersJump: Boolean)
  * conversation that holds it, null when it was not saved.
  */
 /** A sound heard while the app was away, its banner time over by the time she came back; [at] is its clock time. */
-data class MissedSound(val alert: SoundAlert, val at: String)
+data class MissedSound(val alert: SoundAlert, val at: String) {
+    val key: String get() = SoundEventCatalog.alertKey(alert.event)
+}
 
 data class EarlierLines(val conversation: UUID?, val line: UUID)
 
@@ -142,8 +146,8 @@ data class CaptionScreenState(
     val sound: SoundAlert? = null,
     /** The newest sound alert raised, which flashes the screen's edge when it is new to the screen. */
     val heardSound: SoundAlert? = null,
-    /** Shown once she is back, until closed or a new sound comes: the notification that told her went away as she came back. */
-    val missedSound: MissedSound? = null,
+    /** Shown once the person is back, each until closed or until a new sound comes: the notifications that told them went away as they came back. */
+    val missedSounds: List<MissedSound> = emptyList(),
     val downloadSecondsRemaining: Double? = null,
     /** Paused only while the phone says something aloud: a tap stops the voice, not opens the microphone onto it. */
     val pausedForSpeech: Boolean = false,
@@ -184,6 +188,9 @@ data class CaptionScreenState(
             builtInOffered, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, pausedForRecording, soundAlertsPaused, coveredByStarterModel,
             soundAlertsNotWorking, soundsOnlyStartingAgain,
         )
+
+    /** The first sound heard while away, the most important: the one a single banner showed before every different sound got its own. */
+    val missedSound: MissedSound? get() = missedSounds.firstOrNull()
 
     /**
      * The state with what changes at every word left out: the lines, how
@@ -558,12 +565,35 @@ object CaptionState {
         state.value = state.value.copy(sound = alert)
     }
 
-    fun soundHeard(banner: SoundAlert?, heard: SoundAlert) {
-        state.value = state.value.copy(sound = banner, heardSound = heard, missedSound = null)
+    /** A live sound replaces only a previous alert of the same kind. */
+    fun soundHeard(banner: SoundAlert?, heard: SoundAlert, appIsActive: Boolean = true) {
+        state.value = state.value.copy(
+            sound = banner,
+            heardSound = heard,
+            missedSounds = if (appIsActive) {
+                state.value.missedSounds.filterNot { it.key == SoundEventCatalog.alertKey(heard.event) }
+            } else state.value.missedSounds,
+        )
     }
 
-    fun missedSound(missed: MissedSound?) {
-        state.value = state.value.copy(missedSound = missed)
+    fun missedSound(missed: MissedSound?) = missedSounds(listOfNotNull(missed))
+
+    fun missedSounds(missed: List<MissedSound>) {
+        state.value = state.value.copy(missedSounds = missed)
+    }
+
+    fun addMissedSounds(missed: List<MissedSound>, live: SoundAlert?) {
+        val liveKey = live?.let { SoundEventCatalog.alertKey(it.event) }
+        val earlier = state.value.missedSounds.filterNot { it.key == liveKey }
+        missedSounds(
+            (missed + earlier).distinctBy { it.key }
+                .sortedWith(compareByDescending<MissedSound> { it.alert.event.importance }.thenByDescending { it.alert.timestamp })
+                .take(AwaySounds.KEPT_AT_MOST),
+        )
+    }
+
+    fun dismissMissedSound(id: UUID) {
+        state.value = state.value.copy(missedSounds = state.value.missedSounds.filter { it.alert.id != id })
     }
 
     /** The phone started or stopped saying something for her: the caption screen's Say button stops it meanwhile. */

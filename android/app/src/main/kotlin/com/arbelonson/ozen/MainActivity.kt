@@ -1098,7 +1098,7 @@ private fun CaptionScreen(
     onBuzz: (AlertVibration) -> Unit,
     soundSecondsLeft: (SoundAlert) -> Double,
     onDismissSound: (UUID) -> Unit,
-    onDismissMissedSound: () -> Unit = {},
+    onDismissMissedSound: (UUID) -> Unit = {},
     onFontSize: (Double) -> Unit,
     onOpenConversation: (UUID) -> Unit,
     onDismissRecent: () -> Unit,
@@ -1370,6 +1370,9 @@ private fun CaptionScreen(
             // second list on the screen, for a screen reader and for tests.
             var bannersOverflow by remember { mutableStateOf(false) }
             val bannerScroll = rememberScrollState()
+            LaunchedEffect(shownSound?.id) {
+                if (shownSound != null) bannerScroll.scrollTo(0)
+            }
             Column(modifier = Modifier.fillMaxSize()) {
                 // Above the captions, pushing them down, not drawn over them: over
                 // the lines, their words showed through a banner and around the
@@ -1386,13 +1389,21 @@ private fun CaptionScreen(
                     // The same sound once: as heard while away, with its
                     // time. An older banner, kept up by TalkBack, stays
                     // beside it instead of hiding it, as on the iPhone.
-                    ArrivingBanner(shownSound?.takeIf { it.id != state.missedSound?.alert?.id }) { alert ->
+                    ArrivingBanner(shownSound?.takeIf { shown -> state.missedSounds.none { it.alert.id == shown.id } }) { alert ->
                         SoundAlertBanner(alert) {
                             shownSound = null
                             onDismissSound(alert.id)
                         }
                     }
-                    ArrivingBanner(state.missedSound) { missed ->
+                    // The one warning that a smoke alarm may go unheard: first
+                    // after the sound heard just now (which lasts seconds), and
+                    // before what was heard while away (which stays until closed),
+                    // so at the largest text it is never below the scrolled-off part.
+                    ArrivingBanner(Unit.takeIf { state.soundAlertsNotWorking }) { SoundAlertsNotWorkingBanner(state.soundAlertsMicrophoneSilent) }
+                    // Each different sound heard while away has its own
+                    // banner, the most important first, so a baby crying
+                    // isn't lost behind the doorbell that came after it.
+                    ArrivingMissedSounds(state.missedSounds) { missed ->
                         MissedSoundBanner(missed) {
                             // Closing it closes that sound: its plain banner,
                             // kept behind it, came back without the time.
@@ -1400,13 +1411,9 @@ private fun CaptionScreen(
                                 shownSound = null
                                 onDismissSound(missed.alert.id)
                             }
-                            onDismissMissedSound()
+                            onDismissMissedSound(missed.alert.id)
                         }
                     }
-                    // The one warning that a smoke alarm may go unheard: first
-                    // after the sounds heard just now (which last seconds), so
-                    // at the largest text it is never below the scrolled-off part.
-                    ArrivingBanner(Unit.takeIf { state.soundAlertsNotWorking }) { SoundAlertsNotWorkingBanner(state.soundAlertsMicrophoneSilent) }
                     ArrivingBanner(Unit.takeIf { state.startRefused }) { StartRefusedBanner() }
                     ArrivingBanner(emergencyWarning.takeIf { it != EmergencyChannelNotice.Warning.None }) { EmergencyChannelBanner(it) { AlertNotifier.openAlarmSettings(context) } }
                     ArrivingBanner(Unit.takeIf { awayAlertsBlocked }) { AwayAlertsBlockedBanner { openNotificationSettings(context) } }

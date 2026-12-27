@@ -2,6 +2,7 @@ package com.arbelonson.ozen
 
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -41,6 +42,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -576,11 +578,32 @@ internal fun <T : Any> ArrivingBanner(shown: T?, content: @Composable (T) -> Uni
     if (shown != null) kept[0] = shown
     AnimatedVisibility(
         visible = shown != null,
-        enter = expandVertically(expandFrom = Alignment.Top) + slideInVertically { -it / 2 } + fadeIn(),
-        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        enter = bannerEnter,
+        exit = bannerExit,
     ) {
         @Suppress("UNCHECKED_CAST")
         (kept[0] as T?)?.let { Box(Modifier.padding(bottom = 12.dp)) { content(it) } }
+    }
+}
+
+private val bannerEnter = expandVertically(expandFrom = Alignment.Top) + slideInVertically { -it / 2 } + fadeIn()
+private val bannerExit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+
+@Composable
+internal fun ArrivingMissedSounds(shown: List<MissedSound>, content: @Composable (MissedSound) -> Unit) {
+    val change = updateTransition(shown, label = "Missed sounds")
+    // Keep the closing banner in its own place until it finishes folding up.
+    val items = if (shown.size < change.currentState.size) change.currentState + shown else shown + change.currentState
+    for (missed in items.distinctBy { it.alert.id }) {
+        key(missed.alert.id) {
+            change.AnimatedVisibility(
+                visible = { sounds -> sounds.any { it.alert.id == missed.alert.id } },
+                enter = bannerEnter,
+                exit = bannerExit,
+            ) {
+                Box(Modifier.padding(bottom = 12.dp)) { content(missed) }
+            }
+        }
     }
 }
 
