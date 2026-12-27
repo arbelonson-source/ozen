@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -69,11 +70,13 @@ class AlertSetupLayoutDeviceTest {
         val soundsOn = mutableStateOf(false)
         smallPhone { NightAlertsScreen(soundsOn.value, onSounds = { soundsOn.value = true }, onClose = {}) }
         val step = compose.onNode(hasText("צלילים בבית") and isHeading())
-        step.assert(hasText(NightAlerts.soundsText(false)) and hasStateDescription("דורש בדיקה") and !hasClickAction())
-        compose.onNodeWithText(NightAlerts.soundsText(false), useUnmergedTree = true).performScrollTo().assertWidthIsAtLeast(240.dp)
+        step.assertTextEquals("צלילים בבית").assert(hasStateDescription("דורש בדיקה") and !hasClickAction())
+        compose.onNodeWithText(NightAlerts.soundsText(false)).assert(!isHeading() and !hasClickAction())
+            .performScrollTo().assertWidthIsAtLeast(240.dp)
         val button = compose.onNodeWithText("פתחו את ״צלילים בבית״")
         button.performScrollTo().assertIsDisplayed().assertWidthIsAtLeast(240.dp).assertHeightIsAtLeast(48.dp).performClick()
-        step.assert(hasText(NightAlerts.soundsText(true)) and hasStateDescription("הושלם"))
+        step.assertTextEquals("צלילים בבית").assert(hasStateDescription("הושלם"))
+        compose.onNodeWithText(NightAlerts.soundsText(true)).assert(!isHeading() and !hasClickAction())
         button.assertDoesNotExist()
     }
 

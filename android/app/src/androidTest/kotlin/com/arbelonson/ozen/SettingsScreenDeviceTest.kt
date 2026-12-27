@@ -2628,20 +2628,20 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
-    fun eachStepOfAlertsThroughTheNightIsOneScreenReaderStopThatSaysItsStatusWithItsButtonApart() {
+    fun nightStepHeadingsSayTheirStatusApartFromInstructionsAndButtons() {
         NightAlerts.batteryExempt = { false }
         AlertNotifier.alarmsOverrideDoNotDisturb = { true }
         app.settings.change { it.notifyWhenInBackground = true }
         compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithText("Alerts through the night").performScrollTo().performClick()
-        val battery = compose.onNode(
-            hasText("Battery") and hasText(batteryAdvice) and hasStateDescription("Needs checking"),
-        )
-        battery.performScrollTo().assert(!hasClickAction())
+        compose.onNode(hasText("Battery") and isHeading() and hasStateDescription("Needs checking"))
+            .performScrollTo().assert(!hasClickAction())
+        compose.onNodeWithText(batteryAdvice).performScrollTo().assert(!isHeading() and !hasClickAction())
         compose.onNode(hasText("Open the battery list") and hasClickAction()).performScrollTo().assertExists()
-        compose.onNode(
-            hasText("Urgent sounds in Do Not Disturb") and hasText("Urgent sounds, like a smoke alarm, come through Do Not Disturb.") and hasStateDescription("Completed"),
-        ).performScrollTo().assertExists()
+        compose.onNode(hasText("Urgent sounds in Do Not Disturb") and isHeading() and hasStateDescription("Completed"))
+            .performScrollTo().assert(!hasClickAction())
+        compose.onNodeWithText("Urgent sounds, like a smoke alarm, come through Do Not Disturb.")
+            .performScrollTo().assert(!isHeading() and !hasClickAction())
         compose.onNodeWithContentDescription("Needs checking").assertDoesNotExist()
         compose.onNodeWithContentDescription("Completed").assertDoesNotExist()
     }

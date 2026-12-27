@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -181,22 +182,19 @@ private fun Step(
         null -> null
     }
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().semantics { isTraversalGroup = true }
+            .padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
     ) {
-        // Each heading carries the instructions and status in one stop.
-        // The action stays separate, even when the instructions wrap.
-        Column(
-            modifier = Modifier.semantics(mergeDescendants = true) {
-                heading()
-                if (label != null) stateDescription = label
-            },
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                 Icon(icon, contentDescription = null, tint = tint)
                 Text(
                     title,
+                    modifier = Modifier.semantics {
+                        heading()
+                        if (label != null) stateDescription = label
+                    },
                     style = type.titleMedium.copy(lineBreak = LineBreak.Heading),
                     fontWeight = FontWeight.SemiBold,
                     color = if (blocking) colors.error else colors.onSurface,
