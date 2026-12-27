@@ -2994,7 +2994,10 @@ public final class CaptionPipeline {
                    end - replayedSamples <= received - sessionAudioStart {
                     speechEnd = sessionAudioStart + (end - replayedSamples)
                 }
-                lastFinalHeard = (heardAt, cleaned, received, speechEnd)
+                // The next person may finish speaking while the first
+                // result is in transit. Keep that speech for the backup.
+                let endedAt = speechEnd ?? received
+                lastFinalHeard = (min(heardAt, endedAt), cleaned, endedAt, speechEnd)
             }
             if incoming.isCutOff, !cleaned.isEmpty {
                 cutOffHeard = (heardAt, cleaned)

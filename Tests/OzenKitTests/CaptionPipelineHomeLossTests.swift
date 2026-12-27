@@ -201,6 +201,55 @@ struct CaptionPipelineHomeLossTests {
         #expect(alerts == (reader ? [] : [suffix]))
     }
 
+    @Test("A delayed first home result keeps the entire next guest reply for the phone",
+          arguments: [true, false], [true, false])
+    func delayedFirstHomeResultKeepsGuestAudio(reader: Bool, preview: Bool) async throws {
+        let clock = TestClock()
+        let home = FakeEngine(kind: .homeServer)
+        let phone = FakeEngine(kind: .whisperKit)
+        phone.reportsSpeechPositions = true
+        let (pipeline, audio, _) = makePipeline(engines: [.homeServer: home, .whisperKit: phone], now: { clock.now })
+        defer { pipeline.stop() }
+        var settings = homeSettings
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        await pipeline.start(settings: settings)
+
+        let first = [Float](repeating: reader ? 0.5 : 0.25, count: 24_000)
+        audio.push(first)
+        audio.push(first)
+        audio.push([Float](repeating: 0, count: 16_000))
+        audio.push([Float](repeating: -0.5, count: 24_000))
+        audio.push([Float](repeating: 0, count: 40_000))
+        try #require(await eventually { home.samplesSeen.count == 128_000 && pipeline.stats.audioChunksReceived == 5 })
+
+        // The server first responds at 8 s. Its first line ended at 3.3 s,
+        // and the next guest spoke from 4 to 5.5 s.
+        clock.advance(8)
+        let id = UUID()
+        let text = "We can meet at noon tomorrow"
+        if preview {
+            home.emit(TranscriptToken(
+                utteranceID: id, text: "We can meet", isFinal: false, timestamp: clock.now,
+                speechStartSample: 0, speechEndSample: 48_000
+            ))
+            try #require(await eventually { pipeline.stats.tokensReceived == 1 })
+        }
+        home.emit(TranscriptToken(
+            utteranceID: id, text: text, isFinal: true, timestamp: clock.now,
+            speechStartSample: 0, speechEndSample: 52_800
+        ))
+        try #require(await eventually { pipeline.stats.tokensReceived == (preview ? 2 : 1) })
+        await lose(home, pipeline)
+
+        // Count only audio delivered before the first live microphone chunk.
+        audio.push([Float](repeating: 0.75, count: 1_600))
+        try #require(await eventually { phone.samplesSeen.contains(0.75) })
+        let heard = phone.samplesSeen
+        let live = try #require(heard.firstIndex(of: 0.75))
+        #expect(heard[..<live].filter { $0 == -0.5 }.count == 24_000)
+        #expect(pipeline.segments.map(\.text) == (reader ? [] : [text]))
+    }
+
     @Test("a stretch with no speech in it is not replayed")
     func silenceIsNotReplayed() async {
         let (pipeline, audio, home, phone) = rig()

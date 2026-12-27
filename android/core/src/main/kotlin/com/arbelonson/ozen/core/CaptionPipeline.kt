@@ -2920,7 +2920,10 @@ class CaptionPipeline(
                 val timedEnd = if (visibility.enabled && settingsInUse?.engine == TranscriptionEngineKind.HomeServer && end != null) {
                     (sessionAudioStart + end - replayedSamples).takeIf { it in sessionAudioStart..captured }
                 } else null
-                lastFinalHeard = HeardLine(heardAt, cleaned, captured, timedEnd)
+                // A delayed first result can arrive after the next person
+                // has finished. Replay from the earlier audio boundary.
+                val endedAt = timedEnd ?: captured
+                lastFinalHeard = HeardLine(minOf(heardAt, endedAt), cleaned, endedAt, timedEnd)
             }
             if (incoming.isCutOff && cleaned.isNotEmpty()) cutOffHeard = HeardLine(heardAt, cleaned, recentAudio.totalAppended) else if (finished) cutOffHeard = null
         }

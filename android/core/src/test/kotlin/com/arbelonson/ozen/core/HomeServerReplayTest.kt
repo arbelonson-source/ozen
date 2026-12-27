@@ -159,6 +159,55 @@ class HomeServerReplayTest {
     }
 
     @Test
+    fun delayedFirstHomeResultDoesNotDiscardTheNextGuestBeforeReplay() = runTest {
+        delayedFirstResult(readerFirst = true)
+    }
+
+    @Test
+    fun aLateGuestPreviewAndFinalKeepTheFirstCaptionAndReplayTheReply() = runTest {
+        delayedFirstResult(readerFirst = false)
+    }
+
+    private suspend fun TestScope.delayedFirstResult(readerFirst: Boolean) {
+        val rig = rig()
+        val reader = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+        val settings = homeSettings().apply { speakerProfiles = listOf(reader) }
+        rig.captions.enroll(reader)
+        rig.phone.reportsSpeechPositions = true
+        rig.captions.start(settings)
+        try {
+            repeat(80) { tick ->
+                val level = when (tick) {
+                    in 0..29 -> if (readerFirst) 0.5f else -0.25f
+                    in 40..54 -> -0.5f
+                    else -> 0f
+                }
+                rig.audio.push(FloatArray(1_600) { level })
+                delay(100)
+            }
+            assertEquals(128_000, rig.home.samplesSeen.size)
+            val first = line("Avi is coming tomorrow").copy(speechStartSample = 0, speechEndSample = 52_800)
+            if (!readerFirst) rig.home.emit(first.copy(text = "Avi is coming", isFinal = false))
+            rig.home.emit(first)
+            val expectedTokens = if (readerFirst) 1 else 2
+            assertTrue(eventually { rig.captions.stats.tokensReceived == expectedTokens })
+            val expected = if (readerFirst) emptyList() else listOf(first.text)
+            assertTrue(eventually { rig.lines() == expected })
+            rig.lose()
+
+            // The first live chunk marks the end of replay. Check the reply before supplying any phone transcript.
+            rig.audio.push(FloatArray(1_600) { 0.125f })
+            assertTrue(eventually { rig.phone.samplesSeen.any { it == 0.125f } })
+            val heard = rig.phone.samplesSeen
+            val live = heard.indexOfFirst { it == 0.125f }
+            assertEquals(24_000, heard.take(live).count { it == -0.5f })
+            assertEquals(expected, rig.lines())
+        } finally {
+            rig.captions.stop()
+        }
+    }
+
+    @Test
     fun `speech said after the home computer's last line, before the phone took over, is captioned by the phone first`() = runTest {
         val rig = listening()
         rig.said(10.0)
