@@ -3,12 +3,20 @@ package com.arbelonson.ozen.core
 class LiveAgreement {
     private var lastWords: List<String> = emptyList()
     private var held: MutableList<String> = ArrayList()
+    private var lastPassAt: Double? = null
 
-    fun settle(text: String): String {
+    fun settle(text: String, at: Double): String {
         val words = splitWords(text)
-        val result = settle(text, words)
+        val isSlow = lastPassAt?.let { at - it >= SLOW_PASS_SECONDS } ?: false
+        val result = if (isSlow) showAsRead(text, words) else settle(text, words)
         lastWords = words
+        lastPassAt = at
         return result
+    }
+
+    private fun showAsRead(text: String, words: List<String>): String {
+        if (words.isNotEmpty()) held = words.subList(0, agreeing(lastWords, words)).toMutableList()
+        return text
     }
 
     private fun settle(text: String, words: List<String>): String {
@@ -41,11 +49,12 @@ class LiveAgreement {
         val copy = LiveAgreement()
         copy.lastWords = lastWords
         copy.held = held.toMutableList()
+        copy.lastPassAt = lastPassAt
         return copy
     }
 
     override fun equals(other: Any?): Boolean =
-        other is LiveAgreement && lastWords == other.lastWords && held == other.held
+        other is LiveAgreement && lastWords == other.lastWords && held == other.held && lastPassAt == other.lastPassAt
 
     override fun hashCode(): Int = 31 * lastWords.hashCode() + held.hashCode()
 
@@ -81,5 +90,6 @@ class LiveAgreement {
 
     companion object {
         const val MAXIMUM_HELD_CHANGES = 2
+        const val SLOW_PASS_SECONDS = 2.5
     }
 }

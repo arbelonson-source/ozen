@@ -4,6 +4,8 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+private fun LiveAgreement.settle(text: String) = settle(text, at = 0.0)
+
 class LiveAgreementTest {
     @Test
     fun `a line that only grows is shown exactly as the engine wrote it`() {
