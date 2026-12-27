@@ -2730,8 +2730,9 @@ public final class CaptionPipeline {
                 previous.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore)
                 voiceGate.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore)
             }
-            if previous.decision(for: check.id, ended: false, waited: 0) == .hide &&
-                voiceGate.decision(for: check.id, ended: false, waited: 0) != .hide {
+            let ended = stabilizer.segment(id: check.id)?.isSettled == true
+            if previous.decision(for: check.id, ended: ended, waited: 0) == .hide &&
+                voiceGate.decision(for: check.id, ended: ended, waited: 0) != .hide {
                 voiceChecks[index].matchedBeforeEdit = true
             }
             previous.forget(check.id)
@@ -2856,7 +2857,9 @@ public final class CaptionPipeline {
             for sample in voiceSamples where span.holds(sample.speech) {
                 voiceGate.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore)
             }
-            let answer = check.matchedBeforeEdit ? .hide : voiceGate.decision(for: check.id, ended: true, waited: waited)
+            let answer = check.matchedBeforeEdit ? .hide : voiceGate.decision(
+                for: check.id, ended: ending || line.isCommitted || waited < 0, waited: waited
+            )
             let readerEvidence = answer == .unsure &&
                 (voiceGate.hasReaderEvidence(check.id) || check.readback?.readerEvidence == true)
             voiceGate.forget(check.id)
@@ -3275,7 +3278,7 @@ public final class CaptionPipeline {
         var best: Float?
         for cluster in clusterer.clusters where cluster.name == nil && cluster.centroid.count == embedding.count {
             let score = cosineSimilarity(embedding, cluster.centroid)
-            guard score >= HiddenVoice.hiddenFrom - HiddenVoice.lead, score > (best ?? -1),
+            guard score >= HiddenVoiceGate.competingFrom, score > (best ?? -1),
                   voiceGate.isGuest(cluster.centroid) else { continue }
             best = score
         }

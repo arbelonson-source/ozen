@@ -3,7 +3,7 @@ import Foundation
 struct HiddenVoiceGate: Sendable {
     private var profiles: [SpeakerProfile] = []
     private var compatible: [Int: [SpeakerProfile]] = [:]
-    private var evidence: [UUID: [HiddenVoice.Window]] = [:]
+    private var evidence: [UUID: Evidence] = [:]
     private var embeddingLength: Int?
     private var minimumSimilarity = HiddenVoice.hiddenFrom
 
@@ -31,7 +31,46 @@ struct HiddenVoiceGate: Sendable {
         compatible = compatible.filter { $0.value.contains(where: \.hidden) }
     }
 
-    private func classify(_ embedding: [Float], unnamedScore: Float? = nil) -> HiddenVoice.Window? {
+    private static let camDimensions = 512
+    // Only the narrow band just below the guest cutoff is eligible.
+    // The weak part must clear that cutoff by as much against the strong parts.
+    private static let margin: Float = 0.05
+    private static let weakest = HiddenVoice.someoneElseBelow - margin
+    static let competingFrom = weakest - HiddenVoice.lead
+
+    private struct Observation: Sendable {
+        let window: HiddenVoice.Window
+        let embedding: [Float]
+        let hidden: Float
+        let other: Float? // Strongest visible or unnamed competitor.
+
+        func favorsReader(_ score: Float) -> Bool {
+            guard score >= weakest else { return false }
+            guard let other else { return true }
+            return other < HiddenVoice.someoneElseBelow && score - other >= HiddenVoice.lead
+        }
+    }
+
+    private struct Evidence: Sendable {
+        var windows: [HiddenVoice.Window] = []
+        var samples: [Observation]? = []
+
+        mutating func append(_ sample: Observation) {
+            // A long or mixed-model line cannot be judged by just its first windows.
+            if sample.embedding.count != camDimensions || samples?.count == 8 || !sample.favorsReader(sample.hidden) {
+                samples = nil
+            }
+            samples?.append(sample)
+            if windows.first == .someoneElse { return }
+            if sample.window == .someoneElse {
+                windows = [.someoneElse]
+            } else {
+                windows.append(sample.window)
+            }
+        }
+    }
+
+    private func classify(_ embedding: [Float], unnamedScore: Float? = nil) -> Observation? {
         guard let saved = compatible[embedding.count], Self.valid(embedding) else { return nil }
         var hidden: Float?
         var other = unnamedScore.flatMap { $0.isFinite ? $0 : nil }
@@ -45,33 +84,78 @@ struct HiddenVoiceGate: Sendable {
             }
         }
         guard let hidden else { return nil }
-        let window = HiddenVoice.window(hidden: hidden, other: other)
-        return window == .hidden && hidden < minimumSimilarity ? .unsure : window
+        var window = HiddenVoice.window(hidden: hidden, other: other)
+        if window == .hidden && hidden < minimumSimilarity { window = .unsure }
+        return Observation(window: window, embedding: embedding, hidden: hidden, other: other)
     }
 
     func isGuest(_ embedding: [Float]) -> Bool {
-        classify(embedding) == .someoneElse
+        classify(embedding)?.window == .someoneElse
     }
 
     mutating func observe(_ embedding: [Float], for id: UUID, unnamedScore: Float? = nil) {
-        guard isEnabled, evidence[id]?.first != .someoneElse,
-              let window = classify(embedding, unnamedScore: unnamedScore) else { return }
-        if window == .someoneElse {
-            evidence[id] = [window]
-        } else {
-            evidence[id, default: []].append(window)
-        }
+        guard isEnabled, let sample = classify(embedding, unnamedScore: unnamedScore) else { return }
+        evidence[id, default: Evidence()].append(sample)
     }
 
     func hasReaderEvidence(_ id: UUID) -> Bool {
-        evidence[id]?.contains(.hidden) == true
+        evidence[id]?.windows.contains(.hidden) == true
     }
 
     func decision(for id: UUID, ended: Bool, waited: TimeInterval) -> HiddenVoice.Line {
         guard isEnabled else { return .show }
-        let line = HiddenVoice.line(evidence[id] ?? [], ended: ended, waited: waited)
+        let line = HiddenVoice.line(evidence[id]?.windows ?? [], ended: ended, waited: waited)
+        if line != .hide, let samples = evidence[id]?.samples {
+            if ended, samples.count >= 3, let saved = compatible[Self.camDimensions],
+               saved.contains(where: { $0.hidden && matches($0.embedding, samples: samples) }) {
+                return .hide
+            }
+            // A marginal syllable may still be followed by a second clear
+            // match or a guest. Keep the partial private until we know.
+            if !ended, waited >= HiddenVoice.longestWait, samples.contains(where: { $0.window == .hidden }) {
+                return .unsure
+            }
+        }
         if line == .show, !ended { return waited >= HiddenVoice.longestWait ? .show : .wait }
         return line
+    }
+
+    /// A short CAM++ line may have a weak syllable. Compare every window
+    /// with the same print, then check the weak ones against the strong ones.
+    private func matches(_ print: [Float], samples: [Observation]) -> Bool {
+        let scores = samples.map { cosineSimilarity($0.embedding, print) }
+        let floor = HiddenVoice.someoneElseBelow
+        var strongCount = 0
+        var hasDip = false
+        for i in scores.indices {
+            let score = scores[i]
+            guard score.isFinite, samples[i].favorsReader(score) else { return false }
+            if score >= minimumSimilarity { strongCount += 1 }
+            if score < floor {
+                guard !hasDip, i > 0, i + 1 < scores.count,
+                      scores[i - 1] >= minimumSimilarity, scores[i + 1] >= minimumSimilarity else { return false }
+                hasDip = true
+            }
+        }
+        guard strongCount >= 2, strongCount * 2 >= samples.count else { return false }
+
+        var all = [Float](repeating: 0, count: print.count)
+        var strong = all
+        for i in samples.indices {
+            let vector = samples[i].embedding
+            let length = vector.reduce(Float.zero) { $0 + $1 * $1 }.squareRoot()
+            for j in vector.indices {
+                let unit = vector[j] / length
+                all[j] += unit
+                if scores[i] >= minimumSimilarity { strong[j] += unit }
+            }
+        }
+        guard cosineSimilarity(all, print) >= minimumSimilarity + HiddenVoice.lead else { return false }
+        for i in scores.indices where scores[i] < minimumSimilarity {
+            let likeness = cosineSimilarity(samples[i].embedding, strong)
+            guard likeness >= floor + Self.margin, likeness > scores[i] else { return false }
+        }
+        return true
     }
 
     mutating func forget(_ id: UUID) {

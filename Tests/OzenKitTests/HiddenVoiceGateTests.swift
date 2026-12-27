@@ -171,4 +171,56 @@ struct HiddenVoiceGateTests {
         gate.configure([])
         #expect(gate.decision(for: next, ended: false, waited: 0) == .show)
     }
+
+    @Test("A finished CAM++ line can resolve a weak reader window between two strong ones")
+    func finishedReaderWithWeakWindow() {
+        func voice(_ x: Float, _ y: Float, _ axis: Int) -> [Float] {
+            var vector = [Float](repeating: 0, count: 512)
+            vector[0] = x
+            vector[1] = y
+            vector[axis] = (1 - x * x - y * y).squareRoot()
+            return vector
+        }
+
+        let start = voice(0.68, 0.50, 2)
+        let weak = voice(0.345, 0.45, 3)
+        let end = voice(0.68, 0.50, 5)
+        let last = voice(0.386, 0.48, 4)
+        let unrelated = voice(0, 0, 6)
+        let line = [start, weak, end, last]
+
+        func decision(
+            _ windows: [[Float]], ended: Bool = true, waited: Double = 3, rival: (index: Int, score: Float)? = nil,
+            length: Int = 512, additionalProfiles: [SpeakerProfile] = []
+        ) -> HiddenVoice.Line {
+            var gate = HiddenVoiceGate()
+            let saved = SpeakerProfile(name: "Reader", embedding: [1] + [Float](repeating: 0, count: length - 1), hidden: true)
+            gate.configure([saved] + additionalProfiles, embeddingLength: length)
+            for (index, window) in windows.enumerated() {
+                gate.observe(Array(window.prefix(length)), for: first, unnamedScore: rival?.index == index ? rival?.score : nil)
+            }
+            return gate.decision(for: first, ended: ended, waited: waited)
+        }
+
+        #expect(decision(line, ended: false) == .wait)
+        #expect(decision([start, weak], ended: false, waited: 4) == .unsure)
+        #expect(decision(line, ended: false, waited: 4) == .unsure)
+        #expect(decision([start, voice(0.25, 0.45, 3), end]) == .show)
+        #expect(decision([start, voice(0.25, 0.45, 3)], ended: false, waited: 4) == .show)
+        #expect(decision(line) == .hide)
+        #expect(decision([start, weak, end]) == .hide)
+        let eight = line + [start, end, start, end]
+        #expect(decision(eight) == .hide)
+        #expect(decision(eight + [start]) != .hide)
+        #expect(decision(line, length: 12) != .hide)
+        // Both weak windows agree with the strong ones, but the pooled score is only 0.647.
+        #expect(decision([start, weak, end, voice(0.386, 0.64, 4)]) == .show)
+        let visitor = SpeakerProfile(name: "Visitor", embedding: voice(0, 0, 3))
+        #expect(decision(line, additionalProfiles: [visitor]) == .show)
+        #expect(decision(line, rival: (0, 0.35)) != .hide)
+        #expect(decision(line, rival: (1, 0.20)) != .hide)
+        #expect(decision([weak, start, end, last]) != .hide)
+        #expect(decision([start, last, end, weak]) != .hide)
+        #expect(decision([start, unrelated, end, last]) == .show)
+    }
 }
