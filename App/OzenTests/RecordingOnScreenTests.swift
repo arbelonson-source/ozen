@@ -31,12 +31,27 @@ struct RecordingOnScreenTests {
         var closed = false
         tracker.appeared(second) { closed = true }
         #expect(tracker.keepsItsScreen)
-        tracker.close()
+        tracker.close(in: [.settings, .recording])
         #expect(!closed)
         tracker.disappeared(second)
         #expect(tracker.keepsItsScreen)
         tracker.disappeared(first)
         #expect(!tracker.isOpen)
+    }
+
+    @Test("asking for captions or Big Letters also closes a recording over Settings")
+    func recordingOverSettings() throws {
+        let tracker = RecordingOnScreen()
+        var closed = 0
+        tracker.appeared(model()) { closed += 1 }
+        tracker.close(in: [.settings, .confirmation])
+        #expect(closed == 0)
+        let open: Set<CaptionCover> = [.settings, .recording]
+        tracker.close(in: CaptionCover.closingForCaptions(open, recordingKeepsItsScreen: tracker.keepsItsScreen, bigLettersWritten: false))
+        #expect(closed == 1)
+        let closing = try #require(CaptionCover.closingForBigLetters(open, recordingKeepsItsScreen: tracker.keepsItsScreen))
+        tracker.close(in: closing)
+        #expect(closed == 2)
     }
 
     @Test("close leaves the top recording, then the one opened from History")
@@ -47,10 +62,10 @@ struct RecordingOnScreenTests {
         var closed: [String] = []
         tracker.appeared(history) { closed.append("history") }
         tracker.appeared(shared) { closed.append("shared") }
-        tracker.close()
+        tracker.close(in: [.recording])
         #expect(closed == ["shared"])
         tracker.disappeared(shared)
-        tracker.close()
+        tracker.close(in: [.recording])
         #expect(closed == ["shared", "history"])
     }
 }

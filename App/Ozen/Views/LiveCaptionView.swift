@@ -2215,8 +2215,7 @@ struct LiveCaptionView: View {
         if covers.contains(.savedConversation) { openedConversation = nil }
         if covers.contains(.namingSpeaker) { namingSegment = nil }
         if covers.contains(.fixingWord) { fixingWordFromSegment = nil }
-        // Over another screen, the recording's goes away with that one.
-        if covers.subtracting([.confirmation]) == [.recording] { RecordingOnScreen.shared.close() }
+        RecordingOnScreen.shared.close(in: covers)
     }
 
     /// "Start captions" from the lock screen, Control Center or Siri, with

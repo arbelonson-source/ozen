@@ -20,8 +20,8 @@ final class RecordingOnScreen {
         instances.removeAll { $0.model === model }
     }
 
-    func close() {
-        guard !keepsItsScreen else { return }
+    func close(in covers: Set<CaptionCover>) {
+        guard covers.contains(.recording), !keepsItsScreen else { return }
         instances.last?.leave()
     }
 }
