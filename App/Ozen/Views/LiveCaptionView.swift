@@ -1014,11 +1014,12 @@ struct LiveCaptionView: View {
             isStarred: viewModel.starredSegmentIDs.contains(segment.id),
             isUncertain: viewModel.display.markUncertainLines && CaptionConfidence.isUncertain(segment, engine: viewModel.transcribingSettings.engine, model: viewModel.transcribingSettings.whisperModelVariant),
             marksUncertainWords: viewModel.display.markUncertainLines,
-            languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode)
+            languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode),
+            onAskToRepeat: viewModel.canSay(LiveCaptionViewModel.repeatRequest) ? { viewModel.askToRepeat() } : nil
         )
         .id(segment.id)
         .accessibilityFocused($focusedLine, equals: segment.id)
-        // No plain-tap action: a finger brushing the text while reading, or
+        // No plain-tap action on the words: a finger brushing the text while reading, or
         // handing the phone over, used to open the naming sheet and its
         // keyboard mid-conversation. Naming lives in the hold menu below.
         .contextMenu {
