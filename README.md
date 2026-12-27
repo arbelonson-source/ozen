@@ -59,10 +59,9 @@ You can still find and delete earlier conversations there.
 
 ## Gallery
 
-**Preview of the redesigned phone screens.** The first row shows Android.
-On iPhone and Android, open **Settings** from the caption screen. Under
-**Display**, try the samples in **Colors**. **Ocean** pairs pale text with
-deep blue. **Paper** pairs dark text with warm cream.
+**Android preview.** The first row shows two themes in development for
+iPhone and Android. Build 129 doesn’t include **Ocean** (pale text on
+deep blue) or **Paper** (dark text on warm cream).
 
 A glint moves across the listening symbol until the first caption appears.
 The symbol stays still with **Reduce Motion** on iPhone or animations
@@ -378,9 +377,10 @@ iOS may wait until you reopen Ozen.
   The model takes over at a pause in speech. A smaller starter model
   **in development** can caption during the first download for some
   languages, excluding Hebrew.
-- **Sideloaded iPhone installs** signed with a free Apple ID stop opening
-  after seven days. Ozen warns two days ahead and can send
-  a reminder notification the day before, in daytime.
+- **Sideloaded iPhone and iPad installs** signed with a free Apple ID
+  usually expire after seven days. If Ozen can read the expiry date, it
+  warns during the last two days and can schedule a daytime notification
+  at least 24 hours before expiry.
   [Refresh the install](docs/sideloading-from-linux.md#refreshing)
   before it expires. App Store installs have no weekly deadline.
 
@@ -436,9 +436,11 @@ Small (190 MB) and Base (60 MB). For Hebrew, you can also
 choose [Ozen Turbo Hebrew](https://github.com/arbelonson-source/ozen-models/releases)
 (574 MB) or Turbo Hebrew by ivrit.ai (1.62 GB).
 
-The [release workflow](.github/workflows/release.yml) signs each APK with
-Ozen’s key. Install the newer `Ozen.apk` over the existing app to keep your
-conversations, names and settings.
+**Updating from GitHub.** Install the newer `Ozen.apk` over the previous
+release to keep your conversations, names and settings. The
+[release workflow](.github/workflows/release.yml) signs it with Ozen’s key.
+If Android rejects `app-debug.apk`, keep your installed copy and use
+`Ozen.apk` instead. The debug build uses a different signing key.
 
 
 ## Installing on a phone without a Mac

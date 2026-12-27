@@ -520,10 +520,12 @@ actual doorbell separately to check recognition.
 
 ## When a hand-installed copy stops opening
 
-This applies to iPhone and iPad copies signed with a free Apple ID.
-The signature expires after seven days. Two days before, the caption
-screen says when the app will stop opening. If notifications are allowed,
-Ozen can send a reminder the day before. Check Settings → **About**
-(odot) or Diagnostics → **Install valid until**
-(ha-hatkana tkefa ad). Follow [Refreshing](sideloading-from-linux.md#refreshing)
-to renew the installation. App Store installs have no weekly expiry.
+On iPhone and iPad, a copy signed with a free Apple ID usually expires
+after seven days. [Refresh the installation](sideloading-from-linux.md#refreshing)
+to open it again. App Store installs have no weekly expiry.
+
+While Ozen still opens, check **Install valid until** (ha-hatkana tkefa ad)
+in **Settings** → **About** (odot) or **Diagnostics**. If Ozen can read the
+expiry date, it warns on the caption screen during the last two days.
+With notifications allowed, it can schedule a daytime reminder at least
+24 hours before expiry. If the date is missing, plan to refresh weekly.

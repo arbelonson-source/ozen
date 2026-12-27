@@ -67,9 +67,9 @@ can report success even when the device rejects its signature at launch.
    Management** on the device and select your own developer profile. If
    Developer Mode is required, go to **Settings → Privacy & Security →
    Developer Mode** and follow the restart and confirmation prompts.
-5. Open Ozen on the device and check the build in **Settings → About**.
-   Follow the [first launch guide](getting-started.md#the-first-launch)
-   if this is a new installation.
+5. Open Ozen. If you see the welcome screen,
+   [finish setup](getting-started.md#the-first-launch). Then check
+   **Settings → About → Version** for the build number.
 
 ## Refreshing
 

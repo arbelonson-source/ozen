@@ -3,9 +3,9 @@
 For the person who will use Ozen, and anyone helping to set up the phone.
 
 Get Ozen free from the [App Store](https://apps.apple.com/app/id6821325968)
-for iPhone and iPad (iOS 17 or newer), or follow
-[Installing on Android](../README.md#installing-on-android) for Android 8
-or newer. This guide follows [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
+for iPhone and iPad (iOS or iPadOS 17 or later), or follow
+[Installing on Android](../README.md#installing-on-android) for 64-bit
+Android 8 or later. This guide follows [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
 and points out where Android differs from iPhone. See
 [Changes in development](#changes-in-development) for newer screens.
 
