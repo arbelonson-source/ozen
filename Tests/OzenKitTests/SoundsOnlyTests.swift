@@ -171,6 +171,100 @@ struct SoundsOnlyTests {
         }
     }
 
+    @Test("while captions load, the start is stopped for sounds alone and the loaded model is let go", .timeLimit(.minutes(1)))
+    func whileCaptionsLoad() async {
+        let gate = PrepareGate()
+        let built = BuiltEngines()
+        let detector = FakeSoundDetector()
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { settings in
+                let engine = FakeEngine(kind: settings.engine)
+                engine.prepareGate = gate
+                built.add(engine)
+                return engine
+            },
+            embedder: FakeEmbedder(),
+            soundDetector: detector,
+            recovery: .disabled,
+            audioWatchdog: .disabled
+        )
+        defer { pipeline.stop() }
+        let starting = Task { await pipeline.start(settings: .default) }
+        #expect(await eventually { if case .preparingEngine = pipeline.phase { true } else { false } })
+
+        await pipeline.listenForSoundsOnly()
+        #expect(pipeline.phase == .idle)
+        #expect(pipeline.soundsOnlyChosen)
+        #expect(pipeline.isListeningForSoundsOnly)
+        detector.push(SoundObservation(identifier: "smoke_detector", confidence: 0.9, timestamp: 100))
+        #expect(await eventually { pipeline.soundAlerts.count == 1 })
+
+        await gate.open()
+        await starting.value
+        #expect(await eventually { built.aliveCount == 0 })
+        #expect(pipeline.isListeningForSoundsOnly)
+        #expect(pipeline.phase == .idle)
+    }
+
+    @Test("after a failure the button listens for sounds alone, also when it was pressed during a call", .timeLimit(.minutes(1)))
+    func afterAFailure() async {
+        for duringCall in [false, true] {
+            let detector = FakeSoundDetector()
+            let pipeline = CaptionPipeline(
+                audio: FakeAudioCapturer(),
+                engineFactory: { FakeEngine(kind: $0.engine, availability: .unavailable(.modelLoadFailed, "test")) },
+                embedder: FakeEmbedder(),
+                soundDetector: detector,
+                recovery: .disabled,
+                audioWatchdog: .disabled
+            )
+            defer { pipeline.stop() }
+            await pipeline.start(settings: .default)
+            #expect(pipeline.phase.failure != nil)
+            if duringCall { pipeline.systemInterruptionChanged(active: true) }
+
+            await pipeline.listenForSoundsOnly()
+            if duringCall {
+                #expect(!pipeline.isListeningForSoundsOnly)
+                pipeline.systemInterruptionChanged(active: false)
+            }
+            #expect(await eventually { pipeline.soundsOnlyChosen && pipeline.isListeningForSoundsOnly }, "during a call: \(duringCall)")
+            #expect(pipeline.phase == .idle)
+        }
+    }
+
+    @Test("captions that stop until somebody acts keep listening for sounds", .timeLimit(.minutes(1)))
+    func failuresThatWaitForThePerson() async {
+        let cases: [(EngineUnavailability.Kind, TranscriptionEngineKind)] = [
+            (.cloudKeyNeeded, .cloud), (.cloudOutOfCredit, .cloud), (.homeServerRejected, .homeServer),
+            (.modelLoadFailed, .whisperKit), (.languageNotSupportedOnDevice, .whisperKit),
+        ]
+        for (kind, chosen) in cases {
+            let detector = FakeSoundDetector()
+            let pipeline = CaptionPipeline(
+                audio: FakeAudioCapturer(),
+                engineFactory: { settings in
+                    let engine = FakeEngine(kind: settings.engine, availability: .unavailable(kind, "test"))
+                    if settings.engine != chosen { engine.pendingDownload = 626 }
+                    return engine
+                },
+                embedder: FakeEmbedder(),
+                soundDetector: detector,
+                recovery: .disabled,
+                audioWatchdog: .disabled
+            )
+            defer { pipeline.stop() }
+            var settings = AppSettings.default
+            settings.engine = chosen
+            await pipeline.start(settings: settings)
+            #expect(await eventually { pipeline.phase.failure != nil && pipeline.isListeningForSoundsOnly }, "\(kind)")
+            #expect(!pipeline.soundsOnlyChosen)
+            detector.push(SoundObservation(identifier: "smoke_detector", confidence: 0.9, timestamp: 100))
+            #expect(await eventually { pipeline.soundAlerts.count == 1 }, "\(kind)")
+        }
+    }
+
     @Test("during a call nothing starts, and the sounds come back when the call ends")
     func duringACall() async {
         let pipeline = makeSoundsPipeline()

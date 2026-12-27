@@ -5191,15 +5191,23 @@ class CaptionPipeline(
      * no saved home-computer address or by a plain ws:// one the phone
      * refuses: saving an address in Settings restarts them. A computer
      * that cannot caption the language is the same: no timer asks it again,
-     * and only a change of language or engine brings captions back. The
-     * microphone was off for sounds all that time, and a smoke alarm went
-     * unheard.
+     * and only a change of language or engine brings captions back. Nor
+     * does one for a cloud key that is missing or refused, a cloud with no
+     * credit left, a computer that refuses the pairing code or a model that
+     * will not load: those wait for the person. The microphone was off for
+     * sounds all that time, and a smoke alarm went unheard.
      */
     private fun comesBackWithoutTimer(failure: PipelineFailure): Boolean {
         if (HomeServer.missingAddress(failure.engineUnavailability) || HomeServer.refusedPlainAddress(failure.engineUnavailability)) return true
         val kind = failure.engineUnavailability?.kind ?: return false
-        return kind == EngineUnavailability.Kind.WaitingForWiFi || kind == EngineUnavailability.Kind.NotEnoughStorage ||
-            HomeServer.languageNotCovered(failure.engineUnavailability)
+        return when (kind) {
+            EngineUnavailability.Kind.WaitingForWiFi, EngineUnavailability.Kind.NotEnoughStorage,
+            EngineUnavailability.Kind.CloudKeyNeeded, EngineUnavailability.Kind.CloudOutOfCredit,
+            EngineUnavailability.Kind.CloudLanguageNotCovered, EngineUnavailability.Kind.HomeServerRejected,
+            EngineUnavailability.Kind.ModelLoadFailed, EngineUnavailability.Kind.LanguageNotSupportedOnDevice,
+            -> true
+            else -> HomeServer.languageNotCovered(failure.engineUnavailability)
+        }
     }
 
     private fun soundAvailabilityReporter(): (Boolean) -> Unit {
