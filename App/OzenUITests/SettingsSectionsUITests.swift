@@ -1,7 +1,7 @@
 import XCTest
 
 extension OzenScreenshotUITests {
-    private func jumpToSettingsSection(_ title: String, in app: XCUIApplication, row: XCUIElement, picture: String) throws {
+    func jumpToSettingsSection(_ title: String, in app: XCUIApplication, row: XCUIElement, picture: String) throws {
         let menu = app.descendants(matching: .any)["settingsSections"].firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 10) && menu.isHittable)
         menu.tap()
