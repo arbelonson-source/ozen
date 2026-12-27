@@ -1782,7 +1782,7 @@ public final class CaptionPipeline {
     /// streak, even when those reports are spaced farther apart.
     private func retryWhenMicrophonesChange() {
         guard microphoneRetryTask == nil, scheduledRetry == nil, !systemInterrupted,
-              microphoneChangeRetries < 2, phase.failure?.silentInput == nil,
+              microphoneChangeRetries < 2, phase.failure?.silentInput == nil || silentMicrophoneLeft,
               let kind = phase.failure?.kind, kind == .audioSessionFailed || kind == .noAudioInputs,
               !availableInputs.isEmpty
         else { return }
@@ -1804,6 +1804,15 @@ public final class CaptionPipeline {
             await self?.retry()
             self?.microphoneRetryTask = nil
         }
+    }
+
+    /// An external microphone that sent only zeros may be muted on purpose,
+    /// so captions wait for a person and don't move to another one. Pulled
+    /// out, or its battery dead, it can't be: captions stayed stopped then
+    /// too, beside a working microphone, until someone tapped.
+    private var silentMicrophoneLeft: Bool {
+        guard let uid = phase.failure?.silentInputUID else { return false }
+        return !availableInputs.contains { $0.uid == uid }
     }
 
     static let microphoneChangeRetrySeconds: TimeInterval = 30
@@ -3506,7 +3515,8 @@ public final class CaptionPipeline {
             let builtIn = input?.portType == .builtInMic && selectedInputUID == uid && fallback == nil &&
                 (activeSettings?.preferredInputUID == nil || activeSettings?.preferredInputUID == uid)
             fail(.audioSessionFailed, detail: "the microphone delivered only silence for \(Int(audioWatchdog.silenceSeconds)) s",
-                 inputName: pickInUse()?.portName, silentInput: builtIn ? .builtIn : .externalOrUnknown)
+                 inputName: pickInUse()?.portName, silentInput: builtIn ? .builtIn : .externalOrUnknown,
+                 silentInputUID: builtIn ? nil : uid)
         } else {
             fail(.audioSessionFailed, detail: "no audio from the microphone for \(Int(audioWatchdog.stallSeconds)) s", inputName: countPickFailure())
         }
@@ -3545,12 +3555,13 @@ public final class CaptionPipeline {
         fail(.audioSessionFailed, detail: "the microphone never settled after it changed", inputName: countPickFailure())
     }
 
-    private func fail(_ kind: PipelineFailure.Kind, detail: String, engineUnavailability: EngineUnavailability? = nil, inputName: String? = nil, silentInput: PipelineFailure.SilentInput? = nil) {
+    private func fail(_ kind: PipelineFailure.Kind, detail: String, engineUnavailability: EngineUnavailability? = nil, inputName: String? = nil, silentInput: PipelineFailure.SilentInput? = nil, silentInputUID: String? = nil) {
         let networkAlreadyReturned = activeSettings?.engine == .cloud &&
             lastCloudNetworkReturn.map { now() - $0 < currentCloudRecheckSeconds } == true
         lastCloudNetworkReturn = nil
         var failure = PipelineFailure(kind: kind, detail: detail, engineUnavailability: engineUnavailability, inputName: inputName)
         failure.silentInput = silentInput
+        failure.silentInputUID = silentInputUID
         if kind == .microphonePermissionDenied, soundsOnlyChosen {
             failure.soundsOnlyRetry = phase == .paused ? .paused : .idle
         }

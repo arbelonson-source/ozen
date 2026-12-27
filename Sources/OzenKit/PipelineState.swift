@@ -30,6 +30,8 @@ public struct PipelineFailure: Sendable, Equatable, Error {
         case externalOrUnknown
     }
     public var silentInput: SilentInput?
+    /// Which external microphone that was, to see when it is gone.
+    var silentInputUID: String?
 
     public init(kind: Kind, detail: String, engineUnavailability: EngineUnavailability? = nil, inputName: String? = nil) {
         self.kind = kind

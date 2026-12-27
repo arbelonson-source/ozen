@@ -668,6 +668,28 @@ struct CaptionPipelineAudioStallTests {
         #expect(pipeline.phase.isListening)
     }
 
+    @Test("a silent external microphone that is pulled out no longer holds captions: they go on with the phone's own", .timeLimit(.minutes(2)))
+    func silentMicrophoneUnplugged() async throws {
+        let (pipeline, audio, _) = makePipeline(recovery: AutoRecoveryPolicy(), audioWatchdog: AudioStallWatchdog())
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
+        audio.availableInputs.append(AudioInputDescriptor(uid: "usb", portName: "Desk mic", portType: .usb))
+        var settings = AppSettings.default
+        settings.preferredInputUID = "usb"
+        await pipeline.start(settings: settings)
+        for _ in 1...8 { try await sendSecond(0, to: pipeline, audio: audio, ticks: ticks) }
+        try #require(pipeline.phase.failure?.silentInput == .externalOrUnknown)
+        audio.onInputsChanged?()
+        #expect(audio.preparedFor.count == 1)
+
+        audio.availableInputs.removeAll { $0.uid == "usb" }
+        audio.inputInUse = "builtin"
+        audio.onInputsChanged?()
+        #expect(await eventually { pipeline.phase.isListening })
+        #expect(audio.preparedFor.count == 2)
+    }
+
     @Test("each microphone gets eight seconds, including a route change without a picker change", .timeLimit(.minutes(2)), arguments: [true, false])
     func freshSilenceWindow(picker: Bool) async throws {
         let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog())
