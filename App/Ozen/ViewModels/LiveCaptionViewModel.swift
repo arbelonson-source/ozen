@@ -3007,11 +3007,13 @@ public final class LiveCaptionViewModel {
             let ids = Set(person.profileIDs)
             return speakers.first { !ids.isDisjoint(with: $0.profileIDs) }
         }
+        // A pending file must not recreate a deleted person or attach
+        // their voice to someone who has since taken the same name.
+        if original != nil && current == nil { return nil }
         // Follow the person if hiding was on at either end of the wait.
         // Ordinary recordings still take their spelling from the file.
         let destination: String
-        if original?.isHidden == true || current?.isHidden == true {
-            guard let current else { return nil }
+        if let current, original?.isHidden == true || current.isHidden {
             destination = current.name
         } else if let match = recordingSpeaker(for: name, among: speakers), match.isHidden {
             destination = match.name

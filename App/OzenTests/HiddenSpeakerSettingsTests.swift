@@ -88,7 +88,7 @@ struct HiddenSpeakerSettingsTests {
     }
 
     enum Edit: CaseIterable, Sendable {
-        case rename, renameAndShow, delete, hideAndRename, renameVisible, hideFirstImport
+        case rename, renameAndShow, delete, hideAndDelete, hideAndRename, renameVisible, hideFirstImport
     }
 
     @Test("An import follows a reader hidden before or during a rename and skips a deleted reader", .serialized,
@@ -115,7 +115,8 @@ struct HiddenSpeakerSettingsTests {
         #expect(await eventually { slow.gate.state.started })
         let original = model.settings.speakerProfiles.first { $0.name == reader.name }
         #expect(original?.hidden == startsHidden)
-        if edit == .delete {
+        if edit == .delete || edit == .hideAndDelete {
+            if edit == .hideAndDelete { model.setSpeakerHidden(true, named: reader.name) }
             model.removeSpeaker(named: reader.name)
         } else if let original {
             if edit == .hideAndRename || edit == .hideFirstImport { model.setSpeakerHidden(true, named: reader.name) }
@@ -131,7 +132,7 @@ struct HiddenSpeakerSettingsTests {
         let keptGuest = saved.filter { $0.name == (edit == .renameVisible ? guest.name : reader.name) }
         #expect(keptGuest.map(\.id) == [guest.id])
         #expect(keptGuest.map(\.hidden) == [false])
-        if edit == .delete {
+        if edit == .delete || edit == .hideAndDelete {
             #expect(result.added.isEmpty)
             #expect(result.unusable == names)
             #expect(saved.count == 1)

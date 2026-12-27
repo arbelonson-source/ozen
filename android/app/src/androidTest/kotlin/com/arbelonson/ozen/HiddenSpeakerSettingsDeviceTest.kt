@@ -239,19 +239,25 @@ class HiddenSpeakerSettingsDeviceTest {
     @Test
     fun renamingAndDeletingHiddenPeopleDuringImportCannotBringTheirOldNamesBack() {
         val dana = profile("Dana", 0).copy(hidden = true)
-        save(dana, profile("Noa", 1).copy(hidden = true))
-        val recordings = listOf(recording("DANA 2.wav", "speakerA_clip1.wav"), recording("Noa.wav", "speakerB_clip1.wav"))
+        save(dana, profile("Noa", 1), profile("Alex", 2).copy(hidden = true))
+        val recordings = listOf(
+            recording("DANA 2.wav", "speakerA_clip1.wav"),
+            recording("Noa.wav", "speakerB_clip1.wav"),
+            recording("Alex.wav", "speakerB_clip1.wav"),
+        )
         withSpeakers { session, _ ->
             val result = runBlocking(Dispatchers.Main) {
-                // Run up to the first file read. Both edits happen before the import resumes on Main.
+                // Run up to the first file read. Edit before the import resumes on Main.
                 val importing = async(start = CoroutineStart.UNDISPATCHED) { session.addRecordings(recordings) }
                 assertTrue(importing.isActive)
                 session.renameSpeaker("Dana", "Reader")
+                session.setSpeakerHidden("Noa", true)
                 session.removeSpeaker("Noa")
+                session.removeSpeaker("Alex")
                 importing.await()
             }
             assertEquals(mapOf("Reader" to 1), result.added)
-            assertEquals(listOf("Noa.wav"), result.unusable)
+            assertEquals(listOf("Noa.wav", "Alex.wav"), result.unusable)
             hide("Reader").assertIsOn()
         }
         val saved = settings().current.value.speakerProfiles
