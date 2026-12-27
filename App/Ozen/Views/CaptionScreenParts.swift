@@ -136,7 +136,7 @@ struct CaptionRow: View {
             }
             .padding(.leading, Self.margin)
             .background(alignment: .leading) {
-                if !segment.isCommitted {
+                if !segment.isSettled {
                     Capsule()
                         .fill(display.theme == .highContrast ? Color.white : Color.green.readable(on: theme.colorScheme))
                         .frame(width: 3)

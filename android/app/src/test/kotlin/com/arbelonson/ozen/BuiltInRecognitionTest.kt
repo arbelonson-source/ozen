@@ -1,12 +1,44 @@
 package com.arbelonson.ozen
 
 import android.speech.SpeechRecognizer
+import com.arbelonson.ozen.core.CaptionStabilizer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class BuiltInRecognitionTest {
+    @Test
+    fun `a restart without a final result keeps the unfinished caption`() {
+        val lines = BuiltInLines()
+        val captions = CaptionStabilizer()
+        lines.startSession()
+        captions.ingest(lines.token("Meet at", false, 1.0))
+        lines.startSession()
+        assertFalse(lines.heardInSession)
+        captions.ingest(lines.token("Bring", false, 1.1))
+        assertEquals(listOf("Meet at", "Bring"), captions.segments.map { it.text })
+        captions.ingest(lines.token("Bring a coat", true, 1.3, 0.8f))
+        captions.commitAll()
+        val saved = captions.segments.filter { it.isCommitted }
+        assertEquals(2, saved.size)
+        assertTrue(saved.first().text.startsWith("Meet at"))
+        assertEquals("Bring a coat", saved.last().text)
+        assertEquals(0.8f, saved.last().confidence)
+    }
+
+    @Test
+    fun `partial updates share a line until the recognizer finishes a segment`() {
+        val lines = BuiltInLines()
+        lines.startSession()
+        val first = lines.token("Meet", false, 1.0)
+        assertTrue(lines.heardInSession)
+        assertEquals(first.utteranceID, lines.token("Meet at six", true, 1.1).utteranceID)
+        assertTrue(lines.heardInSession)
+        assertNotEquals(first.utteranceID, lines.token("See you", true, 1.2).utteranceID)
+    }
+
     private val languages = OnDeviceLanguages(
         installed = listOf("en-US"),
         downloading = listOf("fr-FR"),

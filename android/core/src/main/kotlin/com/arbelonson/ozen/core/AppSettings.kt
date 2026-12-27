@@ -28,6 +28,12 @@ class SpeakerProfile(
     val id: UUID = UUID.randomUUID(),
     var name: String,
     var embedding: FloatArray,
+    /**
+     * The person asked not to be captioned (they read the captions aloud).
+     * Kept on each print, and written only when on: a file with nobody
+     * hidden is the same as before the choice existed.
+     */
+    var hidden: Boolean = false,
 ) {
     /**
      * A voice print that can be compared and written back to disk: JSON
@@ -47,30 +53,35 @@ class SpeakerProfile(
      */
     internal val withCurrentVoicePrint: SpeakerProfile
         get() = if (embedding.size == voicePrintLength + 1) {
-            SpeakerProfile(id, name, embedding.copyOfRange(1, embedding.size))
+            SpeakerProfile(id, name, embedding.copyOfRange(1, embedding.size), hidden)
         } else {
             this
         }
 
-    fun copy(id: UUID = this.id, name: String = this.name, embedding: FloatArray = this.embedding) =
-        SpeakerProfile(id, name, embedding.copyOf())
+    fun copy(id: UUID = this.id, name: String = this.name, embedding: FloatArray = this.embedding, hidden: Boolean = this.hidden) =
+        SpeakerProfile(id, name, embedding.copyOf(), hidden)
 
     override fun equals(other: Any?): Boolean =
-        other is SpeakerProfile && id == other.id && name == other.name && embedding.contentEquals(other.embedding)
+        other is SpeakerProfile && id == other.id && name == other.name && embedding.contentEquals(other.embedding) && hidden == other.hidden
 
-    override fun hashCode(): Int = (id.hashCode() * 31 + name.hashCode()) * 31 + embedding.contentHashCode()
+    override fun hashCode(): Int = ((id.hashCode() * 31 + name.hashCode()) * 31 + embedding.contentHashCode()) * 31 + hidden.hashCode()
 
-    override fun toString(): String = "SpeakerProfile($id, $name, ${embedding.toList()})"
+    override fun toString(): String = "SpeakerProfile($id, $name, ${embedding.toList()}, hidden=$hidden)"
 
     internal fun toJsonObject(): JsonObject = buildJsonObject {
         put("id", settingsUuidText(id))
         put("name", name)
         put("embedding", JsonArray(embedding.map { settingsFloat(it) }))
+        if (hidden) put("hidden", true)
     }
 
     companion object {
         /** How many numbers a voice print from the MFCC embedder has. */
         const val voicePrintLength = 12
+
+        /** One more print of the person called [name], hidden when they are. */
+        fun another(name: String, embedding: FloatArray, among: List<SpeakerProfile>): SpeakerProfile =
+            SpeakerProfile(name = name, embedding = embedding, hidden = SavedSpeaker.grouping(among).any { it.name == name && it.isHidden })
 
         internal fun fromElement(element: JsonElement): SpeakerProfile? {
             val container = element as? JsonObject ?: return null
@@ -82,7 +93,7 @@ class SpeakerProfile(
             for ((index, number) in numbers.withIndex()) {
                 embedding[index] = number.settingsFloat() ?: return null
             }
-            return SpeakerProfile(id, name, embedding)
+            return SpeakerProfile(id, name, embedding, container.lenientBoolean("hidden") ?: false)
         }
     }
 }
@@ -95,7 +106,15 @@ class SpeakerProfile(
  * covers every print: renaming just one left the other to bring the old
  * name back on the next launch.
  */
-data class SavedSpeaker(val name: String, val profileIDs: List<UUID>) {
+data class SavedSpeaker(
+    val name: String,
+    val profileIDs: List<UUID>,
+    /**
+     * Every print is hidden. One that isn't (a hidden and a shown person
+     * joined into one) shows them: hiding somebody else's words is worse.
+     */
+    val isHidden: Boolean = false,
+) {
     val id: String get() = name
 
     companion object {
@@ -107,7 +126,8 @@ data class SavedSpeaker(val name: String, val profileIDs: List<UUID>) {
                 if (ids[profile.name] == null) order.add(profile.name)
                 ids.getOrPut(profile.name) { mutableListOf() }.add(profile.id)
             }
-            return order.map { SavedSpeaker(it, ids[it] ?: emptyList()) }
+            val shown = profiles.filter { !it.hidden }.mapTo(HashSet()) { it.name }
+            return order.map { SavedSpeaker(it, ids[it] ?: emptyList(), isHidden = it !in shown) }
         }
     }
 }

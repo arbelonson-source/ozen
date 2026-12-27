@@ -1020,7 +1020,7 @@ struct TranscriptHistoryTests {
         let starred = try store.toggleStar(segmentID: ids[0], inSession: id)
         #expect(starred == true)
         let lines = try rawSegments(url)
-        #expect(lines.count == 3)
+        try #require(lines.count == 3)
         #expect(lines[0]["isStarred"] as? Bool == true)
         #expect(lines[1]["text"] == nil)
     }

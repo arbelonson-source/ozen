@@ -1171,8 +1171,11 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText("Names and special words").performScrollTo()
         compose.onNode(hasText("Names and special words") and hasText("1")).assertExists()
 
-        compose.onNodeWithText("Names and special words").performClick()
-        val word = compose.onNode(hasText("Dr. Levi") and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)).fetchSemanticsNode()
+        // The keyboard may still be sliding in, and a touch aimed at the row then lands beside it.
+        compose.onNodeWithText("Names and special words").performSemanticsAction(SemanticsActions.OnClick)
+        val drLevi = hasText("Dr. Levi") and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)
+        compose.waitUntil(5_000) { compose.onAllNodes(drLevi).fetchSemanticsNodes().isNotEmpty() }
+        val word = compose.onNode(drLevi).fetchSemanticsNode()
         val delete = word.config[SemanticsActions.CustomActions].single { it.label == "Delete" }
         compose.runOnUiThread { delete.action() }
         compose.waitUntil(5_000) { app.settings.current.value.vocabulary.isEmpty() }

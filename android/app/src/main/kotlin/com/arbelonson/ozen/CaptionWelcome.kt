@@ -148,7 +148,7 @@ private fun WelcomeSignal(mode: CaptionWelcome, status: PhasePresentation, look:
         animateColorAsState(accent, tween(duration), label = "signal center") to
             animateColorAsState(edge, tween(duration), label = "signal edge")
     }
-    val showWave = mode == CaptionWelcome.Listening || mode == CaptionWelcome.Preparing
+    val showWave = mode == CaptionWelcome.Listening
     val waveScale by animateFloatAsState(if (showWave) 1f else 0.06f, tween(duration), label = "signal rest")
     val entrance = remember { Animatable(if (reduced) 1f else 0f) }
     LaunchedEffect(reduced) {

@@ -259,7 +259,7 @@ class EmbeddingClustererTest {
     }
 
     @Test
-    fun `only so many ended voices are remembered for labels`() {
+    fun `only so many ended voices are kept, and a line of an older one still shows its number`() {
         val clusterer = EmbeddingClusterer(similarityThreshold = 0.99f)
         val oldest = clusterer.assign(floatArrayOf(1f, 0f))
         clusterer.startNewConversation()
@@ -267,8 +267,10 @@ class EmbeddingClustererTest {
             clusterer.assign(floatArrayOf((index + 2).toFloat(), 1f))
             clusterer.startNewConversation()
         }
-        assertEquals(EmbeddingClusterer.unknownSpeakerName, clusterer.displayName(oldest))
         assertTrue(clusterer.clusters.isEmpty())
+        clusterer.nameCluster(id = oldest, name = "Dana")
+        assertTrue(clusterer.clusters.isEmpty())
+        assertEquals(EmbeddingClusterer.genericName(1), clusterer.displayName(oldest))
     }
 
     @Test

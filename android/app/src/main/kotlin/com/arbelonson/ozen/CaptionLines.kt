@@ -504,7 +504,7 @@ private fun CaptionLineWords(
             if (dots) drawDoubtDots(it, colour)
         }
     }
-    val pending = if (line.isFinal) Modifier else Modifier.drawBehind {
+    val pending = if (line.isSettled) Modifier else Modifier.drawBehind {
         drawPendingMarker(if (look.boxesNumbers) look.numberText else OzenColors.statusGood(dark = !look.isLight))
     }
     Row(modifier = Modifier.fillMaxWidth().then(pending)) {

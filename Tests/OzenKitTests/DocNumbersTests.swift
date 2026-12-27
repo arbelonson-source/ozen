@@ -109,15 +109,19 @@ struct DocNumbersTests {
         #expect(readme.contains("\(word(languages, capitalized: true)) interface languages"))
     }
 
-    @Test("a sideloaded install: warned two days ahead, reminded the day before in daytime")
+    @Test("The setup guides describe the warning window and the earliest expiry after a daytime reminder")
     func installExpiry() throws {
         let readme = try doc("README.md"), guide = try doc("docs/troubleshooting.md")
         let days = Int(InstallExpiry.warnAheadSeconds / 86_400)
-        #expect(readme.contains("\(word(days)) days ahead"))
-        #expect(guide.contains("\(word(days, capitalized: true)) days before, the caption screen says when"))
+        let hours = Int(InstallExpiry.reminderAheadSeconds / 3_600)
+        for text in [readme, guide] {
+            #expect(text.contains("during the last \(word(days)) days"))
+            #expect(text.contains("at least \(hours) hours before expiry"))
+        }
         #expect(InstallExpiry.reminderAheadSeconds == 86_400)
         #expect(InstallExpiry.reminderHours.lowerBound >= 8 && InstallExpiry.reminderHours.upperBound <= 21)
-        #expect(readme.contains("a reminder notification the day before, in daytime"))
+        #expect(readme.contains("a daytime notification"))
+        #expect(guide.contains("a daytime reminder"))
     }
 
     @Test("the home computer, the better-model offer, voices and the voice levels in the report")
