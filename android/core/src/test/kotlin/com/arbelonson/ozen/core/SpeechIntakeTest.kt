@@ -49,13 +49,16 @@ class SpeechIntakeTest {
     }
 
     @Test
-    fun `a cut inside a long line keeps the speech after it, starting at the next whole chunk of speech`() {
+    fun `speech left by a cut starts at the first retained sample even inside a chunk`() {
         val intake = intake("ssss.")
         intake.drop(2 * chunk + 100)
-        assertEquals(SpeechIntake.Status(3 * chunk - 100, chunk - 100, 2 * chunk - 100, false), intake.status())
+        assertEquals(SpeechIntake.Status(3 * chunk - 100, 0, 2 * chunk - 100, false), intake.status())
         intake.drop(chunk)
-        assertNull(intake.status().firstSpeechStart)
+        assertEquals(0, intake.status().firstSpeechStart)
         assertEquals(chunk - 100, intake.status().lastSpeechEnd)
+        val gap = intake("s.s")
+        gap.drop(chunk + 100)
+        assertEquals(chunk - 100, gap.status().firstSpeechStart)
     }
 
     @Test

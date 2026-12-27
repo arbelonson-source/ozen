@@ -12,7 +12,7 @@ public final class SpeechIntake: @unchecked Sendable {
     private let lock = NSLock()
     private let progress: UndecodedSpeechFlag?
     private var samples: [Float] = []
-    private var speechStarts: [Int] = []
+    private var speechChunks: [Range<Int>] = []
     private var lastSpeechEnd: Int?
     private var lastLoudEnd: Int?
     private var pauses: [(end: Int, resume: Int)] = []
@@ -42,7 +42,7 @@ public final class SpeechIntake: @unchecked Sendable {
                    start - end >= pauseSamples - VoiceEvidence.chunkSamples {
                     pauses.append((end, start))
                 }
-                speechStarts.append(start)
+                speechChunks.append(start..<samples.count)
                 lastSpeechEnd = samples.count
                 lastLoudEnd = samples.count
             }
@@ -91,7 +91,7 @@ public final class SpeechIntake: @unchecked Sendable {
 
     public func status() -> Status {
         lock.withLock {
-            Status(count: samples.count, firstSpeechStart: speechStarts.first, lastSpeechEnd: lastSpeechEnd, finished: finished, pauses: pauses.map(\.end))
+            Status(count: samples.count, firstSpeechStart: speechChunks.first?.lowerBound, lastSpeechEnd: lastSpeechEnd, finished: finished, pauses: pauses.map(\.end))
         }
     }
 
@@ -106,7 +106,11 @@ public final class SpeechIntake: @unchecked Sendable {
             let dropped = min(max(count, 0), samples.count)
             samples.removeFirst(dropped)
             evidence?.drop(prefix: dropped)
-            speechStarts = speechStarts.compactMap { $0 >= dropped ? $0 - dropped : nil }
+            // A cut can leave private speech before the next whole chunk.
+            speechChunks = speechChunks.compactMap { chunk in
+                guard chunk.upperBound > dropped else { return nil }
+                return max(0, chunk.lowerBound - dropped)..<(chunk.upperBound - dropped)
+            }
             pauses = pauses.compactMap { $0.end > dropped ? ($0.end - dropped, $0.resume - dropped) : nil }
             held = nil
             if let end = lastSpeechEnd {
