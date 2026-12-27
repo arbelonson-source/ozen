@@ -12,9 +12,9 @@ import android.os.Build
 import android.os.IBinder
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelSwitch
+import com.arbelonson.ozen.core.errorGuardedScope
 import com.arbelonson.ozen.core.tr
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
  */
 class ModelDownloadService : Service() {
     private val models get() = (application as OzenApplication).captions.phoneModels
-    private val scope = MainScope()
+    private val scope = errorGuardedScope { giveUp(it) }
     private var watching: Job? = null
     private var renewing: Job? = null
     private var wake: DownloadWakeLock? = null
@@ -37,16 +37,32 @@ class ModelDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        running = true
-        getSystemService(NotificationManager::class.java).cancel(ENDED_NOTIFICATION_ID)
-        if (wake == null) wake = DownloadWakeLock.of(this)
-        val shown = notification(this, models.switching.value)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, shown, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            } else {
-                startForeground(NOTIFICATION_ID, shown)
+        if (intent?.action == ACTION_CANCEL) {
+            models.cancelDownload()
+            finish()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_RETRY) intent.getStringExtra(EXTRA_FILE)?.let { models.retryDownload(it) }
+        val shown = try {
+            running = true
+            getSystemService(NotificationManager::class.java).cancel(ENDED_NOTIFICATION_ID)
+            if (wake == null) wake = DownloadWakeLock.of(this)
+            progressNotification(this, models.switching.value)
+        } catch (error: Exception) {
+            try {
+                enterForeground(plainNotification(this))
+            } catch (fallback: Exception) {
+                // Without a valid notification Android can still end the process.
+                // Record both failures and stop immediately, without starting any jobs.
+                runCatching { reportError(application as OzenApplication, fallback) }
+                runCatching { reportError(application as OzenApplication, error) }
+                return foregroundRefused()
             }
+            runCatching { giveUp(error) }
+            return START_NOT_STICKY
+        }
+        try {
+            enterForeground(shown)
         } catch (_: SecurityException) {
             return foregroundRefused()
         } catch (_: IllegalStateException) {
@@ -57,6 +73,22 @@ class ModelDownloadService : Service() {
         // stay on one for longer than the lock's time limit, this renews it.
         if (renewing == null) renewing = scope.launch { wake?.keepUp { models.switching.value } }
         return START_NOT_STICKY
+    }
+
+    private fun enterForeground(shown: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, shown, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, shown)
+        }
+    }
+
+    private fun giveUp(error: Throwable) {
+        try {
+            reportError(application as OzenApplication, error)
+        } finally {
+            finish()
+        }
     }
 
     private fun foregroundRefused(): Int {
@@ -78,7 +110,7 @@ class ModelDownloadService : Service() {
             wakeLockHeld = wake?.held == true
             if (state.keepsServiceUp) {
                 if (state != posted) {
-                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(this, state))
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, progressNotification(this, state))
                     posted = state
                 }
                 delay(UPDATE_MILLISECONDS)
@@ -95,8 +127,6 @@ class ModelDownloadService : Service() {
 
     /** Android 15 caps how long a data sync service may run in a day; the download goes on as it would without one. */
     override fun onTimeout(startId: Int, fgsType: Int) = finish()
-
-    override fun onTaskRemoved(rootIntent: Intent?) = finish()
 
     override fun onDestroy() {
         running = false
@@ -115,8 +145,14 @@ class ModelDownloadService : Service() {
 
     companion object {
         const val CHANNEL_ID = "model-download"
+        private const val FALLBACK_CHANNEL_ID = "model-download-fallback"
         const val NOTIFICATION_ID = 2
         const val ENDED_NOTIFICATION_ID = 3
+        const val ACTION_CANCEL = "com.arbelonson.ozen.action.CANCEL_MODEL_DOWNLOAD"
+        const val ACTION_RETRY = "com.arbelonson.ozen.action.RETRY_MODEL_DOWNLOAD"
+        const val EXTRA_FILE = "com.arbelonson.ozen.extra.MODEL_FILE"
+        private const val CANCEL_REQUEST = 3
+        private const val RETRY_REQUEST = 4
         private const val UPDATE_MILLISECONDS = 1_000L
         private const val QUIET_MILLISECONDS = 1_000L
 
@@ -136,7 +172,11 @@ class ModelDownloadService : Service() {
             false
         }
 
-        private fun channel(context: Context) {
+        @Volatile internal var reportError: (OzenApplication, Throwable) -> Unit = { app, error ->
+            app.captions.noteUnrelatedError(error)
+        }
+
+        @Volatile internal var channel: (Context) -> Unit = { context ->
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(downloadChannel())
         }
 
@@ -144,6 +184,36 @@ class ModelDownloadService : Service() {
 
         private fun open(context: Context): PendingIntent =
             PendingIntent.getActivity(context, 2, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+
+        internal fun cancelIntent(context: Context): PendingIntent = PendingIntent.getService(
+            context, CANCEL_REQUEST, Intent(context, ModelDownloadService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        internal fun retryIntent(context: Context, file: String): PendingIntent = PendingIntent.getForegroundService(
+            context, RETRY_REQUEST, Intent(context, ModelDownloadService::class.java).setAction(ACTION_RETRY).putExtra(EXTRA_FILE, file),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        private fun action(title: String, intent: PendingIntent) = Notification.Action.Builder(null, title, intent).build()
+
+        @Volatile internal var progressNotification: (Context, PhoneModelSwitch) -> Notification = { context, state -> notification(context, state) }
+
+        private fun plainNotification(context: Context): Notification {
+            // Channel setup itself may have failed. Keep this independent of
+            // the progress channel and its translated name.
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val id = try {
+                manager.createNotificationChannel(NotificationChannel(FALLBACK_CHANNEL_ID, "Ozen", NotificationManager.IMPORTANCE_LOW))
+                FALLBACK_CHANNEL_ID
+            } catch (error: Exception) {
+                // A phone that refuses new channels may still have a usable one.
+                manager.getNotificationChannel(CHANNEL_ID)?.id ?: throw error
+            }
+            return Notification.Builder(context, id)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("Ozen")
+                .build()
+        }
 
         internal fun notification(context: Context, state: PhoneModelSwitch): Notification {
             channel(context)
@@ -154,6 +224,7 @@ class ModelDownloadService : Service() {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_PROGRESS)
+                .addAction(action(tr("ביטול", "Cancel"), cancelIntent(context)))
             when (state) {
                 is PhoneModelSwitch.Downloading -> {
                     val percent = (state.fraction * 100).toInt()
@@ -184,14 +255,15 @@ class ModelDownloadService : Service() {
                 else -> return null
             }
             channel(context)
-            return Notification.Builder(context, CHANNEL_ID)
+            val builder = Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_notify_error)
                 .setContentTitle(state.modelName() ?: "Ozen")
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(open(context))
                 .setAutoCancel(true)
-                .build()
+            if (state is PhoneModelSwitch.Failed) builder.addAction(action(tr("נסו שוב", "Try again"), retryIntent(context, state.file)))
+            return builder.build()
         }
 
         private fun PhoneModelSwitch.modelName(): String? = when (this) {

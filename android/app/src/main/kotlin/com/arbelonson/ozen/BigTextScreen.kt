@@ -2,8 +2,9 @@ package com.arbelonson.ozen
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -26,9 +28,10 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,24 +50,28 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.arbelonson.ozen.core.tr
+import com.arbelonson.ozen.ui.OzenSpacing
 
 /**
  * Words in letters big enough to read across a table, as on the iPhone.
- * Where captions can't keep up, the other person types on her phone and
- * she reads it here; and what she typed can be turned upside down to her,
- * so the person facing her reads it instead of hearing it. It edits the
- * Say screen's own field, so nothing typed on either is lost on the other.
+ * Both people can use the Say screen's draft. Flipping the message lets
+ * the person opposite read it without turning the phone around.
  * Clear can be taken back with Restore until something new is typed.
  */
 @Composable
@@ -76,14 +83,24 @@ internal fun BigTextScreen(
     canSpeak: Boolean,
     onSpeak: () -> Unit,
     onClose: () -> Unit,
+    notSpoken: Boolean = false,
+    onTryAgain: () -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     var flipped by rememberSaveable { mutableStateOf(false) }
     var cleared by rememberSaveable { mutableStateOf<String?>(null) }
+    var hadSpeakWhenCleared by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val empty = text.isBlank()
-    // Never smaller than her own captions, which can be set larger.
-    val words = TextStyle(color = look.text, fontSize = maxOf(FONT_SIZE, captionSize).sp, fontWeight = FontWeight.Bold)
+    // Never smaller than the chosen caption size.
+    val words = TextStyle(
+        color = look.text,
+        fontSize = maxOf(FONT_SIZE, captionSize).sp,
+        fontWeight = FontWeight.Bold,
+        lineHeight = 1.25.em,
+        textDirection = TextDirection.Content,
+    )
+    val lineHeight = with(LocalDensity.current) { words.fontSize.toDp() * words.lineHeight.value }
     val focus = remember { FocusRequester() }
     // Opened on what the Say pad holds, or given it back by Restore: typing
     // goes on after it, where a plain text field would put it in front. Text
@@ -105,10 +122,14 @@ internal fun BigTextScreen(
             // against the buttons with the rest of the screen blank above it.
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().rotate(180f)) {
                 Box(
-                    modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().heightIn(min = maxHeight).padding(24.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().heightIn(min = maxHeight)
+                        .padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text, style = words)
+                    Text(
+                        text, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                        style = words.copy(lineBreak = LineBreak.Heading),
+                    )
                 }
             }
         } else {
@@ -126,12 +147,19 @@ internal fun BigTextScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(24.dp)
+                    .padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit)
                     .focusRequester(focus)
                     .semantics { contentDescription = tr("טקסט גדול", "Big text") },
                 decorationBox = { field ->
                     Box {
-                        if (empty) Text(tr("כתבו כאן…", "Type here…"), style = words.copy(color = look.pendingText))
+                        if (empty) {
+                            Text(
+                                tr("כתבו כאן…", "Type here…"),
+                                style = words.copy(color = look.pendingText),
+                                maxLines = 2,
+                                autoSize = TextAutoSize.StepBased(minFontSize = 20.sp, maxFontSize = words.fontSize),
+                            )
+                        }
                         field()
                     }
                 },
@@ -140,6 +168,7 @@ internal fun BigTextScreen(
         // As on the iPhone, a screen reader hears what flipping is for.
         val flipHint = tr("היפוך הטקסט כדי שמי שיושב מולכם יוכל לקרוא אותו", "Flip the text so the person sitting across from you can read it")
         val clear = {
+            hadSpeakWhenCleared = canSpeak
             cleared = BigTextClear.cleared(text, cleared)
             onText("")
             flipped = false
@@ -147,52 +176,141 @@ internal fun BigTextScreen(
                 ScreenReader.announce(context, tr("הטקסט נוקה. אפשר לשחזר אותו", "Text cleared. It can be restored"))
             }
         }
-        val previous = cleared
+        val previous = cleared?.takeIf { BigTextClear.restorable(text, it) }
+        // An empty draft falls back to the interface language, which may have
+        // a different voice available. Keep the same controls until the next edit.
+        val showSpeak = if (previous != null) hadSpeakWhenCleared else canSpeak
+        val clearTitle = tr("ניקוי", "Clear")
+        val restoreTitle = tr("שחזור", "Restore")
+        val backTitle = tr("חזרה", "Back")
+        val flipTitle = tr("היפוך", "Flip")
         val buttons = buildList<BigAction> {
             // Clear is disabled once the text is gone, so Restore takes its
             // place, as on the iPhone: one more button would squeeze the rest.
-            if (previous != null && BigTextClear.restorable(text, previous)) {
-                add(BigAction(Icons.AutoMirrored.Rounded.Undo, tr("שחזור", "Restore"), null, { onText(previous); cleared = null }))
+            if (previous != null) {
+                add(BigAction(Icons.AutoMirrored.Rounded.Undo, restoreTitle, null, { onText(previous); cleared = null }, clearTitle, primary = true))
             } else {
-                add(BigAction(Icons.Rounded.Delete, tr("ניקוי", "Clear"), null, clear.takeUnless { empty }))
+                add(BigAction(Icons.Rounded.Delete, clearTitle, null, clear.takeUnless { empty }, restoreTitle))
             }
             add(
                 BigAction(
-                    if (flipped) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Flip,
-                    if (flipped) tr("חזרה", "Back") else tr("היפוך", "Flip"),
+                    if (flipped) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.SwapVert,
+                    if (flipped) backTitle else flipTitle,
                     flipHint.takeUnless { flipped },
                     { flipped = !flipped }.takeUnless { empty },
+                    if (flipped) flipTitle else backTitle,
+                    primary = true,
                 ),
             )
-            if (canSpeak) add(BigAction(Icons.AutoMirrored.Rounded.VolumeUp, tr("השמעה", "Speak"), null, onSpeak.takeUnless { empty }))
+            if (showSpeak) add(BigAction(Icons.AutoMirrored.Rounded.VolumeUp, tr("השמעה", "Speak"), null, onSpeak.takeUnless { empty }))
             add(BigAction(Icons.Rounded.Close, tr("סגירה", "Close"), null, onClose))
         }
-        if (canSpeak) Column(Modifier.padding(horizontal = 16.dp)) { MediaVolumeNotice() }
-        HorizontalDivider(color = look.chrome.copy(alpha = 0.2f))
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            for (button in buttons) {
-                val tint = look.chrome.copy(alpha = if (button.action != null) 1f else 0.38f)
+        if (notSpoken || showSpeak) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 64.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = button.action != null, role = Role.Button, onClickLabel = button.hint) { button.action?.invoke() }
-                        .padding(horizontal = 4.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                    Modifier.fillMaxWidth().heightIn(max = maxHeight / 3)
+                        .background(if (look.isLight) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainer)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = OzenSpacing.Page),
                 ) {
-                    Icon(button.icon, contentDescription = null, tint = tint)
-                    Text(button.title, color = tint, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 14.sp))
+                    if (notSpoken) NotSpokenNotice(look.text, onTryAgain)
+                    if (showSpeak) MediaVolumeNotice()
+                }
+            }
+        }
+        HorizontalDivider(color = look.chrome.copy(alpha = 0.35f))
+        BigTextControls(buttons, look, lineHeight)
+    }
+}
+
+@Composable
+private fun BigTextControls(buttons: List<BigAction>, look: CaptionTheme, lineHeight: Dp) {
+    val style = MaterialTheme.typography.labelLarge
+    val density = LocalDensity.current
+    val minimum = with(density) { OzenSpacing.MinTouch.roundToPx() }
+    val pad = with(density) { 2 * 4.dp.roundToPx() }
+    val measurer = rememberTextMeasurer(cacheSize = 16)
+    val compact = style.copy(fontSize = 12.sp)
+    fun width(title: String, labelStyle: TextStyle) = measurer.measure(title, labelStyle, softWrap = false).size.width
+    // Leave room for both names so Clear and Flip stay under the same finger.
+    val widths = buttons.map { button ->
+        fun slot(labelStyle: TextStyle): Int {
+            val label = maxOf(width(button.title, labelStyle), button.alternateTitle?.let { width(it, labelStyle) } ?: 0)
+            return maxOf(minimum, label + pad + 1)
+        }
+        slot(compact)..slot(style)
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = OzenSpacing.Unit, vertical = 4.dp)) {
+        val room = constraints.maxWidth
+        val labelColumns = when {
+            widths.sumOf { it.first } <= room -> buttons.size
+            widths.chunked(2).all { row -> row.sumOf { it.first } <= room } -> 2
+            else -> 1
+        }
+        // This height already excludes the keyboard and any speech warning.
+        // Keep a line of the message before spending space on a second row.
+        val rows = (buttons.size + labelColumns - 1) / labelColumns
+        val labelHeight = with(density) { style.lineHeight.toDp() }
+        val rowHeight = maxOf(OzenSpacing.MinTouch, labelHeight + 8.dp)
+        val available = maxHeight - lineHeight - OzenSpacing.Unit * 2
+        val iconsOnly = rows > 1 && (rowHeight * rows > available || widths.any { it.first > room })
+        val stackedHeight = labelHeight + 24.dp + 4.dp + OzenSpacing.Unit * 2
+        val showIcons = iconsOnly || (rows == 1 && available >= stackedHeight)
+        val columns = if (iconsOnly) buttons.size else labelColumns
+        Column {
+            buttons.indices.chunked(columns).forEach { row ->
+                val sizes = row.map { if (iconsOnly) minimum..minimum else widths[it] }
+                val labelStyle = when {
+                    iconsOnly -> null
+                    sizes.sumOf { it.last } <= room -> style
+                    else -> compact
+                }
+                val slots = captionToolWidths(maxOf(room, minimum * row.size), sizes)
+                val scroll = if (minimum * row.size > room) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+                Row(scroll, verticalAlignment = Alignment.CenterVertically) {
+                    row.forEachIndexed { slot, index ->
+                        val slotWidth = with(density) { slots[slot].toDp() }
+                        BigTextButton(buttons[index], look, showIcons, labelStyle, Modifier.width(slotWidth))
+                    }
                 }
             }
         }
     }
 }
 
-private class BigAction(val icon: ImageVector, val title: String, val hint: String?, val action: (() -> Unit)?)
+@Composable
+private fun BigTextButton(button: BigAction, look: CaptionTheme, showIcon: Boolean, labelStyle: TextStyle?, modifier: Modifier) {
+    val enabled = button.action != null
+    val tint = look.chrome.copy(alpha = if (enabled) 1f else 0.6f)
+    val stacked = showIcon && labelStyle != null
+    val shape = MaterialTheme.shapes.medium
+    val highlight = if (enabled && button.primary) {
+        Modifier.background(look.chrome.copy(alpha = 0.12f)).border(1.dp, look.chrome.copy(alpha = 0.55f), shape)
+    } else Modifier
+    Column(
+        modifier = modifier
+            .heightIn(min = if (stacked) 64.dp else OzenSpacing.MinTouch)
+            .clip(shape)
+            .then(highlight)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = button.hint) { button.action?.invoke() }
+            .padding(horizontal = 4.dp, vertical = if (stacked) OzenSpacing.Unit else 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+    ) {
+        if (showIcon) Icon(button.icon, contentDescription = if (labelStyle == null) button.title else null, tint = tint)
+        if (labelStyle != null) {
+            Text(button.title, modifier = Modifier.fillMaxWidth(), style = labelStyle, color = tint, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+private class BigAction(
+    val icon: ImageVector,
+    val title: String,
+    val hint: String?,
+    val action: (() -> Unit)?,
+    val alternateTitle: String? = null,
+    val primary: Boolean = false,
+)
 
 private const val FONT_SIZE = 52.0

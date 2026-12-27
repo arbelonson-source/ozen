@@ -5,7 +5,27 @@ public enum HomeServerCodeStore {
     private static let service = "com.arbelonson.ozen.homeserver"
     private static let account = "pairing-code"
 
+    #if DEBUG
+    private final class ShownCode: @unchecked Sendable {
+        private let lock = NSLock()
+        private var code: String?
+        var value: String? {
+            get { lock.lock(); defer { lock.unlock() }; return code }
+            set { lock.lock(); defer { lock.unlock() }; code = newValue }
+        }
+    }
+
+    private static let shown = ShownCode()
+
+    public static func showForScreenshots(_ key: String?) {
+        shown.value = key
+    }
+    #endif
+
     public static func read() -> String? {
+        #if DEBUG
+        if let key = shown.value { return key }
+        #endif
         var query = baseQuery
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -21,10 +41,26 @@ public enum HomeServerCodeStore {
     public static func save(_ key: String) -> Bool {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            SecItemDelete(baseQuery as CFDictionary)
+            remove()
             return true
         }
-        let data = Data(trimmed.utf8)
+        let saved = write(Data(trimmed.utf8))
+        if saved { forgetShownCode() }
+        return saved
+    }
+
+    public static func remove() {
+        forgetShownCode()
+        SecItemDelete(baseQuery as CFDictionary)
+    }
+
+    private static func forgetShownCode() {
+        #if DEBUG
+        shown.value = nil
+        #endif
+    }
+
+    private static func write(_ data: Data) -> Bool {
         let updateStatus = SecItemUpdate(baseQuery as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if updateStatus == errSecSuccess { return true }
         guard updateStatus == errSecItemNotFound else { return false }
@@ -32,10 +68,6 @@ public enum HomeServerCodeStore {
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
-    }
-
-    public static func remove() {
-        SecItemDelete(baseQuery as CFDictionary)
     }
 
     private static var baseQuery: [String: Any] {

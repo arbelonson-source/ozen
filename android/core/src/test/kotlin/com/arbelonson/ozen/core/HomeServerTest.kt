@@ -29,7 +29,7 @@ class HomeServerTest {
         val launcher = repositoryFile("server/${HomeServer.SETUP_FILE_NAME}").readText(Charsets.UTF_8)
         assertEquals(HomeServer.SETUP_FILE_NAME, HomeServer.setupDownload.path.substringAfterLast('/'))
         assertEquals("https://github.com/arbelonson-source/ozen/releases/latest/download/Ozen-Home-Setup.cmd", HomeServer.setupDownload.toString())
-        assertTrue(release.contains("cp server/${HomeServer.SETUP_FILE_NAME} ."))
+        assertTrue(release.contains("bash scripts/stamp-home-setup.sh server/${HomeServer.SETUP_FILE_NAME} \"\$TAG\" ozen-home-server.zip ${HomeServer.SETUP_FILE_NAME}"))
         assertTrue(release.contains("gh release create \"\$TAG\" Ozen.ipa ozen-home-server.zip ${HomeServer.SETUP_FILE_NAME}"))
         assertTrue(release.contains("zip -q ../ozen-home-server.zip") && release.contains("setup-windows.ps1"))
         assertTrue(launcher.contains("/releases/latest/download/ozen-home-server.zip"))
@@ -232,7 +232,8 @@ class HomeServerTest {
         )) {
             assertEquals(whole, HomeServerPairing.from(URI(link)), link)
         }
-        assertEquals("192.168.1.20", HomeServerPairing.from(URI("ozen:pair?address=192.168.1.20&code=example-code-123"))?.address)
+        assertEquals("wss://desktop.tail.ts.net", HomeServerPairing.from(URI("ozen:pair?address=wss://desktop.tail.ts.net&code=example-code-123"))?.address)
+        assertTrue(HomeServerPairing.isRefusedLink(URI("ozen:pair?address=192.168.1.20&code=example-code-123")))
         for (link in listOf(
             "ozen:pair?address=wss://192.168.1.20:8766&code=",
             "ozen:pair?address=ws://8.8.8.8:8765&code=example-code-123",
@@ -255,7 +256,7 @@ class HomeServerTest {
             assertNull(HomeServerPairing.from(URI(link)), link)
             assertTrue(HomeServerPairing.isPairingLink(URI(link)), link)
         }
-        assertNull(HomeServerPairing.from(URI("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123"))?.pin)
+        assertNull(assertNotNull(HomeServerPairing.from(URI("ozen://pair?address=wss://desktop.tail.ts.net&code=example-code-123"))).pin)
     }
 
     @Test
@@ -444,7 +445,7 @@ class HomeServerTest {
 
     @Test
     fun `a computer that answered wrongly has one plain message, never check that it is on`() {
-        val wrong = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, HomeServer.ANSWERED_WRONGLY_PREFIX + "server said busy")
+        val wrong = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, HomeServer.ANSWERED_WRONGLY_PREFIX + "server said bad_request hello expected")
         val down = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, "no answer")
         assertTrue(HomeServer.answeredWrongly(wrong))
         assertFalse(HomeServer.answeredWrongly(down) || HomeServer.answeredWrongly(null))

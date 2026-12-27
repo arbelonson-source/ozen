@@ -35,6 +35,9 @@ final class RecordingHostFake: RecordingTranscribeHost {
 
     func installedModelVariants() -> Set<String> { installed }
 
+    var deviceMemoryBytes: Int64?
+    var deviceModelCheck: DeviceModelCheck?
+
     func networkConditions() -> NetworkConditions? { network }
 
     func toggleCaptionsPause() async {

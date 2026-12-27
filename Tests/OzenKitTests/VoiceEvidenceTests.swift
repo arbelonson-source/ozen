@@ -16,6 +16,19 @@ struct VoiceEvidenceTests {
         }
     }
 
+    @Test("the last unscored samples are scored only when asked")
+    func unscoredTail() {
+        let recorder = Recorder([0, 0.9])
+        var evidence = VoiceEvidence(score: recorder.score)
+        evidence.append([Float](repeating: 0.2, count: chunk))
+        evidence.append([Float](repeating: 0.2, count: 100))
+        #expect(evidence.hasVoice(inFirst: chunk + 100) == false)
+        #expect(evidence.hasVoice(inFirst: chunk + 100, countUnscoredSound: true) == true)
+        #expect(evidence.hasVoice(inFirst: chunk + 100, countUnscoredSound: true) == true)
+        #expect(recorder.inputs.count == 2)
+        #expect(evidence.hasVoice(inFirst: chunk, countUnscoredSound: true) == false)
+    }
+
     @Test("noise only: no voice")
     func noise() {
         let recorder = Recorder([0.1, 0.2, 0.3])
@@ -101,7 +114,7 @@ struct VoiceEvidenceTests {
     }
 
     @Test("after a drop inside a chunk, the scorer sees only audio from the drop on, with the samples just before it as context")
-    func dropInsideAChunk() {
+    func dropInsideAChunk() throws {
         let recorder = Recorder([])
         var evidence = VoiceEvidence(score: recorder.score)
         let samples = (0..<(chunk * 3)).map { Float($0) }
@@ -109,22 +122,91 @@ struct VoiceEvidenceTests {
         evidence.append(Array(samples[0..<(chunk + 1000)]))
         evidence.drop(prefix: cut)
         evidence.append(Array(samples[(chunk + 1000)...]))
-        #expect(recorder.inputs.count == 2)
+        try #require(recorder.inputs.count == 2)
         #expect(Array(recorder.inputs[1].suffix(chunk)) == Array(samples[cut..<(cut + chunk)]))
         #expect(Array(recorder.inputs[1].prefix(VoiceEvidence.contextSamples)) == Array(samples[(cut - VoiceEvidence.contextSamples)..<cut]))
     }
 
     @Test("the scorer sees each chunk after the end of the one before, in arrival pieces of any size")
-    func context() {
+    func context() throws {
         let recorder = Recorder([])
         var evidence = VoiceEvidence(score: recorder.score)
         let samples = (0..<(chunk * 2)).map { Float($0) }
         evidence.append(Array(samples[0..<1000]))
         evidence.append(Array(samples[1000...]))
-        #expect(recorder.inputs.count == 2)
+        try #require(recorder.inputs.count == 2)
         #expect(recorder.inputs[0].count == VoiceEvidence.contextSamples + chunk)
         #expect(recorder.inputs[0].prefix(VoiceEvidence.contextSamples).allSatisfy { $0 == 0 })
         #expect(Array(recorder.inputs[1].prefix(VoiceEvidence.contextSamples)) == Array(samples[(chunk - VoiceEvidence.contextSamples)..<chunk]))
         #expect(Array(recorder.inputs[1].suffix(chunk)) == Array(samples[chunk...]))
+    }
+
+    @Test("a stretch too quiet to hold speech is not scored and counts as no voice")
+    func silentStretchIsNotScored() {
+        let recorder = Recorder([])
+        var evidence = VoiceEvidence(score: recorder.score)
+        evidence.append([Float](repeating: 0, count: chunk * 3))
+        #expect(recorder.inputs.isEmpty)
+        #expect(evidence.hasVoice(inFirst: chunk * 3) == false)
+        #expect(evidence.voicedChunks(inFirst: chunk * 3) == 0)
+    }
+
+    @Test("a quiet stretch does not stop the next sound from being scored with its own lead-in")
+    func soundAfterQuietIsScored() throws {
+        let recorder = Recorder([0.9])
+        var evidence = VoiceEvidence(score: recorder.score)
+        evidence.append([Float](repeating: 0, count: chunk))
+        evidence.append([Float](repeating: 0.01, count: chunk))
+        try #require(recorder.inputs.count == 1)
+        #expect(evidence.hasVoice(inFirst: chunk * 2) == true)
+        #expect(recorder.inputs[0].count == VoiceEvidence.contextSamples + chunk)
+        #expect(recorder.inputs[0][VoiceEvidence.contextSamples - 1] == 0)
+    }
+
+    private func heard(around silences: [Int]) -> Int? {
+        final class Memory { var heard = 0 }
+        let memory = Memory()
+        let intake = SpeechIntake(
+            voiceScorer: { _ in
+                defer { memory.heard += 1 }
+                return memory.heard == 0 ? 0.9 : 0.1
+            },
+            forgetVoice: { memory.heard = 0 }
+        )
+        let sound = [Float](repeating: 0.01, count: chunk)
+        var length = chunk * 2
+        intake.append(sound)
+        intake.append(sound)
+        for count in silences {
+            intake.append([Float](repeating: 0, count: chunk * count))
+            intake.append(sound)
+            length += chunk * (count + 1)
+        }
+        return intake.voicedChunks(upTo: length)
+    }
+
+    @Test("after a long silence the voice model starts afresh")
+    func longSilenceStartsAfresh() {
+        #expect(heard(around: [3]) == 2)
+        #expect(heard(around: [40]) == 2)
+        #expect(heard(around: [3, 3]) == 3)
+    }
+
+    @Test("a short silence inside a sentence keeps the voice model's memory, and short ones do not add up")
+    func shortSilenceKeepsMemory() {
+        #expect(heard(around: [1]) == 1)
+        #expect(heard(around: [2]) == 1)
+        #expect(heard(around: [2, 2]) == 1)
+    }
+
+    @Test("a short quiet burst in an otherwise silent window is still scored")
+    func shortBurstIsScored() {
+        let recorder = Recorder([0.9])
+        var evidence = VoiceEvidence(score: recorder.score)
+        var window = [Float](repeating: 0, count: chunk)
+        for index in 700..<1388 { window[index] = 0.0012 }
+        evidence.append(window)
+        #expect(recorder.inputs.count == 1)
+        #expect(evidence.hasVoice(inFirst: chunk) == true)
     }
 }

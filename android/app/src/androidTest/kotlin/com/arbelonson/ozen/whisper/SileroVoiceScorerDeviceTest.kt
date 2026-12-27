@@ -2,6 +2,7 @@ package com.arbelonson.ozen.whisper
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.arbelonson.ozen.core.FramedVoiceScorer
 import com.arbelonson.ozen.core.VoiceEvidence
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -18,18 +19,18 @@ import org.junit.runner.RunWith
 class SileroVoiceScorerDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    private fun scores(samples: FloatArray): List<Float> {
+    private fun scores(samples: FloatArray, scored: Int = samples.size / VoiceEvidence.CHUNK_SAMPLES): List<Float> {
         val scorer = checkNotNull(SileroVoiceScorer.fromAssets(instrumentation.targetContext)) { "the bundled model didn't load" }
         val scores = ArrayList<Float>()
         scorer.use {
             val evidence = VoiceEvidence { input -> scorer.score(input)?.also { scores.add(it) } }
             evidence.append(samples)
         }
-        assertEquals(samples.size / VoiceEvidence.CHUNK_SAMPLES, scores.size)
+        assertEquals(scored, scores.size)
         return scores
     }
 
-    private fun voiced(samples: FloatArray) = scores(samples).count { it >= VoiceEvidence.VOICE_THRESHOLD }
+    private fun voiced(samples: FloatArray, scored: Int = samples.size / VoiceEvidence.CHUNK_SAMPLES) = scores(samples, scored).count { it >= VoiceEvidence.VOICE_THRESHOLD }
 
     private fun fixture(name: String): FloatArray {
         val bytes = instrumentation.context.assets.open(name).use { it.readBytes() }
@@ -69,6 +70,23 @@ class SileroVoiceScorerDeviceTest {
     }
 
     @Test
+    fun forgetsWhatItHeardOnceTheRoomGoesSilent() {
+        val speech = fixture("speakerB_clip1.wav")
+        val whole = speech.copyOf(speech.size - speech.size % VoiceEvidence.CHUNK_SAMPLES)
+        SileroVoiceScorer.fromAssets(instrumentation.targetContext)!!.use { scorer ->
+            val framed = scorer.framed()
+            val frames = ArrayList<Float>()
+            val evidence = VoiceEvidence(FramedVoiceScorer(framed.forget) { input -> framed(input)?.let { framed.lastFrames }?.also { frames.addAll(it.asList()) } })
+            evidence.append(whole)
+            val first = frames.toList()
+            frames.clear()
+            evidence.append(FloatArray(VoiceEvidence.CHUNK_SAMPLES * VoiceEvidence.SILENT_CHUNKS_BEFORE_FORGETTING))
+            evidence.append(whole)
+            assertEquals(first, frames)
+        }
+    }
+
+    @Test
     fun hearsNoneInHissHumOrSilence() {
         var state = 3uL
         val hiss = FloatArray(64_000) {
@@ -79,6 +97,6 @@ class SileroVoiceScorerDeviceTest {
         val silence = FloatArray(16_384)
         assertEquals(0, voiced(hiss))
         assertEquals(0, voiced(hum))
-        assertEquals(0, voiced(silence))
+        assertEquals(0, voiced(silence, scored = 0))
     }
 }

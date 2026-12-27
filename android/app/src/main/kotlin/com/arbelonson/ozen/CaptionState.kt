@@ -6,6 +6,7 @@ import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ControlBarAutoHide
 import com.arbelonson.ozen.core.EngineUnavailability
+import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.KeywordHit
 import com.arbelonson.ozen.core.LockScreenCaptionLine
@@ -29,6 +30,7 @@ import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 data class CaptionLine(
     val id: UUID,
@@ -58,7 +60,13 @@ data class CaptionLine(
     val showsSpeaker: Boolean = false,
     /** Laid out from the right, as `CaptionLayout.readsRightToLeft` says for its words, as on the iPhone. */
     val rightToLeft: Boolean = true,
-)
+    /** The language it was heard in, which it is read and its numbers picked out by; null follows the setting. */
+    val languageCode: String? = null,
+    /** A pause can make the line editable while the engine can still revise its words. */
+    val isProvisionalCommit: Boolean = false,
+) {
+    val isSettled: Boolean get() = isFinal && !isProvisionalCommit
+}
 
 /** When the words before a quiet stretch were last heard, and when talk picked up again. */
 data class QuietGap(val lastWordsAt: Double, val resumedAt: Double)
@@ -98,6 +106,8 @@ data class CaptionScreenState(
     val savingTroubleUnreadable: Boolean = false,
     /** That reason alone: no save has failed yet, so the title doesn't say one did. */
     val savingTroubleOnlyUnreadable: Boolean = false,
+    /** Which home computers last said they run an Ozen older than this app needs; see `HomeServerUpdateNotice`. */
+    val homeUpdate: HomeServerUpdateNotice = HomeServerUpdateNotice(),
     val inputs: List<AudioInputDescriptor> = emptyList(),
     val selectedInput: AudioInputDescriptor? = null,
     /** A microphone placed near the talker came out while captions were on; see `MicrophoneDropNotice`. */
@@ -126,6 +136,8 @@ data class CaptionScreenState(
     val earlier: EarlierLines? = null,
     /** Running low while the microphone is on; see `BatteryAdvisor`. */
     val battery: BatteryWarning? = null,
+    /** The screen stays on through a long quiet on a charger; see `ScreenAwakePolicy`. */
+    val onCharger: Boolean = false,
     /** The sound alert the banner shows while its time lasts; see `CaptionPipeline.currentBannerSoundAlert`. */
     val sound: SoundAlert? = null,
     /** The newest sound alert raised, which flashes the screen's edge when it is new to the screen. */
@@ -158,6 +170,8 @@ data class CaptionScreenState(
     val modelGettingReady: Boolean = false,
     /** For a few seconds after that model took over from the built-in recognition. */
     val modelJustReady: Boolean = false,
+    /** The captions come from the small Base starter model, standing in for the chosen model as the built-in recognition does. */
+    val coveredByStarterModel: Boolean = false,
     /** The language she speaks, which a failure naming what the engine lacks says. */
     val spokenLanguage: UILanguage = UILanguage.Hebrew,
 ) {
@@ -165,7 +179,7 @@ data class CaptionScreenState(
         get() = PhasePresentation(
             phase, engine, interruptedBySystem, scheduledRetry, downloadSecondsRemaining, pausedForSpeech,
             coveringForCloud, coveredEngine, coverReason, offerBackup, network, soundsOnly,
-            builtInOffered, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, pausedForRecording, soundAlertsPaused,
+            builtInOffered, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, pausedForRecording, soundAlertsPaused, coveredByStarterModel,
         )
 
     /**
@@ -192,6 +206,7 @@ data class CaptionScreenState(
         keepAwakeWhileListening = keepAwakeWhileListening,
         lastActivityAt = lastActivityAt,
         now = maxOf(now, lastActivityAt ?: 0.0),
+        isOnCharger = onCharger,
     )
 
     fun hidesButtons(autoHide: Boolean, followingLatest: Boolean, screenReaderOn: Boolean, pointerAccessOn: Boolean = false, lastTouchAt: Double, now: Double): Boolean =
@@ -275,6 +290,7 @@ object CaptionState {
         modelGettingReady: Boolean = false,
         modelJustReady: Boolean = false,
         spokenLanguage: UILanguage = UILanguage.Hebrew,
+        coveredByStarterModel: Boolean = false,
     ) {
         val resumed = speechResume.noteCaptions(segments, now)
         // Cleared captions come as an empty list, not through clear(): no
@@ -323,6 +339,7 @@ object CaptionState {
             builtInOffered = builtInOffered,
             modelGettingReady = modelGettingReady,
             modelJustReady = modelJustReady,
+            coveredByStarterModel = coveredByStarterModel,
             spokenLanguage = spokenLanguage,
             lineCount = segments.size,
             lines = lines,
@@ -409,6 +426,7 @@ object CaptionState {
                     id = segment.id,
                     text = shape.text,
                     isFinal = segment.isCommitted,
+                    isProvisionalCommit = segment.isProvisionalCommit,
                     unsure = shape.unsure,
                     doubtfulWords = if (segment.isCommitted) segment.uncertainWords else emptyList(),
                     starred = isStarred,
@@ -425,6 +443,7 @@ object CaptionState {
                     speakerSlot = slot,
                     showsSpeaker = showsSpeaker,
                     rightToLeft = shape.rightToLeft,
+                    languageCode = segment.languageCode,
                 )
                 val earlier = old ?: if (moved) (byId ?: before.associateBy { it.id }.also { byId = it })[segment.id] else null
                 earlier?.takeIf { it == made } ?: made
@@ -559,6 +578,10 @@ object CaptionState {
         state.value = state.value.copy(phoneSoundStopped = show)
     }
 
+    fun onCharger(on: Boolean) {
+        if (state.value.onCharger != on) state.value = state.value.copy(onCharger = on)
+    }
+
     fun battery(warning: BatteryWarning?) {
         state.value = state.value.copy(battery = warning)
     }
@@ -568,6 +591,14 @@ object CaptionState {
     }
 
     /** Saving on the phone failed: the caption screen says so, and why, until it is tapped away. */
+    fun homeComputerAnswered(address: String, release: String?) {
+        state.update { it.copy(homeUpdate = it.homeUpdate.heard(address, release)) }
+    }
+
+    fun dismissHomeComputerUpdate(address: String) {
+        state.update { it.copy(homeUpdate = it.homeUpdate.dismiss(address)) }
+    }
+
     fun savingTrouble(show: Boolean, settingsUnreadable: Boolean = false, onlyUnreadable: Boolean = false) {
         // Looked at again after every word: the screen is copied only when the warning changes.
         val now = state.value

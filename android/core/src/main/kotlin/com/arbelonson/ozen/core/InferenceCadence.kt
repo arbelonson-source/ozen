@@ -24,7 +24,9 @@ object InferenceCadence {
             interval = max(interval, 1.2)
         }
         if (lastPassSeconds != null && lastPassSeconds.isFinite() && lastPassSeconds > 0) {
-            interval = max(interval, min(lastPassSeconds * 2, MAX_REST_SECONDS))
+            var rest = min(lastPassSeconds, MAX_REST_SECONDS)
+            if (lastPassSeconds >= interval) rest = max(rest, interval)
+            interval = max(interval, lastPassSeconds + rest)
         }
         return interval
     }

@@ -9,11 +9,13 @@ class CaptureLoopTest {
     private var clock = 0L
     private var version = 0
     private var open: () -> String? = { "next" }
+    private var serves: (String) -> Boolean = { false }
     private var opens = 0
     private var reads = 0
     private var pauses = mutableListOf<Long>()
     private val retired = mutableListOf<String>()
     private val adopted = mutableListOf<String>()
+    private val heardFrom = mutableListOf<String>()
     private var script: (String, Int) -> Int = { _, _ -> 100 }
     private var stopAfterReads = 5
 
@@ -21,6 +23,7 @@ class CaptureLoopTest {
         first = "first",
         seen = 0,
         version = { version },
+        serves = { serves(it) },
         open = {
             opens++
             open()
@@ -31,7 +34,7 @@ class CaptureLoopTest {
         },
         retire = { retired += it },
         adopted = { adopted += it },
-        heard = { _, _ -> },
+        heard = { from, _, _ -> heardFrom += from },
         running = { reads < stopAfterReads },
         now = { clock },
         pause = {
@@ -96,6 +99,16 @@ class CaptureLoopTest {
     }
 
     @Test
+    fun everyChunkIsReportedWithTheRecordingItWasReadFrom() {
+        script = { _, read ->
+            if (read == 2) version = 1
+            100
+        }
+        assertFalse(loop().run())
+        assertEquals(listOf("first", "first", "next", "next", "next"), heardFrom)
+    }
+
+    @Test
     fun aNewlyPickedSourceGetsItsOwnFullSetOfTries() {
         version = 1
         stopAfterReads = 40
@@ -136,6 +149,59 @@ class CaptureLoopTest {
         assertFalse(loop.run())
         assertEquals(2, opens)
         assertEquals("second", loop.current)
+    }
+
+    @Test
+    fun aSwapThatKeepsFailingKeepsARecordingThatAlreadyHearsWhatWasAskedFor() {
+        version = 1
+        open = { null }
+        serves = { it == "first" }
+        stopAfterReads = 200
+        script = { _, _ ->
+            clock += 100
+            100
+        }
+        val loop = loop()
+        assertFalse(loop.run())
+        assertEquals(200, reads)
+        assertEquals(CaptureLoop.MAX_SWAP_ATTEMPTS, opens)
+        assertEquals("first", loop.current)
+        assertEquals(listOf("first"), adopted)
+        assertTrue(retired.isEmpty())
+    }
+
+    @Test
+    fun aKeptRecordingThatStopsBeingReadIsStillLost() {
+        version = 1
+        open = { null }
+        serves = { true }
+        stopAfterReads = 10_000
+        script = { _, read ->
+            clock += 100
+            if (read < 100) 100 else -1
+        }
+        assertTrue(loop().run())
+        assertEquals(100, reads)
+        assertEquals(CaptureLoop.MAX_SWAP_ATTEMPTS, opens)
+    }
+
+    @Test
+    fun aSourcePickedAfterARecordingWasKeptGetsItsOwnTries() {
+        version = 1
+        serves = { true }
+        stopAfterReads = 60
+        script = { _, read ->
+            clock += 100
+            if (read == 40) version = 2
+            100
+        }
+        open = { if (version == 2) "second" else null }
+        val loop = loop()
+        assertFalse(loop.run())
+        assertEquals(CaptureLoop.MAX_SWAP_ATTEMPTS + 1, opens)
+        assertEquals(listOf("first", "second"), adopted)
+        assertEquals("second", loop.current)
+        assertEquals(listOf("first"), retired)
     }
 
     @Test

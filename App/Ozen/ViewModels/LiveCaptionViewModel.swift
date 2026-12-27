@@ -53,6 +53,29 @@ public final class LiveCaptionViewModel {
         settings.deviceModelCheck = DeviceModelCheck(deviceName: DeviceModelTable.currentDeviceName, supported: supported, measurement: measurement)
         persist()
     }
+    @ObservationIgnored var homeServerCheckForScreenshots: HomeServerCheck?
+    func seedHomeComputerProblemForScreenshots(_ check: HomeServerCheck) {
+        settings.engine = .homeServer
+        settings.homeServerAddress = "192.168.1.20:8765"
+        homeServerCheckForScreenshots = check
+    }
+    func seedRepeatNotHeardForScreenshots() {
+        repeatNotHeard = SpeakingVolume.notice(outputVolume: 0)
+    }
+    func seedOutOfDateHomeServerForScreenshots() {
+        settings.engine = .homeServer
+        settings.homeServerAddress = "192.168.1.20:8765"
+        homeServerAnswered(address: settings.homeServerAddress, release: "v0.1.0")
+    }
+    func seedSavedVoicesForScreenshots(_ names: [String]) {
+        settings.speakerProfiles = names.enumerated().map { SpeakerProfile(name: $0.element, embedding: [0, 0, Float($0.offset + 1)]) }
+        persist()
+    }
+    func seedSpokenLanguageForScreenshots(_ language: UILanguage, model: String? = nil) {
+        settings.spokenLanguage = language
+        if let model { settings.whisperModelVariant = model }
+        persist()
+    }
     /// A screenshot fixture's doorbell, heard while the app was away.
     func seedAwaySoundForScreenshots(_ alert: SoundAlert, heardAt: TimeInterval) {
         awaySound.heard(alert, at: heardAt, appIsActive: false)
@@ -74,6 +97,47 @@ public final class LiveCaptionViewModel {
 
     private func keepAwaySound() {
         awaySoundStore?.write(awaySound.waitingRecord)
+    }
+
+    /// What the first opening after iOS ended the app in the background
+    /// starts (`FirstAppearanceStart`): captions paused by hand stay
+    /// paused for a while, and a night of sounds only comes back as sounds
+    /// only. Kept on this phone alone, out of iCloud and computer backups.
+    @ObservationIgnored private let openingChoice: OpeningChoiceStore?
+
+    /// The Pause button, or Siri's "stop captions": a private talk must not
+    /// be captioned and saved because iOS ended the app meanwhile. A pause
+    /// the phone could not save still holds while Ozen stays open, and is
+    /// written again when the app comes to the front or leaves it.
+    private func pauseByHand() {
+        openingChoice?.savePause(at: Date().timeIntervalSince1970)
+    }
+
+    /// Only for the person's own start (a tap, "Start captions" from Siri
+    /// or the Control Center button, the walkthrough shown again). Anything
+    /// Ozen starts by itself asks `handPauseHolds` first and leaves the
+    /// pause where it is.
+    private func forgetHandPause() {
+        openingChoice?.savePause(at: nil)
+    }
+
+    private var handPauseHolds: Bool {
+        openingChoice?.pauseHolds(now: Date().timeIntervalSince1970) ?? false
+    }
+
+    /// Follows sounds-only into the saved choice. Not before the caption
+    /// screen's first appearance, which is what reads it. Sounds that
+    /// stopped by themselves or wait for a call to end leave the saved
+    /// choice as it was, and sounds refused the microphone permission are
+    /// still the choice (`CaptionPipeline.soundsOnlyChoiceToSave`): the
+    /// person did not end them.
+    private func keepOpeningChoice() {
+        guard let openingChoice, hasHandledLaunch else { return }
+        guard let chosen = pipeline.soundsOnlyChoiceToSave(handedOver: captionsHeldForRecording) else {
+            openingChoice.saveAgain()
+            return
+        }
+        openingChoice.saveSoundsOnly(chosen)
     }
     @ObservationIgnored private var keywordAttention = KeywordAttentionPolicy()
     @ObservationIgnored private var handledKeywordHitIDs: Set<UUID> = []
@@ -114,6 +178,7 @@ public final class LiveCaptionViewModel {
         return modelLoadCrash.lighter
     }
     @ObservationIgnored private let modelLoadingMarker: ModelLoadingMarker
+    @ObservationIgnored private let modelStore: WhisperModelStore
     /// The latest keyword hit that got her attention, for screens covering
     /// the captions to show its pill too.
     public private(set) var attentionKeywordHit: KeywordHit?
@@ -147,19 +212,40 @@ public final class LiveCaptionViewModel {
     /// Removes every delivered sound and word alert, also ones a previous
     /// run of the app posted.
     private let withdrawDeliveredAlerts: (() -> Void)?
-    /// Whether iOS shows Ozen's notifications (nil: never asked), looked
-    /// at as the app leaves the screen.
-    private let notificationsAllowed: (@MainActor () async -> Bool?)?
-    /// Ozen's notifications were off at the last look (on opening, on coming
-    /// back and on leaving the screen): a word's notification then reaches
-    /// nobody, and the caption screen says so.
-    public private(set) var notificationsBlocked = false
+    private let readNotificationReach: (@MainActor () async -> NotificationReach)?
+    public private(set) var notificationReach: NotificationReach?
+    private var notificationsBlocked: Bool {
+        notificationReach.map { $0.allowed != true } ?? false
+    }
     /// Only the newest look at the permission may set the answer.
     @ObservationIgnored private var notificationsRefreshGeneration = 0
 
-    /// Away alerts are on, yet the phone's notifications for Ozen are off.
+    /// Away alerts are on, but they cannot appear on the lock screen or as banners.
     public var awayAlertsBlocked: Bool {
         AwayAlertsNotice.blocked(awayAlertsOn: notifyWhenInBackground, notificationsAllowed: !notificationsBlocked)
+    }
+
+    /// Which home computers last said they run an Ozen older than this app needs.
+    public private(set) var homeServerUpdate = HomeServerUpdateNotice()
+
+    public func homeServerAnswered(address: String, release: String?) {
+        homeServerUpdate.heard(address: address, release: release)
+    }
+
+    public var homeServerOutOfDate: Bool {
+        homeServerUpdate.isOutOfDate(address: settings.homeServerAddress)
+    }
+
+    public var showsHomeServerUpdateBanner: Bool {
+        homeServerUpdate.showsBanner(engine: settings.engine, address: settings.homeServerAddress)
+    }
+
+    public func claimHomeServerUpdateAnnouncement(behindSettings: Bool = false) -> Bool {
+        homeServerUpdate.claimAnnouncement(address: settings.homeServerAddress, behindSettings: behindSettings)
+    }
+
+    public func dismissHomeServerUpdate() {
+        homeServerUpdate.dismiss(address: settings.homeServerAddress)
     }
 
     @ObservationIgnored private var soundAlertsWarning = ProblemAnnouncement()
@@ -182,13 +268,13 @@ public final class LiveCaptionViewModel {
 
     /// Looks again at whether iOS shows Ozen's notifications.
     public func refreshNotificationsAllowed() {
-        guard let notificationsAllowed else { return }
+        guard let readNotificationReach else { return }
         notificationsRefreshGeneration += 1
         let generation = notificationsRefreshGeneration
         Task {
-            let blocked = await notificationsAllowed() != true
+            let reach = await readNotificationReach()
             guard generation == notificationsRefreshGeneration else { return }
-            notificationsBlocked = blocked
+            notificationReach = reach
             observeWarnings()
         }
     }
@@ -281,7 +367,7 @@ public final class LiveCaptionViewModel {
 
     /// Production wiring: real microphone, real engines, MFCC embedder,
     /// Apple's sound classifier, history under Application Support.
-    public convenience init(settingsStore: SettingsStore) {
+    public convenience init(settingsStore: SettingsStore, openingChoiceFile: URL? = nil) {
         // Made here, on the main thread, so it reads whether the app
         // started in the background (see InferencePlacementPlan).
         let backgroundState = AppBackgroundState.shared
@@ -289,6 +375,7 @@ public final class LiveCaptionViewModel {
         backgroundState.whenEnteringBackground { loadingMarker.setAside() }
         let audio = AVAudioInputManager()
         let previewDemand = PreviewDemandBox()
+        let (releases, heardRelease) = AsyncStream.makeStream(of: (String, String?).self)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let journal = SessionJournal(fileURL: support.appendingPathComponent("ozen-journal.log"))
         let pipeline = CaptionPipeline(
@@ -313,7 +400,8 @@ public final class LiveCaptionViewModel {
                         connector: URLSessionHomeServerConnector(),
                         client: LiveCaptionViewModel.homeServerClient,
                         beam: settings.homeServerBeam,
-                        certificatePin: settings.homeServerCertificatePin
+                        certificatePin: settings.homeServerCertificatePin,
+                        onRelease: { heardRelease.yield(($0, $1)) }
                     )
                 }
             },
@@ -325,6 +413,8 @@ public final class LiveCaptionViewModel {
             network: PathNetworkMonitor(),
             availableStorageBytes: { DeviceStorage.availableBytes() }
         )
+        pipeline.builtInCoversFirstDownload = true
+        pipeline.starterCoversFirstDownload = true
         self.init(
             settingsStore: settingsStore,
             pipeline: pipeline,
@@ -342,17 +432,24 @@ public final class LiveCaptionViewModel {
                 AlertNotifier.shared.withdraw(identifier: $0)
             },
             withdrawDeliveredAlerts: { AlertNotifier.shared.withdrawDeliveredAlerts() },
-            notificationsAllowed: { await AlertNotifier.shared.isAllowed() },
+            readNotificationReach: { await AlertNotifier.shared.reach() },
             phoneCalls: PhoneCallMonitor(),
             lockScreen: LockScreenCaptionsActivity(),
             journal: journal,
             problemAudio: ProblemAudioStore(directory: support.appendingPathComponent("problem-audio", isDirectory: true)),
             listeningRecorder: ListeningRecords.makeRecorder(),
             awaySoundStore: UserDefaultsAwaySoundStore(),
+            openingChoice: OpeningChoiceStore(fileURL: openingChoiceFile ?? support.appendingPathComponent("ozen-opening-choice.json")),
             previewDemand: previewDemand,
+            modelStore: WhisperModelStore(),
             modelLoadingMarker: loadingMarker
         )
         builtInWorksOnDevice = { AppleSpeechEngine.worksOnDevice(languageCode: $0) }
+        Task { @MainActor [weak self] in
+            for await (address, release) in releases {
+                self?.homeServerAnswered(address: address, release: release)
+            }
+        }
     }
 
     /// Test wiring: any pipeline (typically one built on fakes).
@@ -369,7 +466,7 @@ public final class LiveCaptionViewModel {
         scheduleNotification: ((AlertNotificationContent, TimeInterval) -> Void)? = nil,
         cancelScheduledNotification: ((String) -> Void)? = nil,
         withdrawDeliveredAlerts: (() -> Void)? = nil,
-        notificationsAllowed: (@MainActor () async -> Bool?)? = nil,
+        readNotificationReach: (@MainActor () async -> NotificationReach)? = nil,
         phoneCalls: PhoneCallMonitor? = nil,
         reclaimAudioSession: (@MainActor () async -> Bool)? = nil,
         lockScreen: (any LockScreenCaptionsDisplaying)? = nil,
@@ -377,21 +474,30 @@ public final class LiveCaptionViewModel {
         problemAudio: ProblemAudioStore? = nil,
         listeningRecorder: ListeningRecorder? = nil,
         awaySoundStore: (any AwaySoundRecordStore)? = nil,
+        openingChoice: OpeningChoiceStore? = nil,
         previewDemand: PreviewDemandBox = PreviewDemandBox(),
-        modelLoadingMarker: ModelLoadingMarker = WhisperModelStore().loadingMarker
+        modelStore: WhisperModelStore? = nil,
+        modelLoadingMarker: ModelLoadingMarker? = nil
     ) {
-        self.modelLoadingMarker = modelLoadingMarker
+        let modelStore = modelStore ?? WhisperModelStore(
+            downloadBase: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-models-\(UUID())", isDirectory: true)
+        )
+        self.modelStore = modelStore
+        self.modelLoadingMarker = modelLoadingMarker ?? modelStore.loadingMarker
         self.previewDemand = previewDemand
         self.settingsStore = settingsStore
         self.listeningRecorder = listeningRecorder
         self.awaySoundStore = awaySoundStore
+        self.openingChoice = openingChoice
         self.pipeline = pipeline
         self.journal = journal
         self.problemAudio = problemAudio
         self.historyStore = historyStore ?? TranscriptHistoryStore(
             directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-history-\(UUID())")
         )
-        self.historyWriter = TranscriptHistoryWriter(store: self.historyStore)
+        self.historyWriter = TranscriptHistoryWriter(store: self.historyStore, log: { text in
+            journal?.append(text, at: Date().timeIntervalSince1970)
+        })
         self.knownSoundIdentifiers = knownSoundIdentifiers
         self.audioManager = audioManager
         self.synthesizer = synthesizer
@@ -400,7 +506,7 @@ public final class LiveCaptionViewModel {
         self.scheduleNotification = scheduleNotification
         self.cancelScheduledNotification = cancelScheduledNotification
         self.withdrawDeliveredAlerts = withdrawDeliveredAlerts
-        self.notificationsAllowed = notificationsAllowed
+        self.readNotificationReach = readNotificationReach
         self.phoneCalls = phoneCalls
         if let reclaimAudioSession {
             self.reclaimAudioSession = reclaimAudioSession
@@ -410,12 +516,7 @@ public final class LiveCaptionViewModel {
             self.reclaimAudioSession = nil
         }
         self.settings = settingsStore.load()
-        // A check saved before the memory was kept would otherwise go on
-        // recommending a model a 3 GB iPad can't hold until it is redone.
-        if let filled = DeviceModelAdvisor.withMemory(settings.deviceModelCheck, onDevice: DeviceModelTable.currentDeviceName, memoryBytes: DeviceModelTable.memoryBytes) {
-            settings.deviceModelCheck = filled
-            persist()
-        }
+        preparePhone()
         refreshPreviewDemand()
         refreshSavingTrouble()
         backgroundAlerts.isEnabled = settings.notifyWhenInBackground
@@ -426,8 +527,9 @@ public final class LiveCaptionViewModel {
         audioManager?.onInterruption = { [weak self] began in
             self?.systemInterruptionChanged(began: began)
         }
-        synthesizer?.onSpeakingChanged = { [weak self] speaking in
-            self?.speakingDidChange(speaking)
+        pipeline.isSpeechBusy = { [weak self] in self?.synthesizer?.isBusy ?? false }
+        synthesizer?.onSpeakingChanged = { [weak self] speaking, generation in
+            self?.speakingDidChange(speaking, generation: generation)
         }
         pipeline.onEvent = { [weak self] event in
             self?.journal?.append(event.description, at: event.at)
@@ -439,6 +541,7 @@ public final class LiveCaptionViewModel {
             listeningCut = cut
             note("Listening was cut off: last alive \(Date(timeIntervalSince1970: cut.stoppedAt)), off for \(Int(cut.offSeconds)) s")
         }
+        openingChoice?.report = { [weak self] in self?.note($0) }
         pipeline.onSoundAlert = { [weak self] alert in
             self?.alertRaised(sound: alert)
         }
@@ -450,6 +553,7 @@ public final class LiveCaptionViewModel {
         }
         pipeline.onPhaseChange = { [weak self] phase in
             self?.stepReached(phase)
+            self?.noteDownloadRunning(in: phase)
             // A failure's automatic retry is lined up right after its phase
             // is set, so look once the pipeline has finished reacting.
             Task { @MainActor [weak self] in
@@ -464,6 +568,7 @@ public final class LiveCaptionViewModel {
                 }
                 self?.holdCaptionsIfStillSpeaking()
                 self?.checkCaptionsStillRunning()
+                self?.keepOpeningChoice()
                 self?.checkDownloadBackgrounded()
                 self?.refreshLockScreen()
             }
@@ -634,6 +739,8 @@ public final class LiveCaptionViewModel {
             if !isActive { journal?.flush() }
         }
         isAppActive = isActive
+        openingChoice?.saveAgain()
+        pipeline.watched = isActive
         refreshPreviewDemand()
         let now = Date().timeIntervalSince1970
         if isActive {
@@ -652,6 +759,7 @@ public final class LiveCaptionViewModel {
             // was at launch until the app relaunches.
             synthesizer?.refreshVoice()
         } else {
+            cameraLight.stop()
             awayCatchUp.screenLeft(at: now)
             refreshNotificationsAllowed()
         }
@@ -707,11 +815,22 @@ public final class LiveCaptionViewModel {
         // Captions held for a phrase the call cut short waited it out
         // (resuming mid-call asked for the microphone the call held), and
         // come back now, as the phrase's end would have brought them.
-        if !began, speechPause.callEnded(captionsPaused: pipeline.phase == .paused) {
-            Task { [weak self] in
-                guard let self else { return }
-                await self.pipeline.resume(settings: self.settings)
-                self.historySessionDidChangePhase()
+        if !began {
+            switch speechPause.actionAfterCall(
+                phase: pipeline.phase,
+                synthesizerBusy: synthesizer?.isBusy ?? false,
+                soundsOnly: pipeline.soundsOnlyNeedsSession
+            ) {
+            case .resumeCaptions:
+                Task { [weak self] in
+                    guard let self else { return }
+                    await self.pipeline.resume(settings: self.settings)
+                    self.historySessionDidChangePhase()
+                }
+            case .releaseSession:
+                pipeline.releaseSessionAfterSpeaking()
+            case .none:
+                break
             }
         }
         checkCaptionsStillRunning()
@@ -810,6 +929,7 @@ public final class LiveCaptionViewModel {
             callEndedDuringInterruption: callEndedDuringInterruption,
             soundsOnlyChosen: pipeline.soundsOnlyShown,
             soundAlertsNotWorking: pipeline.soundAlertsNotWorking,
+            soundAlertsMicrophoneSilent: pipeline.soundsOnlyMicrophoneSilent,
             soundsOnlyStopped: pipeline.soundsOnlyStoppedByItself,
             engine: pipeline.activeEngineKind,
             spokenLanguage: (pipeline.activeSettings ?? settings).spokenLanguage,
@@ -871,6 +991,7 @@ public final class LiveCaptionViewModel {
         listeningKeepAliveTask?.cancel()
         listeningKeepAliveTask = nil
         listeningRecorder?.endNow()
+        lockScreen?.appWillTerminate()
     }
 
     /// Posts or withdraws the "download paused" notification to match
@@ -1066,11 +1187,26 @@ public final class LiveCaptionViewModel {
         applyAppLanguage()
     }
 
+    private func preparePhone() {
+        // A temporary choice made on the stand-in would be merged into
+        // the person's saved settings when the file becomes readable.
+        guard !settingsStore.isUnreadable else { return }
+        let previous = settings.deviceModelCheck
+        let device = DeviceModelTable.currentDeviceName
+        settings = settings.preparedForLaunch(on: device) { DeviceModelTable.check(measurement: nil) }
+        // A check saved before the memory was kept would otherwise go on
+        // recommending a model a 3 GB iPad can't hold until it is redone.
+        if let filled = DeviceModelAdvisor.withMemory(settings.deviceModelCheck, onDevice: device, memoryBytes: DeviceModelTable.memoryBytes) {
+            settings.deviceModelCheck = filled
+        }
+        if previous != settings.deviceModelCheck { persist() }
+    }
+
     /// The walkthrough's model page checks the phone; Skip jumps past it,
     /// so ending the walkthrough checks a phone nobody checked first, and a
     /// model nobody picked then still follows the phone's own list.
     public func checkPhoneIfNeverChecked(modelPicked: Bool = false) async {
-        guard settings.deviceModelCheck == nil else { return }
+        guard !walkthroughRanBefore else { return }
         let before = settings.whisperModelVariant
         await testThisPhone()
         guard settings.whisperModelVariant == before, let check = settings.deviceModelCheck,
@@ -1079,7 +1215,8 @@ public final class LiveCaptionViewModel {
         await setWhisperModel(fitted)
     }
 
-    public func completeOnboarding() {
+    public func completeOnboarding(microphoneDenied: Bool = false) {
+        if microphoneDenied { hasHandledLaunch = true }
         settings.hasCompletedOnboarding = true
         persist()
     }
@@ -1107,6 +1244,8 @@ public final class LiveCaptionViewModel {
         }
         settings.hasCompletedOnboarding = false
         persist()
+        keepOpeningChoice()
+        forgetHandPause()
         hasHandledLaunch = false
     }
 
@@ -1139,23 +1278,46 @@ public final class LiveCaptionViewModel {
             switch pending {
             case .speak(let text): reportSpeak(speak(text))
             case .showBigText: isShowingBigText = true
-            case .startCaptions, .stopCaptions, nil: break
+            // The lighter model's offer starts nothing, but "stop captions"
+            // is still a pause by hand for the openings after this one.
+            case .stopCaptions: pauseByHand()
+            case .startCaptions, nil: break
             }
             return
         }
         switch pending {
         case .stopCaptions:
+            pauseByHand()
             return
         case .speak(let text):
-            reportSpeak(speak(text))
-            await waitUntilSpeechEnds()
-            await start()
+            let spoken = speak(text)
+            reportSpeak(spoken)
+            if spoken { await waitUntilSpeechEnds() }
+            await startAsLeft()
         case .showBigText:
             // Captions run behind the pad, as they would have anyway.
             isShowingBigText = true
-            await start()
+            await startAsLeft()
         case .startCaptions, nil:
-            await start()
+            await startAsLeft(askedForCaptions: pending == .startCaptions)
+        }
+    }
+
+    /// After iOS ended the app, what was left decides: captions, sounds
+    /// only, or nothing. "Start captions" from Siri or the Control Center
+    /// button always starts captions.
+    private func startAsLeft(askedForCaptions: Bool = false) async {
+        let now = Date().timeIntervalSince1970
+        switch FirstAppearanceStart.decide(
+            askedForCaptions: askedForCaptions,
+            pausedAt: openingChoice?.pausedAt(now: now),
+            now: now,
+            soundsOnlyChosen: openingChoice?.soundsOnlyChosen ?? false,
+            soundsOnlyListening: pipeline.isListeningForSoundsOnly
+        ) {
+        case .captions: await start()
+        case .soundsOnly: await listenForSoundsOnly(broughtBack: true)
+        case .stayStopped: break
         }
     }
 
@@ -1169,7 +1331,7 @@ public final class LiveCaptionViewModel {
         while synthesizer.isBusy, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(150))
         }
-        try? await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds))
+        try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
     }
 
     public func requestMicrophonePermission() async -> AudioPermission {
@@ -1186,6 +1348,7 @@ public final class LiveCaptionViewModel {
         case .startCaptions:
             captionsHeldForRecording = false
             modelLoadCrash = nil
+            forgetHandPause()
             // Paused while the phone talks: captions come back by themselves
             // when it's done. Opening the microphone now would caption the
             // phone's own sentence. A phone that has gone quiet without
@@ -1201,17 +1364,27 @@ public final class LiveCaptionViewModel {
             }
             historySessionDidChangePhase()
         case .stopCaptions:
-            captionsHeldForRecording = false
-            speechPause.userTookControl()
-            await saveFitMeasurementIfReady()
-            pipeline.stop()
-            historySessionDidChangePhase()
-            checkCaptionsStillRunning()
+            await stopCaptions(byHand: true)
         case .speak(let text):
             reportSpeak(speak(text))
         case .showBigText:
             isShowingBigText = true
         }
+    }
+
+    /// `byHand`: Siri's or a Shortcut's "stop captions", which counts as a
+    /// pause by hand. A stop that only makes room for a recording being
+    /// transcribed does not: captions come back when it ends, and after
+    /// iOS ended the app meanwhile they start as usual.
+    public func stopCaptions(byHand: Bool) async {
+        captionsHeldForRecording = false
+        speechPause.userTookControl()
+        await saveFitMeasurementIfReady()
+        pipeline.stop()
+        if byHand { pauseByHand() }
+        keepOpeningChoice()
+        historySessionDidChangePhase()
+        checkCaptionsStillRunning()
     }
 
     // MARK: - Lifecycle
@@ -1227,33 +1400,47 @@ public final class LiveCaptionViewModel {
 
     public func acceptModelLoadCrashOffer() async {
         guard let lighter = modelLoadCrashOffer else { return }
-        await setWhisperModel(lighter)
+        await setWhisperModel(lighter, byHand: true)
         await start()
     }
 
     public func start() async {
         modelLoadCrash = nil
+        forgetHandPause()
         await pipeline.start(settings: settings)
         historySessionDidChangePhase()
     }
 
-    /// What a tap on a model row does. Returns true when nothing happened
-    /// yet because the choice needs her confirmation first.
-    public func modelRowTapped(_ variant: String, isInstalled: Bool) async -> Bool {
-        if !isInstalled, settings.whisperModelVariant != variant, isListening { return true }
-        await chooseModel(variant)
+    /// A failed row retries just the download. A switch offer still selects
+    /// the model and returns true if it needs confirmation first.
+    public func modelRowTapped(_ variant: String, isInstalled: Bool, explicitSwitch: Bool = false) async -> Bool {
+        switch failedModelDownloads.rowAction(
+            variant, installed: isInstalled, selected: settings.whisperModelVariant == variant,
+            listening: isListening, explicitSwitch: explicitSwitch
+        ) {
+        case .confirmSwitch: return true
+        case .choose: await chooseModel(variant)
+        case .retryDownload: downloadPickedModel(variant, retryOnly: true)
+        }
         return false
     }
 
     public func chooseModel(_ variant: String) async {
-        if settings.whisperModelVariant != variant {
-            await setWhisperModel(variant)
-            downloadPickedModel(variant)
-        } else if let kind = pipeline.phase.failure?.engineUnavailability?.kind,
-                  kind == .modelDownloadFailed || kind == .waitingForWiFi {
-            await retry()
-        } else if pipeline.phase == .idle {
-            await start()
+        let changes = settings.whisperModelVariant != variant
+        await setWhisperModel(variant, byHand: true)
+        if changes {
+            if settings.whisperModelVariant == variant { downloadPickedModel(variant) }
+        } else {
+            switch ModelRowTap.onSelectedModel(
+                failure: pipeline.phase.failure?.engineUnavailability?.kind,
+                captionsIdle: pipeline.phase == .idle,
+                installed: modelStore.isInstalled(variant)
+            ) {
+            case .retryCaptions: await retry()
+            case .startCaptions: await start()
+            case .downloadModel: downloadPickedModel(variant)
+            case .nothing: break
+            }
         }
     }
 
@@ -1261,8 +1448,9 @@ public final class LiveCaptionViewModel {
     /// stopped, paused or failed (`ModelDownloadGate.startsOnPick`). It goes through
     /// the store's shared downloads, so captions started meanwhile join it,
     /// and the model screen shows its progress like any running download.
-    private func downloadPickedModel(_ variant: String) {
-        let store = WhisperModelStore()
+    /// A retry from a failed row leaves the selection and captions alone.
+    private func downloadPickedModel(_ variant: String, retryOnly: Bool = false) {
+        let store = modelStore
         guard let option = WhisperModelCatalog.option(for: variant),
               ModelDownloadGate.startsOnPick(
                   onPhoneEngine: settings.engine == .whisperKit,
@@ -1273,47 +1461,107 @@ public final class LiveCaptionViewModel {
                       availableBytes: DeviceStorage.availableBytes()
                   ),
                   network: pipeline.networkConditions,
-                  allowCellular: settings.allowCellularModelDownload
+                  allowCellular: settings.allowCellularModelDownload,
+                  retryOnly: retryOnly
               )
         else { return }
         let allowCellular = settings.allowCellularModelDownload
-        Task {
-            _ = try? await WhisperModelStore().download(variant: variant, allowCellular: allowCellular) { _ in }
+        Task { [weak self] in
+            _ = await self?.fetchModel(variant, allowCellular: allowCellular)
+        }
+    }
+
+    /// Models whose download from the model screen or a language switch
+    /// failed, so their rows say so (`FailedModelDownloads`); a try that was
+    /// stopped on purpose is not one.
+    public private(set) var failedModelDownloads = FailedModelDownloads()
+
+    public func clearModelDownloadFailure(_ variant: String) {
+        failedModelDownloads.forget(variant)
+    }
+
+    public func modelBeingDeleted(_ variant: String) {
+        failedModelDownloads.appStopping(variant)
+    }
+
+    public func modelsInstalled(_ installed: Set<String>) {
+        guard !failedModelDownloads.variants.isDisjoint(with: installed) else { return }
+        failedModelDownloads.forget(installed: installed)
+    }
+
+    private func noteDownloadRunning(in phase: PipelinePhase) {
+        guard let progress = phase.preparationProgress, progress.stage == .downloadingModel,
+              let variant = progress.detail, failedModelDownloads.hasFailed(variant)
+        else { return }
+        failedModelDownloads.forget(variant)
+    }
+
+    private func fetchModel(_ variant: String, allowCellular: Bool) async -> Bool {
+        let run = failedModelDownloads.started(variant)
+        do {
+            _ = try await modelStore.download(variant: variant, allowCellular: allowCellular) { _ in }
+            failedModelDownloads.ended(variant, run: run, error: nil)
+            return true
+        } catch {
+            failedModelDownloads.ended(variant, run: run, error: Task.isCancelled ? CancellationError() : error)
+            return false
         }
     }
 
     public func retry() async {
+        forgetHandPause()
         await pipeline.retryAfterTap(settings: settings)
         historySessionDidChangePhase()
     }
 
-    /// Counts each time sounds-only was switched on, so a screen that asked
-    /// for it can see that it took and close itself.
-    public private(set) var soundsOnlyStarts = 0
+    /// The retry Ozen makes by itself when the app comes back to the screen
+    /// with captions failed (a permission just granted in the phone's
+    /// Settings). Not the person's start: it starts nothing over a pause by
+    /// hand, and leaves the pause where it is.
+    public func retryComingBack() async {
+        guard !handPauseHolds else { return }
+        await pipeline.retryAfterTap(settings: settings)
+        historySessionDidChangePhase()
+    }
+
+    public var soundsOnlyStarts: Int { pipeline.soundsOnlyStarts }
 
     /// For the night: captions stop and the speech model is let go, while
     /// sound alerts keep listening (see `CaptionPipeline.listenForSoundsOnly`).
-    public func listenForSoundsOnly(forRecording: Bool = false) async {
-        if !forRecording { captionsHeldForRecording = false }
+    /// `broughtBack`: the saved night choice coming back at the first
+    /// opening after iOS ended the app, not a tap: a microphone that will
+    /// not open is tried again and does not end the choice.
+    public func listenForSoundsOnly(forRecording: Bool = false, broughtBack: Bool = false) async {
+        if !forRecording {
+            captionsHeldForRecording = false
+            forgetHandPause()
+        }
         speechPause.userTookControl()
         if pipeline.phase.isListening { await saveFitMeasurementIfReady() }
-        await pipeline.listenForSoundsOnly()
-        if pipeline.isListeningForSoundsOnly { soundsOnlyStarts += 1 }
+        await pipeline.listenForSoundsOnly(settings: settings, broughtBack: broughtBack)
+        keepOpeningChoice()
         historySessionDidChangePhase()
         checkCaptionsStillRunning()
     }
 
     public func togglePause(forRecording: Bool = false) async {
         if !forRecording { captionsHeldForRecording = false }
+        // Captions coming back from a recording are not the person's start:
+        // over a pause by hand they stay stopped, and the pause is kept.
+        if forRecording, !pipeline.phase.isListening, handPauseHolds { return }
         speechPause.userTookControl()
         if pipeline.phase == .paused {
+            if !forRecording { forgetHandPause() }
             await pipeline.resume(settings: settings)
         } else if pipeline.phase.isListening {
             await saveFitMeasurementIfReady()
             pipeline.pause(releasingAudio: true)
+            if !forRecording { pauseByHand() }
         } else if pipeline.phase == .idle {
+            if !forRecording { forgetHandPause() }
             await pipeline.start(settings: settings)
         }
+        keepOpeningChoice()
         historySessionDidChangePhase()
     }
 
@@ -1479,18 +1727,67 @@ public final class LiveCaptionViewModel {
     /// them start again in the new one.
     public func setSpokenLanguage(_ language: UILanguage) async {
         guard settings.spokenLanguage != language else { return }
+        let dropped = deferredModel.supersede()
+        let request = deferredModel.request
+        languageModelDownload?.cancel()
+        let current = settings.whisperModelVariant
+        let follows = settings.followsRecommendation(into: language, kept: dropped.kept)
+        var fetch: String?
         // A phone on the old language's recommended model takes the new
-        // one's along; a model she chose herself stays.
-        if settings.whisperModelVariant == settings.recommendedWhisperVariant {
-            settings.whisperModelVariant = DeviceModelAdvisor.recommendedVariant(for: language, on: settings.deviceModelCheck)
+        // one's along; a model chosen by hand stays.
+        if follows {
+            settings.handPickedWhisperVariant = nil
+            let fitted = DeviceModelAdvisor.recommendedVariant(for: language, on: settings.deviceModelCheck)
+            let store = modelStore
+            if PhoneModelLanguage.downloadsFirst(fitted, over: current, language: language, isInstalled: { store.isInstalled($0) }) {
+                fetch = fitted
+            } else {
+                settings.whisperModelVariant = fitted
+            }
         }
         settings.spokenLanguage = language
         persist()
+        if let fetch { deferredModel.wait(for: fetch, keeping: current) }
+        await stopDownload(of: dropped.wanted, besides: fetch)
         await restartIfRunning()
+        if let fetch, deferredModel.isCurrent(request) { downloadThenSwitch(to: fetch, request: request) }
     }
 
-    public func setWhisperModel(_ variant: String) async {
-        guard settings.whisperModelVariant != variant else { return }
+    private var deferredModel = DeferredModelSwitch()
+    private var languageModelDownload: Task<Void, Never>?
+
+    private func stopDownload(of abandoned: String?, besides fetch: String?) async {
+        let needed = [fetch, settings.whisperModelVariant, backupModelVariant]
+        guard let variant = DeferredModelSwitch.toStop(abandoned, stillNeeded: needed) else { return }
+        failedModelDownloads.appStopping(variant)
+        await modelStore.cancelDownload(variant: variant)
+    }
+
+    /// The model in use keeps running, with its note, until the one that can
+    /// write the new language is on the phone: offline it stays, and the model
+    /// screen offers the other.
+    private func downloadThenSwitch(to variant: String, request: Int) {
+        let allowCellular = settings.allowCellularModelDownload
+        languageModelDownload = Task { [weak self] in
+            let fetched = await self?.fetchModel(variant, allowCellular: allowCellular)
+            guard fetched == true, let self, !Task.isCancelled,
+                  self.deferredModel.take(request, current: self.settings.whisperModelVariant)
+            else { return }
+            await self.setWhisperModel(variant)
+        }
+    }
+
+    public func setWhisperModel(_ variant: String, byHand: Bool = false) async {
+        let picked = deferredModel.pickByHand()
+        await stopDownload(of: picked.wanted, besides: variant)
+        guard deferredModel.isLatestPick(picked.pick) else { return }
+        let hand = byHand ? variant : nil
+        let remembered = settings.handPickedWhisperVariant != hand
+        settings.handPickedWhisperVariant = hand
+        guard settings.whisperModelVariant != variant else {
+            if remembered { persist() }
+            return
+        }
         modelLoadCrash = nil
         if let check = settings.deviceModelCheck, check.deviceName == DeviceModelTable.currentDeviceName,
            let chosen = WhisperModelCatalog.option(for: variant),
@@ -1613,11 +1910,18 @@ public final class LiveCaptionViewModel {
 
     /// "Test connection" after `storeHomeServerEntries`: captions start
     /// again once for what was stored, then the connection is tried.
+    /// Nil when a typed code could not be saved: the code saved before
+    /// would be tested instead, and a "Connected" would suggest the new
+    /// pairing works, so Settings only says the code wasn't saved.
     public func restartThenCheckHomeServer(
         _ stored: HomeServerEntriesStored,
         check: (() async -> HomeServerCheck)? = nil
-    ) async -> HomeServerCheck {
+    ) async -> HomeServerCheck? {
         await restartForHomeServerEntries(stored)
+        if stored.codeFailed { return nil }
+        #if DEBUG
+        if let forced = homeServerCheckForScreenshots { return forced }
+        #endif
         if let check { return await check() }
         return await checkHomeServer()
     }
@@ -1634,13 +1938,17 @@ public final class LiveCaptionViewModel {
     /// A pairing link arrived damaged (a copy-paste cut it short, or the
     /// scan misread it): before, nothing at all happened.
     public var pairingLinkBroken = false
+    /// A whole pairing link turned down for pointing at a plain or unpinned
+    /// home address (see `HomeServerPairing.linkMayPair`).
+    public var pairingLinkRefused = false
 
     public func openURL(_ url: URL) {
         // A pairing already waiting for a yes stays: a newer link would
         // change the computer under the Connect button as she taps it.
         guard pendingPairing == nil else { return }
         pendingPairing = HomeServerPairing(url: url)
-        pairingLinkBroken = pendingPairing == nil && HomeServerPairing.isPairingLink(url)
+        pairingLinkRefused = HomeServerPairing.isRefusedLink(url)
+        pairingLinkBroken = pendingPairing == nil && !pairingLinkRefused && HomeServerPairing.isPairingLink(url)
     }
 
     /// Saves the confirmed pairing and switches captions to that computer.
@@ -1665,7 +1973,14 @@ public final class LiveCaptionViewModel {
         }
         settings.usePairing(pairing)
         settings.engine = .homeServer
+        adoptFittingBackupSelection()
         persist()
+        backupOfferedAfterPairing = BackupModel.shouldOfferAfterPairing(
+            status: backupModelStatus,
+            wantedVariant: settings.whisperModelVariant,
+            language: settings.spokenLanguage,
+            memoryBytes: DeviceModelTable.memoryBytes
+        )
         beamRestart?.cancel()
         await restartIfRunning()
         return true
@@ -1700,18 +2015,26 @@ public final class LiveCaptionViewModel {
     /// "Test connection": says hello to the saved address with the saved
     /// code, the way captions would, and times the answer.
     public func checkHomeServer() async -> HomeServerCheck {
+        let (releases, answered) = AsyncStream.makeStream(of: (String, String?).self)
         let engine = HomeServerEngine(
             address: settings.homeServerAddress,
             token: { HomeServerCodeStore.read() },
             connector: URLSessionHomeServerConnector(),
             client: Self.homeServerClient,
-            certificatePin: settings.homeServerCertificatePin
+            certificatePin: settings.homeServerCertificatePin,
+            onRelease: { answered.yield(($0, $1)) }
         )
         let clock = ContinuousClock()
         let start = clock.now
         let availability = await engine.checkAvailability(languageCode: settings.languageCode)
         let elapsed = start.duration(to: clock.now)
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        // Taken in before returning: Settings says "out of date" along
+        // with the result it is about to speak.
+        answered.finish()
+        for await (address, release) in releases {
+            homeServerAnswered(address: address, release: release)
+        }
         return HomeServerCheck(availability: availability, seconds: seconds)
     }
 
@@ -1722,6 +2045,11 @@ public final class LiveCaptionViewModel {
     /// while that model still needs a download, so without it captions
     /// just stop.
     public private(set) var backupModelProgress: Double?
+    /// Set when a new pairing leaves the phone without its own model and
+    /// one could be downloaded now: the app asks once whether to fetch it.
+    public var backupOfferedAfterPairing = false
+    /// Set when the offered download could not start any more (the network or room changed while the offer was open).
+    public var backupOfferRefused = false
     /// The model that download is fetching: another can be picked in
     /// Models meanwhile, and the progress must stay on the right row.
     public private(set) var backupModelVariant: String?
@@ -1731,22 +2059,39 @@ public final class LiveCaptionViewModel {
     /// Bumped after a download ends so the installed check is read again.
     private var backupModelChecks = 0
 
+    private func adoptFittingBackupSelection() {
+        guard let fitting = BackupModel.selectionForBackup(
+            selected: settings.whisperModelVariant,
+            language: settings.spokenLanguage,
+            memoryBytes: DeviceModelTable.memoryBytes
+        ), fitting != settings.whisperModelVariant else { return }
+        settings.whisperModelVariant = fitting
+        settings.handPickedWhisperVariant = nil
+    }
+
+    public var backupModelOption: WhisperModelOption? {
+        BackupModel.variantToOffer(wanted: settings.whisperModelVariant, language: settings.spokenLanguage, memoryBytes: DeviceModelTable.memoryBytes)
+    }
+
+    public var backupOfferMegabytes: Int {
+        let size = backupModelOption?.sizeMB ?? 0
+        return BackupModel.sizeToOffer(status: backupModelStatus, modelMegabytes: size) ?? size
+    }
+
     public var backupModelStatus: BackupModelStatus {
         _ = backupModelChecks
-        let variant = settings.whisperModelVariant
-        let option = WhisperModelCatalog.option(for: variant)
+        guard let option = backupModelOption else { return .notNeeded }
+        let variant = option.variant
         return BackupModel.status(
             engine: settings.engine,
-            installed: WhisperModelStore().isInstalled(variant),
-            sizeMegabytes: option?.sizeMB ?? 0,
+            installed: modelStore.isInstalled(variant),
+            sizeMegabytes: option.sizeMB,
             downloading: backupModelVariant == variant ? backupModelProgress : nil,
             failed: backupModelFailedVariant == variant,
-            shortfallMegabytes: option.flatMap {
-                StorageSpaceGate.shortfallMegabytes(
-                    downloadMegabytes: $0.remainingInstallMegabytes(onDiskBytes: WhisperModelStore().sizeOnDisk(of: variant)),
-                    availableBytes: DeviceStorage.availableBytes()
-                )
-            },
+            shortfallMegabytes: StorageSpaceGate.shortfallMegabytes(
+                downloadMegabytes: option.remainingInstallMegabytes(onDiskBytes: modelStore.sizeOnDisk(of: variant)),
+                availableBytes: DeviceStorage.availableBytes()
+            ),
             network: pipeline.networkConditions,
             allowCellular: settings.allowCellularModelDownload
         )
@@ -1758,16 +2103,21 @@ public final class LiveCaptionViewModel {
     ///
     /// `overCellular`: this one download goes over cellular data, which the
     /// backup row asks about first; the setting for every model stays as it is.
-    public func downloadBackupModel(overCellular: Bool = false) {
-        guard BackupModel.canStart(backupModelStatus, overCellular: overCellular) else { return }
-        let variant = settings.whisperModelVariant
+    @discardableResult
+    public func downloadBackupModel(overCellular: Bool = false) -> Bool {
+        guard BackupModel.canStart(backupModelStatus, overCellular: overCellular), let variant = backupModelOption?.variant else { return false }
+        if variant != settings.whisperModelVariant {
+            adoptFittingBackupSelection()
+            persist()
+        }
         let allowCellular = overCellular || settings.allowCellularModelDownload
         backupModelFailedVariant = nil
         backupModelProgress = 0
         backupModelVariant = variant
+        let modelStore = modelStore
         Task {
             do {
-                _ = try await WhisperModelStore().download(variant: variant, allowCellular: allowCellular) { fraction in
+                _ = try await modelStore.download(variant: variant, allowCellular: allowCellular) { fraction in
                     Task { @MainActor [weak self] in
                         guard let self, self.backupModelVariant == variant, let shown = self.backupModelProgress else { return }
                         // Whole percents only, all any row shows: the caption
@@ -1787,6 +2137,7 @@ public final class LiveCaptionViewModel {
             }
             backupModelChecks += 1
         }
+        return true
     }
 
     /// The home server's pairing code was saved or removed in Settings.
@@ -1856,6 +2207,31 @@ public final class LiveCaptionViewModel {
             settings.hapticOnSpeechResume = newValue
             persist()
         }
+    }
+
+    public var flashCameraLight: Bool {
+        get { settings.flashCameraLight }
+        set {
+            settings.flashCameraLight = newValue
+            if !newValue { cameraLight.stop() }
+            persist()
+        }
+    }
+
+    @ObservationIgnored private lazy var cameraLight = TorchRunner(light: CameraTorch.shared)
+
+    public func flashCameraLight(for vibration: AlertVibration, importance: SoundEvent.Importance) {
+        guard TorchFlash.mayFlash(isOn: settings.flashCameraLight, appIsActive: isAppActive) else { return }
+        let lit: SoundEvent.Importance
+        if vibration == .keyword {
+            lit = .high
+        } else if TorchFlash.shouldFlash(isOn: true, importance: importance) {
+            lit = importance
+        } else {
+            return
+        }
+        guard let steps = TorchFlash.pattern(for: lit, reduceMotion: UIAccessibility.isReduceMotionEnabled) else { return }
+        cameraLight.run(steps, importance: lit)
     }
 
     public var speakerSimilarityThreshold: Float {
@@ -1974,6 +2350,10 @@ public final class LiveCaptionViewModel {
     /// which the retention sweep leaves alone while she reads them.
     @ObservationIgnored private var openedHistoryIDs: Set<UUID> = []
 
+    var protectedHistoryIDs: Set<UUID> {
+        Set([historySessionID] + closedHistorySessions.map(\.id)).union(openedHistoryIDs)
+    }
+
     public func historyOpened(_ id: UUID) {
         openedHistoryIDs.insert(id)
     }
@@ -2000,18 +2380,20 @@ public final class LiveCaptionViewModel {
     public func deleteExpiredHistory(now: TimeInterval = Date().timeIntervalSince1970) async -> Int {
         lastRetentionCheck = now
         let retention = settings.historyRetention
-        guard retention != .forever else { return 0 }
-        let onScreen = Set([historySessionID] + closedHistorySessions.map(\.id)).union(openedHistoryIDs)
+        let onScreen = protectedHistoryIDs
         let writer = historyWriter
         let clips = problemAudio
+        let journal = self.journal
         let deleted = await Task.detached(priority: .utility) {
             if let cutoff = retention.cutoff(now: now) {
                 clips?.deleteClips(olderThan: cutoff)
             }
-            return writer.deleteExpiredNow(retention: retention, now: now, protecting: onScreen)
+            return writer.deleteExpiredIDsNow(retention: retention, now: now, protecting: onScreen, journal: journal)
         }.value
-        if deleted > 0 { ExportScratchFolder.standard.clear() }
-        return deleted
+        if !deleted.isEmpty {
+            ExportScratchFolder.standard.afterExpirySweep(deleted: deleted, onScreenAtStart: onScreen, openNow: protectedHistoryIDs)
+        }
+        return deleted.count
     }
 
     // MARK: - Keyword alerts
@@ -2133,7 +2515,7 @@ public final class LiveCaptionViewModel {
 
     public func acceptModelFitOffer() async {
         guard let variant = modelFitOfferVariant else { return }
-        await setWhisperModel(variant)
+        await setWhisperModel(variant, byHand: true)
     }
 
     public func dismissModelFitOffer() {
@@ -2161,7 +2543,7 @@ public final class LiveCaptionViewModel {
     @discardableResult
     public func acceptBetterModelOffer() async -> Bool {
         let variant = settings.recommendedWhisperVariant
-        return await modelRowTapped(variant, isInstalled: WhisperModelStore().isInstalled(variant))
+        return await modelRowTapped(variant, isInstalled: modelStore.isInstalled(variant), explicitSwitch: true)
     }
 
     /// "Not now" on that offer: it comes back later, see
@@ -2220,7 +2602,7 @@ public final class LiveCaptionViewModel {
     }
 
     public func isSoundEventSupported(_ identifier: String) -> Bool {
-        knownSoundIdentifiers?.contains(identifier) ?? true
+        SoundEventCatalog.isSupported(identifier, byClassifierLabels: knownSoundIdentifiers)
     }
 
     public func dismissSoundAlert(id: UUID) {
@@ -2379,7 +2761,7 @@ public final class LiveCaptionViewModel {
         if speechPause.willSpeak(captionsListening: pipeline.phase.isListening) {
             pipeline.pause()
         }
-        synthesizer.speak(trimmed, rate: settings.speechRate)
+        synthesizer.speak(trimmed, rate: settings.speechRate, generation: speechPause.generation)
         return true
     }
 
@@ -2426,10 +2808,14 @@ public final class LiveCaptionViewModel {
         historySessionDidChangePhase()
     }
 
-    private func speakingDidChange(_ speaking: Bool) {
-        guard !speaking, let generation = speechPause.speechWentQuiet() else { return }
+    private func speakingDidChange(_ speaking: Bool, generation: Int) {
+        guard !speaking, generation == speechPause.generation else { return }
+        guard speechPause.speechWentQuiet() != nil else {
+            releaseSessionAfterSpeaking(generation: generation)
+            return
+        }
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds))
+            try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
             guard let self else { return }
             let resume = self.speechPause.shouldResume(
                 generation: generation,
@@ -2440,6 +2826,20 @@ public final class LiveCaptionViewModel {
             guard resume else { return }
             await self.pipeline.resume(settings: self.settings)
             self.historySessionDidChangePhase()
+        }
+    }
+
+    private func releaseSessionAfterSpeaking(generation: Int) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
+            guard let self, self.speechPause.shouldReleaseSession(
+                generation: generation,
+                synthesizerBusy: self.synthesizer?.isBusy ?? false,
+                phase: self.pipeline.phase,
+                duringCall: self.isInterruptedBySystem,
+                soundsOnly: self.pipeline.soundsOnlyNeedsSession
+            ) else { return }
+            self.pipeline.releaseSessionAfterSpeaking()
         }
     }
 
@@ -2569,7 +2969,7 @@ public final class LiveCaptionViewModel {
     }
 
     private func save(name: String, embedding: [Float]) -> Bool {
-        let profile = SpeakerProfile(name: name, embedding: embedding)
+        let profile = SpeakerProfile.another(of: name, embedding: embedding, among: settings.speakerProfiles)
         pipeline.enroll(profile: profile)
         settings.speakerProfiles.append(profile)
         persist()
@@ -2605,14 +3005,23 @@ public final class LiveCaptionViewModel {
         let isAnotherSavedPerson = name != oldName && settings.speakerProfiles.contains(where: { $0.name == name })
         let lineOnly = onlyThisLine || (oldName != nil && isAnotherSavedPerson)
         let isRespelling = !lineOnly && pipeline.isRespelling(name, ofLine: segment)
-        guard let centroid = pipeline.nameSpeaker(of: segment, name: name, onlyThisLine: lineOnly) else { return false }
+        let voice: [Float]
+        switch pipeline.nameLine(segment, name: name, onlyThisLine: lineOnly) {
+        case .voice(let print): voice = print
+        case .movedWithoutVoice:
+            // The line shows the right person: saying it wasn't saved was
+            // wrong, and its conversation kept the old name in History.
+            speakerLabelsChanged()
+            return true
+        case .notNamed: return false
+        }
         if let oldName, isRespelling, !isAnotherSavedPerson, settings.speakerProfiles.contains(where: { $0.name == oldName }) {
             // Fixed here, a spelling stayed wrong in the names list and in
             // every earlier saved conversation, which the same fix made in
             // Settings reaches.
             if oldName != name { renamePerson(from: oldName, to: name) }
         } else {
-            settings.speakerProfiles.append(SpeakerProfile(name: name, embedding: centroid))
+            settings.speakerProfiles.append(.another(of: name, embedding: voice, among: settings.speakerProfiles))
             persist()
             speakerLabelsChanged()
         }
@@ -2628,6 +3037,7 @@ public final class LiveCaptionViewModel {
         guard let oldName = segment.speakerClusterID.flatMap({ id in pipeline.speakerClusters.first(where: { $0.id == id })?.name }) else { return nil }
         let name = SavedPersonMerge.destination(renaming: oldName, to: name, savedNames: settings.speakerProfiles.map(\.name))
         guard oldName != name,
+              SavedPersonMerge.asksBeforeRenaming(from: oldName, to: name),
               pipeline.isRespelling(name, ofLine: segment),
               !settings.speakerProfiles.contains(where: { $0.name == name }),
               settings.speakerProfiles.contains(where: { $0.name == oldName })
@@ -2944,7 +3354,8 @@ public final class LiveCaptionViewModel {
             let next = summaries.filter { $0.startedAt > summary.startedAt }.map(\.startedAt).min()
             journal?.removeCaptionLines(of: summary, running: id == historySessionID, nextStartedAt: next)
         }
-        ExportScratchFolder.standard.clear()
+        ExportScratchFolder.standard.withdraw([id])
+        ExportScratchFolder.standard.clear(keeping: openedHistoryIDs.subtracting([id]))
         closedHistorySessions.removeAll { $0.id == id }
         if recentConversation?.id == id { recentConversation = nil }
         if id == historySessionID {
@@ -2979,7 +3390,9 @@ public final class LiveCaptionViewModel {
 
     /// Deletes every saved conversation, including the one in progress.
     public func deleteAllConversations() throws {
+        let everyConversation = Set(historyStore.listSummaries().map(\.id)).union(openedHistoryIDs).union([historySessionID])
         try historyWriter.deleteAllNow()
+        ExportScratchFolder.standard.withdraw(everyConversation)
         ExportScratchFolder.standard.clear()
         recentConversation = nil
         problemAudio?.deleteAll()
@@ -3112,6 +3525,7 @@ public final class LiveCaptionViewModel {
     private func takeUp(_ held: AppSettings) {
         let before = settings
         settings = held
+        preparePhone()
         refreshPreviewDemand()
         backgroundAlerts.isEnabled = settings.notifyWhenInBackground
         backgroundAlerts.quietHours = settings.quietHours
@@ -3155,6 +3569,7 @@ public final class LiveCaptionViewModel {
     /// is written now, not lost with the app.
     public func handleMemoryWarning(footprintBytes: Int64?) {
         pipeline.handleMemoryWarning(footprintBytes: footprintBytes, pausedForSpeech: speechPause.isHoldingCaptions && !isInterruptedBySystem)
+        URLCache.shared.removeAllCachedResponses()
         persistHistory(ended: false)
     }
 }

@@ -25,6 +25,7 @@ private struct Conversation {
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             recovery: .disabled,
+            audioWatchdog: .disabled,
             now: { 1_000 }
         )
         pipeline.staleCommitSleep = { _ in try? await Task.sleep(for: .seconds(3_600)) }
@@ -112,8 +113,10 @@ struct CaptionPipelineLongConversationTests {
     func longConversation() async throws {
         try #require(SwiftHeapCount.isAvailable)
         var short = await Conversation.started()
+        defer { short.pipeline.stop() }
         await short.finishedLines(10, from: latinWords)
         var long = await Conversation.started()
+        defer { long.pipeline.stop() }
         await long.finishedLines(10_000, from: latinWords)
         #expect(long.pipeline.segments.count == 10_000)
 

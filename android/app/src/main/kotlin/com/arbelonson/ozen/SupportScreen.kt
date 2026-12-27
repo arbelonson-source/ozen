@@ -116,7 +116,7 @@ private fun DonationRow(donation: DonationAddress) {
                 val code = remember(donation.id) { qrCode(donation.paymentURI) }
                 Image(
                     bitmap = code,
-                    contentDescription = null,
+                    contentDescription = tr("קוד QR של כתובת ה־%1", "QR code for the %1 address", listOf(donation.coin)),
                     filterQuality = FilterQuality.None,
                     modifier = Modifier.testTag("qr:${donation.id}").background(Color.White, RoundedCornerShape(12.dp)).padding(12.dp).size(196.dp),
                 )

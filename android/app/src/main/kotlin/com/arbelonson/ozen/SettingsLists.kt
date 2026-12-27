@@ -10,20 +10,36 @@ class SettingsLists(private val settings: SettingsHolder) {
 
     fun setWords(words: List<String>) = editWords { words }
 
-    fun addWord(word: String) = editWords { listOf(word) + it }
+    fun changeWords(edit: (List<String>) -> List<String>) = editWords(edit)
 
-    fun setWordFixes(fixes: List<WordFix>): List<WordFix> {
+    fun changeWordFixes(edit: (List<WordFix>) -> List<WordFix>): List<WordFix> {
         var kept = emptyList<WordFix>()
         settings.change {
-            it.wordFixes = WordFixes.normalized(fixes)
+            it.wordFixes = WordFixes.normalized(edit(it.wordFixes))
             kept = it.wordFixes
         }
         return kept
     }
 
+    fun changeAlerts(edit: (List<KeywordAlert>) -> List<KeywordAlert>) = editAlerts(edit)
+
+    fun renamePerson(from: String, to: String) {
+        settings.change { current ->
+            current.speakerProfiles = current.speakerProfiles.map { if (it.name == from) it.copy(name = to) else it }
+            if (from in current.vocabulary) current.vocabulary = VocabularyHints.normalized(current.vocabulary.map { if (it == from) to else it })
+        }
+    }
+
+    fun addWord(word: String) = editWords { listOf(word) + it }
+
+    fun setWordFixes(fixes: List<WordFix>) = changeWordFixes { fixes }
+
     fun setAlerts(alerts: List<KeywordAlert>) = editAlerts { alerts }
 
-    fun addAlert(phrase: String) = editAlerts { ImportantWords.adding(phrase, it) }
+    fun addAlert(phrase: String): List<KeywordAlert> {
+        val id = java.util.UUID.randomUUID()
+        return editAlerts { ImportantWords.adding(phrase, it, id) }
+    }
 
     fun saveWordFix(fix: WordFix, everyTime: Boolean): SavedFix {
         val word = fix.written.trim()

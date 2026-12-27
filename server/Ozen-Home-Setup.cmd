@@ -9,6 +9,10 @@ if errorlevel 1 (
     exit /b
 )
 echo Ozen: setting up this computer to write captions for the phone. Please wait...
+rem The release workflow fills in these two lines in the published copy (scripts/stamp-home-setup.sh).
+rem Left empty here, the newest release is fetched without a check.
+set "OZEN_RELEASE_TAG="
+set "OZEN_ZIP_SHA256="
 set "OZEN_LOG=%USERPROFILE%\Ozen\setup.log"
 if defined OZEN_SETUP_LOG set "OZEN_LOG=%OZEN_SETUP_LOG%"
 echo Everything is also saved in %OZEN_LOG%
@@ -23,7 +27,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "try {" ^
   "Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue; New-Item -ItemType Directory $d | Out-Null;" ^
   "$z=Join-Path $d 'server.zip';" ^
-  "Invoke-WebRequest -UseBasicParsing 'https://github.com/arbelonson-source/ozen/releases/latest/download/ozen-home-server.zip' -OutFile $z;" ^
+  "$tag=$env:OZEN_RELEASE_TAG; $want=$env:OZEN_ZIP_SHA256;" ^
+  "$url='https://github.com/arbelonson-source/ozen/releases/latest/download/ozen-home-server.zip'; if ($tag) { $url='https://github.com/arbelonson-source/ozen/releases/download/' + $tag + '/ozen-home-server.zip' };" ^
+  "if ($env:GITHUB_ACTIONS -eq 'true' -and $env:OZEN_TEST_ZIP) { Copy-Item $env:OZEN_TEST_ZIP $z } else { Invoke-WebRequest -UseBasicParsing $url -OutFile $z };" ^
+  "if ($want -and (Get-FileHash -Algorithm SHA256 $z).Hash -ne $want) { Remove-Item -Force $z; throw 'The setup files that were downloaded are not the ones published for this version, so they were not used. Please run this file again. If it keeps happening, tell whoever gave you Ozen.' };" ^
   "Expand-Archive $z $d;" ^
   "} catch { Add-Content $log ('Could not download the setup files: ' + $_.Exception.Message); throw };" ^
   "& (Join-Path $d 'setup-windows.ps1')"

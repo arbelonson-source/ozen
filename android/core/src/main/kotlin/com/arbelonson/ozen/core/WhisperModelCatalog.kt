@@ -116,9 +116,9 @@ object WhisperModelCatalog {
         // short answer. Measured on the computer's copy of the model, whose
         // scores the phone's are averaged to match.
         WhisperModelOption(
-            variant = "ozen-turbo-hebrew-a3-8bit", displayName = "Turbo Hebrew, noise-trained (Ozen)", sizeMB = 819,
+            variant = "ozen-turbo-hebrew-a3-8bit", displayName = "Ozen Turbo Hebrew", sizeMB = 819,
             hebrewQuality = 5, speed = 3,
-            note = "Turbo Hebrew trained further by Ozen on speech from across a room, in noise and over a TV: about a tenth fewer wrong words there, the same up close. As quick, the same download.",
+            note = "Turbo Hebrew trained further by Ozen on speech from across a room, in noise and over a TV: about a tenth fewer wrong words there, the same up close. Just as quick, and the same download size.",
             isRecommended = true,
             source = WhisperModelSource.OzenRelease(tag = "model-ozen-turbo-hebrew-a3-8bit-1"),
             folderName = "ozen_whisper-large-v3-turbo-hebrew-a3_8bit",
@@ -126,7 +126,7 @@ object WhisperModelCatalog {
             isHebrewOnly = true,
         ),
         WhisperModelOption(
-            variant = "ivrit-large-v3-turbo-8bit", displayName = "Turbo Hebrew (ivrit.ai)", sizeMB = 819,
+            variant = "ivrit-large-v3-turbo-8bit", displayName = "Turbo Hebrew by ivrit.ai", sizeMB = 819,
             hebrewQuality = 5, speed = 3,
             note = "Turbo trained on 5,000 hours of Hebrew by ivrit.ai: a third fewer wrong words than Turbo on test recordings. As quick, a bigger download.",
             isRecommended = false,

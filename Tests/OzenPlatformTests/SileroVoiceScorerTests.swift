@@ -5,7 +5,7 @@ import OzenKit
 
 @Suite("SileroVoiceScorer")
 struct SileroVoiceScorerTests {
-    func voicedChunks(_ samples: [Float]) throws -> (voiced: Int, total: Int) {
+    func voicedChunks(_ samples: [Float], scored: Int? = nil) throws -> (voiced: Int, total: Int) {
         let scorer = try #require(SileroVoiceScorer())
         var scores: [Float] = []
         var evidence = VoiceEvidence { input in
@@ -15,7 +15,7 @@ struct SileroVoiceScorerTests {
         }
         evidence.append(samples)
         let chunks = samples.count / VoiceEvidence.chunkSamples
-        #expect(scores.count == chunks)
+        #expect(scores.count == (scored ?? chunks))
         return (scores.filter { $0 >= VoiceEvidence.voiceThreshold }.count, chunks)
     }
 
@@ -48,6 +48,28 @@ struct SileroVoiceScorerTests {
         }
     }
 
+    @Test("forgets what it heard once the room goes silent")
+    func forgetsAfterSilence() throws {
+        let scorer = try #require(SileroVoiceScorer())
+        let speech = try SpeakerFixtureLoading.readSamples(named: "speakerB_clip1.wav")
+        let whole = Array(speech.prefix(speech.count - speech.count % VoiceEvidence.chunkSamples))
+        var scores: [Float] = []
+        var evidence = VoiceEvidence(
+            score: { input in
+                let score = scorer.score(input)
+                if let score { scores.append(score) }
+                return score
+            },
+            forget: { scorer.reset() }
+        )
+        evidence.append(whole)
+        let first = scores
+        scores = []
+        evidence.append([Float](repeating: 0, count: VoiceEvidence.chunkSamples * VoiceEvidence.silentChunksBeforeForgetting))
+        evidence.append(whole)
+        #expect(scores == first)
+    }
+
     @Test("hears none in hiss, hum or silence")
     func noise() throws {
         var state: UInt64 = 3
@@ -59,6 +81,6 @@ struct SileroVoiceScorerTests {
         let silence = [Float](repeating: 0, count: 16_384)
         #expect(try voicedChunks(hiss).voiced == 0)
         #expect(try voicedChunks(hum).voiced == 0)
-        #expect(try voicedChunks(silence).voiced == 0)
+        #expect(try voicedChunks(silence, scored: 0).voiced == 0)
     }
 }

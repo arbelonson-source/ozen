@@ -1,20 +1,16 @@
 import Foundation
 @testable import OzenKit
 
-/// Scripted stand-in for the phone's voice. Behaves like
-/// `AVSpeechSynthesizer` where it matters: a new request while speaking
-/// cancels the current utterance, and that cancel's callback arrives
-/// later (the test delivers it with `deliverCallbacks`), by which time
-/// the new utterance is already queued.
 @MainActor
 final class FakeSynthesizer: SpeechSynthesizing {
-    private(set) var isSpeaking = false
+    var isSpeaking: Bool { current != nil }
+    private var current: Int?
     private(set) var requests: [String] = []
-    private var queued: [String] = []
-    private var pendingCallbacks: [Bool] = []
+    private var queued: [Int] = []
+    private var pendingCallbacks: [Int] = []
     var hasHebrewVoice = true
     var missingVoices: Set<UILanguage> = []
-    var onSpeakingChanged: (@MainActor (Bool) -> Void)?
+    var onSpeakingChanged: (@MainActor (Bool, Int) -> Void)?
 
     var isBusy: Bool { isSpeaking || !queued.isEmpty }
 
@@ -24,41 +20,41 @@ final class FakeSynthesizer: SpeechSynthesizing {
         language == .hebrew ? hasHebrewVoice : !missingVoices.contains(language)
     }
 
-    func speak(_ text: String, rate: Float) {
+    func speak(_ text: String, rate: Float, generation: Int) {
         requests.append(text)
-        if isSpeaking {
-            isSpeaking = false
-            pendingCallbacks.append(false)
-        }
-        queued.append(text)
+        cancelCurrent()
+        queued.append(generation)
     }
 
     func stop() {
-        if isSpeaking {
-            isSpeaking = false
-            pendingCallbacks.append(false)
-        }
+        cancelCurrent()
         queued.removeAll()
+    }
+
+    private func cancelCurrent() {
+        guard let current else { return }
+        self.current = nil
+        pendingCallbacks.append(current)
     }
 
     func deliverCallbacks() {
         let callbacks = pendingCallbacks
         pendingCallbacks = []
-        for speaking in callbacks {
-            onSpeakingChanged?(speaking)
+        for generation in callbacks {
+            onSpeakingChanged?(false, generation)
         }
     }
 
     func startNext() {
         guard !queued.isEmpty else { return }
-        queued.removeFirst()
-        isSpeaking = true
-        onSpeakingChanged?(true)
+        let generation = queued.removeFirst()
+        current = generation
+        onSpeakingChanged?(true, generation)
     }
 
     func finishCurrent() {
-        guard isSpeaking else { return }
-        isSpeaking = false
-        onSpeakingChanged?(false)
+        guard let current else { return }
+        self.current = nil
+        onSpeakingChanged?(false, current)
     }
 }

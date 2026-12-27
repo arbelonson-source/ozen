@@ -298,6 +298,18 @@ class WebSocketConnectorTest {
     }
 
     @Test
+    fun `opened returns only once the server has answered the opening`() = runBlocking<Unit> {
+        ScriptedWebSocketServer(answerAfterMillis = 800) { sendText("ready") }.use { server ->
+            val started = System.nanoTime()
+            val socket = WebSocketConnector().open(server.url())
+            withTimeout(5_000) { socket.opened() }
+            val openedMillis = (System.nanoTime() - started) / 1_000_000
+            assertTrue(openedMillis >= 600, "opened after $openedMillis ms, before the server answered")
+            socket.close()
+        }
+    }
+
+    @Test
     fun `the path, query and headers go with the opening`() = runBlocking<Unit> {
         ScriptedWebSocketServer { sendText("ok") }.use { server ->
             val socket = WebSocketConnector().open(server.url("/v1/listen?model=nova-3&language=he"), mapOf("Authorization" to "Token abc"))

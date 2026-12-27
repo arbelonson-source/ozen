@@ -14,9 +14,13 @@ enum BannerIconLayout {
 
     static func titleFont(_ title: String, room: CGFloat, at size: DynamicTypeSize) -> Font {
         let base = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size)))
-        let widest = words(of: title).map { ($0 as NSString).size(withAttributes: [.font: base]).width }.max() ?? 0
-        guard room > 0, widest > room * 0.97 else { return .headline }
-        return .system(size: base.pointSize * room * 0.97 / widest, weight: .semibold)
+        return fitted(words(of: title), room: room, base: base) ?? .headline
+    }
+
+    static func fitted(_ words: [String], room: CGFloat, base: UIFont) -> Font? {
+        let widest = words.map { ($0 as NSString).size(withAttributes: [.font: base]).width }.max() ?? 0
+        guard room > 0, widest > room * 0.97 else { return nil }
+        return .system(size: base.pointSize * room * 0.97 / widest, weight: base.fontDescriptor.symbolicTraits.contains(.traitBold) ? .semibold : .regular)
     }
 
     static func words(of title: String) -> [String] {
@@ -40,5 +44,34 @@ struct BannerTitle: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { width in room = width }
+    }
+}
+
+struct BannerFrame<Content: View, Close: View>: View {
+    let content: Content
+    let close: Close
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    init(@ViewBuilder content: () -> Content, @ViewBuilder close: () -> Close) {
+        self.content = content()
+        self.close = close()
+    }
+
+    var body: some View {
+        if BannerIconLayout.iconAbove(at: dynamicTypeSize) {
+            ZStack(alignment: .topTrailing) {
+                content
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                close
+            }
+        } else {
+            HStack(alignment: .top, spacing: 0) {
+                content
+                    .padding(.leading, 16)
+                    .padding(.vertical, 12)
+                close
+            }
+        }
     }
 }

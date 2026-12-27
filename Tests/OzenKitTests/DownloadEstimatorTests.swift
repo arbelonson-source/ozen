@@ -130,6 +130,22 @@ struct CaptionPipelineDownloadEstimateTests {
         }
     }
 
+    private final class QuietTimers: @unchecked Sendable {
+        private let lock = NSLock()
+        private var armedCount = 0
+        private var endedCount = 0
+        let waiting = ManualTicks()
+
+        var armed: Int { lock.withLock { armedCount } }
+        var ended: Int { lock.withLock { endedCount } }
+
+        func wait(_ seconds: TimeInterval) async {
+            lock.withLock { armedCount += 1 }
+            await waiting.sleep(seconds)
+            lock.withLock { endedCount += 1 }
+        }
+    }
+
     private final class Engines: @unchecked Sendable {
         var current: FakeEngine
         init(_ engine: FakeEngine) { current = engine }
@@ -151,11 +167,16 @@ struct CaptionPipelineDownloadEstimateTests {
             audioWatchdog: .disabled,
             now: { clock.tick() }
         )
-        pipeline.downloadQuietSeconds = 0.3
-        pipeline.downloadQuietGaps = 0
+        defer { pipeline.stop() }
+        let quiet = ManualTicks()
+        pipeline.downloadQuietWait = { await quiet.sleep($0) }
         let start = Task { await pipeline.start(settings: .default) }
-        #expect(await eventually { pipeline.downloadSecondsRemaining != nil })
-        #expect(await eventually(within: .seconds(5)) { pipeline.downloadSecondsRemaining == nil })
+        let last = EnginePreparationProgress(stage: .downloadingModel, fraction: 0.4)
+        #expect(await eventually { pipeline.phase == .preparingEngine(last) })
+        #expect(pipeline.downloadSecondsRemaining != nil)
+        #expect(await eventually { quiet.sleepers == 1 })
+        quiet.releaseOldest()
+        #expect(await eventually { pipeline.downloadSecondsRemaining == nil })
         await gate.open()
         await start.value
     }
@@ -178,6 +199,7 @@ struct CaptionPipelineDownloadEstimateTests {
             audioWatchdog: .disabled,
             now: { clock.tick() }
         )
+        defer { pipeline.stop() }
         let first = Task { await pipeline.start(settings: .default) }
         while engine.prepareCount == 0 { await Task.yield() }
         pipeline.stop()
@@ -208,8 +230,9 @@ struct CaptionPipelineDownloadEstimateTests {
             audioWatchdog: .disabled,
             now: { clock.tick() }
         )
-        pipeline.downloadQuietSeconds = 1.5
-        pipeline.downloadQuietGaps = 0
+        defer { pipeline.stop() }
+        let timers = QuietTimers()
+        pipeline.downloadQuietWait = { await timers.wait($0) }
         let start = Task { await pipeline.start(settings: .default) }
         #expect(await eventually { pipeline.downloadSecondsRemaining != nil })
         var dropped = false
@@ -218,6 +241,8 @@ struct CaptionPipelineDownloadEstimateTests {
             try? await Task.sleep(for: .milliseconds(5))
         }
         #expect(!dropped)
+        #expect(await eventually { timers.armed > 1 && timers.ended == timers.armed - 1 && timers.waiting.sleepers == 1 })
+        #expect(pipeline.downloadSecondsRemaining != nil)
         await gate.open()
         await start.value
     }
@@ -237,6 +262,7 @@ struct CaptionPipelineDownloadEstimateTests {
             audioWatchdog: .disabled,
             now: { clock.tick() }
         )
+        defer { pipeline.stop() }
         var left: Double?
         downloading.duringPrepare = { left = pipeline.downloadSecondsRemaining }
         await pipeline.start(settings: .default)

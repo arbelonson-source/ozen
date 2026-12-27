@@ -14,6 +14,9 @@ final class BatteryMonitor {
     }
 
     private(set) var notice: Notice?
+    /// Only known while watching; the caption screen stays on through a
+    /// long quiet meanwhile (see `ScreenAwakePolicy`).
+    private(set) var isOnCharger = false
     /// Called with each new warning, e.g. to post it as a notification
     /// when the app isn't on screen.
     @ObservationIgnored var onWarning: ((BatteryWarning) -> Void)?
@@ -45,6 +48,7 @@ final class BatteryMonitor {
             }
             observers.removeAll()
             device.isBatteryMonitoringEnabled = false
+            isOnCharger = false
             // Nothing reads the charger from here on: a "plug in a charger"
             // left up would stay after she did.
             notice = nil
@@ -59,6 +63,7 @@ final class BatteryMonitor {
     private func read() {
         let device = UIDevice.current
         let pluggedIn = device.batteryState == .charging || device.batteryState == .full
+        if isOnCharger != pluggedIn { isOnCharger = pluggedIn }
         let level: Float? = device.batteryState == .unknown ? nil : device.batteryLevel
         let warning = advisor.update(level: level, isPluggedIn: pluggedIn)
         if advisor.shouldWithdraw {

@@ -33,6 +33,19 @@ class FileTranscriptionJobTest {
     }
 
     @Test
+    fun aCancelledRecordingFinishingItsCleanupDoesNotResetTheNewerRecordingsPage() {
+        job.start(working, { ready }) { awaitCancellation() }
+        scheduler.runCurrent()
+        job.cancel()
+        assertFalse(job.running)
+        val newer = working.copy(name = "second.wav")
+        job.start(newer, { ready }) { awaitCancellation() }
+        scheduler.runCurrent()
+        assertEquals(newer, shown.value)
+        assertTrue(job.running)
+    }
+
+    @Test
     fun stoppingBeforeTheDispatcherHasBegunTheWorkStillBringsTheReadyPageBack() {
         var began = false
         job.start(working, { ready }) { began = true }

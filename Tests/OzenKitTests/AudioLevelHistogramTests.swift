@@ -43,7 +43,8 @@ struct PipelineInputLevelTests {
     @Test("every chunk is counted by level, and speech chunks separately")
     func recordsLevels() async {
         let audio = FakeAudioCapturer()
-        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder())
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder(), audioWatchdog: .disabled)
+        defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         #expect(pipeline.stats.speechShare == nil)
         audio.push([Float](repeating: 0.00012, count: 800))

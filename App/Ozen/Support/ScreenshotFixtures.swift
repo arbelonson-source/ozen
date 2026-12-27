@@ -36,11 +36,14 @@ enum ScreenshotFixtures {
         /// field and the footer can be screenshotted.
         case cloud
         case cloudEnglish
+        case cloudLanguageFallbackEnglish
         /// The README's gallery: English buttons over English captions.
         /// `english` keeps the Hebrew conversation, as an English-speaking
         /// family member would see the app on her phone.
         case galleryDark
         case galleryLight
+        case galleryOcean
+        case hebrewGalleryPaper
         /// The Hebrew App Store picture in the light theme, at the gallery's
         /// size: `hebrewLightTheme`'s 50 ran the conversation past the screen.
         case hebrewGalleryLight
@@ -64,6 +67,15 @@ enum ScreenshotFixtures {
         case arabic
         /// Hebrew with sixty finished lines: more than a short transcript.
         case hebrewLongTranscript
+        /// Amharic and Hindi, the two languages that need a font of their
+        /// own, with a long line at the largest caption size and a warning
+        /// banner above it.
+        case amharicBigCaptions
+        case hindiBigCaptions
+        /// A home computer that says it runs an older Ozen, so the caption
+        /// screen shows the update banner and Settings its note.
+        case homeServerOutOfDate
+        case homeServerOutOfDateGerman
     }
 
     @MainActor
@@ -77,13 +89,17 @@ enum ScreenshotFixtures {
         }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("ozen-screenshot-\(UUID().uuidString).json")
-        if variant == .homeServer || variant == .cloud || variant == .cloudEnglish {
+        let homeServerVariants: [Variant] = [.homeServer, .homeServerOutOfDate, .homeServerOutOfDateGerman]
+        if homeServerVariants.contains(variant) || variant == .cloud || variant == .cloudEnglish || variant == .cloudLanguageFallbackEnglish {
             var seeded = AppSettings.default
-            seeded.engine = variant == .homeServer ? .homeServer : .cloud
-            if variant != .homeServer { seeded.cloudProvider = .gemini }
+            seeded.engine = homeServerVariants.contains(variant) ? .homeServer : .cloud
+            if !homeServerVariants.contains(variant) { seeded.cloudProvider = .gemini }
             try? SettingsStore(fileURL: url).save(seeded)
         }
-        let viewModel = LiveCaptionViewModel(settingsStore: SettingsStore(fileURL: url))
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: SettingsStore(fileURL: url),
+            openingChoiceFile: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-opening-\(UUID().uuidString).json")
+        )
 
         switch variant {
         case .onboarding:
@@ -102,10 +118,20 @@ enum ScreenshotFixtures {
         viewModel.completeOnboarding()
         // The conversation is written with `tr`, so the language has to be
         // set before it is seeded for its lines to come out in English.
-        if variant == .galleryDark || variant == .galleryLight || variant == .modelFitEnglish || variant == .awaySound {
+        if [.galleryDark, .galleryLight, .galleryOcean, .modelFitEnglish, .awaySound].contains(variant) {
             viewModel.setAppLanguage(.english)
+        } else if variant == .hebrewGalleryPaper {
+            viewModel.setAppLanguage(.hebrew)
         } else if variant == .arabic {
             viewModel.setAppLanguage(.arabic)
+        } else if variant == .amharicBigCaptions {
+            viewModel.setAppLanguage(.amharic)
+        } else if variant == .hindiBigCaptions {
+            viewModel.setAppLanguage(.hindi)
+        } else if variant == .homeServerOutOfDate {
+            viewModel.setAppLanguage(.english)
+        } else if variant == .homeServerOutOfDateGerman {
+            viewModel.setAppLanguage(.german)
         }
         // History is kept on disk between launches, and each launch saves
         // this conversation again: the gallery's history showed the same
@@ -125,7 +151,11 @@ enum ScreenshotFixtures {
         // Seeded directly rather than through the Settings toggle, which
         // also kicks off a real notification-permission request -- not
         // something a screenshot test should be poking.
-        viewModel.notifyWhenInBackground = true
+        // A previous fixture can leave a listening record, and a fresh
+        // simulator has no notification permission. Test warnings separately.
+        let captionGallery = ProcessInfo.processInfo.arguments.contains("-uiTestCaptionGallery")
+        viewModel.notifyWhenInBackground = !captionGallery
+        if captionGallery { viewModel.dismissListeningCut() }
 
         switch variant {
         case .hebrewDefault:
@@ -157,6 +187,11 @@ enum ScreenshotFixtures {
             viewModel.setAppLanguage(.english)
         case .arabic:
             viewModel.setAppLanguage(.arabic)
+        case .amharicBigCaptions, .hindiBigCaptions:
+            viewModel.setAppLanguage(variant == .amharicBigCaptions ? .amharic : .hindi)
+            viewModel.display.fontSize = 64
+            viewModel.savesFailForScreenshots = true
+            viewModel.pipeline.addLineForScreenshots(variant == .amharicBigCaptions ? ScriptCaptionSamples.amharic : ScriptCaptionSamples.hindi)
         case .onboarding, .onboardingEnglish, .onboardingGerman:
             break
         case .quietHoursEnabled:
@@ -164,10 +199,21 @@ enum ScreenshotFixtures {
             viewModel.quietHours = QuietHours(isEnabled: true, startHour: 22, endHour: 7)
         case .homeServer, .cloud:
             viewModel.setAppLanguage(.hebrew)
+        case .homeServerOutOfDate, .homeServerOutOfDateGerman:
+            viewModel.notifyWhenInBackground = false
+            viewModel.homeServerAnswered(address: viewModel.settings.homeServerAddress, release: nil)
         case .cloudEnglish:
             viewModel.setAppLanguage(.english)
+        case .cloudLanguageFallbackEnglish:
+            viewModel.setAppLanguage(.english)
+            _ = viewModel.takeFirstAppearance()
+            viewModel.pipeline.seedCloudLanguageFallbackForScreenshots()
+            viewModel.pipeline.addLineForScreenshots("This is the newest caption.")
         case .galleryDark:
             break
+        case .galleryOcean, .hebrewGalleryPaper:
+            viewModel.display.fontSize = 32
+            viewModel.display.theme = variant == .galleryOcean ? .ocean : .paper
         case .galleryLight:
             // At 40, and still at 36, the conversation ran past the screen
             // and its top sat under the clock.
@@ -203,6 +249,7 @@ enum ScreenshotFixtures {
             }
         }
 
+        VoiceOverWalkFixtures.apply(to: viewModel)
         return viewModel
     }
 }

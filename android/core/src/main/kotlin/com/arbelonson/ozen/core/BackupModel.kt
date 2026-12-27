@@ -21,6 +21,8 @@ sealed class BackupModelStatus {
 }
 
 object BackupModel {
+    fun appliesTo(engine: TranscriptionEngineKind): Boolean = engine == TranscriptionEngineKind.HomeServer || engine == TranscriptionEngineKind.Cloud
+
     fun status(
         engine: TranscriptionEngineKind,
         installed: Boolean,
@@ -32,7 +34,7 @@ object BackupModel {
         allowCellular: Boolean,
         runsHere: Boolean,
     ): BackupModelStatus {
-        if (engine != TranscriptionEngineKind.HomeServer && engine != TranscriptionEngineKind.Cloud) return BackupModelStatus.NotNeeded
+        if (!appliesTo(engine)) return BackupModelStatus.NotNeeded
         if (!runsHere) return BackupModelStatus.TooLittleMemory
         if (installed) return BackupModelStatus.Ready
         if (downloading != null) return BackupModelStatus.Downloading(downloading)
@@ -51,9 +53,18 @@ object BackupModel {
         else -> status != previous
     }
 
-    fun shouldOffer(unreachable: EngineUnavailability.Kind?, status: BackupModelStatus): Boolean {
-        if (unreachable != EngineUnavailability.Kind.HomeServerUnreachable) return false
+    fun shouldOffer(unreachable: EngineUnavailability.Kind?, status: BackupModelStatus, spoken: UILanguage = UILanguage.Hebrew, variant: String = ""): Boolean {
+        if (unreachable != EngineUnavailability.Kind.HomeServerUnreachable || !PhoneModelLanguage.writes(variant, spoken)) return false
         return status is BackupModelStatus.Missing || status == BackupModelStatus.Failed || status == BackupModelStatus.WaitingForWiFi
+    }
+
+    fun shouldOfferAfterPairing(status: BackupModelStatus, spoken: UILanguage = UILanguage.Hebrew, variant: String = ""): Boolean =
+        PhoneModelLanguage.writes(variant, spoken) && (status is BackupModelStatus.Missing || status == BackupModelStatus.Failed)
+
+    fun sizeToOffer(status: BackupModelStatus, modelMegabytes: Int): Int? = when (status) {
+        is BackupModelStatus.Missing -> status.megabytes
+        BackupModelStatus.Failed -> modelMegabytes
+        else -> null
     }
 
     fun canStart(status: BackupModelStatus): Boolean =

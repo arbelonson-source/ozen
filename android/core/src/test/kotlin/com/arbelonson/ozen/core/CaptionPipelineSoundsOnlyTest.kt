@@ -376,6 +376,61 @@ class CaptionPipelineSoundsOnlyTest {
     }
 
     @Test
+    fun `sounds alone brought back after the app was ended, with a microphone that will not open, are tried again and then stop by themselves`() = runTest {
+        val audio = FakeAudioCapturer().apply { prepareError = FakeAudioError("FakeAudio", 4); requiresPreparedSession = true }
+        val (pipeline, _, _) = makePipeline(audio = audio, soundDetector = FakeSoundDetector())
+
+        pipeline.listenForSoundsOnly(AppSettings.default, broughtBack = true)
+
+        assertTrue(pipeline.soundsOnlyChosen)
+        assertFalse(pipeline.soundsOnlyStoppedByItself)
+        assertTrue(eventually(within = 20.minutes) { !pipeline.soundsOnlyChosen })
+        assertTrue(pipeline.soundsOnlyStoppedByItself)
+        assertEquals(1 + CaptionPipeline.SOUNDS_ONLY_RETRY_SECONDS.size, audio.calls.count { it == "prepareSession" })
+    }
+
+    @Test
+    fun `sounds alone brought back after the app was ended listen once the microphone opens again`() = runTest {
+        val detector = FakeSoundDetector()
+        val audio = FakeAudioCapturer().apply { prepareError = FakeAudioError("FakeAudio", 4); requiresPreparedSession = true }
+        val (pipeline, _, _) = makePipeline(audio = audio, soundDetector = detector)
+
+        pipeline.listenForSoundsOnly(AppSettings.default, broughtBack = true)
+        assertFalse(pipeline.isListeningForSoundsOnly)
+        audio.prepareError = null
+
+        assertTrue(eventually(within = 30.seconds) { pipeline.isListeningForSoundsOnly })
+        pipeline.assertSoundsOnlyAlerts(audio, detector)
+    }
+
+    @Test
+    fun `sounds alone brought back with the microphone permission taken away stop by themselves, not as if never chosen`() = runTest {
+        val audio = FakeAudioCapturer().apply { permissionAnswer = AudioPermission.Denied; requiresPreparedSession = true }
+        val (pipeline, _, _) = makePipeline(audio = audio, soundDetector = FakeSoundDetector())
+
+        pipeline.listenForSoundsOnly(AppSettings.default, broughtBack = true)
+
+        assertFalse(pipeline.soundsOnlyChosen)
+        assertTrue(pipeline.soundsOnlyStoppedByItself)
+    }
+
+    @Test
+    fun `sounds alone brought back during a call wait for it to end, and are then tried again like any coming back`() = runTest {
+        val audio = FakeAudioCapturer().apply { prepareError = FakeAudioError("FakeAudio", 4); requiresPreparedSession = true }
+        val (pipeline, _, _) = makePipeline(audio = audio, soundDetector = FakeSoundDetector())
+        pipeline.systemInterruptionChanged(true)
+
+        pipeline.listenForSoundsOnly(AppSettings.default, broughtBack = true)
+        assertTrue(pipeline.soundsOnlyWaitsForCall)
+        assertFalse(pipeline.soundsOnlyChosen)
+
+        pipeline.systemInterruptionChanged(false)
+        assertTrue(eventually { audio.calls.count { it == "prepareSession" } >= 2 })
+        assertFalse(pipeline.soundsOnlyWaitsForCall)
+        assertTrue(pipeline.soundsOnlyChosen)
+    }
+
+    @Test
     fun `a microphone that dies in the night and never comes back ends the chosen state and says so`() = runTest {
         val audio = FakeAudioCapturer().apply {
             captureFlow = { flow<FloatArray> { throw FakeAudioError("FakeAudio", 3) } as Flow<FloatArray> }

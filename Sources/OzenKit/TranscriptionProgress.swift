@@ -28,9 +28,9 @@ public enum TranscriptionProgress {
         let minutes = SafeWhole.int((seconds / 60).rounded())
         let hours = minutes / 60
         let rest = minutes % 60
-        if hours == 0 { return tr("נותרו בערך %1 דק׳", "About %1 min left", args: ["\(minutes)"]) }
-        if rest == 0 { return tr("נותרו בערך %1 שע׳", "About %1 h left", args: ["\(hours)"]) }
-        return tr("נותרו בערך %1 שע׳ ו־%2 דק׳", "About %1 h %2 min left", args: ["\(hours)", "\(rest)"])
+        if hours == 0 { return tr("נותרו בערך %1 דק׳", "About %1 min left", args: ["\(NumberText.numeral(minutes))"]) }
+        if rest == 0 { return tr("נותרו בערך %1 שע׳", "About %1 h left", args: ["\(NumberText.numeral(hours))"]) }
+        return tr("נותרו בערך %1 שע׳ ו־%2 דק׳", "About %1 h %2 min left", args: ["\(NumberText.numeral(hours))", "\(NumberText.numeral(rest))"])
     }
 
     static let earlyEndShare = 0.05

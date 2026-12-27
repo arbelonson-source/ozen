@@ -64,6 +64,7 @@ object SoundEventCatalog {
             // Israel, which is why it sits at the top.
             SoundEvent("civil_defense_siren", tr("אזעקה", "Air raid siren"), SoundEvent.Importance.Critical, "light.beacon.max.fill"),
             SoundEvent("smoke_detector", tr("גלאי עשן", "Smoke detector"), SoundEvent.Importance.Critical, "flame.fill"),
+            SoundEvent("carbon_monoxide_alarm", tr("גלאי פחמן חד-חמצני", "Carbon monoxide alarm"), SoundEvent.Importance.Critical, "carbon.monoxide.cloud.fill"),
             SoundEvent("fire", tr("אש", "Fire"), SoundEvent.Importance.Critical, "flame"),
             SoundEvent("siren", tr("סירנה", "Siren"), SoundEvent.Importance.Critical, "light.beacon.max"),
             SoundEvent("ambulance_siren", tr("סירנת אמבולנס", "Ambulance siren"), SoundEvent.Importance.Critical, "cross.case.fill"),
@@ -129,6 +130,12 @@ object SoundEventCatalog {
         "telephone_bell_ringing", "ringtone", "telephone", "alarm_clock",
         "beep", "knock", "microwave_oven", "vacuum_cleaner",
     )
+
+    /**
+     * Sounds only a beat listener hears, never the classifier, which has no
+     * label for them.
+     */
+    val beatOnlyIdentifiers: Set<String> = setOf("carbon_monoxide_alarm")
 
     /**
      * Labels one physical sound is often scored under at once, beyond the
@@ -325,7 +332,10 @@ private fun JsonObject.lenientBoolean(key: String): Boolean? {
 
 private fun JsonObject.lenientInt(key: String): Int? {
     val value = this[key] as? JsonPrimitive ?: return null
-    return if (value.isString) null else value.content.toIntOrNull()
+    if (value.isString) return null
+    value.content.toIntOrNull()?.let { return it }
+    val whole = value.content.toDoubleOrNull() ?: return null
+    return if (whole.isFinite() && whole == Math.rint(whole) && Math.abs(whole) <= Int.MAX_VALUE) whole.toInt() else null
 }
 
 private fun JsonObject.lenientStrings(key: String): Set<String>? {
@@ -436,8 +446,9 @@ class SoundEventPolicy(
          * alarm that keeps sounding), as opposed to a one-shot sound like a
          * knock or a gunshot, or one whose "continuous" sounding is really a
          * train of separate beeps with silent gaps between them.
-         * `smoke_detector` is deliberately not here: its beep pattern (three
-         * short beeps, then several seconds of silence, repeating) can leave
+         * `smoke_detector` and `carbon_monoxide_alarm` are deliberately not
+         * here: their beep patterns (three or four short beeps, then several
+         * seconds of silence, repeating) can leave
          * no two beeps inside the same short persistence window, so requiring
          * a second confirming window could delay or even miss a real fire
          * rather than just filter a TV spike.

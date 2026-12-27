@@ -3,6 +3,7 @@ package com.arbelonson.ozen.core
 import java.time.chrono.IsoChronology
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
+import java.time.format.DecimalStyle
 import java.time.format.FormatStyle
 import java.util.Locale
 
@@ -12,7 +13,7 @@ object ClockFormat {
 
     fun formatter(dateStyle: FormatStyle?, timeStyle: FormatStyle, locale: Locale, use24Hours: Boolean? = phoneUses24Hours()): DateTimeFormatter {
         val pattern = DateTimeFormatterBuilder.getLocalizedDateTimePattern(dateStyle, timeStyle, IsoChronology.INSTANCE, locale)
-        return DateTimeFormatter.ofPattern(hours(pattern, use24Hours, locale), locale)
+        return DateTimeFormatter.ofPattern(hours(pattern, use24Hours, locale), locale).withDecimalStyle(DecimalStyle.of(locale))
     }
 
     fun hours(pattern: String, use24Hours: Boolean?, locale: Locale): String {

@@ -33,6 +33,8 @@ public struct CaptionAnnouncer: Sendable, Equatable {
     public struct Piece: Equatable, Sendable {
         public let text: String
         public let isCaption: Bool
+        /// The language a caption piece was heard in; nil for the app's own words.
+        public var languageCode: String? = nil
     }
 
     /// The text to announce for lines finished since the last call, or nil
@@ -75,7 +77,7 @@ public struct CaptionAnnouncer: Sendable, Equatable {
                 if !tail.isEmpty {
                     var part: [Piece] = []
                     if let name, name != lastSpeaker { part.append(Piece(text: "\(name): ", isCaption: false)) }
-                    part.append(Piece(text: tail, isCaption: true))
+                    part.append(Piece(text: tail, isCaption: true, languageCode: segment.languageCode))
                     parts.append(part)
                 }
                 lastSpeaker = name
@@ -88,7 +90,7 @@ public struct CaptionAnnouncer: Sendable, Equatable {
             if let name, name != lastSpeaker || CaptionLayout.startsAfterQuiet(segment, previous: lastLine) {
                 part.append(Piece(text: "\(name): ", isCaption: false))
             }
-            part.append(Piece(text: text, isCaption: true))
+            part.append(Piece(text: text, isCaption: true, languageCode: segment.languageCode))
             parts.append(part)
             lastSpeaker = name
             lastLine = segment

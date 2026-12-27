@@ -12,14 +12,12 @@ import android.os.PowerManager
 import android.os.StrictMode
 import android.os.SystemClock
 import android.util.Log
+import android.view.accessibility.AccessibilityEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
-import com.arbelonson.ozen.core.AudioInputDescriptor
-import com.arbelonson.ozen.core.AudioPermission
-import com.arbelonson.ozen.core.AudioPortType
 import com.arbelonson.ozen.core.BackupModelStatus
 import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.EngineUnavailability
@@ -46,6 +44,7 @@ import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.WhisperModelCatalog
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixes
+import com.arbelonson.ozen.core.tr
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -63,9 +62,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -375,7 +372,7 @@ class CaptionSessionDeviceTest {
         }
         try {
             withContext(Dispatchers.Main) { session.refreshBackup() }
-            assertEquals(BackupModelStatus.Missing(575), session.backupStatus.value)
+            assertNotNull("never looked: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it == BackupModelStatus.Missing(575) } })
 
             withContext(Dispatchers.Main) { session.downloadBackup() }
             assertNotNull("never failed: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it == BackupModelStatus.Failed } })
@@ -394,6 +391,86 @@ class CaptionSessionDeviceTest {
             assertEquals(BackupModelStatus.NotNeeded, session.backupStatus.value)
         } finally {
             goOn.countDown()
+            withContext(Dispatchers.Main) { session.close() }
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aBackupAskedForBeforeThePhoneWasLookedAtDoesNotStartWithoutRoom(): Unit = runBlocking {
+        val work = File(context.cacheDir, "backup-early-tap-test").apply { deleteRecursively(); mkdirs() }
+        val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
+        settings.change {
+            it.engine = TranscriptionEngineKind.HomeServer
+            it.homeServerAddress = "127.0.0.1:9"
+            it.spokenLanguage = UILanguage.English
+            it.allowCellularModelDownload = true
+        }
+        val fetched = CopyOnWriteArrayList<Long>()
+        val fetcher = object : ReleaseFileFetching {
+            override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
+                fetched += from
+                throw IOException("the phone is full")
+            }
+
+            override fun sha256(file: File): String = ""
+        }
+        val session = withContext(Dispatchers.Main) {
+            CaptionSession(context, settings, HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()), CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)), modelFolder = File(work, "models"), historyFolder = File(work, "history"))
+                .also {
+                    it.modelFetcher = fetcher
+                    it.freeSpace = { 1_000_000 }
+                }
+        }
+        try {
+            withContext(Dispatchers.Main) { session.downloadBackup() }
+            assertNotNull("never said there is no room: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it is BackupModelStatus.NotEnoughRoom } })
+            assertEquals("the download started anyway", emptyList<Long>(), fetched.toList())
+        } finally {
+            withContext(Dispatchers.Main) { session.close() }
+            work.deleteRecursively()
+        }
+    }
+
+    // The look made as the app came back saw room; the tap's own look, later, did not.
+    @Test
+    fun anEarlierLookAtTheRoomDoesNotTakeBackThatThereIsNone(): Unit = runBlocking {
+        val work = File(context.cacheDir, "backup-old-look-test").apply { deleteRecursively(); mkdirs() }
+        val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
+        settings.change {
+            it.engine = TranscriptionEngineKind.HomeServer
+            it.homeServerAddress = "127.0.0.1:9"
+            it.spokenLanguage = UILanguage.English
+            it.allowCellularModelDownload = true
+        }
+        val looking = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val answered = CountDownLatch(1)
+        val session = withContext(Dispatchers.Main) {
+            CaptionSession(context, settings, HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()), CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)), modelFolder = File(work, "models"), historyFolder = File(work, "history"))
+                .also {
+                    it.freeSpace = {
+                        looking.countDown()
+                        answer.await(20, TimeUnit.SECONDS)
+                        answered.countDown()
+                        100_000_000_000
+                    }
+                }
+        }
+        try {
+            withContext(Dispatchers.Main) { session.refreshBackup() }
+            assertTrue("the first look never asked for the room", looking.await(10, TimeUnit.SECONDS))
+            withContext(Dispatchers.Main) {
+                session.freeSpace = { 1_000_000 }
+                session.downloadBackup()
+            }
+            assertNotNull("never said there is no room: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it is BackupModelStatus.NotEnoughRoom } })
+            answer.countDown()
+            assertTrue(answered.await(10, TimeUnit.SECONDS))
+            delay(1_000)
+            assertTrue("the earlier look took it back: ${session.backupStatus.value}", session.backupStatus.value is BackupModelStatus.NotEnoughRoom)
+        } finally {
+            answer.countDown()
             withContext(Dispatchers.Main) { session.close() }
             work.deleteRecursively()
         }
@@ -687,9 +764,16 @@ class CaptionSessionDeviceTest {
         val work = File(context.cacheDir, "caption-announce-test").apply { deleteRecursively(); mkdirs() }
         val announced = CopyOnWriteArrayList<String>()
         val readerBefore = ScreenReader.isOn
-        val announceBefore = ScreenReader.announce
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         ScreenReader.isOn = { true }
-        ScreenReader.announce = { _, text -> announced += text }
+        var listeningFrom = SystemClock.elapsedRealtime()
+        automation.setOnAccessibilityEventListener { event ->
+            if (event.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT && event.packageName == context.packageName) {
+                val text = event.text.joinToString("")
+                Log.i("OzenSession", "TalkBack got after ${SystemClock.elapsedRealtime() - listeningFrom} ms: $text")
+                announced += text
+            }
+        }
         val speech = DeviceClips.withoutPauses(DeviceClips.readWav(clip)).copyOf(20 * 16_000)
         val session = withContext(Dispatchers.Main) {
             CaptionState.clear()
@@ -705,19 +789,64 @@ class CaptionSessionDeviceTest {
         try {
             withContext(Dispatchers.Main) { session.listen() }
             val started = SystemClock.elapsedRealtime()
-            while (SystemClock.elapsedRealtime() - started < 180_000 && announced.isEmpty()) {
+            listeningFrom = started
+            val ready = tr("הכתוביות מוכנות", "Captions are ready")
+            fun lines() = announced.filter { it != ready }
+            while (SystemClock.elapsedRealtime() - started < 180_000 && lines().isEmpty()) {
                 delay(500)
                 if (CaptionState.screen.value.phase is PipelinePhase.Failed) break
             }
-            assertTrue("nothing was announced: ${CaptionState.screen.value.phase}", announced.isNotEmpty())
+            assertTrue("no line was announced: $announced, ${CaptionState.screen.value.phase}", lines().isNotEmpty())
             val finished = withContext(Dispatchers.Main) { session.pipeline.segments.filter { it.isCommitted }.map { it.text.trim() } }
-            for (part in announced.flatMap { it.split("\n") }) {
+            for (part in lines().flatMap { it.split("\n") }) {
                 assertTrue("announced \"$part\", but the finished lines are $finished", finished.any { part.endsWith(it) })
             }
         } finally {
             withContext(Dispatchers.Main) { session.close() }
             ScreenReader.isOn = readerBefore
-            ScreenReader.announce = announceBefore
+            automation.setOnAccessibilityEventListener(null)
+        }
+    }
+
+    @Test
+    fun aFinishedHebrewLineIsAnnouncedInHebrew(): Unit = runBlocking {
+        val clip = File(File(context.filesDir, "device-test"), "clip.wav")
+        val model = File(context.filesDir, CaptionSession.MODEL_FILE)
+        assumeTrue("put clip.wav in device-test and the model at ${model.path}", clip.exists() && model.exists())
+        assumeTrue(java.util.Locale.getDefault().language == "en")
+        val work = File(context.cacheDir, "caption-announce-language-test").apply { deleteRecursively(); mkdirs() }
+        val spoken = CopyOnWriteArrayList<androidx.compose.ui.text.AnnotatedString>()
+        val readerBefore = ScreenReader.isOn
+        val speakBefore = ScreenReader.speak
+        ScreenReader.isOn = { true }
+        ScreenReader.speak = { _, line -> spoken += line }
+        val speech = DeviceClips.withoutPauses(DeviceClips.readWav(clip)).copyOf(20 * 16_000)
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(
+                context,
+                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                ClipAudio(speech, after = roomTone(speech)),
+                historyFolder = File(work, "history"),
+            ).also { it.appIsActive = true }
+        }
+        try {
+            withContext(Dispatchers.Main) { session.listen() }
+            val started = SystemClock.elapsedRealtime()
+            fun hebrew() = spoken.firstOrNull { line -> line.text.any { it in '\u05d0'..'\u05ea' } && !line.text.startsWith("Captions") }
+            while (SystemClock.elapsedRealtime() - started < 180_000 && hebrew() == null) {
+                delay(500)
+                if (CaptionState.screen.value.phase is PipelinePhase.Failed) break
+            }
+            val line = checkNotNull(hebrew()) { "no Hebrew line was announced: $spoken, ${CaptionState.screen.value.phase}" }
+            val voice = line.spanStyles.firstOrNull()?.item?.localeList?.firstOrNull()?.language
+            assertTrue("announced \"${line.text}\" in $voice", voice == "he" || voice == "iw")
+        } finally {
+            withContext(Dispatchers.Main) { session.close() }
+            ScreenReader.isOn = readerBefore
+            ScreenReader.speak = speakBefore
         }
     }
 
@@ -725,7 +854,7 @@ class CaptionSessionDeviceTest {
     fun pairingWithTheHomeComputerTakesOverFromAPhoneWithoutItsModel(): Unit = runBlocking {
         val work = File(context.cacheDir, "caption-pairing-test").apply { deleteRecursively(); mkdirs() }
         val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
-        val codes = HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher())
+        val codes = HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher(), settings)
         val session = withContext(Dispatchers.Main) {
             CaptionState.clear()
             CaptionSession(
@@ -738,13 +867,13 @@ class CaptionSessionDeviceTest {
                 historyFolder = File(work, "history"),
             )
         }
-        val pairing = PairingRequests(settings, codes::save).apply { onPaired = session::settingsChanged }
+        val pairing = PairingRequests(codes).apply { onPaired = session::settingsChanged }
         try {
             withContext(Dispatchers.Main) { session.listen() }
             val stopped = withTimeoutOrNull(30_000) { CaptionState.screen.first { it.phase.modelMissing } }
             assertNotNull("a fresh phone did not stop on its missing model: ${CaptionState.screen.value.phase}", stopped)
             withContext(Dispatchers.Main) {
-                pairing.open("ozen://pair?address=ws://10.0.2.2:9&code=devicetest")
+                pairing.open("ozen://pair?address=wss://10.0.2.2:9&code=devicetest&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk")
                 assertTrue(pairing.acceptPending())
             }
             val tookOver = withTimeoutOrNull(30_000) {
@@ -1071,13 +1200,13 @@ class CaptionSessionDeviceTest {
                 session.appIsActive = true
                 session.refreshBackup()
             }
-            assertTrue("${session.backupStatus.value}", session.backupStatus.value is BackupModelStatus.NotEnoughRoom)
+            assertNotNull("${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it is BackupModelStatus.NotEnoughRoom } })
             free.set(Long.MAX_VALUE / 4)
             withContext(Dispatchers.Main) {
                 session.appIsActive = false
                 session.appIsActive = true
             }
-            assertTrue("still short of room after she made some: ${session.backupStatus.value}", session.backupStatus.value is BackupModelStatus.Missing)
+            assertNotNull("still short of room after she made some: ${session.backupStatus.value}", withTimeoutOrNull(10_000) { session.backupStatus.first { it is BackupModelStatus.Missing } })
         } finally {
             withContext(Dispatchers.Main) { session.close() }
             work.deleteRecursively()
@@ -1351,8 +1480,12 @@ class CaptionSessionDeviceTest {
         assumeTrue("put the model at ${model.path}", model.exists())
         val work = File(context.cacheDir, "name-speaker-test").apply { deleteRecursively(); mkdirs() }
         val pair = DeviceClips.asset("speakerA_clip1.wav") + DeviceClips.asset("speakerA_clip2.wav")
-        val speech = pair + pair + pair
-        val audio = ClipAudio(FloatArray(8_000) + speech + FloatArray(32_000) + speech + FloatArray(32_000))
+        val turn = pair + pair + pair + FloatArray(32_000)
+        // The talking outlasts the wait. No screen is in front here, so a line
+        // appears only once finished, and takes the voice only if one was heard
+        // just before: on a slow emulator that is long after its own sentence.
+        val talking = FloatArray(turn.size * 16) { turn[it % turn.size] }
+        val audio = ClipAudio(FloatArray(8_000) + talking)
         val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
         val session = withContext(Dispatchers.Main) {
             CaptionState.clear()
@@ -1395,6 +1528,61 @@ class CaptionSessionDeviceTest {
                 session.close()
                 CaptionState.clear()
             }
+        }
+    }
+
+    @Test
+    fun aLineFinishedLongAfterItsWordsStillCarriesTheVoiceThatSaidThem() = runBlocking {
+        val model = File(context.filesDir, CaptionSession.MODEL_FILE)
+        assumeTrue("put the model at ${model.path}", model.exists())
+        val work = File(context.cacheDir, "late-line-voice-test").apply { deleteRecursively(); mkdirs() }
+        val speech = DeviceClips.asset("speakerA_clip1.wav") + DeviceClips.asset("speakerA_clip2.wav")
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(
+                context,
+                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                ClipAudio(FloatArray(8_000) + speech, after = roomTone(speech)),
+                historyFolder = File(work, "history"),
+            )
+        }
+        try {
+            withContext(Dispatchers.Main) { session.listen() }
+            var speechChunks = 0
+            var lastSpeechAt = 0L
+            var lines = emptyList<TranscriptSegment>()
+            var lineAt = 0L
+            withTimeoutOrNull(240_000) {
+                while (lines.isEmpty() || SystemClock.elapsedRealtime() - lineAt < 30_000) {
+                    withContext(Dispatchers.Main) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (session.pipeline.stats.speechChunks != speechChunks) {
+                            speechChunks = session.pipeline.stats.speechChunks
+                            lastSpeechAt = now
+                        }
+                        if (session.pipeline.segments.size != lines.size) lineAt = now
+                        lines = session.pipeline.segments.toList()
+                    }
+                    delay(100)
+                }
+            }
+            val late = lineAt - lastSpeechAt
+            Log.i("OzenSession", "last line %d ms after the last speech, voices %s".format(late, lines.map { it.speakerClusterID }))
+            assertTrue("no line: ${CaptionState.screen.value.phase}", lines.isNotEmpty())
+            assumeTrue("the line came only $late ms after the speech, too soon to test", late > 5_000)
+            val voices = withContext(Dispatchers.Main) { session.pipeline.speakerClusters.map { it.id } }
+            assertTrue(
+                "the only person's voices $voices, lines ${lines.map { it.text to it.speakerClusterID }}, the last $late ms late",
+                lines.all { it.speakerClusterID in voices },
+            )
+        } finally {
+            withContext(Dispatchers.Main) {
+                session.close()
+                CaptionState.clear()
+            }
+            work.deleteRecursively()
         }
     }
 
@@ -1718,46 +1906,6 @@ class CaptionSessionDeviceTest {
             }
             assertNotNull("the speech engine was still held once the reply ended", letGo)
         }
-    }
-
-    private class ClipAudio(private val samples: FloatArray, private val after: FloatArray = FloatArray(1_600)) : AudioCapturing {
-        @Volatile
-        var fedAll = false
-
-        @Volatile
-        private var stopped = false
-
-        override val availableInputs = listOf(AudioInputDescriptor("builtInMic:clip", "Clip", AudioPortType.BuiltInMic))
-        override val selectedInputUID: String = availableInputs.first().uid
-        override val inputLevel = 0f
-        override var onInputsChanged: (() -> Unit)? = null
-        override var onCaptureLost: (() -> Unit)? = null
-
-        override suspend fun requestPermission() = AudioPermission.Granted
-
-        override suspend fun prepareSession(preferredInputUID: String?) {}
-
-        override fun startCapture(): Flow<FloatArray> = flow {
-            stopped = false
-            for (start in samples.indices step 1_600) {
-                if (stopped) return@flow
-                emit(samples.copyOfRange(start, minOf(start + 1_600, samples.size)))
-                delay(100)
-            }
-            fedAll = true
-            while (!stopped) {
-                emit(after.copyOf())
-                delay(100)
-            }
-        }
-
-        override fun stopCapture() {
-            stopped = true
-        }
-
-        override fun selectInput(uid: String) {}
-
-        override fun refreshInputs() {}
     }
 
     @Test

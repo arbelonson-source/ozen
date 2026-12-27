@@ -3,6 +3,7 @@ package com.arbelonson.ozen
 import android.content.Context
 import android.content.res.AssetManager
 import android.os.SystemClock
+import com.arbelonson.ozen.core.CarbonMonoxideAlarmPattern
 import com.arbelonson.ozen.core.RestartBudget
 import com.arbelonson.ozen.core.SmokeAlarmPattern
 import com.arbelonson.ozen.core.SoundClassifierSupervisor
@@ -27,6 +28,7 @@ class YamnetSoundDetector(
     override fun observations(audio: Flow<FloatArray>, availability: (Boolean) -> Unit): Flow<SoundObservation> = flow {
         val windows = SoundWindows()
         val smokeAlarmBeat = SmokeAlarmPattern()
+        val carbonMonoxideBeat = CarbonMonoxideAlarmPattern()
         val supervisor = SoundClassifierSupervisor(RestartBudget(MAXIMUM_RESTARTS, RESTART_WINDOW_SECONDS, RESTART_SPACING_SECONDS))
         var classifier: Classifier? = null
         try {
@@ -34,6 +36,9 @@ class YamnetSoundDetector(
                 if (chunk.isEmpty()) supervisor.audioGap()
                 if (smokeAlarmBeat.add(chunk)) {
                     emit(SoundObservation(SMOKE_DETECTOR, SMOKE_ALARM_BEAT_CONFIDENCE, System.currentTimeMillis() / 1_000.0))
+                }
+                if (carbonMonoxideBeat.add(chunk)) {
+                    emit(SoundObservation(CARBON_MONOXIDE_ALARM, SMOKE_ALARM_BEAT_CONFIDENCE, System.currentTimeMillis() / 1_000.0))
                 }
                 for (window in windows.add(chunk)) {
                     val now = System.currentTimeMillis() / 1_000.0
@@ -87,6 +92,7 @@ class YamnetSoundDetector(
         const val LABELS = "yamnet_labels.txt"
         private const val FORWARDING_CONFIDENCE = 0.3
         private const val SMOKE_DETECTOR = "smoke_detector"
+        private const val CARBON_MONOXIDE_ALARM = "carbon_monoxide_alarm"
         private const val SMOKE_ALARM_BEAT_CONFIDENCE = 0.9
         private const val MAXIMUM_RESTARTS = 5
         private const val RESTART_WINDOW_SECONDS = 600.0

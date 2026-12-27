@@ -6,7 +6,7 @@ object AndroidInputChoice {
 
     fun resolve(available: List<AudioInputDescriptor>, preferredUID: String?, lastSelectedUID: String?): String? =
         AudioRoutePolicy.resolveSelection(
-            available = available,
+            available = available.filterNot { PhoneSound.isPhoneSound(it.uid) },
             preferredUID = preferredUID,
             currentUID = systemDefault(available) ?: lastSelectedUID,
         )

@@ -1,5 +1,7 @@
 # Splitting a line when a second person starts talking (iPhone design, for the Android port)
 
+This design records the original rules and review changes. Both phones split lines in [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129). For current examples, see the [iPhone tests](../../Tests/OzenKitTests/CaptionPipelineSpeakerSplitTests.swift) and [Android tests](../../android/core/src/test/kotlin/com/arbelonson/ozen/core/CaptionPipelineSpeakerSplitTest.kt).
+
 Problem: one line (one engine utterance) can hold two people ("how are you / fine thanks" with no pause, or B cutting A off). The voice analysis gave every 1.5 s window to the open line and the last window overwrote the line's speaker, so the whole line showed the last person.
 
 ## Rules (CaptionPipeline.hear / trySplit, CaptionStabilizer.split)
@@ -58,3 +60,4 @@ Problem: one line (one engine utterance) can hold two people ("how are you / fin
 ## Review fixes (round 7)
 - The voice stored for the new line is always one heard for the confirmed cluster: once a change is confirmed (waiting for the engine's words), a window of any other cluster is only counted, it does not touch the suspect run, the stored embedding or the cut. Otherwise a third voice's embedding was stored under the confirmed speaker and could become that speaker's profile when the line is named.
 - The first part of a split keeps the speaker shown on screen (the voice analysis changes the shown speaker without touching the stabilizer's copy), not the stabilizer's older value. Not reproduced as a wrong label with the usual token paths on the iPhone (the test passes on the old code too); kept as a guard.
+- A voice heard before any line was open and given to a line that opened while it was embedded is provisional. The line's first non-doubtful window decides it: a window of the same voice confirms the claim, a window of a different voice replaces it and clears every suspect/confirmed field (boundary words are kept), so a later change of speaker cuts at the right word. A doubtful window leaves the claim pending. Once the interjection's own voice is heard again on the line, it is that voice's line and the normal split rules apply.

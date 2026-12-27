@@ -89,6 +89,29 @@ class CloudCoverTest {
     }
 
     @Test
+    fun `a language no phone model can write is not handed to one when the connection drops`() = runTest {
+        for (kind in listOf(EngineUnavailability.Kind.NoInternet, EngineUnavailability.Kind.HomeServerUnreachable, EngineUnavailability.Kind.CloudOutOfCredit)) {
+            for (engine in listOf(TranscriptionEngineKind.Cloud, TranscriptionEngineKind.HomeServer)) {
+                val settings = AppSettings.default
+                settings.engine = engine
+                settings.spokenLanguage = UILanguage.Amharic
+                assertNull(CloudCover.phoneSettings(settings, failureOf(kind)), "$engine $kind")
+                settings.spokenLanguage = UILanguage.Hindi
+                assertEquals(phoneKind, CloudCover.phoneSettings(settings, failureOf(kind))?.engine, "$engine $kind")
+            }
+        }
+        val cloud = FakeEngine(kind = cloudKind, availability = EngineAvailability.unavailable(EngineUnavailability.Kind.NoInternet, "test"))
+        val phone = FakeEngine(kind = phoneKind)
+        val captions = coverPipeline(cloud, phone)
+        val settings = cloudSettings()
+        settings.spokenLanguage = UILanguage.Amharic
+        captions.start(settings)
+        assertEquals(EngineUnavailability.Kind.NoInternet, captions.phase.failure?.engineUnavailability?.kind)
+        assertFalse(captions.isCoveringForCloud)
+        assertEquals(0, phone.prepareCount)
+    }
+
+    @Test
     fun `a phone model that would have to download first is not started behind her back`() = runTest {
         val cloud = FakeEngine(kind = cloudKind, availability = EngineAvailability.unavailable(EngineUnavailability.Kind.CloudOutOfCredit, "test"))
         val phone = FakeEngine(kind = phoneKind)

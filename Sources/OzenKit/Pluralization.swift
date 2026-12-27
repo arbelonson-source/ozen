@@ -41,7 +41,7 @@ func pluralCategory(for n: Int, in language: UILanguage) -> PluralCategory {
 /// already carries the count in the word itself (Arabic's bare singular
 /// and dual for one and two).
 func countedPhrase(_ n: Int, word: String, omitNumeral: Bool) -> String {
-    omitNumeral ? word : "\(n) \(word)"
+    omitNumeral ? word : "\(NumberText.numeral(n)) \(word)"
 }
 
 /// Whether `language` folds the count into the word itself for

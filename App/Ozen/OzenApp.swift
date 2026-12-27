@@ -22,15 +22,17 @@ struct OzenApp: App {
     @State private var viewModel: LiveCaptionViewModel
     @State private var waitingRecording: URL?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init() {
         DeviceWord.brand = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         RecordingFiles.sweepCopies()
         ExportScratchFolder.standard.clear()
         RecordingFiles.sweepInboxes()
+        if !Self.isRunningTests { MetricKitDiagnostics.shared.start() }
         #if DEBUG
         if let variant = Self.screenshotVariant {
-            _viewModel = State(initialValue: ScreenshotFixtures.viewModel(variant: variant))
+            _viewModel = State(initialValue: LargestTextFixtures.viewModel(variant: variant))
             return
         }
         #endif
@@ -80,16 +82,27 @@ struct OzenApp: App {
     }
     #endif
 
+    private var walkRecording: AnyView? {
+        #if DEBUG
+        if VoiceOverWalkFixtures.steps.contains("recording") || VoiceOverWalkFixtures.steps.contains("recordingPartway") {
+            return AnyView(VoiceOverWalkRecordingScreen(viewModel: viewModel))
+        }
+        #endif
+        return nil
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
-                if viewModel.hasCompletedOnboarding {
+                if let walkRecording {
+                    walkRecording
+                } else if viewModel.hasCompletedOnboarding {
                     LiveCaptionView(viewModel: viewModel)
                 } else {
                     OnboardingView(viewModel: viewModel)
                 }
             }
-            .animation(.default, value: viewModel.hasCompletedOnboarding)
+            .animation(reduceMotion ? nil : .default, value: viewModel.hasCompletedOnboarding)
             // A home computer's pairing QR code, scanned with the Camera; or
             // a recording another app shares with Ozen, which is a file.
             .onOpenURL { url in
@@ -123,6 +136,18 @@ struct OzenApp: App {
             } message: { pairing in
                 Text(pairing.confirmationText())
             }
+            .modifier(BackupQuestion(viewModel: viewModel))
+            .alert(
+                tr("הגיבוי לא יורד", "The backup isn’t downloading"),
+                isPresented: Binding(
+                    get: { viewModel.backupOfferRefused },
+                    set: { viewModel.backupOfferRefused = $0 }
+                )
+            ) {
+                Button(tr("סגירה", "Close"), role: .cancel) {}
+            } message: {
+                Text(HomeServerBackupRow.message(viewModel.backupModelStatus) ?? tr("אפשר לנסות שוב מההגדרות.", "You can try again in Settings."))
+            }
             .alert(
                 tr("החיבור למחשב בבית לא נשמר", "The connection to the home computer wasn’t saved"),
                 isPresented: Binding(
@@ -152,16 +177,37 @@ struct OzenApp: App {
                     args: ["\(DeviceWord.brand)"]
                 ))
             }
-            // Asked once, the first time captions run, if nobody answered
-            // during onboarding (see shouldAskPermission).
-            .onChange(of: viewModel.phase.isListening) { _, listening in
-                guard listening, !Self.isRunningTests, !Self.isScreenshotRun else { return }
-                let enabled = viewModel.notifyWhenInBackground
-                Task {
-                    let allowed = await AlertNotifier.shared.isAllowed()
-                    if BackgroundAlertPolicy.shouldAskPermission(alertsWhenScreenOff: enabled, allowed: allowed) {
-                        _ = await AlertNotifier.shared.requestAuthorization()
-                    }
+            .alert(
+                HomeServerPairing.refusedLinkTitle(),
+                isPresented: Binding(
+                    get: { viewModel.pairingLinkRefused },
+                    set: { if !$0 { viewModel.pairingLinkRefused = false } }
+                )
+            ) {
+                Button(tr("סגירה", "Close"), role: .cancel) {}
+            } message: {
+                Text(HomeServerPairing.refusedLinkText())
+            }
+            // A direct switch between modes can retry a permission check
+            // interrupted by locking the phone.
+            .onChange(of: BackgroundAlertPolicy.listeningMode(
+                isListening: viewModel.phase.isListening,
+                isListeningForSoundsOnly: viewModel.isListeningForSoundsOnly
+            )) { _, mode in
+                guard mode != .stopped, !Self.isRunningTests, !Self.isScreenshotRun else { return }
+                Task { @MainActor in
+                    let ask = await BackgroundAlertPolicy.shouldAskPermission(
+                        readPermission: { await AlertNotifier.shared.isAllowed() },
+                        currentState: {
+                            (
+                                alertsWhenScreenOff: viewModel.notifyWhenInBackground,
+                                isListening: viewModel.phase.isListening,
+                                isListeningForSoundsOnly: viewModel.isListeningForSoundsOnly,
+                                isActive: UIApplication.shared.applicationState == .active
+                            )
+                        }
+                    )
+                    if ask { _ = await AlertNotifier.shared.requestAuthorization() }
                 }
             }
             // When a free Apple ID install stops opening, and a reminder

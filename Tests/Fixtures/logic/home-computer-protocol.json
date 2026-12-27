@@ -1,0 +1,325 @@
+{
+ "about": "One table for the home-computer protocol (server/ozen_server.py docstring, version 1), read by three tests: OzenKitTests HomeServerProtocolSharedCasesTests (iPhone, Swift), core HomeServerProtocolSharedCasesTest (Android, Kotlin) and server/test_protocol_shared_cases.py (Python). Every JSON value is compared as parsed JSON, never as text. hellos: what the server does with each first frame (answer ready, or an error code; language, vocabulary, beam as the session gets them; purpose and client as its log line says them, client '' meaning none). phoneHellos: what HomeServer.hello encodes for the arguments. phoneMessages: what the phone encodes mid-session. sessionMessages: what the server does with a frame after ready. audio: PCM16 bytes the phones encode for samples (a string sample is a non-finite number) and the floats the server decodes from them. serverFrames: the exact frames the server sends for a scenario (end_s is a timing and only has to be a number), and what each phone decodes from them. oddFrames: frames the server never sends today that a phone still has to read, or ignore, the same way. handshake: what each phone's engine does with the first reply to its hello. decoded is {kind: ready|refused|reportSaved|text, ...} or null when the phone does not understand the frame; outOfDate is HomeServerRelease.isOutOfDate of the release. A swift or kotlin key replaces decoded for that phone alone, and always comes with a reason; a risk of 'stops captions' marks a difference that could keep a person from reading captions. Nothing in version 1 names a speaker. No phone reads end_s. The server ignores the version in the hello and the phones ignore the version in ready, so the version is stamped but never negotiated.",
+ "hellos": [
+  {
+   "name": "every field",
+   "hello": {"type": "hello", "version": 1, "token": "example-code-123", "language": "he", "vocabulary": ["Ruti", "אבי"], "purpose": "captions", "client": "Ozen 0.2.36 (36), iOS 18.2", "beam": 5},
+   "server": {"answer": "ready", "language": "he", "vocabulary": ["Ruti", "אבי"], "beam": 5, "purpose": "captions", "client": "Ozen 0.2.36 (36), iOS 18.2"}
+  },
+  {
+   "name": "a connection check",
+   "hello": {"type": "hello", "version": 1, "token": "example-code-123", "language": "he", "vocabulary": [], "purpose": "check", "client": "Ozen 0.2.36 (36), iOS 18.2"},
+   "server": {"answer": "ready", "language": "he", "vocabulary": [], "beam": null, "purpose": "check", "client": "Ozen 0.2.36 (36), iOS 18.2"}
+  },
+  {
+   "name": "a report",
+   "hello": {"type": "hello", "version": 1, "token": "example-code-123", "language": "en", "vocabulary": [], "purpose": "report", "client": "Ozen 0.4.130 (130), Android 15"},
+   "server": {"answer": "ready", "language": "en", "vocabulary": [], "beam": null, "purpose": "report", "client": "Ozen 0.4.130 (130), Android 15"}
+  },
+  {
+   "name": "only the type and the token",
+   "hello": {"type": "hello", "token": "example-code-123"},
+   "server": {"answer": "ready", "language": "he", "vocabulary": [], "beam": null, "purpose": "captions", "client": ""},
+   "reason": "the server fills what is missing: Hebrew, no names, captions, no beam. The phones always send all but beam."
+  },
+  {
+   "name": "optional fields missing: no beam, no client",
+   "hello": {"type": "hello", "version": 1, "token": "example-code-123", "language": "en", "vocabulary": ["Noa"], "purpose": "captions"},
+   "server": {"answer": "ready", "language": "en", "vocabulary": ["Noa"], "beam": null, "purpose": "captions", "client": ""}
+  },
+  {
+   "name": "unknown extra fields are ignored",
+   "hello": {"type": "hello", "version": 1, "token": "example-code-123", "language": "he", "vocabulary": [], "purpose": "captions", "client": "x", "future": {"a": [1, 2]}, "speaker": true},
+   "server": {"answer": "ready", "language": "he", "vocabulary": [], "beam": null, "purpose": "captions", "client": "x"},
+   "reason": "a newer phone can add a field without this server refusing it"
+  },
+  {
+   "name": "a newer version number is not refused",
+   "hello": {"type": "hello", "version": 2, "token": "example-code-123", "language": "he", "vocabulary": [], "purpose": "captions", "client": "x"},
+   "server": {"answer": "ready", "language": "he", "vocabulary": [], "beam": null, "purpose": "captions", "client": "x"},
+   "reason": "the server never reads the version, so there is no version negotiation: a phone speaking version 2 gets a session as if it spoke 1"
+  },
+  {
+   "name": "a region code names its language",
+   "hello": {"type": "hello", "version": 1, "token": "example-code-123", "language": "he-IL", "vocabulary": [], "purpose": "captions", "client": "x"},
+   "server": {"answer": "ready", "language": "he", "vocabulary": [], "beam": null, "purpose": "captions", "client": "x"}
+  },
+  {
+   "name": "the old Hebrew code",
+   "hello": {"type": "hello", "version": 1, "token": "example-code-123", "language": "iw", "vocabulary": [], "purpose": "captions", "client": "x"},
+   "server": {"answer": "ready", "language": "he", "vocabulary": [], "beam": null, "purpose": "captions", "client": "x"}
+  },
+  {
+   "name": "a beam out of range or not a whole number is dropped",
+   "hello": {"type": "hello", "version": 1, "token": "example-code-123", "language": "he", "vocabulary": [], "purpose": "captions", "client": "x", "beam": 11},
+   "server": {"answer": "ready", "language": "he", "vocabulary": [], "beam": null, "purpose": "captions", "client": "x"},
+   "reason": "the server uses its own --beam; the phones send what the Settings slider picked, 1 to 10"
+  },
+  {
+   "name": "a beam of 1 and one of 10 are kept",
+   "hello": {"type": "hello", "version": 1, "token": "example-code-123", "language": "he", "vocabulary": [], "purpose": "captions", "client": "x", "beam": 10},
+   "server": {"answer": "ready", "language": "he", "vocabulary": [], "beam": 10, "purpose": "captions", "client": "x"}
+  },
+  {
+   "name": "names that are blank, repeated or padded are cleaned",
+   "hello": {"type": "hello", "version": 1, "token": "example-code-123", "language": "he", "vocabulary": ["Noa", " Noa ", "", "   ", "אבי"], "purpose": "captions", "client": "x"},
+   "server": {"answer": "ready", "language": "he", "vocabulary": ["Noa", "אבי"], "beam": null, "purpose": "captions", "client": "x"},
+   "reason": "the server trims, drops blanks and repeats; the phones send the list as the person typed it"
+  },
+  {
+   "name": "names that are not a list are dropped",
+   "hello": {"type": "hello", "version": 1, "token": "example-code-123", "language": "he", "vocabulary": "Noa", "purpose": "captions", "client": "x"},
+   "server": {"answer": "ready", "language": "he", "vocabulary": [], "beam": null, "purpose": "captions", "client": "x"}
+  },
+  {
+   "name": "a language Whisper does not have is refused",
+   "hello": {"type": "hello", "version": 1, "token": "example-code-123", "language": "xx", "vocabulary": [], "purpose": "captions", "client": "x"},
+   "server": {"answer": "error", "code": "unsupported_language", "detail": ""}
+  },
+  {
+   "name": "a wrong code is refused",
+   "hello": {"type": "hello", "version": 1, "token": "wrong-code-000", "language": "he", "vocabulary": [], "purpose": "captions", "client": "x"},
+   "server": {"answer": "error", "code": "unauthorized", "detail": ""}
+  },
+  {
+   "name": "no code is refused like a wrong one",
+   "hello": {"type": "hello", "version": 1, "language": "he", "vocabulary": [], "purpose": "captions", "client": "x"},
+   "server": {"answer": "error", "code": "unauthorized", "detail": ""}
+  },
+  {
+   "name": "a first frame that is not a hello is refused like a wrong code",
+   "hello": {"type": "vocabulary", "token": "example-code-123", "terms": []},
+   "server": {"answer": "error", "code": "unauthorized", "detail": ""}
+  },
+  {
+   "name": "a first frame that is not JSON",
+   "raw": "not json",
+   "server": {"answer": "error", "code": "bad_request", "detail": "hello expected"}
+  },
+  {
+   "name": "a first frame that is a list",
+   "raw": "[1, 2]",
+   "server": {"answer": "error", "code": "bad_request", "detail": "hello expected"}
+  }
+ ],
+ "phoneHellos": [
+  {
+   "name": "every argument",
+   "args": {"token": "example-code-123", "language": "he", "vocabulary": ["Ruti", "אבי"], "purpose": "report", "client": "Ozen 0.2.36 (36), iOS 18.2", "beam": 5},
+   "expected": {"type": "hello", "version": 1, "token": "example-code-123", "language": "he", "vocabulary": ["Ruti", "אבי"], "purpose": "report", "client": "Ozen 0.2.36 (36), iOS 18.2", "beam": 5}
+  },
+  {
+   "name": "defaults: captions, no client, no beam",
+   "args": {"token": "example-code-123", "language": "en", "vocabulary": []},
+   "expected": {"type": "hello", "version": 1, "token": "example-code-123", "language": "en", "vocabulary": [], "purpose": "captions", "client": ""}
+  },
+  {
+   "name": "a connection check",
+   "args": {"token": "example-code-123", "language": "he", "vocabulary": [], "purpose": "check", "client": "Ozen 1 (1), Android 15"},
+   "expected": {"type": "hello", "version": 1, "token": "example-code-123", "language": "he", "vocabulary": [], "purpose": "check", "client": "Ozen 1 (1), Android 15"}
+  },
+  {
+   "name": "quotes, slashes, new lines and astral characters survive",
+   "args": {"token": "a/b\"c\\d", "language": "he-IL", "vocabulary": ["O'Neil", "a/b", "line\nbreak", "😀"], "purpose": "captions", "client": "tab\there"},
+   "expected": {"type": "hello", "version": 1, "token": "a/b\"c\\d", "language": "he-IL", "vocabulary": ["O'Neil", "a/b", "line\nbreak", "😀"], "purpose": "captions", "client": "tab\there"}
+  },
+  {
+   "name": "the highest and lowest beam",
+   "args": {"token": "t", "language": "he", "vocabulary": [], "beam": 1},
+   "expected": {"type": "hello", "version": 1, "token": "t", "language": "he", "vocabulary": [], "purpose": "captions", "client": "", "beam": 1}
+  }
+ ],
+ "phoneMessages": [
+  {"name": "names changed", "make": "vocabularyUpdate", "args": {"terms": ["Ruti", "אבי"]}, "expected": {"type": "vocabulary", "terms": ["Ruti", "אבי"]}},
+  {"name": "no names left", "make": "vocabularyUpdate", "args": {"terms": []}, "expected": {"type": "vocabulary", "terms": []}},
+  {"name": "no more audio", "make": "end", "args": {}, "expected": {"type": "end"}},
+  {"name": "a report", "make": "report", "args": {"text": "line one\nline \"two\" / three \\ ✓"}, "expected": {"type": "report", "text": "line one\nline \"two\" / three \\ ✓"}}
+ ],
+ "sessionMessages": [
+  {"name": "names changed", "message": {"type": "vocabulary", "terms": ["Ruti", "אבי"]}, "vocabulary": ["Ruti", "אבי"]},
+  {"name": "names changed to none", "message": {"type": "vocabulary", "terms": []}, "vocabulary": []},
+  {"name": "names that are not a list", "message": {"type": "vocabulary", "terms": "Ruti"}, "vocabulary": []},
+  {"name": "names changed, with an extra field", "message": {"type": "vocabulary", "terms": ["Ruti"], "future": 1}, "vocabulary": ["Ruti"]},
+  {"name": "a frame of a type this server does not know is ignored", "message": {"type": "future", "terms": ["Ruti"]}, "vocabulary": ["Noa"]},
+  {"name": "a frame without a type is ignored", "message": {"terms": ["Ruti"]}, "vocabulary": ["Noa"]},
+  {"name": "a frame that is not JSON is ignored", "raw": "not json", "vocabulary": ["Noa"]},
+  {"name": "a frame that is a list is ignored", "raw": "[\"vocabulary\"]", "vocabulary": ["Noa"]}
+ ],
+ "audio": [
+  {"name": "silence", "samples": [0, 0], "bytes": "00000000", "serverFloats": [0, 0]},
+  {"name": "full scale", "samples": [1, -1], "bytes": "ff7f0180", "serverFloats": [0.999969482421875, -0.999969482421875]},
+  {"name": "past full scale is clipped", "samples": [2, -2, 1.5], "bytes": "ff7f0180ff7f", "serverFloats": [0.999969482421875, -0.999969482421875, 0.999969482421875]},
+  {"name": "half and quarter, cut towards zero", "samples": [0.5, -0.5, 0.25, -0.25], "bytes": "ff3f01c0ff1f01e0", "serverFloats": [0.499969482421875, -0.499969482421875, 0.249969482421875, -0.249969482421875]},
+  {"name": "less than one step is silence", "samples": [0.00001, -0.00001], "bytes": "00000000", "serverFloats": [0, 0]},
+  {"name": "a number that is not finite is silence", "samples": ["nan", "inf", "-inf"], "bytes": "000000000000", "serverFloats": [0, 0, 0]},
+  {"name": "no samples", "samples": [], "bytes": "", "serverFloats": []},
+  {"name": "a frame cut in the middle of a sample loses the odd byte", "bytes": "ff3faa", "serverFloats": [0.499969482421875], "reason": "the phones always send whole samples; only the server decodes this"}
+ ],
+ "serverFrames": [
+  {
+   "name": "ready from a current release",
+   "scenario": {"kind": "ready", "model": "ivrit-ai", "release": "v0.4.129"},
+   "json": {"type": "ready", "model": "ivrit-ai", "version": 1, "server": "v0.4.129"},
+   "decoded": {"kind": "ready", "model": "ivrit-ai", "release": "v0.4.129", "outOfDate": false}
+  },
+  {
+   "name": "ready from a newer release with a build suffix",
+   "scenario": {"kind": "ready", "model": "ivrit-ai", "release": "v0.4.130-3-g1a2b3c4"},
+   "json": {"type": "ready", "model": "ivrit-ai", "version": 1, "server": "v0.4.130-3-g1a2b3c4"},
+   "decoded": {"kind": "ready", "model": "ivrit-ai", "release": "v0.4.130-3-g1a2b3c4", "outOfDate": false}
+  },
+  {
+   "name": "ready from a release one behind is out of date",
+   "scenario": {"kind": "ready", "model": "ivrit-ai", "release": "v0.4.128"},
+   "json": {"type": "ready", "model": "ivrit-ai", "version": 1, "server": "v0.4.128"},
+   "decoded": {"kind": "ready", "model": "ivrit-ai", "release": "v0.4.128", "outOfDate": true}
+  },
+  {
+   "name": "ready from an older minor release is out of date",
+   "scenario": {"kind": "ready", "model": "ivrit-ai", "release": "v0.3.999"},
+   "json": {"type": "ready", "model": "ivrit-ai", "version": 1, "server": "v0.3.999"},
+   "decoded": {"kind": "ready", "model": "ivrit-ai", "release": "v0.3.999", "outOfDate": true}
+  },
+  {
+   "name": "ready from a newer major release",
+   "scenario": {"kind": "ready", "model": "ivrit-ai", "release": "v1.0.0"},
+   "json": {"type": "ready", "model": "ivrit-ai", "version": 1, "server": "v1.0.0"},
+   "decoded": {"kind": "ready", "model": "ivrit-ai", "release": "v1.0.0", "outOfDate": false}
+  },
+  {
+   "name": "ready from a server run from the repository",
+   "scenario": {"kind": "ready", "model": "stand-in", "release": "dev"},
+   "json": {"type": "ready", "model": "stand-in", "version": 1, "server": "dev"},
+   "decoded": {"kind": "ready", "model": "stand-in", "release": "dev", "outOfDate": false}
+  },
+  {
+   "name": "a wrong code",
+   "scenario": {"kind": "wrongCode"},
+   "json": {"type": "error", "code": "unauthorized", "detail": ""},
+   "decoded": {"kind": "refused", "code": "unauthorized", "detail": ""}
+  },
+  {
+   "name": "a first frame that is not a hello",
+   "scenario": {"kind": "badHello"},
+   "json": {"type": "error", "code": "bad_request", "detail": "hello expected"},
+   "decoded": {"kind": "refused", "code": "bad_request", "detail": "hello expected"}
+  },
+  {
+   "name": "a language Whisper does not have",
+   "scenario": {"kind": "unknownLanguage"},
+   "json": {"type": "error", "code": "unsupported_language", "detail": ""},
+   "decoded": {"kind": "refused", "code": "unsupported_language", "detail": ""}
+  },
+  {
+   "name": "every session is taken",
+   "scenario": {"kind": "busy"},
+   "json": {"type": "error", "code": "busy", "detail": ""},
+   "decoded": {"kind": "refused", "code": "busy", "detail": ""}
+  },
+  {
+   "name": "the pass failed",
+   "scenario": {"kind": "failed", "code": "transcription_failed"},
+   "json": {"type": "error", "code": "transcription_failed", "detail": ""},
+   "decoded": {"kind": "refused", "code": "transcription_failed", "detail": ""}
+  },
+  {
+   "name": "the models would not load",
+   "scenario": {"kind": "failed", "code": "models_unavailable"},
+   "json": {"type": "error", "code": "models_unavailable", "detail": ""},
+   "decoded": {"kind": "refused", "code": "models_unavailable", "detail": ""}
+  },
+  {
+   "name": "a report kept",
+   "scenario": {"kind": "reportSaved", "name": "report-1.txt"},
+   "json": {"type": "report_saved", "name": "report-1.txt"},
+   "decoded": {"kind": "reportSaved", "name": "report-1.txt"}
+  },
+  {
+   "name": "a report the computer had no room for",
+   "scenario": {"kind": "reportNotSaved"},
+   "json": {"type": "error", "code": "report_not_saved", "detail": ""},
+   "decoded": {"kind": "refused", "code": "report_not_saved", "detail": ""}
+  },
+  {
+   "name": "words still forming",
+   "scenario": {"kind": "text", "final": false, "gpu": {"text": "שלום עולם", "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}]}},
+   "json": {"type": "text", "utterance": 0, "text": "שלום עולם", "final": false, "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}]},
+   "decoded": {"kind": "text", "utterance": 0, "text": "שלום עולם", "final": false, "confidence": 0.75, "segments": [{"text": "שלום עולם", "noSpeech": 0.25, "logprob": -0.5, "compression": 1.5}]}
+  },
+  {
+   "name": "the finished line",
+   "scenario": {"kind": "text", "final": true, "gpu": {"text": "שלום עולם", "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}]}},
+   "json": {"type": "text", "utterance": 0, "text": "שלום עולם", "final": true, "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}]},
+   "decoded": {"kind": "text", "utterance": 0, "text": "שלום עולם", "final": true, "confidence": 0.75, "segments": [{"text": "שלום עולם", "noSpeech": 0.25, "logprob": -0.5, "compression": 1.5}]}
+  },
+  {
+   "name": "a finished line with two pieces and quotes",
+   "scenario": {"kind": "text", "final": true, "gpu": {"text": "he said \"hi\" / bye", "confidence": 0.5, "segments": [{"text": "he said \"hi\"", "no_speech": 0, "logprob": -0.25, "compression": 1}, {"text": " / bye", "no_speech": 0.5, "logprob": -1, "compression": 2}]}},
+   "json": {"type": "text", "utterance": 0, "text": "he said \"hi\" / bye", "final": true, "confidence": 0.5, "segments": [{"text": "he said \"hi\"", "no_speech": 0, "logprob": -0.25, "compression": 1}, {"text": " / bye", "no_speech": 0.5, "logprob": -1, "compression": 2}]},
+   "decoded": {"kind": "text", "utterance": 0, "text": "he said \"hi\" / bye", "final": true, "confidence": 0.5, "segments": [{"text": "he said \"hi\"", "noSpeech": 0, "logprob": -0.25, "compression": 1}, {"text": " / bye", "noSpeech": 0.5, "logprob": -1, "compression": 2}]}
+  },
+  {
+   "name": "a finished line with no words, no confidence and no pieces",
+   "scenario": {"kind": "text", "final": true, "gpu": {"text": "", "confidence": null, "segments": []}},
+   "json": {"type": "text", "utterance": 0, "text": "", "final": true, "confidence": null, "segments": []},
+   "decoded": {"kind": "text", "utterance": 0, "text": "", "final": true, "confidence": null, "segments": []}
+  }
+ ],
+ "oddFrames": [
+  {"name": "ready with nothing but its type", "json": {"type": "ready"}, "decoded": {"kind": "ready", "model": "", "release": null, "outOfDate": true}, "reason": "a server that does not say its release is older than the stamp, so the phone shows the update notice"},
+  {"name": "ready with unknown extra fields", "json": {"type": "ready", "model": "m", "version": 7, "server": "v0.4.129", "future": [1]}, "decoded": {"kind": "ready", "model": "m", "release": "v0.4.129", "outOfDate": false}, "reason": "ready's version is never read: a version 7 server is taken for a current one"},
+  {"name": "ready with a model that is not text", "json": {"type": "ready", "model": 5, "server": "v0.4.129"}, "decoded": {"kind": "ready", "model": "", "release": "v0.4.129", "outOfDate": false}},
+  {"name": "ready with a release that is not text", "json": {"type": "ready", "model": "m", "server": 5}, "decoded": {"kind": "ready", "model": "m", "release": null, "outOfDate": true}},
+  {"name": "ready with an empty release", "json": {"type": "ready", "model": "m", "server": ""}, "decoded": {"kind": "ready", "model": "m", "release": "", "outOfDate": true}},
+  {"name": "ready with a release padded with blanks", "json": {"type": "ready", "model": "m", "server": " v0.4.129\n"}, "decoded": {"kind": "ready", "model": "m", "release": " v0.4.129\n", "outOfDate": false}},
+  {"name": "ready with a release that is not a version", "json": {"type": "ready", "model": "m", "server": "nightly"}, "decoded": {"kind": "ready", "model": "m", "release": "nightly", "outOfDate": false}},
+  {"name": "ready with a release of four numbers", "json": {"type": "ready", "model": "m", "server": "v0.4.100.1"}, "decoded": {"kind": "ready", "model": "m", "release": "v0.4.100.1", "outOfDate": false}},
+  {"name": "ready with a release without the v", "json": {"type": "ready", "model": "m", "server": "0.4.100"}, "decoded": {"kind": "ready", "model": "m", "release": "0.4.100", "outOfDate": true}},
+  {"name": "ready with a release of digits from another script", "json": {"type": "ready", "model": "m", "server": "v٠.٤.١٠٠"}, "decoded": {"kind": "ready", "model": "m", "release": "v٠.٤.١٠٠", "outOfDate": false}, "kotlin": {"kind": "ready", "model": "m", "release": "v٠.٤.١٠٠", "outOfDate": true}, "risk": "update notice only, captions go on", "reason": "Kotlin toLongOrNull in HomeServerUpdate.kt reads digits of any script, Swift Int() in HomeServerUpdate.swift only 0-9; the server stamps ASCII digits only, so this never happens today"},
+  {"name": "an error with nothing but its type", "json": {"type": "error"}, "decoded": {"kind": "refused", "code": "", "detail": ""}},
+  {"name": "an error with a code that is not text", "json": {"type": "error", "code": 5, "detail": ["x"]}, "decoded": {"kind": "refused", "code": "", "detail": ""}},
+  {"name": "an error with a code from a newer server", "json": {"type": "error", "code": "future_code", "detail": "why", "extra": 1}, "decoded": {"kind": "refused", "code": "future_code", "detail": "why"}},
+  {"name": "an error with a detail", "json": {"type": "error", "code": "unauthorized", "detail": "x"}, "decoded": {"kind": "refused", "code": "unauthorized", "detail": "x"}},
+  {"name": "a report kept, with no name", "json": {"type": "report_saved"}, "decoded": {"kind": "reportSaved", "name": ""}},
+  {"name": "text with only what it needs", "json": {"type": "text", "utterance": 3, "text": "כן", "final": true}, "decoded": {"kind": "text", "utterance": 3, "text": "כן", "final": true, "confidence": null, "segments": null}},
+  {"name": "text with unknown extra fields and the pass end", "json": {"type": "text", "utterance": 3, "text": "כן", "final": false, "end_s": 12.4, "speaker": "A", "future": {"a": 1}}, "decoded": {"kind": "text", "utterance": 3, "text": "כן", "final": false, "confidence": null, "segments": null}, "reason": "end_s and a speaker are not read by either phone"},
+  {"name": "text with a confidence that is not a number", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "confidence": "0.9"}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": null}},
+  {"name": "text with a confidence of null", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": null}},
+  {"name": "text without an utterance", "json": {"type": "text", "text": "כן", "final": true}, "decoded": null},
+  {"name": "text without words", "json": {"type": "text", "utterance": 0, "final": true}, "decoded": null},
+  {"name": "text without final", "json": {"type": "text", "utterance": 0, "text": "כן"}, "decoded": null},
+  {"name": "text with an utterance that is text", "json": {"type": "text", "utterance": "7", "text": "כן", "final": true}, "decoded": null},
+  {"name": "text with an utterance that is not whole", "json": {"type": "text", "utterance": 1.5, "text": "כן", "final": true}, "decoded": null},
+  {"name": "text with a final that is text", "json": {"type": "text", "utterance": 0, "text": "כן", "final": "true"}, "decoded": null},
+  {"name": "text with words that are null", "json": {"type": "text", "utterance": 0, "text": null, "final": true}, "decoded": null},
+  {"name": "text with no pieces listed", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "segments": []}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": []}},
+  {"name": "text with pieces that miss their numbers", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "segments": [{"text": "כן"}]}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": [{"text": "כן", "noSpeech": 0, "logprob": 0, "compression": 1}]}},
+  {"name": "text with a piece without words, which is dropped", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "segments": [{"no_speech": 0.5}, {"text": "כן", "no_speech": 0.5}]}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": [{"text": "כן", "noSpeech": 0.5, "logprob": 0, "compression": 1}]}},
+  {"name": "text with a piece whose numbers are text", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "segments": [{"text": "כן", "no_speech": "0.5", "logprob": null, "compression": "x"}]}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": [{"text": "כן", "noSpeech": 0, "logprob": 0, "compression": 1}]}},
+  {"name": "text whose pieces are not a list", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "segments": {"text": "כן"}}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": null}},
+  {"name": "text whose pieces include something that is not a piece", "json": {"type": "text", "utterance": 0, "text": "כן", "final": true, "segments": [{"text": "כן"}, 5]}, "decoded": {"kind": "text", "utterance": 0, "text": "כן", "final": true, "confidence": null, "segments": null}},
+  {"name": "text with escaped characters", "raw": "{\"type\":\"text\",\"utterance\":1,\"text\":\"\\u05e9\\u05dc\\u05d5\\u05dd \\ud83d\\ude00 \\\"x\\\" \\/ \\n\",\"final\":true}", "decoded": {"kind": "text", "utterance": 1, "text": "שלום 😀 \"x\" / \n", "final": true, "confidence": null, "segments": null}},
+  {"name": "text with a very large utterance number", "json": {"type": "text", "utterance": 4000000000, "text": "כן", "final": true}, "decoded": {"kind": "text", "utterance": 4000000000, "text": "כן", "final": true, "confidence": null, "segments": null}},
+  {"name": "a frame of a type this phone does not know", "json": {"type": "future", "x": 1}, "decoded": null},
+  {"name": "a frame without a type", "json": {"text": "כן", "final": true, "utterance": 0}, "decoded": null},
+  {"name": "a frame whose type is not text", "json": {"type": 5}, "decoded": null},
+  {"name": "a frame that is not JSON", "raw": "not json", "decoded": null},
+  {"name": "a frame that is a list", "raw": "[{\"type\":\"ready\"}]", "decoded": null},
+  {"name": "an empty frame", "raw": "", "decoded": null}
+ ],
+ "handshake": [
+  {"name": "ready", "reply": {"type": "ready", "model": "ivrit", "version": 1}, "outcome": {"result": "available"}},
+  {"name": "ready with nothing but its type", "reply": {"type": "ready"}, "outcome": {"result": "available"}},
+  {"name": "ready from a newer version", "reply": {"type": "ready", "model": "ivrit", "version": 2, "server": "v1.0.0"}, "outcome": {"result": "available"}, "reason": "version is not negotiated: the phone takes any ready"},
+  {"name": "a wrong code", "reply": {"type": "error", "code": "unauthorized", "detail": ""}, "outcome": {"result": "homeServerRejected", "detail": "pairing code refused "}},
+  {"name": "a wrong code with a detail", "reply": {"type": "error", "code": "unauthorized", "detail": "x"}, "outcome": {"result": "homeServerRejected", "detail": "pairing code refused x"}},
+  {"name": "a language the computer cannot caption", "reply": {"type": "error", "code": "unsupported_language", "detail": ""}, "outcome": {"result": "homeServerUnreachable", "detail": "the computer's model cannot caption this language"}},
+  {"name": "every session is taken", "reply": {"type": "error", "code": "busy", "detail": ""}, "outcome": {"result": "homeServerUnreachable", "detail": "the computer answered, but not as expected: server said busy "}, "reason": "the stored outcome is the same as for any other code; the phones read the busy detail and show their own plain busy message and retry on the usual schedule"},
+  {"name": "a first frame that was not a hello", "reply": {"type": "error", "code": "bad_request", "detail": "hello expected"}, "outcome": {"result": "homeServerUnreachable", "detail": "the computer answered, but not as expected: server said bad_request hello expected"}},
+  {"name": "an error without a code", "reply": {"type": "error"}, "outcome": {"result": "homeServerUnreachable", "detail": "the computer answered, but not as expected: server said  "}},
+  {"name": "text before ready", "reply": {"type": "text", "utterance": 0, "text": "כן", "final": true}, "outcome": {"result": "homeServerUnreachable", "detail": "the computer answered, but not as expected: unexpected reply"}},
+  {"name": "a report kept before ready", "reply": {"type": "report_saved", "name": "r"}, "outcome": {"result": "homeServerUnreachable", "detail": "the computer answered, but not as expected: unexpected reply"}},
+  {"name": "a frame of a type this phone does not know", "reply": {"type": "future"}, "outcome": {"result": "homeServerUnreachable", "detail": "the computer answered, but not as expected: unexpected reply"}},
+  {"name": "something that is not JSON", "raw": "hello!", "outcome": {"result": "homeServerUnreachable", "detail": "the computer answered, but not as expected: unexpected reply"}}
+ ]
+}

@@ -22,16 +22,20 @@ object FileTranscriptRecord {
             engine = TranscriptionEngineKind.WhisperKit,
             modelVariant = modelVariant,
             inputName = null,
-            segments = lines.filter { it.text.isNotBlank() }.map {
+            segments = lines.filter { !isBlankLine(it.text) }.map {
                 SavedSegment(UUID.randomUUID(), it.text.trim(), null, null, startedAt + it.startSeconds, isCommitted = true)
             },
             title = title(fileName),
+            titleIsAutomatic = title(fileName) != null,
             languageCode = languageCode,
             fromRecording = true,
             cutShort = cutShort,
             utcOffsetSeconds = TimeZone.getDefault().getOffset((startedAt * 1_000).toLong()) / 1_000,
         )
     }
+
+    private fun isBlankLine(text: String) =
+        text.all { it.isWhitespace() || it == '\u0085' || it == '\u200B' }
 
     fun lines(record: TranscriptSessionRecord): List<TranscribedLine> =
         record.segments.map { TranscribedLine(it.startTimestamp - record.startedAt, it.startTimestamp - record.startedAt, it.text) }

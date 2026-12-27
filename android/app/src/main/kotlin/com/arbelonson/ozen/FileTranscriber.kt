@@ -23,6 +23,7 @@ import com.arbelonson.ozen.core.PartialFileRun
 import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelDownloader
+import com.arbelonson.ozen.core.RecordingSaveStep
 import com.arbelonson.ozen.core.SpeechStretch
 import com.arbelonson.ozen.core.StorageSpaceGate
 import com.arbelonson.ozen.core.TranscribedLine
@@ -39,6 +40,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -71,6 +73,14 @@ class FileTranscriber(
     private var duration: Double? = null
     private var language = UILanguage.Hebrew
     private var chosenModel: String? = null
+    // Which models are on the phone, as last looked at off the main thread: the page is built on it.
+    @Volatile private var installed: Set<String> = emptySet()
+    private val modelLooks = Latest()
+
+    /** Reads which models are on the phone; device tests put one in that answers when told. */
+    internal var modelsOnPhone: () -> Set<String> = {
+        PhoneModelCatalog.managedFiles.filter { File(captions.modelDirectory, it).isFile }.toSet()
+    }
     private val work = FileTranscriptionJob(shown, scope, Dispatchers.Default)
 
     internal val busyNotice = BusyNotice()
@@ -123,13 +133,16 @@ class FileTranscriber(
     private fun openNow(uri: Uri): Boolean {
         if (!busyNotice.accept(busy)) return false
         source = uri
-        name = displayName(uri)
+        name = tr("הקלטה", "Recording")
         language = settings.current.value.spokenLanguage
         chosenModel = null
         duration = null
         scope.launch {
-            val probe = withContext(Dispatchers.IO) { AudioFileDecoder.probe(context, uri) }
+            // The name is asked of the app that shared it, which can read its own disk to answer.
+            lookForModels()
+            val (probe, called) = withContext(Dispatchers.IO) { AudioFileDecoder.probe(context, uri) to displayName(uri) }
             if (source != uri) return@launch
+            name = called
             when (probe) {
                 is AudioFileDecoder.Probe.Playable -> {
                     duration = probe.durationSeconds
@@ -184,7 +197,7 @@ class FileTranscriber(
         }
         val uri = source ?: return
         val first = ready.model ?: ready.toDownload
-        val opening = working(first, if (File(captions.modelDirectory, first.file).isFile) Stage.Loading else Stage.Downloading)
+        val opening = working(first, if (first.file in installed) Stage.Loading else Stage.Downloading)
         work.start(opening, backTo = ::readyPage) {
             textKept = false
             leftForRecovery = false
@@ -199,23 +212,40 @@ class FileTranscriber(
             } catch (failure: Exception) {
                 shown.value = FileTranscription.Failed(name, FileTranscriptionProblem.Unexpected, textKept)
             } finally {
+                // A download may have landed, or a damaged file gone, before the page comes back.
+                withContext(NonCancellable + scope.coroutineContext.minusKey(Job)) { lookForModels() }
                 captions.recordingTranscriptionDone()
             }
         }
     }
 
+    /** The page is shown on what is known at once, then again if a look at the phone finds other models: one can arrive while it is up. */
     private fun showReady() {
         readyPage()?.let { shown.value = it }
+        val asked = source ?: return
+        scope.launch {
+            if (lookForModels() && source == asked && shown.value is FileTranscription.Ready) readyPage()?.let { shown.value = it }
+        }
     }
 
     private fun readyPage(): FileTranscription.Ready? {
         if (source == null) return null
-        val installed = PhoneModelCatalog.managedFiles.filter { File(captions.modelDirectory, it).isFile }.toSet()
+        val installed = installed
         val downloaded = FileModelChoice.downloaded(language, installed)
         val memory = totalMemory()
         val model = downloaded.firstOrNull { it.file == chosenModel } ?: FileModelChoice.pick(language, installed, memory)
         val toDownload = FileModelChoice.toDownload(language, settings.current.value.gflopsOn(Build.MODEL.orEmpty()), memory)
         return FileTranscription.Ready(name, language, model, downloaded, toDownload, duration, captions.captionsActive())
+    }
+
+    /** True when this is still the newest look and it found other models than were known. */
+    private suspend fun lookForModels(): Boolean {
+        val newest = modelLooks.ask()
+        val scan = modelsOnPhone
+        val found = withContext(Dispatchers.IO) { scan() }
+        if (!newest() || found == installed) return false
+        installed = found
+        return true
     }
 
     private fun totalMemory(): Long? =
@@ -264,14 +294,15 @@ class FileTranscriber(
         try {
             scorer = SileroVoiceScorer.fromAssets(context) ?: throw Problem(FileTranscriptionProblem.ModelFailed)
             val terms = VocabularyHints.combining(current.vocabulary, current.keywordAlerts)
-            val linePass = FileLinePass(loaded.passes, ready.language.languageCode, terms, passes.asCoroutineDispatcher())
+            val linePass = FileLinePass(loaded.passes, ready.language.languageCode, terms, passes.asCoroutineDispatcher(), modelName = model.file)
             val transcript = transcribe(uri, model, scorer, linePass)
             val lines = withFixesNow(transcript.lines)
             val record = FileTranscriptRecord.make(name, lines, finishedAt = System.currentTimeMillis() / 1_000.0, recordingSeconds = ready.durationSeconds, modelVariant = model.variant, id = captions.fileKeeper.id, languageCode = ready.language.languageCode, cutShort = transcript.endMissing)
-            val history = withContext(NonCancellable + Dispatchers.IO) { captions.saveRecording(record) }
-            kept = true
-            if (history !is HistorySave.Failed) captions.fileKeeper.finished()
-            shown.value = FileTranscription.Done(name, language, model, lines, history, transcript.endMissing)
+            RecordingSaveStep.finish(Dispatchers.IO, save = { captions.saveRecording(record) }) { history ->
+                kept = true
+                if (history !is HistorySave.Failed) captions.fileKeeper.finished()
+                shown.value = FileTranscription.Done(name, language, model, lines, history, transcript.endMissing)
+            }
         } catch (stopped: CancellationException) {
             throw stopped
         } catch (failure: Exception) {

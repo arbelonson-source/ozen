@@ -95,4 +95,22 @@ class EmergencyChannelNoticeTest {
         val text = EmergencyChannelNotice.detail(Warning.NoBuzz)
         assertTrue(text.contains("won’t buzz") && text.contains("vibration is off") && text.contains("Tap to fix"))
     }
+
+    @Test
+    fun `alerts that are turned off have their own title, apart from the muted one, in English`() = Localization.withLanguage(UILanguage.English) {
+        assertEquals("Emergency alerts are off", EmergencyChannelNotice.title(Warning.Off))
+        assertEquals("Emergency alerts are muted", EmergencyChannelNotice.title(Warning.Silent))
+    }
+
+    @Test
+    fun `the off title differs from the muted title in every language`() {
+        for (language in UILanguage.entries) {
+            Localization.withLanguage(language) {
+                assertTrue(
+                    EmergencyChannelNotice.title(Warning.Off) != EmergencyChannelNotice.title(Warning.Silent),
+                    "${language.rawValue}: off and muted titles are the same",
+                )
+            }
+        }
+    }
 }

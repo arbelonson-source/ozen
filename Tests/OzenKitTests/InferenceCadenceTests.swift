@@ -28,13 +28,58 @@ struct InferenceCadenceTests {
         #expect(criticalSaver == critical)
     }
 
-    @Test("a pass that took longer than the interval doubles it, so an actual rest follows a slow pass")
+    @Test("the same heat table as Android: pause between live passes per heat, battery saver and last pass")
+    func heatTable() {
+        let rows: [(DeviceHeat, Bool, Double?, Double)] = [
+            (.nominal, false, nil, 0.6),
+            (.fair, false, nil, 0.6),
+            (.serious, false, nil, 1.5),
+            (.critical, false, nil, 4.0),
+            (.nominal, true, nil, 1.2),
+            (.fair, true, nil, 1.2),
+            (.serious, true, nil, 1.5),
+            (.critical, true, nil, 4.0),
+            (.nominal, false, 0.5, 1.0),
+            (.nominal, false, 1.7, 3.2),
+            (.nominal, false, 2.5, 4.0),
+            (.nominal, false, 12.0, 13.5),
+            (.serious, false, 12.0, 13.5),
+            (.critical, false, 12.0, 16.0),
+            (.nominal, true, 12.0, 13.5),
+        ]
+        for (heat, saver, last, expected) in rows {
+            let got = InferenceCadence.secondsBetweenLivePasses(heat: heat, lowPowerMode: saver, lastPassSeconds: last)
+            #expect(got == expected, "heat \(heat) saver \(saver) last pass \(String(describing: last)): expected \(expected), got \(got)")
+        }
+    }
+
+    @Test("a slow pass never makes the next live pass wait more than the rest cap after it ended, so the captions keep coming")
+    func restCap() {
+        #expect(InferenceCadence.maxRestSeconds == 1.5)
+        for last in [1.7, 3.0, 12.0] {
+            let interval = InferenceCadence.secondsBetweenLivePasses(heat: .nominal, lowPowerMode: false, lastPassSeconds: last)
+            #expect(interval - last <= InferenceCadence.maxRestSeconds + 1e-9)
+        }
+    }
+
+    @Test("a pass of 2 to 3 s at nominal heat is followed by a real rest of 1.5 s, counted from when it ended")
+    func slowPassAtNominalHeat() {
+        for last in [2.0, 2.5, 3.0] {
+            let interval = InferenceCadence.secondsBetweenLivePasses(heat: .nominal, lowPowerMode: false, lastPassSeconds: last)
+            #expect(abs(interval - last - InferenceCadence.maxRestSeconds) < 1e-9, "last pass \(last): interval \(interval)")
+        }
+    }
+
+    @Test("a hot phone rests at least its heat step after a slow pass")
+    func slowPassWhenHot() {
+        let interval = InferenceCadence.secondsBetweenLivePasses(heat: .critical, lowPowerMode: false, lastPassSeconds: 12.0)
+        #expect(interval - 12.0 >= 4.0 - 1e-9)
+    }
+
+    @Test("a pass that took longer than the interval is followed by as long a rest, so an actual rest follows a slow pass")
     func slowPass() {
-        // The interval is measured from one pass's start to the next's
-        // (see InferenceCadence's own comment): since audio keeps arriving
-        // for the whole lastPassSeconds a pass takes, only double that
-        // leaves any rest after the pass actually finishes.
-        #expect(InferenceCadence.secondsBetweenLivePasses(heat: .nominal, lowPowerMode: false, lastPassSeconds: 1.7) == 3.4)
+        #expect(abs(InferenceCadence.secondsBetweenLivePasses(heat: .nominal, lowPowerMode: false, lastPassSeconds: 0.9) - 1.8) < 1e-9)
+        #expect(abs(InferenceCadence.secondsBetweenLivePasses(heat: .nominal, lowPowerMode: false, lastPassSeconds: 0.7) - 1.4) < 1e-9)
     }
 
     @Test("a pass of half a second, shorter than a second but over half the base, still gets as long again to rest")

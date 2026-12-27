@@ -3,6 +3,8 @@ import Testing
 @testable import OzenKit
 import OzenPlatform
 import Foundation
+import SwiftUI
+import UIKit
 
 // Runs only via `xcodebuild test` on a macOS CI runner (needs the real app
 // target). The fakes (FakeAudioCapturer, FakeEngine, FakeEmbedder) come
@@ -55,6 +57,8 @@ struct LiveCaptionViewModelTests {
 
     @Test("a home computer's pairing link waits for a yes, then saves the address and code and switches to it; other links do nothing")
     func pairingLink() async throws {
+        await HomeServerCodeGate.enter()
+        defer { HomeServerCodeGate.leave() }
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
         viewModel.openURL(try #require(URL(string: "https://example.com/pair?address=wss://x.net&code=abc")))
         #expect(viewModel.pendingPairing == nil)
@@ -71,8 +75,27 @@ struct LiveCaptionViewModelTests {
         #expect(HomeServerCodeStore.read() == "testcode123")
     }
 
+    @Test("a link to a plain or unpinned home address is turned down without asking, says why, and changes nothing")
+    func pairingLinkRefused() throws {
+        let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
+        viewModel.openURL(try #require(URL(string: "ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123")))
+        #expect(viewModel.pairingLinkRefused)
+        #expect(!viewModel.pairingLinkBroken)
+        #expect(viewModel.pendingPairing == nil)
+        viewModel.pairingLinkRefused = false
+        viewModel.openURL(try #require(URL(string: "ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123")))
+        #expect(viewModel.pairingLinkRefused)
+        #expect(viewModel.pendingPairing == nil)
+        #expect(viewModel.settings.engine == .whisperKit)
+        viewModel.openURL(try #require(URL(string: "ozen://pair?address=wss://desktop.tail.ts.net&code=testcode123")))
+        #expect(!viewModel.pairingLinkRefused)
+        #expect(viewModel.pendingPairing != nil)
+    }
+
     @Test("a home-network pairing link saves the certificate pin with the address, a link without one saves none, and a typed address drops it")
     func pairingLinkPin() async throws {
+        await HomeServerCodeGate.enter()
+        defer { HomeServerCodeGate.leave() }
         let pin = "EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk"
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
         defer { HomeServerCodeStore.remove() }
@@ -156,6 +179,40 @@ struct LiveCaptionViewModelTests {
         #expect(viewModel.stats.engineRestarts == before + 1)
     }
 
+    @Test("Test connection after a typed code failed to save checks nothing, so the computer saved before can't look newly paired")
+    func testConnectionSkipsCheckForUnsavedCode() async throws {
+        let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
+        viewModel.saveHomeServerCode = { _ in false }
+        await viewModel.start()
+        await viewModel.setEngine(.homeServer)
+        #expect(await viewModel.setHomeServerAddress("192.168.1.20"))
+        var checks = 0
+        let unsaved = viewModel.storeHomeServerEntries(address: "192.168.1.21", code: "typedcode")
+        #expect(unsaved.codeFailed)
+        let check: HomeServerCheck? = await viewModel.restartThenCheckHomeServer(unsaved) {
+            checks += 1
+            return HomeServerCheck(availability: .available, seconds: 0.1)
+        }
+        #expect(check == nil, "a check of the computer saved before was shown for an unsaved pairing")
+        #expect(checks == 0)
+
+        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-blocked-\(UUID())")
+        try Data("x".utf8).write(to: blocker)
+        defer { try? FileManager.default.removeItem(at: blocker) }
+        let unwritable = LiveCaptionViewModel(
+            settingsStore: SettingsStore(fileURL: blocker.appendingPathComponent("settings.json")),
+            pipeline: fakePipeline()
+        )
+        let addressOnly = unwritable.storeHomeServerEntries(address: "192.168.1.50", code: "")
+        #expect(addressOnly.addressFailed)
+        let addressCheck: HomeServerCheck? = await unwritable.restartThenCheckHomeServer(addressOnly) {
+            checks += 1
+            return HomeServerCheck(availability: .available, seconds: 0.1)
+        }
+        #expect(addressCheck != nil)
+        #expect(checks == 1)
+    }
+
     @Test("closing Settings or testing with an address the phone could not write reports it, writes it again next time, and typing nothing is no failure")
     func addressTheDiskRefusedIsReported() throws {
         let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-blocked-\(UUID())")
@@ -188,6 +245,8 @@ struct LiveCaptionViewModelTests {
 
     @Test("Connect pairs with the computer the alert named, even though closing the alert already cleared it, and not with one scanned since")
     func connectUsesTheShownPairing() async throws {
+        await HomeServerCodeGate.enter()
+        defer { HomeServerCodeGate.leave() }
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
         viewModel.openURL(try #require(URL(string: "ozen://pair?address=wss://first.tail.ts.net&code=firstcode")))
         let shown = try #require(viewModel.pendingPairing)
@@ -198,6 +257,22 @@ struct LiveCaptionViewModelTests {
         #expect(viewModel.settings.engine == .homeServer)
         #expect(viewModel.settings.homeServerAddress == "wss://first.tail.ts.net")
         #expect(HomeServerCodeStore.read() == "firstcode")
+    }
+
+    @Test("the home-computer screenshot fixture leaves a pairing code that is already saved alone")
+    func homeComputerFixtureKeepsTheSavedPairing() async {
+        await HomeServerCodeGate.enter()
+        defer { HomeServerCodeGate.leave() }
+        HomeServerCodeStore.save("real-pairing-code")
+        defer {
+            HomeServerCodeStore.showForScreenshots(nil)
+            HomeServerCodeStore.remove()
+        }
+        let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
+        LargestTextFixtures.showHomeComputerProblem("busy", on: viewModel)
+        #expect(HomeServerCodeStore.read() == "example-code-123")
+        HomeServerCodeStore.showForScreenshots(nil)
+        #expect(HomeServerCodeStore.read() == "real-pairing-code")
     }
 
     @Test("the recording wording clears when the person pauses or resumes by hand, but not when the recording does it")
@@ -509,6 +584,32 @@ struct LiveCaptionViewModelTests {
         #expect(store.load().whisperModelVariant == "small")
     }
 
+    @Test("a model picked by hand stays when the language changes after a restart, until an automatic pick replaces it")
+    func handPickSurvivesRestart() async throws {
+        let store = temporaryStore()
+        var saved = AppSettings.default
+        saved.languageCode = "en"
+        saved.whisperModelVariant = "base"
+        let slow = LivePassMeasurement(variant: "base", averageSeconds: InferenceCadence.baseSeconds * 1.5, passes: DeviceModelAdvisor.minimumMeasuredPasses)
+        let check = DeviceModelCheck(deviceName: DeviceModelTable.currentDeviceName, supported: ["openai_whisper-base", "openai_whisper-small"], measurement: slow, checkedAt: 5)
+        #expect(DeviceModelAdvisor.recommendedVariant(for: .arabic, on: check) == "small")
+        saved.deviceModelCheck = check
+        try store.save(saved)
+
+        let first = LiveCaptionViewModel(settingsStore: store, pipeline: fakePipeline())
+        #expect(first.settings.recommendedWhisperVariant == "base")
+        await first.chooseModel("base")
+
+        let restarted = LiveCaptionViewModel(settingsStore: store, pipeline: fakePipeline())
+        await restarted.setSpokenLanguage(.arabic)
+        #expect(store.load().whisperModelVariant == "base")
+
+        await restarted.setSpokenLanguage(.english)
+        await restarted.setWhisperModel("base")
+        await restarted.setSpokenLanguage(.arabic)
+        #expect(store.load().whisperModelVariant == "small")
+    }
+
     @Test("the caption screen's model offer, taken, switches to the model recommended for the spoken language")
     func betterModelOfferFollowsTheLanguage() async {
         let store = temporaryStore()
@@ -535,6 +636,41 @@ struct LiveCaptionViewModelTests {
         #expect(store.load().whisperModelVariant == "small")
         await viewModel.chooseModel(viewModel.settings.recommendedWhisperVariant)
         #expect(store.load().whisperModelVariant == WhisperModelCatalog.generalVariant)
+    }
+
+    @Test("a model another run left in the app's own model folder doesn't change the offer: while captions listen it still asks first")
+    func modelOfferIgnoresTheAppsOwnModelFolder() async throws {
+        let leftover = WhisperModelStore().folder(for: WhisperModelCatalog.generalVariant)
+        let files = FileManager.default
+        let aside = leftover.deletingLastPathComponent()
+            .appendingPathComponent("\(leftover.lastPathComponent).aside-\(UUID().uuidString)", isDirectory: true)
+        let hadModel = files.fileExists(atPath: leftover.path)
+        if hadModel {
+            try files.moveItem(at: leftover, to: aside)
+        }
+        defer {
+            try? files.removeItem(at: leftover)
+            if hadModel {
+                try? files.moveItem(at: aside, to: leftover)
+            }
+        }
+        for bundle in ModelFolderInspector.requiredBundles {
+            let folder = leftover.appendingPathComponent(bundle, isDirectory: true)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: folder.appendingPathComponent("coremldata.bin"))
+        }
+        try ModelFolderInspector.markComplete(leftover)
+
+        let store = temporaryStore()
+        let viewModel = LiveCaptionViewModel(settingsStore: store, pipeline: fakePipeline())
+        await viewModel.start()
+        await viewModel.setWhisperModel("small")
+        await viewModel.setSpokenLanguage(.english)
+        #expect(viewModel.isListening)
+
+        let waits = await viewModel.acceptBetterModelOffer()
+        #expect(waits)
+        #expect(store.load().whisperModelVariant == "small")
     }
 
     @Test("display preferences persist without touching the pipeline")
@@ -720,7 +856,7 @@ struct LiveCaptionViewModelAlertTests {
     }
 
     @Test("keyword alerts round-trip through settings and reach the pipeline without a restart; adding a listed word switches it back on")
-    func keywordAlertsCRUD() async {
+    func keywordAlertsCRUD() async throws {
         let store = SettingsStore(fileURL: temporaryURL("vm").appendingPathExtension("json"))
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder())
@@ -729,7 +865,7 @@ struct LiveCaptionViewModelAlertTests {
 
         viewModel.addKeywordAlert(phrase: " סבתא ")
         viewModel.addKeywordAlert(phrase: "סבתא")   // duplicate, ignored
-        #expect(viewModel.keywordAlerts.count == 1)
+        try #require(viewModel.keywordAlerts.count == 1)
         #expect(store.load().keywordAlerts.first?.phrase == "סבתא")
         #expect(viewModel.stats.engineRestarts == 0)
 
@@ -1153,6 +1289,33 @@ struct LiveCaptionViewModelOnboardingTests {
         return (LiveCaptionViewModel(settingsStore: SettingsStore(fileURL: file), pipeline: pipeline), file)
     }
 
+    @Test("The walkthrough follows text size changes before the caption screen opens")
+    func walkthroughTracksDynamicType() async throws {
+        let (viewModel, _) = makeViewModel()
+        viewModel.phoneBodySize = 53
+        let walkthrough = OnboardingView(viewModel: viewModel)
+        let host = UIHostingController(rootView: walkthrough.environment(\.dynamicTypeSize, .large))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
+        let wasAwake = UIApplication.shared.isIdleTimerDisabled
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            UIApplication.shared.isIdleTimerDisabled = wasAwake
+        }
+        window.rootViewController = host
+        window.isHidden = false
+        try #require(await eventually { viewModel.display.fontSize == DisplayPreferences.usualFontSize })
+
+        host.rootView = walkthrough.environment(\.dynamicTypeSize, .accessibility5)
+        try #require(await eventually { viewModel.display.fontSize == DisplayPreferences.maximumFontSize })
+        #expect(!viewModel.display.fontSizeChosen)
+
+        viewModel.display.fontSize = 40
+        host.rootView = walkthrough.environment(\.dynamicTypeSize, .large)
+        try #require(await eventually { viewModel.phoneBodySize == 17 })
+        #expect(viewModel.display.fontSize == 40)
+    }
+
     @Test("a fresh install shows onboarding; finishing it is remembered on disk")
     func onboardingPersists() {
         let (viewModel, file) = makeViewModel()
@@ -1173,6 +1336,26 @@ struct LiveCaptionViewModelOnboardingTests {
         viewModel.showOnboardingAgain()
         #expect(viewModel.walkthroughRanBefore)
         #expect(SettingsStore(fileURL: file).load().deviceModelCheck != nil)
+    }
+
+    @Test("a check restored from another phone is ignored: the phone is tested, and the walkthrough has not run here")
+    func checkFromAnotherPhoneIsRetested() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-onboarding-\(UUID()).json")
+        let store = SettingsStore(fileURL: file)
+        var restored = AppSettings.default
+        restored.deviceModelCheck = DeviceModelCheck(deviceName: "another phone", supported: ["openai_whisper-base"], checkedAt: 5)
+        try store.save(restored)
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { settings in FakeEngine(kind: settings.engine) },
+            embedder: FakeEmbedder()
+        )
+        let viewModel = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline)
+        #expect(viewModel.settings.deviceModelCheck == nil)
+        #expect(!viewModel.walkthroughRanBefore)
+        await viewModel.checkPhoneIfNeverChecked()
+        #expect(viewModel.settings.deviceModelCheck?.deviceName == DeviceModelTable.currentDeviceName)
+        #expect(viewModel.walkthroughRanBefore)
     }
 
     @Test("skipping the walkthrough checks the phone and settles on the model recommended for it")
@@ -1205,6 +1388,17 @@ struct LiveCaptionViewModelOnboardingTests {
         viewModel.completeOnboarding()
         #expect(viewModel.takeFirstAppearance())
         #expect(viewModel.takeFirstAppearance() == false)
+    }
+
+    @Test("Done after denying the microphone opens captions without auto-starting")
+    func deniedWalkthroughWaitsForStart() {
+        let (viewModel, _) = makeViewModel()
+        viewModel.completeOnboarding(microphoneDenied: true)
+        #expect(viewModel.hasCompletedOnboarding)
+        #expect(!viewModel.takeFirstAppearance())
+        viewModel.showOnboardingAgain()
+        viewModel.completeOnboarding()
+        #expect(viewModel.takeFirstAppearance())
     }
 
     @Test("a Siri start / stop drives the pipeline like the buttons do")
@@ -1426,6 +1620,54 @@ struct LiveCaptionViewModelSpeechTests {
 
         await viewModel.togglePause()
         #expect(viewModel.phase.isListening)
+        #expect(audio.endSessionCalls == 1)
+    }
+
+    @Test("a phrase said with captions stopped hands the audio session back once the phone is quiet")
+    func speakingWithCaptionsStoppedHandsTheSessionBack() async throws {
+        let audio = FakeAudioCapturer()
+        let (viewModel, synthesizer) = makeViewModel(audio: audio)
+        #expect(viewModel.phase == .idle)
+
+        viewModel.speak("Yes")
+        synthesizer.startNext()
+        #expect(audio.endSessionCalls == 0)
+        synthesizer.finishCurrent()
+        #expect(await eventually { audio.endSessionCalls == 1 })
+        try await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds + 0.3))
+        #expect(audio.endSessionCalls == 1)
+    }
+
+    @Test("a second phrase tapped while the first plays keeps the session until the last one ends")
+    func secondPhraseKeepsTheSessionWithCaptionsStopped() async throws {
+        let audio = FakeAudioCapturer()
+        let (viewModel, synthesizer) = makeViewModel(audio: audio)
+        viewModel.speak("Yes")
+        synthesizer.startNext()
+        viewModel.speak("Thanks")
+        synthesizer.deliverCallbacks()
+        try await Task.sleep(for: .seconds(SpeechPauseCoordinator.settleSeconds + 0.3))
+        #expect(audio.endSessionCalls == 0)
+        synthesizer.startNext()
+        synthesizer.finishCurrent()
+        #expect(await eventually { audio.endSessionCalls == 1 })
+    }
+
+    @Test("a short replacement gets its full settling time after the previous phrase is cancelled")
+    func shortReplacementSettlesBeforeRelease() async throws {
+        let audio = FakeAudioCapturer()
+        let (viewModel, synthesizer) = makeViewModel(audio: audio)
+        viewModel.speak("Please wait a moment")
+        synthesizer.startNext()
+        viewModel.speak("Yes")
+        synthesizer.deliverCallbacks()
+        synthesizer.startNext()
+        try await Task.sleep(for: .milliseconds(200))
+        let finished = ContinuousClock.now
+        synthesizer.finishCurrent()
+        #expect(await eventually { audio.endSessionCalls > 0 })
+        let released = try #require(audio.firstSessionEnd)
+        #expect(finished.duration(to: released) >= .seconds(SpeechPauseCoordinator.settleSeconds))
         #expect(audio.endSessionCalls == 1)
     }
 
@@ -1875,7 +2117,7 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         var posted: [AlertNotificationContent] = []
         let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-away-blocked-\(UUID()).json"))
         let viewModel = LiveCaptionViewModel(
-            settingsStore: store, pipeline: pipeline, postNotification: { posted.append($0) }, notificationsAllowed: { false }
+            settingsStore: store, pipeline: pipeline, postNotification: { posted.append($0) }, readNotificationReach: { .off }
         )
         viewModel.addKeywordAlert(phrase: "Doctor")
         await viewModel.start()
@@ -1892,15 +2134,15 @@ struct LiveCaptionViewModelBackgroundAlertTests {
     @Test("an older answer about the notification permission, arriving last, does not undo a newer one")
     func staleNotificationPermissionAnswerIsIgnored() async {
         var asked = 0
-        var release: CheckedContinuation<Bool?, Never>?
+        var release: CheckedContinuation<NotificationReach, Never>?
         let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-stale-permission-\(UUID()).json"))
         let viewModel = LiveCaptionViewModel(
             settingsStore: store,
             pipeline: CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder()),
-            notificationsAllowed: {
+            readNotificationReach: {
                 asked += 1
                 if asked == 1 { return await withCheckedContinuation { release = $0 } }
-                return false
+                return .off
             }
         )
         viewModel.notifyWhenInBackground = true
@@ -1908,7 +2150,7 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         #expect(await eventually { release != nil })
         viewModel.refreshNotificationsAllowed()
         #expect(await eventually { viewModel.awayAlertsBlocked })
-        release?.resume(returning: true)
+        release?.resume(returning: .full)
         try? await Task.sleep(for: .milliseconds(100))
         #expect(viewModel.awayAlertsBlocked)
     }
@@ -2316,7 +2558,7 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         func add() { lock.withLock { value += 1 } }
     }
 
-    private func modelViewModel(failing: Bool, builds: BuildCount) -> LiveCaptionViewModel {
+    private func modelViewModel(failing: Bool, builds: BuildCount, modelStore: WhisperModelStore? = nil) -> LiveCaptionViewModel {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-choose-\(UUID())", isDirectory: true)
         let pipeline = CaptionPipeline(
             audio: FakeAudioCapturer(),
@@ -2331,8 +2573,27 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         return LiveCaptionViewModel(
             settingsStore: SettingsStore(fileURL: directory.appendingPathExtension("json")),
             pipeline: pipeline,
-            historyStore: TranscriptHistoryStore(directoryURL: directory)
+            historyStore: TranscriptHistoryStore(directoryURL: directory),
+            modelStore: modelStore
         )
+    }
+
+    @Test("a download that fails after hand-picking a model shows on that model's row, and trying again clears it")
+    func pickedModelDownloadFailureIsShown() async {
+        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-blocked-\(UUID())")
+        FileManager.default.createFile(atPath: blocker.path, contents: Data())
+        let store = WhisperModelStore(downloadBase: blocker.appendingPathComponent("models", isDirectory: true))
+        let viewModel = modelViewModel(failing: false, builds: BuildCount(), modelStore: store)
+        let before = viewModel.settings.whisperModelVariant
+        let other = WhisperModelCatalog.options.map(\.variant).first { $0 != before }!
+
+        _ = await viewModel.modelRowTapped(other, isInstalled: false)
+        #expect(viewModel.settings.whisperModelVariant == other)
+        #expect(await eventually { viewModel.failedModelDownloads.hasFailed(other) })
+        #expect(!viewModel.failedModelDownloads.hasFailed(before))
+
+        viewModel.clearModelDownloadFailure(other)
+        #expect(!viewModel.failedModelDownloads.hasFailed(other))
     }
 
     @Test("tapping the selected model whose download failed tries the download again")
@@ -2877,6 +3138,104 @@ struct LiveCaptionViewModelDeleteConversationTests {
         viewModel.waitForHistorySaves()
 
         #expect(history.load(id: earlier.id)?.segments.first?.speakerName == "Dr. Cohen")
+    }
+
+    private func savedPeople(_ people: [SpeakerProfile]) throws -> (LiveCaptionViewModel, FakeEngine, FakeAudioCapturer, TranscriptHistoryStore, SettingsStore) {
+        let engine = FakeEngine()
+        let audio = FakeAudioCapturer()
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-people-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let history = TranscriptHistoryStore(directoryURL: directory.appendingPathComponent("history", isDirectory: true))
+        let store = SettingsStore(fileURL: directory.appendingPathComponent("settings.json"))
+        var settings = AppSettings.default
+        settings.speakerProfiles = people
+        try store.save(settings)
+        return (LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, historyStore: history), engine, audio, history, store)
+    }
+
+    @Test("an old line moved to another saved person says it saved, saves no voice print, and its closed conversation follows")
+    func oldLineMovedToASavedPerson() async throws {
+        let (viewModel, engine, audio, history, _) = try savedPeople([
+            SpeakerProfile(name: "Dana", embedding: [1, 0, 0]), SpeakerProfile(name: "Yossi", embedding: [0, 1, 0]),
+        ])
+        await viewModel.start()
+        let heard = viewModel.pipeline.stats.audioChunksReceived
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        audio.push([0])
+        #expect(await eventually { viewModel.pipeline.stats.audioChunksReceived == heard + 2 })
+        await say("the doctor said one pill", at: Date().timeIntervalSince1970 - 30 * 60, into: engine, until: viewModel, count: 1)
+        #expect(viewModel.displayName(for: viewModel.segments[0]) == "Dana")
+        #expect(viewModel.checkForConversationBreak())
+        let earlier = try #require(history.listSummaries().first)
+
+        #expect(viewModel.nameSpeaker(of: viewModel.segments[0], name: "Yossi"))
+        viewModel.waitForHistorySaves()
+
+        #expect(viewModel.displayName(for: viewModel.segments[0]) == "Yossi")
+        #expect(history.load(id: earlier.id)?.segments.map(\.speakerName) == ["Yossi"])
+        #expect(viewModel.settings.speakerProfiles.map(\.name) == ["Dana", "Yossi"])
+
+        #expect(!viewModel.nameSpeaker(of: viewModel.segments[0], name: "Moshe Cohen"))
+        viewModel.waitForHistorySaves()
+        #expect(history.load(id: earlier.id)?.segments.map(\.speakerName) == ["Yossi"])
+        #expect(viewModel.settings.speakerProfiles.map(\.name) == ["Dana", "Yossi"])
+    }
+
+    @Test("a closed conversation keeps every other line's label when one voice in it is named, renamed, joined to another person and deleted")
+    func closedConversationKeepsTheOtherLabels() async throws {
+        let (viewModel, engine, audio, history, _) = try savedPeople([])
+        await viewModel.start()
+        let start = Date().timeIntervalSince1970 - 30 * 60
+        for (index, level) in [Float(0.5), -0.5].enumerated() {
+            let heard = viewModel.pipeline.stats.audioChunksReceived
+            audio.push([Float](repeating: level, count: 24_000))
+            audio.push([0])
+            #expect(await eventually { viewModel.pipeline.stats.audioChunksReceived == heard + 2 })
+            await say("line \(index)", at: start, into: engine, until: viewModel, count: index + 1)
+        }
+        #expect(viewModel.checkForConversationBreak())
+        let earlier = try #require(history.listSummaries().first)
+        func labels() -> [String?]? {
+            viewModel.waitForHistorySaves()
+            return history.load(id: earlier.id)?.segments.map(\.speakerName)
+        }
+        let second = EmbeddingClusterer.genericName(number: 2)
+        #expect(labels() == [EmbeddingClusterer.genericName(number: 1), second])
+
+        #expect(viewModel.nameSpeaker(of: viewModel.segments[0], name: "Dana"))
+        #expect(labels() == ["Dana", second])
+        viewModel.renameProfile(id: viewModel.settings.speakerProfiles[0].id, to: "Daniela")
+        #expect(labels() == ["Daniela", second])
+        #expect(viewModel.enroll(name: "Rina", samples: [Float](repeating: 0.25, count: 96_000)))
+        viewModel.renameProfile(id: viewModel.settings.speakerProfiles[0].id, to: "Rina")
+        #expect(labels() == ["Rina", second])
+        viewModel.removeSpeaker(named: "Rina")
+        #expect(labels()?.last == second)
+        #expect(labels()?.contains("Rina") == false)
+    }
+
+    @Test("another recording of a person who isn't captioned, and a line named after them, stay hidden; a new person is shown")
+    func newPrintsOfAHiddenPersonAreHidden() async throws {
+        let (viewModel, engine, audio, _, store) = try savedPeople([SpeakerProfile(name: "Mom", embedding: [0, 0, 1], hidden: true)])
+        #expect(viewModel.enroll(name: "Mom", samples: [Float](repeating: 0.25, count: 96_000)))
+        await viewModel.start()
+        let heard = viewModel.pipeline.stats.audioChunksReceived
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        audio.push([0])
+        #expect(await eventually { viewModel.pipeline.stats.audioChunksReceived == heard + 2 })
+        await say("good morning", at: Date().timeIntervalSince1970, into: engine, until: viewModel, count: 1)
+        #expect(viewModel.nameSpeaker(of: viewModel.segments[0], name: "Mom"))
+        #expect(viewModel.enroll(name: "Dana", samples: [Float](repeating: -0.5, count: 96_000)))
+
+        let saved = store.load().speakerProfiles
+        #expect(saved.map(\.name) == ["Mom", "Mom", "Mom", "Dana"])
+        #expect(saved.map(\.hidden) == [true, true, true, false])
+
+        viewModel.renameProfile(id: saved[0].id, to: "Mother")
+        #expect(SavedSpeaker.grouping(store.load().speakerProfiles).map(\.isHidden) == [true, false])
+        viewModel.renameProfile(id: saved[0].id, to: "Dana")
+        #expect(SavedSpeaker.grouping(store.load().speakerProfiles).map(\.isHidden) == [false])
     }
 
     @Test("renaming an already-named speaker updates its saved profile instead of adding a duplicate")
@@ -3544,6 +3903,35 @@ struct LiveCaptionViewModelHistoryRetentionTests {
         #expect(await viewModel.deleteExpiredHistory(now: now + 60 * day) == 0)
         viewModel.historyClosed(reading.id)
         #expect(await viewModel.deleteExpiredHistory(now: now + 60 * day) == 1)
+    }
+
+    @Test("an expired conversation takes the caption lines a marked problem kept of it out of the journal")
+    func expiryClearsMarkedCaptionLines() async throws {
+        let engine = FakeEngine()
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-retention-journal-\(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = TranscriptHistoryStore(directoryURL: directory.appendingPathComponent("history", isDirectory: true))
+        let settingsStore = SettingsStore(fileURL: directory.appendingPathComponent("settings.json"))
+        let journal = SessionJournal(fileURL: directory.appendingPathComponent("journal.log"))
+        let viewModel = LiveCaptionViewModel(settingsStore: settingsStore, pipeline: pipeline, historyStore: history, journal: journal)
+        await viewModel.finishLaunchHousekeeping()
+
+        let day: TimeInterval = 86_400
+        let now = Date().timeIntervalSince1970
+        let old = TranscriptSessionRecord(
+            id: UUID(), startedAt: now - 40 * day, endedAt: now - 40 * day, engine: .whisperKit, modelVariant: nil, inputName: nil,
+            segments: [SavedSegment(id: UUID(), text: "מזמן", speakerName: nil, speakerClusterID: nil, startTimestamp: now - 40 * day, isCommitted: true)]
+        )
+        try history.save(old)
+        journal.append("PROBLEM MARKED: engine whisperKit model - lang he microphone -", at: now - 40 * day + 10)
+        journal.append("  line (1): words from long ago", at: now - 40 * day + 11)
+
+        viewModel.historyRetention = .month
+        #expect(await viewModel.deleteExpiredHistory() == 1)
+        let kept = journal.entries().map(\.text)
+        #expect(!kept.contains { $0.contains("words from long ago") })
+        #expect(kept.contains { $0.hasPrefix("PROBLEM MARKED") })
     }
 
     @Test("with captions running on screen for days, an autosave still lets old conversations expire")
@@ -4312,6 +4700,24 @@ struct LiveCaptionViewModelLockScreenTests {
         viewModel.display.lockScreenCaptions = false
         #expect(lockScreen.ends == 2)
         #expect(!lockScreen.isShowing)
+    }
+
+    @Test("closing the app takes the captions off the lock screen, and nothing puts them back")
+    func closingTheAppEndsTheLockScreen() async {
+        let lockScreen = FakeLockScreen()
+        let (viewModel, engine) = makeViewModel(lockScreen: lockScreen)
+        await viewModel.start()
+        #expect(await eventually { lockScreen.isShowing })
+
+        viewModel.appWillTerminate()
+        #expect(lockScreen.ends == 1)
+        #expect(!lockScreen.isShowing)
+
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "the pills at eight", isFinal: true, timestamp: Date().timeIntervalSince1970))
+        viewModel.sceneActivityChanged(isActive: false)
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(!lockScreen.isShowing)
+        #expect(lockScreen.startAttempts == 1)
     }
 
     @Test("until a caption size is chosen, large phone text makes the lock screen's lines large; a size chosen by hand decides them again")

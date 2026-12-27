@@ -61,6 +61,26 @@ struct BackupModelTests {
         #expect(!BackupModel.shouldOffer(after: nil, status: .missing(megabytes: 626)))
     }
 
+    @Test("pairing offers the backup once, only where a download could start right now with the person's yes")
+    func offerAfterPairing() {
+        #expect(BackupModel.shouldOfferAfterPairing(status: .missing(megabytes: 626)))
+        #expect(BackupModel.shouldOfferAfterPairing(status: .failed))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .waitingForWiFi))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .offline))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .notEnoughRoom(megabytes: 300)))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .downloading(fraction: 0.2)))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .ready))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .notNeeded))
+    }
+
+    @Test("the offer names the model's size for a retry after a failed download too, never zero")
+    func offerSize() {
+        #expect(BackupModel.sizeToOffer(status: .missing(megabytes: 626), modelMegabytes: 700) == 626)
+        #expect(BackupModel.sizeToOffer(status: .failed, modelMegabytes: 626) == 626)
+        #expect(BackupModel.sizeToOffer(status: .ready, modelMegabytes: 626) == nil)
+        #expect(BackupModel.sizeToOffer(status: .waitingForWiFi, modelMegabytes: 626) == nil)
+    }
+
     @Test("VoiceOver hears the backup start, finish or stop, once each, not every percent")
     func announcedChanges() {
         #expect(BackupModel.announces(.downloading(fraction: 0), after: .missing(megabytes: 626)))
@@ -87,5 +107,51 @@ struct BackupModelTests {
         #expect(!BackupModel.announces(.ready, after: .notNeeded))
         #expect(!BackupModel.announces(.offline, after: .notNeeded))
         #expect(!BackupModel.announces(.notEnoughRoom(megabytes: 120), after: .notNeeded))
+    }
+
+    @Test("a phone under 3.5 GB is offered the best model it can load")
+    func offerFitsMemory() {
+        let small: Int64 = 3_200_000_000
+        let big: Int64 = 6_000_000_000
+        let missing = BackupModelStatus.missing(megabytes: 819)
+        #expect(BackupModel.variantToOffer(wanted: "large-v3", language: .english, memoryBytes: small)?.variant == "base")
+        #expect(BackupModel.variantToOffer(wanted: "large-v3", language: .english, memoryBytes: big)?.variant == "large-v3")
+        #expect(BackupModel.variantToOffer(wanted: "tiny", language: .english, memoryBytes: small)?.variant == "tiny")
+        #expect(BackupModel.variantToOffer(wanted: "large-v3", language: .english, memoryBytes: nil)?.variant == "large-v3")
+        #expect(BackupModel.shouldOfferAfterPairing(status: missing, wantedVariant: "large-v3", language: .english, memoryBytes: small))
+        #expect(BackupModel.shouldOfferAfterPairing(status: missing, wantedVariant: "large-v3", language: .english, memoryBytes: big))
+        #expect(!BackupModel.shouldOfferAfterPairing(status: .ready, wantedVariant: "large-v3", language: .english, memoryBytes: big))
+        #expect(BackupModel.shouldOfferAfterPairing(status: .failed, wantedVariant: "large-v3", language: .english, memoryBytes: small))
+    }
+
+    @Test("the size to offer follows the status")
+    func sizeToOfferByStatus() {
+        #expect(BackupModel.sizeToOffer(status: .missing(megabytes: 626), modelMegabytes: 300) == 626)
+        #expect(BackupModel.sizeToOffer(status: .failed, modelMegabytes: 300) == 300)
+        #expect(BackupModel.sizeToOffer(status: .notNeeded, modelMegabytes: 300) == nil)
+        #expect(BackupModel.sizeToOffer(status: .ready, modelMegabytes: 300) == nil)
+        #expect(BackupModel.sizeToOffer(status: .downloading(fraction: 0.2), modelMegabytes: 300) == nil)
+        #expect(BackupModel.sizeToOffer(status: .waitingForWiFi, modelMegabytes: 300) == nil)
+        #expect(BackupModel.sizeToOffer(status: .offline, modelMegabytes: 300) == nil)
+        #expect(BackupModel.sizeToOffer(status: .notEnoughRoom(megabytes: 90), modelMegabytes: 300) == nil)
+    }
+
+    @Test("the model the backup downloads is the model the captions fall back to")
+    func downloadedIsSelected() {
+        for memory: Int64? in [nil, 3_200_000_000, 6_000_000_000] {
+            for option in WhisperModelCatalog.options {
+                let selected = BackupModel.selectionForBackup(selected: option.variant, language: .english, memoryBytes: memory)
+                let offered = BackupModel.variantToOffer(wanted: option.variant, language: .english, memoryBytes: memory)?.variant
+                #expect(selected == offered, "\(option.variant) \(String(describing: memory))")
+                if let selected, let chosen = WhisperModelCatalog.option(for: selected) {
+                    #expect(DeviceModelAdvisor.fitsMemory(chosen, memoryBytes: memory))
+                    let again = BackupModel.variantToOffer(wanted: selected, language: .english, memoryBytes: memory)?.variant
+                    #expect(again == selected)
+                }
+                if DeviceModelAdvisor.fitsMemory(option, memoryBytes: memory) {
+                    #expect(selected == option.variant)
+                }
+            }
+        }
     }
 }

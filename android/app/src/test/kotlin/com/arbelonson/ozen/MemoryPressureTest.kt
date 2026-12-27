@@ -1,6 +1,7 @@
 package com.arbelonson.ozen
 
 import android.content.ComponentCallbacks2
+import com.arbelonson.ozen.core.MemorySeverity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -30,5 +31,16 @@ class MemoryPressureTest {
             ComponentCallbacks2.TRIM_MEMORY_COMPLETE to true,
         )
         assertEquals(levels, levels.mapValues { (level, _) -> MemoryPressure.outOfSight(level) })
+    }
+
+    @Test
+    fun `levels map to how much may be freed`() {
+        val severities = mapOf(
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW to MemorySeverity.Low,
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL to MemorySeverity.Critical,
+            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND to MemorySeverity.OutOfSight,
+            ComponentCallbacks2.TRIM_MEMORY_COMPLETE to MemorySeverity.OutOfSight,
+        )
+        assertEquals(severities, severities.mapValues { (level, _) -> MemoryPressure.severity(level) })
     }
 }

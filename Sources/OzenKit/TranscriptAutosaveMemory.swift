@@ -50,6 +50,7 @@ final class TranscriptFolderEdits: @unchecked Sendable {
 final class TranscriptAutosaveMemory: @unchecked Sendable {
     struct Remembered {
         let title: String?
+        let titleIsAutomatic: Bool
         let engine: TranscriptionEngineKind
         let modelVariant: String?
         let inputName: String?
@@ -69,6 +70,7 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
     private var readCount = 0
     private var refreshCount = 0
     private var writtenByteCount = 0
+    private var recordReadCount = 0
 
     init(edits: TranscriptFolderEdits = TranscriptFolderEdits()) {
         self.edits = edits
@@ -76,12 +78,14 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
 
     var reads: Int { locked { readCount } }
     var refreshes: Int { locked { refreshCount } }
+    var recordReads: Int { locked { recordReadCount } }
 
     var writtenBytes: Int { locked { writtenByteCount } }
 
     func countWritten(_ bytes: Int) { locked { writtenByteCount += bytes } }
     func countRead() { locked { readCount += 1 } }
     func countRefresh() { locked { refreshCount += 1 } }
+    func countRecordRead() { locked { recordReadCount += 1 } }
 
     func remembered(_ url: URL) -> Remembered? {
         let key = url.lastPathComponent
@@ -104,6 +108,7 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
         let key = url.lastPathComponent
         let entry = Remembered(
             title: record.title,
+            titleIsAutomatic: record.titleIsAutomatic,
             engine: record.engine,
             modelVariant: record.modelVariant,
             inputName: record.inputName,
@@ -297,6 +302,7 @@ final class TranscriptEncodedLines: @unchecked Sendable {
             && a.text.utf8.elementsEqual(b.text.utf8)
             && sameLetters(a.speakerName, b.speakerName)
             && sameLetters(a.scoredBy?.model, b.scoredBy?.model)
+            && sameLetters(a.languageCode, b.languageCode)
             && a.startTimestamp.bitPattern == b.startTimestamp.bitPattern
             && a.confidence?.bitPattern == b.confidence?.bitPattern
     }

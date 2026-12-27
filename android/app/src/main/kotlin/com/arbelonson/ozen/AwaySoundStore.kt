@@ -7,13 +7,15 @@ interface AwaySoundStore {
     var record: String?
 }
 
-class PreferencesAwaySoundStore(private val preferences: SharedPreferences) : AwaySoundStore {
-    constructor(context: Context) : this(context.getSharedPreferences("ozen-away-sound", Context.MODE_PRIVATE))
+class PreferencesAwaySoundStore private constructor(private val opening: PreferencesOpening) : AwaySoundStore {
+    constructor(preferences: SharedPreferences) : this(PreferencesOpening.opened(preferences))
+
+    constructor(context: Context) : this(PreferencesOpening.aside(context, "ozen-away-sound", KEY))
 
     override var record: String?
-        get() = runCatching { preferences.getString(KEY, null) }.getOrNull()
+        get() = runCatching { opening.preferences.getString(KEY, null) }.getOrNull()
         set(value) {
-            runCatching { preferences.edit().apply { if (value == null) remove(KEY) else putString(KEY, value) }.commit() }
+            runCatching { opening.preferences.edit().apply { if (value == null) remove(KEY) else putString(KEY, value) }.commit() }
         }
 
     private companion object {

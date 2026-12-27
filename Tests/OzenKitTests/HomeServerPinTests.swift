@@ -190,7 +190,7 @@ struct HomeServerPinTests {
 
     @Test("a computer that answered wrongly has one plain message, never \"check that it is on\"")
     func answeredWronglyWords() {
-        let wrong = EngineUnavailability(kind: .homeServerUnreachable, detail: HomeServer.answeredWronglyPrefix + "server said busy")
+        let wrong = EngineUnavailability(kind: .homeServerUnreachable, detail: HomeServer.answeredWronglyPrefix + "server said bad_request hello expected")
         let down = EngineUnavailability(kind: .homeServerUnreachable, detail: "no answer")
         #expect(HomeServer.answeredWrongly(wrong))
         #expect(!HomeServer.answeredWrongly(down) && !HomeServer.answeredWrongly(nil))

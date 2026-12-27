@@ -170,6 +170,20 @@ class CaptionStateTest {
     }
 
     @Test
+    fun `a provisional line stays final for editing and settles even when its words do not change`() {
+        val segment = line("Meet me by the entrance", committed = true)
+        show(PipelinePhase.Listening, listOf(segment.copy(isProvisionalCommit = true)))
+        val provisional = CaptionState.screen.value.lines.single()
+        assertTrue(provisional.isFinal)
+        assertFalse(provisional.isSettled)
+
+        show(PipelinePhase.Listening, listOf(segment))
+        val settled = CaptionState.screen.value.lines.single()
+        assertTrue(settled.isSettled)
+        assertEquals(provisional.copy(isProvisionalCommit = false), settled)
+    }
+
+    @Test
     fun `a phone number becomes callable only once the engine has settled its line`() {
         val settled = line("Call the clinic on 050 123 4567", committed = true)
         val provisional = TranscriptSegment(
@@ -414,6 +428,20 @@ class CaptionStateTest {
         assertTrue(screen.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 14 * 60))
         assertFalse(screen.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 15 * 60))
         assertFalse(screen.keepsScreenOn(keepAwakeWhileListening = false, now = 1_000.0))
+    }
+
+    @Test
+    fun `on the charger the screen stays on through a long quiet, and locks as usual once unplugged`() {
+        CaptionState.clear()
+        showAt(PipelinePhase.Listening, lastLineAt = 1_000.0, listeningSince = 400.0)
+        CaptionState.onCharger(true)
+        assertTrue(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 20 * 60))
+        showAt(PipelinePhase.Listening, lastLineAt = 1_000.0, listeningSince = 400.0)
+        assertTrue(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 8 * 3_600))
+        assertFalse(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = false, now = 1_000.0))
+        CaptionState.onCharger(false)
+        assertFalse(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 20 * 60))
+        CaptionState.clear()
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.core
 
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.DurationUnit
 import kotlin.time.TimeSource
@@ -56,8 +57,18 @@ class OnDeviceWhisperEngine(
     private val passDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val filter: WhisperResultFilter = WhisperResultFilter(),
     private val previewDemand: () -> PreviewDemand = { PreviewDemand() },
+    private val pauseSeconds: Double = 0.7,
+    /** Audio kept after the last detected speech when finalizing, so a trailing soft consonant isn't clipped. */
+    private val trailingPadSeconds: Double = 0.3,
+    private val finishedLineFullWindow: Boolean = false,
+    private val minimumWindowSeconds: Double = 0.0,
+    finishedLineMinimumWindowSeconds: Double? = null,
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.WhisperKit
+
+    private val finishedLineMinimumWindowSeconds: Double = finishedLineMinimumWindowSeconds
+        ?: PhoneModelCatalog.byFile(modelName)?.finishedLineMinimumWindowSeconds
+        ?: WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS
 
     class NotPrepared : IllegalStateException("the on-device model is not prepared")
 
@@ -115,10 +126,14 @@ class OnDeviceWhisperEngine(
      * sentences). Shorter still started cutting sentences in half: at
      * 0.5 s the lectures got worse (14.2%, 494 lines).
      */
-    private val pauseSeconds = 0.7
-
-    /** Audio kept after the last detected speech when finalizing, so a trailing soft consonant isn't clipped. */
-    private val trailingPadSeconds = 0.3
+    /**
+     * How far past the loudness detector's last speech the voice model may
+     * keep a line going. Soft words at the end of a sentence fall under that
+     * detector, and audio after the line's end was never transcribed
+     * (FLEURS he-34 lost its last two words). The limit is for a voice it
+     * never hears again, a quiet TV, which must not hold the line.
+     */
+    private val quietVoiceMostSeconds = 3.0
 
     /** Audio kept while waiting in silence, so the first syllable of the next sentence is already in the buffer when speech is detected. */
     private val leadingKeepSeconds = 0.5
@@ -167,14 +182,27 @@ class OnDeviceWhisperEngine(
     // MARK: - TranscriptionEngine
 
     override suspend fun setCellularDownloadAllowed(allowed: Boolean) {
-        synchronized(lock) { cellularDownloadAllowed = allowed }
+        synchronized(lock) {
+            cellularDownloadAllowed = allowed
+            loader.setCellularDownloadAllowed(allowed)
+        }
     }
+
+    @Volatile private var intakeProgress = AudioIntake.Progress()
+
+    override val intakeSamples: Long get() = intakeProgress.samples
+    override val hasUndecodedSpeech: Boolean get() = intakeProgress.waiting
+
+    @Volatile private var yieldedFinals = AtomicInteger()
+
+    override val finalsYielded: Int get() = yieldedFinals.get()
 
     override suspend fun cancelDownload() {
         loader.cancelDownload()
     }
 
     override val reportsDecodeProgress: Boolean get() = true
+    override val reportsSpeechPositions: Boolean get() = true
 
     override suspend fun setDecodeProgress(report: ((position: Int, tokens: Int) -> Unit)?) {
         synchronized(lock) { decodeProgress = report }
@@ -298,8 +326,19 @@ class OnDeviceWhisperEngine(
 
     override val isLoadingModel: Boolean get() = synchronized(lock) { preparing > 0 }
 
-    override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> =
-        tokenFlow { tokens -> streamLock.withLock { runStreaming(languageCode, audio, tokens) } }
+    override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> {
+        val progress = AudioIntake.Progress()
+        intakeProgress = progress
+        val finals = AtomicInteger()
+        yieldedFinals = finals
+        return tokenFlow { tokens ->
+            try {
+                streamLock.withLock { runStreaming(languageCode, audio, tokens, finals, progress) }
+            } finally {
+                progress.waiting = false
+            }
+        }
+    }
 
     // MARK: - Streaming
 
@@ -331,13 +370,19 @@ class OnDeviceWhisperEngine(
         null
     }
 
-    private suspend fun runStreaming(languageCode: String, audio: Flow<FloatArray>, tokens: SendChannel<TranscriptToken>) {
+    private suspend fun runStreaming(
+        languageCode: String,
+        audio: Flow<FloatArray>,
+        tokens: SendChannel<TranscriptToken>,
+        finals: AtomicInteger,
+        progress: AudioIntake.Progress,
+    ) {
         val pipe = synchronized(lock) { passes } ?: throw NotPrepared()
         val specialTokenBegin = pipe.specialTokenBegin
 
         // Made where the model runs too: its buffer holds 30 s of audio,
         // about 1.9 MB to clear at every start of captions.
-        val intake = withContext(passDispatcher) { AudioIntake(voiceScorerOrNull(), (pauseSeconds * sampleRate).toInt()) }
+        val intake = withContext(passDispatcher) { AudioIntake(voiceScorerOrNull(), (pauseSeconds * sampleRate).toInt(), progress) }
         coroutineScope {
             // Taken in where the model runs, not on the collector's thread:
             // the app collects the captions on its main thread, and the voice
@@ -352,7 +397,7 @@ class OnDeviceWhisperEngine(
                 }
             }
             try {
-                streamLoop(pipe, specialTokenBegin, languageCode, intake, tokens)
+                streamLoop(pipe, specialTokenBegin, languageCode, intake, tokens, finals)
             } finally {
                 intakeJob.cancel()
             }
@@ -365,13 +410,15 @@ class OnDeviceWhisperEngine(
         languageCode: String,
         intake: AudioIntake,
         tokens: SendChannel<TranscriptToken>,
+        finals: AtomicInteger,
     ) {
         val livePass = WhisperPassOptions.live(languageCode)
         val finalPass = WhisperPassOptions.final(languageCode)
         val speechFilter = filter.forSpeech(languageCode)
         val pauseSamples = (pauseSeconds * sampleRate).toInt()
-        val padSamples = (trailingPadSeconds * sampleRate).toInt()
+        val padSamples = (minOf(trailingPadSeconds, pauseSeconds) * sampleRate).toInt()
         val keepSamples = (leadingKeepSeconds * sampleRate).toInt()
+        val quietVoiceMostSamples = (quietVoiceMostSeconds * sampleRate).toInt()
         val firstPassSpeechSamples = (firstPassSpeechSeconds * sampleRate).toInt()
         val longCutLookBack = (longCutLookBackSeconds * sampleRate).toInt()
         val longCutFrame = (longCutFrameSeconds * sampleRate).toInt()
@@ -459,6 +506,10 @@ class OnDeviceWhisperEngine(
             val pauseReached = lineEndAtPause != null
             val tooLong = total >= maxSamples
             val isFinal = pauseReached || tooLong || status.finished
+            val stillTalkingAtCap = tooLong && !pauseReached && !status.finished
+            if (isFinal && !stillTalkingAtCap &&
+                intake.holdForQuietVoice(lineEndAtPause ?: speechEnd, padSamples, quietVoiceMostSamples)
+            ) continue
             val interval = secondsBetweenLivePasses(lastLivePassSeconds)
             val enoughNewAudio = total - samplesAtLastPass >= (interval * sampleRate).toInt()
             val speechSoFar = speechEnd - (status.firstSpeechStart ?: speechEnd)
@@ -482,7 +533,7 @@ class OnDeviceWhisperEngine(
                 speechEnd = lineEndAtPause ?: speechEnd,
                 pad = padSamples,
                 maxSamples = maxSamples,
-                stillTalkingAtCap = tooLong && !pauseReached && !status.finished,
+                stillTalkingAtCap = stillTalkingAtCap,
             )
             // Copied where the model runs, as the audio is taken in (see
             // `runStreaming`): up to 28 s of it, every pass.
@@ -514,9 +565,12 @@ class OnDeviceWhisperEngine(
             // and come back from Whisper as confident Hebrew. A stretch in
             // which the voice model heard no voice at all never reaches
             // Whisper; a line already on screen is always finished. So is
-            // the last one when captions stop: its final quarter-second
-            // may not have been scored yet.
-            if (!status.finished && intake.hasVoice(end) == false && lastShownText.isEmpty()) {
+            // the only line of a stream is finished when captions stop (its
+            // final quarter-second may not have been scored yet), but what is
+            // left after a line already shown is dropped if no voice was heard.
+            // Sound in the last chunk, which has not been scored, counts as
+            // possible voice when captions stop, so a short last word stays.
+            if ((!status.finished || yielded > 0) && intake.hasVoice(end, countUnscoredSound = status.finished) == false && lastShownText.isEmpty()) {
                 synchronized(lock) { tally.recordSkippedWithoutVoice() }
                 if (isFinal) {
                     trim(end)
@@ -539,7 +593,7 @@ class OnDeviceWhisperEngine(
             }
 
             var options = if (isFinal) finalPass else livePass
-            options = options.copy(promptTokens = prompt)
+            options = options.copy(promptTokens = prompt, minFrames = WhisperAudioContext.framesIn(maxOf(minimumWindowSeconds, if (isFinal) finishedLineMinimumWindowSeconds else 0.0)))
             val windowSeconds = window.size.toDouble() / sampleRate
             // Live words already on screen stay if this pass comes back empty, so a short line can skip
             // the slow retries; with nothing shown yet, the retries are the line's only chance.
@@ -548,7 +602,7 @@ class OnDeviceWhisperEngine(
             }
             if (!isFinal) {
                 options = options.copy(maxTokens = WhisperKitDecodeRoom.livePassTokens(windowSeconds))
-            } else if (finalWindow.usesFullWindow(heat(), lowPowerMode(), attempts = 1 + options.temperatureFallbackCount)) {
+            } else if (finishedLineFullWindow || finalWindow.usesFullWindow(heat(), lowPowerMode(), attempts = 1 + options.temperatureFallbackCount)) {
                 options = options.copy(fullWindow = true)
             }
             // A voice across the room reaches the model quiet; brought up to
@@ -579,7 +633,7 @@ class OnDeviceWhisperEngine(
                 // temperatures and would overstate how slow the phone is.
                 val seconds = passStarted.elapsedNow().toDouble(DurationUnit.SECONDS)
                 lastLivePassSeconds = seconds
-                finalWindow.recordLivePass(WhisperAudioContext.frames(heard.size, isFinal = false), seconds)
+                finalWindow.recordLivePass(WhisperAudioContext.frames(heard.size, isFinal = false, minFrames = options.minFrames), seconds)
                 val reports = synchronized(lock) {
                     tally.recordLivePass(seconds)
                     if (coolAtStart && !retried && ModelFitWatch.counts(seconds, heat(), lowPowerMode(), kind)) tally.recordCountedPass(seconds)
@@ -653,6 +707,7 @@ class OnDeviceWhisperEngine(
             val shown = if (text.isEmpty()) lastShownText else text
             val shownConfidence = if (text.isEmpty()) lastShownConfidence else outcome.confidence
             if (shown.isNotEmpty()) {
+                if (isFinal) finals.incrementAndGet()
                 tokens.trySend(
                     TranscriptToken(
                         utteranceID = utteranceID,
@@ -663,6 +718,7 @@ class OnDeviceWhisperEngine(
                         uncertainWords = if (text.isEmpty()) emptyList() else outcome.uncertainWords,
                         voicedChunks = if (text.isEmpty()) null else outcome.voicedChunks,
                         speechStartSample = status.firstSpeechStart?.let { gone + it },
+                        speechEndSample = gone + end,
                     ),
                 )
                 yielded += 1

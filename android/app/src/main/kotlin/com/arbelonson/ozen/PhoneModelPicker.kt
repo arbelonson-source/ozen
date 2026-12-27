@@ -1,17 +1,35 @@
 package com.arbelonson.ozen
 
+import android.os.Build
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -19,12 +37,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -32,9 +55,10 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.ByteSize
@@ -42,15 +66,19 @@ import com.arbelonson.ozen.core.CaptionProblemText
 import com.arbelonson.ozen.core.PhoneCheckState
 import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelCatalog
+import com.arbelonson.ozen.core.PhoneModelChoice
 import com.arbelonson.ozen.core.PhoneModelDeletion
 import com.arbelonson.ozen.core.PhoneModelEstimate
 import com.arbelonson.ozen.core.PhoneModelFit
+import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.core.PhoneModelShelf
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.TranscriptionProgress
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.DialogText
+import com.arbelonson.ozen.ui.OzenColors
 import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.SettingsGroup
 import com.arbelonson.ozen.ui.TonalButton
@@ -68,7 +96,10 @@ internal fun PhoneModelPicker(settings: AppSettings, models: PhoneModels, choose
     val busy by models.captionsBusy.collectAsStateWithLifecycle()
     val memory = models.totalMemoryBytes
     val language = settings.spokenLanguage
-    val speed = settings.effectiveGflops
+    // A speed that came over from another phone with the settings is not
+    // this phone's: it rated the models and recommended one for the old
+    // phone, and its test counted as already taken here.
+    val speed = settings.gflopsOn(Build.MODEL.orEmpty())
     // A model refused for too little memory is never used: the one in use
     // stays chosen, and the refusal shows under the refused model's row.
     val chosen = switching.takeIf { it !is PhoneModelSwitch.TooLittleMemory }?.fileOrNull ?: settings.phoneModel.file
@@ -77,6 +108,9 @@ internal fun PhoneModelPicker(settings: AppSettings, models: PhoneModels, choose
         PhoneTest(check, tested = speed != null, captionsBusy = busy) { models.runCheck(chooseBestAfterTest) }
         val hidden = PhoneModelShelf.notOffered(language, installed, partial)
         val listed = PhoneModelCatalog.offered(language) + hidden
+        PhoneModelLanguage.everyModelNote(language)?.let {
+            Text(it, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("phone-model-language-note"))
+        }
         SettingsGroup(modifier = Modifier.selectableGroup().testTag("phone-model-list")) {
             val downloading = (switching as? PhoneModelSwitch.Downloading)?.file
             for (model in listed) {
@@ -94,7 +128,7 @@ internal fun PhoneModelPicker(settings: AppSettings, models: PhoneModels, choose
         // and nothing said that a computer at home or a cloud service would
         // do far better.
         val phoneOwn = settings.engine == TranscriptionEngineKind.WhisperKit || settings.engine == TranscriptionEngineKind.AppleSpeech
-        if (speed != null && phoneOwn && PhoneModelEstimate.onlyLightModelsFit(language, speed, memory)) {
+        if (speed != null && phoneOwn && PhoneModelLanguage.writes(best.variant, language) && PhoneModelEstimate.onlyLightModelsFit(language, speed, memory)) {
             Text(
                 tr(
                     "בטלפון הזה המודלים המדויקים כבדים מדי, והקלים טועים לא מעט. מחשב בבית או שירות ענן יכולים לכתוב כתוביות מדויקות יותר. אפשר לחבר אחד מהם בהגדרות.",
@@ -105,10 +139,8 @@ internal fun PhoneModelPicker(settings: AppSettings, models: PhoneModels, choose
                 modifier = Modifier.testTag("light-model-note"),
             )
         }
-        // A download that cannot go on says why under its own row; this note
-        // keeps only the one about a running download, or a reason whose
-        // model has no row in this list.
-        if (switching is PhoneModelSwitch.Downloading || listed.none { it.file == switching.fileOrNull }) SwitchNote(switching)
+        // After a language change, the switch may no longer have a row.
+        if (listed.none { it.file == switching.fileOrNull }) SwitchNote(switching, PhoneModelChoice.canRetry(switching, language)) { models.choose(it, byHand = true) }
     }
 }
 
@@ -131,9 +163,9 @@ private fun PhoneTest(check: PhoneCheckState, tested: Boolean, captionsBusy: Boo
         val label = if (tested) tr("בדיקה חוזרת של הטלפון", "Test this phone again") else tr("בדיקת הטלפון הזה", "Test this phone")
         TonalButton(label, onTest, Modifier.fillMaxWidth().testTag("phone-test"), icon = Icons.Rounded.Speed, enabled = running == null && !captionsBusy)
         if (running != null) {
-            val percent = (running.fraction * 100).toInt()
+            val percent = TranscriptionProgress.percent(running.fraction)
             val text = tr("בודקים את הטלפון… %1%", "Testing this phone… %1%", listOf("$percent"))
-            LinearProgressIndicator(progress = { running.fraction }, modifier = Modifier.fillMaxWidth())
+            ModelProgress(running.fraction)
             Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         } else if (check == PhoneCheckState.Failed) {
             Warning(tr("לא היה אפשר להריץ את הבדיקה. נסו שוב.", "The test could not run. Try again."))
@@ -170,68 +202,72 @@ private fun ModelRow(
     onSelect: () -> Unit,
 ) {
     val tag = when {
-        best.file != model.file -> null
+        best.file != model.file || !PhoneModelLanguage.writes(model.variant, language) -> null
         speed != null -> tr("מומלץ לטלפון הזה", "Recommended for this phone")
         else -> tr("מומלץ", "Recommended")
     }
     val progress = (switching as? PhoneModelSwitch.Downloading)?.takeIf { it.file == model.file }
-    val trouble = switching.takeIf { it !is PhoneModelSwitch.Downloading && it.fileOrNull == model.file }?.let(::switchNoteText)
-    var asking by rememberSaveable { mutableStateOf(false) }
-    var failed by rememberSaveable { mutableStateOf(false) }
+    val notice = switching.takeIf { it.fileOrNull == model.file }?.let(::switchNoteText)
+    var asking by rememberSaveable(model.file) { mutableStateOf(false) }
+    var failed by rememberSaveable(model.file) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    Column {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 56.dp)
-                    .selectable(selected = selected, enabled = choosable, onClick = onSelect, role = Role.RadioButton)
-                    .testTag("phone-model-" + model.file)
-                    .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(model.displayName, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
-                    tag?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                    val place = when {
-                        progress?.checking == true -> tr("בודקים את הקובץ…", "Checking the file…")
-                        progress != null -> tr("מורידים… %1%", "Downloading… %1%", listOf("${(progress.fraction * 100).toInt()}"))
-                        onPhone -> tr("כבר בטלפון", "Already on the phone")
-                        leftoverBytes != null -> tr("הורדה שלא הושלמה, %1 בטלפון", "Unfinished download, %1 on the phone", listOf(ByteSize.text(leftoverBytes)))
-                        else -> tr("הורדה של %1", "Download of %1", listOf(ByteSize.text(model.bytes)))
-                    }
-                    val hebrewOnly = if (model.isHebrewOnly && choosable) " · " + tr("עברית בלבד", "Hebrew only") else ""
-                    Text(place + hebrewOnly, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (!choosable) {
-                        Text(tr("מתאים לעברית בלבד, ולכן אי אפשר לבחור בו בשפה הזו.", "For Hebrew only, so it can’t be chosen in this language."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("phone-model-hebrew-only-note-" + model.file))
-                    }
-                    Text(model.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (choosable) Rating(if (language == UILanguage.Hebrew) tr("עברית", "Hebrew") else tr("דיוק", "Accuracy"), model.quality(language))
-                    if (choosable) speed?.let { FitLabel(PhoneModelEstimate.fit(model, it, memory)) }
-                }
-                RadioButton(selected = selected, onClick = null, enabled = choosable, modifier = Modifier.padding(12.dp))
+    val colors = MaterialTheme.colorScheme
+    val row = key(model.file) { Modifier.fillMaxWidth().modelHighlight(selected) }
+    Column(row) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .selectable(selected = selected, enabled = choosable, onClick = onSelect, role = Role.RadioButton)
+                .testTag("phone-model-" + model.file)
+                .padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+                Text(
+                    model.displayName,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                )
+                RadioButton(selected = selected, onClick = null, enabled = choosable)
             }
-            if (deletable) {
-                val action = tr("מחיקת המודל ״\u2068%1\u2069״", "Delete model “%1”", listOf(model.displayName))
-                TextButton(
-                    onClick = { asking = true },
-                    modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("phone-model-delete-" + model.file).semantics { contentDescription = action },
-                ) { Text(tr("מחיקה", "Delete")) }
+            tag?.let { Text(it, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.primary) }
+            ModelFileStatus(model, choosable, onPhone, leftoverBytes, progress)
+            if (choosable) {
+                ModelComparison(model, language, speed?.let { PhoneModelEstimate.fit(model, it, memory) })
+            } else {
+                Text(tr("מתאים לעברית בלבד, ולכן אי אפשר לבחור בו בשפה הזו.", "For Hebrew only, so it can’t be chosen in this language."), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.testTag("phone-model-hebrew-only-note-" + model.file))
+            }
+            Text(model.note, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            // Where no phone model can write the language, the note above the list says it once.
+            if (choosable && PhoneModelLanguage.anyModelWrites(language)) {
+                PhoneModelLanguage.note(model.variant, language)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             }
         }
         // Outside the row's merged radio button, so TalkBack reads it out when
         // it appears instead of folding it silently into the row.
-        trouble?.let {
+        notice?.let {
             Text(
                 it,
                 style = MaterialTheme.typography.bodyMedium,
-                color = cautionOrange(),
+                color = if (progress != null) colors.onSurfaceVariant else OzenColors.statusWarn(dark = !onLightScreen()),
                 modifier = Modifier
                     .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                    .testTag("phone-model-trouble-" + model.file)
+                    .then(if (progress == null) Modifier.testTag("phone-model-trouble-" + model.file) else Modifier)
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
+            if (choosable && switching is PhoneModelSwitch.Failed) ModelSwitchRetry(onRetry = onSelect)
+        }
+        if (deletable) {
+            val action = tr("מחיקת המודל ״\u2068%1\u2069״", "Delete model “%1”", listOf(model.displayName))
+            TextButton(
+                onClick = { asking = true },
+                modifier = Modifier.align(Alignment.End).padding(horizontal = OzenSpacing.Unit)
+                    .heightIn(min = OzenSpacing.MinTouch).widthIn(min = OzenSpacing.MinTouch)
+                    .testTag("phone-model-delete-" + model.file).semantics { contentDescription = action },
+            ) { Text(tr("מחיקה", "Delete"), Modifier.clearAndSetSemantics {}) }
         }
     }
     if (asking) {
@@ -260,12 +296,112 @@ private fun ModelRow(
     }
 }
 
+// Keep the choice visible when large text pushes its radio button above the viewport.
+// Only the new mark grows. Remove the old one as soon as the selection changes.
+@Composable
+private fun Modifier.modelHighlight(selected: Boolean): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val reveal = if (ReducedMotion.isOn()) null else animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = if (selected) tween(200, easing = LinearOutSlowInEasing) else snap(),
+        label = "Phone model selection",
+    )
+    if (!selected) return this
+    return drawBehind {
+        val amount = reveal?.value ?: 1f
+        drawRect(colors.primaryContainer.copy(alpha = 0.2f + 0.4f * amount))
+        val radius = (center.y - 12.dp.toPx()) * (0.2f + 0.8f * amount)
+        val margin = OzenSpacing.Unit.toPx()
+        val x = if (layoutDirection == LayoutDirection.Rtl) size.width - margin else margin
+        drawLine(colors.primary, Offset(x, center.y - radius), Offset(x, center.y + radius), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun ModelFileStatus(
+    model: PhoneModel,
+    choosable: Boolean,
+    onPhone: Boolean,
+    leftoverBytes: Long?,
+    progress: PhoneModelSwitch.Downloading?,
+) {
+    val colors = MaterialTheme.colorScheme
+    val fraction = progress?.fraction?.toFloat()
+    val (place, icon, tint) = when {
+        progress?.checking == true -> Triple(tr("בודקים את הקובץ…", "Checking the file…"), Icons.Rounded.FactCheck, colors.primary)
+        fraction != null -> {
+            val percent = TranscriptionProgress.percent(fraction)
+            Triple(tr("מורידים… %1%", "Downloading… %1%", listOf("$percent")), Icons.Rounded.Download, colors.primary)
+        }
+        onPhone -> Triple(tr("כבר בטלפון", "Already on the phone"), Icons.Rounded.CheckCircle, if (choosable) savedGreen() else colors.onSurfaceVariant)
+        leftoverBytes != null -> Triple(
+            tr("הורדה שלא הושלמה, %1 בטלפון", "Unfinished download, %1 on the phone", listOf(ByteSize.text(leftoverBytes))),
+            Icons.Rounded.PauseCircle,
+            OzenColors.statusWarn(dark = !onLightScreen()),
+        )
+        else -> Triple(tr("הורדה של %1", "Download of %1", listOf(ByteSize.text(model.bytes))), Icons.Rounded.Download, colors.onSurfaceVariant)
+    }
+    val hebrewOnly = if (model.isHebrewOnly && choosable) " · " + tr("עברית בלבד", "Hebrew only") else ""
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Text(place + hebrewOnly, style = MaterialTheme.typography.labelLarge, color = if (progress != null) colors.primary else colors.onSurface)
+    }
+    if (fraction != null) key(model.file) { ModelProgress(fraction, checking = progress?.checking == true) }
+}
+
+@Composable
+private fun ModelProgress(fraction: Float, checking: Boolean = false) {
+    val bar = Modifier.fillMaxWidth().height(6.dp).clearAndSetSemantics {}
+    val track = MaterialTheme.colorScheme.outlineVariant
+    val still = ReducedMotion.isOn()
+    if (checking && !still) {
+        LinearProgressIndicator(modifier = bar, trackColor = track)
+    } else {
+        val fill = if (still) null else animateFloatAsState(
+            targetValue = fraction,
+            animationSpec = tween(150, easing = LinearOutSlowInEasing),
+            label = "Phone model progress",
+        )
+        // Ease the last percentage point only. Resuming a partial file must not
+        // replay the earlier download, and a retry must never show extra bytes.
+        LinearProgressIndicator(
+            progress = { fill?.value?.coerceIn(fraction - 0.01f, fraction) ?: fraction },
+            modifier = bar,
+            trackColor = track,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModelComparison(model: PhoneModel, language: UILanguage, fit: PhoneModelFit?) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Page),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Rating(if (language == UILanguage.Hebrew) tr("עברית", "Hebrew") else tr("דיוק", "Accuracy"), model.quality(language))
+        fit?.let { FitLabel(it) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Rating(label: String, value: Int) {
     val spoken = tr("%1 %2 מתוך 5", "%1 %2 out of 5", listOf(label, "$value"))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.clearAndSetSemantics { contentDescription = spoken }) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("●".repeat(value) + "○".repeat(5 - value), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+    val colors = MaterialTheme.colorScheme
+    val diameter = with(LocalDensity.current) { 9.sp.toDp() }
+    FlowRow(
+        modifier = Modifier.clearAndSetSemantics { contentDescription = spoken },
+        horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+        Row(Modifier.align(Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            repeat(5) { index ->
+                val mark = if (index < value) Modifier.background(colors.primary, CircleShape) else Modifier.border(1.5.dp, colors.outline, CircleShape)
+                Box(Modifier.size(diameter).then(mark))
+            }
+        }
     }
 }
 
@@ -273,16 +409,19 @@ private fun Rating(label: String, value: Int) {
 private fun FitLabel(fit: PhoneModelFit) {
     when (fit) {
         PhoneModelFit.KeepsUp -> Text(tr("עומד בקצב", "Keeps up"), style = MaterialTheme.typography.labelLarge, color = savedGreen())
-        PhoneModelFit.ALittleBehind -> Text(tr("מתעכב קצת", "A little behind"), style = MaterialTheme.typography.labelLarge, color = cautionOrange())
+        PhoneModelFit.ALittleBehind -> Text(tr("מתעכב קצת", "A little behind"), style = MaterialTheme.typography.labelLarge, color = OzenColors.statusWarn(dark = !onLightScreen()))
         PhoneModelFit.TooSlow -> Text(tr("איטי מדי בטלפון הזה", "Too slow on this phone"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
     }
 }
 
 @Composable
-private fun SwitchNote(switching: PhoneModelSwitch) {
+private fun SwitchNote(switching: PhoneModelSwitch, canRetry: Boolean, onRetry: (String) -> Unit) {
     switchNoteText(switching)?.let {
         val cautious = switching !is PhoneModelSwitch.Downloading
-        if (cautious) Caution(it) else Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (cautious) Column {
+            Caution(it)
+            if (canRetry && switching is PhoneModelSwitch.Failed) ModelSwitchRetry { onRetry(switching.file) }
+        } else Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 

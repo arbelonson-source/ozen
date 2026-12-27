@@ -7,6 +7,7 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.compose.ui.text.AnnotatedString
 import com.arbelonson.ozen.core.AlertSuggestions
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.KeywordAttentionPolicy
@@ -20,13 +21,16 @@ import java.util.UUID
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-data class HeardWord(val id: UUID, val said: String, val at: Double, val line: UUID? = null)
+data class HeardWord(val id: UUID, val said: String, val at: Double, val line: UUID? = null, val quoted: Boolean = true)
 
 class KeywordAttention(private val policy: KeywordAttentionPolicy = KeywordAttentionPolicy()) {
     fun claim(hits: List<KeywordHit>): HeardWord? =
         hits.filter { policy.claimAttention(it.match.alertID, it.timestamp) }
             .firstOrNull()
-            ?.let { HeardWord(it.id, AlertSuggestions.said(it.match, Localization.language), it.timestamp, line = it.segmentID) }
+            ?.let {
+                val said = AlertSuggestions.said(it.match, Localization.language)
+                HeardWord(it.id, said, it.timestamp, line = it.segmentID, quoted = said == it.match.matchedText)
+            }
 }
 
 fun AlertVibration.waveform(): Pair<LongArray, IntArray> {
@@ -81,4 +85,16 @@ object HeardWordAnnouncement {
             ?.let(nameOf)
         return KeywordPill.text(word.said, speaker, language)
     }
+
+    fun spoken(word: HeardWord, segments: List<TranscriptSegment>, showSpeakerNames: Boolean, nameOf: (TranscriptSegment) -> String, languageCode: String, language: UILanguage = Localization.language): AnnotatedString {
+        val whole = text(word, segments, showSpeakerNames, nameOf, language)
+        val line = segments.firstOrNull { it.id == word.line }
+        val quoted = words(word.said)
+        if (line == null || !word.quoted || quoted.isEmpty() || !words(line.text).contains(quoted)) return AnnotatedString(whole)
+        return CaptionSpeechText.line(whole, word.said, line.languageCode(languageCode))
+    }
+
+    private val notWord = Regex("[^\\p{L}\\p{N}\\p{Mn}]+")
+
+    private fun words(text: String): String = text.lowercase().split(notWord).filter { it.isNotEmpty() }.joinToString(" ")
 }

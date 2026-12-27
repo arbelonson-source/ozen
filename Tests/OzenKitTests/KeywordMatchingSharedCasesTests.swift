@@ -15,6 +15,12 @@ struct KeywordMatchingSharedCasesTests {
         let language: String?
         let matches: [Match]
         let knownDifference: String?
+        let search: [Search]?
+    }
+
+    private struct Search: Decodable {
+        let query: String
+        let found: Bool
     }
 
     private struct Alert: Decodable {
@@ -47,6 +53,12 @@ struct KeywordMatchingSharedCasesTests {
             let found = item.live == true ? matcher.matches(inLiveText: item.text) : matcher.matches(in: item.text)
             let actual = found.map { Match(phrase: $0.phrase, matchedText: $0.matchedText, wordIndex: $0.wordIndex) }
             #expect(actual == item.matches, "text: \(item.text)")
+            for search in item.search ?? [] {
+                let line = SavedSegment(id: UUID(), text: item.text, speakerName: nil, speakerClusterID: nil, startTimestamp: 0, isCommitted: true)
+                let record = TranscriptSessionRecord(id: UUID(), startedAt: 0, endedAt: nil, engine: .whisperKit, modelVariant: "small", inputName: nil, segments: [line])
+                let hit = !TranscriptHistoryStore.matchingSegmentIDs(in: record, query: search.query).isEmpty
+                #expect(hit == search.found, "search \(search.query) in: \(item.text)")
+            }
         }
         #expect(checked > 50)
     }

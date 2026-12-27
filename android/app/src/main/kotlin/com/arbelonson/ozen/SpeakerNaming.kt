@@ -17,7 +17,7 @@ internal sealed interface SpeakerNaming {
             asked || (oldName != null && isAnotherSavedPerson(oldName, name, savedNames))
 
         fun renamedEverywhere(oldName: String?, name: String, savedNames: Set<String>, isRespelling: Boolean): String? =
-            oldName?.takeIf { it != name && isRespelling && !isAnotherSavedPerson(it, name, savedNames) && it in savedNames }
+            oldName?.takeIf { it != name && SavedPersonMerge.asksBeforeRenaming(it, name) && isRespelling && !isAnotherSavedPerson(it, name, savedNames) && it in savedNames }
 
         private fun isAnotherSavedPerson(oldName: String, name: String, savedNames: Set<String>): Boolean =
             SavedPersonMerge.target(oldName, name, savedNames) != null

@@ -1,0 +1,980 @@
+{
+ "note": "Settings files as saved by older and newer versions, and the settings both phones must read from them. A case lists only the settings that differ from defaults; ios/android overlay it where the phones differ.",
+ "defaults": {
+  "engine": "whisperKit",
+  "languageCode": "he",
+  "cloudProvider": "openRouter",
+  "soundEnabled": true,
+  "soundMinimum": 1,
+  "soundMuted": [],
+  "soundSensitive": [],
+  "keywords": [],
+  "quietHours": [
+   false,
+   22,
+   7
+  ],
+  "haptic": true,
+  "notifyInBackground": true,
+  "onboarding": false,
+  "saveHistory": true,
+  "threshold": 0.45,
+  "speechRate": 0.45,
+  "retention": "forever",
+  "appLanguage": "system",
+  "fontSize": 30,
+  "theme": "dark",
+  "setAside": false
+ },
+ "cases": [
+  {
+   "note": "empty object: every setting at its default",
+   "file": {},
+   "expect": {}
+  },
+  {
+   "note": "zero-byte file: defaults, and the file is set aside",
+   "raw": "",
+   "expect": {
+    "cloudProvider": "soniox",
+    "setAside": true
+   }
+  },
+  {
+   "note": "not JSON at all: defaults, file set aside",
+   "raw": "not json {",
+   "expect": {
+    "cloudProvider": "soniox",
+    "setAside": true
+   }
+  },
+  {
+   "note": "a list instead of an object: defaults, file set aside",
+   "raw": "[1,2]",
+   "expect": {
+    "cloudProvider": "soniox",
+    "setAside": true
+   }
+  },
+  {
+   "note": "the word null: defaults, file set aside",
+   "raw": "null",
+   "expect": {
+    "cloudProvider": "soniox",
+    "setAside": true
+   }
+  },
+  {
+   "note": "first released format (before quiet hours, cloud, CAM++, enabled switch on keywords): alerts and engine survive; 0.75 becomes 0.45",
+   "file": {
+    "engine": "appleSpeech",
+    "languageCode": "he",
+    "speakerProfiles": [],
+    "creditLine": "x",
+    "whisperModelVariant": "small",
+    "allowServerFallbackForAppleSpeech": false,
+    "display": {
+     "fontSize": 40,
+     "theme": "light",
+     "boldText": true,
+     "showSpeakerNames": true,
+     "keepScreenAwake": true
+    },
+    "hapticOnSpeechResume": true,
+    "speakerSimilarityThreshold": 0.75,
+    "keywordAlerts": [
+     {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "phrase": "ambulance"
+     }
+    ],
+    "soundAlerts": {
+     "isEnabled": false,
+     "minimumImportance": 2,
+     "mutedIdentifiers": [
+      "ringtone"
+     ]
+    },
+    "saveHistory": false
+   },
+   "expect": {
+    "engine": "appleSpeech",
+    "soundEnabled": false,
+    "soundMinimum": 2,
+    "soundMuted": [
+     "ringtone"
+    ],
+    "keywords": [
+     [
+      "ambulance",
+      true
+     ]
+    ],
+    "saveHistory": false,
+    "fontSize": 40,
+    "theme": "light"
+   }
+  },
+  {
+   "note": "same old file but already on the new scale: 0.75 is a choice and stays",
+   "file": {
+    "engine": "appleSpeech",
+    "languageCode": "he",
+    "speakerProfiles": [],
+    "creditLine": "x",
+    "whisperModelVariant": "small",
+    "allowServerFallbackForAppleSpeech": false,
+    "display": {
+     "fontSize": 40,
+     "theme": "light",
+     "boldText": true,
+     "showSpeakerNames": true,
+     "keepScreenAwake": true
+    },
+    "hapticOnSpeechResume": true,
+    "speakerSimilarityThreshold": 0.75,
+    "keywordAlerts": [
+     {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "phrase": "ambulance"
+     }
+    ],
+    "soundAlerts": {
+     "isEnabled": false,
+     "minimumImportance": 2,
+     "mutedIdentifiers": [
+      "ringtone"
+     ]
+    },
+    "saveHistory": false,
+    "speakerThresholdScale": 2
+   },
+   "expect": {
+    "engine": "appleSpeech",
+    "soundEnabled": false,
+    "soundMinimum": 2,
+    "soundMuted": [
+     "ringtone"
+    ],
+    "keywords": [
+     [
+      "ambulance",
+      true
+     ]
+    ],
+    "saveHistory": false,
+    "threshold": 0.75,
+    "fontSize": 40,
+    "theme": "light"
+   }
+  },
+  {
+   "note": "old file with a threshold the person did change (0.6, no scale): kept",
+   "file": {
+    "engine": "appleSpeech",
+    "languageCode": "he",
+    "speakerProfiles": [],
+    "creditLine": "x",
+    "whisperModelVariant": "small",
+    "allowServerFallbackForAppleSpeech": false,
+    "display": {
+     "fontSize": 40,
+     "theme": "light",
+     "boldText": true,
+     "showSpeakerNames": true,
+     "keepScreenAwake": true
+    },
+    "hapticOnSpeechResume": true,
+    "speakerSimilarityThreshold": 0.6,
+    "keywordAlerts": [
+     {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "phrase": "ambulance"
+     }
+    ],
+    "soundAlerts": {
+     "isEnabled": false,
+     "minimumImportance": 2,
+     "mutedIdentifiers": [
+      "ringtone"
+     ]
+    },
+    "saveHistory": false
+   },
+   "expect": {
+    "engine": "appleSpeech",
+    "soundEnabled": false,
+    "soundMinimum": 2,
+    "soundMuted": [
+     "ringtone"
+    ],
+    "keywords": [
+     [
+      "ambulance",
+      true
+     ]
+    ],
+    "saveHistory": false,
+    "threshold": 0.6,
+    "fontSize": 40,
+    "theme": "light"
+   }
+  },
+  {
+   "note": "before cloud choice: no cloudProvider means OpenRouter",
+   "file": {
+    "engine": "cloud",
+    "languageCode": "en"
+   },
+   "expect": {
+    "engine": "cloud",
+    "languageCode": "en"
+   }
+  },
+  {
+   "note": "cloud provider from a newer version: falls back to OpenRouter, engine kept",
+   "file": {
+    "engine": "cloud",
+    "languageCode": "en",
+    "cloudProvider": "futureCloud"
+   },
+   "expect": {
+    "engine": "cloud",
+    "languageCode": "en"
+   }
+  },
+  {
+   "note": "home computer engine and Soniox kept",
+   "file": {
+    "engine": "homeServer",
+    "languageCode": "en",
+    "cloudProvider": "soniox"
+   },
+   "expect": {
+    "engine": "homeServer",
+    "languageCode": "en",
+    "cloudProvider": "soniox"
+   }
+  },
+  {
+   "note": "engine name from a newer version: default engine, language kept",
+   "file": {
+    "engine": "quantum",
+    "languageCode": "ar"
+   },
+   "expect": {
+    "languageCode": "ar"
+   }
+  },
+  {
+   "note": "engine and language of the wrong type: defaults",
+   "file": {
+    "engine": 5,
+    "languageCode": 7
+   },
+   "expect": {}
+  },
+  {
+   "note": "engine null, language empty string: empty language kept",
+   "file": {
+    "engine": null,
+    "languageCode": ""
+   },
+   "expect": {
+    "languageCode": ""
+   }
+  },
+  {
+   "note": "sound alerts off stays off while another key is wrong",
+   "file": {
+    "soundAlerts": {
+     "isEnabled": false,
+     "minimumImportance": "high"
+    }
+   },
+   "expect": {
+    "soundEnabled": false
+   }
+  },
+  {
+   "note": "sound alerts: unknown importance from a newer version keeps the on/off choice and the muted list",
+   "file": {
+    "soundAlerts": {
+     "isEnabled": false,
+     "minimumImportance": 9,
+     "mutedIdentifiers": [
+      "shout",
+      "yell"
+     ],
+     "sensitiveIdentifiers": [
+      "ringtone"
+     ]
+    }
+   },
+   "expect": {
+    "soundEnabled": false,
+    "soundMuted": [
+     "shout",
+     "yell"
+    ],
+    "soundSensitive": [
+     "ringtone"
+    ]
+   }
+  },
+  {
+   "note": "sound alerts: the highest and lowest floors kept",
+   "file": {
+    "soundAlerts": {
+     "isEnabled": true,
+     "minimumImportance": 3
+    }
+   },
+   "expect": {
+    "soundMinimum": 3
+   }
+  },
+  {
+   "note": "sound alerts: muted list with a non-text entry is dropped, on/off kept",
+   "file": {
+    "soundAlerts": {
+     "isEnabled": false,
+     "mutedIdentifiers": [
+      "a",
+      3
+     ]
+    }
+   },
+   "expect": {
+    "soundEnabled": false
+   }
+  },
+  {
+   "note": "sound alerts: on/off written as text is ignored (alerts stay on)",
+   "file": {
+    "soundAlerts": {
+     "isEnabled": "false",
+     "minimumImportance": 2
+    }
+   },
+   "expect": {
+    "soundMinimum": 2
+   }
+  },
+  {
+   "note": "sound alerts: whole block of the wrong type gives the defaults (on)",
+   "file": {
+    "soundAlerts": "off"
+   },
+   "expect": {}
+  },
+  {
+   "note": "sound alerts: unknown keys inside from a newer version are ignored",
+   "file": {
+    "soundAlerts": {
+     "isEnabled": false,
+     "perSoundVolume": {
+      "doorbell": 0.3
+     },
+     "mutedIdentifiers": [
+      "doorbell"
+     ]
+    }
+   },
+   "expect": {
+    "soundEnabled": false,
+    "soundMuted": [
+     "doorbell"
+    ]
+   }
+  },
+  {
+   "note": "keyword alerts: several, one switched off, order kept",
+   "file": {
+    "keywordAlerts": [
+     {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "phrase": "Dana",
+      "isEnabled": true
+     },
+     {
+      "id": "22222222-2222-2222-2222-222222222222",
+      "phrase": "אמבולנס",
+      "isEnabled": false
+     },
+     {
+      "id": "33333333-3333-3333-3333-333333333333",
+      "phrase": "medicine"
+     }
+    ]
+   },
+   "expect": {
+    "keywords": [
+     [
+      "Dana",
+      true
+     ],
+     [
+      "אמבולנס",
+      false
+     ],
+     [
+      "medicine",
+      true
+     ]
+    ]
+   }
+  },
+  {
+   "note": "keyword alerts: an unreadable entry (no phrase, bad id, a number) is skipped, the rest stay",
+   "file": {
+    "keywordAlerts": [
+     {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "phrase": "Dana"
+     },
+     {
+      "id": "22222222-2222-2222-2222-222222222222"
+     },
+     {
+      "id": "nope",
+      "phrase": "x"
+     },
+     4,
+     {
+      "id": "33333333-3333-3333-3333-333333333333",
+      "phrase": "kettle"
+     }
+    ]
+   },
+   "expect": {
+    "keywords": [
+     [
+      "Dana",
+      true
+     ],
+     [
+      "kettle",
+      true
+     ]
+    ]
+   }
+  },
+  {
+   "note": "keyword alerts: lowercase id is fine",
+   "file": {
+    "keywordAlerts": [
+     {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "phrase": "Dana"
+     }
+    ]
+   },
+   "expect": {
+    "keywords": [
+     [
+      "Dana",
+      true
+     ]
+    ]
+   }
+  },
+  {
+   "note": "keyword alerts: the on/off switch written as text must not drop the alert",
+   "file": {
+    "keywordAlerts": [
+     {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "phrase": "Dana",
+      "isEnabled": "yes"
+     }
+    ]
+   },
+   "expect": {
+    "keywords": [
+     [
+      "Dana",
+      true
+     ]
+    ]
+   }
+  },
+  {
+   "note": "keyword alerts: a list of the wrong type gives none",
+   "file": {
+    "keywordAlerts": {
+     "a": 1
+    }
+   },
+   "expect": {}
+  },
+  {
+   "note": "keyword alerts: null gives none",
+   "file": {
+    "keywordAlerts": null
+   },
+   "expect": {}
+  },
+  {
+   "note": "quiet hours on, 23 to 6, kept",
+   "file": {
+    "quietHours": {
+     "isEnabled": true,
+     "startHour": 23,
+     "endHour": 6
+    }
+   },
+   "expect": {
+    "quietHours": [
+     true,
+     23,
+     6
+    ]
+   }
+  },
+  {
+   "note": "quiet hours: hours out of range are clamped, still on",
+   "file": {
+    "quietHours": {
+     "isEnabled": true,
+     "startHour": 25,
+     "endHour": -3
+    }
+   },
+   "expect": {
+    "quietHours": [
+     true,
+     23,
+     0
+    ]
+   }
+  },
+  {
+   "note": "quiet hours: on/off as text is ignored, hours kept",
+   "file": {
+    "quietHours": {
+     "isEnabled": "true",
+     "startHour": 21,
+     "endHour": 8
+    }
+   },
+   "expect": {
+    "quietHours": [
+     false,
+     21,
+     8
+    ]
+   }
+  },
+  {
+   "note": "quiet hours: a start hour of the wrong type keeps the on switch and the end hour",
+   "file": {
+    "quietHours": {
+     "isEnabled": true,
+     "startHour": "9",
+     "endHour": 5
+    }
+   },
+   "expect": {
+    "quietHours": [
+     true,
+     22,
+     5
+    ]
+   }
+  },
+  {
+   "note": "quiet hours: a fractional hour keeps the on switch",
+   "file": {
+    "quietHours": {
+     "isEnabled": true,
+     "startHour": 9.5,
+     "endHour": 5
+    }
+   },
+   "expect": {
+    "quietHours": [
+     true,
+     22,
+     5
+    ]
+   }
+  },
+  {
+   "note": "quiet hours: a whole number written with a decimal point (9.0)",
+   "file": {
+    "quietHours": {
+     "isEnabled": true,
+     "startHour": 9.0,
+     "endHour": 5
+    }
+   },
+   "expect": {
+    "quietHours": [
+     true,
+     9,
+     5
+    ]
+   }
+  },
+  {
+   "note": "sound alerts: floor written as 3.0 (decimal point)",
+   "file": {
+    "soundAlerts": {
+     "isEnabled": false,
+     "minimumImportance": 3.0
+    }
+   },
+   "expect": {
+    "soundEnabled": false,
+    "soundMinimum": 3
+   }
+  },
+  {
+   "note": "quiet hours: block of the wrong type gives the default (off)",
+   "file": {
+    "quietHours": "22-7"
+   },
+   "expect": {}
+  },
+  {
+   "note": "quiet hours: unknown keys from a newer version ignored",
+   "file": {
+    "quietHours": {
+     "isEnabled": true,
+     "startHour": 22,
+     "endHour": 7,
+     "weekdaysOnly": true
+    }
+   },
+   "expect": {
+    "quietHours": [
+     true,
+     22,
+     7
+    ]
+   }
+  },
+  {
+   "note": "a file from before quiet hours existed reads as off",
+   "file": {
+    "soundAlerts": {
+     "isEnabled": true
+    }
+   },
+   "expect": {}
+  },
+  {
+   "note": "vibration on speech resume off is kept; on/off of the wrong type gives the default",
+   "file": {
+    "hapticOnSpeechResume": false
+   },
+   "expect": {
+    "haptic": false
+   }
+  },
+  {
+   "note": "vibration setting of the wrong type gives the default (on)",
+   "file": {
+    "hapticOnSpeechResume": "no"
+   },
+   "expect": {}
+  },
+  {
+   "note": "camera-light flash (Android only) kept; other phone ignores it",
+   "file": {
+    "flashCameraLight": true
+   },
+   "expect": {},
+   "why": "Different on purpose: the iPhone has no camera-light flash setting, so only the Android phone keeps it",
+   "alertAtRisk": false,
+   "android": {
+    "flash": true
+   }
+  },
+  {
+   "note": "notify in background off and cellular kept",
+   "file": {
+    "notifyWhenInBackground": false
+   },
+   "expect": {
+    "notifyInBackground": false
+   }
+  },
+  {
+   "note": "onboarding done kept; wrong type reads as not done",
+   "file": {
+    "hasCompletedOnboarding": true
+   },
+   "expect": {
+    "onboarding": true
+   }
+  },
+  {
+   "note": "history retention: known value kept, unknown value from a newer version gives forever",
+   "file": {
+    "historyRetention": "week"
+   },
+   "expect": {
+    "retention": "week"
+   }
+  },
+  {
+   "note": "history retention unknown value",
+   "file": {
+    "historyRetention": "fortnight"
+   },
+   "expect": {}
+  },
+  {
+   "note": "app language: unknown gives system, known kept",
+   "file": {
+    "appLanguage": "klingon"
+   },
+   "expect": {}
+  },
+  {
+   "note": "app language kept",
+   "file": {
+    "appLanguage": "arabic"
+   },
+   "expect": {
+    "appLanguage": "arabic"
+   }
+  },
+  {
+   "note": "thresholds and rates out of range are clamped",
+   "file": {
+    "speakerThresholdScale": 2,
+    "speakerSimilarityThreshold": 5,
+    "speechRate": 3
+   },
+   "expect": {
+    "threshold": 0.95,
+    "speechRate": 0.7
+   }
+  },
+  {
+   "note": "thresholds and rates below range are clamped",
+   "file": {
+    "speakerThresholdScale": 2,
+    "speakerSimilarityThreshold": -1,
+    "speechRate": 0
+   },
+   "expect": {
+    "threshold": 0.2,
+    "speechRate": 0.2
+   }
+  },
+  {
+   "note": "thresholds of the wrong type give the defaults",
+   "file": {
+    "speakerSimilarityThreshold": "high",
+    "speechRate": null
+   },
+   "expect": {}
+  },
+  {
+   "note": "display: font size clamped, unknown theme gives dark",
+   "file": {
+    "display": {
+     "fontSize": 500,
+     "theme": "sepia"
+    }
+   },
+   "expect": {
+    "fontSize": 64
+   }
+  },
+  {
+   "note": "display of the wrong type gives defaults",
+   "file": {
+    "display": 3
+   },
+   "expect": {}
+  },
+  {
+   "note": "new-version file with unknown settings at the top: all known settings read",
+   "file": {
+    "engine": "cloud",
+    "cloudProvider": "soniox",
+    "languageCode": "en",
+    "futureThing": {
+     "a": 1
+    },
+    "soundAlerts": {
+     "isEnabled": false
+    },
+    "quietHours": {
+     "isEnabled": true,
+     "startHour": 20,
+     "endHour": 6
+    },
+    "keywordAlerts": [
+     {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "phrase": "Noa",
+      "color": "red"
+     }
+    ]
+   },
+   "expect": {
+    "engine": "cloud",
+    "languageCode": "en",
+    "cloudProvider": "soniox",
+    "soundEnabled": false,
+    "keywords": [
+     [
+      "Noa",
+      true
+     ]
+    ],
+    "quietHours": [
+     true,
+     20,
+     6
+    ]
+   }
+  },
+  {
+   "note": "every setting of the wrong type: defaults, nothing crashes",
+   "file": {
+    "engine": true,
+    "languageCode": true,
+    "cloudProvider": true,
+    "whisperModelVariant": true,
+    "display": true,
+    "speakerSimilarityThreshold": true,
+    "keywordAlerts": true,
+    "soundAlerts": true,
+    "quickPhrases": true,
+    "speechRate": true,
+    "appLanguage": true,
+    "historyRetention": true,
+    "quietHours": true
+   },
+   "expect": {}
+  },
+  {
+   "note": "every setting null: defaults",
+   "file": {
+    "engine": null,
+    "languageCode": null,
+    "display": null,
+    "keywordAlerts": null,
+    "soundAlerts": null,
+    "quietHours": null,
+    "historyRetention": null
+   },
+   "expect": {}
+  },
+  {
+   "note": "a file written by the Android phone, read by the iPhone (and itself)",
+   "file": {
+    "engine": "homeServer",
+    "languageCode": "he",
+    "cloudProvider": "soniox",
+    "cloudSoundAcknowledged": [
+     "soniox"
+    ],
+    "phoneModelFile": "ggml-small.bin",
+    "handPickedModelFile": "ggml-large.bin",
+    "phoneSpeed": {
+     "bogus": 1
+    },
+    "flashCameraLight": true,
+    "keywordAlerts": [
+     {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "phrase": "Dana"
+     }
+    ],
+    "soundAlerts": {
+     "isEnabled": false,
+     "minimumImportance": 2
+    },
+    "quietHours": {
+     "isEnabled": true,
+     "startHour": 22,
+     "endHour": 7
+    }
+   },
+   "expect": {
+    "engine": "homeServer",
+    "cloudProvider": "soniox",
+    "soundEnabled": false,
+    "soundMinimum": 2,
+    "keywords": [
+     [
+      "Dana",
+      true
+     ]
+    ],
+    "quietHours": [
+     true,
+     22,
+     7
+    ]
+   },
+   "why": "Different on purpose: the camera-light flash setting exists only on the Android phone",
+   "alertAtRisk": false,
+   "android": {
+    "flash": true
+   }
+  },
+  {
+   "note": "a file written by the iPhone, read by the Android phone (and itself)",
+   "file": {
+    "engine": "whisperKit",
+    "languageCode": "he",
+    "handPickedWhisperVariant": "large-v3_turbo",
+    "deviceModelCheck": {
+     "bogus": true
+    },
+    "modelFitOfferDismissed": [
+     {
+      "x": 1
+     }
+    ],
+    "homeServerCertificatePin": "zz",
+    "keywordAlerts": [
+     {
+      "id": "22222222-2222-2222-2222-222222222222",
+      "phrase": "Noa",
+      "isEnabled": false
+     }
+    ],
+    "soundAlerts": {
+     "isEnabled": true,
+     "minimumImportance": 0,
+     "mutedIdentifiers": [
+      "doorbell"
+     ]
+    },
+    "quietHours": {
+     "isEnabled": true,
+     "startHour": 0,
+     "endHour": 23
+    },
+    "whisperModelVariant": "small"
+   },
+   "expect": {
+    "soundMinimum": 0,
+    "soundMuted": [
+     "doorbell"
+    ],
+    "keywords": [
+     [
+      "Noa",
+      false
+     ]
+    ],
+    "quietHours": [
+     true,
+     0,
+     23
+    ]
+   }
+  }
+ ]
+}

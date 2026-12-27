@@ -11,6 +11,10 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 private fun token(id: UUID, text: String, final: Boolean = false, at: Double = 1_000.0) =
     TranscriptToken(utteranceID = id, text = text, isFinal = final, timestamp = at)
@@ -365,6 +369,28 @@ class CaptionPipelineAlertTest {
             ),
             pipeline.segments.map { it.scoredBy },
         )
+    }
+
+    @Test
+    fun `each saved line carries the language it was heard in when the spoken language changes mid-way`() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))
+        val hebrew = AppSettings.default
+        hebrew.languageCode = "he"
+        val english = hebrew.copy()
+        english.languageCode = "en"
+
+        pipeline.start(hebrew)
+        engine.emit(TranscriptToken(utteranceID = UUID.randomUUID(), text = "בוקר טוב", isFinal = true, timestamp = 100.0))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        pipeline.restart(english)
+        assertTrue(eventually { pipeline.phase.isListening })
+        engine.emit(TranscriptToken(utteranceID = UUID.randomUUID(), text = "Good morning", isFinal = true, timestamp = 110.0))
+        assertTrue(eventually { pipeline.segments.size == 2 })
+
+        val record = TranscriptSessionRecord.make(pipeline.segments, { null }, UUID.randomUUID(), 100.0, null, whisper, null, null, languageCode = "he")
+        val lines = Json.parseToJsonElement(record.toJson()).jsonObject.getValue("segments").jsonArray
+        assertEquals(listOf("he", "en"), lines.map { it.jsonObject["languageCode"]?.jsonPrimitive?.content })
     }
 
     @Test

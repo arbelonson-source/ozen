@@ -68,4 +68,49 @@ struct FileModelChoiceTests {
         let listed = FileModelChoice.installed(for: .hebrew, variants: [base, small, ozen, turbo, "other"])
         #expect(listed.map(\.variant) == [ozen, turbo, small, base])
     }
+
+    @Test("a phone with 3 GB of memory is offered a model it can run, never the 574 MB one")
+    func smallMemoryDownload() {
+        let threeGigabytes: Int64 = 3_200_000_000
+        for language in [UILanguage.hebrew, .english, .french] {
+            let offered = FileModelChoice.toDownload(for: language, on: nil, memoryBytes: threeGigabytes)
+            #expect(DeviceModelAdvisor.fitsMemory(offered, memoryBytes: threeGigabytes), "\(language) \(offered.variant)")
+            #expect(offered.sizeMB < 574, "\(language) \(offered.variant)")
+        }
+    }
+
+    @Test("the memory saved with the phone's check counts when no figure is given")
+    func memoryFromTheCheck() {
+        let check = DeviceModelCheck(deviceName: "x", supported: [], memoryBytes: 3_200_000_000)
+        let offered = FileModelChoice.toDownload(for: .hebrew, on: check, memoryBytes: nil)
+        #expect(DeviceModelAdvisor.fitsMemory(offered, memoryBytes: 3_200_000_000))
+    }
+
+    @Test("a phone with plenty of memory is offered what live captions recommend")
+    func bigMemoryDownload() {
+        let check = DeviceModelCheck(deviceName: "x", supported: WhisperModelCatalog.options.compactMap { DeviceModelAdvisor.listName(for: $0) }, memoryBytes: 8_000_000_000)
+        for language in [UILanguage.hebrew, .english] {
+            let offered = FileModelChoice.toDownload(for: language, on: check, memoryBytes: 8_000_000_000)
+            #expect(offered.variant == DeviceModelAdvisor.recommendedVariant(for: language, on: check))
+        }
+        #expect(FileModelChoice.toDownload(for: .hebrew, on: nil, memoryBytes: nil).variant == ozen)
+    }
+
+    @Test("the list to switch between holds only the downloaded models the phone has memory for")
+    func switchListFitsMemory() {
+        let threeGigabytes: Int64 = 3_200_000_000
+        let all: Set<String> = [base, small, ozen, turbo]
+        #expect(FileModelChoice.installed(for: .hebrew, variants: all, memoryBytes: threeGigabytes).map(\.variant) == [base])
+        #expect(FileModelChoice.installed(for: .hebrew, variants: all, memoryBytes: nil).map(\.variant) == [ozen, turbo, small, base])
+        #expect(FileModelChoice.installed(for: .hebrew, variants: all, memoryBytes: 8_000_000_000).map(\.variant) == [ozen, turbo, small, base])
+    }
+
+    @Test("a downloaded model too big for the phone's memory is passed over for one that fits")
+    func installedTooBig() {
+        let threeGigabytes: Int64 = 3_200_000_000
+        #expect(FileModelChoice.pick(for: .hebrew, installedVariants: [ozen, small, base], memoryBytes: threeGigabytes)?.variant == base)
+        #expect(FileModelChoice.pick(for: .hebrew, installedVariants: [ozen, small], memoryBytes: threeGigabytes) == nil)
+        #expect(FileModelChoice.pick(for: .hebrew, installedVariants: [ozen], memoryBytes: threeGigabytes) == nil)
+        #expect(FileModelChoice.pick(for: .hebrew, installedVariants: [ozen, small], memoryBytes: nil)?.variant == ozen)
+    }
 }

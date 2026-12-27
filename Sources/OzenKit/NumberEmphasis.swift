@@ -354,3 +354,22 @@ public enum NumberEmphasis {
         "פעמיים", "שעתיים", "יומיים", "שבועיים", "חודשיים", "שנתיים",
     ]
 }
+
+extension NumberEmphasis {
+    /// What gets one box where a theme boxes numbers: ranges that overlap, or
+    /// have only spaces between them, are one number, like a phone number in
+    /// groups.
+    public static func boxRanges(_ ranges: [Range<String.Index>], in text: String) -> [Range<String.Index>] {
+        var boxes: [Range<String.Index>] = []
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = boxes.last,
+               range.lowerBound < last.upperBound
+                || text[last.upperBound..<range.lowerBound].allSatisfy({ $0 == " " || $0 == "\u{00A0}" }) {
+                boxes[boxes.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                boxes.append(range)
+            }
+        }
+        return boxes
+    }
+}

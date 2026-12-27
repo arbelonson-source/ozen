@@ -81,7 +81,7 @@ data class ConversationStats(
 
             for (segment in segments) {
                 val name = speakerName(segment)
-                val words = countWords(segment.text)
+                val words = HebrewText.wordCount(segment.text)
                 if (name !in wordsBySpeaker) {
                     order.add(name)
                     wordsBySpeaker[name] = 0
@@ -115,27 +115,6 @@ data class ConversationStats(
             return ConversationStats(totalWords, totalTurns, duration, speakers, longest)
         }
 
-        private fun isHan(cp: Int): Boolean =
-            cp in 0x3400..0x4DBF || cp in 0x4E00..0x9FFF || cp in 0x20000..0x323AF
-
-        private fun countWords(text: String): Int {
-            var han = 0
-            val rest = StringBuilder()
-            var i = 0
-            while (i < text.length) {
-                val cp = text.codePointAt(i)
-                i += Character.charCount(cp)
-                if (isHan(cp)) {
-                    han++
-                    rest.append(' ')
-                } else {
-                    rest.appendCodePoint(cp)
-                }
-            }
-            if (han == 0) return HebrewText.words(text).size
-            return han + HebrewText.words(rest.toString()).count { token -> token.any { it.isLetterOrDigit() } }
-        }
-
         private fun speakerName(segment: SavedSegment): String {
             // A line saved while the app was in another language keeps that
             // language's "Unknown speaker", which is still nobody in particular.
@@ -162,12 +141,12 @@ data class ConversationStats(
                 minutes < 1 -> return "פחות מדקה"
                 minutes == 1 -> return "דקה אחת"
                 minutes == 2 -> return "שתי דקות"
-                minutes < 60 -> return "$minutes דקות"
+                minutes < 60 -> return "${NumberText.numeral(minutes)} דקות"
             }
             val hoursText = when (val hours = minutes / 60) {
                 1 -> "שעה"
                 2 -> "שעתיים"
-                else -> "$hours שעות"
+                else -> "${NumberText.numeral(hours)} שעות"
             }
             return when (val rest = minutes % 60) {
                 0 -> hoursText
@@ -176,30 +155,30 @@ data class ConversationStats(
                 15 -> "$hoursText ורבע"
                 30 -> "$hoursText וחצי"
                 45 -> "$hoursText ושלושה רבעים"
-                else -> "$hoursText ו-$rest דקות"
+                else -> "$hoursText ו-${NumberText.numeral(rest)} דקות"
             }
         }
 
         private fun englishMinutesText(seconds: Double): String {
             val minutes = (seconds / 60).roundToInt()
             if (minutes < 1) return "less than a minute"
-            if (minutes < 60) return "$minutes minute${if (minutes == 1) "" else "s"}"
+            if (minutes < 60) return "${NumberText.numeral(minutes)} minute${if (minutes == 1) "" else "s"}"
             val hours = minutes / 60
             val rest = minutes % 60
-            val hoursText = "$hours hour${if (hours == 1) "" else "s"}"
-            return if (rest == 0) hoursText else "$hoursText $rest minute${if (rest == 1) "" else "s"}"
+            val hoursText = "${NumberText.numeral(hours)} hour${if (hours == 1) "" else "s"}"
+            return if (rest == 0) hoursText else "$hoursText ${NumberText.numeral(rest)} minute${if (rest == 1) "" else "s"}"
         }
 
         fun speakersText(count: Int): String {
             when (val language = Localization.language) {
-                UILanguage.English -> return if (count == 1) "1 speaker" else "$count speakers"
+                UILanguage.English -> return "${NumberText.numeral(count)} speaker${if (count == 1) "" else "s"}"
                 UILanguage.Hebrew -> Unit
                 else -> return genericSpeakersText(count, language)
             }
             return when (count) {
                 1 -> "דובר אחד"
                 2 -> "שני דוברים"
-                else -> "$count דוברים"
+                else -> "${NumberText.numeral(count)} דוברים"
             }
         }
 
@@ -227,13 +206,13 @@ data class ConversationStats(
             return when (count) {
                 1 -> "שורה$singular אחת"
                 2 -> "שתי שורות$plural"
-                else -> "$count שורות$plural"
+                else -> "${NumberText.numeral(count)} שורות$plural"
             }
         }
 
         private fun englishLinesText(count: Int, adjective: String?): String {
             val prefix = adjective?.let { "$it " } ?: ""
-            return if (count == 1) "1 ${prefix}line" else "$count ${prefix}lines"
+            return "${NumberText.numeral(count)} ${prefix}line${if (count == 1) "" else "s"}"
         }
 
         fun wordsText(count: Int): String {
@@ -246,7 +225,7 @@ data class ConversationStats(
                 0 -> "אין מילים"
                 1 -> "מילה אחת"
                 2 -> "שתי מילים"
-                else -> "$count מילים"
+                else -> "${NumberText.numeral(count)} מילים"
             }
         }
 
@@ -257,7 +236,7 @@ data class ConversationStats(
          * one wording per language, so only the noun is changed here.
          */
         fun aboutMinutesLeftText(minutes: Int): String {
-            val text = tr("עוד כ־%1 דקות", "About %1 minutes left", listOf("$minutes"))
+            val text = tr("עוד כ־%1 דקות", "About %1 minutes left", listOf("${NumberText.numeral(minutes)}"))
             val endsInOne = minutes % 10 == 1 && minutes % 100 != 11
             return when (Localization.language) {
                 UILanguage.Russian -> if (endsInOne) text.replace(" минут", " минуты") else text
@@ -275,7 +254,7 @@ data class ConversationStats(
          * "1" and "2" lines).
          */
         fun oldConversationsDeletedText(count: Int): String {
-            val text = tr("%1 שיחות ישנות יימחקו עכשיו", "%1 old conversations will be deleted now", listOf("$count"))
+            val text = tr("%1 שיחות ישנות יימחקו עכשיו", "%1 old conversations will be deleted now", listOf("${NumberText.numeral(count)}"))
             val language = Localization.language
             val category = pluralCategory(count, language)
             return when {
@@ -299,7 +278,7 @@ data class ConversationStats(
          */
         fun secondsText(count: Int): String {
             when (val language = Localization.language) {
-                UILanguage.English -> return if (count == 1) "1 second" else "$count seconds"
+                UILanguage.English -> return "${NumberText.numeral(count)} second${if (count == 1) "" else "s"}"
                 UILanguage.Hebrew -> Unit
                 else -> {
                     val category = pluralCategory(count, language)
@@ -309,7 +288,7 @@ data class ConversationStats(
             return when (count) {
                 1 -> "שנייה אחת"
                 2 -> "שתי שניות"
-                else -> "$count שניות"
+                else -> "${NumberText.numeral(count)} שניות"
             }
         }
 
@@ -330,14 +309,14 @@ data class ConversationStats(
         }
 
         private fun spokenHours(count: Int): String = when (val language = Localization.language) {
-            UILanguage.English -> if (count == 1) "1 hour" else "$count hours"
-            UILanguage.Hebrew -> when (count) { 1 -> "שעה אחת"; 2 -> "שעתיים"; else -> "$count שעות" }
+            UILanguage.English -> "${NumberText.numeral(count)} hour${if (count == 1) "" else "s"}"
+            UILanguage.Hebrew -> when (count) { 1 -> "שעה אחת"; 2 -> "שעתיים"; else -> "${NumberText.numeral(count)} שעות" }
             else -> countedTime(count, hour = true, language)
         }
 
         private fun spokenMinutes(count: Int): String = when (val language = Localization.language) {
-            UILanguage.English -> if (count == 1) "1 minute" else "$count minutes"
-            UILanguage.Hebrew -> when (count) { 1 -> "דקה אחת"; 2 -> "שתי דקות"; else -> "$count דקות" }
+            UILanguage.English -> "${NumberText.numeral(count)} minute${if (count == 1) "" else "s"}"
+            UILanguage.Hebrew -> when (count) { 1 -> "דקה אחת"; 2 -> "שתי דקות"; else -> "${NumberText.numeral(count)} דקות" }
             else -> countedTime(count, hour = false, language)
         }
 
@@ -346,8 +325,8 @@ data class ConversationStats(
 
         private fun englishWordsText(count: Int): String = when (count) {
             0 -> "no words"
-            1 -> "1 word"
-            else -> "$count words"
+            1 -> "${NumberText.numeral(1)} word"
+            else -> "${NumberText.numeral(count)} words"
         }
 
         // The other ten languages.

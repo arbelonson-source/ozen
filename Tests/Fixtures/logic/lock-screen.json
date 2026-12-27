@@ -1,5 +1,28 @@
 {
  "about": "Cases for the lock screen's caption lines, read by both OzenKitTests (LockScreenSharedCasesTests, Swift) and core LockScreenSharedCasesTest (Kotlin). A letter is what a reader sees as one: a Hindi syllable with its vowel sign, a letter with its vowel points or accent, an emoji. tail is LockScreenCaptions.tail; lines is LockScreenCaptions.lines over the segments (id n is the UUID 00000000-0000-0000-0000-n padded to 12 digits; speaker is a key of names; start and end in seconds, default 0; committed defaults to true). Hindi conjuncts (a virama joining two consonants) are left out: Java 21 still splits them into two letters, while the iPhone and Android 15 keep them as one (Unicode 15.1).",
+ "quiet": [
+  {"note": "no line yet", "newest": null, "now": 500, "expected": "recent"},
+  {"note": "just said", "newest": 100, "now": 100, "expected": "recent"},
+  {"note": "a second short of the age note", "newest": 100, "now": 159.99, "expected": "recent"},
+  {"note": "a minute old says so", "newest": 100, "now": 160, "expected": "1"},
+  {"note": "just under two minutes", "newest": 100, "now": 219.9, "expected": "1"},
+  {"note": "two minutes", "newest": 100, "now": 220, "expected": "2"},
+  {"note": "fourteen minutes", "newest": 0, "now": 899, "expected": "14"},
+  {"note": "a quarter of an hour clears the lines", "newest": 0, "now": 900, "expected": "over"},
+  {"note": "hours later", "newest": 0, "now": 7200, "expected": "over"},
+  {"note": "a clock that went back counts as just said", "newest": 100, "now": 50, "expected": "recent"}
+ ],
+ "textSize": {
+  "largeFromCaptionSize": 34,
+  "bySize": [
+   {"captionSize": 21, "expected": "regular"},
+   {"captionSize": 33.9, "expected": "regular"},
+   {"captionSize": 34, "expected": "large"},
+   {"captionSize": 64, "expected": "large"}
+  ],
+  "regular": {"newest": 80, "capacity": 90, "earlier": 45},
+  "large": {"newest": 60, "capacity": 69, "earlier": 22}
+ },
  "names": {"1": "दीपिका", "2": "Noa", "3": "נוֹעָה"},
  "tail": [
   {"text": "डॉक्टर ने कहा कि दिन में दो बार एक गोली लेनी है और खाने के बाद पानी पीना है", "maximumCharacters": 20, "expected": "…और खाने के बाद पानी पीना है"},
@@ -31,6 +54,12 @@
   {"text": "café naïve résumé coöperate e\u0301le\u0300ve", "maximumCharacters": 45, "expected": "café naïve résumé coöperate e\u0301le\u0300ve"}
  ],
  "lines": [
+  {"note": "count one shows only the newest line, with its name", "count": 1, "textSize": "regular", "segments": [{"id": 1, "text": "हाँ", "speaker": 2}, {"id": 2, "text": "ठीक है", "speaker": 1}], "expected": [{"isFinal": true, "speaker": "दीपिका", "text": "ठीक है", "sameSpeakerAsAbove": false}]},
+  {"note": "a line still being written is not final, and the same speaker's name is left off it", "count": 2, "textSize": "regular", "segments": [{"id": 1, "text": "हाँ", "speaker": 1}, {"id": 2, "text": "ठीक है", "speaker": 1, "committed": false}], "expected": [{"isFinal": true, "speaker": "दीपिका", "text": "हाँ", "sameSpeakerAsAbove": false}, {"isFinal": false, "speaker": null, "text": "ठीक है", "sameSpeakerAsAbove": true}]},
+  {"note": "a voice with no name, and no voice, get no name and are never the same speaker", "count": 2, "textSize": "regular", "segments": [{"id": 1, "text": "हाँ", "speaker": 9}, {"id": 2, "text": "ठीक है"}], "expected": [{"isFinal": true, "speaker": null, "text": "हाँ", "sameSpeakerAsAbove": false}, {"isFinal": true, "speaker": null, "text": "ठीक है", "sameSpeakerAsAbove": false}]},
+  {"note": "no lines yet", "count": 2, "textSize": "regular", "segments": [], "expected": []},
+  {"note": "only blank lines", "count": 2, "textSize": "regular", "segments": [{"id": 1, "text": "  "}, {"id": 2, "text": "\n"}], "expected": []},
+  {"note": "three lines when asked for three, the name only where the voice changes", "count": 3, "textSize": "regular", "segments": [{"id": 1, "text": "हाँ", "speaker": 1}, {"id": 2, "text": "ठीक है", "speaker": 2}, {"id": 3, "text": "फिर मिलेंगे", "speaker": 2}], "expected": [{"isFinal": true, "speaker": "दीपिका", "text": "हाँ", "sameSpeakerAsAbove": false}, {"isFinal": true, "speaker": "Noa", "text": "ठीक है", "sameSpeakerAsAbove": false}, {"isFinal": true, "speaker": null, "text": "फिर मिलेंगे", "sameSpeakerAsAbove": true}]},
   {"note": "two Hindi lines, two speakers", "count": 2, "textSize": "regular", "segments": [{"id": 1, "text": "हम कल सुबह दस बजे मिलेंगे और फिर साथ में खाना खाएंगे", "speaker": 1}, {"id": 2, "text": "मेरा नाम राम है और मैं आज घर पर हूँ, आप कब आएंगे हम कल सुबह दस बजे मिलेंगे और फिर साथ में खाना खाएंगे", "speaker": 2}], "expected": [{"isFinal": true, "text": "हम कल सुबह दस बजे मिलेंगे और फिर साथ में खाना खाएंगे", "speaker": "दीपिका", "sameSpeakerAsAbove": false}, {"isFinal": true, "speaker": "Noa", "text": "मेरा नाम राम है और मैं आज घर पर हूँ, आप कब आएंगे हम कल सुबह दस बजे मिलेंगे और फिर साथ में खाना खाएंगे", "sameSpeakerAsAbove": false}]},
   {"note": "two Hindi lines, two speakers, large text", "count": 2, "textSize": "large", "segments": [{"id": 1, "text": "हम कल सुबह दस बजे मिलेंगे और फिर साथ में खाना खाएंगे", "speaker": 1}, {"id": 2, "text": "मेरा नाम राम है और मैं आज घर पर हूँ, आप कब आएंगे हम कल सुबह दस बजे मिलेंगे और फिर साथ में खाना खाएंगे", "speaker": 2}], "expected": [{"isFinal": true, "text": "…और फिर साथ में खाना खाएंगे", "speaker": "दीपिका", "sameSpeakerAsAbove": false}, {"isFinal": true, "text": "…पर हूँ, आप कब आएंगे हम कल सुबह दस बजे मिलेंगे और फिर साथ में खाना खाएंगे", "speaker": "Noa", "sameSpeakerAsAbove": false}]},
   {"note": "a short line above gives the newest its room", "count": 2, "textSize": "regular", "segments": [{"id": 1, "text": "हाँ", "speaker": 1}, {"id": 2, "text": "हम कल सुबह दस बजे मिलेंगे और फिर साथ में खाना खाएंगे मेरा नाम राम है और मैं आज घर पर हूँ, आप कब आएंगे", "speaker": 1}], "expected": [{"isFinal": true, "speaker": "दीपिका", "text": "हाँ", "sameSpeakerAsAbove": false}, {"isFinal": true, "text": "हम कल सुबह दस बजे मिलेंगे और फिर साथ में खाना खाएंगे मेरा नाम राम है और मैं आज घर पर हूँ, आप कब आएंगे", "speaker": null, "sameSpeakerAsAbove": true}]},

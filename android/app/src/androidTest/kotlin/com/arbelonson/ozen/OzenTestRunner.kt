@@ -2,6 +2,7 @@ package com.arbelonson.ozen
 
 import android.app.Application
 import android.os.Build
+import android.os.Bundle
 import androidx.test.runner.AndroidJUnitRunner
 import com.arbelonson.ozen.core.ReleaseFileFetching
 import java.io.File
@@ -9,12 +10,26 @@ import java.io.IOException
 import java.net.URI
 
 class OzenTestRunner : AndroidJUnitRunner() {
+    private var watchStartup = false
+
+    private var timeStartup = false
+
+    override fun onCreate(arguments: Bundle?) {
+        timeStartup = arguments?.getString("class").orEmpty() == "com.arbelonson.ozen.StartupWaitDeviceTest"
+        watchStartup = arguments?.getString("class").orEmpty().split(',').all { it.substringBefore('#').endsWith("StrictModeSessionDeviceTest") }
+        super.onCreate(arguments)
+    }
+
     override fun callApplicationOnCreate(app: Application) {
+        if (watchStartup) StrictModeWatch.install()
         CaptionSession.newModelFetcher = { NoDownloads }
+        if (timeStartup) StartupWait.prepare(app as OzenApplication)
         super.callApplicationOnCreate(app)
         for (permission in ListeningPermissions.wanted(Build.VERSION.SDK_INT)) uiAutomation.grantRuntimePermission(app.packageName, permission)
+        // After the permissions: captions started without the microphone never reach the home computer.
+        if (timeStartup) StartupWait.launch(app as OzenApplication)
         (app as OzenApplication).settings.change { it.hasCompletedOnboarding = true }
-        app.captions.launchHandled = true
+        app.captions.launchHandled = !timeStartup
         app.captions.modelFetcher = NoDownloads
     }
 }

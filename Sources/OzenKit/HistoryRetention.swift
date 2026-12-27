@@ -32,9 +32,11 @@ public enum HistoryRetention: String, Sendable, Codable, CaseIterable, Equatable
     /// delete right away; nil while that list isn't known yet, as when
     /// History has only just opened, so the choice asks first instead of
     /// counting nothing and deleting without a word.
-    public func expiringCount(in conversations: [TranscriptSessionSummary]?, now: TimeInterval) -> Int? {
+    public func expiringCount(in conversations: [TranscriptSessionSummary]?, damagedDates: [TimeInterval] = [], now: TimeInterval) -> Int? {
         guard let cutoff = cutoff(now: now) else { return 0 }
-        return conversations?.filter { $0.lastActiveAt < cutoff && !$0.isKeptByChoice }.count
+        guard let conversations else { return nil }
+        return conversations.filter { $0.lastActiveAt < cutoff && !$0.isKeptByChoice }.count
+            + damagedDates.filter { $0 < cutoff }.count
     }
 
     /// A settings file from a newer build may name a choice this one
@@ -51,23 +53,34 @@ extension TranscriptSessionSummary {
     /// background), when its newest line began.
     public var lastActiveAt: TimeInterval { endedAt ?? lastLineAt ?? startedAt }
 
-    /// Starred lines or a name mean she wanted this one kept.
-    public var isKeptByChoice: Bool { starredCount > 0 || title != nil }
+    /// Starred lines or a name she gave mean she wanted this one kept; a
+    /// title the app made (a recording's file name) does not.
+    public var isKeptByChoice: Bool { starredCount > 0 || (title != nil && !titleIsAutomatic) }
 }
 
 extension TranscriptHistoryStore {
     /// Deletes conversations last active before `cutoff`, except ones kept
     /// by choice (see `isKeptByChoice`) and the ones in `protected` (the
-    /// conversation still on screen). Returns how many were deleted.
+    /// conversation still on screen), and the files too damaged to be listed
+    /// that were last written before it. Returns how many were deleted. A
+    /// delete the phone refuses is told to `log`, by name only.
     @discardableResult
-    public func deleteConversations(inactiveBefore cutoff: TimeInterval, protecting protected: Set<UUID> = []) -> Int {
-        var deleted = 0
-        for summary in listSummaries()
-        where summary.lastActiveAt < cutoff && !summary.isKeptByChoice && !protected.contains(summary.id) {
-            if (try? delete(id: summary.id)) != nil {
-                deleted += 1
-            }
-        }
-        return deleted
+    public func deleteConversations(
+        inactiveBefore cutoff: TimeInterval,
+        protecting protected: Set<UUID> = [],
+        journal: SessionJournal? = nil,
+        log: (String) -> Void = { _ in }
+    ) -> Int {
+        deleteExpiredFiles(before: cutoff, protecting: protected, onlyDamaged: false, journal: journal, log: log).count
+    }
+
+    /// The same as `deleteConversations`, returning which conversations went.
+    public func deleteConversationIDs(
+        inactiveBefore cutoff: TimeInterval,
+        protecting protected: Set<UUID> = [],
+        journal: SessionJournal? = nil,
+        log: (String) -> Void = { _ in }
+    ) -> Set<UUID> {
+        deleteExpiredFiles(before: cutoff, protecting: protected, onlyDamaged: false, journal: journal, log: log).ids
     }
 }

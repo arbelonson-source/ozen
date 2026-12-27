@@ -1,0 +1,24 @@
+{
+  "pauseHoldsSeconds": 43200,
+  "rows": [
+    { "name": "an ordinary first opening starts captions", "askedForCaptions": false, "pausedSecondsAgo": null, "soundsOnlyChosen": false, "soundsOnlyListening": false, "expected": "captions" },
+    { "name": "captions paused by hand a moment ago stay stopped", "askedForCaptions": false, "pausedSecondsAgo": 1, "soundsOnlyChosen": false, "soundsOnlyListening": false, "expected": "stayStopped" },
+    { "name": "captions paused by hand just under twelve hours ago stay stopped", "askedForCaptions": false, "pausedSecondsAgo": 43199, "soundsOnlyChosen": false, "soundsOnlyListening": false, "expected": "stayStopped" },
+    { "name": "a pause exactly twelve hours old no longer holds", "askedForCaptions": false, "pausedSecondsAgo": 43200, "soundsOnlyChosen": false, "soundsOnlyListening": false, "expected": "captions" },
+    { "name": "a pause from two days ago no longer holds", "askedForCaptions": false, "pausedSecondsAgo": 172800, "soundsOnlyChosen": false, "soundsOnlyListening": false, "expected": "captions" },
+    { "name": "a pause stamped after now, from a clock set back, keeps the microphone off", "askedForCaptions": false, "pausedSecondsAgo": -3600, "soundsOnlyChosen": false, "soundsOnlyListening": false, "expected": "stayStopped" },
+    { "name": "a night of sounds only comes back as sounds only", "askedForCaptions": false, "pausedSecondsAgo": null, "soundsOnlyChosen": true, "soundsOnlyListening": false, "expected": "soundsOnly" },
+    { "name": "sounds only that is already listening is left as it is", "askedForCaptions": false, "pausedSecondsAgo": null, "soundsOnlyChosen": true, "soundsOnlyListening": true, "expected": "stayStopped" },
+    { "name": "a pause still held wins over an old sounds-only choice", "askedForCaptions": false, "pausedSecondsAgo": 60, "soundsOnlyChosen": true, "soundsOnlyListening": false, "expected": "stayStopped" },
+    { "name": "a sounds-only choice with an expired pause comes back as sounds only", "askedForCaptions": false, "pausedSecondsAgo": 50000, "soundsOnlyChosen": true, "soundsOnlyListening": false, "expected": "soundsOnly" },
+    { "name": "the start captions shortcut starts captions over a pause", "askedForCaptions": true, "pausedSecondsAgo": 1, "soundsOnlyChosen": false, "soundsOnlyListening": false, "expected": "captions" },
+    { "name": "the start captions shortcut starts captions over a sounds-only night", "askedForCaptions": true, "pausedSecondsAgo": null, "soundsOnlyChosen": true, "soundsOnlyListening": false, "expected": "captions" },
+    { "name": "the start captions shortcut starts captions while sounds only listens", "askedForCaptions": true, "pausedSecondsAgo": null, "soundsOnlyChosen": true, "soundsOnlyListening": true, "expected": "captions" }
+  ],
+  "pauseAsRead": [
+    { "name": "a pause from the past is read as it was stamped", "pausedSecondsAgo": 60, "readSecondsAgo": 60 },
+    { "name": "a pause stamped this very moment is read as it was stamped", "pausedSecondsAgo": 0, "readSecondsAgo": 0 },
+    { "name": "a pause stamped after now, from a clock set back, is read as made now, so it ends within twelve hours", "pausedSecondsAgo": -3600, "readSecondsAgo": 0 },
+    { "name": "no pause is read as no pause", "pausedSecondsAgo": null, "readSecondsAgo": null }
+  ]
+}

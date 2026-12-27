@@ -33,6 +33,7 @@ public enum FileTranscriptRecord {
             inputName: nil,
             segments: segments,
             title: title(from: fileName),
+            titleIsAutomatic: title(from: fileName) != nil,
             languageCode: languageCode,
             fromRecording: true,
             cutShort: cutShort

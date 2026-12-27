@@ -1,13 +1,19 @@
 package com.arbelonson.ozen
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import java.util.Locale
+import org.junit.Assume.assumeTrue
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -15,6 +21,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.onNodeWithTag
 import com.arbelonson.ozen.core.DisplayPreferences
 import androidx.compose.ui.semantics.SemanticsActions
@@ -23,7 +32,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -47,6 +58,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -83,6 +95,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -146,14 +159,72 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("Search test other conversation", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Automatic deletion").assertDoesNotExist()
 
-        compose.onNodeWithText("Clear").performClick()
+        compose.onNodeWithContentDescription("Clear").performClick()
         compose.onNodeWithText("Search what was said").performTextInput("zebra crossing")
         waitFor("Nothing found for “zebra crossing”.")
         compose.onNodeWithText("Delete all").assertIsNotEnabled()
 
-        compose.onNodeWithText("Clear").performClick()
+        compose.onNodeWithContentDescription("Clear").performClick()
         waitFor("Search test other conversation")
         compose.onNodeWithText("Automatic deletion").assertExists()
+    }
+
+    @Test
+    fun textResultsCanBeFilteredBySpeakerWithoutOfferingToDeleteOrShareEveryone() {
+        seed("Friday opening" to "Dana Clinic", "Clinic visit on Friday" to null)
+        seed("Monday opening" to "Noam Clinic", "Clinic visit on Monday" to null)
+        compose.onNodeWithText("History").performClick()
+        waitFor("Search what was said")
+        val field = compose.onNodeWithText("Search what was said")
+        field.performTextInput("Clinic visit")
+        field.performImeAction()
+        waitFor("Clinic visit on Monday")
+        compose.onNodeWithText("Delete all").assertIsNotEnabled()
+        val dana = compose.onNode(hasTestTag("speakerChip:Dana Clinic"))
+        dana.performClick()
+        dana.assertIsSelected()
+        compose.onNodeWithText("Clinic visit on Monday", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Clinic visit on Friday", substring = true).assertExists()
+        val clear = compose.onNodeWithContentDescription("Clear")
+        val bounds = clear.getUnclippedBoundsInRoot()
+        assertTrue(bounds.bottom - bounds.top >= 48.dp && bounds.right - bounds.left >= 48.dp)
+        clear.performClick()
+        waitFor("Friday opening")
+        compose.onNodeWithText("Delete all").assertIsNotEnabled()
+        compose.onNodeWithText("Share all conversations").assertDoesNotExist()
+        dana.performClick()
+        compose.onNodeWithText("Delete all").assertIsEnabled()
+        val monday = hasText("Monday opening", substring = true)
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(monday)
+        compose.onNode(monday).assertIsDisplayed()
+    }
+
+    @Test
+    fun aHebrewMatchInAnEnglishConversationCarriesItsOwnVoiceInTheList() {
+        assumeTrue(Locale.getDefault().language == "en")
+        val started = System.currentTimeMillis() / 1_000.0 - 60
+        val phrase = "התור שלנו ביום ראשון"
+        val record = TranscriptSessionRecord(
+            startedAt = started,
+            endedAt = started + 30,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = listOf(
+                SavedSegment(UUID.randomUUID(), "The clinic", null, null, started, true, languageCode = "en"),
+                SavedSegment(UUID.randomUUID(), phrase, null, null, started + 5, true, languageCode = "he"),
+            ),
+            languageCode = "en",
+        )
+        store.save(record)
+        seeded += record.id
+        compose.onNodeWithText("History").performClick()
+        waitFor("Search what was said")
+        compose.onNodeWithText("Search what was said").performTextInput("ראשון")
+        waitFor(phrase)
+        val preview = compose.onNodeWithText(phrase, substring = true, useUnmergedTree = true).fetchSemanticsNode()
+        val languages = preview.config[SemanticsProperties.Text].single().spanStyles.mapNotNull { it.item.localeList?.firstOrNull()?.language }
+        assertTrue(languages.toString(), "he" in languages)
     }
 
     @Test
@@ -178,9 +249,8 @@ class HistoryScreenDeviceTest {
         waitFor("Nothing found for “football”.")
         grandma.assertIsSelected()
 
-        compose.onNodeWithText("Clear").performClick()
-        // The keyboard stays up after Clear, and the settings rows above the
-        // conversations (Share all among them) leave the rows below it.
+        compose.onNodeWithContentDescription("Clear").performClick()
+        // The keyboard can leave the matching conversation below the fold.
         val soup = hasText("Chip test soup recipe", substring = true)
         compose.waitUntil(5_000) { runCatching { compose.onNode(hasScrollToNodeAction()).performScrollToNode(soup) }.isSuccess }
         compose.onNode(soup).performClick()
@@ -231,9 +301,23 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithContentDescription("The dentist said Thursday", substring = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Contains what you searched for"))
 
-        compose.onNodeWithText("Next match (1 of 2)").performClick()
+        val next = compose.onNodeWithText("Next match (1 of 2)").assertIsDisplayed()
+        assertTrue(next.getUnclippedBoundsInRoot().top <= compose.onNodeWithText("Share").getUnclippedBoundsInRoot().top)
+        next.performClick()
         compose.waitUntil(5_000) { shownLine("Remind me about the dentist") }
         compose.onNodeWithText("Next match (2 of 2)").assertExists()
+        val previous = compose.onNodeWithContentDescription("Previous match").assertIsDisplayed()
+        previous.performClick()
+        compose.waitUntil(5_000) { shownLine("The dentist said Thursday") }
+        compose.onNodeWithText("Next match (1 of 2)").assertExists()
+        previous.performClick()
+        compose.waitUntil(5_000) { shownLine("Remind me about the dentist") }
+        compose.onNodeWithText("Next match (2 of 2)").assertExists()
+
+        turnThePhone()
+        waitFor("Next match (")
+        compose.onNodeWithText("Next match (2 of 2)").assertIsDisplayed()
+        assertTrue(shownLine("Remind me about the dentist"))
     }
 
     @Test
@@ -245,10 +329,44 @@ class HistoryScreenDeviceTest {
         waitFor("Nice weather we are having")
         compose.onNodeWithText("Nice weather we are having", substring = true).performClick()
 
-        waitFor("Numbers mentioned")
+        openSection("Numbers mentioned")
         assertFalse(shownLine("Come back at 10:30 on Sunday"))
-        compose.onNodeWithText("Come back at 10:30", substring = true).performClick()
+        val target = numberShortcut and hasText("Come back at 10:30", substring = true)
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(target)
+        val shortcut = compose.onNode(target)
+        assertEquals("Jump to this line in the conversation", shortcut.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        shortcut.performClick()
         compose.waitUntil(5_000) { shownLine("Come back at 10:30 on Sunday") }
+    }
+
+    @Test
+    fun aNumberRowIsReadAndLaidOutInTheLanguageItsLineWasHeardIn() {
+        assumeTrue(Locale.getDefault().language == "en")
+        val startedAt = System.currentTimeMillis() / 1_000.0 - 60
+        val record = TranscriptSessionRecord(
+            startedAt = startedAt,
+            endedAt = startedAt + 30,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = listOf("Row language 11:15" to "en", "בשעה 10:30" to "he", "10:45" to "he").mapIndexed { index, (text, language) ->
+                SavedSegment(UUID.randomUUID(), text, null, null, startedAt + index, true, languageCode = language)
+            },
+            languageCode = "en",
+        )
+        store.save(record)
+        seeded += record.id
+        compose.onNodeWithText("History").performClick()
+        waitFor("Row language 11:15")
+        compose.onNodeWithText("Row language 11:15", substring = true).performClick()
+        waitFor("Numbers mentioned")
+
+        fun row(words: String) = compose.onNode(hasText(words, substring = true) and hasAnyAncestor(hasClickAction()), useUnmergedTree = true).fetchSemanticsNode()
+        fun languages(words: String) = row(words).config[SemanticsProperties.Text].single().spanStyles.mapNotNull { it.item.localeList?.firstOrNull()?.language }
+        assertEquals(listOf("he"), languages("10:30"))
+        assertEquals(listOf("he"), languages("10:45"))
+        assertTrue(languages("11:15").isEmpty())
+        assertTrue(row("10:30").boundsInRoot.left > row("11:15").boundsInRoot.left)
     }
 
     // A jump only scrolled: a line near the end hardly moved the list, it
@@ -657,6 +775,24 @@ class HistoryScreenDeviceTest {
         }
     }
 
+    private fun openSection(title: String) {
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+        val heading = compose.onNodeWithText(title)
+        if (heading.fetchSemanticsNode().config.getOrNull(SemanticsActions.Expand) != null) {
+            heading.performSemanticsAction(SemanticsActions.Expand)
+        }
+    }
+
+    private fun openNaming() = openConversationAction("Name this conversation")
+
+    private fun openConversationAction(label: String) {
+        val action = hasText(label)
+        val more = hasText("More")
+        compose.waitUntil(5_000) { compose.onAllNodes(action or more).fetchSemanticsNodes().isNotEmpty() }
+        if (compose.onAllNodes(action).fetchSemanticsNodes().isEmpty()) compose.onNode(more).performScrollTo().performClick()
+        compose.onNode(action).performScrollTo().performClick()
+    }
+
     private fun openFixFor(line: String) {
         compose.waitUntil(5_000) { shownLine(line) }
         val fix = compose.onNodeWithContentDescription(line, substring = true).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Fix a word" }
@@ -823,6 +959,23 @@ class HistoryScreenDeviceTest {
 
         compose.onNodeWithText("Next match (3 of 2)").assertDoesNotExist()
         compose.onNodeWithText("Next match (1 of 2)").assertExists()
+        // The corrected match is gone. The first tap visits the first
+        // remaining line, even if it is already within the viewport.
+        val readerBefore = ScreenReader.isOn
+        val announceBefore = ScreenReader.announce
+        val announced = CopyOnWriteArrayList<String>()
+        try {
+            ScreenReader.isOn = { true }
+            ScreenReader.announce = { _, text -> announced += text }
+            compose.onNodeWithText("Next match (1 of 2)").performClick()
+            compose.waitUntil(5_000) { announced.any { "Search fix test" in it } }
+            assertTrue(announced.toString(), announced.any { "aval came early" in it })
+            compose.onNodeWithText("Next match (1 of 2)").performClick()
+            compose.onNodeWithText("Next match (2 of 2)").assertExists()
+        } finally {
+            ScreenReader.isOn = readerBefore
+            ScreenReader.announce = announceBefore
+        }
     }
 
     @Test
@@ -873,7 +1026,7 @@ class HistoryScreenDeviceTest {
         waitFor("Summary test weather is lovely")
         compose.onNodeWithText("Summary test weather is lovely", substring = true).performClick()
 
-        waitFor("Summary")
+        openSection("Summary")
         compose.onNodeWithText("2 speakers", substring = true).assertExists()
         compose.onNodeWithText("19 words", substring = true).assertExists()
         compose.onNodeWithText("15 words · 79%").assertExists()
@@ -966,9 +1119,10 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor(opening)
         compose.onNodeWithText(opening, substring = true).performClick()
-        waitFor("Share")
+        // A thousand lines read by an app only just started: up to 18 s seen on a two-core emulator.
+        compose.waitUntil(30_000) { compose.onAllNodesWithText("Share").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Share").performClick()
-        compose.waitUntil(5_000) { started.isNotEmpty() }
+        compose.waitUntil(10_000) { started.isNotEmpty() }
     }
 
     @Test
@@ -976,11 +1130,13 @@ class HistoryScreenDeviceTest {
         val now = System.currentTimeMillis() / 1_000.0
         seed("Share all test newer conversation" to "Dana", startedAt = now - 60)
         seed("Share all test older conversation" to null, startedAt = now - 7_200)
+        val scratch = File(File(app.filesDir, CaptionSession.HISTORY_FOLDER), "scratch.json")
         val started = CopyOnWriteArrayList<Intent>()
         val sheet = startsHeldBack(started)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.addMonitor(sheet)
         try {
+            scratch.writeText("{}")
             app.settings.change { it.display = it.display.copy(markUncertainLines = true) }
             compose.onNodeWithText("History").performClick()
             waitFor("Share all test newer conversation")
@@ -1004,6 +1160,51 @@ class HistoryScreenDeviceTest {
             assertTrue(expected, expected.startsWith("All conversations from Ozen\n\n"))
             assertTrue(expected, expected.indexOf("Share all test older conversation") < expected.indexOf("Share all test newer conversation"))
             assertTrue(expected, expected.contains("Dana: Share all test newer conversation"))
+        } finally {
+            scratch.delete()
+            instrumentation.removeMonitor(sheet)
+        }
+    }
+
+    private fun seedDamagedConversation() {
+        val folder = File(app.filesDir, CaptionSession.HISTORY_FOLDER)
+        folder.mkdirs()
+        val id = UUID.randomUUID()
+        seeded += id
+        File(folder, id.toString().uppercase() + ".json").writeText("{}")
+    }
+
+    @Test
+    fun historyReportsWhenEveryConversationIsDamaged() {
+        store.listSummaries().forEach { store.delete(it.id) }
+        seedDamagedConversation()
+        seedDamagedConversation()
+        compose.onNodeWithText("History").performClick()
+        waitFor("2 conversations could not be read")
+        compose.onNodeWithText("2 conversations could not be read").assertIsDisplayed()
+        compose.onNodeWithText("Share all conversations").assertDoesNotExist()
+    }
+
+    @Test
+    fun partialShareLeavesADismissibleCountInHistory() {
+        seed("Readable conversation" to null)
+        seedDamagedConversation()
+        val started = CopyOnWriteArrayList<Intent>()
+        val sheet = startsHeldBack(started)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.addMonitor(sheet)
+        try {
+            compose.onNodeWithText("History").performClick()
+            waitFor("Readable conversation")
+            val warning = "1 conversation could not be read"
+            compose.onNodeWithText(warning).assertDoesNotExist()
+            compose.onNodeWithText("Share all conversations").performClick()
+            compose.waitUntil(5_000) { started.isNotEmpty() }
+            assertEquals(Intent.ACTION_CHOOSER, started.single().action)
+            compose.onNodeWithText(warning).assertIsDisplayed()
+            compose.onNodeWithTag("dismiss-export-notice").performClick()
+            compose.onNodeWithText(warning).assertDoesNotExist()
+            compose.onNodeWithText("Share all conversations").assertIsDisplayed()
         } finally {
             instrumentation.removeMonitor(sheet)
         }
@@ -1227,13 +1428,12 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor("Naming test opening line")
         compose.onNodeWithText("Naming test opening line", substring = true).performClick()
-        waitFor("Name this conversation")
-        compose.onNodeWithText("Name this conversation").performClick()
+        openNaming()
         compose.onNodeWithText("Cancel").performClick()
         compose.waitForIdle()
         assertNull(store.load(id)!!.title)
 
-        compose.onNodeWithText("Name this conversation").performClick()
+        openNaming()
         compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("  Dentist visit ")
         compose.onNodeWithText("Save").performClick()
         compose.waitUntil(5_000) { store.load(id)?.title == "Dentist visit" }
@@ -1242,11 +1442,15 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("Back").performClick()
         waitFor("Dentist visit")
         compose.onNodeWithText("Search what was said").performTextInput("dentist visit")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Naming test other conversation", substring = true).fetchSemanticsNodes().isEmpty() }
-        compose.onNodeWithText("Dentist visit", substring = true).performClick()
+        // Both rows disappear while the search is running.
+        val result = hasText("Dentist visit", substring = true) and hasClickAction() and hasSetTextAction().not()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(result).fetchSemanticsNodes().size == 1 &&
+                compose.onAllNodesWithText("Naming test other conversation", substring = true).fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNode(result).assertIsDisplayed().performClick()
 
-        waitFor("Name this conversation")
-        compose.onNodeWithText("Name this conversation").performClick()
+        openNaming()
         compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).assert(hasText("Dentist visit"))
         compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextClearance()
         compose.onNodeWithText("Save").performClick()
@@ -1260,9 +1464,8 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor("Unsaved name test opening line")
         compose.onNodeWithText("Unsaved name test opening line", substring = true).performClick()
-        waitFor("Name this conversation")
         historyRefusingWrites {
-            compose.onNodeWithText("Name this conversation").performClick()
+            openNaming()
             compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("Dentist visit")
             compose.onNodeWithText("Save").performClick()
             waitFor("The name wasn’t saved")
@@ -1280,8 +1483,7 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor("Turning test opening line")
         compose.onNodeWithText("Turning test opening line", substring = true).performClick()
-        waitFor("Name this conversation")
-        compose.onNodeWithText("Name this conversation").performClick()
+        openNaming()
         compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("Eye doctor")
         val first = compose.activity
         compose.activityRule.scenario.recreate()
@@ -1459,6 +1661,10 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor(english)
         compose.onNodeWithText(english, substring = true).performClick()
+        // The numbers section arrives asynchronously and moves the lines.
+        // Measure their bounds only after it has taken its place.
+        waitFor("Numbers mentioned")
+        compose.waitForIdle()
         compose.waitUntil(5_000) { shownLine(digits) }
         assertSides(english, hebrew, digits)
 
@@ -1546,7 +1752,65 @@ class HistoryScreenDeviceTest {
             compose.onNodeWithContentDescription(target, substring = true).performClick()
             compose.waitUntil(5_000) { shownLine(target) }
             compose.waitUntil(5_000) { announced.any { target in it } }
+
+            val reading = "Arrival speech filler line 14"
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(spokenLine(reading))
+            assertTrue(shownLine(reading))
+            assertFalse(shownLine(target))
+            turnThePhone()
+            waitForText("Share")
+            assertTrue("The conversation lost its reading position", shownLine(reading))
+            assertEquals("The starred line was read again", 1, announced.count { target in it })
         } finally {
+            ScreenReader.announce = announceBefore
+        }
+    }
+
+    @Test
+    fun aHebrewLineReadOutOnArrivalAndAfterAJumpCarriesItsLanguage() {
+        assumeTrue(Locale.getDefault().language == "en")
+        val target = "בדיקת שפה לקחת את התרופה בשעה 10:30"
+        val startedAt = System.currentTimeMillis() / 1_000.0 - 600
+        val record = TranscriptSessionRecord(
+            startedAt = startedAt,
+            endedAt = startedAt + 120,
+            engine = TranscriptionEngineKind.HomeServer,
+            modelVariant = "home server",
+            inputName = null,
+            segments = (0 until 40).map {
+                SavedSegment(UUID.randomUUID(), if (it == 30) target else if (it == 0) "Language arrival opening line" else "Language arrival filler line", null, null, startedAt + it * 3, true, isStarred = it == 30)
+            },
+        )
+        store.save(record)
+        seeded += record.id
+        val said = CopyOnWriteArrayList<androidx.compose.ui.text.AnnotatedString>()
+        val speakBefore = ScreenReader.speak
+        val announceBefore = ScreenReader.announce
+        ScreenReader.speak = { _, line -> said += line }
+        ScreenReader.announce = { _, text -> said += androidx.compose.ui.text.AnnotatedString(text) }
+        fun voices() = said.filter { target in it.text }.map { line ->
+            line.spanStyles.map { line.text.substring(it.start, it.end) to it.item.localeList?.firstOrNull()?.language?.replace("iw", "he") }
+        }
+        try {
+            compose.onNodeWithText("History").performClick()
+            waitFor("Language arrival opening line")
+            val total = store.listSummaries().sumOf { it.starredCount }
+            compose.onNode(hasText("Starred lines") and hasText("$total")).performClick()
+            waitFor("Share")
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(target, substring = true) or hasContentDescription(target, substring = true))
+            compose.onNode((hasText(target, substring = true) or hasContentDescription(target, substring = true)) and hasClickAction()).performClick()
+            compose.waitUntil(8_000) { voices().isNotEmpty() }
+            assertEquals("on arrival", listOf(target to "he"), voices().first())
+
+            said.clear()
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Numbers mentioned"))
+            val numberRow = (hasText("לקחת את התרופה", substring = true) or hasContentDescription("לקחת את התרופה", substring = true)) and hasClickAction()
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(numberRow)
+            compose.onNode(numberRow).performClick()
+            compose.waitUntil(8_000) { voices().isNotEmpty() }
+            assertEquals("after a jump", listOf(target to "he"), voices().first())
+        } finally {
+            ScreenReader.speak = speakBefore
             ScreenReader.announce = announceBefore
         }
     }
@@ -1599,10 +1863,19 @@ class HistoryScreenDeviceTest {
     }
 
     private fun inkMiddle(line: String): Float {
-        val pixels = compose.onNodeWithContentDescription(line, substring = true).captureToImage().toPixelMap()
-        val background = pixels[0, 0]
+        // The time and the chevron above a starred line occupy both edges of
+        // the card. Measure the words against the width of the whole row.
+        val row = lineNode(line)
+        val bounds = row.fetchSemanticsNode().boundsInRoot
+        val caption = hasText(line) and hasAnyAncestor(numberShortcut).not()
+        val words = compose.onNode(caption, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val pixels = row.captureToImage().toPixelMap()
+        val top = (words.top - bounds.top).toInt().coerceAtLeast(0)
+        val bottom = (words.bottom - bounds.top).toInt().coerceAtMost(pixels.height)
+        assertTrue("no text visible for $line", top < bottom)
+        val background = pixels[0, (top + bottom) / 2]
         val inked = (0 until pixels.width).filter { x ->
-            (0 until pixels.height).any { y ->
+            (top until bottom).any { y ->
                 val pixel = pixels[x, y]
                 maxOf(abs(pixel.red - background.red), abs(pixel.green - background.green), abs(pixel.blue - background.blue)) > 0.3f
             }
@@ -2013,7 +2286,7 @@ class HistoryScreenDeviceTest {
         try {
             compose.mainClock.advanceTimeBy(21_000)
             compose.waitUntil(10_000) { conversation.holding.count == 0L }
-            compose.onNodeWithText("Name this conversation").performClick()
+            openNaming()
             compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("Bus times")
             compose.onNode(hasText("Save") and hasAnyAncestor(isDialog())).performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
@@ -2062,6 +2335,10 @@ class HistoryScreenDeviceTest {
         fun holdNextFix() = Hold().also { nextFix.set(it); holds += it }
 
         fun cannotReadNext(times: Int) = unreadable.set(times)
+
+        fun star(index: Int) {
+            starred += lines[index]
+        }
 
         fun letAllGo() = holds.forEach { it.gate.countDown() }
 
@@ -2131,6 +2408,196 @@ class HistoryScreenDeviceTest {
         override suspend fun keepFor(retention: HistoryRetention) {}
     }
 
+    @Test
+    fun theLinesShowBeforeTheSummaryAndNumbersWhichThenGoInWithoutMovingThemAndJumpsStillLand() {
+        val said = (0 until 60).map { if (it == 50) "Late rows test come at 10:30" else "Late rows test line $it." }
+        val conversation = RacingConversation(*said.toTypedArray())
+        conversation.rename(conversation.id, "Late rows rounds")
+        conversation.star(20)
+        conversation.star(40)
+        val gate = CompletableDeferred<Unit>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en") { record ->
+                    gate.await()
+                    ConversationExtras.of(record, "", "en")
+                }
+            }
+        }
+        compose.waitUntil(5_000) { shownLine("Late rows test line 0.") }
+        compose.onNodeWithText("Numbers mentioned").assertDoesNotExist()
+        compose.onNodeWithText("To starred lines (2)").performClick()
+        compose.waitUntil(5_000) { shownLine("Late rows test line 20.") }
+        compose.waitForIdle()
+        val top = lineNode("Late rows test line 20.").getUnclippedBoundsInRoot().top
+
+        gate.complete(Unit)
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode("Late rows test line 20.").getUnclippedBoundsInRoot().top.value, 1f)
+
+        compose.onNodeWithText("Next starred (1 of 2)").performClick()
+        compose.waitUntil(5_000) { shownLine("Late rows test line 40.") }
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode("Late rows test line 40.").getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    // The screen leaves and comes back with its saved state, as when the phone turns.
+    @Test
+    fun aPlaceSavedBeforeTheSummaryArrivedComesBackOnTheSameLine() {
+        val conversation = RacingConversation(*(0 until 60).map { "Saved place test line $it at 10:30." }.toTypedArray())
+        conversation.star(20)
+        val gate = CompletableDeferred<Unit>()
+        val shown = mutableStateOf(true)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val kept = rememberSaveableStateHolder()
+                if (shown.value) {
+                    kept.SaveableStateProvider("conversation") {
+                        ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en") { record ->
+                            gate.await()
+                            ConversationExtras.of(record, "", "en")
+                        }
+                    }
+                }
+            }
+        }
+        val line = "Saved place test line 20 at"
+        fun leaveAndComeBack() {
+            compose.runOnUiThread { shown.value = false }
+            compose.waitForIdle()
+            compose.runOnUiThread { shown.value = true }
+            compose.waitUntil(5_000) { shownLine(line) }
+            compose.waitForIdle()
+        }
+        compose.waitUntil(5_000) { shownLine("Saved place test line 0 at") }
+        compose.onNodeWithText("To starred lines (1)").performClick()
+        compose.waitUntil(5_000) { shownLine(line) }
+        compose.waitForIdle()
+        val top = lineNode(line).getUnclippedBoundsInRoot().top
+
+        leaveAndComeBack()
+        assertEquals(top.value, lineNode(line).getUnclippedBoundsInRoot().top.value, 1f)
+
+        gate.complete(Unit)
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode(line).getUnclippedBoundsInRoot().top.value, 1f)
+
+        leaveAndComeBack()
+        assertEquals(top.value, lineNode(line).getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    // A long lecture under a name, whose summary and numbers wait for the test.
+    private fun showHeldBack(opening: String): CompletableDeferred<Unit> {
+        val conversation = RacingConversation(*(0 until 60).map { "$opening line $it at 10:30." }.toTypedArray())
+        conversation.rename(conversation.id, "$opening rounds")
+        val gate = CompletableDeferred<Unit>()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en") { record ->
+                    gate.await()
+                    ConversationExtras.of(record, "", "en")
+                }
+            }
+        }
+        compose.waitUntil(5_000) { shownLine("$opening line 0 at") }
+        compose.waitForIdle()
+        return gate
+    }
+
+    @Test
+    fun aSummaryThatArrivesLateShowsAtTheTopOfAListNobodyHasTouched() {
+        val gate = showHeldBack("Untouched rows test")
+        Thread.sleep(1_500)
+        compose.onNodeWithText("Summary").assertDoesNotExist()
+
+        gate.complete(Unit)
+        waitFor("Summary")
+        compose.onNodeWithText("Summary").assertIsDisplayed()
+        compose.onNodeWithText("Untouched rows test rounds").assertIsDisplayed()
+    }
+
+    @Test
+    fun aSummaryThatArrivesAfterTheListWasTouchedDoesNotPushDownTheLinesUnderTheConversationsName() {
+        val gate = showHeldBack("Name rows test")
+        lineNode("Name rows test line 0 at").performTouchInput { click() }
+        compose.waitForIdle()
+        val top = lineNode("Name rows test line 0 at").getUnclippedBoundsInRoot().top
+
+        gate.complete(Unit)
+        waitFor("Numbers mentioned")
+        compose.waitForIdle()
+        assertEquals(top.value, lineNode("Name rows test line 0 at").getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    @Test
+    fun theScreenReaderStaysOnTheLineItWasOnAsTheSummaryArrives() = screenReaderStaysAsTheSummaryArrives("Reader line test") { "$it line 0 at" }
+
+    @Test
+    fun theScreenReaderStaysOnTheConversationsNameAsTheSummaryArrives() = screenReaderStaysAsTheSummaryArrives("Reader name test") { "$it rounds" }
+
+    private fun screenReaderStaysAsTheSummaryArrives(opening: String, on: (String) -> String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val manager = app.getSystemService(AccessibilityManager::class.java)
+        val flags = automation.serviceInfo.flags
+        automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE }
+        try {
+            compose.waitUntil(5_000) { manager.isTouchExplorationEnabled }
+            val gate = showHeldBack(opening)
+            val said = on(opening)
+            val node = lineNode(said).fetchSemanticsNode()
+            val provider = (node.root as ViewRootForTest).view.accessibilityNodeProvider
+            compose.waitUntil(5_000) {
+                compose.runOnUiThread { provider.performAction(node.id, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+            }
+            compose.waitForIdle()
+            val top = lineNode(said).getUnclippedBoundsInRoot().top
+
+            gate.complete(Unit)
+            compose.waitUntil(5_000) { listOf("Summary", "Numbers mentioned").any { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
+            compose.waitForIdle()
+            val focused = compose.runOnUiThread { provider.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) }
+            val heard = "${focused?.contentDescription} ${focused?.text}"
+            assertTrue("the screen reader is on: $heard", heard.contains(said))
+            assertEquals(top.value, lineNode(said).getUnclippedBoundsInRoot().top.value, 1f)
+        } finally {
+            automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags }
+            compose.waitUntil(5_000) { !manager.isTouchExplorationEnabled }
+        }
+    }
+
+    @Test
+    fun atDoubleTextSizeConversationDetailsCanFoldAwayAndNumbersStillLeadToTheLine() {
+        val first = "Good morning"
+        val last = "The bus leaves at 10:30"
+        val conversation = RacingConversation(first, "Meet me by the station", last)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    ConversationScreen(conversation, conversation.id, query = "", marksUncertain = false, emphasizeNumbers = false, captionSize = 18.0, onClose = {}, languageCode = "en")
+                }
+            }
+        }
+        waitFor("Numbers mentioned")
+        val summary = compose.onNodeWithText("Summary")
+        val numbers = compose.onNodeWithText("Numbers mentioned")
+        val list = compose.onNode(hasScrollToNodeAction())
+        summary.assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
+        numbers.assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
+        compose.onNodeWithText("Speaker turns").assertDoesNotExist()
+        compose.onNode(numberShortcut).assertDoesNotExist()
+        summary.performSemanticsAction(SemanticsActions.Expand)
+        list.performScrollToNode(hasText("Speaker turns"))
+        compose.onNodeWithText("Speaker turns").assertIsDisplayed()
+        list.performScrollToNode(hasText("Summary"))
+        summary.performSemanticsAction(SemanticsActions.Collapse)
+        list.performScrollToNode(hasText("Numbers mentioned"))
+        numbers.performClick()
+        list.performScrollToNode(numberShortcut)
+        compose.onNode(numberShortcut).assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { shownLine(last) && highlighted(last) }
+    }
+
     private fun showRacing(conversation: RacingConversation) {
         compose.runOnUiThread {
             compose.activity.setContent {
@@ -2193,7 +2660,7 @@ class HistoryScreenDeviceTest {
         try {
             compose.mainClock.advanceTimeBy(21_000)
             compose.waitUntil(10_000) { hold.begun.count == 0L }
-            compose.onNodeWithText("Name this conversation").performClick()
+            openNaming()
             compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("Bus times")
             compose.onNode(hasText("Save") and hasAnyAncestor(isDialog())).performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
@@ -2328,18 +2795,40 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithContentDescription("Arrival test the second star", substring = true).performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Next starred (2 of 3)").fetchSemanticsNodes().isNotEmpty() }
         compose.waitUntil(5_000) { highlighted("Arrival test the second star") }
-        assertFalse(highlighted("Arrival test the first star"))
+        // A short screen scrolls the first star above the viewport on arrival.
+        val neighbours = listOf(texts.first(), texts.last()).filter(::shownLine)
+        assertTrue("a neighbouring line must be visible", neighbours.isNotEmpty())
+        neighbours.forEach { assertFalse("another line was highlighted: $it", highlighted(it)) }
         compose.waitUntil(5_000) { !highlighted("Arrival test the second star") }
 
         compose.onNodeWithText("Next starred (2 of 3)").performClick()
         compose.onNodeWithText("Next starred (3 of 3)").assertExists()
+
+        turnThePhone()
+        waitForText("Share")
+        compose.onNodeWithText("Next starred (3 of 3)").performClick()
+        compose.onNodeWithText("Next starred (1 of 3)").assertExists()
     }
 
     // Beside the words, where only the line's background shows: the star is yellow too.
     private fun highlighted(text: String): Boolean {
-        val image = compose.onNodeWithContentDescription(text, substring = true).captureToImage().toPixelMap()
+        val image = lineNode(text).captureToImage().toPixelMap()
         val edge = image[image.width - 6, image.height / 2]
         return minOf(edge.red, edge.green) - edge.blue > 0.15f
+    }
+
+    @Test
+    fun aSpeakerFilterRemovesAnniversaryRowsAboutOtherPeople() {
+        val now = ZonedDateTime.now()
+        assumeFalse(MonthDay.from(now) == MonthDay.of(2, 29))
+        seed("Old lunch plan" to "Dana", startedAt = now.minusYears(1).toEpochSecond().toDouble())
+        seed("New lunch plan" to "Noam")
+        compose.onNodeWithText("History").performClick()
+        waitFor("On this date in earlier years")
+        compose.onNode(hasTestTag("speakerChip:Noam")).performClick()
+        compose.onNodeWithText("On this date in earlier years").assertDoesNotExist()
+        compose.onNodeWithText("Old lunch plan", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("New lunch plan", substring = true).assertExists()
     }
 
     @Test
@@ -2398,7 +2887,7 @@ class HistoryScreenDeviceTest {
         waitFor("Numbers mentioned")
         assertFalse(shownLine("First starred line about the pills"))
 
-        compose.onNodeWithText("To starred lines (2)").performClick()
+        compose.onNodeWithText("To starred lines (2)").assertIsDisplayed().performClick()
         compose.waitUntil(5_000) { shownLine("First starred line about the pills") }
         assertFalse(shownLine("The line just before the first star"))
 
@@ -2409,6 +2898,9 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("Next starred (2 of 2)").performClick()
         compose.waitUntil(5_000) { shownLine("First starred line about the pills") }
         compose.onNodeWithText("Next starred (1 of 2)").assertExists()
+        compose.onNodeWithContentDescription("Previous starred line").assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { shownLine("Second starred line about the pharmacy") }
+        compose.onNodeWithText("Next starred (2 of 2)").assertExists()
     }
 
     @Test
@@ -2417,8 +2909,8 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor("Copy test opening line")
         compose.onNodeWithText("Copy test opening line", substring = true).performClick()
-        compose.waitUntil(5_000) { shownLine("050 123 4567") }
-        compose.onNodeWithContentDescription("050 123 4567", substring = true).performTouchInput { longClick() }
+        compose.waitUntil(5_000) { shownLine("תתקשרי למרפאה 050 123 4567") }
+        lineNode("תתקשרי למרפאה 050 123 4567").performTouchInput { longClick() }
         compose.onNodeWithText("Copy").performClick()
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("תתקשרי למרפאה 050 123 4567") }
 
@@ -2485,9 +2977,18 @@ class HistoryScreenDeviceTest {
 
     private fun offsetHere(at: Double) = ZoneId.systemDefault().rules.getOffset(Instant.ofEpochMilli((at * 1_000).toLong())).totalSeconds
 
+    // A starred line has the same spoken jump action as a number shortcut.
+    private val numberShortcut = hasTestTag("history-number-shortcut")
+
+    private fun spokenLine(text: String) =
+        (hasContentDescription(text, substring = true) or hasText(text, substring = true)) and numberShortcut.not()
+
+    private fun lineNode(text: String) =
+        if (compose.onAllNodes(spokenLine(text)).fetchSemanticsNodes().size > 1) compose.onNode(spokenLine(text) and hasClickAction().not())
+        else compose.onNode(spokenLine(text))
+
     private fun shownLine(text: String) =
-        compose.onAllNodesWithContentDescription(text, substring = true).fetchSemanticsNodes().isNotEmpty() &&
-            compose.onNodeWithContentDescription(text, substring = true).isDisplayed()
+        compose.onAllNodes(spokenLine(text)).fetchSemanticsNodes().isNotEmpty() && lineNode(text).isDisplayed()
 
     private fun waitFor(text: String) = compose.waitUntil(5_000) {
         compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -2626,13 +3127,23 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor("Device history line to delete")
         compose.onNodeWithText("Device history line to delete", substring = true).performClick()
-        compose.onNodeWithText("Delete").performClick()
+        // The conversation is read off the main thread, which waitForIdle
+        // doesn't wait for: its buttons appear once it has been read.
+        openConversationAction("Delete")
         compose.onNodeWithText("Delete this conversation?").assertExists()
         compose.onNodeWithText("Cancel").performClick()
         assertNotNull(store.load(id))
 
-        compose.onNodeWithText("Delete").performClick()
+        openConversationAction("Delete")
         compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+        // The file is deleted off the main thread, the conversation closes a
+        // moment after, and the list then reads the conversations again off
+        // the main thread too: wait for that list, not for the file.
+        compose.waitUntil(5_000) { store.load(id) == null }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("History").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("Device history line to delete", substring = true).fetchSemanticsNodes().isEmpty()
+        }
         compose.waitForIdle()
         assertNull(store.load(id))
         compose.onNodeWithText("History").assertExists()

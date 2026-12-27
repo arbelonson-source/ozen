@@ -8,7 +8,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 internal class WhisperLanguageLines(val known: List<String>, val ambiguous: List<String>, val creditPrefixes: List<String>) {
     companion object {
-        private val byLanguage: Map<String, WhisperLanguageLines> by lazy { load() }
+        private val byLanguage: Map<String, WhisperLanguageLines> by ReadOnce { load() }
 
         fun lines(language: UILanguage?): WhisperLanguageLines? = language?.let { byLanguage[it.rawValue] }
 

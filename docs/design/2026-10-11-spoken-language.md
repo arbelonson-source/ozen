@@ -1,5 +1,10 @@
 # Choosing the spoken language
 
+> This records the October 2026 design. Both apps now let you choose the
+> [spoken language during setup](../getting-started.md#the-first-launch)
+> or in Settings. Android can also
+> [download Ozen Turbo Hebrew](../../README.md#installing-on-android).
+
 Started 11 October 2026. Ozen has captioned Hebrew speech only. This plan
 lets the person choose the language people around them speak, on first
 launch and later in Settings, on the iPhone and on Android.

@@ -19,7 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -105,19 +104,29 @@ private fun RowLayout(
         val trailingM = measurables.firstOrNull { it.layoutId == "trailing" }
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val iconP = iconM?.measure(loose)
-        var used = if (iconP != null) iconP.width + gap else 0
-        // The title keeps its longest word whole; the value takes what is left and wraps.
-        val titleFloor = titleM.minIntrinsicWidth(constraints.maxHeight).coerceAtMost(constraints.maxWidth - used)
-        val trailingP = trailingM?.measure(loose.copy(maxWidth = (constraints.maxWidth - used - titleFloor - gap).coerceAtLeast(0)))
-        if (trailingP != null) used += trailingP.width + gap
-        val titleP = titleM.measure(loose.copy(maxWidth = (constraints.maxWidth - used).coerceAtLeast(0)))
-        val height = maxOf(titleP.height, iconP?.height ?: 0, trailingP?.height ?: 0).coerceAtLeast(constraints.minHeight)
+        val titleStart = if (iconP != null) iconP.width + gap else 0
+        val contentWidth = (constraints.maxWidth - titleStart).coerceAtLeast(0)
+        val titleFloor = titleM.minIntrinsicWidth(constraints.maxHeight).coerceAtMost(contentWidth)
+        val trailingWidth = (contentWidth - titleFloor - gap).coerceAtLeast(0)
+        // Give controls and long translated values their own line when neither can fit beside the title.
+        val stacked = trailingM != null && trailingM.maxIntrinsicWidth(constraints.maxHeight) > trailingWidth
+        val trailingP = trailingM?.measure(loose.copy(maxWidth = if (stacked) contentWidth else trailingWidth))
+        val titleWidth = if (stacked || trailingP == null) contentWidth else contentWidth - trailingP.width - gap
+        val titleP = titleM.measure(loose.copy(maxWidth = titleWidth.coerceAtLeast(0)))
+        val titleHeight = maxOf(titleP.height, iconP?.height ?: 0)
+        val trailingHeight = trailingP?.height ?: 0
+        val stackGap = 8.dp.roundToPx()
+        val contentHeight = if (stacked) titleHeight + stackGap + trailingHeight else maxOf(titleHeight, trailingHeight)
+        val height = contentHeight.coerceAtLeast(constraints.minHeight)
         layout(constraints.maxWidth, height) {
-            fun place(p: Placeable, start: Int) = p.placeRelative(start, (height - p.height) / 2)
-            var x = 0
-            if (iconP != null) { place(iconP, x); x += iconP.width + gap }
-            place(titleP, x)
-            if (trailingP != null) place(trailingP, constraints.maxWidth - trailingP.width)
+            val top = (height - contentHeight) / 2
+            val firstLineHeight = if (stacked) titleHeight else contentHeight
+            iconP?.placeRelative(0, top + (firstLineHeight - iconP.height) / 2)
+            titleP.placeRelative(titleStart, top + (firstLineHeight - titleP.height) / 2)
+            if (trailingP != null) {
+                val y = if (stacked) top + titleHeight + stackGap else top + (contentHeight - trailingHeight) / 2
+                trailingP.placeRelative(constraints.maxWidth - trailingP.width, y)
+            }
         }
     }
 }

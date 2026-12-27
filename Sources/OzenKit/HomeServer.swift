@@ -32,6 +32,7 @@ public enum HomeServer {
     /// and the rest says what came back.
     static let unsupportedLanguage = "the computer's model cannot caption this language"
     static let answeredWronglyPrefix = "the computer answered, but not as expected: "
+    static let busyPrefix = answeredWronglyPrefix + "server said busy"
     /// A kind of answered-wrongly: the secure connection did not match, or something else answers on that port.
     static let secureMismatchPrefix = answeredWronglyPrefix + "secure connection: "
 
@@ -180,6 +181,15 @@ public enum HomeServer {
         why?.kind == .homeServerUnreachable && why?.detail.hasPrefix(answeredWronglyPrefix) == true
     }
 
+    /// Every session on the computer is taken (it keeps sixteen open): the computer is on and fine, and a try a little later gets a place, so it is retried on the usual schedule like any answer the phone did not expect.
+    public static func busy(_ why: EngineUnavailability?) -> Bool {
+        why?.kind == .homeServerUnreachable && why?.detail.hasPrefix(busyPrefix) == true
+    }
+
+    public static func busyText() -> String {
+        tr("המחשב בבית עסוק עם טלפונים אחרים. אוזן תנסה שוב בעוד רגע.", "The home computer is busy with other phones. Ozen tries again in a moment.")
+    }
+
     /// The computer's model cannot caption the chosen language: restarting it or scanning its code again changes nothing, and a retry asks the same question, so only another language, another engine or a new model on the computer helps.
     public static func languageNotCovered(_ why: EngineUnavailability?) -> Bool {
         why?.kind == .homeServerUnreachable && why?.detail == unsupportedLanguage
@@ -205,6 +215,7 @@ public enum HomeServer {
     /// What the caption screen, the cover line and the notice say about a computer that answered wrongly.
     public static func answeredWronglyText(detail: String? = nil) -> String {
         if detail?.hasPrefix(secureMismatchPrefix) == true { return secureMismatchText() }
+        if detail?.hasPrefix(busyPrefix) == true { return busyText() }
         return tr("המחשב ענה, אבל לא כפי שאוזן ציפתה. הפעילו מחדש את אוזן במחשב, או סרקו שוב את קוד ה־QR שלו.", "The computer answered, but not as Ozen expected. Restart Ozen on the computer, or scan its QR code again.")
     }
 
@@ -431,6 +442,31 @@ public struct HomeServerPairing: Sendable, Equatable {
     /// pairs: everything it needs is there, and the computer still checks
     /// the code.
     public init?(url: URL) {
+        guard let pairing = Self.fields(of: url), pairing.linkMayPair else { return nil }
+        self = pairing
+    }
+
+    /// A whole pairing link turned down for where it points, which the
+    /// phone has to say instead of calling it garbled.
+    public static func isRefusedLink(_ url: URL) -> Bool {
+        fields(of: url)?.linkMayPair == false
+    }
+
+    /// Anyone can make a link, so one pairs only over encryption, and with
+    /// the computer's own certificate checked when it is on the home
+    /// network. A .ts.net or internet name has a real certificate instead,
+    /// and a pin on an internet name is refused. "@" and "%" could make the address look
+    /// like a different computer than the one the phone connects to.
+    public var linkMayPair: Bool {
+        guard !address.contains("@"), !address.contains("%"),
+              let url = HomeServer.url(from: address), url.scheme?.lowercased() == "wss",
+              let host = url.host?.lowercased(), !host.isEmpty
+        else { return false }
+        if pin != nil { return HomeServer.isPrivate(host: host) }
+        return host.hasSuffix(".ts.net") || !HomeServer.isPrivate(host: host)
+    }
+
+    private static func fields(of url: URL) -> HomeServerPairing? {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == Self.scheme,
               parts.host?.lowercased() == "pair" || (parts.host == nil && ["pair", "pair/"].contains(parts.path.lowercased())),
@@ -441,7 +477,23 @@ public struct HomeServerPairing: Sendable, Equatable {
         // would drop the check the link asked for. As on Android.
         let pin = parts.queryItems?.first(where: { $0.name == "pin" })
         if let pin, pin.value == nil { return nil }
-        self.init(address: address, code: code, pin: pin?.value)
+        return HomeServerPairing(address: address, code: code, pin: pin?.value)
+    }
+
+    public static func refusedLinkTitle(in language: UILanguage = Localization.language) -> String {
+        tr("אוזן לא השתמשה בקישור הזה", "Ozen didn’t use this link", in: language)
+    }
+
+    public static func refusedLinkText(in language: UILanguage = Localization.language) -> String {
+        tr(
+            "הקישור הזה לא מוביל לחיבור מוצפן ובטוח, ולכן אוזן לא השתמשה בו. אם המחשב הוא שלכם, עדכנו בו את אוזן וסרקו שוב את הקוד שלו.",
+            "This link doesn’t lead to a safely encrypted connection, so Ozen didn’t use it. If the computer is yours, update Ozen on it and scan its code again.",
+            in: language
+        ) + "\n\n" + tr(
+            "אפשר גם להקליד את הכתובת ואת הקוד שמופיעים מתחת לריבוע: בהגדרות, בוחרים ״המחשב בבית״ תחת ״מנוע תמלול״ וממלאים את שתי התיבות.",
+            "You can also type in the address and code shown under the square: in Settings, choose “Home computer” under “Transcription engine” and fill in both boxes.",
+            in: language
+        )
     }
 
     /// The computer's name as a person would recognise it: its host.
@@ -454,8 +506,10 @@ public struct HomeServerPairing: Sendable, Equatable {
         return host.isEmpty || host.contains("%") || !HomeServer.isPrivate(host: host)
     }
 
+    /// Without a pin nothing ties the name to a computer at home (anyone
+    /// can name a .ts.net computer), so the warning is the internet one.
     public func confirmationText(in language: UILanguage = Localization.language) -> String {
-        if isOutsideHome {
+        if isOutsideHome || pin == nil {
             let shown = language.isRightToLeft ? "\u{2066}\(address)\u{2069}" : address
             return tr(
                 "המחשב הזה לא ברשת הביתית שלכם: קול השיחות שלכם יישלח דרך האינטרנט אל %1. התחברו רק אם הגדרתם את המחשב הזה בעצמכם.",
@@ -465,8 +519,8 @@ public struct HomeServerPairing: Sendable, Equatable {
             )
         }
         return tr(
-            "כדי ליצור כתוביות, הקול יישלח למחשב שאת הקוד שלו סרקתם עכשיו (%1, כמו שכתוב בדף שלו). התחברו רק אם זה מחשב שלכם או של המשפחה.",
-            "For captions, the audio will go to the computer whose code you just scanned (%1, as shown on its page). Only connect if it’s your own or your family’s computer.",
+            "הקישור הזה שולח את הקול לכתוביות למחשב %1. התחברו רק אם סרקתם אותו עכשיו בדף הצימוד של מחשב שלכם או של המשפחה, והדף מציג את אותו השם.",
+            "This link sends the sound for captions to the computer %1. Only connect if you just scanned it on the pairing page of your own or your family’s computer, and that page shows the same name.",
             args: ["\(computerName)"],
             in: language
         )
@@ -491,6 +545,7 @@ public enum HomeServerCheck: Sendable, Equatable {
     case notSetUp
     case needsEncryptedAddress
     case answeredWrongly
+    case busy
     case secureMismatch
     case languageNotCovered
 
@@ -512,6 +567,7 @@ public enum HomeServerCheck: Sendable, Equatable {
                 case HomeServer.needsEncryption: self = .needsEncryptedAddress
                 case HomeServer.unsupportedLanguage: self = .languageNotCovered
                 case let detail where detail.hasPrefix(HomeServer.secureMismatchPrefix): self = .secureMismatch
+                case let detail where detail.hasPrefix(HomeServer.busyPrefix): self = .busy
                 case let detail where detail.hasPrefix(HomeServer.answeredWronglyPrefix): self = .answeredWrongly
                 default: self = .unreachable
                 }
@@ -522,7 +578,7 @@ public enum HomeServerCheck: Sendable, Equatable {
 }
 
 public enum HomeServerMessage: Sendable, Equatable {
-    case ready(model: String)
+    case ready(model: String, release: String? = nil)
     case refused(code: String, detail: String)
     case reportSaved(name: String)
     case text(utterance: Int, text: String, isFinal: Bool, confidence: Float?, segments: [WhisperSegmentSummary]?)
@@ -534,7 +590,7 @@ public enum HomeServerMessage: Sendable, Equatable {
         else { return nil }
         switch type {
         case "ready":
-            self = .ready(model: object["model"] as? String ?? "")
+            self = .ready(model: object["model"] as? String ?? "", release: object["server"] as? String)
         case "error":
             self = .refused(code: object["code"] as? String ?? "", detail: object["detail"] as? String ?? "")
         case "report_saved":

@@ -691,6 +691,22 @@ class TranscriptHistoryWriterTest {
         permissions(file, "rw-------")
     }
 
+    @Test
+    fun `clearing the name of a conversation waiting for room clears it when it is written, not restores the old one`() = withWriterDirectory { dir ->
+        val store = TranscriptHistoryStore(dir)
+        val writer = TranscriptHistoryWriter(store, SerialQueue("test.clear-name-waiting"))
+        val named = record(UUID.randomUUID(), 2, true).copy(title = "Old name")
+        writer.saveNow(named)
+        permissions(dir, "r-x------")
+        assertFalse(writer.saveNow(named.copy(title = null)))
+        assertTrue(writer.renameNow(named.id, ""), "the cleared name waits with the conversation")
+        permissions(dir, "rwx------")
+        writer.saveNow(record(UUID.randomUUID(), 1, true))
+        val saved = assertNotNull(store.load(named.id), "the conversation is still there after the name is cleared")
+        assertEquals(named.segments, saved.segments)
+        assertNull(saved.title)
+    }
+
     // A fix that only read the file put its own outcome in place of a save
     // that had really failed: a read error, or none at all for a line that
     // was gone, and the warning went while the phone was still full.
@@ -1298,5 +1314,29 @@ class TranscriptHistoryWriterTest {
         assertEquals(1, madeOn.size)
         assertTrue(Thread.currentThread() !in madeOn)
         assertEquals(3, store.load(first.id)?.segments?.size)
+    }
+
+    @Test
+    fun `a record that cannot be made on the queue is reported without crashing, and the next save still works`() = withWriterDirectory { dir ->
+        val store = TranscriptHistoryStore(dir)
+        val queue = SerialQueue("test.writer")
+        val writer = TranscriptHistoryWriter(store, queue)
+        val first = record(UUID.randomUUID(), 1, false)
+        val uncaught = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, error -> uncaught += error }
+        try {
+            writer.saveInBackground { throw IllegalStateException("secret conversation words") }
+            writer.waitUntilIdle()
+            assertTrue(uncaught.isEmpty(), "the queue's thread must not die: $uncaught")
+            val reason = assertNotNull(writer.lastFailure)
+            assertFalse(reason.contains("secret"))
+            writer.saveInBackground { first }
+            writer.waitUntilIdle()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+        }
+        assertNull(writer.lastFailure)
+        assertEquals(1, store.load(first.id)?.segments?.size)
     }
 }

@@ -11,9 +11,12 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -56,6 +59,98 @@ class HomeServerEngineTest {
         approvalSeconds = approvalSeconds,
         timeSource = testScheduler.timeSource,
     )
+
+    @Test
+    fun `an engine built for the previous computer never sends a replacement computers code`() = runTest {
+        val socket = socket(READY)
+        var code = "oldcode"
+        val previous = HomeServerEngine(
+            address = "wss://old.tail.ts.net",
+            token = { code },
+            connector = ScriptedConnector(socket),
+            timeSource = testScheduler.timeSource,
+        )
+        code = "newcode"
+        assertEquals(EngineAvailability.Available, previous.checkAvailability("he"))
+        assertTrue(socket.sentTexts.first().contains("oldcode"), "the previous computer received the replacement code")
+    }
+
+    @Test
+    fun `a code deleted while the check was still connecting is not sent`() = runTest {
+        val socket = socket(READY)
+        var code: String? = "oldcode"
+        val engine = HomeServerEngine(
+            address = "10.0.0.5",
+            token = { code },
+            connector = object : HomeServerConnecting {
+                override suspend fun open(url: java.net.URI): HomeServerSocket = socket.also { code = null }
+            },
+            timeSource = testScheduler.timeSource,
+        )
+        val answer = engine.checkAvailability("he")
+        assertTrue(socket.sentTexts.none { it.contains("oldcode") }, "the deleted code was sent: ${socket.sentTexts}")
+        assertEquals(HomeServerCheck.NotSetUp, HomeServerCheck.of(answer, 0.0))
+    }
+
+    @Test
+    fun `a code deleted after the connection was handed back but before it finished opening is not sent`() = runTest {
+        val scripted = socket(READY)
+        val ready = CompletableDeferred<Unit>()
+        val socket = object : HomeServerSocket by scripted {
+            override suspend fun opened() = ready.await()
+
+            override suspend fun send(text: String) {
+                ready.await()
+                scripted.send(text)
+            }
+        }
+        var code: String? = "oldcode"
+        val engine = HomeServerEngine(
+            address = "10.0.0.5",
+            token = { code },
+            connector = object : HomeServerConnecting {
+                override suspend fun open(url: java.net.URI): HomeServerSocket = socket
+            },
+            timeSource = testScheduler.timeSource,
+        )
+        val answer = async { engine.checkAvailability("he") }
+        runCurrent()
+        code = null
+        ready.complete(Unit)
+        val check = HomeServerCheck.of(answer.await(), 0.0)
+        assertTrue(scripted.sentTexts.none { it.contains("oldcode") }, "the deleted code was sent: ${scripted.sentTexts}")
+        assertEquals(HomeServerCheck.NotSetUp, check)
+    }
+
+    @Test
+    fun `what release the computer says it runs reaches the app at each hello, and an old one saying none too`() = runTest {
+        val stamped = """{"type":"ready","model":"ivrit","version":1,"server":"v0.4.130"}"""
+        for ((reply, expected) in listOf(stamped to "v0.4.130", READY to null)) {
+            val heard = mutableListOf<Pair<String, String?>>()
+            val engine = HomeServerEngine(
+                address = "10.0.0.5",
+                token = { "1234" },
+                connector = ScriptedConnector(socket(reply)),
+                timeSource = testScheduler.timeSource,
+                onRelease = { address, release -> heard.add(address to release) },
+            )
+            assertNull(engine.checkAvailability("he").unavailability)
+            assertEquals(listOf("10.0.0.5" to expected), heard)
+        }
+    }
+
+    @Test
+    fun `a computer that refuses the code says nothing about its release`() = runTest {
+        val heard = mutableListOf<String?>()
+        HomeServerEngine(
+            address = "10.0.0.5",
+            token = { "1234" },
+            connector = ScriptedConnector(socket("""{"type":"error","code":"unauthorized","detail":""}""")),
+            timeSource = testScheduler.timeSource,
+            onRelease = { _, release -> heard.add(release) },
+        ).checkAvailability("he")
+        assertTrue(heard.isEmpty())
+    }
 
     @Test
     fun `a hello that never finishes sending (a computer gone to sleep mid-connect) gives up within the handshake wait, not the system's minute`() = runTest {
@@ -126,10 +221,26 @@ class HomeServerEngineTest {
     }
 
     @Test
+    fun `a computer with every session taken is said to be busy, not to have answered wrongly, and is retried`() = runTest {
+        val availability = engine(socket("""{"type":"error","code":"busy","detail":""}""")).checkAvailability("he")
+        assertEquals(HomeServerCheck.Busy, HomeServerCheck.of(availability, 0.1))
+        val why = assertIs<EngineAvailability.Unavailable>(availability).why
+        assertEquals(EngineUnavailability.Kind.HomeServerUnreachable, why.kind)
+        assertTrue(HomeServer.busy(why))
+        assertFalse(HomeServer.busy(EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, "no answer")))
+        assertEquals(AutoRecoveryPolicy.Schedule.Glitch, AutoRecoveryPolicy.schedule(PipelineFailure(PipelineFailure.Kind.EngineUnavailable, "", why)))
+        Localization.withLanguage(UILanguage.English) {
+            val text = "The home computer is busy with other phones. Ozen tries again in a moment."
+            assertEquals(text, HomeServer.answeredWronglyText(why.detail))
+            assertEquals(text, HomeServer.busyText())
+            assertEquals("$text · Tap to pause", HomeServer.addressCoverDetail(why.detail))
+        }
+    }
+
+    @Test
     fun `a computer that turns the phone away for any reason but the code, or answers something else, is not answering, only a refused code needs a person`() = runTest {
         for (reply in listOf(
             """{"type":"error","code":"bad_request","detail":"hello expected"}""",
-            """{"type":"error","code":"busy","detail":""}""",
             """{"type":"text","utterance":0,"text":"שלום","final":false}""",
             """{"type":"report_saved","name":"report.txt"}""",
             "not json",
@@ -145,7 +256,6 @@ class HomeServerEngineTest {
     fun `a computer that answered with an error code or something else is told apart from one that did not answer, and is still retried`() = runTest {
         for (reply in listOf(
             """{"type":"error","code":"bad_request","detail":"hello expected"}""",
-            """{"type":"error","code":"busy","detail":""}""",
             """{"type":"report_saved","name":"report.txt"}""",
             "not json",
         )) {

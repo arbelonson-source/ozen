@@ -27,6 +27,9 @@ sealed class PhoneCheckState {
 }
 
 object PhoneModelChoice {
+    fun canRetry(switching: PhoneModelSwitch, language: UILanguage): Boolean =
+        switching is PhoneModelSwitch.Failed && PhoneModelCatalog.offered(language).any { it.file == switching.file }
+
     enum class Plan { UseNow, DownloadFirst }
 
     fun plan(chosen: PhoneModel, running: PhoneModel, installed: Set<String>): Plan =

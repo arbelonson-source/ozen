@@ -88,7 +88,10 @@ private val talk = (
  * The bytes the caption screen's state and the lock screen's lines
  * allocate on this thread for each word, counted by the JVM rather than
  * timed, after words that warm the same path up. The lists of lines are
- * made before counting starts, as the pipeline makes them.
+ * made before counting starts, as the pipeline makes them. The fewest of
+ * several counts is taken: something made once by chance in one count (a
+ * class set up, a table grown) adds to that count alone, while a cost at
+ * every word is in all of them.
  */
 private fun bytesPerWord(
     lines: Int,
@@ -96,7 +99,11 @@ private fun bytesPerWord(
     word: (Int) -> String = { "word${it + 1}" },
     warmUp: Int = 200,
     counted: Int = 100,
-): Long {
+): Long = (1..SAMPLES).minOf { bytesPerWordOnce(lines, lineWords, word, warmUp, counted) }
+
+private const val SAMPLES = 5
+
+private fun bytesPerWordOnce(lines: Int, lineWords: Int, word: (Int) -> String, warmUp: Int, counted: Int): Long {
     CaptionState.clear()
     val world = World(lines)
     show(world, world.lines, now = 1.0)

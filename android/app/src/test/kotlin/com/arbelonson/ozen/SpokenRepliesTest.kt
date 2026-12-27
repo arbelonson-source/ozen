@@ -1,6 +1,7 @@
 package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.SpeakingOutput
 import com.arbelonson.ozen.core.UILanguage
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,6 +41,48 @@ class SpokenRepliesTest {
     private fun TestScope.settle() {
         advanceTimeBy(400)
         runCurrent()
+    }
+
+    @Test
+    fun `a reply the voice could not say is shown as not spoken until the next reply or a stop`() = runTest {
+        val replies = SpokenReplies(voice, this, captions)
+        assertFalse(replies.notSpoken.value)
+        replies.speak("Two pills after dinner", rate = 0.45f)
+        voice.engineFailed()
+        assertTrue(replies.notSpoken.value)
+        replies.speak("Two pills after dinner", rate = 0.45f)
+        assertFalse(replies.notSpoken.value)
+        voice.engineFailed()
+        replies.stop()
+        assertFalse(replies.notSpoken.value)
+    }
+
+    @Test
+    fun `the not spoken notice goes when the person dismisses it`() = runTest {
+        val replies = SpokenReplies(voice, this, captions)
+        replies.speak("Two pills after dinner", rate = 0.45f)
+        voice.engineFailed()
+        assertTrue(replies.notSpoken.value)
+        replies.dismissNotSpoken()
+        assertFalse(replies.notSpoken.value)
+    }
+
+    @Test
+    fun `try again says the reply that failed again, as it was asked for`() = runTest {
+        val replies = SpokenReplies(voice, this, captions)
+        replies.speak("Two pills after dinner", rate = 0.45f)
+        voice.engineFailed()
+        assertTrue(replies.speakAgain())
+        assertEquals(listOf("Two pills after dinner", "Two pills after dinner"), voice.said)
+        assertEquals(listOf(0.45f, 0.45f), voice.rates)
+        assertFalse(replies.notSpoken.value)
+    }
+
+    @Test
+    fun `try again with nothing said before says nothing`() = runTest {
+        val replies = SpokenReplies(voice, this, captions)
+        assertFalse(replies.speakAgain())
+        assertEquals(emptyList(), voice.said)
     }
 
     @Test
@@ -163,5 +206,42 @@ class SpokenRepliesTest {
         val replies = SpokenReplies(voice, this, captions)
         Localization.withLanguage(UILanguage.English) { replies.askToRepeat(rate = 0.5f) }
         assertEquals(listOf("Sorry, could you say that again?"), voice.said)
+    }
+
+    @Test
+    fun `over Bluetooth captions wait for the audio to drain before coming back`() = runTest {
+        val replies = SpokenReplies(voice, this, captions, route = { SpeakingOutput.Kind.Bluetooth })
+        replies.speak("Hello", rate = 0.45f)
+        voice.finish()
+        settle()
+        assertEquals(0, captions.resumes)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(1, captions.resumes)
+    }
+
+    @Test
+    fun `a reply the voice refuses brings captions back at once, without the Bluetooth wait`() = runTest {
+        val replies = SpokenReplies(voice, this, captions, route = { SpeakingOutput.Kind.Bluetooth })
+        voice.refuses = true
+        replies.speak("Hello", rate = 0.45f)
+        assertEquals(1, captions.pauses)
+        runCurrent()
+        assertEquals(1, captions.resumes)
+    }
+
+    @Test
+    fun `a reply refused while the last one is still settling leaves captions waiting for that settle`() = runTest {
+        val replies = SpokenReplies(voice, this, captions, now = { testScheduler.currentTime })
+        replies.speak("Hello", rate = 0.45f)
+        voice.finish()
+        advanceTimeBy(100)
+        voice.refuses = true
+        replies.speak("Thank you", rate = 0.45f)
+        runCurrent()
+        assertEquals(0, captions.resumes)
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(1, captions.resumes)
     }
 }

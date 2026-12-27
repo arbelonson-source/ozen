@@ -228,6 +228,18 @@ class SoundEventsTest {
     }
 
     @Test
+    fun `a carbon monoxide alarm is a critical sound with its own name and cooldown, alerting on its first reading`() {
+        val event = SoundEventCatalog.event("carbon_monoxide_alarm")
+        assertNotNull(event)
+        assertEquals(SoundEvent.Importance.Critical, event.importance)
+        assertEquals("carbon_monoxide_alarm", event.cooldownKey)
+        assertTrue(event in SoundEventCatalog.listed)
+        val policy = SoundEventPolicy(SoundAlertPreferences(minimumImportance = SoundEvent.Importance.Critical))
+        assertEquals("carbon_monoxide_alarm", policy.evaluate(reading("carbon_monoxide_alarm", confidence = 0.9, at = 100.0))?.event?.identifier)
+        assertEquals("smoke_detector", policy.evaluate(reading("smoke_detector", confidence = 0.9, at = 101.0))?.event?.identifier)
+    }
+
+    @Test
     fun `a lone spike from the TV or kitchen clatter that's never confirmed never alerts`() {
         val policy = SoundEventPolicy()
         val spike = policy.evaluate(reading("boiling", confidence = 0.65, at = 100.0))

@@ -91,6 +91,20 @@ struct PhasePresentationTests {
         #expect(plain.detail?.contains("לכתוביות כבר עכשיו") == false)
     }
 
+    @Test("captions from the starter model while the chosen model downloads say so, not that the built-in recognition writes them")
+    func coveringWithTheStarter() {
+        func covering(gettingReady: Bool) -> PhasePresentation {
+            PhasePresentation(phase: .listening, engine: .whisperKit, interruptedBySystem: false, coveringForCloud: true, coveredEngine: .whisperKit, coverReason: .waitingForWiFi, modelGettingReady: gettingReady, starterCover: true)
+        }
+        for status in [covering(gettingReady: false), covering(gettingReady: true)] {
+            #expect(status.tint == .green && status.action == .pause)
+            #expect(status.detail?.contains("מודל התחלה קטן") == true)
+            #expect(status.detail?.contains("המובנה בטלפון") == false)
+        }
+        #expect(covering(gettingReady: false).detail?.contains("Wi\u{2011}Fi") == true)
+        #expect(covering(gettingReady: true).detail?.contains("בהכנה") == true)
+    }
+
     @Test("captions from the built-in recognition while the model waits say so, not that the cloud is down")
     func coveringForTheWaitingModel() {
         func covering(gettingReady: Bool) -> PhasePresentation {
@@ -269,6 +283,10 @@ struct PhasePresentationTests {
         let speaking = PhasePresentation(phase: .paused, engine: .whisperKit, interruptedBySystem: false, pausedForSpeech: true)
         #expect(speaking.title == "הטלפון מדבר")
         #expect(speaking.action == .stopSpeaking)
+        #expect(speaking.actionLabel == "עצירת הדיבור")
+        #expect(speaking.actionImage == "stop.fill")
+        #expect(speaking.stateDetail == "הכתוביות ימשיכו לבד כשהטלפון יסיים לדבר")
+        #expect(speaking.detail?.contains("הקישו כדי לעצור אותו") == true)
         let byHand = PhasePresentation(phase: .paused, engine: .whisperKit, interruptedBySystem: false)
         #expect(byHand.title == "מושהה")
         #expect(byHand.detail == "הקישו כדי להמשיך")
@@ -328,6 +346,21 @@ struct PhasePresentationTests {
             interruptedBySystem: false
         )
         #expect(presentation.action == .openSystemSettings)
+    }
+
+    @Test("speech recognition blocked by Screen Time or whoever manages the phone says so, and is not sent to Settings where it can't be allowed")
+    func speechRecognitionBlocked() {
+        let blocked = PhasePresentation(phase: failure(EngineUnavailability.speechRecognitionRestricted), engine: .appleSpeech, interruptedBySystem: false)
+        #expect(blocked.action == .retry)
+        #expect(blocked.title == "זיהוי הדיבור חסום בטלפון הזה")
+        #expect(blocked.detail == "אשרו אותו ב״זמן מסך״, או בקשו ממי שמנהל את הטלפון · הקישו כדי לנסות שוב")
+        #expect(!blocked.isBusy)
+
+        let turnedDown = EngineUnavailability(kind: .permissionDenied, detail: "Speech recognition authorization status: 1")
+        let denied = PhasePresentation(phase: failure(turnedDown), engine: .appleSpeech, interruptedBySystem: false)
+        #expect(denied.action == .openSystemSettings)
+        #expect(denied.title == "אין אישור לזיהוי דיבור")
+        #expect(denied.detail == "הקישו כדי לפתוח את הגדרות המכשיר ולאשר גישה")
     }
 
     @Test("listening pauses on tap, a download shows its progress")
@@ -496,10 +529,14 @@ struct PhasePresentationTests {
 
     @Test("a computer that answered wrongly is named on the screen and in the cover line, and still retried")
     func answeredWronglyOnScreen() {
-        let why = EngineUnavailability(kind: .homeServerUnreachable, detail: HomeServer.answeredWronglyPrefix + "server said busy")
+        let why = EngineUnavailability(kind: .homeServerUnreachable, detail: HomeServer.answeredWronglyPrefix + "server said bad_request hello expected")
         let shown = PhasePresentation(phase: failure(why), engine: .homeServer, interruptedBySystem: false)
         #expect(shown.title == HomeServer.answeredWronglyText())
         #expect(shown.action == .retry)
+        let busy = EngineUnavailability(kind: .homeServerUnreachable, detail: HomeServer.busyPrefix + " ")
+        let busyShown = PhasePresentation(phase: failure(busy), engine: .homeServer, interruptedBySystem: false)
+        #expect(busyShown.title == HomeServer.busyText())
+        #expect(busyShown.action == .retry)
         let covering = PhasePresentation(phase: .listening, engine: .whisperKit, interruptedBySystem: false, coveringForCloud: true, coveredEngine: .homeServer, coverReason: .homeServerUnreachable, coverDetail: why.detail)
         #expect(covering.detail == HomeServer.addressCoverDetail(detail: why.detail))
         let backup = PhasePresentation(phase: failure(why), engine: .homeServer, interruptedBySystem: false, offerBackup: true)

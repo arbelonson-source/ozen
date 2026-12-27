@@ -28,7 +28,7 @@ public struct KeywordAlert: Codable, Sendable, Equatable, Identifiable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
         phrase = try container.decode(String.self, forKey: .phrase)
-        isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        isEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .isEnabled)) ?? true
     }
 }
 
@@ -72,10 +72,58 @@ public enum HebrewText {
     /// `separatingJoiners` to turn into a space rather than silently
     /// vanishing and fusing the two halves together.
     public static func stripNiqqud(_ text: String) -> String {
-        let withoutNiqqud = text.unicodeScalars.filter { scalar in
+        let withoutNiqqud = splittingPresentationForms(text).unicodeScalars.filter { scalar in
             !((0x0591...0x05C7).contains(scalar.value) && scalar.properties.generalCategory == .nonspacingMark)
         }
         return String(String.UnicodeScalarView(withoutNiqqud))
+    }
+
+    /// A letter with its points written as one presentation-form character
+    /// (a shin with its dot, a dalet with a dagesh, as a PDF or a word
+    /// processor pastes them) becomes the letter and its points again, so
+    /// `stripNiqqud` can take the points off.
+    static func splittingPresentationForms(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { (0xFB1D...0xFB4E).contains($0.value) }) else { return text }
+        var split = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if (0xFB1D...0xFB4E).contains(scalar.value) {
+                split.append(contentsOf: String(scalar).decomposedStringWithCanonicalMapping.unicodeScalars)
+            } else {
+                split.append(scalar)
+            }
+        }
+        return String(split)
+    }
+
+    static let ordinaryToFinalLetter: [Unicode.Scalar: Unicode.Scalar] = ["כ": "ך", "מ": "ם", "נ": "ן", "פ": "ף", "צ": "ץ"]
+    static let finalToOrdinaryLetter: [Unicode.Scalar: Unicode.Scalar] = ["ך": "כ", "ם": "מ", "ן": "נ", "ף": "פ", "ץ": "צ"]
+
+    static func isHebrewLetter(_ scalar: Unicode.Scalar) -> Bool { (0x05D0...0x05EA).contains(scalar.value) }
+
+    static func hasFinalLetterCandidate(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x05DA...0x05E6).contains($0.value) }
+    }
+
+    /// Each Hebrew word with its letters in the form the spelling rule gives:
+    /// the final kaf, mem, nun, pe and tsadi only at the end of a word, the
+    /// ordinary ones everywhere else. A name typed with an ordinary letter at
+    /// its end, or a caption that writes one, is then the same string as the
+    /// proper spelling, while a longer word ("Dani" for "Dan") stays another
+    /// word. A letter standing alone is left as it is.
+    static func restoringFinalLetters(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { (0x05DA...0x05E6).contains($0.value) }) else { return text }
+        let scalars = Array(text.unicodeScalars)
+        var restored = String.UnicodeScalarView()
+        for (index, scalar) in scalars.enumerated() {
+            let ordinary = finalToOrdinaryLetter[scalar] ?? scalar
+            guard index > 0, isHebrewLetter(scalars[index - 1]), let final = ordinaryToFinalLetter[ordinary] else {
+                restored.append(scalar)
+                continue
+            }
+            let continues = index + 1 < scalars.count && isHebrewLetter(scalars[index + 1])
+            restored.append(continues ? ordinary : final)
+        }
+        return String(restored)
     }
 
     /// Invisible marks that only steer which way text runs: the
@@ -119,6 +167,12 @@ public enum HebrewText {
     /// "احمد" or "Алена", and the captions spell "José", "أحمد" and
     /// "Алёна", so the alert stayed silent all conversation.
     public static func normalize(_ text: String) -> String {
+        restoringFinalLetters(typedSpelling(text))
+    }
+
+    /// `normalize` as the word was typed: the same folding, but each letter
+    /// keeps the form it was written in, so "ומ" is still a vav and a mem.
+    static func typedSpelling(_ text: String) -> String {
         foldingAccents(normalizeKeepingAccents(text))
     }
 
@@ -156,15 +210,33 @@ public enum HebrewText {
             default: keep = true
             }
             guard keep else { continue }
-            switch scalar {
-            case "أ", "إ", "آ": folded.append("ا")
-            case "ى": folded.append("ي")
-            case "ة": folded.append("ه")
-            default: folded.append(scalar)
-            }
+            folded.append(foldedLetter(scalar, mergingEndings: true))
             previous = scalar
         }
         return String(folded).precomposedStringWithCanonicalMapping
+    }
+
+    /// The letters a name is spelled two ways in, written as one: the Arabic
+    /// alefs with hamza, madda or wasla as a plain alef, a hamza on waw or ya as the
+    /// plain letter, the Turkish dotless i as i, the Greek final sigma as the plain sigma,
+    /// `mergingEndings` also the
+    /// alef maqsura as ya and ta marbuta as ha. Shared by alert words and
+    /// word fixes, as on Android.
+    static func foldedLetter(_ scalar: Unicode.Scalar, mergingEndings: Bool) -> Unicode.Scalar {
+        switch scalar {
+        case "أ", "إ", "آ", "ٱ": return "ا"
+        case "ؤ": return "و"
+        case "ئ": return "ي"
+        case "ı": return "i"
+        case "ς": return "σ"
+        case "ى" where mergingEndings: return "ي"
+        case "ة" where mergingEndings: return "ه"
+        default: return scalar
+        }
+    }
+
+    static func foldingLetters(_ text: String, mergingEndings: Bool) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.map { foldedLetter($0, mergingEndings: mergingEndings) }))
     }
 
     /// "على" ("on"), among the commonest words in Arabic, folds to "علي",
@@ -457,7 +529,7 @@ public enum HebrewText {
         let core = normalize(String(String.UnicodeScalarView(scalars[..<markerIndex])))
         let ending = normalize(String(String.UnicodeScalarView(scalars[scalars.index(after: markerIndex)...])))
         guard ending == "ה", core.count > 2, core.hasSuffix("ל") else { return [core] }
-        return [core, String(core.dropLast())]
+        return [core, normalize(String(core.dropLast()))]
     }
 
     /// A short, closed list of affectionate nicknames and alternate
@@ -592,6 +664,10 @@ public enum HebrewText {
     /// one of the attached prepositions ("le-savta'le", "to grandma'le").
     public static func stripAttachedPrefixOrVariant(rawWord: String, normalizedWord: String, leaving stem: String) -> Bool {
         if stripAttachedPrefix(from: normalizedWord, leaving: stem) { return true }
+        if hasFinalLetterCandidate(splittingPresentationForms(rawWord)) {
+            let typed = typedSpelling(rawWord)
+            if typed != normalizedWord, stripAttachedPrefix(from: typed, leaving: stem) { return true }
+        }
         // A word with a mark in it can still be a listed nickname: the
         // closing quote of a quoted 'savtush' stopped it being looked up.
         if diminutiveCores(rawWord).contains(where: { stripAttachedPrefix(from: $0, leaving: stem) }) { return true }

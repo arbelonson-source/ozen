@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.CloudKeyCheck
 import com.arbelonson.ozen.core.CloudSpeechError
 import com.arbelonson.ozen.core.cloudKeyWasRejected
+import com.arbelonson.ozen.core.cloudSecureLinkFailed
 import com.arbelonson.ozen.core.cloudTimedOut
 import com.arbelonson.ozen.core.DamagedModelNotice
 import com.arbelonson.ozen.core.CaptionProblemText
@@ -138,6 +140,7 @@ class PhasePresentation private constructor(
             "key" -> Icons.Rounded.Key
             "creditcard" -> Icons.Rounded.CreditCard
             "clock" -> Icons.Rounded.Schedule
+            "lock.slash" -> Icons.Rounded.Lock
             "desktopcomputer.trianglebadge.exclamationmark" -> Icons.Rounded.Computer
             else -> if (tint == PhaseTint.Problem) Icons.Rounded.ErrorOutline else Icons.Rounded.Warning
         }
@@ -159,6 +162,7 @@ class PhasePresentation private constructor(
         get() {
             val detail = detail ?: return null
             if (action == Action.None) return detail
+            if (action == Action.StopSpeaking) return detail.substringBefore(" · ")
             val hints = listOf(
                 tr("הקישו כדי להשהות", "Tap to pause"),
                 tr("הקישו כדי להמשיך", "Tap to continue"),
@@ -213,6 +217,7 @@ class PhasePresentation private constructor(
             spokenLanguage: UILanguage = UILanguage.Hebrew,
             pausedForRecording: Boolean = false,
             soundAlertsPaused: Boolean = false,
+            coveredByStarterModel: Boolean = false,
         ): PhasePresentation {
             // Only captions the call interrupted come back when it ends: ones
             // paused or stopped by hand stay that way, and saying they would
@@ -282,7 +287,7 @@ class PhasePresentation private constructor(
                     isBusy = true,
                 )
 
-                PipelinePhase.Listening -> listening(engine, coveringForCloud, coveredEngine, coverReason, network, modelGettingReady, modelJustReady, coverDetail, spokenLanguage)
+                PipelinePhase.Listening -> listening(engine, coveringForCloud, coveredEngine, coverReason, network, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, coveredByStarterModel)
 
                 PipelinePhase.Paused ->
                     if (pausedForSpeech) {
@@ -321,6 +326,7 @@ class PhasePresentation private constructor(
             modelJustReady: Boolean,
             coverDetail: String?,
             spokenLanguage: UILanguage,
+            coveredByStarterModel: Boolean,
         ): PhasePresentation {
             fun listening(detail: String, action: Action) = PhasePresentation(
                 title = tr("מאזינה", "Listening"),
@@ -343,6 +349,10 @@ class PhasePresentation private constructor(
                     coverReason == EngineUnavailability.Kind.HomeServerUnreachable &&
                     HomeServer.languageCoverDetail(coverDetail, spokenLanguage) != null ->
                     listening(HomeServer.languageCoverDetail(coverDetail, spokenLanguage)!!, Action.Pause)
+
+                coveringForCloud && coveredEngine == TranscriptionEngineKind.HomeServer &&
+                    coverReason == EngineUnavailability.Kind.HomeServerUnreachable && coverDetail == HomeServer.CODE_NOT_OPENED ->
+                    listening(HomeServer.codeNotOpenedTitle() + " · " + tr("הקישו כדי להשהות", "Tap to pause"), Action.Pause)
 
                 coveringForCloud && coveredEngine == TranscriptionEngineKind.HomeServer ->
                     listening(
@@ -385,6 +395,16 @@ class PhasePresentation private constructor(
 
                 // The phone's built-in recognition writes the captions until the
                 // chosen model, still to download, is ready (see `BuiltInWhileWaiting`).
+                coveringForCloud && coverReason == EngineUnavailability.Kind.WaitingForWiFi && coveredByStarterModel ->
+                    listening(
+                        if (modelGettingReady) {
+                            tr("עם מודל התחלה קטן, בזמן שהמודל שבחרתם בהכנה · הקישו כדי להשהות", "With a small starter model while the model you chose gets ready · Tap to pause")
+                        } else {
+                            tr("עם מודל התחלה קטן, עד שהמודל שבחרתם יירד ב־Wi‑Fi · הקישו כדי להשהות", "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause")
+                        },
+                        Action.Pause,
+                    )
+
                 coveringForCloud && coverReason == EngineUnavailability.Kind.WaitingForWiFi ->
                     listening(
                         if (modelGettingReady) {
@@ -464,15 +484,17 @@ class PhasePresentation private constructor(
             ) {
                 // Without the phone's own model nothing can cover for the
                 // computer, so the way out is a backup, not another retry.
+                val backupDetail = if (scheduledRetry != null) {
+                    tr("מנסים שוב אוטומטית · הקישו כדי להוסיף גיבוי בטלפון", "Trying again on its own · Tap to add a backup on the phone")
+                } else if (HomeServer.answeredWrongly(failure.engineUnavailability) || HomeServer.languageNotCovered(failure.engineUnavailability) || HomeServer.codeNotOpened(failure.engineUnavailability)) {
+                    tr("הקישו כדי להוסיף גיבוי בטלפון", "Tap to add a backup on the phone")
+                } else {
+                    HomeServer.unreachableBackupDetail()
+                }
                 result = PhasePresentation(
                     title = result.title,
-                    detail = if (scheduledRetry != null) {
-                        tr("מנסים שוב אוטומטית · הקישו כדי להוסיף גיבוי בטלפון", "Trying again on its own · Tap to add a backup on the phone")
-                    } else if (HomeServer.answeredWrongly(failure.engineUnavailability) || HomeServer.languageNotCovered(failure.engineUnavailability)) {
-                        tr("הקישו כדי להוסיף גיבוי בטלפון", "Tap to add a backup on the phone")
-                    } else {
-                        HomeServer.unreachableBackupDetail()
-                    },
+                    // A code that keeps not opening is the phone's own trouble: the restart advice stays beside the backup.
+                    detail = if (HomeServer.codeNotOpened(failure.engineUnavailability)) HomeServer.codeNotOpenedAdvice() + " · " + backupDetail else backupDetail,
                     systemImage = result.systemImage,
                     tint = PhaseTint.Attention,
                     isBusy = scheduledRetry != null,
@@ -713,7 +735,15 @@ class PhasePresentation private constructor(
                     action = Action.OpenEngineSettings,
                 )
 
-                EngineUnavailability.Kind.NoInternet -> if (engineFailure.cloudTimedOut) {
+                EngineUnavailability.Kind.NoInternet -> if (engineFailure.cloudSecureLinkFailed) {
+                    PhasePresentation(
+                        title = tr("אי אפשר ליצור חיבור מאובטח", "Can’t make a secure connection"),
+                        detail = tr("ייתכן שהרשת דורשת התחברות או חוסמת את השירות · הקישו כדי לנסות שוב", "The network may need a sign-in or be blocking the service · Tap to try again"),
+                        systemImage = "lock.slash",
+                        tint = PhaseTint.Attention,
+                        action = Action.Retry,
+                    )
+                } else if (engineFailure.cloudTimedOut) {
                     PhasePresentation(
                         title = CaptionProblemText.temporarilyUnavailable(engine),
                         detail = tr("הקישו כדי לנסות שוב", "Tap to try again"),
@@ -747,6 +777,14 @@ class PhasePresentation private constructor(
                         systemImage = "globe",
                         tint = PhaseTint.Attention,
                         action = Action.OpenEngineSettings,
+                    )
+                } else if (HomeServer.codeNotOpened(engineFailure)) {
+                    PhasePresentation(
+                        title = HomeServer.codeNotOpenedTitle(),
+                        detail = HomeServer.codeNotOpenedAdvice() + " · " + tr("הקישו כדי לנסות שוב", "Tap to try again"),
+                        systemImage = "key",
+                        tint = PhaseTint.Attention,
+                        action = Action.Retry,
                     )
                 } else if (HomeServer.answeredWrongly(engineFailure)) {
                     PhasePresentation(

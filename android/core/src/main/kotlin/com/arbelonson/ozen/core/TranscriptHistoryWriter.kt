@@ -85,6 +85,8 @@ class SerialQueue(name: String = "ozen.serial-queue") {
 class TranscriptHistoryWriter(
     private val store: TranscriptHistoryStore,
     private val queue: SerialQueue = SerialQueue("ozen.history-writer"),
+    /** Hears of a delete the phone refused, in words that name the file and never what the conversation said. */
+    private val log: (String) -> Unit = {},
 ) {
     private val failure = FailureBox()
     private val lastWritten = WrittenRecord()
@@ -111,10 +113,20 @@ class TranscriptHistoryWriter(
     /**
      * [saveInBackground] of a record [make] makes on the writer's queue, in
      * turn with the rest, so a long conversation's record is not made on the
-     * thread that asks. [make] reads only what can't change meanwhile.
+     * thread that asks. [make] reads only what can't change meanwhile. If
+     * [make] throws, only the kind of error is kept in [lastFailure] (the
+     * message could hold what was said) and the next save goes on.
      */
     fun saveInBackground(make: () -> TranscriptSessionRecord) {
-        queue.async { saveOnQueue(make(), finished = null) }
+        queue.async {
+            val record = try {
+                make()
+            } catch (error: Exception) {
+                failure.record(error.javaClass.name)
+                return@async
+            }
+            saveOnQueue(record, finished = null)
+        }
     }
 
     private fun saveOnQueue(record: TranscriptSessionRecord, finished: (() -> Unit)?) {
@@ -150,7 +162,15 @@ class TranscriptHistoryWriter(
      * reached the disk. History's star is handed in by the main thread,
      * which must not wait for a slow disk, and waited for on its own thread.
      */
-    fun saveInTurn(record: TranscriptSessionRecord): () -> Boolean = queue.queued {
+    fun saveInTurn(record: TranscriptSessionRecord): () -> Boolean = saveInTurn { record }
+
+    /**
+     * [saveInTurn] of a record [make] makes on the writer's queue, in turn
+     * with the rest, so the thread that asks does not build a long
+     * conversation's record. [make] reads only what can't change meanwhile.
+     */
+    fun saveInTurn(make: () -> TranscriptSessionRecord): () -> Boolean = queue.queued {
+        val record = make()
         val saved = failure.capture { store.save(record, updateSearchCaches = false) }
         lastWritten.record = if (saved) record else null
         if (saved) pendingSaves.records.remove(record.id) else pendingSaves.records[record.id] = record
@@ -182,7 +202,7 @@ class TranscriptHistoryWriter(
         val waiting = pendingSaves.records[id]
         if (waiting != null) {
             val trimmed = historyTrimmed(title)
-            pendingSaves.records[id] = waiting.copy(title = trimmed.ifEmpty { null })
+            pendingSaves.records[id] = waiting.copy(title = trimmed, titleIsAutomatic = false)
             kept = true
         }
         if (read) catchUp(null) else catchUpAfterFix()
@@ -212,7 +232,7 @@ class TranscriptHistoryWriter(
             try {
                 store.keepingSavedDetails(it)
             } catch (_: Exception) {
-                it
+                if (it.title == "") it.copy(title = null) else it
             }
         }
         val record = waiting ?: store.loadThrowing(id) ?: return@sync null
@@ -612,13 +632,17 @@ class TranscriptHistoryWriter(
      * Deletes conversations that have outlived the retention setting,
      * after the saves already queued. Returns how many were deleted. One
      * with a star still waiting for room is kept: its file had no star yet,
-     * and the conversation was deleted as old, star and all.
+     * and the conversation was deleted as old, star and all. The caption lines
+     * a marked problem kept of a deleted conversation leave [journal] too.
      */
-    fun deleteExpiredNow(retention: HistoryRetention, now: Double, protecting: Set<UUID>): Int {
-        val cutoff = retention.cutoff(now) ?: return 0
+    fun deleteExpiredNow(retention: HistoryRetention, now: Double, protecting: Set<UUID>, journal: SessionJournal? = null): Int {
+        val cutoff = retention.cutoff(now) ?: run {
+            if (journal != null) store.retryJournalCleanup(journal, log)
+            return 0
+        }
         return queue.sync {
             lastWritten.record = null
-            store.deleteConversations(cutoff, protecting + pendingRenames.stars.filter { it.starring }.map { it.sessionID })
+            store.deleteConversations(cutoff, protecting + pendingRenames.stars.filter { it.starring }.map { it.sessionID }, journal, log)
         }
     }
 

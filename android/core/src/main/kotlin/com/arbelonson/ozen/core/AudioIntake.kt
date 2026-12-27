@@ -3,7 +3,16 @@ package com.arbelonson.ozen.core
 import kotlin.math.max
 import kotlin.math.min
 
-internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val pauseSamples: Int? = null) {
+internal class AudioIntake(
+    voiceScorer: ((FloatArray) -> Float?)?,
+    private val pauseSamples: Int? = null,
+    val progress: Progress = Progress(),
+) {
+    class Progress {
+        @Volatile var waiting = false
+        @Volatile var samples = 0L
+    }
+
     class Status(
         val count: Int,
         val lastSpeechEnd: Int?,
@@ -21,6 +30,8 @@ internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val p
     private var firstSpeechStart: Int? = null
     private var pauses = ArrayList<Pause>()
     private var finished = false
+    private var heldFrom = 0
+    private var heldTo: Int? = null
     private val detector = EnergyVoiceDetector.forWhisperLines()
     private val block = FloatArray(EnergyVoiceDetector.BLOCK_SAMPLES)
     private var blockFill = 0
@@ -44,6 +55,9 @@ internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val p
                     readBlock(end = size - chunk.size + read)
                 }
             }
+            // Publish the speech decision before acknowledging the chunk.
+            progress.waiting = lastSpeechEnd != null
+            progress.samples += chunk.size
             evidence?.append(chunk)
         }
     }
@@ -54,15 +68,32 @@ internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val p
         val last = lastSpeechEnd
         if (last == null) {
             firstSpeechStart = start
-        } else if (pauseSamples != null && start - last >= pauseSamples) {
+        } else if (pauseSamples != null && start - last > pauseSamples - 2 * block.size) {
             pauses.add(Pause(last, start))
         }
         lastSpeechEnd = end
     }
 
-    fun hasVoice(upTo: Int): Boolean? = synchronized(lock) { evidence?.hasVoice(upTo) }
+    fun hasVoice(upTo: Int, countUnscoredSound: Boolean = false): Boolean? = synchronized(lock) { evidence?.hasVoice(upTo, countUnscoredSound) }
 
     fun voicedChunks(upTo: Int): Int? = synchronized(lock) { evidence?.voicedChunks(upTo) }
+
+    fun holdForQuietVoice(lineEnd: Int, pad: Int, most: Int): Boolean = synchronized(lock) {
+        val pause = pauseSamples ?: return false
+        val voice = evidence?.voiceEnd(lineEnd, pause) ?: return false
+        val again = lineEnd == heldTo
+        val loudEnd = if (again) heldFrom else lineEnd
+        val end = minOf(voice, loudEnd + most, size)
+        if (end - lineEnd <= if (again) 0 else pad) return false
+        val resume = pauses.lastOrNull { it.end <= end }?.resume
+        pauses = pauses.filterTo(ArrayList()) { it.end > end }
+        if (resume != null && resume - end > pause - VoiceEvidence.FRAME_SAMPLES - block.size) pauses.add(0, Pause(end, resume))
+        lastSpeechEnd = max(lastSpeechEnd ?: end, end)
+        progress.waiting = true
+        heldFrom = loudEnd
+        heldTo = end
+        true
+    }
 
     fun markFinished() {
         synchronized(lock) { finished = true }
@@ -82,7 +113,9 @@ internal class AudioIntake(voiceScorer: ((FloatArray) -> Float?)?, private val p
             samples.copyInto(samples, 0, dropped, size)
             size -= dropped
             evidence?.drop(dropped)
+            heldTo = null
             lastSpeechEnd?.let { end -> lastSpeechEnd = if (end > dropped) end - dropped else null }
+            progress.waiting = lastSpeechEnd != null
             val resumed = pauses.lastOrNull { it.end <= dropped }?.resume?.takeIf { it > dropped }
             pauses = pauses.filter { it.end > dropped }.mapTo(ArrayList()) { Pause(it.end - dropped, it.resume - dropped) }
             firstSpeechStart = when {

@@ -42,6 +42,7 @@ class TranscribeKeepAliveService : Service() {
         } catch (_: IllegalStateException) {
             finish()
         }
+        if (gate.reachedForeground()) finish()
         return START_NOT_STICKY
     }
 
@@ -62,19 +63,32 @@ class TranscribeKeepAliveService : Service() {
     companion object {
         const val CHANNEL_ID = "recording-transcription"
         const val NOTIFICATION_ID = 4
+        private val gate = ForegroundStopGate()
 
-        /** False when Android refuses to start it from here; the run then goes on without. */
-        fun start(context: Context): Boolean = try {
-            context.startForegroundService(Intent(context, TranscribeKeepAliveService::class.java))
-            true
-        } catch (_: IllegalStateException) {
-            false
-        } catch (_: SecurityException) {
-            false
+        /** False when Android refuses to start it from here (it throws, or answers with no service); the run then goes on without. */
+        fun start(context: Context): Boolean =
+            begin(gate) { context.startForegroundService(Intent(context, TranscribeKeepAliveService::class.java)) }
+
+        internal fun begin(stops: ForegroundStopGate, launch: () -> Any?): Boolean {
+            val held = stops.started()
+            return try {
+                if (launch() == null) {
+                    stops.rejected(held)
+                    false
+                } else {
+                    true
+                }
+            } catch (_: IllegalStateException) {
+                stops.rejected(held)
+                false
+            } catch (_: SecurityException) {
+                stops.rejected(held)
+                false
+            }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, TranscribeKeepAliveService::class.java))
+            if (gate.stopNow()) context.stopService(Intent(context, TranscribeKeepAliveService::class.java))
         }
 
         internal fun channel() = NotificationChannel(CHANNEL_ID, tr("המרת הקלטה לטקסט", "Transcribe a recording"), NotificationManager.IMPORTANCE_LOW)

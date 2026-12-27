@@ -70,6 +70,18 @@ class PhoneModelCatalogTest {
     }
 
     @Test
+    fun `the order holds where every shown rating is zero`() {
+        for (language in UILanguage.entries) {
+            val rest = PhoneModelCatalog.offered(language).drop(1).map { it.rank(language) }
+            assertEquals(rest.sortedDescending(), rest, "$language")
+        }
+        assertEquals(
+            listOf("large-v3-v20240930_626MB", "small", "base"),
+            PhoneModelCatalog.offered(UILanguage.Amharic).map { it.variant },
+        )
+    }
+
+    @Test
     fun `a saved choice is used for a language that offers it and the recommended one otherwise`() {
         assertEquals("ggml-small-q5_1.bin", PhoneModelCatalog.effective(UILanguage.Hebrew, "ggml-small-q5_1.bin").file)
         assertEquals("ggml-small-q5_1.bin", PhoneModelCatalog.effective(UILanguage.English, "ggml-small-q5_1.bin").file)

@@ -14,7 +14,8 @@ set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
 
 file(SHA256 ${CMAKE_CURRENT_LIST_DIR}/whisper-abort.patch whisper_abort_sha256)
 file(SHA256 ${CMAKE_CURRENT_LIST_DIR}/whisper-reuse-encoding.patch whisper_reuse_sha256)
-string(SHA256 whisper_patch_sha256 "${whisper_abort_sha256}${whisper_reuse_sha256}")
+file(SHA256 ${CMAKE_CURRENT_LIST_DIR}/whisper-stale-window.patch whisper_window_sha256)
+string(SHA256 whisper_patch_sha256 "${whisper_abort_sha256}${whisper_reuse_sha256}${whisper_window_sha256}")
 string(SUBSTRING ${whisper_patch_sha256} 0 12 whisper_patch_id)
 
 FetchContent_Declare(
@@ -24,9 +25,10 @@ FetchContent_Declare(
     SOURCE_DIR ${FETCHCONTENT_BASE_DIR}/whisper-src-${whisper_patch_id}
     PATCH_COMMAND patch -p1 --forward -i ${CMAKE_CURRENT_LIST_DIR}/whisper-abort.patch
         COMMAND patch -p1 --forward -i ${CMAKE_CURRENT_LIST_DIR}/whisper-reuse-encoding.patch
+        COMMAND patch -p1 --forward -i ${CMAKE_CURRENT_LIST_DIR}/whisper-stale-window.patch
 )
 FetchContent_MakeAvailable(whisper)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/whisper-abort.patch ${CMAKE_CURRENT_LIST_DIR}/whisper-reuse-encoding.patch)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/whisper-abort.patch ${CMAKE_CURRENT_LIST_DIR}/whisper-reuse-encoding.patch ${CMAKE_CURRENT_LIST_DIR}/whisper-stale-window.patch)
 
 add_library(ozen_whisper SHARED whisper_jni.cpp)
 target_link_libraries(ozen_whisper PRIVATE whisper log)

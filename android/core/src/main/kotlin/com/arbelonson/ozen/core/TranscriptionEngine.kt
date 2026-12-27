@@ -68,6 +68,10 @@ data class TranscriptToken(
     val uncertainWords: List<String> = emptyList(),
     /** Set by the pipeline, which knows which engine and model are running. */
     val scoredBy: CaptionConfidence.Scorer? = null,
+    /** A final for a line the lost connection cut short: shown as it stands, but not finished. */
+    val isCutOff: Boolean = false,
+    /** Set by the pipeline: the spoken language the engine was listening in. */
+    val languageCode: String? = null,
     /**
      * How many of the voice model's 0.256 s chunks heard a voice in the
      * audio behind this text, when the phone's own Whisper scored it (see
@@ -82,6 +86,12 @@ data class TranscriptToken(
      * nothing is said, and the words count as before the grace.
      */
     val speechStartSample: Int? = null,
+    /**
+     * Where the audio this text was read from ends, counted as
+     * [speechStartSample] is. With both, a line that appears late takes
+     * the voice heard in its own audio.
+     */
+    val speechEndSample: Int? = null,
 )
 
 /**
@@ -161,6 +171,8 @@ data class EngineUnavailability(
     val downloadMegabytes: Int? = null,
     /** For `NotEnoughStorage`: how much more room has to be freed, when known. */
     val missingMegabytes: Int? = null,
+    /** For `ModelDownloadFailed`: the download stopped for want of a connection (none, or it dropped midway), not over a damaged file or the server's answer. */
+    val connectionLost: Boolean = false,
 ) : Exception() {
     enum class Kind(val rawValue: String) {
         PermissionDenied("permissionDenied"),
@@ -341,6 +353,9 @@ interface TranscriptionEngine {
      */
     val reportsDecodeProgress: Boolean get() = false
 
+    /** Whether its tokens say where in the audio they end ([TranscriptToken.speechEndSample]). */
+    val reportsSpeechPositions: Boolean get() = false
+
     /**
      * How the engine says how many input samples its decoding has got
      * through, counted from the first sample of the stream: audio it read
@@ -354,6 +369,35 @@ interface TranscriptionEngine {
     suspend fun setDecodeProgress(report: ((position: Int, tokens: Int) -> Unit)?) {}
 
     /**
+     * Whether speech the stream has taken in is still waiting to be decoded
+     * into a finished line: heard, but not yet captioned. A model taking over
+     * at a pause waits for this to be false, or restarting cuts that speech off.
+     */
+    val hasUndecodedSpeech: Boolean get() = false
+
+    /** Samples classified by this stream, including replay. */
+    val intakeSamples: Long? get() = null
+
+    /**
+     * How many final lines the current stream has yielded so far. The
+     * pipeline handles them a moment after they are yielded, so a model
+     * taking over also waits until it has handled this many, or the restart
+     * drops the last line.
+     */
+    val finalsYielded: Int get() = 0
+
+    /** Whether this engine says when its stream is connected ([setConnectionReport]). */
+    val reportsConnection: Boolean get() = false
+
+    /**
+     * How the engine says its stream is open and the service is ready for
+     * audio, before any caption arrives (a connected stream can stay silent
+     * for as long as nobody speaks). Set before every [stream]; null clears
+     * it. Engines that report nothing ignore it.
+     */
+    suspend fun setConnectionReport(report: (() -> Unit)?) {}
+
+    /**
      * What the engine knows about how its work has gone (how long passes
      * take, how much it threw away), for the journal when a problem is
      * marked. Null from engines that keep no such count.
@@ -362,6 +406,12 @@ interface TranscriptionEngine {
 
     /** [prepare] without caring about progress, for callers (and tests) that only want the yes/no answer. */
     suspend fun checkAvailability(languageCode: String): EngineAvailability = prepare(languageCode) {}
+
+    /**
+     * An engine that remembers a good answer for a while forgets it, so the
+     * next [checkAvailability] really asks.
+     */
+    suspend fun forgetAvailability() {}
 
     /**
      * Gives back what the engine holds outside Kotlin's memory, the

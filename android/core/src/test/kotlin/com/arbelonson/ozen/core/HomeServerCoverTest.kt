@@ -10,6 +10,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -690,6 +691,55 @@ class HomeServerCoverTest {
         }
         assertEquals(phoneKind, captions.activeEngineKind)
         assertTrue(eventually { captions.activeEngineKind == homeKind })
+    }
+
+    @Test
+    fun `the switch back waits while a slow voice analysis leaves the talk unheard`() = runTest {
+        val audio = FakeAudioCapturer()
+        val server = FakeEngine(kind = homeKind)
+        val phone = FakeEngine(kind = phoneKind)
+        val embedder = GatedEmbedder()
+        var clock = 1_000.0
+        val captions = captionPipeline(
+            audio = audio,
+            engineFactory = { settings -> if (settings.engine == homeKind) server else phone },
+            embedder = embedder,
+            recovery = AutoRecoveryPolicy.disabled(),
+            now = { clock },
+            embedderContext = Dispatchers.Default,
+        )
+        captions.homeServerRecheckSeconds = 0.05
+        captions.homeServerWaitSeconds = 0.05
+        captions.homeServerSwitchBackQuietSeconds = 1.0
+        captions.switchBackAfterAnsweredChecks = 1000
+        try {
+            captions.start(serverSettings())
+            assertTrue(eventually { captions.phase == PipelinePhase.Listening && captions.activeEngineKind == homeKind })
+            server.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.HomeServerUnreachable, "asleep")
+            server.endStream(throwing = unreachable())
+            assertTrue(eventually { captions.phase == PipelinePhase.Listening && captions.activeEngineKind == phoneKind })
+            repeat(20) {
+                audio.push(quiet())
+                audio.push(voice())
+            }
+            assertTrue(eventuallyInRealTime { embedder.callsStarted == 1 })
+            repeat(5) {
+                audio.push(quiet())
+                audio.push(voice())
+            }
+            clock += 5
+            server.availability = EngineAvailability.Available
+            val asked = server.prepareCount
+            assertTrue(eventually { server.prepareCount >= asked + 3 || captions.activeEngineKind != phoneKind })
+            assertEquals(phoneKind, captions.activeEngineKind)
+            repeat(20) { embedder.release() }
+            assertTrue(eventuallyInRealTime { captions.stats.audioChunksReceived >= 50 })
+            clock += 2
+            assertTrue(eventually { captions.activeEngineKind == homeKind })
+        } finally {
+            repeat(20) { embedder.release() }
+            captions.stop()
+        }
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.arbelonson.ozen
 
 import androidx.compose.ui.graphics.Color
+import com.arbelonson.ozen.core.CaptionColours
 import com.arbelonson.ozen.core.ContrastRatio
 import com.arbelonson.ozen.core.DisplayPreferences.Theme
 import com.arbelonson.ozen.core.Localization
@@ -29,12 +30,50 @@ class CaptionThemeTest {
     }
 
     @Test
+    fun `only yellow on black boxes its numbers, its white being too close to the yellow to show them`() {
+        for (systemDark in listOf(true, false)) {
+            Theme.entries.forEach { choice ->
+                assertEquals(choice == Theme.HighContrast, CaptionTheme.of(choice, systemDark).boxesNumbers, "$choice")
+            }
+        }
+    }
+
+    @Test
     fun `black on white has deep blue numbers and a light screen`() {
         val theme = CaptionTheme.of(Theme.Light, systemDark = true)
         assertEquals(Color.White, theme.background)
         assertEquals(Color.Black, theme.text)
         assertEquals(Color(red = 0f, green = 0.25f, blue = 0.7f), theme.numberText)
         assertTrue(theme.isLight)
+    }
+
+    @Test
+    fun `ocean stays dark and paper stays light when the phone changes appearance`() {
+        val ocean = CaptionTheme.of(Theme.Ocean, systemDark = false)
+        val paper = CaptionTheme.of(Theme.Paper, systemDark = true)
+        assertEquals(Color(0xFF071C2C), ocean.background)
+        assertEquals(Color(0xFFECFAFF), ocean.text)
+        assertEquals(Color(0xFF5EEAD4), ocean.numberText)
+        assertFalse(ocean.isLight)
+        assertEquals(Color(0xFFFFF8EB), paper.background)
+        assertEquals(Color(0xFF30271E), paper.text)
+        assertEquals(Color(0xFF893909), paper.numberText)
+        assertTrue(paper.isLight)
+        assertEquals(ocean, CaptionTheme.of(Theme.Ocean, systemDark = true))
+        assertEquals(paper, CaptionTheme.of(Theme.Paper, systemDark = false))
+    }
+
+    @Test
+    fun `every speaker label stays legible against each caption background`() {
+        for (choice in Theme.entries) {
+            val theme = CaptionTheme.of(choice, systemDark = true)
+            val palette = if (theme.isLight) CaptionColours.speakerOnLight else CaptionColours.speakerOnDark
+            val labels = palette.indices.map { SpeakerColour.of(it, null, theme.isLight, slot = it) }
+            for (colour in labels + SpeakerColour.of(null, null, theme.isLight)) {
+                val ratio = ContrastRatio.between(colour.rgb(), theme.background.rgb())
+                assertTrue(ratio >= 4.5, "$colour on ${theme.background}: $ratio")
+            }
+        }
     }
 
     @Test
@@ -78,7 +117,7 @@ class CaptionThemeTest {
     @Test
     fun `each choice has the iPhone's name`() = Localization.withLanguage(UILanguage.English) {
         assertEquals(
-            listOf("White on black", "Yellow on black", "Black on white", "Match the phone (light or dark)"),
+            listOf("White on black", "Yellow on black", "Black on white", "Match the phone (light or dark)", "Ocean", "Paper"),
             Theme.entries.map(CaptionTheme::name),
         )
     }

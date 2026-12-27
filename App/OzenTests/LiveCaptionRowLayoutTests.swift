@@ -1,0 +1,64 @@
+import Testing
+import SwiftUI
+import UIKit
+@testable import Ozen
+@testable import OzenKit
+
+@Suite("Reading and holding live caption rows")
+@MainActor
+struct LiveCaptionRowLayoutTests {
+    private let narrowColumn: CGFloat = 320 - 2 * 20
+
+    private func rowSize(
+        _ text: String, language: String, size: Double, keyword: Bool = false, moreMarks: Bool = false
+    ) -> @MainActor (CGFloat) -> CGSize {
+        let line = TranscriptSegment(id: UUID(), text: text, isCommitted: true, speakerClusterID: nil, startTimestamp: 0, lastUpdateTimestamp: 1)
+        let row = CaptionRow(
+            segment: line, speakerName: nil, showsSpeakerLabel: false,
+            display: DisplayPreferences(fontSize: size), theme: CaptionTheme(.dark),
+            isKeywordHit: keyword, isStarred: moreMarks, isUncertain: moreMarks,
+            languageCode: language
+        )
+        let host = UIHostingController(rootView: row.environment(\.dynamicTypeSize, .accessibility5))
+        return { width in host.sizeThatFits(in: CGSize(width: width, height: .infinity)) }
+    }
+
+    @Test("adding a star and a question mark to a keyword line leaves its words the same room at maximum size")
+    func extraMarksDoNotRewrapWords() {
+        for (language, word) in [("en", "Hello"), ("he", "שלום")] {
+            let size = DisplayPreferences.maximumFontSize
+            let text = Array(repeating: word, count: 6).joined(separator: " ")
+            let bellSize = rowSize(text, language: language, size: size, keyword: true)
+            // Find the first whole-point width where the bell row loses a line.
+            // At that width even a little less room makes the words wrap again.
+            var lower = narrowColumn
+            var upper = 2 * narrowColumn
+            let threshold = bellSize(lower).height - CGFloat(size) / 2
+            while upper - lower > 1 {
+                let middle = ((lower + upper) / 2).rounded(.down)
+                if bellSize(middle).height < threshold {
+                    upper = middle
+                } else {
+                    lower = middle
+                }
+            }
+            let bell = bellSize(upper)
+            #expect(bellSize(lower).height - bell.height >= CGFloat(size) / 2, "\(language) must wrap at \(lower) points")
+            let plain = rowSize(text, language: language, size: size)(upper)
+            let markedSize = rowSize(text, language: language, size: size, keyword: true, moreMarks: true)
+            let marked = markedSize(upper)
+            #expect(abs(markedSize(narrowColumn).width - narrowColumn) <= 0.5)
+            #expect(abs(marked.width - upper) <= 0.5)
+            #expect(marked.height >= 3 * CGFloat(size))
+            #expect(marked.height <= plain.height + 12)
+            #expect(abs(marked.height - bell.height) <= 1, "\(language) with all three marks: \(marked), with the bell: \(bell)")
+        }
+    }
+
+    @Test("even one short word at the smallest chosen size has a full-width target for the hold menu")
+    func shortLinesHaveRoomToHold() {
+        let row = rowSize("כן", language: "he", size: DisplayPreferences.minimumFontSize)(narrowColumn)
+        #expect(abs(row.width - narrowColumn) <= 0.5)
+        #expect(row.height >= 44)
+    }
+}

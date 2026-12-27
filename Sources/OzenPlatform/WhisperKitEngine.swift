@@ -33,21 +33,28 @@ public actor WhisperKitEngine: TranscriptionEngine {
     private var pipe: WhisperKit?
     /// Where the loaded model runs, and what decides it.
     ///
-    /// From iOS 27 an app in the background may use the Neural Engine only
-    /// with the `com.apple.developer.background-tasks.continued-processing.inference`
-    /// entitlement (iOS 27 release notes, Core AI, 179282606); Apple's
-    /// workaround in the beta notes was to keep models on the CPU. Ozen
-    /// doesn't take the entitlement: it is for paid developer accounts, and
-    /// people re-sign the published IPA with free Apple IDs, which can't
-    /// sign it. The GPU is no way out either: a background app gets it only
-    /// in a continued-processing task, with an entitlement of its own.
+    /// The iOS 27 release notes (Core AI, issues 174796039 and 179282606)
+    /// say the system now restricts background access to the Neural Engine,
+    /// like it does the GPU, and that it requires the
+    /// `com.apple.developer.background-tasks.continued-processing.inference`
+    /// entitlement. They do not say what a background Core ML load or pass
+    /// without it does (an error, a quiet fall back, an ended app), nor
+    /// state a workaround; running on the processor while in the background
+    /// is Ozen's own choice, as the one way sure not to depend on that.
+    /// Ozen doesn't take the entitlement: the app's provisioning profile
+    /// and capabilities would have to change, and people re-sign the
+    /// published IPA with free Apple IDs, which probably can't sign it
+    /// (not confirmed). The GPU is no way out either: a background app
+    /// gets it only in a continued-processing task with an entitlement of
+    /// its own.
     ///
     /// So with the phone locked on iOS 27 the model runs on the processor:
     /// slower, but captions and alert words keep coming. Locking moves it
-    /// at once, as Neural Engine work would fail from then on; coming back
-    /// moves it only after the app has stayed on screen a while
-    /// (`InferencePlacementPlan.foregroundSettleSeconds`), since every move
-    /// loads the model again and a glance at the phone shouldn't cost two.
+    /// before the next pass (`settlePlacement`), as Neural Engine work may
+    /// fail from then on; coming back moves it only after the app has
+    /// stayed on screen a while (`InferencePlacementPlan.foregroundSettleSeconds`),
+    /// since every move loads the model again and a glance at the phone
+    /// shouldn't cost two.
     private var loadedPlacement: InferencePlacement = .neuralEngine
     private var placementPlan = InferencePlacementPlan(osMajorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
     private var placementMoves = 0
@@ -62,6 +69,11 @@ public actor WhisperKitEngine: TranscriptionEngine {
     private var decodeProgress: (@Sendable (Int, Int) -> Void)?
 
     public nonisolated var reportsDecodeProgress: Bool { true }
+    public nonisolated var reportsSpeechPositions: Bool { true }
+    public nonisolated var intakeSamples: Int? { yieldedFinals.intake.samples }
+    public nonisolated var hasUndecodedSpeech: Bool { yieldedFinals.intake.isWaiting }
+    private nonisolated let yieldedFinals = YieldedFinals()
+    public nonisolated var finalsYielded: Int { yieldedFinals.count }
 
     public func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async {
         decodeProgress = report
@@ -87,6 +99,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
     /// Audio kept while waiting in silence, so the first syllable of the
     /// next sentence is already in the buffer when speech is detected.
     private let leadingKeepSeconds = 0.5
+    private let quietVoiceMostSeconds = 3.0
     /// Whisper's window is 30 s; finalize before that so the model never
     /// sees a truncated utterance. Sooner when the line's words would not
     /// fit after the names (`WhisperKitDecodeRoom`).
@@ -135,7 +148,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
     }
 
     public func cancelDownload() async {
-        await store.cancelDownload(variant: modelVariant)
+        await store.withdrawDownload(variant: modelVariant, owner: ObjectIdentifier(self))
     }
 
     public func setVocabulary(_ terms: [String]) async {
@@ -184,11 +197,13 @@ public actor WhisperKitEngine: TranscriptionEngine {
 
         let variant = modelVariant
         let allowCellular = cellularDownloadAllowed
+        let owner = ObjectIdentifier(self)
         let downloadAndReport: @Sendable () async throws -> URL = { [store] in
             progress(EnginePreparationProgress(stage: .downloadingModel, fraction: 0, detail: variant))
             return try await store.download(
                 variant: variant,
                 allowCellular: allowCellular,
+                owner: owner,
                 checking: { progress(EnginePreparationProgress(stage: .checkingModel, detail: variant)) }
             ) { fraction in
                 progress(EnginePreparationProgress(stage: .downloadingModel, fraction: fraction, detail: variant))
@@ -202,12 +217,13 @@ public actor WhisperKitEngine: TranscriptionEngine {
         } else {
             do {
                 folder = try await downloadAndReport()
+                try Task.checkCancellation()
                 fetchedThisTime = true
             } catch {
                 if StorageSpaceGate.isOutOfSpace(error) {
                     return Self.outOfSpace(variant: modelVariant, error: error)
                 }
-                return .unavailable(.modelDownloadFailed, "\(modelVariant): \(error)")
+                return .unavailable(EngineUnavailability(kind: .modelDownloadFailed, detail: "\(modelVariant): \(error)", connectionLost: ConnectionCutOff.isCutOff(error)))
             }
         }
 
@@ -253,6 +269,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     loadingMarker.settle(loadingNote)
                     do {
                         folder = try await downloadAndReport()
+                        try Task.checkCancellation()
                     } catch let downloadError {
                         if StorageSpaceGate.isOutOfSpace(downloadError) {
                             return Self.outOfSpace(variant: variant, error: downloadError)
@@ -260,7 +277,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                         return .unavailable(EngineUnavailability(
                             kind: .modelDownloadFailed,
                             detail: "\(variant): load failed (\(error)); repair download failed: \(downloadError)",
-                            modelWasRemoved: removedDamaged
+                            modelWasRemoved: removedDamaged,
+                            connectionLost: ConnectionCutOff.isCutOff(downloadError)
                         ))
                     }
                     progress(EnginePreparationProgress(stage: .loadingModel, detail: variant, isFirstTime: firstTime))
@@ -298,7 +316,11 @@ public actor WhisperKitEngine: TranscriptionEngine {
             // load. Offline at that moment is a connection problem, and
             // saying "model broken" would send the user the wrong way.
             if !store.hasCachedTokenizer() {
-                return .unavailable(.modelDownloadFailed, "\(modelVariant): first load needs the internet once to fetch the tokenizer: \(error)")
+                return .unavailable(EngineUnavailability(
+                    kind: .modelDownloadFailed,
+                    detail: "\(modelVariant): first load needs the internet once to fetch the tokenizer: \(error)",
+                    connectionLost: ConnectionCutOff.isCutOff(error)
+                ))
             }
             return .unavailable(.modelLoadFailed, "\(modelVariant): \(error)")
         }
@@ -376,11 +398,12 @@ public actor WhisperKitEngine: TranscriptionEngine {
         languageCode: String,
         audio: AsyncStream<[Float]>
     ) -> AsyncThrowingStream<TranscriptToken, Error> {
-        AsyncThrowingStream { continuation in
+        let finals = yieldedFinals.begin()
+        return AsyncThrowingStream { continuation in
             let task = Task {
                 await self.beginStreaming()
                 do {
-                    try await self.runStreaming(languageCode: languageCode, audio: audio, continuation: continuation)
+                    try await self.runStreaming(languageCode: languageCode, audio: audio, continuation: continuation, finals: finals)
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish()
@@ -452,7 +475,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
     private func runStreaming(
         languageCode: String,
         audio: AsyncStream<[Float]>,
-        continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
+        continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation,
+        finals: YieldedFinals.Stream
     ) async throws {
         guard var pipe else { throw EngineError.notPrepared }
 
@@ -461,10 +485,13 @@ public actor WhisperKitEngine: TranscriptionEngine {
         // for the actor while a long pass runs. Without the voice model
         // (missing or failed to load) every line goes to Whisper, as before
         // (see `VoiceEvidence`).
+        let silero = SileroVoiceScorer()
         let intake = SpeechIntake(
+            progress: finals.intake,
             detector: .forWhisperLines(),
             pauseSamples: pauseSamples,
-            voiceScorer: SileroVoiceScorer().map { scorer in scorer.score }
+            voiceScorer: silero.map { scorer in scorer.score },
+            forgetVoice: { silero?.reset() }
         )
         let intakeTask = Task {
             for await chunk in audio {
@@ -473,7 +500,10 @@ public actor WhisperKitEngine: TranscriptionEngine {
             }
             intake.markFinished()
         }
-        defer { intakeTask.cancel() }
+        defer {
+            intakeTask.cancel()
+            finals.intake.finish()
+        }
 
         // Reports how far the decoding has got in the audio this stream was
         // given, for the replay grace (`reportsDecodeProgress`). `gone` is
@@ -491,6 +521,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
         let speechFilter = filter.forSpeech(in: languageCode)
         let padSamples = Int(trailingPadSeconds * sampleRate)
         let keepSamples = Int(leadingKeepSeconds * sampleRate)
+        let quietVoiceMostSamples = Int(quietVoiceMostSeconds * sampleRate)
         let longCutLookBack = Int(longCutLookBackSeconds * sampleRate)
         let longCutFrame = Int(longCutFrameSeconds * sampleRate)
         var lastLivePassSeconds: Double?
@@ -523,6 +554,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             }
 
             pipe = try await settlePlacement(of: pipe)
+            let passBaseline = max(total, intake.status().count)
             // The longer the names list, the less room is left for the
             // line's own words (`WhisperKitDecodeRoom`). The echo check is
             // read with the list that prompts this pass: a list edited while
@@ -545,6 +577,11 @@ public actor WhisperKitEngine: TranscriptionEngine {
             let pauseReached = lineEndAtPause != nil
             let tooLong = total >= maxSamples
             let isFinal = pauseReached || tooLong || status.finished
+            if isFinal && UtteranceCut.asksTheVoice(atPause: lineEndAtPause, total: total, maxSamples: maxSamples)
+                && intake.holdForQuietVoice(lineEnd: lineEndAtPause ?? speechEnd, pad: padSamples, most: quietVoiceMostSamples) {
+                try await Task.sleep(for: .milliseconds(50))
+                continue
+            }
             let interval = InferenceCadence.secondsBetweenLivePasses(
                 heat: Self.currentHeat(),
                 lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
@@ -598,16 +635,19 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 window = intake.copySamples(upTo: line.end)
             }
             let end = window.count
-            samplesAtLastPass = total
+            samplesAtLastPass = passBaseline
             let decidedAt = Date().timeIntervalSince1970
 
             // Kitchen clatter and a running tap pass the energy detector
             // and come back from Whisper as confident Hebrew. A stretch in
             // which the voice model heard no voice at all never reaches
             // Whisper; a line already on screen is always finished. So is
-            // the last one when captions stop: its final quarter-second
-            // may not have been scored yet.
-            if !status.finished && intake.hasVoice(upTo: end) == false && lastShownText.isEmpty {
+            // the only line of a stream is finished when captions stop (its
+            // final quarter-second may not have been scored yet), but what is
+            // left after a line already shown is dropped if no voice was heard.
+            // Sound in the last chunk, which has not been scored, counts as
+            // possible voice when captions stop, so a short last word stays.
+            if (!status.finished || yielded > 0) && intake.hasVoice(upTo: end, countUnscoredSound: status.finished) == false && lastShownText.isEmpty {
                 tally.recordSkippedWithoutVoice()
                 // The half second a skipped pass keeps is only context for the
                 // next one, so it is not reported as decoded.
@@ -736,6 +776,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             let shown = text.isEmpty ? lastShownText : text
             let shownConfidence = text.isEmpty ? lastShownConfidence : confidence
             if !shown.isEmpty {
+                if isFinal { finals.add() }
                 continuation.yield(TranscriptToken(
                     utteranceID: utteranceID,
                     text: shown,
@@ -744,7 +785,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     confidence: shownConfidence,
                     uncertainWords: text.isEmpty ? [] : acceptedSegments.flatMap(\.uncertainWords),
                     voicedChunks: text.isEmpty ? nil : voicedChunks,
-                    speechStartSample: status.firstSpeechStart.map { gone + $0 }
+                    speechStartSample: status.firstSpeechStart.map { gone + $0 },
+                    speechEndSample: gone + end
                 ))
                 yielded += 1
                 lastShownText = shown

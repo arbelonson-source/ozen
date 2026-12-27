@@ -17,7 +17,7 @@ private final class SlowNotificationService: NotificationRequests, @unchecked Se
     func answer() { gate.signal() }
 
     private func record(_ call: String) {
-        _ = gate.wait(timeout: .now() + 3)
+        _ = gate.wait(timeout: .now() + 60)
         gate.signal()
         lock.withLock { calls.append(call) }
     }
@@ -47,15 +47,13 @@ struct AlertNotifierTests {
         let notifier = AlertNotifier(center: service)
         let alert = BackgroundAlertPolicy.testNotification
 
-        let elapsed = ContinuousClock().measure {
-            notifier.cancelScheduled(identifier: "install-expiry")
-            notifier.withdraw(identifier: "install-expiry")
-            notifier.schedule(alert, at: Date().addingTimeInterval(3_600))
-            notifier.post(alert)
-        }
+        notifier.cancelScheduled(identifier: "install-expiry")
+        notifier.withdraw(identifier: "install-expiry")
+        notifier.schedule(alert, at: Date().addingTimeInterval(3_600))
+        notifier.post(alert)
+        #expect(service.log.isEmpty)
         service.answer()
 
-        #expect(elapsed < .seconds(1))
         #expect(await waitFor { service.log.count == 4 })
         #expect(service.log == [
             "removePending install-expiry",
@@ -75,10 +73,10 @@ struct AlertNotifierTests {
         ])
         let notifier = AlertNotifier(center: service)
 
-        let elapsed = ContinuousClock().measure { notifier.withdrawDeliveredAlerts() }
+        notifier.withdrawDeliveredAlerts()
+        #expect(service.log.isEmpty)
         service.answer()
 
-        #expect(elapsed < .seconds(1))
         #expect(await waitFor { service.log.count == 2 })
         #expect(service.log == ["delivered", "removeDelivered sound-doorbell"])
     }

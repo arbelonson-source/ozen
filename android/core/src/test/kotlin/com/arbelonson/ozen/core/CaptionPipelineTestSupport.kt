@@ -7,14 +7,17 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlin.coroutines.CoroutineContext
@@ -65,6 +68,9 @@ class FakeAudioCapturer : AudioCapturing {
     override var onInputsChanged: (() -> Unit)? = null
     override var onCaptureLost: (() -> Unit)? = null
 
+    /** What is recording now, and what the chunks pushed from now on are recorded from: the phone's own sound, or a microphone. */
+    override var capturingPlayback = false
+
     /** What [silenceIsCall] answers, and how often it was asked. */
     var callSilences: () -> Boolean = { false }
     var silenceQuestions = 0
@@ -85,10 +91,16 @@ class FakeAudioCapturer : AudioCapturing {
     var requiresPreparedSession = false
     private var isPrepared = false
     val calls = ArrayList<String>()
-    private var channel: Channel<FloatArray>? = null
+    private var channel: Channel<CapturedChunk>? = null
+
+    var permissionGate: PrepareGate? = null
+    var permissionGateOnCalls: Set<Int> = emptySet()
+    private var permissionCalls = 0
 
     override suspend fun requestPermission(): AudioPermission {
         calls.add("requestPermission")
+        permissionCalls += 1
+        if (permissionCalls in permissionGateOnCalls) permissionGate?.wait()
         return permissionAnswer
     }
 
@@ -121,12 +133,14 @@ class FakeAudioCapturer : AudioCapturing {
         selectedInputUID = AudioRoutePolicy.resolveSelection(availableInputs, preferredInputUID, selectedInputUID)
     }
 
-    override fun startCapture(): Flow<FloatArray> {
+    override fun startCapture(): Flow<FloatArray> = startTaggedCapture().map { it.samples }
+
+    override fun startTaggedCapture(): Flow<CapturedChunk> {
         calls.add("startCapture")
         startError?.let { throw it }
         if (requiresPreparedSession && !isPrepared) throw FakeAudioError("FakeAudio", 2)
-        captureFlow?.let { return it() }
-        val created = Channel<FloatArray>(Channel.UNLIMITED)
+        captureFlow?.let { custom -> return custom().map { CapturedChunk(it, capturingPlayback) } }
+        val created = Channel<CapturedChunk>(Channel.UNLIMITED)
         channel = created
         return created.receiveAsFlow()
     }
@@ -151,8 +165,11 @@ class FakeAudioCapturer : AudioCapturing {
         selectedInputUID = uid
     }
 
+    val isCapturing: Boolean get() = channel != null
+
+    /** Like the real recorder: a chunk is tagged with its source as it is pushed, not as it is read. */
     fun push(samples: FloatArray) {
-        channel?.trySend(samples)
+        channel?.trySend(CapturedChunk(samples, capturingPlayback))
     }
 
     fun simulateRouteChange(inputs: List<AudioInputDescriptor>) {
@@ -251,7 +268,7 @@ class FakeEngine(
     val vocabularySeen: List<List<String>> get() = vocabularyHistory.toList()
 
     override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit): EngineAvailability {
-        hop()
+        if (!ignoresCancellation) hop()
         prepareCount += 1
         val gate = prepareGate
         if (gate != null) {
@@ -306,12 +323,21 @@ class FakeEngine(
     var pendingInstall: Int? = null
 
     override suspend fun pendingInstallMegabytes(): Int? {
-        hop()
+        if (!ignoresCancellation) hop()
         return pendingInstall ?: pendingDownload
     }
 
     /** Runs each time `pendingDownloadMegabytes` is asked. */
     var duringPendingDownloadCheck: (() -> Unit)? = null
+
+    /** Holds every `pendingDownloadMegabytes` after the first `checksBeforePendingGate` at this gate. */
+    var pendingCheckGate: PrepareGate? = null
+    var checksBeforePendingGate = 0
+    var heldChecks = 0
+        private set
+
+    /** Like an engine whose storage checks and setup never look at cancellation: they run on after a stop. */
+    var ignoresCancellation = false
 
     override suspend fun pendingDownloadMegabytes(): Int? {
         hop()
@@ -321,15 +347,42 @@ class FakeEngine(
             hop()
         }
         pendingDownloadChecks += 1
+        val gate = pendingCheckGate
+        if (gate != null && pendingDownloadChecks > checksBeforePendingGate) {
+            heldChecks += 1
+            try {
+                if (ignoresCancellation) withContext(NonCancellable) { gate.wait() } else gate.wait()
+            } finally {
+                heldChecks -= 1
+            }
+        }
         return pendingDownload
     }
 
+    var streamsStarted = 0
+
+    var connects = false
+    override val reportsConnection: Boolean get() = connects
+    @Volatile private var connectionReport: (() -> Unit)? = null
+
+    override suspend fun setConnectionReport(report: (() -> Unit)?) {
+        connectionReport = report
+    }
+
+    fun connect() {
+        connectionReport?.invoke()
+    }
+
     override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> {
+        streamsStarted += 1
+        finals = 0
         val created = Channel<TranscriptToken>(Channel.UNLIMITED)
         tokenChannel = created
         return channelFlow {
             val feeder = launch {
+                intakeGate?.wait()
                 audio.collect {
+                    intake?.append(it)
                     chunksSeen += 1
                     heardChunks.add(it)
                 }
@@ -347,6 +400,7 @@ class FakeEngine(
     /** Whether this engine says how far its decoding has got, like the phone's model; see [reportDecoded]. */
     var reportsDecoding = false
     override val reportsDecodeProgress: Boolean get() = reportsDecoding
+    override var reportsSpeechPositions = false
     @Volatile private var decodeReport: ((Int, Int) -> Unit)? = null
 
     override suspend fun setDecodeProgress(report: ((position: Int, tokens: Int) -> Unit)?) {
@@ -358,13 +412,20 @@ class FakeEngine(
         decodeReport?.invoke(position, tokens)
     }
 
+    /** Whether speech the engine took in still waits to be decoded into a finished line. */
+    internal var intake: AudioIntake? = null
+    var intakeGate: PrepareGate? = null
+    @Volatile var undecodedSpeech = false
+    override val intakeSamples: Long? get() = intake?.progress?.samples
+    override val hasUndecodedSpeech: Boolean get() = intake?.progress?.waiting ?: undecodedSpeech
+
     private val cellularHistory = ArrayList<Boolean>()
 
     /** Every answer handed to `setCellularDownloadAllowed`, in order. */
     val cellularAllowedSeen: List<Boolean> get() = cellularHistory.toList()
 
     override suspend fun setCellularDownloadAllowed(allowed: Boolean) {
-        hop()
+        if (!ignoresCancellation) hop()
         cellularHistory.add(allowed)
     }
 
@@ -385,7 +446,15 @@ class FakeEngine(
         fitSaveCount++
     }
 
-    fun emit(token: TranscriptToken) {
+    @Volatile private var finals = 0
+    override val finalsYielded: Int get() = finals
+
+    fun countFinalWithoutDelivering() {
+        finals += 1
+    }
+
+    fun emit(token: TranscriptToken, counted: Boolean = true) {
+        if (counted && token.isFinal) finals += 1
         tokenChannel?.trySend(token)
     }
 
@@ -560,11 +629,12 @@ fun TestScope.captionPipeline(
     recovery: AutoRecoveryPolicy = AutoRecoveryPolicy(),
     audioWatchdog: AudioStallWatchdog = AudioStallWatchdog(),
     network: NetworkMonitoring? = null,
-    availableStorageBytes: (() -> Long?)? = null,
+    availableStorageBytes: (suspend () -> Long?)? = null,
     now: () -> Double = { virtualNow() },
     embedderContext: CoroutineContext = StandardTestDispatcher(testScheduler),
     scope: kotlinx.coroutines.CoroutineScope = backgroundScope,
     retryWait: RetryWait = RetryWait(),
+    timeSource: kotlin.time.TimeSource? = null,
 ): CaptionPipeline = CaptionPipeline(
     scope = scope,
     audio = audio,
@@ -579,7 +649,7 @@ fun TestScope.captionPipeline(
     network = network,
     availableStorageBytes = availableStorageBytes,
     now = now,
-    timeSource = testScheduler.timeSource,
+    timeSource = timeSource ?: testScheduler.timeSource,
     embedderContext = embedderContext,
     retryWait = retryWait,
 )

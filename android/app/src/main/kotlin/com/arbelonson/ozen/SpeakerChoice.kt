@@ -31,6 +31,14 @@ internal object SpeakerChoice {
         return outputsFor(devices.map { Device(it.type, it.productName?.toString().orEmpty()) })
     }
 
+    fun playing(audio: AudioManager): List<SpeakingOutput>? {
+        if (chosen) return listOf(SpeakingOutput(SpeakingOutput.Kind.PhoneSpeaker, ""))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        val devices = audio.getAudioDevicesForAttributes(attributes(AudioAttributes.USAGE_MEDIA))
+        if (devices.isEmpty()) return null
+        return outputsFor(devices.map { Device(it.type, it.productName?.toString().orEmpty()) })
+    }
+
     private fun connected(audio: AudioManager): List<AudioDeviceInfo> {
         val sample = sample()
         val devices = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.type != AudioDeviceInfo.TYPE_TELEPHONY }

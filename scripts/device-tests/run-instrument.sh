@@ -16,16 +16,28 @@ adb uninstall $APP.test > /dev/null 2>&1
 adb uninstall $APP > /dev/null 2>&1
 ./gradlew -q :app:installDebug :app:installDebugAndroidTest -Pandroid.injected.build.abi=x86_64 || exit $?
 
-for model in "$HOME"/ozen-models/*.bin; do
+MODELS_DIR=${OZEN_MODELS_DIR:-$HOME/ozen-models}
+READING_DIR=${OZEN_READING_DIR:-$HOME/ozen-reading}
+for model in "${MODELS_DIR%/}"/*.bin; do
   [ -f "$model" ] || continue
+  case "$(basename "$model")" in *[!A-Za-z0-9._-]*) echo "skipping a file whose name is not plain letters, digits, dots, dashes or underscores: $model"; continue;; esac
   adb push "$model" /data/local/tmp/ && adb shell "run-as $APP sh -c 'mkdir -p files && cp /data/local/tmp/$(basename "$model") files/' && rm /data/local/tmp/$(basename "$model")" || exit 1
 done
-for clip in "$HOME"/ozen-reading/clip.wav "$HOME"/ozen-reading/clip.txt; do
+if [ -n "${OZEN_WER_CLIPS:-}" ] && [ -f "${OZEN_WER_CLIPS%/}/refs.jsonl" ]; then
+  adb shell "run-as $APP sh -c 'rm -rf files/wer-clips; mkdir -p files/wer-clips'" || exit 1
+  for clip in "${OZEN_WER_CLIPS%/}"/*.wav "${OZEN_WER_CLIPS%/}"/refs.jsonl; do
+    case "$(basename "$clip")" in *[!A-Za-z0-9._-]*) echo "skipping a file whose name is not plain letters, digits, dots, dashes or underscores: $clip"; continue;; esac
+    adb push "$clip" /data/local/tmp/ && adb shell "run-as $APP sh -c 'cp /data/local/tmp/$(basename "$clip") files/wer-clips/' && rm /data/local/tmp/$(basename "$clip")" || exit 1
+  done
+fi
+for clip in "${READING_DIR%/}"/clip.wav "${READING_DIR%/}"/clip.txt; do
   [ -f "$clip" ] || continue
+  case "$(basename "$clip")" in *[!A-Za-z0-9._-]*) echo "skipping a file whose name is not plain letters, digits, dots, dashes or underscores: $clip"; continue;; esac
   adb push "$clip" /data/local/tmp/ && adb shell "run-as $APP sh -c 'mkdir -p files/device-test && cp /data/local/tmp/$(basename "$clip") files/device-test/' && rm /data/local/tmp/$(basename "$clip")" || exit 1
 done
 { adb shell "run-as $APP ls -l files" || echo "no files were copied into the app"; }
 adb logcat -G 64M || echo "::warning::the log buffer stays at its default size, so logcat.txt keeps only the last minutes"
+adb logcat -c || echo "::warning::the log could not be cleared, so logcat.txt may hold lines from an earlier run"
 
 dump_stacks() {
   pid=$(timeout 30 adb shell pidof $APP | tr -d '\r' | awk '{print $1}')
@@ -33,17 +45,19 @@ dump_stacks() {
     echo "the app process was not found" > "$STACKS"
     return
   fi
-  timeout 120 adb shell debuggerd -j "$pid" > "$STACKS" 2>&1
-  if [ ! -s "$STACKS" ] || grep -q "not found" "$STACKS"; then
-    timeout 30 adb root > /dev/null 2>&1
-    timeout 30 adb shell kill -3 "$pid"
-    sleep 5
-    trace=$(timeout 30 adb shell 'ls -t /data/anr/* 2>/dev/null | head -n 1' | tr -d '\r')
-    if [ -n "$trace" ]; then
-      timeout 60 adb shell cat "$trace" > "$STACKS" 2>&1
-    else
-      echo "no thread dump could be taken (debuggerd -j and SIGQUIT both gave nothing)" > "$STACKS"
-    fi
+  sent=$(timeout 30 adb shell date +%s | tr -d '\r')
+  timeout 30 adb shell run-as $APP kill -3 "$pid"
+  sleep 10
+  timeout 30 adb root > /dev/null 2>&1
+  timeout 30 adb wait-for-device
+  trace=$(timeout 30 adb shell 'ls -t /data/anr/* 2>/dev/null | head -n 1' | tr -d '\r')
+  if [ -n "$trace" ] && [ "$(timeout 30 adb shell stat -c %Y "$trace" | tr -d '\r')" -lt "${sent:-0}" ] 2>/dev/null; then
+    trace=""
+  fi
+  if [ -n "$trace" ]; then
+    timeout 60 adb shell cat "$trace" > "$STACKS" 2>&1
+  else
+    echo "no thread dump could be taken (SIGQUIT left no trace file)" > "$STACKS"
   fi
   {
     echo
@@ -65,7 +79,7 @@ esac
 
 mkdir -p app/build
 rm -f "$STACKS"
-timeout "${INSTRUMENT_MINUTES}m" adb shell am instrument -w -r $filter $APP.test/$APP.OzenTestRunner > "$OUT" &
+timeout "${INSTRUMENT_MINUTES}m" adb shell am instrument -w -r $filter ${INSTRUMENT_ARGS:-} $APP.test/$APP.OzenTestRunner > "$OUT" &
 run=$!
 stalled=0
 last=$(wc -c < "$OUT")
@@ -92,5 +106,7 @@ wait "$run"
 status=$?
 [ $status = 124 ] && echo "::error::the tests ran past $INSTRUMENT_MINUTES minutes and were stopped"
 [ $stalled = 1 ] && [ $status = 0 ] && status=1
+mkdir -p app/build/largest-text
+adb pull /sdcard/Android/data/$APP/files/largest-text/. app/build/largest-text > /dev/null 2>&1 || true
 adb logcat -d > app/build/logcat.txt
 exit $status

@@ -85,7 +85,7 @@ object LockScreenCaptions {
                 speaker = speakers[offset],
                 // Without the mark, a line ending in a Latin brand or
                 // medication name reorders instead of reading right to left.
-                text = if (isNewest) CaptionLayout.directed(tail(segment.text, room), languageCode) else earlier(segment.text, room, languageCode),
+                text = segment.languageCode(languageCode).let { if (isNewest) CaptionLayout.directed(tail(segment.text, room), it) else earlier(segment.text, room, it) },
                 isFinal = segment.isCommitted,
                 lastUpdate = segment.lastUpdateTimestamp,
                 sameSpeakerAsAbove = sameSpeakerAsAbove[offset],

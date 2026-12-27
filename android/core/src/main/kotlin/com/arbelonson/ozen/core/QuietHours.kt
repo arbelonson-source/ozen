@@ -61,5 +61,8 @@ private fun JsonObject.lenientBoolean(key: String): Boolean? {
 
 private fun JsonObject.lenientInt(key: String): Int? {
     val value = this[key] as? JsonPrimitive ?: return null
-    return if (value.isString) null else value.content.toIntOrNull()
+    if (value.isString) return null
+    value.content.toIntOrNull()?.let { return it }
+    val whole = value.content.toDoubleOrNull() ?: return null
+    return if (whole.isFinite() && whole == Math.rint(whole) && Math.abs(whole) <= Int.MAX_VALUE) whole.toInt() else null
 }

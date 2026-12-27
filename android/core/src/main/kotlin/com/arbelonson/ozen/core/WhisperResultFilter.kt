@@ -414,12 +414,14 @@ class WhisperResultFilter(
         // noSpeech/logprob thresholds together; normalize() already strips
         // exactly punctuation and symbols, so an empty result means no real
         // word survived.
-        if (normalize(text).isEmpty()) return false
+        val normalized = normalize(text)
+        if (normalized.isEmpty()) return false
         // "toda raba toda raba": a decoding loop over a known phrase is judged
         // as the phrase itself.
         val once = collapsingRepeats(text, maxRepeats = 1)
-        if (isKnownHallucination(text) || isKnownHallucination(once)) return false
-        if (normalize(once) in ambiguousHallucinations &&
+        val normalizedOnce = if (once == text) normalized else normalize(once)
+        if (isKnownHallucination(text, normalized) || isKnownHallucination(once, normalizedOnce)) return false
+        if (normalizedOnce in ambiguousHallucinations &&
             (isBracketed(text) || segment.noSpeechProb > ambiguousNoSpeechThreshold || segment.avgLogprob < ambiguousLogprobThreshold)
         ) {
             return false
@@ -451,7 +453,7 @@ class WhisperResultFilter(
             // computer, over the letters, 1.2 to 1.7), and the pass came back
             // empty. Kept, it is cut to three like any repeat; a longer phrase
             // over again, or "toda toda toda...", is still a loop.
-            val word = normalize(once)
+            val word = normalizedOnce
             if (once != text && word.split(" ").count { it.isNotEmpty() } <= 2 && word !in ambiguousHallucinations) return true
             val beside = wordsBesideEmphasis(text)
             if (beside != null && beside >= 2 &&
@@ -471,8 +473,9 @@ class WhisperResultFilter(
      * Case-, punctuation- and bracket-insensitive lookup, so "[toda raba]",
      * "toda raba." and "toda raba!" all match one entry.
      */
-    fun isKnownHallucination(text: String): Boolean {
-        val normalized = normalize(text)
+    fun isKnownHallucination(text: String): Boolean = isKnownHallucination(text, normalize(text))
+
+    private fun isKnownHallucination(text: String, normalized: String): Boolean {
         if (normalized in knownHallucinations) return true
         return isCreditLine(text, normalized)
     }

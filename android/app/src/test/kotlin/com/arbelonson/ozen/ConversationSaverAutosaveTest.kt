@@ -114,4 +114,57 @@ class ConversationSaverAutosaveTest {
         assertEquals(1, askedOnCaller)
         assertEquals(listOf("Speaker 1"), store.load(store.listSummaries().single().id)!!.segments.map { it.speakerName })
     }
+
+    @Test
+    fun `a quiet autosave refreshes the warning on the caption thread after failure and recovery`() {
+        val warnings = mutableListOf<Pair<Thread, Boolean>>()
+        var failNext = true
+        val flaky = ConversationSaver(
+            writer = writer, lines = { lines }, isListening = { true }, settings = { settings }, transcribing = { settings },
+            speakerName = {
+                if (failNext) {
+                    failNext = false
+                    error("could not name a speaker")
+                }
+                "Speaker 1"
+            },
+            inputName = { null }, startNewConversation = {}, scope = scope, now = { clock }, io = EmptyCoroutineContext,
+            saveDone = { warnings += Thread.currentThread() to (writer.lastFailure != null) },
+        )
+        say(1)
+        flaky.listeningChanged()
+        twentySeconds()
+        writer.waitUntilIdle()
+        scope.runCurrent()
+        assertEquals(IllegalStateException::class.java.name, flaky.lastSaveFailure)
+        assertEquals(listOf(caller to true), warnings)
+
+        twentySeconds()
+        writer.waitUntilIdle()
+        scope.runCurrent()
+        assertEquals(listOf(caller to true, caller to false), warnings)
+        assertEquals(1, store.listSummaries().single().segmentCount)
+    }
+
+    @Test
+    fun `one autosave that fails does not stop the ones after it, so later lines are still saved`() {
+        var failNext = false
+        val failures = mutableListOf<Throwable>()
+        val flaky = ConversationSaver(
+            writer = writer, lines = { if (failNext) { failNext = false; throw IllegalStateException("one bad tick") }; lines },
+            isListening = { true }, settings = { settings }, transcribing = { settings },
+            speakerName = { null }, inputName = { null }, startNewConversation = {}, setSaveHistory = {},
+            scope = scope, now = { clock }, io = EmptyCoroutineContext,
+            onAutosaveError = { failures += it },
+        )
+        say(3)
+        flaky.listeningChanged()
+        failNext = true
+        twentySeconds()
+        say(2)
+        twentySeconds()
+        writer.waitUntilIdle()
+        assertEquals(5, store.listSummaries().single().segmentCount)
+        assertEquals(1, failures.size)
+    }
 }

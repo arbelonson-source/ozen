@@ -91,7 +91,7 @@ public enum LockScreenCaptions {
                 // the mark, a line ending in a Latin brand or medication
                 // name reorders under the system's bidi algorithm instead
                 // of reading right to left.
-                text: CaptionLayout.directed(tail(of: segment.text, maximumCharacters: room), languageCode: languageCode),
+                text: CaptionLayout.directed(tail(of: segment.text, maximumCharacters: room), languageCode: segment.languageCode(orCurrent: languageCode)),
                 isFinal: segment.isCommitted,
                 lastUpdate: segment.lastUpdateTimestamp,
                 sameSpeakerAsAbove: sameSpeakerAsAbove[offset]
@@ -148,6 +148,21 @@ public struct LockScreenCaptionContent: Sendable, Equatable {
         self.ageNote = ageNote
         self.textSize = textSize
         self.language = language
+    }
+
+    /// What goes before each line on the lock screen: its speaker's name
+    /// with the line's own direction mark in front (`SpeakerLine`), so a
+    /// Hebrew name doesn't set an English line right to left. A line that
+    /// continues the speaker above gets that name, for when it is drawn
+    /// alone. `nil` for a line nobody was recognised on.
+    public var speakerLabels: [String?] {
+        lines.indices.map { index in
+            let line = lines[index]
+            let name = line.speaker ?? (line.sameSpeakerAsAbove && index > 0 ? lines[index - 1].speaker : nil)
+            guard let name, !name.isEmpty else { return nil }
+            let parts = SpeakerLine.parts(name, line.text)
+            return parts.mark + parts.name
+        }
     }
 }
 

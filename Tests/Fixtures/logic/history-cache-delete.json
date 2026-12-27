@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"delete": "one", "retry": "launch"},
+    {"delete": "all", "retry": "launch"},
+    {"delete": "expired", "retry": "sweep"}
+  ]
+}

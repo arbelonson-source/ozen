@@ -1,0 +1,524 @@
+{
+ "about": "Cases for TranscriptHistoryWriter, the autosave of a conversation, read by both OzenKitTests (HistoryAutosaveSharedCasesTests, Swift) and core HistoryAutosaveSharedCasesTest (Kotlin). Each case starts on an empty folder and runs its ops in order: save (in the background), saveNow, rename, delete. A conversation is its id n (the UUID 00000000-0000-0000-0000-n padded to 12 digits), its lines (line k of conversation n is the UUID 00000000-0000-0000-n-k padded to 12 digits), title, automatic (the title was made by the app), starred (line numbers). loaded is what History reads back through the writer (loadNow) for each id: title, automatic when given, lines, starred when given; null means no such conversation. Reading saved files is in saved conversations; this table is about what a save writes and keeps.",
+ "cases": [
+  {
+   "note": "a first save comes back as it was saved",
+   "ops": [
+    {
+     "save": {
+      "id": 1,
+      "lines": [
+       "a",
+       "b",
+       "c"
+      ]
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": null,
+     "lines": [
+      "a",
+      "b",
+      "c"
+     ]
+    }
+   }
+  },
+  {
+   "note": "a stopped conversation saved at once comes back too",
+   "ops": [
+    {
+     "saveNow": {
+      "id": 1,
+      "lines": [
+       "a",
+       "b"
+      ],
+      "ended": true
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": null,
+     "lines": [
+      "a",
+      "b"
+     ]
+    }
+   }
+  },
+  {
+   "note": "a later autosave replaces the lines",
+   "ops": [
+    {
+     "save": {
+      "id": 1,
+      "lines": [
+       "a"
+      ]
+     }
+    },
+    {
+     "save": {
+      "id": 1,
+      "lines": [
+       "a",
+       "b"
+      ]
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": null,
+     "lines": [
+      "a",
+      "b"
+     ]
+    }
+   }
+  },
+  {
+   "note": "two conversations are kept apart",
+   "ops": [
+    {
+     "save": {
+      "id": 1,
+      "lines": [
+       "a"
+      ]
+     }
+    },
+    {
+     "save": {
+      "id": 2,
+      "lines": [
+       "x",
+       "y"
+      ]
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": null,
+     "lines": [
+      "a"
+     ]
+    },
+    "2": {
+     "title": null,
+     "lines": [
+      "x",
+      "y"
+     ]
+    }
+   }
+  },
+  {
+   "note": "a conversation nobody saved loads as nothing",
+   "ops": [
+    {
+     "save": {
+      "id": 1,
+      "lines": [
+       "a"
+      ]
+     }
+    }
+   ],
+   "loaded": {
+    "9": null
+   }
+  },
+  {
+   "note": "an autosave with no title keeps the title the file has",
+   "ops": [
+    {
+     "saveNow": {
+      "id": 1,
+      "lines": [
+       "a"
+      ],
+      "title": "Auto talk",
+      "automatic": true
+     }
+    },
+    {
+     "save": {
+      "id": 1,
+      "lines": [
+       "a",
+       "b"
+      ]
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": "Auto talk",
+     "lines": [
+      "a",
+      "b"
+     ],
+     "automatic": true
+    }
+   }
+  },
+  {
+   "note": "a new automatic title replaces an older automatic one",
+   "ops": [
+    {
+     "saveNow": {
+      "id": 1,
+      "lines": [
+       "a"
+      ],
+      "title": "One",
+      "automatic": true
+     }
+    },
+    {
+     "saveNow": {
+      "id": 1,
+      "lines": [
+       "a",
+       "b"
+      ],
+      "title": "Two",
+      "automatic": true
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": "Two",
+     "lines": [
+      "a",
+      "b"
+     ],
+     "automatic": true
+    }
+   }
+  },
+  {
+   "note": "a name the person gave is trimmed, and kept over a later automatic title",
+   "ops": [
+    {
+     "saveNow": {
+      "id": 1,
+      "lines": [
+       "a"
+      ]
+     }
+    },
+    {
+     "rename": {
+      "id": 1,
+      "title": "  Mine  "
+     }
+    },
+    {
+     "save": {
+      "id": 1,
+      "lines": [
+       "a",
+       "b"
+      ],
+      "title": "Auto",
+      "automatic": true
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": "Mine",
+     "lines": [
+      "a",
+      "b"
+     ],
+     "automatic": false
+    }
+   }
+  },
+  {
+   "note": "a name the person gave is kept over a later save with no title",
+   "ops": [
+    {
+     "saveNow": {
+      "id": 1,
+      "lines": [
+       "a"
+      ]
+     }
+    },
+    {
+     "rename": {
+      "id": 1,
+      "title": "Mine"
+     }
+    },
+    {
+     "save": {
+      "id": 1,
+      "lines": [
+       "a",
+       "b"
+      ]
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": "Mine",
+     "lines": [
+      "a",
+      "b"
+     ],
+     "automatic": false
+    }
+   }
+  },
+  {
+   "note": "a title the person typed on the record wins over the one saved",
+   "ops": [
+    {
+     "saveNow": {
+      "id": 1,
+      "lines": [
+       "a"
+      ]
+     }
+    },
+    {
+     "rename": {
+      "id": 1,
+      "title": "Mine"
+     }
+    },
+    {
+     "saveNow": {
+      "id": 1,
+      "lines": [
+       "a"
+      ],
+      "title": "Typed"
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": "Typed",
+     "lines": [
+      "a"
+     ],
+     "automatic": false
+    }
+   }
+  },
+  {
+   "note": "an empty name takes the name away",
+   "ops": [
+    {
+     "saveNow": {
+      "id": 1,
+      "lines": [
+       "a"
+      ]
+     }
+    },
+    {
+     "rename": {
+      "id": 1,
+      "title": "Mine"
+     }
+    },
+    {
+     "rename": {
+      "id": 1,
+      "title": "   "
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": null,
+     "lines": [
+      "a"
+     ]
+    }
+   }
+  },
+  {
+   "note": "a starred line stays starred in the next autosave",
+   "ops": [
+    {
+     "save": {
+      "id": 1,
+      "lines": [
+       "a",
+       "b"
+      ],
+      "starred": [
+       1
+      ]
+     }
+    },
+    {
+     "save": {
+      "id": 1,
+      "lines": [
+       "a",
+       "b",
+       "c"
+      ],
+      "starred": [
+       1
+      ]
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": null,
+     "lines": [
+      "a",
+      "b",
+      "c"
+     ],
+     "starred": [
+      1
+     ]
+    }
+   }
+  },
+  {
+   "note": "deleting a conversation takes it away and leaves the others",
+   "ops": [
+    {
+     "save": {
+      "id": 1,
+      "lines": [
+       "a"
+      ]
+     }
+    },
+    {
+     "save": {
+      "id": 2,
+      "lines": [
+       "x"
+      ]
+     }
+    },
+    {
+     "delete": 1
+    }
+   ],
+   "loaded": {
+    "1": null,
+    "2": {
+     "title": null,
+     "lines": [
+      "x"
+     ]
+    }
+   }
+  },
+  {
+   "note": "Hebrew lines keep their words",
+   "ops": [
+    {
+     "save": {
+      "id": 1,
+      "lines": [
+       "שלום לכולם",
+       "מה נשמע"
+      ]
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": null,
+     "lines": [
+      "שלום לכולם",
+      "מה נשמע"
+     ]
+    }
+   }
+  },
+  {
+   "note": "a conversation with no lines is not saved",
+   "ops": [
+    {
+     "save": {
+      "id": 1,
+      "lines": []
+     }
+    }
+   ],
+   "loaded": {
+    "1": null
+   }
+  },
+  {
+   "note": "a title that is an empty text means no title",
+   "ops": [
+    {
+     "saveNow": {
+      "id": 1,
+      "lines": [
+       "a"
+      ],
+      "title": ""
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": null,
+     "lines": [
+      "a"
+     ]
+    }
+   }
+  },
+  {
+   "note": "an empty title on a later save takes the name away",
+   "ops": [
+    {
+     "saveNow": {
+      "id": 1,
+      "lines": [
+       "a"
+      ],
+      "title": "Mine"
+     }
+    },
+    {
+     "saveNow": {
+      "id": 1,
+      "lines": [
+       "a",
+       "b"
+      ],
+      "title": ""
+     }
+    }
+   ],
+   "loaded": {
+    "1": {
+     "title": null,
+     "lines": [
+      "a",
+      "b"
+     ]
+    }
+   }
+  }
+ ]
+}

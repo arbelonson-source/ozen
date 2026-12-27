@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
 class PairingLinkDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as OzenApplication
-    private val link = Intent(Intent.ACTION_VIEW, Uri.parse("ozen://pair?address=ws://10.0.2.2:9&code=devicetest")).setClass(app, MainActivity::class.java)
+    private val link = Intent(Intent.ACTION_VIEW, Uri.parse("ozen://pair?address=wss://10.0.2.2:9&code=devicetest&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk")).setClass(app, MainActivity::class.java)
 
     @After
     fun forget() {

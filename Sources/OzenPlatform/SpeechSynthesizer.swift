@@ -22,10 +22,11 @@ public final class SpeechSynthesizer: SpeechSynthesizing {
     /// without one, and a phrase tapped right after launch went silent.
     public private(set) var hasHebrewVoice = true
 
-    public var onSpeakingChanged: (@MainActor (Bool) -> Void)?
+    public var onSpeakingChanged: (@MainActor (Bool, Int) -> Void)?
 
     private let synthesizer = AVSpeechSynthesizer()
     private let delegate = SpeakingDelegate()
+    @ObservationIgnored private var latestGeneration = 0
     @ObservationIgnored private var voice: AVSpeechSynthesisVoice?
     /// For text with no Hebrew in it: English phrases on the Say screen, or
     /// anything typed in English. Spoken by the Hebrew voice they'd be mangled.
@@ -40,11 +41,11 @@ public final class SpeechSynthesizer: SpeechSynthesizing {
     public init(languageCode: String = "he-IL") {
         self.languageCode = languageCode
         synthesizer.delegate = delegate
-        delegate.onChange = { [weak self] speaking in
+        delegate.onChange = { [weak self] speaking, generation in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.latestGeneration == generation else { return }
                 self.isSpeaking = speaking
-                self.onSpeakingChanged?(speaking)
+                self.onSpeakingChanged?(speaking, generation)
             }
         }
         refreshVoice()
@@ -91,7 +92,7 @@ public final class SpeechSynthesizer: SpeechSynthesizing {
         return best?.identifier
     }
 
-    public func speak(_ text: String, rate: Float) {
+    public func speak(_ text: String, rate: Float, generation: Int) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         if synthesizer.isSpeaking {
@@ -112,6 +113,8 @@ public final class SpeechSynthesizer: SpeechSynthesizing {
         utterance.rate = min(max(rate, AVSpeechUtteranceMinimumSpeechRate), AVSpeechUtteranceMaximumSpeechRate)
         utterance.prefersAssistiveTechnologySettings = false
         SpeakingOutputRoute.prepareToSpeak()
+        latestGeneration = generation
+        delegate.track(utterance, generation: generation)
         synthesizer.speak(utterance)
     }
 
@@ -140,19 +143,35 @@ public final class SpeechSynthesizer: SpeechSynthesizing {
 }
 
 /// `AVSpeechSynthesizerDelegate` callbacks arrive on an arbitrary queue;
-/// this bridges them to one `Bool` the main-actor owner can consume.
+/// match the utterance before crossing to the main actor, where another
+/// phrase might already have replaced it.
 private final class SpeakingDelegate: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
-    var onChange: (@Sendable (Bool) -> Void)?
+    var onChange: (@Sendable (Bool, Int) -> Void)?
+    private let lock = NSLock()
+    private var current: (id: ObjectIdentifier, generation: Int)?
+
+    func track(_ utterance: AVSpeechUtterance, generation: Int) {
+        lock.withLock { current = (ObjectIdentifier(utterance), generation) }
+    }
+
+    private func report(_ speaking: Bool, for utterance: AVSpeechUtterance) {
+        let generation = lock.withLock { () -> Int? in
+            guard let current, current.id == ObjectIdentifier(utterance) else { return nil }
+            if !speaking { self.current = nil }
+            return current.generation
+        }
+        if let generation { onChange?(speaking, generation) }
+    }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
-        onChange?(true)
+        report(true, for: utterance)
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        onChange?(false)
+        report(false, for: utterance)
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        onChange?(false)
+        report(false, for: utterance)
     }
 }

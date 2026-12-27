@@ -23,6 +23,8 @@ public actor HomeServerEngine: TranscriptionEngine {
     private let pingSeconds: Double
     private let pongSeconds: Double
     private let beam: Int?
+    /// Told what release the computer says it runs, at each hello it answers.
+    private let onRelease: @Sendable (_ address: String, _ release: String?) -> Void
     private var speechDetector = EnergyVoiceDetector.forWhisperLines()
     private var samplesSent = 0
     private var speechSinceReply: Int?
@@ -46,7 +48,8 @@ public actor HomeServerEngine: TranscriptionEngine {
     /// phone's model took over. Shorter than the minute between switch-back
     /// checks (`CaptionPipeline.homeServerRecheckSeconds`), so each check
     /// really asks the computer and the restart right after one trusts a
-    /// fresh answer, not one from a check a minute before.
+    /// fresh answer, not one from a check a minute before. The closer checks
+    /// right after a fall-back call `forgetApproval` first.
     private var lastHeardAt: ContinuousClock.Instant?
     private let approvalSeconds: Double
     public static let defaultApprovalSeconds: Double = 30
@@ -56,6 +59,8 @@ public actor HomeServerEngine: TranscriptionEngine {
     /// and step it, so a busy machine can't make an answer look late.
     private let now: @Sendable () -> ContinuousClock.Instant
     private let heartbeatSleep: @Sendable (Duration) async throws -> Void
+    /// The wait for the server's answer to a hello; a test ends it itself.
+    private let handshakeSleep: @Sendable (Duration) async throws -> Void
 
     public init(
         address: String,
@@ -69,11 +74,14 @@ public actor HomeServerEngine: TranscriptionEngine {
         beam: Int? = nil,
         approvalSeconds: Double = HomeServerEngine.defaultApprovalSeconds,
         certificatePin: String? = nil,
+        onRelease: @escaping @Sendable (_ address: String, _ release: String?) -> Void = { _, _ in },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
-        heartbeatSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        heartbeatSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        handshakeSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.now = now
         self.heartbeatSleep = heartbeatSleep
+        self.handshakeSleep = handshakeSleep
         self.certificatePin = certificatePin
         self.approvalSeconds = approvalSeconds
         self.address = address
@@ -85,6 +93,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         self.pingSeconds = pingSeconds
         self.pongSeconds = pongSeconds
         self.beam = beam
+        self.onRelease = onRelease
     }
 
     public func setVocabulary(_ terms: [String]) async {
@@ -95,6 +104,10 @@ public actor HomeServerEngine: TranscriptionEngine {
             try? await liveSocket.send(text: HomeServer.vocabularyUpdate(terms))
         }
     }
+
+    /// The next `prepare` asks the computer again however lately it answered.
+    /// `async` like the protocol's: a plain method loses, in an `await` call, to the protocol's empty default.
+    public func forgetApproval() async { verified = nil }
 
     public func prepare(
         languageCode: String,
@@ -142,7 +155,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         else { return false }
         defer { Task { await socket.close() } }
         guard (try? await socket.send(text: HomeServer.report(text))) != nil,
-              let reply = try? await Self.firstReply(from: socket, within: handshakeSeconds),
+              let reply = try? await Self.firstReply(from: socket, within: handshakeSeconds, sleep: handshakeSleep),
               case .reportSaved? = HomeServerMessage(json: reply)
         else { return false }
         return true
@@ -285,7 +298,8 @@ public actor HomeServerEngine: TranscriptionEngine {
                             utteranceID: id,
                             text: CaptionStabilizer.markingCutOff(words),
                             isFinal: true,
-                            timestamp: Date().timeIntervalSince1970
+                            timestamp: Date().timeIntervalSince1970,
+                            isCutOff: true
                         ))
                     }
                 }
@@ -437,9 +451,10 @@ public actor HomeServerEngine: TranscriptionEngine {
             let hello = HomeServer.hello(
                 token: target.token, languageCode: languageCode, vocabulary: terms, purpose: purpose, client: client, beam: beam
             )
-            let reply = try await Self.firstReply(from: socket, within: handshakeSeconds, after: hello)
+            let reply = try await Self.firstReply(from: socket, within: handshakeSeconds, after: hello, sleep: handshakeSleep)
             switch HomeServerMessage(json: reply) {
-            case .ready?:
+            case .ready(_, let release)?:
+                onRelease(address, release)
                 return socket
             case .refused(let code, let detail)? where code == "unauthorized":
                 throw EngineUnavailability.homeServerRejected("pairing code refused \(detail)")
@@ -457,14 +472,17 @@ public actor HomeServerEngine: TranscriptionEngine {
         }
     }
 
-    private static func firstReply(from socket: any HomeServerSocket, within seconds: Double, after message: String? = nil) async throws -> String {
+    private static func firstReply(
+        from socket: any HomeServerSocket, within seconds: Double, after message: String? = nil,
+        sleep: @escaping @Sendable (Duration) async throws -> Void
+    ) async throws -> String {
         try await withThrowingTaskGroup(of: String.self) { group in
             group.addTask {
                 if let message { try await socket.send(text: message) }
                 return try await socket.receive()
             }
             group.addTask {
-                try await Task.sleep(for: .seconds(seconds))
+                try await sleep(.seconds(seconds))
                 // Closing is what makes a receive that ignores
                 // cancellation give up.
                 await socket.close()

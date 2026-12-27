@@ -27,6 +27,9 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_shared")
+                if (providers.gradleProperty("ozenCcache").isPresent) {
+                    arguments += listOf("-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache")
+                }
             }
         }
     }
@@ -70,8 +73,15 @@ android {
     }
 
     sourceSets {
+        getByName("test") {
+            kotlin.srcDir("../core/src/testSupport/kotlin")
+            kotlin.srcDir("../core/src/testSupportJvm/kotlin")
+        }
         getByName("androidTest") {
+            kotlin.srcDir("../core/src/testSupport/kotlin")
+            assets.srcDir("../../Tests/Fixtures")
             assets.srcDir("../../Tests/OzenPlatformTests/Fixtures")
+            assets.srcDir("../../scripts/model-release/clips")
         }
     }
 
@@ -102,6 +112,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.zxing.core)
+    implementation(libs.androidx.window)
     implementation(libs.litert)
     constraints {
         implementation(libs.androidx.fragment) {
@@ -110,13 +121,20 @@ dependencies {
     }
     testImplementation(kotlin("test-junit5"))
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.kotlinx.serialization.json)
+    androidTestImplementation(libs.kotlinx.serialization.json)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.window.testing)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4.accessibility)
 }
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    systemProperty("ozen.fixtures", rootProject.file("../Tests/Fixtures").absolutePath)
+    inputs.file(rootProject.file("../Tests/Fixtures/logic/long-lecture.json"))
+    inputs.file(rootProject.file("../Tests/Fixtures/logic/first-appearance-start.json"))
 }

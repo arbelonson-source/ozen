@@ -1,7 +1,11 @@
 package com.arbelonson.ozen
 
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
@@ -14,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.arbelonson.ozen.core.LiveMeasurement
 import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneSpeed
@@ -61,6 +66,7 @@ class PhoneModelSettingsDeviceTest {
             it.languageCode = before.languageCode
             it.phoneModelFile = before.phoneModelFile
             it.phoneSpeed = before.phoneSpeed
+            it.phoneLiveMeasurement = before.phoneLiveMeasurement
             it.whisperModelVariant = before.whisperModelVariant
             it.engine = before.engine
         }
@@ -130,6 +136,21 @@ class PhoneModelSettingsDeviceTest {
     }
 
     @Test
+    fun aLanguageNoPhoneModelWritesIsSaidInWordsTalkBackReadsAndNothingIsRecommended() {
+        app.settings.change { it.languageCode = "am" }
+        openSection()
+        compose.onNodeWithTag("phone-model-language-note").performScrollTo().assertIsDisplayed()
+            .assert(hasText("Phone models can’t write Amharic well yet. A cloud service that takes Amharic may do better."))
+        assertTrue(compose.onAllNodesWithText("Recommended").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithTag("phone-model-ggml-base-q5_1.bin").performScrollTo()
+            .assert(hasContentDescription("Accuracy 0 out of 5"))
+        app.settings.change { it.languageCode = "hi" }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("phone-model-language-note").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("phone-model-ggml-base-q5_1.bin").performScrollTo()
+            .assert(hasText("This model can’t write Hindi well yet. For Hindi captions, use your home computer or the cloud."))
+    }
+
+    @Test
     fun testingThePhoneShowsProgressSavesTheSpeedAndRatesEveryModel() {
         openSection()
         compose.onNodeWithTag("phone-test").performScrollTo().performClick()
@@ -145,6 +166,30 @@ class PhoneModelSettingsDeviceTest {
         assertNull(app.settings.current.value.phoneModelFile)
     }
 
+    // Settings moved to a new phone bring the old phone's test and live
+    // timing with them. Read as this phone's, they rated every model and
+    // recommended one for a phone the person no longer holds.
+    @Test
+    fun aSpeedMeasuredOnAnotherPhoneRatesNothingHereUntilThisPhoneIsTested() {
+        val now = System.currentTimeMillis() / 1_000.0
+        val shown = { text: String -> compose.onAllNodesWithText(text).fetchSemanticsNodes().size }
+        val rated = { listOf("Keeps up", "A little behind", "Too slow on this phone").sumOf(shown) }
+        app.settings.change {
+            it.phoneSpeed = PhoneSpeed(gflops = 2_000.0, threads = 4, measuredAt = now, device = "another phone")
+            it.phoneLiveMeasurement = LiveMeasurement("ggml-base-q5_1.bin", 0.1, 20, 2_000.0, now + 1, device = "another phone")
+        }
+        openSection()
+        assertEquals("the other phone's test counted as this phone's", 0, shown("Test this phone again"))
+        compose.onNodeWithText("Test this phone").performScrollTo().assertExists()
+        assertEquals("a model was recommended by the other phone's speed", 0, shown("Recommended for this phone"))
+        compose.onNodeWithText("Recommended").performScrollTo().assertExists()
+        assertEquals("models were rated by the other phone's speed", 0, rated())
+        app.settings.change { it.phoneSpeed = PhoneSpeed(gflops = 2_000.0, threads = 4, measuredAt = now + 2, device = Build.MODEL.orEmpty()) }
+        compose.waitUntil(5_000) { shown("Test this phone again") == 1 }
+        compose.waitUntil(5_000) { shown("Recommended for this phone") == 1 }
+        assertEquals(PhoneModelCatalog.offered(UILanguage.Hebrew).size, rated())
+    }
+
     @Test
     fun atTheLargestTextTheListStaysReachableAndTurningSidewaysKeepsTheChoice() {
         val shell = { command: String -> ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() } }
@@ -156,13 +201,16 @@ class PhoneModelSettingsDeviceTest {
             openSection()
             compose.onNodeWithTag("phone-model-ggml-small-q5_1.bin").performScrollTo().performClick()
             compose.waitUntil(5_000) { app.settings.current.value.phoneModelFile == "ggml-small-q5_1.bin" }
-            instrumentation.uiAutomation.setRotation(android.view.Surface.ROTATION_90)
-            compose.waitForIdle()
+            compose.turnTheScreen(sideways = true)
             compose.onNodeWithTag("phone-model-ggml-small-q5_1.bin").performScrollTo().assertIsSelected()
             assertNotNull(app.settings.current.value.phoneModelFile)
         } finally {
-            instrumentation.uiAutomation.setRotation(android.view.Surface.ROTATION_0)
             shell("settings put system font_scale 1.0")
+            try {
+                compose.waitForTheSystemRebuildAt(1f)
+            } finally {
+                compose.turnTheScreen(sideways = false)
+            }
         }
     }
 

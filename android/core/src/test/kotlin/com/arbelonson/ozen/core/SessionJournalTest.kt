@@ -6,7 +6,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class SessionJournalTest {
@@ -227,13 +226,14 @@ class SessionJournalTest {
     @Test
     fun `a fresh append sits buffered in memory rather than touching disk right away - entries flushes it and sees it immediately regardless`() {
         val file = temporaryFile()
-        val journal = SessionJournal(file)
+        assertTrue(SessionJournal.flushDelayMillis >= 1_000, "the real delay must leave a fresh append buffered for a good while")
+        val journal = SessionJournal(file, flushAfterMillis = 3_600_000)
         journal.append("not on disk yet", 1.0)
         Thread.sleep(50)
         val onDiskAlready = if (file.exists()) file.readText() else ""
         assertFalse(onDiskAlready.contains("not on disk yet"), "a single fresh append should be buffered, not hit disk immediately")
         assertEquals(listOf("not on disk yet"), journal.entries().map { it.text }, "entries() must flush and see it right away regardless of the buffering delay")
-        assertNotNull(file.takeIf { it.exists() })
+        assertTrue(file.exists() && file.readText().contains("not on disk yet"), "entries() must have written the buffered line to disk")
     }
 
     private fun markProblem(journal: SessionJournal, words: List<String>, at: Double) {

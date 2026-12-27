@@ -1,0 +1,965 @@
+{
+ "about": "Cases for what a recording turned into text is saved and shared as, read by both OzenKitTests (RecordingTextSharedCasesTests, Swift) and core RecordingTextSharedCasesTest (Kotlin). records: FileTranscriptRecord.make(fileName, lines of [start seconds, end seconds, text], finishedAt, recordingSeconds) gives the title (from the file name, automatic when there is one), the start (finished minus the longer of the recording length and the last line's end) and the segments (offset in seconds from that start, trimmed text, blank lines dropped); FileTranscriptRecord.lines of that record gives the lines back with each end equal to its start. people: RecordingImport.personName(fromFileName). names: SharedFileName.make(from) for the file a transcript is shared as. A row's ios or android value is what that phone answers where the two differ (apple: what Apple's Foundation answers where Linux differs), and differs says why. Invisible characters are written as \\u escapes. The expected answers were written apart from both phones and the two phones checked against them.",
+ "records": [
+  {
+   "note": "a plain file name loses its extension",
+   "fileName": "Interview.m4a",
+   "lines": [
+    [
+     0,
+     3.5,
+     "Hello there."
+    ],
+    [
+     4,
+     9,
+     "How are you?"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999991,
+   "expectedSegments": [
+    [
+     0,
+     "Hello there."
+    ],
+    [
+     4,
+     "How are you?"
+    ]
+   ],
+   "expectedTitle": "Interview",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "no extension keeps the whole name",
+   "fileName": "Interview",
+   "lines": [
+    [
+     0,
+     3.5,
+     "Hello there."
+    ],
+    [
+     4,
+     9,
+     "How are you?"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999991,
+   "expectedSegments": [
+    [
+     0,
+     "Hello there."
+    ],
+    [
+     4,
+     "How are you?"
+    ]
+   ],
+   "expectedTitle": "Interview",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "only the last dot is an extension",
+   "fileName": "voice.note.final.m4a",
+   "lines": [
+    [
+     0,
+     3.5,
+     "Hello there."
+    ],
+    [
+     4,
+     9,
+     "How are you?"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999991,
+   "expectedSegments": [
+    [
+     0,
+     "Hello there."
+    ],
+    [
+     4,
+     "How are you?"
+    ]
+   ],
+   "expectedTitle": "voice.note.final",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "no file name gives no title",
+   "fileName": null,
+   "lines": [
+    [
+     0,
+     3.5,
+     "Hello there."
+    ],
+    [
+     4,
+     9,
+     "How are you?"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999991,
+   "expectedSegments": [
+    [
+     0,
+     "Hello there."
+    ],
+    [
+     4,
+     "How are you?"
+    ]
+   ],
+   "expectedTitle": null,
+   "expectedAutomatic": false
+  },
+  {
+   "note": "an empty file name gives no title",
+   "fileName": "",
+   "lines": [
+    [
+     0,
+     3.5,
+     "Hello there."
+    ],
+    [
+     4,
+     9,
+     "How are you?"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999991,
+   "expectedSegments": [
+    [
+     0,
+     "Hello there."
+    ],
+    [
+     4,
+     "How are you?"
+    ]
+   ],
+   "expectedTitle": null,
+   "expectedAutomatic": false
+  },
+  {
+   "note": "blanks only give no title",
+   "fileName": "   ",
+   "lines": [
+    [
+     0,
+     3.5,
+     "Hello there."
+    ],
+    [
+     4,
+     9,
+     "How are you?"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999991,
+   "expectedSegments": [
+    [
+     0,
+     "Hello there."
+    ],
+    [
+     4,
+     "How are you?"
+    ]
+   ],
+   "expectedTitle": null,
+   "expectedAutomatic": false
+  },
+  {
+   "note": "an extension alone is the name",
+   "fileName": ".m4a",
+   "lines": [
+    [
+     0,
+     3.5,
+     "Hello there."
+    ],
+    [
+     4,
+     9,
+     "How are you?"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999991,
+   "expectedSegments": [
+    [
+     0,
+     "Hello there."
+    ],
+    [
+     4,
+     "How are you?"
+    ]
+   ],
+   "expectedTitle": ".m4a",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "Hebrew file name",
+   "fileName": "סבתא ושלום.m4a",
+   "lines": [
+    [
+     0,
+     3.5,
+     "Hello there."
+    ],
+    [
+     4,
+     9,
+     "How are you?"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999991,
+   "expectedSegments": [
+    [
+     0,
+     "Hello there."
+    ],
+    [
+     4,
+     "How are you?"
+    ]
+   ],
+   "expectedTitle": "סבתא ושלום",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "spaces around the name and the dot go",
+   "fileName": "  Meeting notes  .m4a",
+   "lines": [
+    [
+     0,
+     3.5,
+     "Hello there."
+    ],
+    [
+     4,
+     9,
+     "How are you?"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999991,
+   "expectedSegments": [
+    [
+     0,
+     "Hello there."
+    ],
+    [
+     4,
+     "How are you?"
+    ]
+   ],
+   "expectedTitle": "Meeting notes",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "a trailing dot",
+   "fileName": "My recording.",
+   "lines": [
+    [
+     0,
+     3.5,
+     "Hello there."
+    ],
+    [
+     4,
+     9,
+     "How are you?"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999991,
+   "expectedSegments": [
+    [
+     0,
+     "Hello there."
+    ],
+    [
+     4,
+     "How are you?"
+    ]
+   ],
+   "expectedTitle": "My recording",
+   "expectedAutomatic": true,
+   "apple": {
+    "expectedTitle": "My recording."
+   },
+   "differs": "Apple's deletingPathExtension keeps the dot of a name that ends in one, where Android and Linux drop it (FileTranscriptRecord.swift title(from:)); a recording named that way is rare and the title reads fine, so the app keeps its code"
+  },
+  {
+   "note": "a name that is only digits",
+   "fileName": "123.m4a",
+   "lines": [
+    [
+     0,
+     3.5,
+     "Hello there."
+    ],
+    [
+     4,
+     9,
+     "How are you?"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999991,
+   "expectedSegments": [
+    [
+     0,
+     "Hello there."
+    ],
+    [
+     4,
+     "How are you?"
+    ]
+   ],
+   "expectedTitle": "123",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "a long name is kept whole",
+   "fileName": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.wav",
+   "lines": [
+    [
+     0,
+     3.5,
+     "Hello there."
+    ],
+    [
+     4,
+     9,
+     "How are you?"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999991,
+   "expectedSegments": [
+    [
+     0,
+     "Hello there."
+    ],
+    [
+     4,
+     "How are you?"
+    ]
+   ],
+   "expectedTitle": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "timings: the recording length sets the start",
+   "fileName": "a.m4a",
+   "lines": [
+    [
+     0,
+     5,
+     "one"
+    ],
+    [
+     10,
+     59,
+     "two"
+    ]
+   ],
+   "finishedAt": 1000.0,
+   "recordingSeconds": 60.0,
+   "expectedStart": 940.0,
+   "expectedSegments": [
+    [
+     0.0,
+     "one"
+    ],
+    [
+     10.0,
+     "two"
+    ]
+   ],
+   "expectedTitle": "a",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "timings: lines running past the length set the start",
+   "fileName": "a.m4a",
+   "lines": [
+    [
+     0,
+     5,
+     "one"
+    ],
+    [
+     10,
+     61.5,
+     "two"
+    ]
+   ],
+   "finishedAt": 1000.0,
+   "recordingSeconds": 60.0,
+   "expectedStart": 938.5,
+   "expectedSegments": [
+    [
+     0.0,
+     "one"
+    ],
+    [
+     10.0,
+     "two"
+    ]
+   ],
+   "expectedTitle": "a",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "timings: no length known",
+   "fileName": "a.m4a",
+   "lines": [
+    [
+     2,
+     5,
+     "one"
+    ],
+    [
+     10,
+     30,
+     "two"
+    ]
+   ],
+   "finishedAt": 1000.0,
+   "recordingSeconds": null,
+   "expectedStart": 970.0,
+   "expectedSegments": [
+    [
+     2.0,
+     "one"
+    ],
+    [
+     10.0,
+     "two"
+    ]
+   ],
+   "expectedTitle": "a",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "timings: nothing said",
+   "fileName": "a.m4a",
+   "lines": [],
+   "finishedAt": 1000.0,
+   "recordingSeconds": null,
+   "expectedStart": 1000.0,
+   "expectedSegments": [],
+   "expectedTitle": "a",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "timings: nothing said in a one-minute file",
+   "fileName": "a.m4a",
+   "lines": [],
+   "finishedAt": 1000.0,
+   "recordingSeconds": 60.0,
+   "expectedStart": 940.0,
+   "expectedSegments": [],
+   "expectedTitle": "a",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "timings: a fraction of a second",
+   "fileName": "a.m4a",
+   "lines": [
+    [
+     0.25,
+     1.75,
+     "quick"
+    ]
+   ],
+   "finishedAt": 1000.5,
+   "recordingSeconds": 2.0,
+   "expectedStart": 998.5,
+   "expectedSegments": [
+    [
+     0.25,
+     "quick"
+    ]
+   ],
+   "expectedTitle": "a",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "blank and spaced lines: blank dropped, text trimmed",
+   "fileName": "a.m4a",
+   "lines": [
+    [
+     0,
+     1,
+     "  hi  "
+    ],
+    [
+     1,
+     2,
+     ""
+    ],
+    [
+     2,
+     3,
+     "   "
+    ],
+    [
+     3,
+     4,
+     "\n\tyes\n"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999996,
+   "expectedSegments": [
+    [
+     0,
+     "hi"
+    ],
+    [
+     3,
+     "yes"
+    ]
+   ],
+   "expectedTitle": "a",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "a line of only a no-break space is blank",
+   "fileName": "a.m4a",
+   "lines": [
+    [
+     0,
+     1,
+     "\u00a0"
+    ],
+    [
+     1,
+     2,
+     "ok"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999998,
+   "expectedSegments": [
+    [
+     1,
+     "ok"
+    ]
+   ],
+   "expectedTitle": "a",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "a line of only a line separator is blank",
+   "fileName": "a.m4a",
+   "lines": [
+    [
+     0,
+     1,
+     "\u2028"
+    ],
+    [
+     1,
+     2,
+     "ok"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999998,
+   "expectedSegments": [
+    [
+     1,
+     "ok"
+    ]
+   ],
+   "expectedTitle": "a",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "a line of only a next-line mark is blank",
+   "fileName": "a.m4a",
+   "lines": [
+    [
+     0,
+     1,
+     "\u0085"
+    ],
+    [
+     1,
+     2,
+     "ok"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999998,
+   "expectedSegments": [
+    [
+     1,
+     "ok"
+    ]
+   ],
+   "expectedTitle": "a",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "a line of only a zero-width space is blank",
+   "fileName": "a.m4a",
+   "lines": [
+    [
+     0,
+     1,
+     "\u200b"
+    ],
+    [
+     1,
+     2,
+     "ok"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999998,
+   "expectedSegments": [
+    [
+     1,
+     "ok"
+    ]
+   ],
+   "expectedTitle": "a",
+   "expectedAutomatic": true
+  },
+  {
+   "note": "a Hebrew line is kept whole",
+   "fileName": "a.m4a",
+   "lines": [
+    [
+     0,
+     2,
+     "שלום, מה שלומך?"
+    ]
+   ],
+   "finishedAt": 1798000000,
+   "recordingSeconds": null,
+   "expectedStart": 1797999998,
+   "expectedSegments": [
+    [
+     0,
+     "שלום, מה שלומך?"
+    ]
+   ],
+   "expectedTitle": "a",
+   "expectedAutomatic": true
+  }
+ ],
+ "people": [
+  {
+   "fileName": "Dana 2026-05-03.m4a",
+   "expected": "Dana"
+  },
+  {
+   "fileName": "dana_cohen_01.wav",
+   "expected": "dana cohen"
+  },
+  {
+   "fileName": "Dana (1).m4a",
+   "expected": "Dana"
+  },
+  {
+   "fileName": "Dana #2.m4a",
+   "expected": "Dana"
+  },
+  {
+   "fileName": "123.m4a",
+   "expected": null
+  },
+  {
+   "fileName": "",
+   "expected": null
+  },
+  {
+   "fileName": ".m4a",
+   "expected": ".m4a"
+  },
+  {
+   "fileName": "דנה.m4a",
+   "expected": "דנה"
+  },
+  {
+   "fileName": "דנה 12.m4a",
+   "expected": "דנה"
+  },
+  {
+   "fileName": "Dana 12 34.m4a",
+   "expected": "Dana"
+  },
+  {
+   "fileName": "Dana-3.5",
+   "expected": "Dana"
+  },
+  {
+   "fileName": "Dana.",
+   "expected": "Dana"
+  },
+  {
+   "fileName": "Dana.Cohen",
+   "expected": "Dana"
+  },
+  {
+   "fileName": "Dana Cohen",
+   "expected": "Dana Cohen"
+  },
+  {
+   "fileName": "Mr. Smith.m4a",
+   "expected": "Mr. Smith"
+  },
+  {
+   "fileName": "\u200fדנה\u200e 7.m4a",
+   "expected": "דנה"
+  },
+  {
+   "fileName": "\u202bדנה\u202c.m4a",
+   "expected": "דנה"
+  },
+  {
+   "fileName": "\u2066Dana\u2069 4.m4a",
+   "expected": "Dana"
+  },
+  {
+   "fileName": "  Dana  .m4a",
+   "expected": "Dana"
+  },
+  {
+   "fileName": "Dana\u00a0.m4a",
+   "expected": "Dana"
+  },
+  {
+   "fileName": "Dana\u2028.m4a",
+   "expected": "Dana"
+  },
+  {
+   "fileName": "Dana\u0085.m4a",
+   "expected": "Dana"
+  },
+  {
+   "fileName": "___.m4a",
+   "expected": null
+  },
+  {
+   "fileName": "Dana__Cohen 3.m4a",
+   "expected": "Dana  Cohen"
+  },
+  {
+   "fileName": "Dana, 5, 6.m4a",
+   "expected": "Dana"
+  },
+  {
+   "fileName": "Dana 2 final.m4a",
+   "expected": "Dana 2 final"
+  },
+  {
+   "fileName": "٣٤.m4a",
+   "expected": null
+  },
+  {
+   "fileName": "Dana ٣.m4a",
+   "expected": "Dana"
+  }
+ ],
+ "names": [
+  {
+   "name": "Interview",
+   "expected": "Interview"
+  },
+  {
+   "name": "",
+   "expected": "recording"
+  },
+  {
+   "name": "...",
+   "expected": "recording"
+  },
+  {
+   "name": "   ",
+   "expected": "recording"
+  },
+  {
+   "name": "a/b",
+   "expected": "a_b"
+  },
+  {
+   "name": "a\\b:c*d?e\"f<g>h|i",
+   "expected": "a_b_c_d_e_f_g_h_i"
+  },
+  {
+   "name": "  .hidden.  ",
+   "expected": "hidden"
+  },
+  {
+   "name": "דנה",
+   "expected": "דנה"
+  },
+  {
+   "name": "a\nb",
+   "expected": "a_b"
+  },
+  {
+   "name": "a\tb",
+   "expected": "a_b"
+  },
+  {
+   "name": "a\u0007b",
+   "expected": "a_b"
+  },
+  {
+   "name": "\u200fדנה\u200e",
+   "expected": "דנה"
+  },
+  {
+   "name": "a\u200bb",
+   "expected": "ab"
+  },
+  {
+   "name": "a\ufeffb",
+   "expected": "ab"
+  },
+  {
+   "name": "a\u202eb",
+   "expected": "ab"
+  },
+  {
+   "name": "a\u2028b",
+   "expected": "ab"
+  },
+  {
+   "name": "a\u200cb",
+   "expected": "a\u200cb"
+  },
+  {
+   "name": "\u200cab\u200c",
+   "expected": "ab"
+  },
+  {
+   "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "name": "字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字",
+   "expected": "字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字"
+  },
+  {
+   "name": "שששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששש",
+   "expected": "שששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששש"
+  },
+  {
+   "name": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+   "expected": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+  },
+  {
+   "name": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+   "expected": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+  },
+  {
+   "name": "e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301",
+   "expected": "e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301"
+  },
+  {
+   "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaae\u0301",
+   "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaae\u0301"
+  },
+  {
+   "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.",
+   "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "name": "👨\u200d👩\u200d👧x",
+   "expected": "👨\u200d👩\u200d👧x"
+  },
+  {
+   "name": "a\u200d b",
+   "expected": "a b"
+  },
+  {
+   "name": "a\u200db",
+   "expected": "a\u200db"
+  },
+  {
+   "name": "a\u0085b",
+   "expected": "a_b"
+  },
+  {
+   "name": "ab",
+   "expected": "a_b"
+  },
+  {
+   "name": "🏴\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+   "expected": "🏴\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f"
+  },
+  {
+   "name": "a\udb40\udc67b",
+   "expected": "ab"
+  },
+  {
+   "name": "ab\u200d",
+   "expected": "ab"
+  },
+  {
+   "name": "\u200dab",
+   "expected": "ab"
+  },
+  {
+   "name": "Meeting 2026/05/03: notes?",
+   "expected": "Meeting 2026_05_03_ notes_"
+  },
+  {
+   "name": "con.",
+   "expected": "con"
+  },
+  {
+   "name": "a. b",
+   "expected": "a. b"
+  }
+ ]
+}

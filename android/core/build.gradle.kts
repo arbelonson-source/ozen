@@ -48,6 +48,13 @@ sourceSets {
     }
 }
 
+sourceSets {
+    test {
+        kotlin.srcDir("src/testSupport/kotlin")
+        kotlin.srcDir("src/testSupportJvm/kotlin")
+    }
+}
+
 dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
@@ -56,13 +63,54 @@ dependencies {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform { excludeTags("home-server-kill") }
     systemProperty("ozen.fixtures", rootProject.file("../Tests/Fixtures").absolutePath)
     inputs.dir("../../Tests/Fixtures")
+    inputs.dir("../../scripts/model-release/clips")
     inputs.file("../../Sources/OzenKit/Resources/Translations.json")
     inputs.files(
         "../../README.md",
         fileTree("../../docs") { include("*.md") },
         fileTree("../../server") { include("README.md", "*.py", "*.ps1", "*.cmd") },
+    )
+}
+
+tasks.register<Test>("homeServerKillTest") {
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("home-server-kill") }
+    systemProperty("ozen.repo", rootProject.file("..").absolutePath)
+    listOf("lineGap", "failure", "recheck", "down").forEach { name ->
+        providers.gradleProperty("ozen.kill.$name").orNull?.let { systemProperty("ozen.kill.$name", it) }
+    }
+    testLogging.showStandardStreams = true
+    outputs.upToDateWhen { false }
+}
+
+tasks.register<JavaExec>("replaySmokeAlarm") {
+    group = "verification"
+    description = "Streams mixed 16 kHz clips through SmokeAlarmPattern: -PreplayDir=<clips> -PreplayOut=<result.tsv>"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.arbelonson.ozen.core.SmokeAlarmReplay")
+    args(providers.gradleProperty("replayDir").getOrElse(""), providers.gradleProperty("replayOut").getOrElse(""))
+}
+
+tasks.register<JavaExec>("replayCarbonMonoxide") {
+    group = "verification"
+    description = "Streams mixed 16 kHz clips through CarbonMonoxideAlarmPattern: -PreplayDir=<clips> -PreplayOut=<result.tsv>"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.arbelonson.ozen.core.CarbonMonoxideReplay")
+    args(providers.gradleProperty("replayDir").getOrElse(""), providers.gradleProperty("replayOut").getOrElse(""))
+}
+
+tasks.register<JavaExec>("replaySoundAlerts") {
+    group = "verification"
+    description = "Smoke alert decision over mixed clips: -PreplayDir=<clips> -PreplayScores=<yamnet.tsv> -PreplayOut=<result.tsv>"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.arbelonson.ozen.core.SoundAlertReplay")
+    args(
+        providers.gradleProperty("replayDir").getOrElse(""),
+        providers.gradleProperty("replayScores").getOrElse(""),
+        providers.gradleProperty("replayOut").getOrElse(""),
     )
 }

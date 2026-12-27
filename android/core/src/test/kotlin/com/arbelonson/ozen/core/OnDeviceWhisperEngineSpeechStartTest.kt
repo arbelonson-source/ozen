@@ -49,6 +49,26 @@ private suspend fun TestScope.said(vararg parts: Pair<Float, Int>): List<Transcr
 
 class OnDeviceWhisperEngineSpeechStartTest {
     @Test
+    fun a_pad_longer_than_the_pause_takes_nothing_from_the_next_line() = runTest {
+        val engine = OnDeviceWhisperEngine(
+            modelName = "fake-model",
+            loader = HelloLoader(),
+            timeSource = testScheduler.timeSource,
+            wallClockSeconds = { testScheduler.currentTime / 1000.0 },
+            passDispatcher = StandardTestDispatcher(testScheduler) as CoroutineDispatcher,
+            trailingPadSeconds = 1.0,
+        )
+        assertEquals(EngineAvailability.Available, engine.prepare("he") {})
+        val allAtOnce = flow {
+            for ((amplitude, tenths) in listOf(0.2f to 30, 0f to 8, 0.2f to 30, 0f to 20)) repeat(tenths) { emit(FloatArray(1_600) { amplitude }) }
+        }
+        val finals = engine.stream("he", allAtOnce).toList().filter { it.isFinal }
+        assertEquals(2, finals.size)
+        val end = finals.first().speechEndSample ?: error("no end on the first line")
+        assertTrue(end <= 60_800, "the first line read up to sample $end, into the next line's speech")
+    }
+
+    @Test
     fun a_line_after_four_seconds_of_quiet_says_its_speech_began_about_four_seconds_in() = runTest {
         val tokens = said(0f to 40, 0.2f to 30, 0f to 20)
         assertTrue(tokens.isNotEmpty())
@@ -56,6 +76,13 @@ class OnDeviceWhisperEngineSpeechStartTest {
             val start = token.speechStartSample ?: error("no start on ${token.text}")
             assertTrue(start in 60_000..68_000, "speech start was $start")
         }
+    }
+
+    @Test
+    fun a_finished_line_says_its_audio_ends_just_after_the_speech_did() = runTest {
+        val last = said(0f to 40, 0.2f to 30, 0f to 20).last { it.isFinal }
+        val end = last.speechEndSample ?: error("no end on ${last.text}")
+        assertTrue(end in 112_000..128_000, "audio end was $end")
     }
 
     @Test

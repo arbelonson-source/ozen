@@ -17,6 +17,11 @@ interface SpeechSynthesizing {
     val hasHebrewVoice: Boolean
     var onSpeakingChanged: ((Boolean) -> Unit)?
 
+    /** Called when a reply could not be said at all, so the person is told it was not heard. */
+    var onNotSpoken: (() -> Unit)?
+        get() = null
+        set(_) = Unit
+
     /**
      * Re-checks which Hebrew voice is installed. [hasHebrewVoice] is only
      * ever set once at launch otherwise, so installing or removing a

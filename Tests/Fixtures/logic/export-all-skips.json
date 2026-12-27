@@ -1,0 +1,16 @@
+{
+ "about": "Cases for the file of every saved conversation when some conversation cannot be read, read by both OzenKitTests (ExportAllSkipsSharedCasesTests, Swift) and core ExportAllSkipsSharedCasesTest (Kotlin). conversations are listed in any order; readable false means the history list shows it but loading it fails. expected: wroteAny (a file is made), skipped (how many could not be read), readTexts (the texts that appear in the file, in file order: oldest first), notice (the closing line, null when nothing was skipped; hebrew and english are how it reads in each language, with the count in it). When there is a notice, the file ends with a rule line then the notice. With no readable conversation nothing is written.",
+ "folders": [
+  {"names": ["scratch.json", "1-2-3-4-5.json"], "skipped": 0},
+  {"names": ["scratch.json", "A0112233-4455-4677-8899-AABBCCDDEEFF.json"], "skipped": 1},
+  {"names": ["A0112233-4455-4677-8899-AABBCCDDEEFF.json", "b0112233-4455-4677-8899-aabbccddeeff.json"], "skipped": 2}
+ ],
+ "cases": [
+  {"note": "everything reads: no notice", "conversations": [{"startedAt": 3000, "text": "third", "readable": true}, {"startedAt": 1000, "text": "first", "readable": true}, {"startedAt": 2000, "text": "second", "readable": true}], "expected": {"wroteAny": true, "skipped": 0, "readTexts": ["first", "second", "third"], "notice": null}},
+  {"note": "one in the middle cannot be read: the others are written and the file says one was left out", "conversations": [{"startedAt": 1000, "text": "first", "readable": true}, {"startedAt": 2000, "text": "second", "readable": false}, {"startedAt": 3000, "text": "third", "readable": true}], "expected": {"wroteAny": true, "skipped": 1, "readTexts": ["first", "third"], "notice": {"hebrew": "לא ניתן היה לקרוא שיחה אחת", "english": "1 conversation could not be read"}}},
+  {"note": "the oldest cannot be read: the file still opens with its heading and no stray rule", "conversations": [{"startedAt": 1000, "text": "first", "readable": false}, {"startedAt": 2000, "text": "second", "readable": true}, {"startedAt": 3000, "text": "third", "readable": true}], "expected": {"wroteAny": true, "skipped": 1, "readTexts": ["second", "third"], "notice": {"hebrew": "לא ניתן היה לקרוא שיחה אחת", "english": "1 conversation could not be read"}}},
+  {"note": "two of four cannot be read", "conversations": [{"startedAt": 4000, "text": "fourth", "readable": false}, {"startedAt": 3000, "text": "third", "readable": true}, {"startedAt": 2000, "text": "second", "readable": false}, {"startedAt": 1000, "text": "first", "readable": true}], "expected": {"wroteAny": true, "skipped": 2, "readTexts": ["first", "third"], "notice": {"hebrew": "לא ניתן היה לקרוא 2 שיחות", "english": "2 conversations could not be read"}}},
+  {"note": "none can be read: nothing is written, but the count is known so the app can say so", "conversations": [{"startedAt": 1000, "text": "first", "readable": false}, {"startedAt": 2000, "text": "second", "readable": false}, {"startedAt": 3000, "text": "third", "readable": false}], "expected": {"wroteAny": false, "skipped": 3, "readTexts": [], "notice": null}},
+  {"note": "the only one cannot be read", "conversations": [{"startedAt": 1000, "text": "only", "readable": false}], "expected": {"wroteAny": false, "skipped": 1, "readTexts": [], "notice": null}}
+ ]
+}

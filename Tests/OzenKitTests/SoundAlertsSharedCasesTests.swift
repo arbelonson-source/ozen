@@ -32,6 +32,7 @@ struct SoundAlertsSharedCasesTests {
         #expect(SoundEventCatalog.listed.map(\.identifier) == table["listed"] as! [String])
         #expect(SoundEventCatalog.vibrationLookalikes == Set(table["vibrationLookalikes"] as! [String]))
         #expect(SoundEventPolicy.sustainedIdentifiers == Set(table["sustained"] as! [String]))
+        #expect(SoundEventCatalog.beatOnlyIdentifiers == Set(table["beatOnly"] as! [String]))
     }
 
     @Test("every heard sequence raises the same alerts at the same moments")

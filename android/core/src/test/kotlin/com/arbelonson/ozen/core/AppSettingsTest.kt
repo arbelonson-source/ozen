@@ -3,6 +3,7 @@ package com.arbelonson.ozen.core
 import java.io.File
 import java.util.UUID
 import kotlin.test.Test
+import kotlin.test.assertNotEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -22,6 +23,14 @@ private fun <T> withSettingsFolder(prefix: String, body: (File) -> T): T {
 }
 
 class AppSettingsTest {
+    @Test
+    fun `a pick made by hand is saved and read back, and settings saved before it existed have none`() {
+        assertNull(AppSettings.fromJson("""{"phoneModelFile":"ggml-base-q5_1.bin"}""").handPickedModelFile)
+        val picked = AppSettings.default.copy().apply { handPickedModelFile = "ggml-base-q5_1.bin" }
+        assertEquals("ggml-base-q5_1.bin", AppSettings.fromJson(picked.toJson()).handPickedModelFile)
+        assertNotEquals(AppSettings.default, picked)
+    }
+
     @Test
     fun `the display she starts with, large dark text, not bold, names shown, the screen kept on, every helper on`() {
         val display = AppSettings.default.display
@@ -386,6 +395,18 @@ class BetterModelOfferTest {
     }
 
     @Test
+    fun `no better-model offer for a language no phone model can write`() {
+        val hebrewOnly = """{"hasCompletedOnboarding":true,"whisperModelVariant":"ivrit-large-v3-turbo-8bit"}"""
+        val settings = decode(hebrewOnly)
+        settings.spokenLanguage = UILanguage.English
+        assertTrue(settings.runsWeakerModel)
+        assertTrue(settings.offersBetterModel())
+        settings.spokenLanguage = UILanguage.Amharic
+        assertEquals(false, settings.runsWeakerModel)
+        assertEquals(false, settings.offersBetterModel())
+    }
+
+    @Test
     fun `Not now puts the offer away for three days, then two weeks, then two months, never for good`() {
         val settings = decode(onSmall)
 
@@ -574,6 +595,16 @@ class AppSettingsThresholdDecodingTest {
 }
 
 class DisplayPreferencesSettingTest {
+    @Test
+    fun `ocean and paper load from shared settings and survive saving with the other display choices`() {
+        for ((key, theme) in listOf("ocean" to DisplayPreferences.Theme.Ocean, "paper" to DisplayPreferences.Theme.Paper)) {
+            val settings = decode("""{"display":{"fontSize":48,"theme":"$key","boldText":true}}""")
+            val expected = DisplayPreferences.default.copy(theme = theme, fontSize = 48.0, boldText = true)
+            assertEquals(expected, settings.display)
+            assertEquals(expected, roundTripped(settings).display)
+        }
+    }
+
     @Test
     fun `the numbers setting is on by default, survives older settings files, and can be turned off`() {
         assertTrue(DisplayPreferences.default.emphasizeNumbers)

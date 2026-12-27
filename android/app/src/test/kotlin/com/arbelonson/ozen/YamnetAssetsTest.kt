@@ -24,7 +24,7 @@ class YamnetAssetsTest {
     fun `every sound Ozen alerts for is one the bundled model knows`() {
         val labels = File(assets, YamnetSoundDetector.LABELS).readLines()
         val indices = YamnetSounds.indices(labels)
-        assertEquals(SoundEventCatalog.identifiers, indices.keys)
+        assertEquals(SoundEventCatalog.identifiers - SoundEventCatalog.beatOnlyIdentifiers, indices.keys)
         for ((identifier, wanted) in YamnetSounds.labels) {
             assertEquals(wanted.size, indices.getValue(identifier).size, identifier)
         }

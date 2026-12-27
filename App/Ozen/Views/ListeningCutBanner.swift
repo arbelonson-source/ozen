@@ -4,19 +4,25 @@ import OzenKit
 struct ListeningCutBanner: View {
     let text: String
     let onDismiss: () -> Void
+    @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 26
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var iconLayout: AnyLayout {
+        BannerIconLayout.layout(at: dynamicTypeSize)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
+            iconLayout {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.system(size: iconSize, weight: .semibold))
                     .accessibilityHidden(true)
                 Text(text)
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("listeningCutText")
-                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: onDismiss) {
                 Text(tr("אישור", "OK"))
                     .font(.body.weight(.semibold))

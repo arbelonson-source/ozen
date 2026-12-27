@@ -170,11 +170,6 @@ object NumberEmphasis {
         return merged
     }
 
-    private fun hebrewRanges(text: String, decimalComma: Boolean): List<OpenEndRange<Int>> {
-        val line = NumberEmphasisLine(text)
-        return hebrewRanges(line, emphasisWords(line, decimalComma, null), decimalComma)
-    }
-
     private fun hebrewRanges(line: NumberEmphasisLine, words: NumberEmphasisWords, decimalComma: Boolean): List<OpenEndRange<Int>> {
         val result = mutableListOf<OpenEndRange<Int>>()
         var lastJoined = -1
@@ -227,12 +222,40 @@ object NumberEmphasis {
     fun hasListableNumber(text: String, languageCode: String, decimalComma: Boolean = false): Boolean {
         if (UILanguage.match(languageCode) == UILanguage.ChineseSimplified) return ChineseNumberEmphasis.hasListableNumber(text)
         val profile = NumberWordProfile.profile(languageCode)
-        if (profile != null && spelledListable(text, decimalComma, profile)) return true
-        return hasHebrewListableNumber(text, decimalComma)
+        if (profile == null && !mayHaveACount(text)) return false
+        // Both passes split the same words, so they are split once.
+        val line = NumberEmphasisLine(text)
+        val words = emphasisWords(line, decimalComma, profile)
+        if (profile != null && spelledListable(line, words, decimalComma, profile)) return true
+        return hasHebrewListableNumber(line, words, decimalComma)
     }
 
-    private fun hasHebrewListableNumber(text: String, decimalComma: Boolean): Boolean = hebrewRanges(text, decimalComma).any { range ->
-        val found = emphasisCharacters(text.substring(range.start, range.endExclusive))
+    /**
+     * False for a line that can't have a number the Hebrew pass finds, told
+     * without splitting it into characters and words: no digit, no vowel
+     * point (which would hide a counting word's letters), and no word ending
+     * as a counting word or "pa'am" ("once") ends. A saved conversation's
+     * every line is asked as it is opened.
+     */
+    internal fun mayHaveACount(text: String): Boolean {
+        for (index in text.indices) {
+            val unit = text[index]
+            if (unit in '\u05D0'..'\u05EA') {
+                // Only where a Hebrew word ends is its ending looked up.
+                if (index + 1 < text.length && text[index + 1] in '\u05D0'..'\u05EA') continue
+                if (index > 0 && countEndings.binarySearch(lastTwoUnits(text, index + 1)) >= 0) return true
+            } else if (unit != ' ') {
+                if (unit in '\u0591'..'\u05C7' || unit.isSurrogate()) return true
+                when (Character.getType(unit).toByte()) {
+                    Character.DECIMAL_DIGIT_NUMBER, Character.LETTER_NUMBER, Character.OTHER_NUMBER -> return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun hasHebrewListableNumber(line: NumberEmphasisLine, words: NumberEmphasisWords, decimalComma: Boolean): Boolean = hebrewRanges(line, words, decimalComma).any { range ->
+        val found = emphasisCharacters(line.text.substring(range.start, range.endExclusive))
         if (found.any { isEmphasisNumber(it) }) return@any true
         // The number is the first word; a unit may follow it.
         val first = found.takeWhile { !isEmphasisWhitespace(it) }.joinToString("")
@@ -901,9 +924,9 @@ private fun spelledRanges(
     return result
 }
 
-internal fun spelledListable(text: String, decimalComma: Boolean, profile: NumberWordProfile): Boolean =
-    spelledRanges(text, decimalComma, profile).any { range ->
-        val found = emphasisCharacters(text.substring(range.start, range.endExclusive))
+private fun spelledListable(line: NumberEmphasisLine, words: NumberEmphasisWords, decimalComma: Boolean, profile: NumberWordProfile): Boolean =
+    spelledRanges(line, words, decimalComma, profile).any { range ->
+        val found = emphasisCharacters(line.text.substring(range.start, range.endExclusive))
         found.any { isEmphasisNumber(it) } ||
             found.any { isEmphasisWhitespace(it) || it == "-" } ||
             found.joinToString("").lowercase(Locale.ROOT) !in profile.idioms

@@ -13,6 +13,7 @@ struct SettingsView: View {
 
     @Bindable var viewModel: LiveCaptionViewModel
     var focus: Focus?
+    @State private var initialFocusHandled = false
     @State private var showingEnrollment = false
     @State private var showingRecordingImporter = false
     @State private var importingRecordings = false
@@ -32,6 +33,7 @@ struct SettingsView: View {
     /// iOS has notifications for Ozen switched off, so the "notify when the
     /// screen is off" switch can't do anything until they're allowed.
     @State private var notificationsBlocked = false
+    @State private var notificationReach: NotificationReach?
     @State private var testNotificationSent = false
     /// iOS has Live Activities for Ozen switched off, so the lock screen
     /// captions switch can't show anything until they're allowed.
@@ -44,9 +46,6 @@ struct SettingsView: View {
     @State private var homeServerAddressDraft = ""
     /// The saved address last put in the field (see `HomeServer.addressField`).
     @State private var homeServerAddressLoaded = ""
-    @Environment(\.colorScheme) private var systemScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    private var previewTheme: CaptionTheme { CaptionTheme(viewModel.display.theme, system: systemScheme, contrast: contrast) }
     @State private var homeServerCodeDraft = ""
     @State private var hasHomeServerCode = HomeServerCodeStore.hasKey
     @State private var homeServerCheck: HomeServerCheck?
@@ -74,95 +73,91 @@ struct SettingsView: View {
     @State private var homeServerAddressNotKept = false
     @State private var addressNotKeptAlert = false
     @State private var keyAlsoNotKept = false
-    @AccessibilityFocusState private var savedFieldFocus: HomeServerField?
+    @FocusState private var editingField: EntryField?
+    @AccessibilityFocusState private var savedFieldFocus: EntryField?
+    @AccessibilityFocusState private var sectionFocus: SettingsSection?
 
-    private enum HomeServerField { case address, code }
+    private enum EntryField { case address, code, cloudKey }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    // A slider's own label ("רגישות הפרדת דוברים" — "Speaker separation
-    // sensitivity" is three words) can wrap at the largest accessibility
-    // text size; a plain HStack then let its trailing value or extreme
-    // label interleave with the wrapped line instead of sitting below it.
-    private var sliderLabelLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout())
-    }
-
-    /// The words under a slider for its two ends. At the largest text
-    /// sizes they stack, and both kept to the start, as if they named the
-    /// same end ("Faster" over "More accurate"); the second keeps to the
-    /// far end, where its side of the slider is.
+    /// Keep each label by its end of the slider, even when the two
+    /// translations need separate lines.
     private func sliderEnds(_ low: String, _ high: String) -> some View {
-        sliderLabelLayout {
-            Text(low)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(high)
-                .multilineTextAlignment(.trailing)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Text(low).fixedSize()
+                Spacer(minLength: 0)
+                Text(high).fixedSize()
+            }
+            VStack(spacing: 2) {
+                Text(low)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(high)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .font(.caption)
         .foregroundStyle(.secondary)
         .accessibilityHidden(true)
     }
 
-    /// A row that opens a screen, with its current value. At the largest
-    /// text sizes the label and a long value side by side both broke
-    /// mid-word (the sound alerts row, in Hebrew); there the value goes
-    /// under the label.
-    @ViewBuilder
-    private func summaryRow<Title: View>(value: String, @ViewBuilder title: () -> Title) -> some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                title()
-                Text(value)
-                    .foregroundStyle(.secondary)
-            }
-        } else {
-            LabeledContent {
-                Text(value)
-                    .foregroundStyle(.secondary)
-            } label: {
-                title()
-            }
-        }
+    private func heading(_ section: SettingsSection) -> some View {
+        Text(section.title)
+            .textCase(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityFocused($sectionFocus, equals: section)
     }
+
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @ViewBuilder
+    private var busyIndicator: some View {
+        if reduceMotion {
+            Image(systemName: "hourglass")
+        } else {
+            ProgressView()
+        }
+    }
+
     private static var voiceSample: String { tr("שלום, זה קול הטלפון. ככה אני נשמע.", "Hello, this is the phone’s voice. This is how I sound.") }
 
-    var body: some View {
-        NavigationStack {
-            // Hers first: how captions look, what alerts her, the voice,
-            // the language and her saved conversations. The engine, models
-            // and keys, which the gear used to open onto, come after a
-            // line saying they are for whoever set up the phone.
-            ScrollViewReader { proxy in
+    @ViewBuilder
+    private var engineOptions: some View {
+        switch viewModel.settings.engine {
+        case .whisperKit: whisperModelSection
+        case .appleSpeech: appleSpeechSection
+        case .cloud: cloudSection
+        case .homeServer: homeServerSection
+        }
+    }
+
+    private var settingsForm: some View {
+        ScrollViewReader { proxy in
             Form {
-                displaySection
-                alertsSection
-                speechSection
-                spokenLanguageSection
-                languageSection
-                historySection
+                displaySection.id(SettingsSection.display)
+                displayOptionsSection
+                alertsSection.id(SettingsSection.alerts)
+                speechSection.id(SettingsSection.speech)
+                spokenLanguageSection.id(SettingsSection.spokenLanguage)
+                languageSection.id(SettingsSection.appLanguage)
+                historySection.id(SettingsSection.history)
                 helperSettingsNote
-                engineSection
-                switch viewModel.settings.engine {
-                case .whisperKit: whisperModelSection
-                case .appleSpeech: appleSpeechSection
-                case .cloud: cloudSection
-                case .homeServer: homeServerSection
-                }
-                vocabularySection
-                speakersSection
-                behaviourSection
-                siriSection
-                maintenanceSection
-                aboutSection
+                engineSection.id(SettingsSection.engine)
+                engineOptions.id(SettingsSection.engineOptions(viewModel.settings.engine))
+                vocabularySection.id(SettingsSection.vocabulary)
+                speakersSection.id(SettingsSection.speakers)
+                behaviourSection.id(SettingsSection.behavior)
+                siriSection.id(SettingsSection.shortcuts)
+                maintenanceSection.id(SettingsSection.maintenance)
+                aboutSection.id(SettingsSection.about)
             }
+            .headerProminence(.increased)
             .accessibilityIdentifier("settingsScreen")
             .asksBeforeSwitchingModel($pendingBetterModel, viewModel: viewModel)
             .alert(SavingTroubleNotice.title, isPresented: $addressNotKeptAlert) {
@@ -194,8 +189,26 @@ struct SettingsView: View {
             // rows in and out rather than having the form jump.
             .animation(reduceMotion ? nil : .default, value: viewModel.settings.engine)
             .animation(reduceMotion ? nil : .default, value: viewModel.quietHours.isEnabled)
-            .modifier(ScrollsToFocus(focus: focus, proxy: proxy))
+            .modifier(ScrollsToFocus(focus: focus, proxy: proxy, handled: $initialFocusHandled))
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    SettingsSectionsMenu(engine: viewModel.settings.engine) { section in
+                        initialFocusHandled = true
+                        editingField = nil
+                        withAnimation(reduceMotion ? nil : .default, completionCriteria: .removed) {
+                            proxy.scrollTo(section, anchor: .top)
+                        } completion: {
+                            sectionFocus = section
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            settingsForm
             .onAppear { isOnScreen = true }
             .onDisappear {
                 isOnScreen = false
@@ -208,6 +221,7 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(tr("סגירה", "Close"), action: close)
+                        .keyboardShortcut(.cancelAction)
                 }
             }
             .sheet(isPresented: $showingEnrollment) {
@@ -303,23 +317,6 @@ struct SettingsView: View {
         }
     }
 
-    /// A menu shows the chosen theme's name beside the label, and at the
-    /// largest text sizes there is room for two letters of it. There,
-    /// the themes are rows of their own with a checkmark.
-    @ViewBuilder
-    private var themePicker: some View {
-        let picker = Picker(tr("צבעים", "Colors"), selection: $viewModel.display.theme) {
-            ForEach(DisplayPreferences.Theme.allCases, id: \.self) { theme in
-                Text(CaptionTheme.name(for: theme)).tag(theme)
-            }
-        }
-        if dynamicTypeSize.isAccessibilitySize {
-            picker.pickerStyle(.inline)
-        } else {
-            picker
-        }
-    }
-
     private var helperSettingsNote: some View {
         Section {
             Label(tr("ההגדרות מכאן והלאה מיועדות למי שהגדיר את הטלפון", "The settings from here on are for whoever set up the phone"), systemImage: "wrench.and.screwdriver")
@@ -342,7 +339,7 @@ struct SettingsView: View {
 
     private var engineSection: some View {
         Section {
-            Picker(tr("מנוע תמלול", "Transcription engine"), selection: engineBinding) {
+            Picker(SettingsSection.engine.title, selection: engineBinding) {
                 ForEach(TranscriptionEngineKind.allCases, id: \.self) { kind in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(engineName(kind))
@@ -356,7 +353,7 @@ struct SettingsView: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } header: {
-            Text(tr("מנוע תמלול", "Transcription engine"))
+            heading(.engine)
         } footer: {
             Text(tr("שינוי המנוע מפעיל מחדש את ההאזנה. הכתוביות שכבר על המסך נשארות.", "Changing the engine restarts listening. Captions already on screen stay."))
         }
@@ -395,9 +392,7 @@ struct SettingsView: View {
             NavigationLink {
                 ModelManagerView(viewModel: viewModel)
             } label: {
-                summaryRow(value: currentModelLabel) {
-                    Text(tr("מודל", "Model"))
-                }
+                SettingsValueLabel(title: tr("מודל", "Model"), value: currentModelLabel)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("modelManagerRow")
@@ -416,11 +411,21 @@ struct SettingsView: View {
             }
             Toggle(tr("להוריד מודלים גם בחבילת הגלישה", "Download models on cellular data too"), isOn: $viewModel.allowCellularModelDownload)
         } header: {
-            Text("Whisper")
+            heading(.engineOptions(.whisperKit))
         } footer: {
-            Text(viewModel.settings.spokenLanguage == .hebrew
-                 ? tr("מודל גדול יותר מבין עברית טוב יותר, אבל מגיב לאט יותר. \u{2066}״%1״\u{2069} הוא הבחירה המומלצת. מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "A bigger model understands Hebrew better but responds more slowly. “%1” is the recommended choice. Models take up hundreds of MB, so by default they only download over Wi‑Fi.", args: ["\(recommendedModelName)"])
-                 : tr("מודל גדול יותר מבין דיבור טוב יותר, אבל מגיב לאט יותר. \u{2066}״%1״\u{2069} הוא הבחירה המומלצת. מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "A bigger model understands speech better but responds more slowly. “%1” is the recommended choice. Models take up hundreds of MB, so by default they only download over Wi‑Fi.", args: ["\(recommendedModelName)"]))
+            VStack(alignment: .leading, spacing: 6) {
+                if PhoneModelLanguage.writes(viewModel.settings.recommendedWhisperVariant, language: viewModel.settings.spokenLanguage) {
+                    Text(viewModel.settings.spokenLanguage == .hebrew
+                         ? tr("מודל גדול יותר מבין עברית טוב יותר, אבל מגיב לאט יותר. \u{2066}״%1״\u{2069} הוא הבחירה המומלצת. מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "A bigger model understands Hebrew better but responds more slowly. “%1” is the recommended choice. Models take up hundreds of MB, so by default they only download over Wi‑Fi.", args: ["\(recommendedModelName)"])
+                         : tr("מודל גדול יותר מבין דיבור טוב יותר, אבל מגיב לאט יותר. \u{2066}״%1״\u{2069} הוא הבחירה המומלצת. מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "A bigger model understands speech better but responds more slowly. “%1” is the recommended choice. Models take up hundreds of MB, so by default they only download over Wi‑Fi.", args: ["\(recommendedModelName)"]))
+                } else {
+                    Text(tr("מודלים שוקלים מאות MB, ולכן כברירת מחדל הם יורדים רק ב־Wi‑Fi.", "Models take up hundreds of MB, so by default they only download over Wi‑Fi."))
+                }
+                if let note = PhoneModelLanguage.note(for: viewModel.settings.whisperModelVariant, language: viewModel.settings.spokenLanguage) {
+                    Text(note)
+                        .accessibilityIdentifier("modelLanguageNote")
+                }
+            }
         }
     }
 
@@ -448,7 +453,7 @@ struct SettingsView: View {
         Section {
             Toggle(tr("לאפשר עיבוד בשרתי אפל", "Allow processing on Apple’s servers"), isOn: serverFallbackBinding)
         } header: {
-            Text(tr("זיהוי הדיבור של אפל", "Apple’s speech recognition"))
+            heading(.engineOptions(.appleSpeech))
         } footer: {
             Text(tr("כבוי: הכול נשאר בטלפון. אם זיהוי עברית בתוך המכשיר לא זמין, המנוע פשוט לא יעבוד, והאפליקציה תציע חלופה. מופעל: כשאין במכשיר מודל עברית, הקול נשלח לזיהוי בשרתים של אפל. זו בחירה שלכם בנושא פרטיות — האפליקציה לעולם לא עושה את זה מעצמה.", "Off: everything stays on the phone. If on-device Hebrew isn’t available, the engine simply won’t work and an alternative will be suggested. On: when there’s no on-device Hebrew model, the audio is sent to Apple’s servers for recognition. This is your privacy choice — the app never does this on its own."))
         }
@@ -495,9 +500,7 @@ struct SettingsView: View {
                 }
                 .navigationTitle(title)
             } label: {
-                summaryRow(value: value) {
-                    Text(title)
-                }
+                SettingsValueLabel(title: title, value: value)
             }
             .accessibilityElement(children: .combine)
         } else {
@@ -545,6 +548,7 @@ struct SettingsView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onSubmit(askCloudConsent)
+                .focused($editingField, equals: .cloudKey)
                 .accessibilityIdentifier("cloudKeyField")
             if hasUnsavedCloudKey {
                 Button(tr("שמירת המפתח", "Save key"), action: askCloudConsent)
@@ -580,7 +584,7 @@ struct SettingsView: View {
                 }
             }
         } header: {
-            Text(tr("תמלול בענן", "Cloud transcription"))
+            heading(.engineOptions(.cloud))
         } footer: {
             Text(cloudServiceFooter)
         }
@@ -617,12 +621,31 @@ struct SettingsView: View {
                 Label(tr("איך מכינים את המחשב בבית", "How to set up the home computer"), systemImage: "questionmark.circle")
             }
             .accessibilityIdentifier("homeServerGuideRow")
+            if viewModel.homeServerOutOfDate {
+                Label {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(HomeServerUpdateNotice.title())
+                            .foregroundStyle(.readable(.orange))
+                        Text(HomeServerUpdateNotice.detail())
+                            .font(.footnote)
+                    }
+                } icon: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .foregroundStyle(.readable(.orange))
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("homeServerUpdateNote")
+                Link(HomeServerUpdateNotice.helpButton(), destination: HomeServerUpdateNotice.helpURL)
+            }
             TextField(tr("כתובת המחשב", "Computer address"), text: $homeServerAddressDraft)
+                // A filled field is read as its value alone, with no name.
+                .accessibilityLabel(tr("כתובת המחשב", "Computer address"))
                 .keyboardType(.URL)
                 .textContentType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onSubmit(saveHomeServerAddressAndSay)
+                .focused($editingField, equals: .address)
                 .accessibilityFocused($savedFieldFocus, equals: .address)
                 .onAppear {
                     let saved = viewModel.settings.homeServerAddress
@@ -649,10 +672,13 @@ struct SettingsView: View {
                 Label(tr("קוד צימוד שמור בטלפון", "Pairing code saved on the phone"), systemImage: "key.fill")
                     .foregroundStyle(.readable(.green))
             }
-            SecureField(hasHomeServerCode ? tr("קוד חדש במקום השמור", "New code instead of the saved one") : tr("קוד הצימוד מהמחשב", "The pairing code from the computer"), text: $homeServerCodeDraft)
+            let codeFieldName = hasHomeServerCode ? tr("קוד חדש במקום השמור", "New code instead of the saved one") : tr("קוד הצימוד מהמחשב", "The pairing code from the computer")
+            SecureField(codeFieldName, text: $homeServerCodeDraft)
+                .accessibilityLabel(codeFieldName)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onSubmit(saveHomeServerCodeAndSay)
+                .focused($editingField, equals: .code)
                 .accessibilityFocused($savedFieldFocus, equals: .code)
             if !homeServerCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button(tr("שמירת הקוד", "Save code"), action: saveHomeServerCodeAndSay)
@@ -662,7 +688,7 @@ struct SettingsView: View {
                     .foregroundStyle(.readable(.red))
             }
             if homeServerCodeSaveFailed {
-                Label(tr("הקוד לא נשמר. נסו שוב.", "The code wasn’t saved. Try again."), systemImage: "exclamationmark.triangle.fill")
+                Label(Self.homeServerCodeNotSavedText(), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.readable(.red))
             }
             if hasHomeServerCode || !homeServerCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -698,20 +724,30 @@ struct SettingsView: View {
                         let check = await viewModel.restartThenCheckHomeServer(stored)
                         isCheckingHomeServer = false
                         guard generation == homeServerCheckGeneration else { return }
+                        guard let check else {
+                            Announcement.post(Self.homeServerCodeNotSavedText())
+                            return
+                        }
                         homeServerCheck = check
-                        UIAccessibility.post(notification: .announcement, argument: Self.homeServerCheckText(check, address: viewModel.settings.homeServerAddress, language: viewModel.settings.spokenLanguage))
+                        var said = Self.homeServerCheckText(check, address: viewModel.settings.homeServerAddress, language: viewModel.settings.spokenLanguage)
+                        if case .connected = check, viewModel.homeServerOutOfDate {
+                            said += ". " + HomeServerUpdateNotice.title()
+                            _ = viewModel.claimHomeServerUpdateAnnouncement()
+                        }
+                        UIAccessibility.post(notification: .announcement, argument: said)
                     }
                 } label: {
                     HStack {
                         Text(tr("בדיקת חיבור", "Test connection"))
                         if isCheckingHomeServer {
                             Spacer()
-                            ProgressView()
+                            busyIndicator.accessibilityHidden(true)
                         }
                     }
                 }
                 .disabled(isCheckingHomeServer)
                 .accessibilityValue(isCheckingHomeServer ? tr("בודקים…", "Checking…") : "")
+                .accessibilityIdentifier("homeServerTestButton")
                 if let homeServerCheck {
                     homeServerCheckLabel(homeServerCheck)
                 }
@@ -721,13 +757,8 @@ struct SettingsView: View {
                     .id(Focus.homeServerBackup)
             }
             VStack(alignment: .leading, spacing: 8) {
-                sliderLabelLayout {
-                    Text(tr("מהירות מול דיוק", "Speed or accuracy"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(Self.homeServerBeamDescription(Int(viewModel.homeServerBeam)))
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityHidden(true)
+                Self.homeServerBeamLabel(Int(viewModel.homeServerBeam))
+                    .accessibilityHidden(true)
                 Slider(value: $viewModel.homeServerBeam, in: Double(AppSettings.homeServerBeamRange.lowerBound)...Double(AppSettings.homeServerBeamRange.upperBound), step: 1)
                     .accessibilityLabel(tr("מהירות מול דיוק במחשב", "Speed or accuracy on the computer"))
                     .accessibilityValue(Self.homeServerBeamDescription(Int(viewModel.homeServerBeam)))
@@ -760,11 +791,19 @@ struct SettingsView: View {
                 }
             }
         } header: {
-            Text(tr("המחשב בבית", "Home computer"))
+            heading(.engineOptions(.homeServer))
         } footer: {
             Text(tr("הדרך הקלה: מכוונים את המצלמה של ה־%1 אל קוד ה־QR שמוצג במחשב, וכל השדות מתמלאים לבד. הקול נשלח למחשב שלכם, שכותב את הכתוביות ומחזיר אותן לטלפון, רק בזמן שהכתוביות פועלות. כשהטלפון והמחשב מחוברים לאותה רשת Wi‑Fi, כותבים את כתובת המחשב (למשל ‎192.168.1.20‎), ומכל מקום אחר, כתובת שמתחילה ב־wss://. הקוד נשמר רק בטלפון. כשאין חיבור למחשב, מודל ה־Whisper שבטלפון ממשיך לבד, בתנאי שהגיבוי שלמעלה כבר הורד. ״מהירות מול דיוק״: כשמשפט נגמר, המחשב שוקל כמה ניסוחים אפשריים ובוחר את הטוב ביותר. פחות ניסוחים מביאים את המשפט מהר יותר, אבל עם יותר טעויות.", "The easy way: point the %1’s Camera at the QR code the computer shows, and everything fills in by itself. The audio goes to your own computer, which writes the captions and sends them back, only while captions are on. On the same Wi‑Fi, enter the computer’s address (for example 192.168.1.20); from anywhere else, an address starting with wss://. The code is saved only on the phone. When the computer can’t be reached, the Whisper model on the phone carries on by itself, once the backup above has been downloaded. “Speed or accuracy”: when a sentence ends, the computer weighs several possible wordings and picks the best. Fewer wordings bring the sentence sooner, with more mistakes.", args: ["\(DeviceWord.brand)"]) + " " + tr("בלי Wi‑Fi משתמשים בחבילת הגלישה, בערך 120 MB לשעה.", "Away from Wi‑Fi it uses about 120 MB of cellular data an hour."))
         }
         .onChange(of: viewModel.homeServerBeam) { forgetHomeServerCheck() }
+    }
+
+    static func homeServerBeamLabel(_ beam: Int) -> some View {
+        SettingsValueLabel(
+            title: tr("מהירות מול דיוק", "Speed or accuracy"),
+            value: homeServerBeamDescription(beam),
+            alternatives: AppSettings.homeServerBeamRange.map { homeServerBeamDescription($0) }
+        )
     }
 
     static func homeServerBeamDescription(_ beam: Int) -> String {
@@ -796,7 +835,7 @@ struct SettingsView: View {
         case .needsEncryptedAddress:
             Label(text, systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.readable(.orange))
-        case .answeredWrongly, .secureMismatch, .languageNotCovered:
+        case .answeredWrongly, .busy, .secureMismatch, .languageNotCovered:
             Label(text, systemImage: "desktopcomputer.trianglebadge.exclamationmark")
                 .foregroundStyle(.readable(.orange))
         }
@@ -818,6 +857,8 @@ struct SettingsView: View {
             tr("מחוץ לרשת הביתית צריך להשתמש בכתובת שמתחילה ב־wss://", "Outside the home network, use the address that starts with wss://")
         case .answeredWrongly:
             HomeServer.answeredWronglyText()
+        case .busy:
+            HomeServer.busyText()
         case .secureMismatch:
             HomeServer.secureMismatchText()
         case .languageNotCovered:
@@ -850,6 +891,10 @@ struct SettingsView: View {
         }
         homeServerAddressNotKept = stored.addressFailed
         return !stored.addressFailed
+    }
+
+    private static func homeServerCodeNotSavedText() -> String {
+        tr("הקוד לא נשמר. נסו שוב.", "The code wasn’t saved. Try again.")
     }
 
     private func forgetHomeServerCheck() {
@@ -1031,14 +1076,11 @@ struct SettingsView: View {
         )
     }
 
-    /// At the largest text sizes the label beside a menu left room for the
-    /// chosen language's first and last letters only. There the label
-    /// moves to the section's title and the row is the language alone, as
-    /// a menu whose name wraps (`menuRow`); thirteen choices as rows of
-    /// their own, like the colors, would add two screens of scrolling.
+    /// At the largest text sizes menuRow shows the label above the language
+    /// in the row itself, so it doesn't need a second copy as a header.
     private var languageSection: some View {
         Section {
-            menuRow(tr("שפת האפליקציה", "App language"), selection: appLanguageBinding, value: appLanguageName(viewModel.settings.appLanguage)) {
+            menuRow(SettingsSection.appLanguage.title, selection: appLanguageBinding, value: appLanguageName(viewModel.settings.appLanguage)) {
                 Text(appLanguageName(.system)).tag(AppLanguage.system)
                 // Every other language by its own name, not by Hebrew or
                 // English about it: a reader picks "العربية" by recognizing
@@ -1047,10 +1089,8 @@ struct SettingsView: View {
                     Text(appLanguageName(language)).tag(language)
                 }
             }
-        } header: {
-            if dynamicTypeSize.isAccessibilitySize {
-                Text(tr("שפת האפליקציה", "App language"))
-            }
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityFocused($sectionFocus, equals: .appLanguage)
         } footer: {
             Text(tr("השפה של הכפתורים וההגדרות, לא של הכתוביות.", "The language of the buttons and settings, not of the captions."))
         }
@@ -1067,15 +1107,13 @@ struct SettingsView: View {
     /// each by the name it is spoken by, as the app language is chosen.
     private var spokenLanguageSection: some View {
         Section {
-            menuRow(tr("שפת הדיבור", "Spoken language"), selection: spokenLanguageBinding, value: viewModel.settings.spokenLanguage.spokenName) {
+            menuRow(SettingsSection.spokenLanguage.title, selection: spokenLanguageBinding, value: viewModel.settings.spokenLanguage.spokenName) {
                 ForEach(UILanguage.allCases, id: \.self) { language in
                     Text(language.spokenName).tag(language)
                 }
             }
-        } header: {
-            if dynamicTypeSize.isAccessibilitySize {
-                Text(tr("שפת הדיבור", "Spoken language"))
-            }
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityFocused($sectionFocus, equals: .spokenLanguage)
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Text(tr("השפה שמדברים בה סביבכם. הכתוביות נכתבות בשפה הזו.", "The language people around you speak. The captions are written in it."))
@@ -1104,56 +1142,18 @@ struct SettingsView: View {
 
     private var displaySection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 8) {
-                sliderLabelLayout {
-                    Text(tr("גודל טקסט", "Text size"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(Int(viewModel.display.fontSize))")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-                .accessibilityHidden(true)
-                Slider(
-                    value: $viewModel.display.fontSize,
-                    in: DisplayPreferences.minimumFontSize...DisplayPreferences.maximumFontSize,
-                    step: 2
-                ) {
-                    Text(tr("גודל טקסט", "Text size"))
-                } minimumValueLabel: {
-                    Image(systemName: "textformat.size.smaller")
-                } maximumValueLabel: {
-                    Image(systemName: "textformat.size.larger")
-                }
-                .accessibilityValue(SliderSpeech.textSize(viewModel.display.fontSize, in: Localization.language))
-                .accessibilityHint(SliderSpeech.textSizeHint(in: Localization.language))
-                // A pinch on the caption screen changes this too, and one
-                // made by accident had no quick way back. The usual size is
-                // the one that follows the phone's own text size.
-                if Int(viewModel.display.fontSize) != Int(DisplayPreferences.fontSize(followingBodySize: viewModel.phoneBodySize)) {
-                    Button(tr("חזרה לגודל הרגיל", "Back to the usual size")) {
-                        viewModel.display.fontSizeChosen = false
-                    }
-                    .accessibilityIdentifier("resetFontSizeButton")
-                }
-                // With a number in it, so the number switch below shows
-                // what it does right here.
-                Text(
-                    caption: tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids."),
-                    emphasizingNumbers: viewModel.display.emphasizeNumbers,
-                    languageCode: Localization.language.speechVoiceCode,
-                    size: viewModel.display.fontSize,
-                    numberColor: previewTheme.numberText
-                )
-                    .font(.system(size: viewModel.display.fontSize, weight: viewModel.display.boldText ? .bold : .medium))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .background(previewTheme.background, in: RoundedRectangle(cornerRadius: 10))
-                    .foregroundStyle(previewTheme.text)
-            }
-
-            themePicker
-
+            CaptionSizeControl(viewModel: viewModel, identifier: "settingsTextSize")
+            SettingsThemePicker(selection: $viewModel.display.theme)
             Toggle(tr("טקסט מודגש", "Bold text"), isOn: $viewModel.display.boldText)
+            Toggle(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), isOn: $viewModel.display.emphasizeNumbers)
+        } header: {
+            heading(.display)
+        }
+        .sensoryFeedback(.selection, trigger: viewModel.display.theme)
+    }
+
+    private var displayOptionsSection: some View {
+        Section {
             Toggle(tr("הצגת שמות הדוברים", "Show speaker names"), isOn: $viewModel.display.showSpeakerNames)
             Toggle(tr("המסך לא נכבה בזמן ההאזנה", "Screen doesn’t turn off while listening"), isOn: $viewModel.display.keepScreenAwake)
             // The Hebrew says "while listening", as the row above does: in
@@ -1167,14 +1167,11 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Toggle(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), isOn: $viewModel.display.emphasizeNumbers)
             Toggle(tr("כתוביות גם במסך הנעילה", "Captions on the lock screen too"), isOn: $viewModel.display.lockScreenCaptions)
             if viewModel.display.lockScreenCaptions && lockScreenBlocked {
                 lockScreenBlockedNotice
             }
             Toggle(tr("VoiceOver מקריא שורות חדשות", "VoiceOver reads new lines aloud"), isOn: $viewModel.display.announceNewLines)
-        } header: {
-            Text(tr("תצוגה", "Display"))
         } footer: {
             Text(tr("סימן שאלה ליד שורה אומר שייתכן שהיא לא נשמעה נכון. מספרים כמו שעה, כמות כדורים או מספר טלפון מודגשים בצבע אחר, כדי שלא יתפספסו. לחיצה ארוכה על שורה מאפשרת לבקש שיחזרו עליה. כש־VoiceOver פועל, כל שורה שהסתיימה מוקראת או נשלחת לצג ברייל מעצמה. אחרי רבע שעה בלי דיבור המסך ננעל כרגיל, והכתוביות וההתראות ממשיכות. כשהכתוביות פועלות לבד, הכפתורים שבתחתית נעלמים אחרי כמה שניות כדי לא להסתיר את השורה החדשה; נגיעה במסך מחזירה אותם. השורות האחרונות מופיעות גם במסך הנעילה, בלי לפתוח את הנעילה, ולכן כל מי שמסתכל בטלפון יכול לקרוא אותן.", "A question mark next to a line means it may not have been heard correctly. Numbers like the time, a pill count, or a phone number are highlighted in another color so they aren’t missed. A long press on a line lets you ask for it to be repeated. When VoiceOver is on, every finished line is read aloud or sent to a braille display on its own. After a quarter hour without speech the screen locks as usual, and captions and alerts keep going. While captions are running on their own, the buttons at the bottom drop away after a few seconds so they don’t hide the new line; touching the screen brings them back. The last lines also appear on the lock screen without unlocking the phone; anyone looking at the phone can read them."))
         }
@@ -1231,11 +1228,13 @@ struct SettingsView: View {
             NavigationLink {
                 KeywordAlertsView(viewModel: viewModel)
             } label: {
-                LabeledContent {
-                    Text(viewModel.keywordAlerts.isEmpty ? tr("אין", "None") : "\(viewModel.keywordAlerts.filter(\.isEnabled).count)")
-                        .foregroundStyle(.secondary)
-                } label: {
-                    Label(tr("מילים חשובות", "Important words"), systemImage: "text.badge.star")
+                Label {
+                    SettingsValueLabel(
+                        title: tr("מילים חשובות", "Important words"),
+                        value: viewModel.keywordAlerts.isEmpty ? tr("אין", "None") : "\(viewModel.keywordAlerts.filter(\.isEnabled).count)"
+                    )
+                } icon: {
+                    Image(systemName: "text.badge.star")
                 }
             }
             .accessibilityElement(children: .combine)
@@ -1243,8 +1242,13 @@ struct SettingsView: View {
             NavigationLink {
                 SoundAlertsView(viewModel: viewModel)
             } label: {
-                summaryRow(value: viewModel.soundAlertPreferences.isEnabled ? SoundAlertsView.floorName(viewModel.soundAlertPreferences.minimumImportance) : tr("כבוי", "Off")) {
-                    Label(tr("צלילים בבית", "Sounds at home"), systemImage: "bell.badge")
+                Label {
+                    SettingsValueLabel(
+                        title: tr("צלילים בבית", "Sounds at home"),
+                        value: viewModel.soundAlertPreferences.isEnabled ? SoundAlertsView.floorName(viewModel.soundAlertPreferences.minimumImportance) : tr("כבוי", "Off")
+                    )
+                } icon: {
+                    Image(systemName: "bell.badge")
                 }
             }
             .accessibilityElement(children: .combine)
@@ -1256,7 +1260,8 @@ struct SettingsView: View {
                     if enabled {
                         Task {
                             let allowed = await AlertNotifier.shared.requestAuthorization()
-                            notificationsBlocked = !allowed
+                            await refreshNotificationReach()
+                            notificationsBlocked = !allowed || notificationReach?.allowed == false
                             viewModel.refreshNotificationsAllowed()
                         }
                     }
@@ -1269,17 +1274,18 @@ struct SettingsView: View {
             }
             if viewModel.notifyWhenInBackground && notificationsBlocked {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off."), systemImage: "bell.slash.fill")
+                    Label(blockedText, systemImage: "bell.slash.fill")
                         .foregroundStyle(.readable(.red))
-                        .announcing(
-                            tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off."),
-                            whenTurningTrue: notificationsBlocked
-                        )
-                    Button(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings")) {
-                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-                            openURL(url)
-                        }
-                    }
+                        .announcingEachChange(of: blockedText, alsoWhenFirstShown: true)
+                    openNotificationSettingsButton
+                }
+            }
+            if viewModel.notifyWhenInBackground && !notificationsBlocked && notificationReach == .quiet {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(NotificationReachText.quiet, systemImage: "bell.badge.slash")
+                        .foregroundStyle(.readable(.orange))
+                        .announcing(NotificationReachText.quiet, whenTurningTrue: notificationReach == .quiet, alsoWhenFirstShown: true)
+                    openNotificationSettingsButton
                 }
             }
             if viewModel.notifyWhenInBackground {
@@ -1329,7 +1335,7 @@ struct SettingsView: View {
                 }
             }
         } header: {
-            Text(tr("התראות", "Alerts"))
+            heading(.alerts)
         } footer: {
             Text(FlashAlertsHint.after(tr("רטט והדגשה כשנאמרת מילה חשובה, והודעה בראש המסך כשנשמעים צלצול בדלת, טלפון, אזעקה ועוד. כשהטלפון בכיס או נעול, אותן התראות מגיעות כהתראות רגילות של הטלפון, ויש גם התראה אם הכתוביות נעצרו ולא חזרו לבד.", "Vibration and highlighting when an important word is said; a banner when a doorbell, phone, alarm, or other sound is heard. When the phone is in a pocket or locked, the same alerts arrive as a phone notification, plus a notification if captions stopped and didn’t come back on their own.")))
         }
@@ -1337,8 +1343,29 @@ struct SettingsView: View {
             // Checked on opening and again on coming back from the
             // Settings app, where she may just have switched them on.
             guard scenePhase == .active else { return }
-            notificationsBlocked = await AlertNotifier.shared.isAllowed() == false
+            await refreshNotificationReach()
+            notificationsBlocked = notificationReach?.allowed == false
         }
+    }
+
+    private var blockedText: String {
+        switch notificationReach {
+        case .hidden?: NotificationReachText.hidden
+        case .provisional?: NotificationReachText.provisional
+        default: NotificationReachText.off
+        }
+    }
+
+    private var openNotificationSettingsButton: some View {
+        Button(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings")) {
+            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                openURL(url)
+            }
+        }
+    }
+
+    private func refreshNotificationReach() async {
+        notificationReach = await AlertNotifier.shared.reach()
     }
 
     // MARK: - Speech
@@ -1346,13 +1373,11 @@ struct SettingsView: View {
     private var speechSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 8) {
-                sliderLabelLayout {
-                    Text(tr("מהירות דיבור", "Speech rate"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(NumberText.decimal(Double(viewModel.speechRate), places: 2))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
+                SettingsValueLabel(
+                    title: tr("מהירות דיבור", "Speech rate"),
+                    value: NumberText.decimal(Double(viewModel.speechRate), places: 2),
+                    emphasizesValue: true
+                )
                 .accessibilityHidden(true)
                 Slider(value: $viewModel.speechRate, in: 0.2...0.7, step: 0.05)
                     .accessibilityLabel(tr("מהירות דיבור", "Speech rate"))
@@ -1378,7 +1403,7 @@ struct SettingsView: View {
                     .foregroundStyle(.readable(.orange))
             }
         } header: {
-            Text(tr("הקראה בקול של מה שמקלידים", "Say something (type to speak)"))
+            heading(.speech)
         } footer: {
             Text(tr("הכתוביות מושהות בזמן שהטלפון מדבר, וממשיכות לבד אחר כך.", "Captions pause while the phone is speaking, and resume on their own."))
         }
@@ -1396,7 +1421,7 @@ struct SettingsView: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("historyRow")
         } header: {
-            Text(tr("היסטוריה", "History"))
+            heading(.history)
         } footer: {
             Text(viewModel.saveHistory ? tr("השיחות נשמרות בטלפון.", "Conversations are saved on the phone.") : tr("שמירת שיחות כבויה.", "Saving conversations is off."))
         }
@@ -1409,15 +1434,19 @@ struct SettingsView: View {
             NavigationLink {
                 VocabularyView(viewModel: viewModel)
             } label: {
-                HStack {
-                    Label(tr("שמות ומילים מיוחדות", "Names and special words"), systemImage: "character.book.closed")
-                    Spacer()
-                    Text(viewModel.vocabulary.isEmpty ? tr("הרשימה ריקה", "Empty") : "\(viewModel.vocabulary.count)")
-                        .foregroundStyle(.secondary)
+                Label {
+                    SettingsValueLabel(
+                        title: SettingsSection.vocabulary.title,
+                        value: viewModel.vocabulary.isEmpty ? tr("הרשימה ריקה", "Empty") : "\(viewModel.vocabulary.count)"
+                    )
+                } icon: {
+                    Image(systemName: SettingsSection.vocabulary.symbol)
                 }
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("vocabularyRow")
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityFocused($sectionFocus, equals: .vocabulary)
         } footer: {
             Text(tr("הרשימה עוזרת לכל המנועים לכתוב נכון את המילים שבה, למשל את השמות של בני המשפחה.", "Every engine gets the list as a hint, so family members’ names are spelled correctly."))
         }
@@ -1473,14 +1502,15 @@ struct SettingsView: View {
                     Label(tr("הוספה מהקלטות קיימות", "Add from existing recordings"), systemImage: "waveform.badge.plus")
                     if importingRecordings {
                         Spacer()
-                        ProgressView()
+                        busyIndicator.accessibilityHidden(true)
                     }
                 }
             }
             .disabled(importingRecordings)
+            .accessibilityValue(importingRecordings ? tr("רק רגע", "Just a moment") : "")
             .accessibilityIdentifier("importRecordingsButton")
         } header: {
-            Text(tr("דוברים שמורים", "Saved speakers"))
+            heading(.speakers)
         } footer: {
             Text(tr("דובר שמור מזוהה בשמו כבר מהמשפט הראשון. אפשר גם ללחוץ לחיצה ארוכה על שורה בכתוביות, לבחור ״מי מדבר?״ ולתת שם אחרי שהאדם כבר דיבר. בהוספה מהקלטות, כל קובץ נשמר תחת השם שבשם הקובץ: ״סבתא 1״ ו״סבתא 2״ הן שתי הקלטות של סבתא. בכל קובץ צריך לדבר רק אדם אחד.", "A saved speaker is recognized by name from the first sentence. You can also press and hold a line in the captions, choose “Who is speaking?”, and give a name after the person has already spoken. When adding from recordings, each file is saved under the name in its file name: “Grandma 1” and “Grandma 2” are two recordings of Grandma. Only one person should speak in each file."))
         }
@@ -1493,13 +1523,11 @@ struct SettingsView: View {
             Toggle(tr("רטט כשמישהו מתחיל לדבר אחרי שקט", "Vibrate when someone starts talking after silence"), isOn: $viewModel.hapticOnSpeechResume)
 
             VStack(alignment: .leading, spacing: 8) {
-                sliderLabelLayout {
-                    Text(tr("רגישות הפרדת דוברים", "Speaker separation sensitivity"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(NumberText.decimal(Double(viewModel.speakerSimilarityThreshold), places: 2))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
+                SettingsValueLabel(
+                    title: tr("רגישות הפרדת דוברים", "Speaker separation sensitivity"),
+                    value: NumberText.decimal(Double(viewModel.speakerSimilarityThreshold), places: 2),
+                    emphasizesValue: true
+                )
                 .accessibilityHidden(true)
                 // Steps of 0.05 rather than 0.01: 15 swipes from end to
                 // end instead of 75, and the usual value is one of them.
@@ -1517,7 +1545,7 @@ struct SettingsView: View {
                 }
             }
         } header: {
-            Text(tr("התנהגות", "Behavior"))
+            heading(.behavior)
         } footer: {
             Text(tr("אם האפליקציה ממציאה ״דובר 3״ לאדם שכבר דיבר, הזיזו לכיוון ״מאחד יותר״. אם היא מאחדת שני אנשים, הזיזו לכיוון ״מפריד יותר״.", "If the app invents “Speaker 3” for someone who already spoke, move toward “More merging”. If it merges two people, move toward “More separating”."))
         }
@@ -1542,7 +1570,7 @@ struct SettingsView: View {
             .font(.callout)
             ShortcutsLink()
         } header: {
-            Text(tr("Siri וקיצורים", "Siri and shortcuts"))
+            heading(.shortcuts)
         } footer: {
             if #available(iOS 18.0, *) {
                 // The Control Center button (StartCaptionsControl) is only
@@ -1584,7 +1612,7 @@ struct SettingsView: View {
                 Label(tr("ניקוי הכתוביות מהמסך", "Clear captions from the screen"), systemImage: "trash")
             }
         } header: {
-            Text(tr("תחזוקה", "Maintenance"))
+            heading(.maintenance)
         }
     }
 
@@ -1592,12 +1620,15 @@ struct SettingsView: View {
 
     private var aboutSection: some View {
         Section {
-            LabeledContent(tr("נוצר על ידי", "Made by"), value: viewModel.settings.creditLine)
-            LabeledContent(tr("גרסה", "Version"), value: Self.versionString)
+            SettingsValueLabel(title: tr("נוצר על ידי", "Made by"), value: viewModel.settings.creditLine)
+                .accessibilityElement(children: .combine)
+            SettingsValueLabel(title: tr("גרסה", "Version"), value: Self.versionString)
+                .accessibilityElement(children: .combine)
             if let expiresAt = InstallExpiryStatus.shared.expiresAt {
                 // Installed with a free Apple ID: when it has to be
                 // installed again, for whoever does that.
-                LabeledContent(tr("ההתקנה תקפה עד", "Install valid until"), value: expiresAt.formatted(inAppLanguage: .abbreviated, time: .shortened))
+                SettingsValueLabel(title: tr("ההתקנה תקפה עד", "Install valid until"), value: expiresAt.formatted(inAppLanguage: .abbreviated, time: .shortened))
+                    .accessibilityElement(children: .combine)
             }
             Link(destination: Self.privacyPolicyURL) {
                 Label(tr("מדיניות הפרטיות", "Privacy policy"), systemImage: "hand.raised")
@@ -1609,7 +1640,7 @@ struct SettingsView: View {
                 Label(tr("WhisperKit (MIT) — מנוע Whisper", "WhisperKit (MIT) — Whisper engine"), systemImage: "shippingbox")
             }
         } header: {
-            Text(tr("אודות", "About"))
+            heading(.about)
         } footer: {
             Text(tr("אוזן היא תוכנה חופשית בקוד פתוח (AGPL-3.0): כל עותק שלה חייב להישאר חופשי ופתוח. אלא אם בחרתם אחרת למעלה, כל העיבוד נעשה בטלפון ושום דבר לא נשלח החוצה.", "Ozen is free, open-source software (AGPL-3.0): every copy of it has to stay free and open. Unless you chose otherwise above, all processing happens on the phone and nothing is sent out."))
         }
@@ -1628,22 +1659,11 @@ struct SettingsView: View {
         return "\(version) (\(build))"
     }
 
-    /// At the largest text sizes the stepper leaves little room beside it:
-    /// side by side, "Starts" broke mid-word and "22:00" split in two. The
-    /// hour goes under the word there, and never wraps.
     private func quietHoursRow(_ title: String, hour: Int) -> some View {
-        sliderLabelLayout {
-            // One word: shrink a little rather than break it in the middle.
-            Text(title)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-            if !dynamicTypeSize.isAccessibilitySize { Spacer() }
-            Text(Self.hourLabel(hour))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .fixedSize()
-        }
-        .accessibilityElement(children: .combine)
+        SettingsValueLabel(title: title, value: Self.hourLabel(hour))
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .accessibilityElement(children: .combine)
     }
 
     private static var allDayQuietHoursText: String {
@@ -1660,15 +1680,138 @@ struct SettingsView: View {
 private struct ScrollsToFocus: ViewModifier {
     let focus: SettingsView.Focus?
     let proxy: ScrollViewProxy
+    @Binding var handled: Bool
     /// Straight to the section, without a long animated scroll, as History
     /// and the caption screen do.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content.task {
-            guard let focus else { return }
+            guard let focus, !handled else { return }
             try? await Task.sleep(for: .milliseconds(350))
+            // A menu jump takes priority, including on return from a child page.
+            guard !Task.isCancelled, !handled else { return }
+            handled = true
             withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(focus, anchor: .center) }
+        }
+    }
+}
+
+struct SettingsValueLabel: View {
+    let title: String
+    let value: String
+    var emphasizesValue = false
+    var alternatives: [String] = []
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    // Keep a slider or the color samples still as longer values appear.
+    private func detail(alignment: Alignment) -> some View {
+        Group {
+            if alternatives.isEmpty {
+                Text(value)
+            } else {
+                ZStack(alignment: alignment) {
+                    ForEach(alternatives.indices, id: \.self) { index in
+                        Text(alternatives[index])
+                            .hidden()
+                            .accessibilityHidden(true)
+                    }
+                    Text(value)
+                }
+            }
+        }
+        .monospacedDigit()
+        .fontWeight(emphasizesValue ? .semibold : nil)
+        .foregroundStyle(emphasizesValue ? .primary : .secondary)
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+            detail(alignment: .topLeading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            stacked
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title).fixedSize()
+                    Spacer(minLength: 0)
+                    detail(alignment: .trailing).fixedSize()
+                }
+                stacked
+            }
+        }
+    }
+}
+
+struct CaptionSizeControl: View {
+    @Bindable var viewModel: LiveCaptionViewModel
+    let identifier: String
+    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var previewTheme: CaptionTheme { CaptionTheme(viewModel.display.theme, system: systemScheme, contrast: contrast) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SettingsValueLabel(
+                title: tr("גודל טקסט", "Text size"),
+                value: "\(Int(viewModel.display.fontSize))",
+                emphasizesValue: true
+            )
+            .accessibilityHidden(true)
+            Slider(
+                value: $viewModel.display.fontSize,
+                in: DisplayPreferences.minimumFontSize...DisplayPreferences.maximumFontSize,
+                step: 2
+            ) {
+                Text(tr("גודל טקסט", "Text size"))
+            } minimumValueLabel: {
+                Image(systemName: "textformat.size.smaller")
+            } maximumValueLabel: {
+                Image(systemName: "textformat.size.larger")
+            }
+            .accessibilityValue(SliderSpeech.textSize(viewModel.display.fontSize, in: Localization.language))
+            .accessibilityHint(SliderSpeech.textSizeHint(in: Localization.language))
+            .accessibilityIdentifier(identifier)
+            // A pinch on the caption screen changes this too, and one
+            // made by accident had no quick way back. The usual size is
+            // the one that follows the phone's own text size.
+            if Int(viewModel.display.fontSize) != Int(DisplayPreferences.fontSize(followingBodySize: viewModel.phoneBodySize)) {
+                Button(tr("חזרה לגודל הרגיל", "Back to the usual size")) {
+                    viewModel.display.fontSizeChosen = false
+                }
+                .accessibilityIdentifier("resetFontSizeButton")
+            }
+            // With a number in it, so the number switch below shows
+            // what it does right here.
+            Text(
+                caption: tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids."),
+                emphasizingNumbers: viewModel.display.emphasizeNumbers,
+                languageCode: Localization.language.speechVoiceCode,
+                size: viewModel.display.fontSize,
+                numberColor: previewTheme.numberText,
+                boxingNumbers: previewTheme.boxesNumbers
+            )
+                .font(.system(size: viewModel.display.fontSize, weight: viewModel.display.boldText ? .bold : .medium))
+                .boxingNumbers(previewTheme.boxesNumbers, color: previewTheme.numberText, fontSize: viewModel.display.fontSize)
+                .multilineTextAlignment(.leading)
+                .lineSpacing(viewModel.display.fontSize * 0.15)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(previewTheme.background, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.75 : 0.22))
+                        .allowsHitTesting(false)
+                }
+                .foregroundStyle(previewTheme.text)
         }
     }
 }

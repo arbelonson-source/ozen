@@ -5,27 +5,14 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.width
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.text.style.TextOverflow
-import com.arbelonson.ozen.core.TimeArticle
-import com.arbelonson.ozen.ui.OzenColors
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Air
@@ -33,6 +20,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.ChildCare
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -57,15 +45,10 @@ import androidx.compose.material.icons.rounded.Wc
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
-import com.arbelonson.ozen.ui.IconBadge
-import com.arbelonson.ozen.ui.OzenSpacing
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,21 +56,40 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.arbelonson.ozen.core.AlertFlash
+import com.arbelonson.ozen.core.CaptionColours
 import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SoundEvent
+import com.arbelonson.ozen.core.TimeArticle
 import com.arbelonson.ozen.core.tr
+import com.arbelonson.ozen.ui.IconBadge
+import com.arbelonson.ozen.ui.OzenColors
+import com.arbelonson.ozen.ui.OzenSpacing
 import kotlinx.coroutines.delay
+
+private fun Modifier.dismissSound(onDismiss: () -> Unit): Modifier =
+    clickable(onClickLabel = tr("סגירה", "Close"), role = Role.Button, onClick = onDismiss)
+        .semantics {
+            dismiss {
+                onDismiss()
+                true
+            }
+        }
 
 @Composable
 internal fun SoundAlertBanner(alert: SoundAlert, onDismiss: () -> Unit) {
@@ -98,7 +100,7 @@ internal fun SoundAlertBanner(alert: SoundAlert, onDismiss: () -> Unit) {
         alert.event.name,
         if (critical) tr("שימו לב!", "Attention!") else tr("נשמע עכשיו", "Heard just now"),
         Modifier
-            .clickable(onClickLabel = tr("סגירה", "Close"), role = Role.Button, onClick = onDismiss)
+            .dismissSound(onDismiss)
             .semantics { contentDescription = tr("התראה: %1", "Alert: %1", listOf(alert.event.name)) },
     ) { Icon(Icons.Rounded.Close, contentDescription = null) }
 }
@@ -115,7 +117,7 @@ internal fun MissedSoundBanner(missed: MissedSound, onDismiss: () -> Unit) {
         missedSoundNote(missed.at),
         Modifier
             .testTag(MISSED_SOUND)
-            .clickable(onClickLabel = tr("סגירה", "Close"), role = Role.Button, onClick = onDismiss),
+            .dismissSound(onDismiss),
     ) { Icon(Icons.Rounded.Close, contentDescription = null) }
 }
 
@@ -144,7 +146,7 @@ internal fun NoticeBanner(
     title: String,
     detail: String,
     modifier: Modifier = Modifier,
-    trailing: @Composable () -> Unit = {},
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < 0.5f
@@ -155,53 +157,71 @@ internal fun NoticeBanner(
         NoticeTone.Quiet -> colors.surfaceContainerHigh to colors.onSurface
     }
     val shape = MaterialTheme.shapes.large
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(container)
             .then(if (phoneAsksForMoreContrast()) Modifier.border(2.dp, content, shape) else Modifier)
             .then(modifier)
-            .height(IntrinsicSize.Min),
-        verticalAlignment = Alignment.CenterVertically,
+            .semantics { heading() },
     ) {
-        if (tone == NoticeTone.Emergency) Box(Modifier.width(4.dp).fillMaxHeight().background(colors.error))
-        val start = OzenSpacing.Page - if (tone == NoticeTone.Emergency) 4.dp else 0.dp
-        val badge = @Composable { IconBadge(icon, size = 40.dp, container = content.copy(alpha = 0.12f), content = content) }
-        val words = @Composable { modifier: Modifier ->
-            Column(modifier) {
-                WholeWordsText(title, MaterialTheme.typography.titleMedium, content)
-                WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
+        if (tone == NoticeTone.Emergency) {
+            Box(Modifier.matchParentSize()) {
+                Box(Modifier.width(4.dp).fillMaxHeight().background(colors.error))
             }
         }
-        val end = @Composable { modifier: Modifier ->
-            Box(modifier.padding(end = 4.dp).size(OzenSpacing.MinTouch), contentAlignment = Alignment.Center) {
-                CompositionLocalProvider(LocalContentColor provides content) { trailing() }
+        Layout(content = {
+            if (tone == NoticeTone.Emergency) {
+                IconBadge(icon, size = 40.dp, container = colors.error, content = colors.onError)
+            } else {
+                IconBadge(icon, size = 40.dp, container = content.copy(alpha = 0.12f), content = content)
             }
-        }
-        // At the largest text the icon and the close button grew beside the
-        // title and left it so little room that a word as short as "Rauchmelder"
-        // broke in two. There they sit on a row of their own above the words,
-        // which get the banner's whole width, as on the iPhone.
-        if (LocalDensity.current.fontScale > LARGE_TEXT_FONT_SCALE) {
-            Column(Modifier.weight(1f).padding(start = start, top = 8.dp, bottom = 12.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    badge()
-                    Spacer(Modifier.weight(1f))
-                    end(Modifier)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                WholeWordsText(title, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), content)
+                if (detail.isNotBlank()) WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
+            }
+            if (trailing != null) {
+                Box(Modifier.size(OzenSpacing.MinTouch), contentAlignment = Alignment.Center) {
+                    CompositionLocalProvider(LocalContentColor provides content) { trailing() }
                 }
-                words(Modifier.padding(top = 4.dp, end = OzenSpacing.Page))
             }
-        } else {
-            Row(
-                Modifier.weight(1f).padding(start = start, top = 12.dp, bottom = 12.dp, end = 4.dp),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                badge()
-                words(Modifier.weight(1f))
+        }) { children, constraints ->
+            val width = constraints.maxWidth
+            val page = OzenSpacing.Page.roundToPx()
+            val inset = 4.dp.roundToPx()
+            val top = OzenSpacing.Unit.roundToPx()
+            val badge = children[0].measure(Constraints(maxWidth = width))
+            val words = children[1]
+            val action = children.getOrNull(2)?.measure(Constraints(maxWidth = width))
+            val controlsHeight = maxOf(badge.height, action?.height ?: 0)
+            val textStart = page + badge.width + 12.dp.roundToPx()
+            val textEnd = if (action == null) page else action.width + 2 * inset
+            val inlineWidth = width - textStart - textEnd
+            // Reflow before WholeWordsText has to shrink the longest word. At
+            // large type keep the compact layout only if both lines fit in full.
+            val required = if (fontScale > LARGE_TEXT_FONT_SCALE) {
+                words.maxIntrinsicWidth(Constraints.Infinity)
+            } else {
+                words.minIntrinsicWidth(Constraints.Infinity)
             }
-            end(Modifier.align(Alignment.Top))
+            val stacked = required > inlineWidth
+            val room = if (stacked) width - 2 * page else inlineWidth
+            val text = words.measure(Constraints(maxWidth = room.coerceAtLeast(0)))
+            val height = if (stacked) {
+                top + controlsHeight + inset + text.height + 12.dp.roundToPx()
+            } else {
+                2 * top + maxOf(controlsHeight, text.height)
+            }
+            layout(width, constraints.constrainHeight(height)) {
+                badge.placeRelative(page, top + (controlsHeight - badge.height) / 2)
+                action?.let { it.placeRelative(width - inset - it.width, top + (controlsHeight - it.height) / 2) }
+                if (stacked) {
+                    text.placeRelative(page, top + controlsHeight + inset)
+                } else {
+                    text.placeRelative(textStart, top + ((controlsHeight - text.height) / 2).coerceAtLeast(0))
+                }
+            }
         }
     }
 }
@@ -267,18 +287,14 @@ internal fun alertFlash(heard: SoundAlert?): Pair<Color, Float> {
     return soundTint(tint) to strength
 }
 
-internal fun soundTint(importance: SoundEvent.Importance): Color = when (importance) {
-    SoundEvent.Importance.Critical -> Color(0xFFBF0000)
-    SoundEvent.Importance.High -> Color(0xFFB34D00)
-    SoundEvent.Importance.Medium -> Color(0xFF0052BF)
-    SoundEvent.Importance.Low -> Color(0xFF4D4D4D)
-}
+internal fun soundTint(importance: SoundEvent.Importance): Color = CaptionColours.flashTint(importance).colour()
 
 internal fun soundIcon(systemImage: String): ImageVector = when {
     systemImage == "drop.triangle.fill" -> Icons.Rounded.Whatshot
     else -> when (systemImage.substringBefore('.')) {
         "light" -> Icons.Rounded.Emergency
         "flame" -> Icons.Rounded.LocalFireDepartment
+        "carbon" -> Icons.Rounded.Cloud
         "cross" -> Icons.Rounded.MedicalServices
         "shield" -> Icons.Rounded.LocalPolice
         "exclamationmark" -> Icons.Rounded.Warning

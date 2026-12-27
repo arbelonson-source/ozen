@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.core
 
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -9,35 +10,53 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 class FlowAudioFanOut(
+    source: Flow<CapturedChunk>,
     scope: CoroutineScope,
-    source: Flow<FloatArray>,
     count: Int,
     bufferLimit: Int = AudioFanOut.DEFAULT_BUFFER_LIMIT,
     onGlitch: () -> Unit = {},
     onFailure: (Throwable) -> Unit = {},
     onChunk: (FloatArray) -> Unit = {},
 ) {
+    constructor(
+        scope: CoroutineScope,
+        source: Flow<FloatArray>,
+        count: Int,
+        bufferLimit: Int = AudioFanOut.DEFAULT_BUFFER_LIMIT,
+        onGlitch: () -> Unit = {},
+        onFailure: (Throwable) -> Unit = {},
+        onChunk: (FloatArray) -> Unit = {},
+    ) : this(source.map { CapturedChunk(it, playback = false) }, scope, count, bufferLimit, onGlitch, onFailure, onChunk)
+
+    val taggedOutputs: List<Flow<CapturedChunk>>
     val outputs: List<Flow<FloatArray>>
     private val pump: Job
+    private val delivered = AtomicLong()
+    val engineSamples: Long get() = delivered.get()
 
     init {
-        val channels = List(max(count, 1)) {
-            Channel<FloatArray>(max(bufferLimit, 1), BufferOverflow.DROP_OLDEST)
+        val channels = List(max(count, 1)) { index ->
+            Channel<CapturedChunk>(max(bufferLimit, 1), BufferOverflow.DROP_OLDEST) { lost ->
+                if (index == 0) delivered.addAndGet(-lost.samples.size.toLong())
+            }
         }
-        outputs = channels.map { it.receiveAsFlow() }
+        taggedOutputs = channels.map { it.receiveAsFlow() }
+        outputs = taggedOutputs.map { output -> output.map { it.samples } }
         pump = scope.launch(start = CoroutineStart.ATOMIC) {
             var failure: Exception? = null
             try {
                 source.collect { chunk ->
                     ensureActive()
-                    val glitched = !chunk.all { it.isFinite() }
-                    val forwarded = if (glitched) AudioFanOut.withoutGlitches(chunk) else chunk
+                    val glitched = !chunk.samples.all { it.isFinite() }
+                    val forwarded = if (glitched) CapturedChunk(AudioFanOut.withoutGlitches(chunk.samples), chunk.playback) else chunk
                     if (glitched) onGlitch()
-                    onChunk(forwarded)
+                    delivered.addAndGet(forwarded.samples.size.toLong())
+                    onChunk(forwarded.samples)
                     for (channel in channels) channel.trySend(forwarded)
                 }
             } catch (error: CancellationException) {

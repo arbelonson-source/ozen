@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 class YamnetSoundsTest {
     @Test
     fun `every sound Ozen alerts for has labels of its own in the model`() {
-        assertEquals(SoundEventCatalog.identifiers, YamnetSounds.labels.keys)
+        assertEquals(SoundEventCatalog.identifiers - SoundEventCatalog.beatOnlyIdentifiers, YamnetSounds.labels.keys)
         val names = YamnetSounds.labels.values.flatten()
         assertEquals(names.size, names.toSet().size, "a label stands for two sounds")
         assertTrue(YamnetSounds.labels.values.all { it.isNotEmpty() })

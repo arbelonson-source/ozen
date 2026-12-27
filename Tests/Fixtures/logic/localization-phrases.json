@@ -1,0 +1,2164 @@
+{
+ "about": "Cases for the app's own phrases in every language, read by both OzenKitTests (LocalizationPhrasesSharedCasesTests, Swift) and core LocalizationPhrasesSharedCasesTest (Kotlin). languages: the twelve app languages by raw value. plurals: the plural category (zero, one, two, few, many, other) of a count in each language; the answers follow the CLDR rule for whole numbers, with Hebrew and English as one or other, as the app keeps them. ago: HebrewTime.minutesAgo(minutes) with the app in each language. resolve: AppLanguage.resolved(preferredLanguages) for the chosen language (app) and the phone's preferred language tags: the leading part of each tag picks the language, an unsupported one is skipped, Hebrew is the fallback. tr: the text a phrase gives in each language, for a Hebrew and English pair with the values (args) put into its %1, %2... when there are some; a language other than Hebrew and English looks the English up in the translation table and keeps the English when it is not there; a direction mark is put in front of a line whose first letter runs against the language, and a web address inside Hebrew or Arabic is kept left to right. Invisible direction marks are written as \\u escapes. A row's apple value is what Apple's Foundation answers where Linux differs. The expected answers for ago and tr were written from the Swift side and checked by the Kotlin one.",
+ "languages": [
+  "hebrew",
+  "english",
+  "arabic",
+  "russian",
+  "amharic",
+  "french",
+  "spanish",
+  "ukrainian",
+  "german",
+  "portuguese",
+  "chineseSimplified",
+  "hindi"
+ ],
+ "plurals": [
+  {
+   "count": 0,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "zero",
+    "russian": "many",
+    "amharic": "one",
+    "french": "one",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "one"
+   }
+  },
+  {
+   "count": 1,
+   "categories": {
+    "hebrew": "one",
+    "english": "one",
+    "arabic": "one",
+    "russian": "one",
+    "amharic": "one",
+    "french": "one",
+    "spanish": "one",
+    "ukrainian": "one",
+    "german": "one",
+    "portuguese": "one",
+    "chineseSimplified": "other",
+    "hindi": "one"
+   }
+  },
+  {
+   "count": 2,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "two",
+    "russian": "few",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "few",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 3,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "few",
+    "russian": "few",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "few",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 4,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "few",
+    "russian": "few",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "few",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 5,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "few",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 6,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "few",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 10,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "few",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 11,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 12,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 13,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 14,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 15,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 20,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 21,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "one",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "one",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 22,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "few",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "few",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 23,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "few",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "few",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 24,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "few",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "few",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 25,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 100,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "other",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 101,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "other",
+    "russian": "one",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "one",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 102,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "other",
+    "russian": "few",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "few",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 103,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "few",
+    "russian": "few",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "few",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 110,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "few",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 111,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 112,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 113,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 114,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 121,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "one",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "one",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 122,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "few",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "few",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 1000,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "other",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 1001,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "other",
+    "russian": "one",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "one",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 1011,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 1012,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "many",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  },
+  {
+   "count": 2000000,
+   "categories": {
+    "hebrew": "other",
+    "english": "other",
+    "arabic": "other",
+    "russian": "many",
+    "amharic": "other",
+    "french": "other",
+    "spanish": "other",
+    "ukrainian": "many",
+    "german": "other",
+    "portuguese": "other",
+    "chineseSimplified": "other",
+    "hindi": "other"
+   }
+  }
+ ],
+ "ago": [
+  {
+   "minutes": -5,
+   "expected": {
+    "hebrew": "לפני דקה",
+    "english": "a minute ago",
+    "arabic": "قبل دقيقة",
+    "russian": "1 минуту назад",
+    "amharic": "ከ1 ደቂቃ በፊት",
+    "french": "il y a 1 minute",
+    "spanish": "hace 1 minuto",
+    "ukrainian": "1 хвилину тому",
+    "german": "vor 1 Minute",
+    "portuguese": "há 1 minuto",
+    "chineseSimplified": "1 分钟前",
+    "hindi": "1 मिनट पहले"
+   }
+  },
+  {
+   "minutes": 0,
+   "expected": {
+    "hebrew": "לפני דקה",
+    "english": "a minute ago",
+    "arabic": "قبل دقيقة",
+    "russian": "1 минуту назад",
+    "amharic": "ከ1 ደቂቃ በፊት",
+    "french": "il y a 1 minute",
+    "spanish": "hace 1 minuto",
+    "ukrainian": "1 хвилину тому",
+    "german": "vor 1 Minute",
+    "portuguese": "há 1 minuto",
+    "chineseSimplified": "1 分钟前",
+    "hindi": "1 मिनट पहले"
+   }
+  },
+  {
+   "minutes": 1,
+   "expected": {
+    "hebrew": "לפני דקה",
+    "english": "a minute ago",
+    "arabic": "قبل دقيقة",
+    "russian": "1 минуту назад",
+    "amharic": "ከ1 ደቂቃ በፊት",
+    "french": "il y a 1 minute",
+    "spanish": "hace 1 minuto",
+    "ukrainian": "1 хвилину тому",
+    "german": "vor 1 Minute",
+    "portuguese": "há 1 minuto",
+    "chineseSimplified": "1 分钟前",
+    "hindi": "1 मिनट पहले"
+   }
+  },
+  {
+   "minutes": 2,
+   "expected": {
+    "hebrew": "לפני שתי דקות",
+    "english": "2 minutes ago",
+    "arabic": "قبل دقيقتين",
+    "russian": "2 минуты назад",
+    "amharic": "ከ2 ደቂቃ በፊት",
+    "french": "il y a 2 minutes",
+    "spanish": "hace 2 minutos",
+    "ukrainian": "2 хвилини тому",
+    "german": "vor 2 Minuten",
+    "portuguese": "há 2 minutos",
+    "chineseSimplified": "2 分钟前",
+    "hindi": "2 मिनट पहले"
+   }
+  },
+  {
+   "minutes": 3,
+   "expected": {
+    "hebrew": "לפני 3 דקות",
+    "english": "3 minutes ago",
+    "arabic": "قبل ٣ دقائق",
+    "russian": "3 минуты назад",
+    "amharic": "ከ3 ደቂቃ በፊት",
+    "french": "il y a 3 minutes",
+    "spanish": "hace 3 minutos",
+    "ukrainian": "3 хвилини тому",
+    "german": "vor 3 Minuten",
+    "portuguese": "há 3 minutos",
+    "chineseSimplified": "3 分钟前",
+    "hindi": "3 मिनट पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 3 دقائق"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 4,
+   "expected": {
+    "hebrew": "לפני 4 דקות",
+    "english": "4 minutes ago",
+    "arabic": "قبل ٤ دقائق",
+    "russian": "4 минуты назад",
+    "amharic": "ከ4 ደቂቃ በፊት",
+    "french": "il y a 4 minutes",
+    "spanish": "hace 4 minutos",
+    "ukrainian": "4 хвилини тому",
+    "german": "vor 4 Minuten",
+    "portuguese": "há 4 minutos",
+    "chineseSimplified": "4 分钟前",
+    "hindi": "4 मिनट पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 4 دقائق"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 5,
+   "expected": {
+    "hebrew": "לפני 5 דקות",
+    "english": "5 minutes ago",
+    "arabic": "قبل ٥ دقائق",
+    "russian": "5 минут назад",
+    "amharic": "ከ5 ደቂቃ በፊት",
+    "french": "il y a 5 minutes",
+    "spanish": "hace 5 minutos",
+    "ukrainian": "5 хвилин тому",
+    "german": "vor 5 Minuten",
+    "portuguese": "há 5 minutos",
+    "chineseSimplified": "5 分钟前",
+    "hindi": "5 मिनट पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 5 دقائق"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 10,
+   "expected": {
+    "hebrew": "לפני 10 דקות",
+    "english": "10 minutes ago",
+    "arabic": "قبل ١٠ دقائق",
+    "russian": "10 минут назад",
+    "amharic": "ከ10 ደቂቃ በፊት",
+    "french": "il y a 10 minutes",
+    "spanish": "hace 10 minutos",
+    "ukrainian": "10 хвилин тому",
+    "german": "vor 10 Minuten",
+    "portuguese": "há 10 minutos",
+    "chineseSimplified": "10 分钟前",
+    "hindi": "10 मिनट पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 10 دقائق"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 11,
+   "expected": {
+    "hebrew": "לפני 11 דקות",
+    "english": "11 minutes ago",
+    "arabic": "قبل ١١ دقيقة",
+    "russian": "11 минут назад",
+    "amharic": "ከ11 ደቂቃ በፊት",
+    "french": "il y a 11 minutes",
+    "spanish": "hace 11 minutos",
+    "ukrainian": "11 хвилин тому",
+    "german": "vor 11 Minuten",
+    "portuguese": "há 11 minutos",
+    "chineseSimplified": "11 分钟前",
+    "hindi": "11 मिनट पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 11 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 12,
+   "expected": {
+    "hebrew": "לפני 12 דקות",
+    "english": "12 minutes ago",
+    "arabic": "قبل ١٢ دقيقة",
+    "russian": "12 минут назад",
+    "amharic": "ከ12 ደቂቃ በፊት",
+    "french": "il y a 12 minutes",
+    "spanish": "hace 12 minutos",
+    "ukrainian": "12 хвилин тому",
+    "german": "vor 12 Minuten",
+    "portuguese": "há 12 minutos",
+    "chineseSimplified": "12 分钟前",
+    "hindi": "12 मिनट पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 12 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 14,
+   "expected": {
+    "hebrew": "לפני 14 דקות",
+    "english": "14 minutes ago",
+    "arabic": "قبل ١٤ دقيقة",
+    "russian": "14 минут назад",
+    "amharic": "ከ14 ደቂቃ በፊት",
+    "french": "il y a 14 minutes",
+    "spanish": "hace 14 minutos",
+    "ukrainian": "14 хвилин тому",
+    "german": "vor 14 Minuten",
+    "portuguese": "há 14 minutos",
+    "chineseSimplified": "14 分钟前",
+    "hindi": "14 मिनट पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 14 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 21,
+   "expected": {
+    "hebrew": "לפני 21 דקות",
+    "english": "21 minutes ago",
+    "arabic": "قبل ٢١ دقيقة",
+    "russian": "21 минуту назад",
+    "amharic": "ከ21 ደቂቃ በፊት",
+    "french": "il y a 21 minutes",
+    "spanish": "hace 21 minutos",
+    "ukrainian": "21 хвилину тому",
+    "german": "vor 21 Minuten",
+    "portuguese": "há 21 minutos",
+    "chineseSimplified": "21 分钟前",
+    "hindi": "21 मिनट पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 21 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 22,
+   "expected": {
+    "hebrew": "לפני 22 דקות",
+    "english": "22 minutes ago",
+    "arabic": "قبل ٢٢ دقيقة",
+    "russian": "22 минуты назад",
+    "amharic": "ከ22 ደቂቃ በፊት",
+    "french": "il y a 22 minutes",
+    "spanish": "hace 22 minutos",
+    "ukrainian": "22 хвилини тому",
+    "german": "vor 22 Minuten",
+    "portuguese": "há 22 minutos",
+    "chineseSimplified": "22 分钟前",
+    "hindi": "22 मिनट पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 22 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 25,
+   "expected": {
+    "hebrew": "לפני 25 דקות",
+    "english": "25 minutes ago",
+    "arabic": "قبل ٢٥ دقيقة",
+    "russian": "25 минут назад",
+    "amharic": "ከ25 ደቂቃ በፊት",
+    "french": "il y a 25 minutes",
+    "spanish": "hace 25 minutos",
+    "ukrainian": "25 хвилин тому",
+    "german": "vor 25 Minuten",
+    "portuguese": "há 25 minutos",
+    "chineseSimplified": "25 分钟前",
+    "hindi": "25 मिनट पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 25 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 59,
+   "expected": {
+    "hebrew": "לפני 59 דקות",
+    "english": "59 minutes ago",
+    "arabic": "قبل ٥٩ دقيقة",
+    "russian": "59 минут назад",
+    "amharic": "ከ59 ደቂቃ በፊት",
+    "french": "il y a 59 minutes",
+    "spanish": "hace 59 minutos",
+    "ukrainian": "59 хвилин тому",
+    "german": "vor 59 Minuten",
+    "portuguese": "há 59 minutos",
+    "chineseSimplified": "59 分钟前",
+    "hindi": "59 मिनट पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 59 دقيقة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 60,
+   "expected": {
+    "hebrew": "לפני שעה",
+    "english": "an hour ago",
+    "arabic": "قبل ساعة",
+    "russian": "1 час назад",
+    "amharic": "ከ1 ሰዓት በፊት",
+    "french": "il y a 1 heure",
+    "spanish": "hace 1 hora",
+    "ukrainian": "1 годину тому",
+    "german": "vor 1 Stunde",
+    "portuguese": "há 1 hora",
+    "chineseSimplified": "1 小时前",
+    "hindi": "1 घंटा पहले"
+   }
+  },
+  {
+   "minutes": 61,
+   "expected": {
+    "hebrew": "לפני שעה",
+    "english": "an hour ago",
+    "arabic": "قبل ساعة",
+    "russian": "1 час назад",
+    "amharic": "ከ1 ሰዓት በፊት",
+    "french": "il y a 1 heure",
+    "spanish": "hace 1 hora",
+    "ukrainian": "1 годину тому",
+    "german": "vor 1 Stunde",
+    "portuguese": "há 1 hora",
+    "chineseSimplified": "1 小时前",
+    "hindi": "1 घंटा पहले"
+   }
+  },
+  {
+   "minutes": 89,
+   "expected": {
+    "hebrew": "לפני שעה",
+    "english": "an hour ago",
+    "arabic": "قبل ساعة",
+    "russian": "1 час назад",
+    "amharic": "ከ1 ሰዓት በፊት",
+    "french": "il y a 1 heure",
+    "spanish": "hace 1 hora",
+    "ukrainian": "1 годину тому",
+    "german": "vor 1 Stunde",
+    "portuguese": "há 1 hora",
+    "chineseSimplified": "1 小时前",
+    "hindi": "1 घंटा पहले"
+   }
+  },
+  {
+   "minutes": 90,
+   "expected": {
+    "hebrew": "לפני שעה",
+    "english": "an hour ago",
+    "arabic": "قبل ساعة",
+    "russian": "1 час назад",
+    "amharic": "ከ1 ሰዓት በፊት",
+    "french": "il y a 1 heure",
+    "spanish": "hace 1 hora",
+    "ukrainian": "1 годину тому",
+    "german": "vor 1 Stunde",
+    "portuguese": "há 1 hora",
+    "chineseSimplified": "1 小时前",
+    "hindi": "1 घंटा पहले"
+   }
+  },
+  {
+   "minutes": 119,
+   "expected": {
+    "hebrew": "לפני שעה",
+    "english": "an hour ago",
+    "arabic": "قبل ساعة",
+    "russian": "1 час назад",
+    "amharic": "ከ1 ሰዓት በፊት",
+    "french": "il y a 1 heure",
+    "spanish": "hace 1 hora",
+    "ukrainian": "1 годину тому",
+    "german": "vor 1 Stunde",
+    "portuguese": "há 1 hora",
+    "chineseSimplified": "1 小时前",
+    "hindi": "1 घंटा पहले"
+   }
+  },
+  {
+   "minutes": 120,
+   "expected": {
+    "hebrew": "לפני שעתיים",
+    "english": "2 hours ago",
+    "arabic": "قبل ساعتين",
+    "russian": "2 часа назад",
+    "amharic": "ከ2 ሰዓት በፊት",
+    "french": "il y a 2 heures",
+    "spanish": "hace 2 horas",
+    "ukrainian": "2 години тому",
+    "german": "vor 2 Stunden",
+    "portuguese": "há 2 horas",
+    "chineseSimplified": "2 小时前",
+    "hindi": "2 घंटे पहले"
+   }
+  },
+  {
+   "minutes": 121,
+   "expected": {
+    "hebrew": "לפני שעתיים",
+    "english": "2 hours ago",
+    "arabic": "قبل ساعتين",
+    "russian": "2 часа назад",
+    "amharic": "ከ2 ሰዓት በፊት",
+    "french": "il y a 2 heures",
+    "spanish": "hace 2 horas",
+    "ukrainian": "2 години тому",
+    "german": "vor 2 Stunden",
+    "portuguese": "há 2 horas",
+    "chineseSimplified": "2 小时前",
+    "hindi": "2 घंटे पहले"
+   }
+  },
+  {
+   "minutes": 179,
+   "expected": {
+    "hebrew": "לפני שעתיים",
+    "english": "2 hours ago",
+    "arabic": "قبل ساعتين",
+    "russian": "2 часа назад",
+    "amharic": "ከ2 ሰዓት በፊት",
+    "french": "il y a 2 heures",
+    "spanish": "hace 2 horas",
+    "ukrainian": "2 години тому",
+    "german": "vor 2 Stunden",
+    "portuguese": "há 2 horas",
+    "chineseSimplified": "2 小时前",
+    "hindi": "2 घंटे पहले"
+   }
+  },
+  {
+   "minutes": 180,
+   "expected": {
+    "hebrew": "לפני 3 שעות",
+    "english": "3 hours ago",
+    "arabic": "قبل ٣ ساعات",
+    "russian": "3 часа назад",
+    "amharic": "ከ3 ሰዓት በፊት",
+    "french": "il y a 3 heures",
+    "spanish": "hace 3 horas",
+    "ukrainian": "3 години тому",
+    "german": "vor 3 Stunden",
+    "portuguese": "há 3 horas",
+    "chineseSimplified": "3 小时前",
+    "hindi": "3 घंटे पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 3 ساعات"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 181,
+   "expected": {
+    "hebrew": "לפני 3 שעות",
+    "english": "3 hours ago",
+    "arabic": "قبل ٣ ساعات",
+    "russian": "3 часа назад",
+    "amharic": "ከ3 ሰዓት በፊት",
+    "french": "il y a 3 heures",
+    "spanish": "hace 3 horas",
+    "ukrainian": "3 години тому",
+    "german": "vor 3 Stunden",
+    "portuguese": "há 3 horas",
+    "chineseSimplified": "3 小时前",
+    "hindi": "3 घंटे पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 3 ساعات"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 240,
+   "expected": {
+    "hebrew": "לפני 4 שעות",
+    "english": "4 hours ago",
+    "arabic": "قبل ٤ ساعات",
+    "russian": "4 часа назад",
+    "amharic": "ከ4 ሰዓት በፊት",
+    "french": "il y a 4 heures",
+    "spanish": "hace 4 horas",
+    "ukrainian": "4 години тому",
+    "german": "vor 4 Stunden",
+    "portuguese": "há 4 horas",
+    "chineseSimplified": "4 小时前",
+    "hindi": "4 घंटे पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 4 ساعات"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 300,
+   "expected": {
+    "hebrew": "לפני 5 שעות",
+    "english": "5 hours ago",
+    "arabic": "قبل ٥ ساعات",
+    "russian": "5 часов назад",
+    "amharic": "ከ5 ሰዓት በፊት",
+    "french": "il y a 5 heures",
+    "spanish": "hace 5 horas",
+    "ukrainian": "5 годин тому",
+    "german": "vor 5 Stunden",
+    "portuguese": "há 5 horas",
+    "chineseSimplified": "5 小时前",
+    "hindi": "5 घंटे पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 5 ساعات"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 1440,
+   "expected": {
+    "hebrew": "לפני 24 שעות",
+    "english": "24 hours ago",
+    "arabic": "قبل ٢٤ ساعة",
+    "russian": "24 часа назад",
+    "amharic": "ከ24 ሰዓት በፊት",
+    "french": "il y a 24 heures",
+    "spanish": "hace 24 horas",
+    "ukrainian": "24 години тому",
+    "german": "vor 24 Stunden",
+    "portuguese": "há 24 horas",
+    "chineseSimplified": "24 小时前",
+    "hindi": "24 घंटे पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 24 ساعة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  },
+  {
+   "minutes": 2880,
+   "expected": {
+    "hebrew": "לפני 48 שעות",
+    "english": "48 hours ago",
+    "arabic": "قبل ٤٨ ساعة",
+    "russian": "48 часов назад",
+    "amharic": "ከ48 ሰዓት በፊት",
+    "french": "il y a 48 heures",
+    "spanish": "hace 48 horas",
+    "ukrainian": "48 годин тому",
+    "german": "vor 48 Stunden",
+    "portuguese": "há 48 horas",
+    "chineseSimplified": "48 小时前",
+    "hindi": "48 घंटे पहले"
+   },
+   "apple": {
+    "expected": {
+     "arabic": "قبل 48 ساعة"
+    }
+   },
+   "differs": "Apple's number formatter writes the digits of Arabic as 0-9 where Android and Linux write Arabic-Indic digits (NumberText.numeral, NumberFormatter with the Arabic locale); both read fine, so the app keeps its code"
+  }
+ ],
+ "resolve": [
+  {
+   "note": "the first supported language wins",
+   "app": "system",
+   "preferred": [
+    "he-IL",
+    "en-US"
+   ],
+   "expected": "hebrew"
+  },
+  {
+   "note": "region ignored",
+   "app": "system",
+   "preferred": [
+    "en-GB"
+   ],
+   "expected": "english"
+  },
+  {
+   "note": "the old Hebrew code",
+   "app": "system",
+   "preferred": [
+    "iw"
+   ],
+   "expected": "hebrew"
+  },
+  {
+   "note": "the old Hebrew code with a region",
+   "app": "system",
+   "preferred": [
+    "iw-IL"
+   ],
+   "expected": "hebrew"
+  },
+  {
+   "note": "an unsupported one is skipped",
+   "app": "system",
+   "preferred": [
+    "da-DK",
+    "de-DE"
+   ],
+   "expected": "german"
+  },
+  {
+   "note": "nothing supported falls back to Hebrew",
+   "app": "system",
+   "preferred": [
+    "da-DK"
+   ],
+   "expected": "hebrew"
+  },
+  {
+   "note": "no preference falls back to Hebrew",
+   "app": "system",
+   "preferred": [],
+   "expected": "hebrew"
+  },
+  {
+   "note": "script and region ignored",
+   "app": "system",
+   "preferred": [
+    "zh-Hans-US",
+    "en-US"
+   ],
+   "expected": "chineseSimplified"
+  },
+  {
+   "note": "traditional also reads as simplified",
+   "app": "system",
+   "preferred": [
+    "zh-Hant-TW"
+   ],
+   "expected": "chineseSimplified"
+  },
+  {
+   "note": "Ukrainian is not Russian",
+   "app": "system",
+   "preferred": [
+    "uk-UA",
+    "ru-RU"
+   ],
+   "expected": "ukrainian"
+  },
+  {
+   "note": "Brazilian reads as Portuguese",
+   "app": "system",
+   "preferred": [
+    "pt-BR"
+   ],
+   "expected": "portuguese"
+  },
+  {
+   "note": "Portugal",
+   "app": "system",
+   "preferred": [
+    "pt-PT"
+   ],
+   "expected": "portuguese"
+  },
+  {
+   "note": "Amharic",
+   "app": "system",
+   "preferred": [
+    "am-ET"
+   ],
+   "expected": "amharic"
+  },
+  {
+   "note": "Hindi",
+   "app": "system",
+   "preferred": [
+    "hi-IN"
+   ],
+   "expected": "hindi"
+  },
+  {
+   "note": "Arabic",
+   "app": "system",
+   "preferred": [
+    "ar-EG"
+   ],
+   "expected": "arabic"
+  },
+  {
+   "note": "French",
+   "app": "system",
+   "preferred": [
+    "fr-CA"
+   ],
+   "expected": "french"
+  },
+  {
+   "note": "Spanish",
+   "app": "system",
+   "preferred": [
+    "es-MX"
+   ],
+   "expected": "spanish"
+  },
+  {
+   "note": "upper case tag",
+   "app": "system",
+   "preferred": [
+    "EN-us"
+   ],
+   "expected": "english"
+  },
+  {
+   "note": "upper case code",
+   "app": "system",
+   "preferred": [
+    "HE"
+   ],
+   "expected": "hebrew"
+  },
+  {
+   "note": "Norwegian is not supported",
+   "app": "system",
+   "preferred": [
+    "nb-NO",
+    "no",
+    "sv"
+   ],
+   "expected": "hebrew"
+  },
+  {
+   "note": "an underscore is not a separator",
+   "app": "system",
+   "preferred": [
+    "en_US"
+   ],
+   "expected": "hebrew"
+  },
+  {
+   "note": "an empty tag",
+   "app": "system",
+   "preferred": [
+    ""
+   ],
+   "expected": "hebrew"
+  },
+  {
+   "note": "an empty tag is skipped",
+   "app": "system",
+   "preferred": [
+    "",
+    "fr"
+   ],
+   "expected": "french"
+  },
+  {
+   "note": "an undetermined tag is skipped",
+   "app": "system",
+   "preferred": [
+    "und",
+    "en"
+   ],
+   "expected": "english"
+  },
+  {
+   "note": "a tag starting with a hyphen",
+   "app": "system",
+   "preferred": [
+    "-en"
+   ],
+   "expected": "hebrew"
+  },
+  {
+   "note": "a tag ending with a hyphen",
+   "app": "system",
+   "preferred": [
+    "en-"
+   ],
+   "expected": "english"
+  },
+  {
+   "note": "Filipino is not supported",
+   "app": "system",
+   "preferred": [
+    "fil",
+    "tl",
+    "en"
+   ],
+   "expected": "english"
+  },
+  {
+   "note": "a name is not a code",
+   "app": "system",
+   "preferred": [
+    "hebrew"
+   ],
+   "expected": "hebrew"
+  },
+  {
+   "note": "a chosen language ignores the phone",
+   "app": "arabic",
+   "preferred": [
+    "en-US"
+   ],
+   "expected": "arabic"
+  },
+  {
+   "note": "a chosen language needs no phone list",
+   "app": "english",
+   "preferred": [],
+   "expected": "english"
+  },
+  {
+   "note": "a chosen language ignores the phone, again",
+   "app": "hindi",
+   "preferred": [
+    "he"
+   ],
+   "expected": "hindi"
+  },
+  {
+   "note": "each chosen language gives itself",
+   "app": "hebrew",
+   "preferred": [
+    "ja-JP"
+   ],
+   "expected": "hebrew"
+  },
+  {
+   "note": "each chosen language gives itself",
+   "app": "english",
+   "preferred": [
+    "ja-JP"
+   ],
+   "expected": "english"
+  },
+  {
+   "note": "each chosen language gives itself",
+   "app": "arabic",
+   "preferred": [
+    "ja-JP"
+   ],
+   "expected": "arabic"
+  },
+  {
+   "note": "each chosen language gives itself",
+   "app": "russian",
+   "preferred": [
+    "ja-JP"
+   ],
+   "expected": "russian"
+  },
+  {
+   "note": "each chosen language gives itself",
+   "app": "amharic",
+   "preferred": [
+    "ja-JP"
+   ],
+   "expected": "amharic"
+  },
+  {
+   "note": "each chosen language gives itself",
+   "app": "french",
+   "preferred": [
+    "ja-JP"
+   ],
+   "expected": "french"
+  },
+  {
+   "note": "each chosen language gives itself",
+   "app": "spanish",
+   "preferred": [
+    "ja-JP"
+   ],
+   "expected": "spanish"
+  },
+  {
+   "note": "each chosen language gives itself",
+   "app": "ukrainian",
+   "preferred": [
+    "ja-JP"
+   ],
+   "expected": "ukrainian"
+  },
+  {
+   "note": "each chosen language gives itself",
+   "app": "german",
+   "preferred": [
+    "ja-JP"
+   ],
+   "expected": "german"
+  },
+  {
+   "note": "each chosen language gives itself",
+   "app": "portuguese",
+   "preferred": [
+    "ja-JP"
+   ],
+   "expected": "portuguese"
+  },
+  {
+   "note": "each chosen language gives itself",
+   "app": "chineseSimplified",
+   "preferred": [
+    "ja-JP"
+   ],
+   "expected": "chineseSimplified"
+  },
+  {
+   "note": "each chosen language gives itself",
+   "app": "hindi",
+   "preferred": [
+    "ja-JP"
+   ],
+   "expected": "hindi"
+  }
+ ],
+ "tr": [
+  {
+   "hebrew": "שלום",
+   "english": "Hello",
+   "args": null,
+   "expected": {
+    "hebrew": "שלום",
+    "english": "Hello",
+    "arabic": "\u200fHello",
+    "russian": "Hello",
+    "amharic": "Hello",
+    "french": "Hello",
+    "spanish": "Hello",
+    "ukrainian": "Hello",
+    "german": "Hello",
+    "portuguese": "Hello",
+    "chineseSimplified": "Hello",
+    "hindi": "Hello"
+   }
+  },
+  {
+   "hebrew": "נוספו: %1",
+   "english": "Added: %1",
+   "args": [
+    "a",
+    "b"
+   ],
+   "expected": {
+    "hebrew": "נוספו: a",
+    "english": "Added: a",
+    "arabic": "أُضيف: a",
+    "russian": "Добавлено: a",
+    "amharic": "ተጨምሯል፦ a",
+    "french": "Ajouté\u00a0: a",
+    "spanish": "Añadido: a",
+    "ukrainian": "Додано: a",
+    "german": "Hinzugefügt: a",
+    "portuguese": "Adicionado: a",
+    "chineseSimplified": "已添加：a",
+    "hindi": "जोड़ा गया: a"
+   }
+  },
+  {
+   "hebrew": "נמחקו: %1",
+   "english": "Deleted: %1",
+   "args": [
+    "x"
+   ],
+   "expected": {
+    "hebrew": "נמחקו: x",
+    "english": "Deleted: x",
+    "arabic": "حُذف: x",
+    "russian": "Удалено: x",
+    "amharic": "ተሰርዟል፦ x",
+    "french": "Supprimé\u00a0: x",
+    "spanish": "Eliminado: x",
+    "ukrainian": "Видалено: x",
+    "german": "Gelöscht: x",
+    "portuguese": "Eliminado: x",
+    "chineseSimplified": "已删除：x",
+    "hindi": "हटाया गया: x"
+   }
+  },
+  {
+   "hebrew": "נשמע %1, נכתב %2",
+   "english": "Heard %1, written %2",
+   "args": [
+    "one",
+    "two"
+   ],
+   "expected": {
+    "hebrew": "נשמע one, נכתב two",
+    "english": "Heard one, written two",
+    "arabic": "المسموع one، المكتوب two",
+    "russian": "Услышано one, пишется two",
+    "amharic": "የተሰማው one፣ የሚጻፈው two",
+    "french": "Entendu one, écrit two",
+    "spanish": "Oído one, escrito two",
+    "ukrainian": "Почуто one, пишеться two",
+    "german": "Gehört one, geschrieben two",
+    "portuguese": "Ouvido one, escrito two",
+    "chineseSimplified": "听到的：one，写成：two",
+    "hindi": "सुना गया one, लिखा जाएगा two"
+   }
+  },
+  {
+   "hebrew": "נשמע %1, נכתב %2",
+   "english": "Heard %1, written %2",
+   "args": [
+    "only"
+   ],
+   "expected": {
+    "hebrew": "נשמע only, נכתב %2",
+    "english": "Heard only, written %2",
+    "arabic": "المسموع only، المكتوب %2",
+    "russian": "Услышано only, пишется %2",
+    "amharic": "የተሰማው only፣ የሚጻፈው %2",
+    "french": "Entendu only, écrit %2",
+    "spanish": "Oído only, escrito %2",
+    "ukrainian": "Почуто only, пишеться %2",
+    "german": "Gehört only, geschrieben %2",
+    "portuguese": "Ouvido only, escrito %2",
+    "chineseSimplified": "听到的：only，写成：%2",
+    "hindi": "सुना गया only, लिखा जाएगा %2"
+   }
+  },
+  {
+   "hebrew": "נשמע %1, נכתב %2",
+   "english": "Heard %1, written %2",
+   "args": [],
+   "expected": {
+    "hebrew": "נשמע %1, נכתב %2",
+    "english": "Heard %1, written %2",
+    "arabic": "المسموع %1، المكتوب %2",
+    "russian": "Услышано %1, пишется %2",
+    "amharic": "የተሰማው %1፣ የሚጻፈው %2",
+    "french": "Entendu %1, écrit %2",
+    "spanish": "Oído %1, escrito %2",
+    "ukrainian": "Почуто %1, пишеться %2",
+    "german": "Gehört %1, geschrieben %2",
+    "portuguese": "Ouvido %1, escrito %2",
+    "chineseSimplified": "听到的：%1，写成：%2",
+    "hindi": "सुना गया %1, लिखा जाएगा %2"
+   }
+  },
+  {
+   "hebrew": "נשמע %1, נכתב %2",
+   "english": "Heard %1, written %2",
+   "args": [
+    "a",
+    "b",
+    "c"
+   ],
+   "expected": {
+    "hebrew": "נשמע a, נכתב b",
+    "english": "Heard a, written b",
+    "arabic": "المسموع a، المكتوب b",
+    "russian": "Услышано a, пишется b",
+    "amharic": "የተሰማው a፣ የሚጻፈው b",
+    "french": "Entendu a, écrit b",
+    "spanish": "Oído a, escrito b",
+    "ukrainian": "Почуто a, пишеться b",
+    "german": "Gehört a, geschrieben b",
+    "portuguese": "Ouvido a, escrito b",
+    "chineseSimplified": "听到的：a，写成：b",
+    "hindi": "सुना गया a, लिखा जाएगा b"
+   }
+  },
+  {
+   "hebrew": "נשמע %1, נכתב %2",
+   "english": "Heard %1, written %2",
+   "args": [
+    "50%1",
+    "%2"
+   ],
+   "expected": {
+    "hebrew": "נשמע 50%1, נכתב %2",
+    "english": "Heard 50%1, written %2",
+    "arabic": "المسموع 50%1، المكتوب %2",
+    "russian": "Услышано 50%1, пишется %2",
+    "amharic": "የተሰማው 50%1፣ የሚጻፈው %2",
+    "french": "Entendu 50%1, écrit %2",
+    "spanish": "Oído 50%1, escrito %2",
+    "ukrainian": "Почуто 50%1, пишеться %2",
+    "german": "Gehört 50%1, geschrieben %2",
+    "portuguese": "Ouvido 50%1, escrito %2",
+    "chineseSimplified": "听到的：50%1，写成：%2",
+    "hindi": "सुना गया 50%1, लिखा जाएगा %2"
+   }
+  },
+  {
+   "hebrew": "הטלפון הזה, %1. %2 (%3)",
+   "english": "This phone may not have enough memory for %1. %2 (%3) is lighter.",
+   "args": [
+    "X",
+    "Y",
+    "Z"
+   ],
+   "expected": {
+    "hebrew": "הטלפון הזה, X. Y (Z)",
+    "english": "This phone may not have enough memory for X. Y (Z) is lighter.",
+    "arabic": "قد لا يملك هذا الهاتف ذاكرة كافية للنموذج \u200f“X”\u200f. النموذج \u200f“Y”\u200f (Z) أخف.",
+    "russian": "Возможно, в этом телефоне не хватает памяти для модели «X». Модель «Y» (Z) легче.",
+    "amharic": "ይህ ስልክ ለX በቂ ማህደረ ትውስታ ላይኖረው ይችላል። Y (Z) ቀለል ያለ ነው።",
+    "french": "Ce téléphone n’a peut-être pas assez de mémoire pour le modèle «\u00a0X\u00a0». Le modèle «\u00a0Y\u00a0» (Z) est plus léger.",
+    "spanish": "Es posible que este teléfono no tenga memoria suficiente para el modelo “X”. El modelo “Y” (Z) es más ligero.",
+    "ukrainian": "Можливо, у цьому телефоні не вистачає пам’яті для моделі «X». Модель «Y» (Z) легша.",
+    "german": "Dieses Telefon hat vielleicht nicht genug Speicher für das Modell „X“. Das Modell „Y“ (Z) ist leichter.",
+    "portuguese": "Este telemóvel pode não ter memória suficiente para o modelo “X”. O modelo “Y” (Z) é mais leve.",
+    "chineseSimplified": "这部手机的内存可能不足以运行 X。Y（Z）更轻量。",
+    "hindi": "हो सकता है इस फ़ोन में X के लिए पर्याप्त मेमोरी न हो। Y (Z) हल्का है।"
+   }
+  },
+  {
+   "hebrew": "סוג %10",
+   "english": "Kind %10",
+   "args": [
+    "a"
+   ],
+   "expected": {
+    "hebrew": "סוג a0",
+    "english": "Kind a0",
+    "arabic": "\u200fKind a0",
+    "russian": "Kind a0",
+    "amharic": "Kind a0",
+    "french": "Kind a0",
+    "spanish": "Kind a0",
+    "ukrainian": "Kind a0",
+    "german": "Kind a0",
+    "portuguese": "Kind a0",
+    "chineseSimplified": "Kind a0",
+    "hindi": "Kind a0"
+   }
+  },
+  {
+   "hebrew": "סוג %10",
+   "english": "Kind %10",
+   "args": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "g",
+    "h",
+    "i",
+    "j"
+   ],
+   "expected": {
+    "hebrew": "סוג j",
+    "english": "Kind j",
+    "arabic": "\u200fKind j",
+    "russian": "Kind j",
+    "amharic": "Kind j",
+    "french": "Kind j",
+    "spanish": "Kind j",
+    "ukrainian": "Kind j",
+    "german": "Kind j",
+    "portuguese": "Kind j",
+    "chineseSimplified": "Kind j",
+    "hindi": "Kind j"
+   }
+  },
+  {
+   "hebrew": "הגדלה 100%",
+   "english": "Zoom 100%",
+   "args": [
+    "x"
+   ],
+   "expected": {
+    "hebrew": "הגדלה 100%",
+    "english": "Zoom 100%",
+    "arabic": "\u200fZoom 100%",
+    "russian": "Zoom 100%",
+    "amharic": "Zoom 100%",
+    "french": "Zoom 100%",
+    "spanish": "Zoom 100%",
+    "ukrainian": "Zoom 100%",
+    "german": "Zoom 100%",
+    "portuguese": "Zoom 100%",
+    "chineseSimplified": "Zoom 100%",
+    "hindi": "Zoom 100%"
+   }
+  },
+  {
+   "hebrew": "הגדלה %",
+   "english": "Zoom %",
+   "args": [
+    "x"
+   ],
+   "expected": {
+    "hebrew": "הגדלה %",
+    "english": "Zoom %",
+    "arabic": "\u200fZoom %",
+    "russian": "Zoom %",
+    "amharic": "Zoom %",
+    "french": "Zoom %",
+    "spanish": "Zoom %",
+    "ukrainian": "Zoom %",
+    "german": "Zoom %",
+    "portuguese": "Zoom %",
+    "chineseSimplified": "Zoom %",
+    "hindi": "Zoom %"
+   }
+  },
+  {
+   "hebrew": "ערך %0 ו-%1",
+   "english": "Value %0 and %1",
+   "args": [
+    "x"
+   ],
+   "expected": {
+    "hebrew": "ערך %0 ו-x",
+    "english": "Value %0 and x",
+    "arabic": "\u200fValue %0 and x",
+    "russian": "Value %0 and x",
+    "amharic": "Value %0 and x",
+    "french": "Value %0 and x",
+    "spanish": "Value %0 and x",
+    "ukrainian": "Value %0 and x",
+    "german": "Value %0 and x",
+    "portuguese": "Value %0 and x",
+    "chineseSimplified": "Value %0 and x",
+    "hindi": "Value %0 and x"
+   }
+  },
+  {
+   "hebrew": "ערך %א",
+   "english": "Value %a",
+   "args": [
+    "x"
+   ],
+   "expected": {
+    "hebrew": "ערך %א",
+    "english": "Value %a",
+    "arabic": "\u200fValue %a",
+    "russian": "Value %a",
+    "amharic": "Value %a",
+    "french": "Value %a",
+    "spanish": "Value %a",
+    "ukrainian": "Value %a",
+    "german": "Value %a",
+    "portuguese": "Value %a",
+    "chineseSimplified": "Value %a",
+    "hindi": "Value %a"
+   }
+  },
+  {
+   "hebrew": "משפט שאין לו תרגום",
+   "english": "A sentence nobody translated",
+   "args": null,
+   "expected": {
+    "hebrew": "משפט שאין לו תרגום",
+    "english": "A sentence nobody translated",
+    "arabic": "\u200fA sentence nobody translated",
+    "russian": "A sentence nobody translated",
+    "amharic": "A sentence nobody translated",
+    "french": "A sentence nobody translated",
+    "spanish": "A sentence nobody translated",
+    "ukrainian": "A sentence nobody translated",
+    "german": "A sentence nobody translated",
+    "portuguese": "A sentence nobody translated",
+    "chineseSimplified": "A sentence nobody translated",
+    "hindi": "A sentence nobody translated"
+   }
+  },
+  {
+   "hebrew": "משפט שאין לו תרגום %1",
+   "english": "A sentence nobody translated %1",
+   "args": [
+    "v"
+   ],
+   "expected": {
+    "hebrew": "משפט שאין לו תרגום v",
+    "english": "A sentence nobody translated v",
+    "arabic": "\u200fA sentence nobody translated v",
+    "russian": "A sentence nobody translated v",
+    "amharic": "A sentence nobody translated v",
+    "french": "A sentence nobody translated v",
+    "spanish": "A sentence nobody translated v",
+    "ukrainian": "A sentence nobody translated v",
+    "german": "A sentence nobody translated v",
+    "portuguese": "A sentence nobody translated v",
+    "chineseSimplified": "A sentence nobody translated v",
+    "hindi": "A sentence nobody translated v"
+   }
+  },
+  {
+   "hebrew": "Turbo מהיר",
+   "english": "Turbo is fast",
+   "args": null,
+   "expected": {
+    "hebrew": "\u200fTurbo מהיר",
+    "english": "Turbo is fast",
+    "arabic": "\u200fTurbo is fast",
+    "russian": "Turbo is fast",
+    "amharic": "Turbo is fast",
+    "french": "Turbo is fast",
+    "spanish": "Turbo is fast",
+    "ukrainian": "Turbo is fast",
+    "german": "Turbo is fast",
+    "portuguese": "Turbo is fast",
+    "chineseSimplified": "Turbo is fast",
+    "hindi": "Turbo is fast"
+   }
+  },
+  {
+   "hebrew": "812 MB",
+   "english": "812 MB",
+   "args": null,
+   "expected": {
+    "hebrew": "\u200f812 MB",
+    "english": "812 MB",
+    "arabic": "\u200f812 MB",
+    "russian": "812 MB",
+    "amharic": "812 MB",
+    "french": "812 MB",
+    "spanish": "812 MB",
+    "ukrainian": "812 MB",
+    "german": "812 MB",
+    "portuguese": "812 MB",
+    "chineseSimplified": "812 MB",
+    "hindi": "812 MB"
+   }
+  },
+  {
+   "hebrew": "VoiceOver פועל",
+   "english": "VoiceOver is on",
+   "args": null,
+   "expected": {
+    "hebrew": "\u200fVoiceOver פועל",
+    "english": "VoiceOver is on",
+    "arabic": "\u200fVoiceOver is on",
+    "russian": "VoiceOver is on",
+    "amharic": "VoiceOver is on",
+    "french": "VoiceOver is on",
+    "spanish": "VoiceOver is on",
+    "ukrainian": "VoiceOver is on",
+    "german": "VoiceOver is on",
+    "portuguese": "VoiceOver is on",
+    "chineseSimplified": "VoiceOver is on",
+    "hindi": "VoiceOver is on"
+   }
+  },
+  {
+   "hebrew": "השתמש בכתובת wss://home.local:8000/path.",
+   "english": "Use the address wss://home.local:8000/path.",
+   "args": null,
+   "expected": {
+    "hebrew": "השתמש בכתובת \u2066wss://home.local:8000/path\u2069.",
+    "english": "Use the address wss://home.local:8000/path.",
+    "arabic": "\u200fUse the address \u2066wss://home.local:8000/path\u2069.",
+    "russian": "Use the address wss://home.local:8000/path.",
+    "amharic": "Use the address wss://home.local:8000/path.",
+    "french": "Use the address wss://home.local:8000/path.",
+    "spanish": "Use the address wss://home.local:8000/path.",
+    "ukrainian": "Use the address wss://home.local:8000/path.",
+    "german": "Use the address wss://home.local:8000/path.",
+    "portuguese": "Use the address wss://home.local:8000/path.",
+    "chineseSimplified": "Use the address wss://home.local:8000/path.",
+    "hindi": "Use the address wss://home.local:8000/path."
+   }
+  },
+  {
+   "hebrew": "כתובת: %1",
+   "english": "Address: %1",
+   "args": [
+    "wss://a.b/c"
+   ],
+   "expected": {
+    "hebrew": "כתובת: wss://a.b/c",
+    "english": "Address: wss://a.b/c",
+    "arabic": "\u200fAddress: wss://a.b/c",
+    "russian": "Address: wss://a.b/c",
+    "amharic": "Address: wss://a.b/c",
+    "french": "Address: wss://a.b/c",
+    "spanish": "Address: wss://a.b/c",
+    "ukrainian": "Address: wss://a.b/c",
+    "german": "Address: wss://a.b/c",
+    "portuguese": "Address: wss://a.b/c",
+    "chineseSimplified": "Address: wss://a.b/c",
+    "hindi": "Address: wss://a.b/c"
+   }
+  },
+  {
+   "hebrew": "סבתא אמרה: %1",
+   "english": "Grandma said: %1",
+   "args": [
+    "two pills"
+   ],
+   "expected": {
+    "hebrew": "סבתא אמרה: two pills",
+    "english": "Grandma said: two pills",
+    "arabic": "\u200fGrandma said: two pills",
+    "russian": "Grandma said: two pills",
+    "amharic": "Grandma said: two pills",
+    "french": "Grandma said: two pills",
+    "spanish": "Grandma said: two pills",
+    "ukrainian": "Grandma said: two pills",
+    "german": "Grandma said: two pills",
+    "portuguese": "Grandma said: two pills",
+    "chineseSimplified": "Grandma said: two pills",
+    "hindi": "Grandma said: two pills"
+   }
+  },
+  {
+   "hebrew": "התחל",
+   "english": "Start",
+   "args": null,
+   "expected": {
+    "hebrew": "התחל",
+    "english": "Start",
+    "arabic": "بدء",
+    "russian": "Начать",
+    "amharic": "ይጀምሩ",
+    "french": "Démarrer",
+    "spanish": "Iniciar",
+    "ukrainian": "Почати",
+    "german": "Start",
+    "portuguese": "Iniciar",
+    "chineseSimplified": "开始",
+    "hindi": "शुरू करें"
+   }
+  },
+  {
+   "hebrew": "",
+   "english": "",
+   "args": null,
+   "expected": {
+    "hebrew": "",
+    "english": "",
+    "arabic": "",
+    "russian": "",
+    "amharic": "",
+    "french": "",
+    "spanish": "",
+    "ukrainian": "",
+    "german": "",
+    "portuguese": "",
+    "chineseSimplified": "",
+    "hindi": ""
+   }
+  },
+  {
+   "hebrew": "\u200eכבר",
+   "english": "\u200eAlready",
+   "args": null,
+   "expected": {
+    "hebrew": "\u200eכבר",
+    "english": "\u200eAlready",
+    "arabic": "\u200eAlready",
+    "russian": "\u200eAlready",
+    "amharic": "\u200eAlready",
+    "french": "\u200eAlready",
+    "spanish": "\u200eAlready",
+    "ukrainian": "\u200eAlready",
+    "german": "\u200eAlready",
+    "portuguese": "\u200eAlready",
+    "chineseSimplified": "\u200eAlready",
+    "hindi": "\u200eAlready"
+   }
+  },
+  {
+   "hebrew": "\u200fHello",
+   "english": "\u200fHello",
+   "args": null,
+   "expected": {
+    "hebrew": "\u200fHello",
+    "english": "\u200fHello",
+    "arabic": "\u200fHello",
+    "russian": "\u200fHello",
+    "amharic": "\u200fHello",
+    "french": "\u200fHello",
+    "spanish": "\u200fHello",
+    "ukrainian": "\u200fHello",
+    "german": "\u200fHello",
+    "portuguese": "\u200fHello",
+    "chineseSimplified": "\u200fHello",
+    "hindi": "\u200fHello"
+   }
+  },
+  {
+   "hebrew": "😀",
+   "english": "😀",
+   "args": null,
+   "expected": {
+    "hebrew": "😀",
+    "english": "😀",
+    "arabic": "😀",
+    "russian": "😀",
+    "amharic": "😀",
+    "french": "😀",
+    "spanish": "😀",
+    "ukrainian": "😀",
+    "german": "😀",
+    "portuguese": "😀",
+    "chineseSimplified": "😀",
+    "hindi": "😀"
+   }
+  },
+  {
+   "hebrew": "1234",
+   "english": "1234",
+   "args": null,
+   "expected": {
+    "hebrew": "1234",
+    "english": "1234",
+    "arabic": "1234",
+    "russian": "1234",
+    "amharic": "1234",
+    "french": "1234",
+    "spanish": "1234",
+    "ukrainian": "1234",
+    "german": "1234",
+    "portuguese": "1234",
+    "chineseSimplified": "1234",
+    "hindi": "1234"
+   }
+  }
+ ]
+}

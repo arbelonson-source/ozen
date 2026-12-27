@@ -6,6 +6,8 @@ import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.Json
@@ -611,6 +613,92 @@ class TranscriptHistoryTest {
     }
 
     @Test
+    fun `launch retries refused temporary deletes without a retention sweep`() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            val (oldRecord, oldSummary, fresh) = strays(dir)
+            val summaries = oldSummary.parentFile!!
+            try {
+                assertTrue(dir.setWritable(false, false))
+                assertTrue(summaries.setWritable(false, false))
+                store.deleteAll()
+                assertTrue(oldRecord.exists() && oldSummary.exists())
+            } finally {
+                summaries.setWritable(true)
+                dir.setWritable(true)
+            }
+
+            TranscriptHistoryStore(dir)
+            assertFalse(oldRecord.exists(), "launch left a temporary conversation copy")
+            assertFalse(oldSummary.exists(), "launch left a temporary cache copy")
+            assertTrue(fresh.exists(), "a write in flight must survive")
+        }
+    }
+
+    @Test
+    fun `a store opened without its sweep leaves the folder alone until its owner sweeps it`() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val (oldRecord, oldSummary, fresh) = strays(dir)
+
+            val store = TranscriptHistoryStore(dir, sweepsOnOpen = false)
+            assertTrue(oldRecord.exists() && oldSummary.exists(), "opening the store read and swept its folder")
+
+            store.sweepStrayTemporaries()
+            assertFalse(oldRecord.exists(), "the sweep left a temporary conversation copy")
+            assertFalse(oldSummary.exists(), "the sweep left a temporary cache copy")
+            assertTrue(fresh.exists(), "a write in flight must survive")
+        }
+    }
+
+    @Test
+    fun `a store opened without its sweep sweeps before its first save, edit or listing`() {
+        val firstUses: List<Pair<String, (TranscriptHistoryStore, UUID) -> Unit>> = listOf(
+            "save" to { store, _ -> store.save(record(startedAt = 1.0, segments = listOf(segment(text = "hello")))) },
+            "rename" to { store, id -> store.rename(id, "Kitchen") },
+            "listing" to { store, _ -> store.listSummaries() },
+        )
+        for ((use, firstUse) in firstUses) {
+            withHistoryDirectory("ozen-history") { dir ->
+                val earlier = record(startedAt = 1.0, segments = listOf(segment(text = "earlier")))
+                TranscriptHistoryStore(dir).save(earlier)
+                val (oldRecord, oldSummary, fresh) = strays(dir)
+
+                firstUse(TranscriptHistoryStore(dir, sweepsOnOpen = false), earlier.id)
+                assertFalse(oldRecord.exists(), "the first $use left a temporary conversation copy")
+                assertFalse(oldSummary.exists(), "the first $use left a temporary cache copy")
+                assertTrue(fresh.exists(), "a write in flight must survive the first $use")
+            }
+        }
+    }
+
+    @Test
+    fun `a deferred sweep never deletes the copy a save is about to move into place`() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir, sweepsOnOpen = false)
+            val saved = record(startedAt = 1.0, segments = listOf(segment(text = "still being written")))
+            val copyWritten = CountDownLatch(1)
+            val swept = CountDownLatch(1)
+            var saveFailure: Throwable? = null
+            var saving: Thread? = null
+            store.whileSaving = { temporary ->
+                temporary.setLastModified(System.currentTimeMillis() - 300_000)
+                copyWritten.countDown()
+                swept.await(1, TimeUnit.SECONDS)
+            }
+            store.beforeTemporarySweep = {
+                saving = thread { saveFailure = runCatching { store.save(saved) }.exceptionOrNull() }
+                copyWritten.await(1, TimeUnit.SECONDS)
+            }
+
+            store.sweepStrayTemporaries()
+            swept.countDown()
+            saving!!.join(10_000)
+            assertNull(saveFailure, "the sweep deleted the copy the save was moving into place")
+            assertEquals(listOf("still being written"), store.load(saved.id)?.segments?.map { it.text })
+        }
+    }
+
+    @Test
     fun `retention sweep removes old stray temporaries but keeps a fresh one`() {
         withHistoryDirectory("ozen-history") { dir ->
             val store = TranscriptHistoryStore(dir)
@@ -1159,7 +1247,7 @@ class TranscriptHistorySearchCacheTest {
 
     private fun recordFile(dir: File, id: UUID) = File(dir, "${uuidString(id)}.json")
 
-    private fun searchFile(dir: File, id: UUID, version: Int = 6) = File(File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME), "${uuidString(id)}.search-v$version.txt")
+    private fun searchFile(dir: File, id: UUID, version: Int = 8) = File(File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME), "${uuidString(id)}.search-v$version.txt")
 
     @Test
     fun `deleting a conversation deletes its search words of the format before too`() {
@@ -1650,7 +1738,7 @@ class TranscriptHistoryTitleTest {
             assertEquals(listOf(id), store.search("רופא").map { it.id })
             assertTrue(store.search("סבתא").isEmpty())
             val remade = prepared.list()?.toList() ?: emptyList()
-            assertTrue(remade.any { it.endsWith(".search-v6.txt") })
+            assertTrue(remade.any { it.endsWith(".search-v8.txt") })
             assertEquals(listOf(id), store.search("רופא").map { it.id })
         }
     }
@@ -1776,7 +1864,7 @@ class TranscriptSourceLineTest {
     @Test
     fun `names the model as the model screen does, not by its download id`() {
         assertEquals(
-            "‏Whisper (במכשיר) · Turbo Hebrew (ivrit.ai) · iPhone Microphone",
+            "‏Whisper (במכשיר) · Turbo Hebrew by ivrit.ai · iPhone Microphone",
             record(TranscriptionEngineKind.WhisperKit, model = "ivrit-large-v3-turbo-8bit").sourceLine(UILanguage.Hebrew),
         )
         assertEquals(
@@ -1994,7 +2082,7 @@ class TranscriptHistoryLenientReadTest {
         withHistoryDirectory("ozen-history-older-search") { dir ->
             val saved = savedConversation(dir)
             val prepared = File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME)
-            val current = File(prepared, "${uuidString(saved.id)}.search-v6.txt")
+            val current = File(prepared, "${uuidString(saved.id)}.search-v8.txt")
             val previous = File(prepared, "${uuidString(saved.id)}.search-v5.txt")
             assertTrue(current.delete())
             previous.writeText("alpha one")
@@ -2010,7 +2098,7 @@ class TranscriptHistoryLenientReadTest {
         withHistoryDirectory("ozen-history-older-search") { dir ->
             val saved = savedConversation(dir)
             val prepared = File(dir, TranscriptHistoryStore.SUMMARIES_FOLDER_NAME)
-            val current = File(prepared, "${uuidString(saved.id)}.search-v6.txt")
+            val current = File(prepared, "${uuidString(saved.id)}.search-v8.txt")
             val previous = File(prepared, "${uuidString(saved.id)}.search-v5.txt")
             assertTrue(current.delete())
             assertTrue(current.mkdir())

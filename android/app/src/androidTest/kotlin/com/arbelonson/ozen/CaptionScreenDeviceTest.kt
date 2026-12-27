@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -133,9 +134,16 @@ class CaptionScreenDeviceTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
+    // Device runs copy real models into the app, and loading the biggest and
+    // warming it up took 46 s on an emulator, past the 30 s the listening
+    // notification tests give captions to start. They write their own lines,
+    // so they set the models aside.
+    private val modelFiles = ModelFilesAside(InstrumentationRegistry.getInstrumentation().targetContext.filesDir)
+
     @After
     fun clear() {
         compose.runOnUiThread { CaptionState.clear() }
+        modelFiles.putBack()
     }
 
     private val finishedLines = (1..8).map {
@@ -267,6 +275,34 @@ class CaptionScreenDeviceTest {
     }
 
     @Test
+    fun yellowOnBlackBoxesATimeInAFinishedLineInWhite() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val before = app.settings.current.value.display
+        try {
+            app.settings.change { it.display = it.display.copy(theme = DisplayPreferences.Theme.HighContrast, emphasizeNumbers = true, fontSize = 48.0) }
+            showLine("Meet at 10:30 by the door")
+            compose.waitForIdle()
+            val layout = layoutOf("Meet at")
+            val text = layout.layoutInput.text
+            assertEquals(Color.White, text.spanStyles.single().item.color)
+            val start = text.indexOf("10:30")
+            val line = layout.getLineForOffset(start)
+            val left = layout.getBoundingBox(start).left.toInt()
+            val right = layout.getBoundingBox(start + "10:30".length - 1).right.toInt()
+            val baseline = layout.getLineBaseline(line)
+            val em = with(layout.layoutInput.density) { layout.layoutInput.style.fontSize.toPx() }
+            val pixels = compose.onNodeWithText("Meet at", substring = true).captureToImage().toPixelMap()
+            fun ruled(from: Float, to: Float) = (from.toInt().coerceAtLeast(0)..to.toInt().coerceAtMost(pixels.height - 1)).any { y ->
+                (left + (em / 4).toInt() until right - (em / 4).toInt()).all { x -> pixels[x, y].let { it.red > 0.8f && it.green > 0.8f && it.blue > 0.8f } }
+            }
+            assertTrue("no box edge above the time", ruled(baseline - em * 1.1f, baseline - em * 0.8f))
+            assertTrue("no box edge below the time", ruled(baseline + em * 0.15f, baseline + em * 0.35f))
+        } finally {
+            app.settings.change { it.display = before }
+        }
+    }
+
+    @Test
     fun blackOnWhiteDrawsDarkWordsUnderDarkBarIconsAndWhiteOnBlackTheOpposite() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         val before = app.settings.current.value.display
@@ -372,7 +408,7 @@ class CaptionScreenDeviceTest {
             assertTrue("mark $mark, line $line", mark.left >= line.right - 1f)
             assertEquals(1, layoutOf(doubted).layoutInput.text.let { it.getStringAnnotations(DOUBTFUL_WORD, 0, it.length) }.size)
             words.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Words that may be wrong: $doubted"))
-            words.assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("May not have been heard correctly. $hebrew")))
+            words.assert(SemanticsMatcher("speaks the Hebrew line after the question mark's words") { node -> node.config.getOrNull(SemanticsProperties.Text)?.single()?.text == "May not have been heard correctly. $hebrew" })
             compose.onNodeWithContentDescription("May not have been heard correctly.").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility))
             val dotted = words.captureToImage()
             showUnsure(hebrew, doubtful = emptyList())
@@ -778,7 +814,8 @@ class CaptionScreenDeviceTest {
 
             compose.runOnUiThread { CaptionState.inputs(emptyList(), null) }
             compose.onNodeWithText("No microphones available").assertExists()
-            compose.onNodeWithText("Refresh").performClick()
+            compose.onNode(hasClickAction() and (hasText("Refresh") or hasContentDescription("Refresh")))
+                .assertIsDisplayed().performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(shown) and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
 
             compose.onNodeWithText("Close").performClick()
@@ -1277,10 +1314,11 @@ class CaptionScreenDeviceTest {
         val shell = { command: String -> ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).use { it.readBytes() } }
         try {
             app.settings.change { it.display = it.display.copy(showSpeakerNames = true) }
+            modelFiles.hold()
             compose.runOnUiThread { ListeningService.start(app) }
-            // With a model on the phone, its seconds of loading publish the
-            // captions' own empty lines over and over; looked at once they
-            // have started, what the notification shows holds still.
+            // The model files are set aside, so no model loads and captions
+            // settle within a second; looked at once they have started, what
+            // the notification shows holds still.
             compose.waitUntil(30_000) { app.captions.pipeline.phase.isListening || app.captions.pipeline.phase is PipelinePhase.Failed }
             // Under the caption screen in front nobody sees the notification,
             // and its lines wait; pulled down, the shade shows them.
@@ -1344,6 +1382,7 @@ class CaptionScreenDeviceTest {
         val redrawnForWords = { posts.zipWithNext().count { (earlier, later) -> earlier.second == later.second } }
         try {
             app.settings.change { it.display = it.display.copy(lockScreenCaptions = true) }
+            modelFiles.hold()
             compose.runOnUiThread { ListeningService.start(app) }
             // Started, the captions go quiet: they listen, or wait a while to try again.
             compose.waitUntil(30_000) { app.captions.pipeline.phase.isListening || app.captions.pipeline.phase is PipelinePhase.Failed }
@@ -1402,6 +1441,7 @@ class CaptionScreenDeviceTest {
         val lines = ListeningService.lockScreenLines
         try {
             app.settings.change { it.display = it.display.copy(lockScreenCaptions = true) }
+            modelFiles.hold()
             compose.runOnUiThread { ListeningService.start(app) }
             compose.waitUntil(30_000) { app.captions.pipeline.phase.isListening || app.captions.pipeline.phase is PipelinePhase.Failed }
             assertWithin(10_000, { "never shown" }) { listening() != null }
@@ -2534,6 +2574,9 @@ class CaptionScreenDeviceTest {
             CaptionState.show(PipelinePhase.Listening, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList())
         }
         compose.onNodeWithText("Listening.").assertExists()
+        compose.onNodeWithText("When someone talks, the words will appear here in real time.").assertExists()
+        compose.onNodeWithText("Press and hold a line", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Tips").performClick()
         compose.onNodeWithText("Press and hold a line to mark it as important or name the speaker", substring = true).assertExists()
         compose.onNodeWithText("pinch with two fingers to make the text bigger or smaller", substring = true).assertExists()
         compose.onNodeWithText("Captions will appear here.").assertDoesNotExist()
@@ -3026,6 +3069,8 @@ class CaptionScreenDeviceTest {
                 CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList(), pausedForSpeech = true)
             }
             compose.onNodeWithText("The phone is talking").assertExists()
+            compose.onNodeWithContentDescription("Stop speaking").assert(hasText("Stop"))
+            compose.onNodeWithTag(STATUS_BUTTON).assert(hasText("Stop speaking"))
             compose.onNodeWithTag(STATUS_BUTTON).performClick()
             compose.waitUntil(3_000) { !CaptionState.screen.value.speaking }
             Thread.sleep(2_000)
@@ -3179,10 +3224,12 @@ class CaptionScreenDeviceTest {
             compose.runOnUiThread { CaptionState.show(phase, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList()) }
             compose.waitForIdle()
         }
-        val ready = "The speech model is getting ready. The progress is shown below, and captions start on their own."
+        val ready = "Listening starts automatically when the model is ready."
         val hint = "You can choose a microphone with the microphone button"
 
         show(PipelinePhase.PreparingEngine(EnginePreparationProgress(EnginePreparationProgress.Stage.DownloadingModel, fraction = 0.42, detail = "small")))
+        compose.onNodeWithText("Preparing captions").assertExists()
+        compose.onNodeWithText("Have the phone buzz", substring = true).assertDoesNotExist()
         compose.onNodeWithText(ready).assertExists()
         compose.onNodeWithText(hint, substring = true).assertDoesNotExist()
 

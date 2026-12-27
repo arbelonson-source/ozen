@@ -89,10 +89,10 @@ private final class Sockets: HomeServerConnecting, @unchecked Sendable {
 }
 
 /// Each condition holds within milliseconds, and the wait returns as soon
-/// as it does. The ceiling is generous because every test starts at once:
-/// on CI's four threads the engine got its first turn after 5 to 7.5 s,
-/// and a 5 s wait failed there with nothing wrong.
-private func until(_ timeout: Double = 30, _ condition: @escaping () async -> Bool) async -> Bool {
+/// as it does. The ceiling is as long as `eventually`'s, because every test
+/// starts at once: on CI's four threads the engine got its first turn after
+/// 5 to 7.5 s, and with four suites running at once after more than 30 s.
+private func until(_ timeout: Double = 60, _ condition: @escaping () async -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + .seconds(timeout)
     while ContinuousClock.now < deadline {
         if await condition() { return true }
@@ -101,15 +101,28 @@ private func until(_ timeout: Double = 30, _ condition: @escaping () async -> Bo
     return await condition()
 }
 
+/// The engine's own waits, for the hello's answer and between pings, end
+/// only when the session does: on the real clock a busy machine could give
+/// up on an answer that was already there.
+private func engineWithHeldWaits(_ sockets: [any HomeServerSocket]) -> HomeServerEngine {
+    let waits = ManualTicks()
+    let held: @Sendable (Duration) async throws -> Void = {
+        await waits.sleep($0 / .seconds(1))
+        try Task.checkCancellation()
+    }
+    return HomeServerEngine(
+        address: "10.0.0.5", token: { "1234" }, connector: Sockets(sockets),
+        heartbeatSleep: held, handshakeSleep: held
+    )
+}
+
 @Suite("HomeServerEngine connection closing late")
 struct HomeServerLateCloseTests {
     @Test("a name added after a restart reaches the new connection even when the old one finishes closing late")
     func lateEndOfOldRunKeepsNewSocketLive() async {
         let old = SlowCloseSocket()
         let fresh = SlowCloseSocket()
-        let engine = HomeServerEngine(
-            address: "10.0.0.5", token: { "1234" }, connector: Sockets([old, fresh]), handshakeSeconds: 30
-        )
+        let engine = engineWithHeldWaits([old, fresh])
         let audio1 = AsyncStream<[Float]>.makeStream()
         let first = Task { do { for try await _ in engine.stream(languageCode: "he", audio: audio1.stream) {} } catch {} }
         #expect(await until { await old.sentTexts.contains { $0.contains(#""type":"hello""#) } })
@@ -139,9 +152,7 @@ struct HomeServerLateCloseTests {
     @Test("a computer that closes the moment the phone says it's done isn't taken for a lost connection")
     func closeRightAfterEndIsAFinish() async {
         let socket = CloseOnEndSocket()
-        let engine = HomeServerEngine(
-            address: "10.0.0.5", token: { "1234" }, connector: Sockets([socket]), handshakeSeconds: 30
-        )
+        let engine = engineWithHeldWaits([socket])
         let audio = AsyncStream<[Float]>.makeStream()
         let run = Task { () -> (any Error)? in
             do {

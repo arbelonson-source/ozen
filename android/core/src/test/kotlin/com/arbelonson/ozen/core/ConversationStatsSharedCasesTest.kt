@@ -43,7 +43,7 @@ class ConversationStatsSharedCasesTest {
             val expected = item.getValue("expected").jsonObject
             for (language in languages.filterNotNull()) {
                 val wanted = expected.getValue(language.rawValue).jsonPrimitive.content
-                val actual = Localization.withLanguage(language) { text(function, input) }
+                val actual = inLanguage(language) { text(function, input) }
                 if (actual != wanted) failures += "$function($input) in ${language.rawValue}: table \"$wanted\", Kotlin \"$actual\""
             }
         }

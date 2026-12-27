@@ -151,8 +151,68 @@ object HebrewText {
     fun stripNiqqud(text: String): String {
         // Most words have no vowel points, and each word of a line is
         // looked at again at every word said: those are kept as they are.
-        if (text.none { it in '\u0591'..'\u05C7' }) return text
-        return text.filteringScalars { !(it in 0x0591..0x05C7 && Character.getType(it) == Character.NON_SPACING_MARK.toInt()) }
+        if (text.none { it in '\u0591'..'\u05C7' || it in '\uFB1D'..'\uFB4E' }) return text
+        return splittingPresentationForms(text).filteringScalars {
+            !(it in 0x0591..0x05C7 && Character.getType(it) == Character.NON_SPACING_MARK.toInt())
+        }
+    }
+
+    /**
+     * A letter with its points written as one presentation-form character (a
+     * shin with its dot, a dalet with a dagesh, as a PDF or a word processor
+     * pastes them) becomes the letter and its points again, so [stripNiqqud]
+     * can take the points off.
+     */
+    internal fun splittingPresentationForms(text: String): String {
+        if (text.none { it in '\uFB1D'..'\uFB4E' }) return text
+        val split = StringBuilder(text.length + 4)
+        for (c in text) {
+            if (c in '\uFB1D'..'\uFB4E') split.append(Normalizer.normalize(c.toString(), Normalizer.Form.NFD)) else split.append(c)
+        }
+        return split.toString()
+    }
+
+    private fun isHebrewLetter(c: Char): Boolean = c in '\u05D0'..'\u05EA'
+
+    private fun ordinaryLetter(c: Char): Char = when (c) {
+        'ך' -> 'כ'
+        'ם' -> 'מ'
+        'ן' -> 'נ'
+        'ף' -> 'פ'
+        'ץ' -> 'צ'
+        else -> c
+    }
+
+    private fun finalLetter(c: Char): Char? = when (c) {
+        'כ' -> 'ך'
+        'מ' -> 'ם'
+        'נ' -> 'ן'
+        'פ' -> 'ף'
+        'צ' -> 'ץ'
+        else -> null
+    }
+
+    /**
+     * Each Hebrew word with its letters in the form the spelling rule gives:
+     * the final kaf, mem, nun, pe and tsadi only at the end of a word, the
+     * ordinary ones everywhere else. A name typed with an ordinary letter at
+     * its end, or a caption that writes one, is then the same string as the
+     * proper spelling, while a longer word ("Dani" for "Dan") stays another
+     * word. A letter standing alone is left as it is.
+     */
+    internal fun restoringFinalLetters(text: String): String {
+        if (text.none { it in '\u05DA'..'\u05E6' }) return text
+        var restored: CharArray? = null
+        for (index in 1 until text.length) {
+            val letter = text[index]
+            if (letter !in '\u05DA'..'\u05E6' || !isHebrewLetter(text[index - 1])) continue
+            val ordinary = ordinaryLetter(letter)
+            val final = finalLetter(ordinary) ?: continue
+            val continues = index + 1 < text.length && isHebrewLetter(text[index + 1])
+            val proper = if (continues) ordinary else final
+            if (proper != letter) (restored ?: text.toCharArray().also { restored = it })[index] = proper
+        }
+        return restored?.let { String(it) } ?: text
     }
 
     /**
@@ -219,7 +279,13 @@ object HebrewText {
      * The result is composed (NFC), so two spellings that Swift's string
      * comparison treats as equal compare equal here too.
      */
-    fun normalize(text: String): String = foldAccents(normalizeKeepingAccents(text))
+    fun normalize(text: String): String = restoringFinalLetters(typedSpelling(text))
+
+    /**
+     * [normalize] as the word was typed: the same folding, but each letter
+     * keeps the form it was written in, so "ומ" is still a vav and a mem.
+     */
+    internal fun typedSpelling(text: String): String = foldAccents(normalizeKeepingAccents(text))
 
     /**
      * [normalize] without the accent folding: "si" and "sí" stay two strings,
@@ -234,6 +300,24 @@ object HebrewText {
         val joined = splitOnKeywordWhitespace(stripped.lowercase(Locale.ROOT).replace('ё', 'е')).joinToString(" ")
         return Normalizer.normalize(joined, Normalizer.Form.NFC)
     }
+
+    /**
+     * The letters a name is spelled two ways in, written as one: the Arabic alefs with hamza, madda or wasla as a plain alef,
+     * a hamza on waw or ya as the plain letter, the Turkish dotless i as i, the Greek final sigma as the plain sigma,
+     * [mergingEndings] also the alef maksura as ya and ta marbuta as ha. Shared by alert words and word fixes, as on the iPhone.
+     */
+    internal fun foldLetter(c: Char, mergingEndings: Boolean): Char = when {
+        c == 'أ' || c == 'إ' || c == 'آ' || c == 'ٱ' -> 'ا'
+        c == 'ؤ' -> 'و'
+        c == 'ئ' -> 'ي'
+        c == 'ı' -> 'i'
+        c == 'ς' -> 'σ'
+        c == 'ى' && mergingEndings -> 'ي'
+        c == 'ة' && mergingEndings -> 'ه'
+        else -> c
+    }
+
+    internal fun foldingLetters(text: String, mergingEndings: Boolean): String = String(CharArray(text.length) { foldLetter(text[it], mergingEndings) })
 
     /**
      * Drops accents, Arabic vowel marks and tatweel, and merges the Arabic
@@ -252,14 +336,7 @@ object HebrewText {
                 else -> true
             }
             if (!keep) continue
-            out.append(
-                when (c) {
-                    'أ', 'إ', 'آ' -> 'ا'
-                    'ى' -> 'ي'
-                    'ة' -> 'ه'
-                    else -> c
-                },
-            )
+            out.append(foldLetter(c, mergingEndings = true))
             previous = c.code
         }
         return Normalizer.normalize(out, Normalizer.Form.NFC)
@@ -327,6 +404,48 @@ object HebrewText {
      * original phrase text.
      */
     fun words(text: String): List<String> = normalize(text).split(" ").filter { it.isNotEmpty() }
+
+    /**
+     * How many [words] a line has, counted where it stands: the summary of a
+     * thousand-line lecture made a normalised copy of every line only to
+     * count them. Chinese is written without spaces, so each Han character is
+     * a word, and in a line with any, what is left between them counts only
+     * when it has a letter or a digit.
+     */
+    internal fun wordCount(text: String): Int {
+        var han = 0
+        var words = 0
+        var spelled = 0
+        var counted = false
+        var hasLetter = false
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            index += Character.charCount(codePoint)
+            val isHan = codePoint in 0x3400..0x4DBF || codePoint in 0x4E00..0x9FFF || codePoint in 0x20000..0x323AF
+            if (isHan) han++
+            if (isHan || isWordJoiner(codePoint) || isKeywordWhitespace(codePoint)) {
+                counted = false
+                hasLetter = false
+            } else if (staysInAWord(codePoint)) {
+                if (!counted) words++
+                counted = true
+                if (!hasLetter && codePoint <= 0xFFFF && Character.isLetterOrDigit(codePoint)) {
+                    spelled++
+                    hasLetter = true
+                }
+            }
+        }
+        return if (han == 0) words else han + spelled
+    }
+
+    /** Whether [normalize] leaves anything of [codePoint] in a word. */
+    private fun staysInAWord(codePoint: Int): Boolean = when {
+        codePoint in 0x0300..0x036F || codePoint in 0x064B..0x065F || codePoint == 0x0670 || codePoint == 0x0640 -> false
+        codePoint in 0x0591..0x05C7 && Character.getType(codePoint) == Character.NON_SPACING_MARK.toInt() -> false
+        isDirectionMark(codePoint) || isKeywordVariationSelector(codePoint) -> false
+        else -> !isKeywordPunctuation(codePoint) && !isKeywordSymbol(codePoint) && Character.getType(codePoint) != Character.FORMAT.toInt()
+    }
 
     /**
      * Hebrew attaches single-letter prepositions and conjunctions directly to
@@ -592,7 +711,7 @@ object HebrewText {
         val ending = normalize(String(scalars, markerIndex + 1, scalars.size - markerIndex - 1))
         val coreGraphemes = graphemesOf(core)
         if (ending != "ה" || coreGraphemes.size <= 2 || coreGraphemes.last() != "ל") return listOf(core)
-        return listOf(core, coreGraphemes.dropLast(1).joinToString(""))
+        return listOf(core, normalize(coreGraphemes.dropLast(1).joinToString("")))
     }
 
     /**
@@ -768,6 +887,10 @@ object HebrewText {
      */
     fun stripAttachedPrefixOrVariant(rawWord: String, normalizedWord: String, stem: String): Boolean {
         if (stripAttachedPrefix(normalizedWord, stem)) return true
+        if (splittingPresentationForms(rawWord).any { it in '\u05DA'..'\u05E6' }) {
+            val typed = typedSpelling(rawWord)
+            if (typed != normalizedWord && stripAttachedPrefix(typed, stem)) return true
+        }
         // A word with a mark in it can still be a listed nickname: the closing
         // quote of a quoted 'savtush' stopped it being looked up.
         if (diminutiveCores(rawWord).any { stripAttachedPrefix(it, stem) }) return true

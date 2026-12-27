@@ -1,0 +1,114 @@
+{
+ "about": "Cases for CloudStreamLines, how a live cloud service's word pieces become caption lines, read by both OzenKitTests (CloudStreamLinesSharedCasesTests, Swift) and core CloudStreamLinesSharedCasesTest (Kotlin). A step is a reply: its tokens (t text, f final, s voice, a start ms, b end ms), or finish, or cutOff, all at second at. out is what the step shows: [text, isFinal, startsNewSpeakerTurn, isCutOff, line], where line counts the distinct lines from 0 in the order they first appear. spaced defaults to true (false for Chinese). constants are the engines' shared timings, in seconds except failuresBeforeStopping.",
+ "constants": {"pauseSeconds": 0.7, "livePassSeconds": 2.0, "maxUtteranceSeconds": 28.0, "failuresBeforeStopping": 4, "defaultStallSeconds": 12.0, "defaultApprovalSeconds": 30.0},
+ "cases": [
+  {"note": "guesses grow, finals stay, the end mark closes the line and the next word starts another",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "Hel", "f": false}], "out": [["Hel", false, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": "Hello", "f": true, "a": 0, "b": 300}, {"t": " wor", "f": false}], "out": [["Hello wor", false, false, false, 0]]},
+    {"at": 3, "tokens": [{"t": " world", "f": true, "a": 400, "b": 800}], "out": [["Hello world", false, false, false, 0]]},
+    {"at": 4, "tokens": [{"t": "<end>", "f": true}], "out": [["Hello world", true, false, false, 0]]},
+    {"at": 5, "tokens": [{"t": "Next", "f": true}], "out": [["Next", false, false, false, 1]]}
+   ]},
+  {"note": "the same guess sent again is not shown again",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "ok", "f": false}], "out": [["ok", false, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": "ok", "f": false}], "out": []}
+   ]},
+  {"note": "a blank guess shows nothing",
+   "steps": [{"at": 1, "tokens": [{"t": " ", "f": false}], "out": []}]},
+  {"note": "a guess that is the end mark shows nothing",
+   "steps": [{"at": 1, "tokens": [{"t": "<end>", "f": false}], "out": []}]},
+  {"note": "another voice closes the line and the new line is marked as a new turn",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "Hi", "f": true, "s": "1"}], "out": [["Hi", false, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": " there", "f": true, "s": "1"}], "out": [["Hi there", false, false, false, 0]]},
+    {"at": 3, "tokens": [{"t": "Yes", "f": true, "s": "2"}], "out": [["Hi there", true, false, false, 0], ["Yes", false, true, false, 1]]},
+    {"at": 4, "finish": true, "out": [["Yes", true, true, false, 1]]}
+   ]},
+  {"note": "a first word of no known voice takes the first voice heard, so a later change still splits",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "A", "f": true}], "out": [["A", false, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": " b", "f": true, "s": "1"}], "out": [["A b", false, false, false, 0]]},
+    {"at": 3, "tokens": [{"t": " c", "f": true, "s": "2"}], "out": [["A b", true, false, false, 0], ["c", false, true, false, 1]]}
+   ]},
+  {"note": "a voice heard only in a guess is remembered for the line",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "x", "f": false, "s": "1"}], "out": [["x", false, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": "x", "f": true, "s": "1"}, {"t": "<end>", "f": true}], "out": [["x", true, false, false, 0]]},
+    {"at": 3, "tokens": [{"t": "y", "f": true, "s": "2"}], "out": [["y", false, true, false, 1]]}
+   ]},
+  {"note": "the same voice after an end mark is not a new turn, another voice is",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "Hi", "f": true, "s": "1"}, {"t": "<end>", "f": true}], "out": [["Hi", true, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": "Yo", "f": true, "s": "1"}, {"t": "<end>", "f": true}], "out": [["Yo", true, false, false, 1]]},
+    {"at": 3, "tokens": [{"t": "Hey", "f": true, "s": "2"}], "out": [["Hey", false, true, false, 2]]}
+   ]},
+  {"note": "an end mark between two final words in one reply ends the first line before the second",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "One", "f": true}, {"t": "<end>", "f": true}, {"t": "Two", "f": true}], "out": [["One", true, false, false, 0], ["Two", false, false, false, 1]]}
+   ]},
+  {"note": "a line of guesses that never became final keeps what was shown when the end comes",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "maybe", "f": false}], "out": [["maybe", false, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": "<end>", "f": true}], "out": [["maybe", true, false, false, 0]]},
+    {"at": 3, "tokens": [{"t": "<end>", "f": true}], "out": []}
+   ]},
+  {"note": "finishing with nothing open shows nothing",
+   "steps": [{"at": 1, "finish": true, "out": []}]},
+  {"note": "a lost connection cuts the line on screen, and the next word starts a new line",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "Part", "f": true}], "out": [["Part", false, false, false, 0]]},
+    {"at": 2, "cutOff": true, "out": [["Part…", true, false, true, 0]]},
+    {"at": 3, "cutOff": true, "out": []},
+    {"at": 4, "tokens": [{"t": "More", "f": true}], "out": [["More", false, false, false, 1]]}
+   ]},
+  {"note": "a line already ending in three dots is not given another mark",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "Wait...", "f": true}], "out": [["Wait...", false, false, false, 0]]},
+    {"at": 2, "cutOff": true, "out": [["Wait...", true, false, true, 0]]}
+   ]},
+  {"note": "a cut line keeps the turn marking it had",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "Hi", "f": true, "s": "1"}, {"t": "<end>", "f": true}], "out": [["Hi", true, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": "Yo", "f": true, "s": "2"}], "out": [["Yo", false, true, false, 1]]},
+    {"at": 3, "cutOff": true, "out": [["Yo…", true, true, true, 1]]}
+   ]},
+  {"note": "a line 28 seconds long is cut before the next word",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "a", "f": true, "a": 0, "b": 1000}], "out": [["a", false, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": " b", "f": true, "a": 27000, "b": 28000}], "out": [["a", true, false, false, 0], ["b", false, false, false, 1]]}
+   ]},
+  {"note": "a line one millisecond short of 28 seconds goes on",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "a", "f": true, "a": 0, "b": 1000}], "out": [["a", false, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": " b", "f": true, "a": 27000, "b": 27999}], "out": [["a b", false, false, false, 0]]}
+   ]},
+  {"note": "the cut waits for a new word: a piece that goes on the last word stays on it",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "a", "f": true, "a": 0, "b": 1000}], "out": [["a", false, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": "b", "f": true, "a": 27000, "b": 28000}], "out": [["ab", false, false, false, 0]]}
+   ]},
+  {"note": "the start of a word counts too when the end is missing",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "a", "f": true, "a": 0}], "out": [["a", false, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": " b", "f": true, "a": 30000}], "out": [["a", true, false, false, 0], ["b", false, false, false, 1]]}
+   ]},
+  {"note": "no times, no cut",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "a", "f": true}], "out": [["a", false, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": " b", "f": true}], "out": [["a b", false, false, false, 0]]}
+   ]},
+  {"note": "without spaces between words, any piece may start the next line",
+   "spaced": false,
+   "steps": [
+    {"at": 1, "tokens": [{"t": "你", "f": true, "a": 0, "b": 1000}], "out": [["你", false, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": "好", "f": true, "a": 27000, "b": 28000}], "out": [["你", true, false, false, 0], ["好", false, false, false, 1]]}
+   ]},
+  {"note": "a Hebrew line with guesses after the finals",
+   "steps": [
+    {"at": 1, "tokens": [{"t": "שלום", "f": true, "a": 0, "b": 500}, {"t": " מה", "f": false}], "out": [["שלום מה", false, false, false, 0]]},
+    {"at": 2, "tokens": [{"t": " מה", "f": true, "a": 600, "b": 900}, {"t": " שלומך", "f": false}], "out": [["שלום מה שלומך", false, false, false, 0]]}
+   ]}
+ ]
+}

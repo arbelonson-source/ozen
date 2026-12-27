@@ -633,6 +633,44 @@ class CaptionPipelineTokenTest {
     }
 
     @Test
+    fun `a short interjection that never opened a line does not name the next speaker's line`() = runTest {
+        val engine = FakeEngine()
+        val audio = FakeAudioCapturer()
+        val embedder = GatedEmbedder()
+        val pipeline = captionPipeline(
+            audio = audio,
+            engineFactory = { engine },
+            embedder = embedder,
+            recovery = AutoRecoveryPolicy.disabled(),
+            now = { 1_000.0 },
+            embedderContext = Dispatchers.Default,
+        )
+        pipeline.start(AppSettings.default)
+        try {
+            audio.push(FloatArray(24_000) { 0.5f })
+            assertTrue(eventuallyInRealTime { embedder.callsStarted == 1 })
+            engine.emit(token(UUID.randomUUID(), "hello there"))
+            assertTrue(eventually { pipeline.segments.size == 1 })
+            audio.push(FloatArray(24_000) { -0.5f })
+            embedder.release()
+            assertTrue(eventuallyInRealTime { embedder.callsStarted == 2 })
+            embedder.release()
+            assertTrue(eventuallyInRealTime { pipeline.speakerClusters.size == 2 })
+            audio.push(FloatArray(24_000) { -0.5f })
+            assertTrue(eventuallyInRealTime { embedder.callsStarted == 3 })
+            embedder.release()
+            assertTrue(eventuallyInRealTime { pipeline.segments[0].speakerClusterID != null })
+
+            val print = pipeline.nameSpeaker(pipeline.segments[0], "Dana")
+
+            assertContentEquals(floatArrayOf(0f, 1f, 0f), print)
+        } finally {
+            embedder.release()
+            pipeline.stop()
+        }
+    }
+
+    @Test
     fun `a voice given to a line that opened while it was being read is not also kept for the next line`() = runTest {
         val engine = FakeEngine()
         val audio = FakeAudioCapturer()
