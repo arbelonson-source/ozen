@@ -9,6 +9,8 @@ struct HistoryView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
+    @State private var searchPresented = false
+    @State private var illustratedSearch = false
     @State private var loadedQuery: String?
     @State private var sessions: [TranscriptSessionSummary] = []
     @State private var damagedDates: [TimeInterval]?
@@ -36,23 +38,31 @@ struct HistoryView: View {
         HistorySearch(query: query, speaker: speakerFilter, loadedQuery: loadedQuery)
     }
 
-    private var transcribeSection: some View {
+    private var historyActions: some View {
         Section {
+            if sessions.contains(where: { $0.starredCount > 0 }) {
+                starredRow
+            }
             Button {
                 choosingRecording = true
             } label: {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr("המרת הקלטה לטקסט", "Transcribe a recording"))
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(OzenPalette.sky)
                         Text(tr("הודעה קולית, הרצאה או סרטון. ההקלטה נשארת בטלפון.", "A voice note, lecture or video. The recording stays on this phone."))
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.readable(.secondary))
                     }
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 } icon: {
-                    if openingRecording {
+                    if openingRecording && !reduceMotion {
                         ProgressView()
                     } else {
-                        Image(systemName: "waveform")
+                        Image(systemName: openingRecording ? "hourglass" : "waveform")
+                            .foregroundStyle(OzenPalette.sky)
                     }
                 }
             }
@@ -76,12 +86,18 @@ struct HistoryView: View {
         }
     }
 
+    private var savingDisclosure: Bool? {
+        guard !sessions.isEmpty, viewModel.saveHistory, viewModel.historySaveFailure == nil else { return false }
+        // Keep automatic deletion visible when space allows.
+        return viewModel.historyRetention == .forever ? true : nil
+    }
+
     private var savingSection: some View {
         HistorySection(
             title: tr("שמירת שיחות", "Saving conversations"),
             disclosureID: "historySavingDisclosure",
             showsHeading: false,
-            canFold: !sessions.isEmpty && viewModel.saveHistory && viewModel.historySaveFailure == nil
+            disclosureOverride: savingDisclosure
         ) {
             Toggle(tr("שמירת שיחות", "Save conversations"), isOn: $viewModel.saveHistory)
             retentionRow.disabled(damagedDates == nil)
@@ -149,10 +165,10 @@ struct HistoryView: View {
             if !matches.isEmpty {
                 Section {
                     ForEach(matches) { session in
-                        sessionLink(session)
+                        sessionLink(session, showsDate: true)
                     }
                 } header: {
-                    Text(tr("בתאריך הזה בשנים קודמות", "On this date in earlier years"))
+                    HistoryHeading(title: tr("בתאריך הזה בשנים קודמות", "On this date in earlier years"))
                 }
             }
         }
@@ -166,44 +182,92 @@ struct HistoryView: View {
             : AnyLayout(HStackLayout())
     }
 
-    private var starredSection: some View {
-        Section {
-            NavigationLink {
-                StarredLinesView(viewModel: viewModel, onHistoryChanged: reload)
-            } label: {
-                starredRowLayout {
-                    Label(tr("שורות מסומנות", "Starred lines"), systemImage: "star.fill")
-                    if !dynamicTypeSize.isAccessibilitySize { Spacer() }
-                    Text("\(sessions.reduce(0) { $0 + $1.starredCount })")
-                        .foregroundStyle(.secondary)
+    private var starredRow: some View {
+        NavigationLink {
+            StarredLinesView(viewModel: viewModel, onHistoryChanged: reload)
+        } label: {
+            starredRowLayout {
+                Label {
+                    Text(tr("שורות מסומנות", "Starred lines"))
+                } icon: {
+                    Image(systemName: "star.fill").foregroundStyle(.readable(.yellow))
                 }
+                if !dynamicTypeSize.isAccessibilitySize { Spacer() }
+                Text("\(sessions.reduce(0) { $0 + $1.starredCount })")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("starredLinesRow")
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("starredLinesRow")
     }
 
     /// Under "today", "yesterday", a weekday or a date: "what the doctor
     /// said on Tuesday" is found by the day, not by reading every date.
     @ViewBuilder
     private var conversationsSection: some View {
-        if filteredSessions.isEmpty {
+        let days = sessionDays
+        if days.isEmpty {
             Section {
-                Text(emptyConversationsMessage)
-                    .foregroundStyle(.secondary)
+                emptyConversations
+                    .listRowBackground(Color.clear)
             } header: {
-                Text(tr("שיחות", "Conversations"))
+                if search.showsAll {
+                    HistoryHeading(title: tr("שיחות", "Conversations"))
+                }
             }
         }
-        ForEach(sessionDays) { day in
+        ForEach(days) { day in
             Section {
                 ForEach(day.sessions) { session in
                     sessionLink(session)
                 }
             } header: {
-                Text(day.title)
+                HistoryHeading(title: day.title)
             }
         }
+    }
+
+    private var emptySymbol: String {
+        if unreadable > 0 { return "exclamationmark.triangle" }
+        return viewModel.saveHistory ? "bubble.left.and.bubble.right" : "pause.circle"
+    }
+
+    private var emptyConversations: some View {
+        VStack(spacing: 8) {
+            if search.showsAll {
+                Image(systemName: emptySymbol)
+                    .font(.title)
+                    .foregroundStyle(unreadable > 0 ? OzenPalette.amber : OzenPalette.sky)
+                    .accessibilityHidden(true)
+            } else {
+                HistorySearchIllustration(settled: $illustratedSearch, hasSpeaker: speakerFilter != nil)
+            }
+            Text(emptyConversationsMessage)
+                .font(.body.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+            if !search.showsAll {
+                Button {
+                    speakerFilter = nil
+                    query = ""
+                    searchPresented = false
+                } label: {
+                    Text(tr("הצגת כל השיחות", "Show all conversations"))
+                        .font(.headline)
+                        .foregroundStyle(OzenPalette.sky)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 44)
+                        .background(OzenPalette.sky.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, search.showsAll ? 12 : 4)
     }
 
     private var emptyConversationsMessage: String {
@@ -239,7 +303,6 @@ struct HistoryView: View {
                                 speakerChip(name)
                             }
                         }
-                        .padding(.horizontal, 16)
                         .padding(.vertical, 2)
                     }
                     .onChange(of: speakerFilter) { _, name in
@@ -248,6 +311,7 @@ struct HistoryView: View {
                 }
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             }
         }
     }
@@ -264,7 +328,11 @@ struct HistoryView: View {
             .font(.subheadline.weight(isSelected ? .semibold : .regular))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(isSelected ? Color.blue.deepShade : Color(.secondarySystemBackground), in: Capsule())
+            .frame(minWidth: 44)
+            .background(isSelected ? OzenPalette.skyFill : Color(.secondarySystemGroupedBackground), in: Capsule())
+            .overlay {
+                if !isSelected { Capsule().strokeBorder(Color(.separator), lineWidth: 1) }
+            }
             .foregroundStyle(isSelected ? Color.white : Color.primary)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
@@ -277,11 +345,16 @@ struct HistoryView: View {
         HistoryDays.grouped(filteredSessions, now: Date().timeIntervalSince1970, utcOffsetSeconds: HistoryDays.localOffset)
     }
 
-    private func sessionLink(_ session: TranscriptSessionSummary) -> some View {
+    private func sessionLink(_ session: TranscriptSessionSummary, showsDate: Bool = false) -> some View {
         NavigationLink {
             HistoryDetailView(viewModel: viewModel, sessionID: session.id, searchQuery: search.query, onHistoryChanged: reload)
         } label: {
-            SessionRow(session: session, languageCode: session.languageCode(orCurrent: viewModel.settings.languageCode), isSearchResult: !search.query.isEmpty)
+            SessionRow(
+                session: session,
+                languageCode: session.languageCode(orCurrent: viewModel.settings.languageCode),
+                showsDate: showsDate,
+                isSearchResult: !search.query.isEmpty
+            )
         }
         .accessibilityIdentifier("conversationRow")
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -327,10 +400,7 @@ struct HistoryView: View {
             if search.isCurrent {
                 speakerFilterSection
                 if search.showsAll {
-                    if sessions.contains(where: { $0.starredCount > 0 }) {
-                        starredSection
-                    }
-                    transcribeSection
+                    historyActions
                     savingSection
                     onThisDaySection
                 }
@@ -346,6 +416,8 @@ struct HistoryView: View {
                 }
             }
         }
+        .listSectionSpacing(.compact)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     var body: some View {
@@ -364,7 +436,7 @@ struct HistoryView: View {
         .alert(recordingProblem ?? "", isPresented: Binding(get: { recordingProblem != nil }, set: { if !$0 { recordingProblem = nil } })) {
             Button(tr("סגירה", "Close"), role: .cancel) {}
         }
-        .searchable(text: $query, prompt: tr("חיפוש במה שנאמר", "Search what was said"))
+        .searchable(text: $query, isPresented: $searchPresented, prompt: tr("חיפוש במה שנאמר", "Search what was said"))
         .task(id: search.query) {
             // Every search reads every saved conversation from disk. Wait
             // for a pause in typing, then do it off the main thread, so a
@@ -372,6 +444,8 @@ struct HistoryView: View {
             if !search.query.isEmpty {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled else { return }
+            } else {
+                illustratedSearch = false
             }
             await reloadInBackground()
         }
@@ -526,73 +600,147 @@ struct HistoryView: View {
     }
 }
 
+private struct HistorySearchIllustration: View {
+    @Binding var settled: Bool
+    let hasSpeaker: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var height
+
+    private var lens: some View {
+        ZStack {
+            Capsule()
+                .fill(OzenPalette.sky)
+                .frame(width: 9, height: 25)
+                .rotationEffect(.degrees(-45))
+                .offset(x: 21, y: 21)
+            Circle()
+                .fill(Color(rgb: CaptionColors.yellow))
+                .overlay { Circle().strokeBorder(OzenPalette.sky, lineWidth: 5) }
+            Circle()
+                .trim(from: 0.54, to: 0.70)
+                .stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .padding(11)
+        }
+        .frame(width: 44, height: 44)
+    }
+
+    var body: some View {
+        let atRest = settled || reduceMotion
+        let scale: CGFloat = height == .compact || typeSize >= .xxLarge || hasSpeaker ? 0.65 : 1
+        ZStack(alignment: .topLeading) {
+            Capsule()
+                .fill(OzenPalette.sky.opacity(0.66))
+                .frame(width: 76, height: 11)
+                .offset(x: 6, y: 10)
+            Capsule()
+                .fill(OzenPalette.sky.opacity(0.34))
+                .frame(width: 56, height: 11)
+                .offset(x: 6, y: 30)
+            lens
+                .offset(x: atRest ? 52 : 24, y: atRest ? 17 : 9)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: atRest)
+        }
+        .frame(width: 112, height: 76, alignment: .topLeading)
+        .environment(\.layoutDirection, .leftToRight)
+        .scaleEffect(x: direction == .rightToLeft ? -scale : scale, y: scale)
+        .frame(width: 112 * scale, height: 76 * scale)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+        .onAppear { if !settled { settled = true } }
+    }
+}
+
 private struct SessionRow: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let session: TranscriptSessionSummary
     let languageCode: String
-    /// True while a search query is active, so the preview below (which
-    /// `TranscriptHistoryStore.search` fills with the matching line, not
-    /// always the conversation's first line) reads as a match rather than
-    /// a plain opening line.
-    var isSearchResult: Bool = false
+    let showsDate: Bool
+    let isSearchResult: Bool
 
-    // Long durations and star counts must leave room for the time and line count.
-    private var metadataLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+    private var preview: some View {
+        let isTitle = session.title == session.preview
+        let rtl = CaptionLayout.readsRightToLeft(session.preview, languageCode: languageCode)
+        return Text(CaptionSpeechText.preview(session.preview, languageCode: languageCode))
+            .font(isTitle ? .headline : .body)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize || isSearchResult || isTitle ? nil : 2)
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, isSearchResult ? 8 : 0)
+            .padding(.vertical, isSearchResult ? 5 : 0)
+            .background {
+                if isSearchResult {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color(rgb: CaptionColors.highlightField(onDark: colorScheme == .dark)))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+    }
+
+    @ViewBuilder private var timing: some View {
+        let started = Date(timeIntervalSince1970: session.startedAt)
+        Text(started.formatted(inAppLanguage: showsDate ? .abbreviated : .omitted, time: .shortened, utcOffsetSeconds: session.utcOffsetSeconds))
+            .fontWeight(.semibold)
+            .foregroundStyle(.primary)
+        if let duration = session.durationSeconds {
+            Text(ConversationStats.minutesText(duration))
+        }
+    }
+
+    @ViewBuilder private var counts: some View {
+        Text(ConversationStats.linesText(session.segmentCount))
+        if session.starredCount > 0 {
+            Label("\(session.starredCount)", systemImage: "star.fill")
+                .foregroundStyle(.readable(.yellow))
+                .accessibilityLabel(ConversationStats.linesText(session.starredCount, adjective: (singular: "מסומנת", plural: "מסומנות"), englishAdjective: "starred"))
+        }
+    }
+
+    private func metadataPair<Content: View>(_ fields: Content) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) { fields }.fixedSize()
+            VStack(alignment: .leading, spacing: 4) { fields }
+        }
+    }
+
+    private var metadata: some View {
+        let clock = timing
+        let totals = counts
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                clock
+                totals
+            }
+            .fixedSize()
+            VStack(alignment: .leading, spacing: 4) {
+                metadataPair(clock)
+                metadataPair(totals)
+            }
+        }
+        .font(.subheadline)
+        .monospacedDigit()
+        .foregroundStyle(.readable(.secondary))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let title = session.title {
+            if let title = session.title, title != session.preview {
                 Text(title)
                     .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            metadataLayout {
-                Text(Date(timeIntervalSince1970: session.startedAt).formatted(inAppLanguage: .omitted, time: .shortened, utcOffsetSeconds: session.utcOffsetSeconds))
-                    .font(session.title == nil ? .headline : .subheadline)
-                    .monospacedDigit()
-                    .layoutPriority(1)
-                if let duration = session.durationSeconds {
-                    Text(ConversationStats.minutesText(duration))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
+            if !session.preview.isEmpty { preview }
             if !session.speakerNames.isEmpty {
                 Label(session.speakerNames.prefix(3).joined(separator: ", ") + (session.speakerNames.count > 3 ? tr(" ועוד", " and more") : ""), systemImage: "person.2")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if isSearchResult {
-                    Image(systemName: "magnifyingglass")
-                        .font(.caption)
-                        .foregroundStyle(Color.blue.readable(on: colorScheme))
-                        .accessibilityHidden(true)
-                }
-                Text(CaptionSpeechText.preview(session.preview, languageCode: languageCode))
-                    .font(.body)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize || isSearchResult ? nil : 2)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(.readable(.secondary))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(session.preview, languageCode: languageCode) ? .rightToLeft : .leftToRight)
-            metadataLayout {
-                Text(ConversationStats.linesText(session.segmentCount))
-                if session.starredCount > 0 {
-                    Label("\(session.starredCount)", systemImage: "star.fill")
-                        .foregroundStyle(Color.yellow.readable(on: colorScheme))
-                        .accessibilityLabel(ConversationStats.linesText(session.starredCount, adjective: (singular: "מסומנת", plural: "מסומנות"), englishAdjective: "starred"))
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            metadata
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 }

@@ -3,7 +3,7 @@ package com.arbelonson.ozen.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,7 +19,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -28,17 +27,18 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.arbelonson.ozen.TextButton
 import com.arbelonson.ozen.core.tr
 
 val NoActions: @Composable RowScope.() -> Unit = {}
 
 /**
- * Back sits above the title. On a top-level page the actions fit beside
- * the title or wrap below it. [onBack] and a [closeLabel] of
- * "Back" use a mirrored arrow at the start of the row.
+ * Keep the heading below Back on nested pages. If the actions cannot
+ * share a line with Back or the main heading, give them the full width.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,54 +55,50 @@ fun OzenTopBar(
     val back = onBack ?: onClose.takeIf { closeLabel == backLabel }
     val closeAction = onClose.takeIf { back == null || onBack != null }
     Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
-        if (back == null) {
+        Column(if (insets) Modifier.windowInsetsPadding(TopAppBarDefaults.windowInsets) else Modifier) {
             BesideOrUnder(
-                gap = if (closeAction != null || actions !== NoActions) 8.dp else 0.dp,
-                modifier = Modifier.then(if (insets) Modifier.windowInsetsPadding(TopAppBarDefaults.windowInsets) else Modifier)
-                    .fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 4.dp),
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(min = if (back == null) 64.dp else 56.dp)
+                    .padding(start = if (back == null) OzenSpacing.Page else 4.dp, end = 4.dp),
+                gap = OzenSpacing.Unit,
                 start = {
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(vertical = 8.dp).semantics { heading() },
-                    )
+                    if (back == null) {
+                        TopBarTitle(title, Modifier.padding(vertical = OzenSpacing.Unit))
+                    } else {
+                        TextButton(onClick = back, modifier = Modifier.width(IntrinsicSize.Max)) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(OzenSpacing.Unit))
+                            Text(backLabel)
+                        }
+                    }
                 },
                 end = {
-                    FlowRow(horizontalArrangement = Arrangement.End) {
-                        if (actions !== NoActions) Row(content = actions)
-                        if (closeAction != null) {
-                            TextButton(onClick = closeAction, modifier = Modifier.heightIn(min = OzenSpacing.MinTouch)) { Text(closeLabel) }
-                        }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        actions()
+                        if (closeAction != null) TextButton(onClick = closeAction) { Text(closeLabel) }
                     }
                 },
                 underAtEnd = true,
             )
-            return@Surface
-        }
-        Column(Modifier.then(if (insets) Modifier.windowInsetsPadding(TopAppBarDefaults.windowInsets) else Modifier).padding(horizontal = 4.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = back, modifier = Modifier.heightIn(min = OzenSpacing.MinTouch)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(backLabel, style = MaterialTheme.typography.labelLarge)
-                }
-                Spacer(Modifier.weight(1f))
-                actions()
-                if (closeAction != null) {
-                    TextButton(onClick = closeAction, modifier = Modifier.heightIn(min = OzenSpacing.MinTouch)) { Text(closeLabel) }
-                }
+            if (back != null) {
+                TopBarTitle(title, Modifier.padding(start = OzenSpacing.Page, end = OzenSpacing.Page, bottom = 12.dp))
             }
-            Text(
-                title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp).semantics { heading() },
-            )
         }
     }
+}
+
+@Composable
+private fun TopBarTitle(title: String, modifier: Modifier) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleLarge.copy(lineBreak = LineBreak.Heading),
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier.semantics { heading() },
+    )
 }
 
 @Composable
@@ -111,9 +107,13 @@ internal fun BesideOrUnder(start: @Composable () -> Unit, end: @Composable () ->
         val first = starts.single()
         val second = ends.single()
         val width = constraints.maxWidth
-        val space = gap.roundToPx()
-        if (first.minIntrinsicWidth(Constraints.Infinity) + space + second.maxIntrinsicWidth(Constraints.Infinity) <= width) {
-            val after = second.measure(Constraints(maxWidth = width))
+        val full = Constraints(maxWidth = width)
+        val requested = second.maxIntrinsicWidth(Constraints.Infinity)
+        val after = second.measure(full)
+        val space = if (after.width == 0) 0 else gap.roundToPx()
+        // An icon's tap target can be wider than its intrinsic size.
+        val room = width - space - maxOf(requested, after.width)
+        if (first.minIntrinsicWidth(Constraints.Infinity) <= room) {
             val before = first.measure(Constraints(maxWidth = width - after.width - space))
             val height = maxOf(before.height, after.height, constraints.minHeight)
             layout(width, height) {
@@ -121,11 +121,10 @@ internal fun BesideOrUnder(start: @Composable () -> Unit, end: @Composable () ->
                 after.placeRelative(width - after.width, (height - after.height) / 2)
             }
         } else {
-            val above = first.measure(Constraints(maxWidth = width))
-            val below = second.measure(Constraints(maxWidth = width))
-            layout(width, maxOf(above.height + below.height, constraints.minHeight)) {
+            val above = first.measure(full)
+            layout(width, maxOf(above.height + after.height, constraints.minHeight)) {
                 above.placeRelative(0, 0)
-                below.placeRelative(if (underAtEnd) width - below.width else 0, above.height)
+                after.placeRelative(if (underAtEnd) width - after.width else 0, above.height)
             }
         }
     }

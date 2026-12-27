@@ -9,9 +9,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -23,21 +29,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.only
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.Check
@@ -66,14 +70,13 @@ import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Spellcheck
-import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.NumberText
@@ -93,38 +96,31 @@ import com.arbelonson.ozen.ui.TonalButton
 import com.arbelonson.ozen.ui.TrailingValue
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -147,11 +143,14 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
@@ -382,13 +381,18 @@ fun SettingsScreen(
     // Kept out here, so back from a page of its own Settings is where it was
     // left, not at its top again.
     val scroll = rememberScrollState()
+    val still = ReducedMotion.isOn()
     val shift = with(LocalDensity.current) { 30.dp.roundToPx() } * if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     AnimatedContent(
         targetState = page,
         transitionSpec = {
-            val way = if (targetState == SettingsPage.Main) -1 else 1
-            (fadeIn(tween(210, delayMillis = 90)) + slideInHorizontally(tween(300)) { way * shift }) togetherWith
-                (fadeOut(tween(90)) + slideOutHorizontally(tween(300)) { -way * shift })
+            if (still) {
+                (EnterTransition.None togetherWith ExitTransition.None).using(null)
+            } else {
+                val way = if (targetState == SettingsPage.Main) -1 else 1
+                (fadeIn(tween(210, delayMillis = 90)) + slideInHorizontally(tween(300)) { way * shift }) togetherWith
+                    (fadeOut(tween(90)) + slideOutHorizontally(tween(300)) { -way * shift })
+            }
         },
         label = "settings page",
     ) { shown ->
@@ -432,10 +436,12 @@ fun SettingsScreen(
                     LanguageSection(current.appLanguage, onAppLanguage)
                     EngineSection(engineSettings, current, onCellularDownloads, modelsOnPhone = phoneModels != null)
                     if (phoneModels != null) PhoneModelSection(current, phoneModels)
-                    AnimatedVisibility(current.engine == TranscriptionEngineKind.Cloud) {
+                    val reveal = if (still) EnterTransition.None else fadeIn(tween(180)) + expandVertically(tween(240), expandFrom = Alignment.Top)
+                    val hide = if (still) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(tween(180), shrinkTowards = Alignment.Top)
+                    AnimatedVisibility(current.engine == TranscriptionEngineKind.Cloud, enter = reveal, exit = hide) {
                         Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { CloudSection(engineSettings, current, cloudKeyDraft) }
                     }
-                    AnimatedVisibility(current.engine == TranscriptionEngineKind.HomeServer) {
+                    AnimatedVisibility(current.engine == TranscriptionEngineKind.HomeServer, enter = reveal, exit = hide) {
                         Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { HomeComputerSection(engineSettings, current, addressDraft, codeDraft, backup, scrollToBackup, onScrolledToBackup, onGuide = { showingGuide = true }) }
                     }
                     WordsSection(current.vocabulary.size, onOpen = { showingWords = true })
@@ -502,6 +508,11 @@ private fun MainSettingsFrame(scroll: ScrollState, close: () -> Unit, content: @
 private fun SettingsSectionMenu(sections: SettingsSections, scroll: ScrollState) {
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
+    // On a tall screen several final sections can share the same scroll limit.
+    var bottomChoice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(scroll.canScrollForward) {
+        if (scroll.canScrollForward) bottomChoice = null
+    }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Box {
         Row(
@@ -522,22 +533,60 @@ private fun SettingsSectionMenu(sections: SettingsSections, scroll: ScrollState)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             val destinations = sections.headings.filterValues { it.isAttached }.toList().sortedBy { it.second.positionInRoot().y }
+            val top = sections.viewport?.takeIf { it.isAttached }?.positionInRoot()?.y ?: 0f
+            val current = when {
+                !scroll.canScrollBackward -> 0
+                !scroll.canScrollForward -> destinations.indexOfFirst { it.first == bottomChoice }.takeIf { it >= 0 } ?: destinations.lastIndex
+                else -> destinations.indexOfLast { it.second.positionInRoot().y <= top + 1f }.coerceAtLeast(0)
+            }
+            val marker = remember { BringIntoViewRequester() }
+            LaunchedEffect(open) {
+                if (open) {
+                    withFrameNanos {}
+                    marker.bringIntoView()
+                }
+            }
             destinations.forEachIndexed { index, (title, target) ->
-                DropdownMenuItem(
-                    text = { Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(vertical = 8.dp)) },
-                    onClick = {
-                        open = false
-                        scope.launch {
-                            val viewport = sections.viewport ?: return@launch
-                            if (!viewport.isAttached || !target.isAttached) return@launch
-                            val distance = viewport.localPositionOf(target, Offset.Zero).y.roundToInt()
-                            scroll.scrollTo(if (index == 0) 0 else scroll.value + distance)
-                        }
-                    },
-                )
+                SettingsMenuChoice(
+                    title,
+                    current = index == current,
+                    modifier = if (index == current) Modifier.bringIntoViewRequester(marker) else Modifier,
+                ) {
+                    open = false
+                    scope.launch {
+                        val viewport = sections.viewport ?: return@launch
+                        if (!viewport.isAttached || !target.isAttached) return@launch
+                        val distance = viewport.localPositionOf(target, Offset.Zero).y.roundToInt()
+                        scroll.scrollTo(if (index == 0) 0 else scroll.value + distance)
+                        bottomChoice = title.takeUnless { scroll.canScrollForward }
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun SettingsMenuChoice(title: String, current: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    DropdownMenuItem(
+        modifier = modifier
+            .background(if (current) scheme.secondaryContainer else Color.Transparent)
+            .semantics { selected = current },
+        text = {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (current) scheme.onSecondaryContainer else scheme.onSurface,
+                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                modifier = Modifier.padding(vertical = OzenSpacing.Unit),
+            )
+        },
+        trailingIcon = if (current) {
+            { Icon(Icons.Rounded.Check, contentDescription = null, tint = scheme.onSecondaryContainer) }
+        } else null,
+        onClick = onClick,
+    )
 }
 
 /**
@@ -552,7 +601,7 @@ internal fun CaptionSizeControl(display: DisplayPreferences, onSize: (Double) ->
     val drawnSize = DrawnCaptionSize.label(size.roundToInt().toDouble()) { with(density) { it.sp.toDp().value.toDouble() } }
     val sizeLabel = tr("גודל טקסט", "Text size")
     val look = CaptionTheme.of(display.theme, isSystemInDarkTheme(), phoneAsksForMoreContrast())
-    SettingsGroup {
+    SettingsGroup(modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)) {
         item {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 LabelAndValue(
@@ -607,10 +656,8 @@ internal fun CaptionSizeControl(display: DisplayPreferences, onSize: (Double) ->
                 fontWeight = if (display.boldText) FontWeight.Bold else FontWeight.Medium,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .background(look.background, MaterialTheme.shapes.medium)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
-                    .padding(16.dp)
+                    .background(look.background)
+                    .padding(OzenSpacing.Page)
                     .drawBehind { sample?.let { drawNumberBoxes(it, look.numberText) } },
             )
         }
@@ -618,47 +665,135 @@ internal fun CaptionSizeControl(display: DisplayPreferences, onSize: (Double) ->
 }
 
 @Composable
-private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences, engine: TranscriptionEngineKind) {
-    SectionHeader(tr("תצוגה", "Display"))
+private fun CaptionThemeChoices(display: DisplayPreferences, onChoose: (DisplayPreferences.Theme) -> Unit) {
     val systemDark = isSystemInDarkTheme()
-    val lockScreenBlocked = lockScreenNotificationsBlocked()
-    val lockScreenBlockedText = tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן הכתוביות לא יופיעו במסך הנעילה.", "Ozen’s notifications are turned off in the phone’s settings, so captions won’t appear on the lock screen.")
-    AnnounceWhenShown(display.lockScreenCaptions && lockScreenBlocked, lockScreenBlockedText)
-    CaptionSizeControl(display) { size -> settings.change { it.display = it.display.copy(fontSize = size) } }
-    SectionHeader(tr("צבעים", "Colors"))
-    SettingsGroup(modifier = Modifier.selectableGroup()) {
-        for (theme in DisplayPreferences.Theme.entries) {
-            item {
-                val selected = display.theme == theme
-                val preview = CaptionTheme.of(theme, systemDark)
-                SettingRow(
-                    CaptionTheme.name(theme),
-                    modifier = Modifier.selectable(selected = selected, role = Role.RadioButton) {
-                        settings.change { it.display = it.display.copy(theme = theme) }
-                    },
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Icon(
-                                Icons.Rounded.TextFields,
-                                contentDescription = null,
-                                tint = preview.text,
-                                modifier = Modifier
-                                    .background(preview.background, MaterialTheme.shapes.small)
-                                    .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small)
-                                    .padding(4.dp),
-                            )
-                            RadioButton(selected = selected, onClick = null)
-                        }
+    val themes = DisplayPreferences.Theme.entries
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+        val tileWidth = 138.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val gap = 12.dp
+        val columns = when {
+            themes.size % 3 == 0 && maxWidth >= tileWidth * 3 + gap * 2 -> 3
+            maxWidth >= tileWidth * 2 + gap -> 2
+            else -> 1
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            for (line in themes.chunked(columns)) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    for (theme in line) key(theme) {
+                        CaptionThemeChoice(
+                            theme, display, systemDark,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            onClick = { onChoose(theme) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CaptionThemeChoice(
+    theme: DisplayPreferences.Theme,
+    display: DisplayPreferences,
+    systemDark: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val selected = display.theme == theme
+    val amount by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = if (ReducedMotion.isOn()) snap() else tween(220),
+        label = "caption theme selection",
+    )
+    val scheme = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.large
+    val look = CaptionTheme.of(theme, systemDark)
+    val timeLook = if (theme == DisplayPreferences.Theme.MatchPhone) CaptionTheme.of(theme, !systemDark) else look
+    val weight = if (display.boldText) FontWeight.Bold else FontWeight.Medium
+    val timeInk = if (display.emphasizeNumbers) timeLook.numberText else timeLook.text
+    Column(
+        modifier.clip(shape)
+            .background(lerp(scheme.surfaceContainer, scheme.primaryContainer, amount))
+            .border((1f + 2f * amount).dp, lerp(scheme.outlineVariant, scheme.primary, amount), shape)
+            .selectable(selected, role = Role.RadioButton, onClick = onClick),
+    ) {
+        Column(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
+            Text(
+                tr("היום", "Today"),
+                modifier = Modifier.fillMaxWidth().background(look.background).padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+                color = look.text,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = weight,
+            )
+            Box(
+                Modifier.fillMaxWidth().background(timeLook.background).padding(top = 4.dp, bottom = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val outline = if (display.emphasizeNumbers && timeLook.boxesNumbers) {
+                    Modifier.border(2.dp, timeInk, MaterialTheme.shapes.extraSmall)
+                } else Modifier
+                Text(
+                    "18:30",
+                    modifier = outline.padding(horizontal = 6.dp, vertical = 2.dp),
+                    color = timeInk,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = if (display.emphasizeNumbers) FontWeight.ExtraBold else weight,
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().fillMaxHeight().heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = OzenSpacing.Unit),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
+        ) {
+            Text(
+                CaptionTheme.name(theme),
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                Modifier.size(22.dp)
+                    .border(2.dp, lerp(scheme.outline, scheme.primary, amount), CircleShape)
+                    .background(scheme.primary.copy(alpha = amount), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = scheme.onPrimary,
+                    modifier = Modifier.size(18.dp).graphicsLayer {
+                        alpha = amount
+                        scaleX = 0.5f + amount * 0.5f
+                        scaleY = scaleX
                     },
                 )
             }
         }
     }
-    Spacer(Modifier.height(OzenSpacing.Unit))
+}
+
+@Composable
+private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences, engine: TranscriptionEngineKind) {
+    SectionHeader(tr("תצוגה", "Display"))
+    val lockScreenBlocked = lockScreenNotificationsBlocked()
+    val lockScreenBlockedText = tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן הכתוביות לא יופיעו במסך הנעילה.", "Ozen’s notifications are turned off in the phone’s settings, so captions won’t appear on the lock screen.")
+    AnnounceWhenShown(display.lockScreenCaptions && lockScreenBlocked, lockScreenBlockedText)
+    CaptionSizeControl(display) { size -> settings.change { it.display = it.display.copy(fontSize = size) } }
     SettingsGroup(dividerInset = 56.dp) {
         item {
             SettingSwitchRow(tr("טקסט מודגש", "Bold text"), display.boldText, { on -> settings.change { it.display = it.display.copy(boldText = on) } }, icon = Icons.Rounded.FormatBold)
         }
+        item {
+            SettingSwitchRow(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), display.emphasizeNumbers, { on -> settings.change { it.display = it.display.copy(emphasizeNumbers = on) } }, icon = Icons.Rounded.Pin)
+        }
+    }
+    SectionHeader(tr("צבעים", "Colors"))
+    CaptionThemeChoices(display) { theme -> settings.change { it.display = it.display.copy(theme = theme) } }
+    SectionHeader(tr("בזמן ההאזנה", "While listening"))
+    SettingsGroup(dividerInset = 56.dp) {
         item {
             SettingSwitchRow(tr("הצגת שמות הדוברים", "Show speaker names"), display.showSpeakerNames, { on -> settings.change { it.display = it.display.copy(showSpeakerNames = on) } }, icon = Icons.Rounded.RecordVoiceOver)
         }
@@ -678,9 +813,6 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
         }
         item {
             SettingSwitchRow(tr("TalkBack מקריא שורות חדשות", "TalkBack reads new lines aloud"), display.announceNewLines, { on -> settings.change { it.display = it.display.copy(announceNewLines = on) } }, icon = Icons.AutoMirrored.Rounded.VolumeUp)
-        }
-        item {
-            SettingSwitchRow(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), display.emphasizeNumbers, { on -> settings.change { it.display = it.display.copy(emphasizeNumbers = on) } }, icon = Icons.Rounded.Pin)
         }
         item {
             SettingSwitchRow(tr("כתוביות גם במסך הנעילה", "Captions on the lock screen too"), display.lockScreenCaptions, { on -> settings.change { it.display = it.display.copy(lockScreenCaptions = on) } }, icon = Icons.Rounded.Lock)
@@ -1350,23 +1482,14 @@ private fun cloudServiceFooter(service: CloudProvider): String = when (service) 
 
 @Composable
 internal fun ChoiceRow(title: String, summary: String?, selected: Boolean, enabled: Boolean = true, icon: ImageVector? = null, onSelect: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .selectable(selected = selected, enabled = enabled, onClick = onSelect, role = Role.RadioButton)
-            .alpha(if (enabled) 1f else 0.5f)
-            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-            summary?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        RadioButton(selected = selected, onClick = null, enabled = enabled, modifier = Modifier.padding(12.dp))
-    }
+    SettingRow(
+        title,
+        modifier = Modifier.selectable(selected = selected, enabled = enabled, onClick = onSelect, role = Role.RadioButton),
+        icon = icon,
+        subtitle = summary,
+        enabled = enabled,
+        trailing = { RadioButton(selected = selected, onClick = null, enabled = enabled) },
+    )
 }
 
 /**
@@ -1562,28 +1685,33 @@ private fun HourStepper(title: String, row: String, hour: Int, onChange: (Int) -
     val shown = hour.toString().padStart(2, '0') + ":00"
     val earlier = HourStepperText.button(later = false, row = row)
     val later = HourStepperText.button(later = true, row = row)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(start = 16.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .semantics(mergeDescendants = true) {
+    BesideOrUnder(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit),
+        gap = OzenSpacing.Page,
+        underAtEnd = true,
+        start = {
+            Column(
+                modifier = Modifier.semantics(mergeDescendants = true) {
                     stateDescription = shown
                     progressBarRangeInfo = ProgressBarRangeInfo(hour.toFloat(), 0f..23f, steps = 22)
                     setProgress { target -> onChange(target.roundToInt().coerceIn(0, 23)); true }
                 },
-        ) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(shown, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics { })
-        }
-        TextButton(onClick = { onChange(hour - 1) }, enabled = hour > 0, modifier = Modifier.semantics { contentDescription = earlier }) { Text("−", fontSize = 24.sp) }
-        TextButton(onClick = { onChange(hour + 1) }, enabled = hour < 23, modifier = Modifier.semantics { contentDescription = later }) { Text("+", fontSize = 24.sp) }
-    }
+            ) {
+                Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(shown, style = MaterialTheme.typography.titleMedium, modifier = Modifier.clearAndSetSemantics {})
+            }
+        },
+        end = {
+            Row(horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+                FilledTonalIconButton(onClick = { onChange(hour - 1) }, enabled = hour > 0, modifier = Modifier.size(OzenSpacing.MinTouch)) {
+                    Icon(Icons.Rounded.Remove, contentDescription = earlier)
+                }
+                FilledTonalIconButton(onClick = { onChange(hour + 1) }, enabled = hour < 23, modifier = Modifier.size(OzenSpacing.MinTouch)) {
+                    Icon(Icons.Rounded.Add, contentDescription = later)
+                }
+            }
+        },
+    )
 }
 
 /** The names and words every engine is given as a hint, after the engine as on the iPhone. */
@@ -1623,7 +1751,7 @@ private fun SpeechSection(rate: Float, onRate: (Float) -> Unit, canSay: (String)
                     value = { Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     modifier = Modifier.clearAndSetSemantics {},
                 )
-                Slider(
+                OzenSlider(
                     value = shown,
                     onValueChange = { shown = it },
                     onValueChangeFinished = { onRate(SliderStops.speechRate.kept(shown)) },
@@ -1675,14 +1803,10 @@ private fun LanguageSection(chosen: AppLanguage, onChoose: (AppLanguage) -> Unit
                 )
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                     for (language in AppLanguage.entries) {
-                        DropdownMenuItem(
-                            modifier = Modifier.semantics { selected = language == chosen },
-                            text = { Text(languageName(language)) },
-                            onClick = {
-                                open = false
-                                if (language != chosen) onChoose(language)
-                            },
-                        )
+                        SettingsMenuChoice(languageName(language), current = language == chosen) {
+                            open = false
+                            if (language != chosen) onChoose(language)
+                        }
                     }
                 }
             }
@@ -1712,14 +1836,10 @@ private fun SpokenLanguageSection(chosen: UILanguage, onChoose: (UILanguage) -> 
                 )
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                     for (language in UILanguage.entries) {
-                        DropdownMenuItem(
-                            modifier = Modifier.semantics { selected = language == chosen },
-                            text = { Text(language.spokenName) },
-                            onClick = {
-                                open = false
-                                onChoose(language)
-                            },
-                        )
+                        SettingsMenuChoice(language.spokenName, current = language == chosen) {
+                            open = false
+                            onChoose(language)
+                        }
                     }
                 }
             }
@@ -1924,13 +2044,12 @@ internal fun SettingsPageFrame(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical)).imePadding().verticalScroll(scroll)) {
+        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(scroll)) {
             OzenTopBar(title, onClose = onClose, closeLabel = closeLabel, actions = actions, insets = false)
             Column(
                 modifier = Modifier
                     .padding(horizontal = OzenSpacing.Page)
-                    .padding(bottom = OzenSpacing.Section)
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                    .padding(bottom = OzenSpacing.Section),
                 verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
                 content = content,
             )

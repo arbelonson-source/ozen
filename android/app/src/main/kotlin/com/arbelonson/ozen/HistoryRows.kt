@@ -46,15 +46,25 @@ data class ConversationRow(
     val starredSpoken: String? = null,
 ) {
     companion object {
-        fun of(summary: TranscriptSessionSummary, zone: ZoneId = ZoneId.systemDefault(), languageCode: String) = ConversationRow(
+        fun of(
+            summary: TranscriptSessionSummary,
+            zone: ZoneId = ZoneId.systemDefault(),
+            languageCode: String,
+            anniversaryAsOf: Double? = null,
+        ) = ConversationRow(
             id = summary.id,
-            title = summary.title,
-            time = clockTime(summary.startedAt, ownZone(summary.utcOffsetSeconds, zone)),
+            // A title hit can be the preview itself. Compare before adding direction marks.
+            title = summary.title?.takeUnless { it == summary.preview },
+            time = if (anniversaryAsOf == null) {
+                clockTime(summary.startedAt, ownZone(summary.utcOffsetSeconds, zone))
+            } else {
+                conversationHeading(summary.startedAt, anniversaryAsOf, zone, summary.utcOffsetSeconds)
+            },
             duration = summary.durationSeconds?.let { ConversationStats.minutesText(it) },
             speakers = summary.speakerNames.takeIf { it.isNotEmpty() }?.let { names ->
                 names.take(3).joinToString(", ") + if (names.size > 3) tr(" ועוד", " and more") else ""
             },
-            preview = CaptionLayout.directed(summary.preview, summary.languageCode(languageCode)),
+            preview = if (summary.preview.isBlank()) "" else CaptionLayout.directed(summary.preview, summary.languageCode(languageCode)),
             previewLanguage = summary.languageCode(languageCode),
             previewRightToLeft = CaptionLayout.readsRightToLeft(summary.preview, summary.languageCode(languageCode)),
             lines = ConversationStats.linesText(summary.segmentCount),

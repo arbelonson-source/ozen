@@ -11,12 +11,17 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +37,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -51,7 +57,6 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Subtitles
@@ -77,6 +82,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -90,9 +96,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -101,6 +114,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
@@ -108,6 +122,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.collapse
@@ -115,6 +130,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -154,6 +170,7 @@ import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.tr
+import com.arbelonson.ozen.ui.Chevron
 import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.EmptyState
 import com.arbelonson.ozen.ui.GroupFootnote
@@ -272,6 +289,12 @@ fun HistoryScreen(
     // the list as she left it, as on the iPhone, not reloading from the top.
     var loaded by remember { mutableStateOf<HistoryList?>(null) }
     val search = HistorySearch(query, speakerFilter, loaded?.query)
+    // One sweep for each new result set. Scrolling and returning from a conversation never restart it.
+    val sweep = if (search.isCurrent && search.query.isNotEmpty() && !ReducedMotion.isOn()) {
+        val travel = remember(search.query, speakerFilter) { Animatable(0f) }
+        LaunchedEffect(travel) { travel.animateTo(1f, tween(350)) }
+        travel.asState()
+    } else null
     var exportSkipped by rememberSaveable { mutableIntStateOf(0) }
     val place = rememberLazyListState()
     val open = openID
@@ -360,18 +383,29 @@ fun HistoryScreen(
                 HistoryDays.grouped(search.results(shown.summaries), now = shown.now, utcOffsetSeconds = ::localOffset)
             }
             val names = remember(shown, chosen, search.isCurrent) { search.speakers(shown.summaries) }
-            val compactList = shortHistoryWindow() && shown.summaries.isNotEmpty()
+            val shortWindow = shortHistoryWindow()
+            val compactList = shortWindow && shown.summaries.isNotEmpty()
             val stars = remember(shown, search.showsAll) { if (search.showsAll) shown.summaries.sumOf { it.starredCount } else 0 }
             val keyboard = LocalSoftwareKeyboardController.current
+            val focus = LocalFocusManager.current
+            LaunchedEffect(place, keyboard) {
+                place.interactionSource.interactions.collect { if (it is DragInteraction.Start) keyboard?.hide() }
+            }
+            val field: @Composable () -> Unit = {
+                SearchField(query) { value ->
+                    if (value.trim() != search.query) place.requestScrollToItem(0)
+                    query = value
+                }
+            }
+            // Keep search within reach on a long list. On short screens let it scroll away with the controls.
+            if (!shortWindow) field()
             LazyColumn(
                 modifier = Modifier.fillMaxSize().imePadding(),
                 state = place,
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item(key = "search") {
-                    SearchField(query, onChange = { query = it })
-                }
+                if (shortWindow) item(key = "search") { field() }
                 if (saving && conversations.lastSaveFailure != null) item(key = "save-failure") {
                     Text(
                         tr(
@@ -387,7 +421,7 @@ fun HistoryScreen(
                     item(key = "waiting") {
                         val waiting = tr("רק רגע", "Just a moment")
                         if (ReducedMotion.isOn()) {
-                            Text(waiting, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(waiting, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = OzenSpacing.Page))
                         } else {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth().semantics { contentDescription = waiting })
                         }
@@ -403,7 +437,38 @@ fun HistoryScreen(
                 val allUnreadable = search.showsAll && shown.summaries.isEmpty() && shown.unreadable > 0
                 if (allUnreadable) item(key = "unreadable") {
                     TranscriptHistoryStore.exportAllSkippedNotice(shown.unreadable)?.let { notice ->
-                        Text(notice, modifier = Modifier.padding(horizontal = 16.dp))
+                        Text(notice, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = OzenSpacing.Page))
+                    }
+                }
+                if (days.isEmpty() && !allUnreadable) item(key = "empty") {
+                    val message = HistoryTexts.emptyMessage(search.query, saving, chosen)
+                    if (search.showsAll) {
+                        EmptyState(
+                            icon = Icons.Rounded.History,
+                            title = tr("שיחות", "Conversations"),
+                            body = message,
+                            modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                        )
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth().padding(OzenSpacing.Page),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            HistorySearchIllustration(sweep)
+                            Text(
+                                message,
+                                style = MaterialTheme.typography.titleMedium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                            TonalButton(tr("הצגת כל השיחות", "Show all conversations"), onClick = {
+                                focus.clearFocus()
+                                query = ""
+                                speakerFilter = null
+                                place.requestScrollToItem(0)
+                            })
+                        }
                     }
                 }
                 if (search.showsAll && (stars > 0 || onTranscribe != null)) item(key = "shortcuts") {
@@ -455,25 +520,26 @@ fun HistoryScreen(
                     Column(modifier = Modifier.testTag(ON_THIS_DATE), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionHeader(tr("בתאריך הזה בשנים קודמות", "On this date in earlier years"))
                         for (session in shown.onThisDate) {
-                            ConversationRowView(ConversationRow.of(session, languageCode = languageCode), onOpen = { openID = session.id.toString() }, onDelete = { pendingDeletionID = session.id.toString() })
+                            ConversationRowView(
+                                ConversationRow.of(session, languageCode = languageCode, anniversaryAsOf = shown.now),
+                                onOpen = { openID = session.id.toString() },
+                                onDelete = { pendingDeletionID = session.id.toString() },
+                            )
                         }
                     }
                 }
-                if (days.isEmpty() && !allUnreadable) {
-                    item(key = "empty") {
-                        EmptyState(
-                            icon = if (searching) Icons.Rounded.SearchOff else Icons.Rounded.History,
-                            title = tr("שיחות", "Conversations"),
-                            body = HistoryTexts.emptyMessage(search.query, saving, chosen),
-                        )
-                    }
-                }
                 for (day in days) {
-                    item(key = "day-${day.id}") { SectionHeader(day.title) }
-                    items(day.sessions, key = { it.id.toString() }) { session ->
+                    item(key = "day-${day.id}", contentType = "day") { SectionHeader(day.title) }
+                    items(day.sessions, key = { it.id.toString() }, contentType = { "conversation" }) { session ->
                         // A deleted conversation fades and the rest close up over it.
                         Box(if (search.showsAll && !ReducedMotion.isOn()) Modifier.animateItem() else Modifier) {
-                            ConversationRowView(ConversationRow.of(session, languageCode = languageCode), onOpen = { openID = session.id.toString() }, onDelete = { pendingDeletionID = session.id.toString() }, isSearchResult = searching)
+                            ConversationRowView(
+                                ConversationRow.of(session, languageCode = languageCode),
+                                onOpen = { openID = session.id.toString() },
+                                onDelete = { pendingDeletionID = session.id.toString() },
+                                isSearchResult = searching,
+                                sweep = sweep,
+                            )
                         }
                     }
                 }
@@ -550,25 +616,52 @@ private class HistoryList(
     val onThisDate: List<TranscriptSessionSummary>,
 )
 
+@Composable
+internal fun HistorySearchIllustration(sweep: State<Float>?) {
+    val ink = MaterialTheme.colorScheme.primary
+    val factor = if (shortHistoryWindow()) 0.65f else 1f
+    Canvas(Modifier.size(112.dp * factor, 76.dp * factor)) {
+        val unit = minOf(size.width / 112f, size.height / 76f)
+        val travel = sweep?.value ?: 1f
+        val lens = Offset(46f + 28f * travel, 31f + 8f * travel) * unit
+        scale(scaleX = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, scaleY = 1f) {
+            drawLine(ink.copy(alpha = 0.66f), Offset(11.5f, 15.5f) * unit, Offset(76.5f, 15.5f) * unit, 11f * unit, StrokeCap.Round)
+            drawLine(ink.copy(alpha = 0.34f), Offset(11.5f, 35.5f) * unit, Offset(56.5f, 35.5f) * unit, 11f * unit, StrokeCap.Round)
+            drawLine(ink, lens + Offset(13f, 13f) * unit, lens + Offset(29f, 29f) * unit, 9f * unit, StrokeCap.Round)
+            drawCircle(ink, 22f * unit, lens)
+            drawCircle(NUMBER_YELLOW, 17f * unit, lens)
+            drawArc(
+                Color.White, 195f, 58f, useCenter = false,
+                topLeft = lens - Offset(11f, 11f) * unit,
+                size = Size(22f * unit, 22f * unit),
+                style = Stroke(width = 3f * unit, cap = StrokeCap.Round),
+            )
+        }
+    }
+}
+
 /** The people most often in these conversations; a tap shows only the conversations with that person, a second tap everyone again. */
 @Composable
 private fun SpeakerFilterChips(names: List<String>, chosen: String?, onChoose: (String) -> Unit) {
     val scroll = rememberScrollState()
     LaunchedEffect(chosen) { if (chosen != null) scroll.scrollTo(0) }
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(scroll),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for (name in names) key(name) {
-            FilterChip(
-                selected = name == chosen,
-                onClick = { onChoose(name) },
-                label = { Text(name) },
-                shape = MaterialTheme.shapes.extraLarge,
-                leadingIcon = if (name == chosen) { { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) } } else null,
-                // The chip itself is the tap area, so it is a full 48 dp tall, as the iPhone's 44 points.
-                modifier = Modifier.testTag("speakerChip:$name").heightIn(min = 48.dp),
-            )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val chipWidth = maxWidth
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(scroll),
+            horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (name in names) key(name) {
+                FilterChip(
+                    selected = name == chosen,
+                    onClick = { onChoose(name) },
+                    label = { Text(name) },
+                    shape = MaterialTheme.shapes.extraLarge,
+                    leadingIcon = if (name == chosen) { { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) } } else null,
+                    modifier = Modifier.testTag("speakerChip:$name").widthIn(max = chipWidth).heightIn(min = OzenSpacing.MinTouch),
+                )
+            }
         }
     }
 }
@@ -585,6 +678,8 @@ internal const val SPEAKER_SHARE = "speakerShare:"
 @Composable
 private fun SearchField(query: String, onChange: (String) -> Unit) {
     val keyboard = LocalSoftwareKeyboardController.current
+    var focused by remember { mutableStateOf(false) }
+    val shape = MaterialTheme.shapes.extraLarge
     TextField(
         value = query,
         onValueChange = onChange,
@@ -602,14 +697,17 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = shape,
         colors = TextFieldDefaults.colors(
+            focusedLeadingIconColor = MaterialTheme.colorScheme.primary,
             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
         ),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier),
     )
 }
 
@@ -658,74 +756,103 @@ private fun SavingSection(
 }
 
 @Composable
-private fun ConversationRowView(row: ConversationRow, onOpen: () -> Unit, onDelete: () -> Unit, isSearchResult: Boolean = false) {
+private fun ConversationRowView(
+    row: ConversationRow,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+    isSearchResult: Boolean = false,
+    sweep: State<Float>? = null,
+) {
     val delete = tr("מחיקה", "Delete")
     var menu by remember { mutableStateOf(false) }
     Box {
-        ConversationRowContent(row, isSearchResult, onOpen, onHold = { menu = true }, actions = listOf(CustomAccessibilityAction(delete) { onDelete(); true }))
+        ConversationRowContent(row, isSearchResult, sweep, onOpen, onHold = { menu = true }, actions = listOf(CustomAccessibilityAction(delete) { onDelete(); true }))
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text(delete) }, onClick = { menu = false; onDelete() })
         }
     }
 }
 
+@Composable
+private fun Modifier.historyMatch(sweep: State<Float>?): Modifier {
+    val light = onLightScreen()
+    return drawBehind {
+        val reveal = ((sweep?.value ?: 1f) * 1.4f).coerceAtMost(1f)
+        if (reveal == 1f) {
+            drawKeywordField(light)
+        } else {
+            val gap = OzenSpacing.Unit.toPx()
+            val width = (size.width + 2 * gap) * reveal
+            val x = if (layoutDirection == LayoutDirection.Rtl) size.width + gap - width else -gap
+            clipRect(x, -gap, x + width, size.height + gap) { drawKeywordField(light) }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConversationRowContent(row: ConversationRow, isSearchResult: Boolean, onOpen: () -> Unit, onHold: () -> Unit, actions: List<CustomAccessibilityAction>) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+private fun ConversationRowContent(
+    row: ConversationRow,
+    isSearchResult: Boolean,
+    sweep: State<Float>?,
+    onOpen: () -> Unit,
+    onHold: () -> Unit,
+    actions: List<CustomAccessibilityAction>,
+) {
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .onHold(onHold)
                 .clickable(role = Role.Button, onClick = onOpen)
                 .semantics { customActions = actions }
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
         ) {
-            row.title?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface) }
-            FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    row.time,
-                    style = if (row.title == null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                    color = if (row.title == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (row.title == null) FontWeight.SemiBold else FontWeight.Normal,
-                )
-                row.duration?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-            row.speakers?.let { names ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(names, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            LineDirection(row.previewRightToLeft) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (isSearchResult) {
-                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.padding(top = 3.dp).size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                    }
+            row.title?.let { Text(it, style = type.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface) }
+            if (row.preview.isNotBlank()) LineDirection(row.previewRightToLeft) {
+                val words = if (row.title == null) type.titleMedium else type.bodyLarge
+                Box(Modifier.fillMaxWidth()) {
                     Text(
                         CaptionSpeechText.line(row.preview, row.preview, row.previewLanguage),
+                        modifier = if (isSearchResult) Modifier.historyMatch(sweep) else Modifier,
                         maxLines = if (isSearchResult || LocalDensity.current.fontScale >= 1.3f) Int.MAX_VALUE else 2,
                         overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.onSurface,
+                        style = if (isSearchResult) words.copy(fontWeight = FontWeight.SemiBold) else words,
                     )
                 }
             }
-            // As on the iPhone, the starred lines' count beside the line count,
-            // heard as words rather than a star symbol and a number.
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(row.lines, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                row.starredSpoken?.let { spoken ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clearAndSetSemantics { contentDescription = spoken },
-                    ) {
-                        Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(14.dp), tint = starColour())
-                        Text("${row.starred}", style = MaterialTheme.typography.labelMedium, color = starColour())
+            row.speakers?.let { names ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                    Text(names, style = type.bodyMedium, color = colors.onSurfaceVariant)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(row.time, style = type.labelLarge, color = colors.onSurfaceVariant)
+                    row.duration?.let { Text(it, style = type.bodyMedium, color = colors.onSurfaceVariant) }
+                    Text(row.lines, style = type.bodyMedium, color = colors.onSurfaceVariant)
+                    row.starredSpoken?.let { spoken ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clearAndSetSemantics { contentDescription = spoken },
+                        ) {
+                            Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(18.dp), tint = starColour())
+                            Text("${row.starred}", style = type.labelLarge, color = colors.onSurface)
+                        }
                     }
                 }
+                Chevron()
             }
         }
     }
@@ -1533,8 +1660,13 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
                 line.time?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 line.speaker?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = SpeakerColour.of(line.cluster, it, onLightScreen(), line.slot)) }
                 val words = savedLineStyle(captionSize)
+                val marked = remember(line.id) { MutableTransitionState(line.starred) }
+                marked.targetState = line.starred
                 Row {
-                    if (line.starred) Text("★", color = starColour(), style = words, modifier = Modifier.padding(end = 6.dp))
+                    if (!marked.isIdle || line.starred) {
+                        val side = with(LocalDensity.current) { words.fontSize.toDp() }
+                        CaptionStar(marked, starColour(), Modifier.padding(top = side / 4, end = 6.dp).size(side))
+                    }
                     if (line.unsure) UnsureMark(words.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(captionText(line.text, emphasizeNumbers, numberColor = null, linkingPhoneNumbers = true, decimalComma = usesDecimalComma(line.languageCode), languageCode = line.languageCode), style = words)
                 }

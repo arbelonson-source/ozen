@@ -32,23 +32,22 @@ class ColourContrastSharedCasesTest {
 
     private fun androidPairs(): Map<String, Sample> {
         val pairs = LinkedHashMap<String, Sample>()
-        val looks = listOf(
-            "dark" to CaptionColours.look(DisplayPreferences.Theme.Dark),
-            "highContrast" to CaptionColours.look(DisplayPreferences.Theme.HighContrast),
-            "light" to CaptionColours.look(DisplayPreferences.Theme.Light),
-        )
         val highlight = CaptionColours.keywordHighlight
         val onDark = CaptionColours.KEYWORD_HIGHLIGHT_ALPHA_ON_DARK
         val onLight = CaptionColours.KEYWORD_HIGHLIGHT_ALPHA_ON_LIGHT
-        for ((name, look) in looks) {
+        for (theme in DisplayPreferences.Theme.entries) {
+            if (theme == DisplayPreferences.Theme.MatchPhone) continue
+            val name = theme.rawValue
+            val look = CaptionColours.look(theme)
             pairs["caption.$name.text"] = Sample(look.text, 1.0, look.background)
             pairs["caption.$name.pending"] = Sample(look.pendingText, look.pendingAlpha, look.background)
             pairs["caption.$name.number"] = Sample(look.numberText, 1.0, look.background)
             pairs["caption.$name.chrome"] = Sample(look.chrome, 1.0, look.background)
-            val field = if (name == "light") onLight else onDark
-            pairs["caption.$name.text.onHighlight"] = Sample(look.text, 1.0, highlight, field, look.background)
-            pairs["caption.$name.pending.onHighlight"] = Sample(look.pendingText, look.pendingAlpha, highlight, field, look.background)
-            pairs["caption.$name.number.onHighlight"] = Sample(look.numberText, 1.0, highlight, field, look.background)
+            val field = if (look.isLight) onLight else onDark
+            val base = if (look.isLight) CaptionColours.white else CaptionColours.black
+            pairs["caption.$name.text.onHighlight"] = Sample(look.text, 1.0, highlight, field, base)
+            pairs["caption.$name.pending.onHighlight"] = Sample(look.pendingText, look.pendingAlpha, highlight, field, base)
+            pairs["caption.$name.number.onHighlight"] = Sample(look.numberText, 1.0, highlight, field, base)
         }
         CaptionColours.speakerOnDark.forEachIndexed { slot, colour -> pairs["speaker.onDark.$slot"] = Sample(colour, 1.0, CaptionColours.black) }
         CaptionColours.speakerOnLight.forEachIndexed { slot, colour -> pairs["speaker.onLight.$slot"] = Sample(colour, 1.0, CaptionColours.white) }

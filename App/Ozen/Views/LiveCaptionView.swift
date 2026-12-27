@@ -21,6 +21,7 @@ struct LiveCaptionView: View {
     @State private var pendingBetterModel: WhisperModelOption?
     /// The banners' own height, which their strip above the captions is sized to.
     @State private var bannerHeight: CGFloat = 0
+    @State private var bannerIndicatorFlash = false
     @State private var namingSegment: TranscriptSegment?
     @State private var fixingWordFromSegment: TranscriptSegment?
     @State private var isPinnedToBottom = true
@@ -100,6 +101,7 @@ struct LiveCaptionView: View {
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.colorSchemeContrast) private var contrast
     private var theme: CaptionTheme { CaptionTheme(viewModel.display.theme, system: systemScheme, contrast: contrast) }
+    private var solidControls: Bool { reduceTransparency || contrast == .increased || theme.boxesNumbers }
 
     /// The saved display settings with a pinch in progress applied, so the
     /// text grows under the fingers and only the final size is saved.
@@ -203,7 +205,7 @@ struct LiveCaptionView: View {
     private var topScrollFadeMask: some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: 90)
+                .frame(height: verticalSizeClass == .compact ? 16 : 90)
             Color.black
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -259,7 +261,12 @@ struct LiveCaptionView: View {
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollIndicators(cutOff ? .visible : .automatic)
-                    .scrollIndicatorsFlash(trigger: cutOff)
+                    // A change in either direction fires the trigger. Turning
+                    // Reduce Motion on while clipped must leave it untouched.
+                    .scrollIndicatorsFlash(trigger: bannerIndicatorFlash)
+                    .onChange(of: cutOff) { _, clipped in
+                        if clipped && !reduceMotion { bannerIndicatorFlash.toggle() }
+                    }
                     .mask(bannerStripMask(cutOff: cutOff))
                     .frame(height: strip)
                     // The fade keeps the top line clear of the clock; under
@@ -268,7 +275,7 @@ struct LiveCaptionView: View {
                     transcript
                         .simultaneousGesture(pinchToResize)
                         .mask {
-                            if strip > 0 { Color.black } else { topScrollFadeMask }
+                            if strip > 0 || viewModel.segments.isEmpty { Color.black } else { topScrollFadeMask }
                         }
                 }
             }
@@ -279,7 +286,7 @@ struct LiveCaptionView: View {
                     .font(.headline.monospacedDigit())
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .ozenGlass(in: Capsule())
+                    .modifier(CaptionToolSurface(theme: theme, solid: solidControls, interactive: false))
                     .foregroundStyle(theme.chrome)
                     .frame(maxHeight: .infinity, alignment: .center)
                     .padding(captionsPadding)
@@ -624,7 +631,13 @@ struct LiveCaptionView: View {
             typeSize: dynamicTypeSize,
             action: scrollToLatestIfPinned
         ))
-        .onChange(of: viewModel.segments.isEmpty) { _, _ in
+        .onChange(of: viewModel.segments.isEmpty) { _, empty in
+            if empty {
+                isPinnedToBottom = true
+                userIsScrolling = false
+                userScrollEndedAt = 0
+                scrollProxy?.scrollTo("caption-welcome", anchor: .top)
+            }
             announceNewLines()
         }
     }
@@ -847,7 +860,7 @@ struct LiveCaptionView: View {
     /// the end out of view for a moment; that used to stop the captions
     /// following part way.
     private func unpinIfReadingBack() {
-        guard isPinnedToBottom, scrolledByTheReaderJustNow else { return }
+        guard isPinnedToBottom, !viewModel.segments.isEmpty, scrolledByTheReaderJustNow else { return }
         lineCountWhenUnpinned = viewModel.segments.count
         withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = false }
     }
@@ -857,8 +870,10 @@ struct LiveCaptionView: View {
     }
 
     private var transcriptLineSpacing: CGFloat {
-        max(12, liveDisplay.fontSize * 0.6)
+        viewModel.segments.isEmpty ? 0 : max(12, liveDisplay.fontSize * 0.6)
     }
+
+    private static let sentinelHeight: CGFloat = 1
 
     private var transcriptScroll: some View {
         ScrollViewReader { proxy in
@@ -866,6 +881,7 @@ struct LiveCaptionView: View {
                 TranscriptStack(lineCount: viewModel.segments.count, spacing: transcriptLineSpacing) {
                     if viewModel.segments.isEmpty {
                         emptyState
+                            .id("caption-welcome")
                     } else {
                         // Captions start by themselves at launch, so the
                         // card went with the empty screen at the first
@@ -904,7 +920,7 @@ struct LiveCaptionView: View {
                     Color.clear
                         .frame(height: max(0, reservedBottomSpace - transcriptLineSpacing))
                     Color.clear
-                        .frame(height: 1)
+                        .frame(height: Self.sentinelHeight)
                         .id("bottom-sentinel")
                         // The stack is rebuilt when the transcript grows past
                         // the whole-list limit, and the new sentinel appears
@@ -927,7 +943,7 @@ struct LiveCaptionView: View {
                         }
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 24)
+                .padding(.top, viewModel.segments.isEmpty ? 0 : 24)
                 // VoiceOver moved back to an earlier line: stop following, as
                 // a finger's scroll up does; the jump-to-newest button brings
                 // it back. Here rather than on the screen's long chain, which
@@ -941,7 +957,7 @@ struct LiveCaptionView: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("transcriptScroll")
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(viewModel.segments.isEmpty ? .automatic : .hidden)
             .coordinateSpace(name: transcriptViewportSpace)
             .background(
                 GeometryReader { geometry in
@@ -965,9 +981,10 @@ struct LiveCaptionView: View {
                 }
             }
             .onUserScroll { scrolling in
-                if scrolling {
-                    revealControls()
-                } else if userIsScrolling {
+                if scrolling { revealControls() }
+                // A swipe through the tips must not unpin the first caption.
+                guard !viewModel.segments.isEmpty else { return }
+                if !scrolling && userIsScrolling {
                     userScrollEndedAt = Date().timeIntervalSince1970
                 }
                 userIsScrolling = scrolling
@@ -1182,7 +1199,7 @@ struct LiveCaptionView: View {
                     .padding(.vertical, 10)
                     // A target a shaky finger finds at any text size.
                     .frame(minHeight: 48)
-                    .ozenGlass(in: Capsule(), interactive: true, fallback: .thinMaterial)
+                    .modifier(CaptionToolSurface(theme: theme, solid: solidControls, interactive: true))
             }
             .buttonStyle(.plain)
             .foregroundStyle(theme.chrome)
@@ -1253,9 +1270,11 @@ struct LiveCaptionView: View {
             heldForRecording: viewModel.captionsHeldForRecording,
             soundsOnly: viewModel.isListeningForSoundsOnly
         )
+        let room = max(0, transcriptViewportHeight - reservedBottomSpace - Self.sentinelHeight)
         return VStack(alignment: .leading, spacing: 12) {
-            // A still symbol, separate from the progress indicator in the controls.
-            CaptionWelcomeHeader(mode: mode, statusSymbol: presentation.systemImage, theme: theme, captionSize: liveDisplay.fontSize)
+            // Model download progress stays on the status control.
+            CaptionWelcomeHeader(mode: mode, statusSymbol: presentation.systemImage, theme: theme,
+                                 captionSize: liveDisplay.fontSize, limitedHeight: transcriptViewportHeight > 0 && room < 360)
             // Set up weeks ago, or by a helper, Amharic is otherwise never warned about.
             if let note = SpokenLanguageNote.text(for: viewModel.settings.spokenLanguage) {
                 Text(note)
@@ -1293,8 +1312,8 @@ struct LiveCaptionView: View {
                     .announcing(tr("שהטלפון ירטוט כשקוראים לכם?", "Have the phone buzz when someone calls your name?"), whenTurningTrue: true, alsoWhenFirstShown: true)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 40)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, minHeight: room)
     }
 
     /// The recommended model, when it is worth offering here: a phone too
@@ -1643,12 +1662,7 @@ struct LiveCaptionView: View {
                 .padding(.vertical, 10)
                 // A target a shaky finger finds at any text size.
                 .frame(minHeight: 48)
-                // The glass material alone has no floor: whatever scrolls
-                // behind it under high-contrast text could still read as
-                // low contrast. A themed tint behind the glass keeps a
-                // reliable contrast no matter what's passing underneath.
-                .background(theme.background.opacity(0.75), in: Capsule())
-                .ozenGlass(in: Capsule(), interactive: true, fallback: .thinMaterial)
+                .modifier(CaptionToolSurface(theme: theme, solid: solidControls, interactive: true))
         }
         .buttonStyle(.plain)
         .foregroundStyle(theme.chrome)
@@ -1679,7 +1693,7 @@ struct LiveCaptionView: View {
                 // The one control left once the bar hides: at least the
                 // 44-point target a shaky finger needs.
                 .frame(width: 64, height: 48)
-                .ozenGlass(in: Capsule(), interactive: true)
+                .modifier(CaptionToolSurface(theme: theme, solid: solidControls, interactive: true))
         }
         .buttonStyle(.plain)
         .foregroundStyle(theme.chrome)
@@ -1735,7 +1749,9 @@ struct LiveCaptionView: View {
     }
 
     private func scrollToLatestIfPinned() {
-        guard isPinnedToBottom else { return }
+        // While the screen is empty, leave the heading and tips where the
+        // reader put them. Following resumes with the first line.
+        guard isPinnedToBottom, !viewModel.segments.isEmpty else { return }
         scrollToLatest(animated: true)
     }
 
@@ -1806,7 +1822,7 @@ struct LiveCaptionView: View {
         // Captions scroll on under the bar: glass alone let their words
         // show through, blurred, behind the buttons' names. The theme's own
         // colour over it, as on the jump-to-latest pill, keeps them back.
-        .ozenGlassBar(tint: theme.background, solid: reduceTransparency || contrast == .increased || theme.boxesNumbers)
+        .ozenGlassBar(tint: theme.background, solid: solidControls)
         .foregroundStyle(theme.chrome)
     }
 
@@ -2228,6 +2244,31 @@ struct LiveCaptionView: View {
             showingSettings = true
         case .confirmCellularDownload:
             confirmingCellularDownload = true
+        }
+    }
+}
+
+/// A caption or a highlighted number can pass directly under each of these
+/// controls. Keep the same contrast floor as the jump-to-latest button.
+struct CaptionToolSurface: ViewModifier {
+    static let backingOpacity = 0.75
+    let theme: CaptionTheme
+    let solid: Bool
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        if solid {
+            content
+                .background(theme.background, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(theme.chrome, lineWidth: 1.5)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+        } else {
+            content
+                .background(theme.background.opacity(Self.backingOpacity), in: Capsule())
+                .ozenGlass(in: Capsule(), interactive: interactive, fallback: .thinMaterial)
         }
     }
 }
