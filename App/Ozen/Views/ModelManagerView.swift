@@ -8,10 +8,7 @@ import OzenPlatform
 struct ModelManagerView: View {
     @Bindable var viewModel: LiveCaptionViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var installed: Set<String> = []
-    /// Downloads that were cut off: files on disk, not yet a model.
-    @State private var partial: Set<String> = []
-    @State private var sizesOnDisk: [String: Int64] = [:]
+    @State private var files = ModelManagerFiles()
     @State private var totalOnDisk: Int64?
     @State private var storageRequest = 0
     /// Room left on the phone, so a model that won't fit says so before
@@ -134,17 +131,17 @@ struct ModelManagerView: View {
 
     private func rowStorage(for option: WhisperModelOption) -> FailedModelDownloads.RowStorage {
         viewModel.failedModelDownloads.rowStorage(
-            option, installed: installed.contains(option.variant),
+            option, installed: files.installed.contains(option.variant),
             selected: option.variant == viewModel.settings.whisperModelVariant,
-            partial: partial.contains(option.variant),
-            onDiskBytes: sizesOnDisk[option.variant] ?? 0, availableBytes: freeBytes
+            partial: files.partial.contains(option.variant),
+            onDiskBytes: files.sizes[option.variant] ?? 0, availableBytes: freeBytes
         )
     }
 
     private func switchButton(for option: WhisperModelOption) -> some View {
         let storage = totalOnDisk == nil ? nil : rowStorage(for: option)
         let offer = Self.switchOffer(
-            for: option, storage: storage, onDiskBytes: sizesOnDisk[option.variant] ?? 0, availableBytes: freeBytes
+            for: option, storage: storage, onDiskBytes: files.sizes[option.variant] ?? 0, availableBytes: freeBytes
         )
         return Button {
             Task {
@@ -178,8 +175,8 @@ struct ModelManagerView: View {
 
     private func row(for option: WhisperModelOption) -> some View {
         let isSelected = option.variant == viewModel.settings.whisperModelVariant
-        let isInstalled = installed.contains(option.variant)
-        let isPartial = partial.contains(option.variant)
+        let isInstalled = files.installed.contains(option.variant)
+        let isPartial = files.partial.contains(option.variant)
         let transfer = ModelTransferStatus(
             variant: option.variant, preparation: viewModel.phase.preparationProgress,
             backup: option.variant == viewModel.backupModelVariant ? viewModel.backupModelProgress : nil,
@@ -195,7 +192,7 @@ struct ModelManagerView: View {
         return VStack(alignment: .leading, spacing: 0) {
             Button {
                 Task {
-                    if await viewModel.modelRowTapped(option.variant, isInstalled: isInstalled) { pendingSwitch = option }
+                    if await viewModel.modelRowTapped(option.variant, isInstalled: files.installed.contains(option.variant)) { pendingSwitch = option }
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 8) {
@@ -274,23 +271,23 @@ struct ModelManagerView: View {
 
     @ViewBuilder
     private func idleStatus(for option: WhisperModelOption, storage: FailedModelDownloads.RowStorage, offLimits: Bool) -> some View {
-        let size = sizesOnDisk[option.variant].map { Self.format(bytes: $0) }
-        if installed.contains(option.variant) {
+        let size = files.sizes[option.variant].map { Self.format(bytes: $0) }
+        if files.installed.contains(option.variant) {
             let actual = size.map { " " + tr("· %1 בפועל", "· %1 actual", args: ["\($0)"]) } ?? ""
             statusLabel(tr("מותקן", "Installed") + actual, symbol: "internaldrive")
                 .foregroundStyle(.readable(.green))
         } else if offLimits {
-            if partial.contains(option.variant), let size {
+            if files.partial.contains(option.variant), let size {
                 statusLabel(tr("הורדה שלא הושלמה, %1 בטלפון", "Unfinished download, %1 on the phone", args: ["\(size)"]), symbol: "exclamationmark.arrow.circlepath")
             }
         } else if storage != .available {
-            let warning = Self.storageWarning(for: option, onDiskBytes: sizesOnDisk[option.variant] ?? 0, availableBytes: freeBytes)
+            let warning = Self.storageWarning(for: option, onDiskBytes: files.sizes[option.variant] ?? 0, availableBytes: freeBytes)
             statusLabel(warning, symbol: "externaldrive.badge.exclamationmark")
                 .foregroundStyle(.readable(.red))
         } else if viewModel.failedModelDownloads.showsRetry(option.variant, disabled: offLimits) {
             statusLabel(CaptionProblemText.modelDownloadFailed(modelWasRemoved: false) + " · " + tr("הקישו כדי לנסות שוב", "Tap to try again"), symbol: "exclamationmark.triangle")
                 .foregroundStyle(.readable(.red))
-        } else if partial.contains(option.variant) {
+        } else if files.partial.contains(option.variant) {
             let downloaded = size.map { " " + tr("· %1 כבר הורדו", "· %1 already downloaded", args: ["\($0)"]) } ?? ""
             statusLabel(tr("ההורדה נקטעה · תמשיך מהמקום שבו נעצרה כשהמודל ייבחר", "Download interrupted · will resume from where it stopped when selected") + downloaded, symbol: "exclamationmark.arrow.circlepath")
                 .foregroundStyle(.readable(.orange))
@@ -352,7 +349,10 @@ struct ModelManagerView: View {
             return (complete, interrupted, sizes, store.totalSizeOnDisk(), DeviceStorage.availableBytes())
         }.value
         guard !Task.isCancelled, request == storageRequest else { return }
-        (installed, partial, sizesOnDisk, totalOnDisk, freeBytes) = result
+        let (installed, partial, sizes, total, available) = result
+        files = ModelManagerFiles(installed: installed, partial: partial, sizes: sizes)
+        totalOnDisk = total
+        freeBytes = available
         viewModel.modelsInstalled(installed)
     }
 
@@ -384,6 +384,9 @@ struct ModelManagerView: View {
             do {
                 viewModel.modelBeingDeleted(option.variant)
                 try await store.delete(variant: option.variant)
+                // A tap before the next scan must ask before stopping live
+                // captions to download this model again.
+                files.remove(option.variant)
                 viewModel.clearModelDownloadFailure(option.variant)
             } catch {
                 viewModel.noteDeleteFailure(error)
@@ -395,6 +398,18 @@ struct ModelManagerView: View {
 
     static func format(bytes: Int64) -> String {
         ByteSize.text(bytes)
+    }
+}
+
+struct ModelManagerFiles {
+    var installed: Set<String> = []
+    var partial: Set<String> = []
+    var sizes: [String: Int64] = [:]
+
+    mutating func remove(_ variant: String) {
+        installed.remove(variant)
+        partial.remove(variant)
+        sizes.removeValue(forKey: variant)
     }
 }
 
