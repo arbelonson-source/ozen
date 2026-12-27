@@ -9,6 +9,10 @@ hiss; the exam uses its real recorded rooms, real room noise and DEMAND.
 
     python train_encoder.py --data "<parquet glob>" --out <dir> [--minutes N]
 
+--lora N trains a small add-on of rank N beside the frozen encoder instead of
+the encoder itself, and folds it in when it saves, so a large model fits on a
+home graphics card: see "The home computer's model" in training/README.md.
+
 Runs on Linux or Windows. Stops cleanly, saving, at --minutes or when a file
 named STOP appears next to --out.
 """
@@ -41,6 +45,9 @@ def args_():
     p.add_argument("--minutes", type=float, default=0, help="stop and save after this long")
     p.add_argument("--save-every", type=int, default=1000)
     p.add_argument("--train-layers", type=int, default=0, help="0 = whole encoder, N = only its top N layers")
+    p.add_argument("--lora", type=int, default=0, help="0 = train the weights themselves, N = a rank-N add-on beside them")
+    p.add_argument("--accumulate", type=int, default=1, help="batches per step, for a card that holds only a small one")
+    p.add_argument("--device", default="cuda")
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--clean-share", type=float, default=0.3)
     p.add_argument("--checkpointing", action="store_true")
@@ -162,6 +169,41 @@ class Collate:
         return feats, labels[:, :440]
 
 
+class Lora(torch.nn.Module):
+    """A frozen linear layer plus a small trained one that starts at nothing."""
+
+    def __init__(self, frozen, rank):
+        super().__init__()
+        self.frozen = frozen
+        self.down = torch.nn.Parameter(torch.empty(rank, frozen.in_features, dtype=torch.float32))
+        self.up = torch.nn.Parameter(torch.zeros(frozen.out_features, rank, dtype=torch.float32))
+        torch.nn.init.kaiming_uniform_(self.down, a=math.sqrt(5))
+
+    def forward(self, x):
+        return self.frozen(x) + torch.nn.functional.linear(torch.nn.functional.linear(x, self.down), self.up)
+
+
+def add_lora(layers, rank):
+    for layer in layers:
+        for parent in (layer.self_attn, layer):
+            for name, child in list(parent.named_children()):
+                if isinstance(child, torch.nn.Linear):
+                    setattr(parent, name, Lora(child, rank))
+
+
+def fold(model, base):
+    """The base model as it was published, with each add-on added in. Read
+    again and not taken from the training copy, whose half-size weights have
+    lost some of their precision."""
+    whole = WhisperForConditionalGeneration.from_pretrained(base, dtype=torch.float32)
+    whole.config.forced_decoder_ids = whole.generation_config.forced_decoder_ids = None
+    with torch.no_grad():
+        for name, module in model.named_modules():
+            if isinstance(module, Lora):
+                whole.get_submodule(name).weight += (module.up @ module.down).cpu()
+    return whole
+
+
 def main():
     a = args_()
     torch.manual_seed(a.seed)
@@ -169,25 +211,33 @@ def main():
     stop_file = os.path.join(os.path.dirname(os.path.abspath(a.out)), "STOP")
     proc = WhisperProcessor.from_pretrained(a.base)
     proc.tokenizer.set_prefix_tokens(language="he", task="transcribe", predict_timestamps=False)
-    model = WhisperForConditionalGeneration.from_pretrained(a.base, dtype=torch.float32)
+    gpu = a.device.startswith("cuda")
+    bf16 = not gpu or (torch.cuda.is_bf16_supported() and torch.cuda.get_device_capability()[0] >= 8)
+    dtype = torch.bfloat16 if bf16 else torch.float16
+    # Weights that never change are kept at half size, which is what lets
+    # large-v3 fit beside its own training.
+    model = WhisperForConditionalGeneration.from_pretrained(a.base, dtype=dtype if a.lora else torch.float32)
     model.config.forced_decoder_ids = None
     model.generation_config.forced_decoder_ids = None
     for q in model.parameters():
         q.requires_grad = False
     enc = model.model.encoder
-    train = list(enc.layers[-a.train_layers:]) + [enc.layer_norm] if a.train_layers else [enc]
-    for m in train:
-        for q in m.parameters():
-            q.requires_grad = True
+    if a.lora:
+        add_lora(enc.layers[-a.train_layers:] if a.train_layers else enc.layers, a.lora)
+    else:
+        train = list(enc.layers[-a.train_layers:]) + [enc.layer_norm] if a.train_layers else [enc]
+        for m in train:
+            for q in m.parameters():
+                q.requires_grad = True
     if a.checkpointing:
-        model.gradient_checkpointing_enable()
+        # The other kind gives no gradient at all where a layer's input
+        # needs none, which is every add-on's case.
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         model.config.use_cache = False
     trainable = [q for q in model.parameters() if q.requires_grad]
     print(f"training {sum(q.numel() for q in trainable) / 1e6:.0f}M of {sum(q.numel() for q in model.parameters()) / 1e6:.0f}M weights", flush=True)
-    model.cuda().train()
-    bf16 = torch.cuda.is_bf16_supported() and torch.cuda.get_device_capability()[0] >= 8
-    dtype = torch.bfloat16 if bf16 else torch.float16
-    scaler = torch.amp.GradScaler("cuda", enabled=not bf16)
+    model.to(a.device).train()
+    scaler = torch.amp.GradScaler(a.device.split(":")[0], enabled=not bf16)
     opt = torch.optim.AdamW(trainable, lr=a.lr, weight_decay=0.0)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / a.warmup) * max(0.05, 0.5 * (1 + math.cos(math.pi * min(s, a.steps) / a.steps))))
     loader = torch.utils.data.DataLoader(Clips(a, proc.feature_extractor), batch_size=a.batch, num_workers=a.workers,
@@ -206,25 +256,27 @@ def main():
 
     def save(step):
         dest = os.path.join(a.out, f"step-{step}")
-        model.save_pretrained(dest)
+        (fold(model, a.base) if a.lora else model).save_pretrained(dest)
         proc.save_pretrained(dest)
         proc.feature_extractor.to_json_file(os.path.join(dest, "preprocessor_config.json"))
         print("saved", dest, flush=True)
 
     step = 0
-    for feats, labels in loader:
+    for batch, (feats, labels) in enumerate(loader, 1):
+        with torch.autocast(a.device.split(":")[0], dtype=dtype):
+            loss = model(input_features=feats.to(a.device, non_blocking=True), labels=labels.to(a.device, non_blocking=True)).loss
+        scaler.scale(loss / a.accumulate).backward()
+        seen += len(feats)
+        losses.append(loss.item())
+        if batch % a.accumulate:
+            continue
         step += 1
-        with torch.autocast("cuda", dtype=dtype):
-            loss = model(input_features=feats.cuda(non_blocking=True), labels=labels.cuda(non_blocking=True)).loss
-        scaler.scale(loss).backward()
         scaler.unscale_(opt)
         torch.nn.utils.clip_grad_norm_(trainable, 1.0)
         scaler.step(opt)
         scaler.update()
         opt.zero_grad(set_to_none=True)
         sched.step()
-        seen += len(feats)
-        losses.append(loss.item())
         elapsed = time.time() - started
         if step % 25 == 0:
             rec = {"step": step, "loss": round(sum(losses) / len(losses), 4), "clips": seen, "minutes": round(elapsed / 60, 1),

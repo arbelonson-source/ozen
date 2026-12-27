@@ -25,7 +25,7 @@ track.
 
 ```sh
 python3 -m venv venv && venv/bin/pip install torch transformers ctranslate2 faster-whisper \
-    jiwer pyarrow scipy soundfile huggingface_hub nvidia-cublas-cu12 nvidia-cudnn-cu12
+    jiwer pyarrow scipy soundfile huggingface_hub websockets nvidia-cublas-cu12 nvidia-cudnn-cu12
 venv/bin/python download.py
 venv/bin/python build_exam.py      # needs KAN, FLEURS he_il, DEMAND and OpenSLR-28 locally
 venv/bin/python -u train_encoder.py \
@@ -42,3 +42,40 @@ venv/bin/python compare.py base a1-2000
 first run used one RTX PRO 6000 (96 GB): batch 32 in bfloat16 with
 gradient checkpointing took about 31 GB and heard about 16 clips a second
 (15.4-15.8 over the first 1,950 steps).
+
+## The home computer's model
+
+The home computer writes finished lines with ivrit.ai's large-v3, about
+twice the size of Turbo, which these scripts have not trained yet. Two
+ways to, both ending in the same exam:
+
+- **On a home card (11 to 24 GB):** `--lora 32` leaves the model's own
+  weights alone at half size and trains a small add-on beside each of the
+  encoder's layers, which is folded in when it saves. A small batch is
+  made up for with `--accumulate`.
+- **On a rented card (80 GB or more):** the command above with the
+  large-v3 base and nothing else changed trains the encoder itself.
+
+```sh
+venv/bin/hf download ivrit-ai/whisper-large-v3 --cache-dir hf
+venv/bin/python -u train_encoder.py \
+    --data "hf/datasets--ivrit-ai--crowd-recital-whisper-training/snapshots/*/data/train-*.parquet@3" \
+           "hf/datasets--ivrit-ai--whisper-training/snapshots/*/data/train-*.parquet" \
+           "hf/datasets--ivrit-ai--crowd-transcribe-v5/snapshots/*/data/train-*.parquet" \
+    --base hf/models--ivrit-ai--whisper-large-v3/snapshots/<hash> \
+    --rirs rirs/RIRS_NOISES --out runs/home1 --lora 32 --lr 1e-4 \
+    --batch 4 --accumulate 8 --steps 8000 --save-every 2000 --checkpointing
+EXAM_BEAM=5 ./score.sh runs/home1/step-2000 home1-2000    # the way the server writes finished lines
+```
+
+The batch, the rate and the steps are a first guess: nobody has run this on
+a card yet. If memory runs out, halve `--batch` and double `--accumulate`.
+Stop the home server first, since it keeps about 6.5 GB of the card. Score
+`ivrit-ai/whisper-large-v3-ct2` with the same `EXAM_BEAM=5` for the numbers to beat. A step is
+worth keeping only if it hears better across the room and no worse close
+up. The folder `models/home1-2000-ct2` that `score.sh` leaves is what the home
+server takes as `--final-model`.
+
+`venv/bin/python -m unittest training/test_train_encoder.py`, from the
+repo's root, trains a toy model for three steps on the processor, both ways,
+and checks what was saved.
