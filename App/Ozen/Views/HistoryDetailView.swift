@@ -22,8 +22,8 @@ struct HistoryDetailView: View {
     @State private var lineIndex = HistoryDetailIndex()
     private var matches: [UUID] { lineIndex.matches }
     @State private var timeMarks: Set<UUID> = []
-    @State private var currentMatch = 0
-    @State private var hasJumped = false
+    @State private var selectedMatch: Int?
+    private var currentMatch: Int { selectedMatch ?? 0 }
     @State private var previousSteps = 0
     @State private var nextSteps = 0
     private var scrollRequest: Int { previousSteps + nextSteps }
@@ -121,9 +121,8 @@ struct HistoryDetailView: View {
                     slots: lineIndex.slots
                 )
                 Button {
-                    if !isSearch, let index = Self.starPosition(afterJumpTo: segment.id, in: matches, from: hasJumped ? currentMatch : nil) {
-                        currentMatch = index
-                        hasJumped = true
+                    if !isSearch {
+                        selectedMatch = Self.starPosition(afterJumpTo: segment.id, in: matches, from: selectedMatch)
                     }
                     jump(to: segment.id, proxy: proxy)
                 } label: {
@@ -156,7 +155,7 @@ struct HistoryDetailView: View {
     }
 
     private func transcriptList(_ record: TranscriptSessionRecord) -> some View {
-        let currentID = (isSearch || hasJumped) && matches.indices.contains(currentMatch) ? matches[currentMatch] : nil
+        let currentID = selectedMatch.flatMap { matches.indices.contains($0) ? matches[$0] : nil }
         let selectedID = arrivedLineID ?? currentID
         return ScrollViewReader { proxy in
             List {
@@ -240,8 +239,8 @@ struct HistoryDetailView: View {
             .coordinateSpace(name: Self.listSpace)
             .onGeometryChange(for: Double.self) { $0.size.height } action: { visibleLines.viewportHeight = $0 }
             .onChange(of: scrollRequest) { _, _ in
-                guard matches.indices.contains(currentMatch) else { return }
-                jump(to: matches[currentMatch], proxy: proxy)
+                guard let currentID else { return }
+                jump(to: currentID, proxy: proxy)
             }
         }
     }
@@ -319,7 +318,7 @@ struct HistoryDetailView: View {
         if isSearch {
             return tr("התוצאה הבאה (%1 מתוך %2)", "Next match (%1 of %2)", args: ["\(currentMatch + 1)", "\(matches.count)"])
         }
-        return hasJumped && matches.count > 1
+        return selectedMatch != nil && matches.count > 1
             ? tr("השורה המסומנת הבאה (%1 מתוך %2)", "Next starred (%1 of %2)", args: ["\(currentMatch + 1)", "\(matches.count)"])
             : tr("לשורות המסומנות (%1)", "To starred lines (%1)", args: ["\(matches.count)"])
     }
@@ -331,10 +330,8 @@ struct HistoryDetailView: View {
     }
 
     private func step(backwards: Bool) {
-        let current: Int? = isSearch || hasJumped ? currentMatch : nil
-        guard let next = lineIndex.destination(from: current, backwards: backwards) else { return }
-        currentMatch = next
-        hasJumped = true
+        guard let next = lineIndex.destination(from: selectedMatch, backwards: backwards) else { return }
+        selectedMatch = next
         if backwards { previousSteps += 1 } else { nextSteps += 1 }
     }
 
@@ -364,7 +361,7 @@ struct HistoryDetailView: View {
 
     private var nextMatchButton: some View {
         let title = nextMatchTitle
-        let count = (isSearch || hasJumped) && matches.count > 1
+        let count = (isSearch || selectedMatch != nil) && matches.count > 1
             ? tr("%1 מתוך %2", "%1 of %2", args: ["\(currentMatch + 1)", "\(matches.count)"])
             : "\(matches.count)"
         return Button {
@@ -630,12 +627,7 @@ struct HistoryDetailView: View {
         extrasTask = nil
         record = loaded.record
         stats = loaded.stats
-        if let index = Self.position(of: currentMatch, from: matches, in: loaded.lineIndex.matches) {
-            currentMatch = index
-        } else {
-            currentMatch = 0
-            hasJumped = false
-        }
+        selectedMatch = Self.position(of: selectedMatch, from: matches, in: loaded.lineIndex.matches)
         lineIndex = loaded.lineIndex
         timeMarks = loaded.timeMarks
     }
@@ -644,8 +636,8 @@ struct HistoryDetailView: View {
     /// again (a star added or taken away): on the line it showed if that
     /// is still one of them, else on none yet, so the next tap starts from
     /// the first. Kept as it was, the button read "Next starred (3 of 2)".
-    static func position(of index: Int, from old: [UUID], in new: [UUID]) -> Int? {
-        guard old.indices.contains(index) else { return nil }
+    static func position(of index: Int?, from old: [UUID], in new: [UUID]) -> Int? {
+        guard let index, old.indices.contains(index) else { return nil }
         return new.firstIndex(of: old[index])
     }
 
@@ -719,11 +711,10 @@ struct HistoryDetailView: View {
         stats = nil
         lineIndex = opening?.index ?? HistoryDetailIndex()
         timeMarks = first?.timeMarks ?? []
-        // Opened at a starred line: "next" continues from that one.
-        if let initialLineID, let index = matches.firstIndex(of: initialLineID) {
-            currentMatch = index
-            hasJumped = true
-        }
+        // Search opens at the first match. If the current match disappears,
+        // the next tap must visit the first remaining match before advancing.
+        let target = searching ? first?.firstMatch : initialLineID
+        selectedMatch = target.flatMap { matches.firstIndex(of: $0) }
         #if DEBUG
         let focusWasOnTheWait = waitHasFocus || VoiceOverWalkFixtures.steps.contains("focusOnWait")
         #else
@@ -753,9 +744,7 @@ struct HistoryDetailView: View {
         guard !Task.isCancelled, let extras else { return }
         let reading = HistoryPlace.keeping(rows: Array(visibleLines.rows.values), firstID: shown.segments.first?.id, firstRestTop: visibleLines.firstRestTop ?? 0, viewportHeight: visibleLines.viewportHeight)
         stats = extras.stats
-        if let index = Self.position(of: currentMatch, from: matches, in: extras.index.matches) {
-            currentMatch = index
-        }
+        selectedMatch = Self.position(of: selectedMatch, from: matches, in: extras.index.matches)
         lineIndex = extras.index
         if let reading {
             placeRequest = PlaceRequest(place: reading, viewportHeight: visibleLines.viewportHeight, serial: (placeRequest?.serial ?? 0) + 1)
