@@ -76,7 +76,11 @@ class HiddenReaderAudioDeviceTest {
                 keywordAlerts = listOf(KeywordAlert(phrase = "Avi"))
             })
             withTimeout(30_000) {
-                while (pipeline.stats.tokensReceived < 2 || pipeline.stats.audioChunksReceived * ClipAudio.CHUNK <= speech.size) delay(10)
+                // Trimming quiet at the start can move the last voice check
+                // into the first buffer after playback. Wait for its result.
+                while (pipeline.stats.tokensReceived < 2 || pipeline.stats.audioChunksReceived * ClipAudio.CHUNK <= speech.size ||
+                    pipeline.pendingLineIDs().isNotEmpty()
+                ) delay(10)
             }
             if (hidden) assertEquals(before + 2, pipeline.speakerClusters.single().sampleCount)
             pipeline.commitStaleSegments(now + 10)
