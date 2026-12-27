@@ -1312,8 +1312,12 @@ private fun CaptionScreen(
     }
     val (flashColour, flashStrength) = alertFlash(state.heardSound)
     val offer = modelOffer?.takeIf { state.allowsModelOffer }
-    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
-    val shortWindow = windowHeight < SHORT_WINDOW_DP.dp
+    val windowHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
+    // System bars can leave Continue below the fold after a call even
+    // when the full window is just taller than the compact threshold.
+    val insets = WindowInsets.safeDrawing
+    val bars = with(density) { (insets.getTop(this) + insets.getBottom(this)).toDp() }
+    val shortWindow = windowHeight - bars <= SHORT_WINDOW_DP.dp
     val edge = if (shortWindow) OzenSpacing.Unit else OzenSpacing.Page
     val placement = foldPlacement(rememberFoldSplit(), edge, OzenSpacing.Page)
     Column(

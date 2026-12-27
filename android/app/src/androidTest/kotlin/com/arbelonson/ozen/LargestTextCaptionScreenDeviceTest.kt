@@ -106,14 +106,14 @@ class LargestTextCaptionScreenDeviceTest {
         "Yes",
     )
 
-    private fun showCaptions() {
+    private fun showCaptions(interrupted: Boolean = false) {
         val start = System.currentTimeMillis() / 1_000.0 - 60
         val lines = said.mapIndexed { index, text ->
             TranscriptSegment(UUID.randomUUID(), text, isCommitted = true, startTimestamp = start + index * 8, lastUpdateTimestamp = start + index * 8 + 6)
         }
         compose.runOnUiThread {
             CaptionState.clear()
-            CaptionState.show(PipelinePhase.Listening, engine = TranscriptionEngineKind.WhisperKit, interruptedBySystem = false, scheduledRetry = null, segments = lines, listeningStartedAt = start, languageCode = "en")
+            CaptionState.show(PipelinePhase.Listening, engine = TranscriptionEngineKind.WhisperKit, interruptedBySystem = interrupted, scheduledRetry = null, segments = lines, listeningStartedAt = start, languageCode = "en")
         }
         compose.waitUntil(5_000) { compose.onAllNodes(hasText(said.last())).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
@@ -139,6 +139,14 @@ class LargestTextCaptionScreenDeviceTest {
         atTheLargestText("720x1280", sideways = true)
         showCaptions()
         assertTheNewestLineShowsAndEveryButtonCanBeReached("sideways")
+    }
+
+    @Test
+    fun continueAfterACallIsVisibleWithoutScrollingAtDoubleTextSize() {
+        atTheLargestText("720x1080", language = AppLanguage.Hebrew)
+        showCaptions(interrupted = true)
+        val button = compose.onNode(hasTestTag(STATUS_BUTTON)).fetchSemanticsNode()
+        assertTrue("Continue clipped after a call: ${button.size}, shown ${button.boundsInRoot}", wholly(button))
     }
 
     @Test
