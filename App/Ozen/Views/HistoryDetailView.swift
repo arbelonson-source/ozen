@@ -144,6 +144,17 @@ struct HistoryDetailView: View {
         }
     }
 
+    static func showsSpeaker(for segment: SavedSegment, in index: HistoryDetailIndex) -> Bool {
+        let previous = index.previous(before: segment.id)
+        // A jump can land far from the start of the turn. Repeat the name
+        // only on the first of several adjacent stars or search results.
+        if let previous, (index.isMatch(segment.id) && !index.isMatch(previous.id)) ||
+            (segment.isStarred && !previous.isStarred && !index.isMatch(segment.id)) {
+            return CaptionLayout.showsSpeakerLabel(for: segment, after: nil)
+        }
+        return CaptionLayout.showsSpeakerLabel(for: segment, after: previous)
+    }
+
     private func transcriptList(_ record: TranscriptSessionRecord) -> some View {
         let currentID = (isSearch || hasJumped) && matches.indices.contains(currentMatch) ? matches[currentMatch] : nil
         let selectedID = arrivedLineID ?? currentID
@@ -165,13 +176,11 @@ struct HistoryDetailView: View {
                     ForEach(record.segments) { segment in
                         let isMatch = lineIndex.isMatch(segment.id)
                         let isSelected = segment.id == selectedID
-                        // The start of the turn can be far above where a jump lands.
-                        let showsContext = isMatch || segment.isStarred
                         SavedLineRow(
                             segment: segment,
-                            previous: showsContext ? nil : lineIndex.previous(before: segment.id),
+                            showsSpeaker: Self.showsSpeaker(for: segment, in: lineIndex),
                             slots: lineIndex.slots,
-                            showsTime: showsContext || timeMarks.contains(segment.id),
+                            showsTime: isMatch || segment.isStarred || timeMarks.contains(segment.id),
                             recordingStart: record.fromRecording ? record.startedAt : nil,
                             utcOffsetSeconds: record.utcOffsetSeconds(at: segment.startTimestamp),
                             markUncertain: viewModel.display.markUncertainLines,
@@ -854,7 +863,7 @@ struct SavedLineContent: View {
         if let time {
             Text(time)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.readable(.secondary))
         }
         if showsSpeaker, let name = segment.speakerName {
             Text(name)
@@ -949,7 +958,7 @@ private struct ConversationSummarySection: View {
 private struct SavedLineRow: View {
     @Environment(\.openURL) private var openURL
     let segment: SavedSegment
-    let previous: SavedSegment?
+    let showsSpeaker: Bool
     let slots: SpeakerColorSlots
     let showsTime: Bool
     let recordingStart: TimeInterval?
@@ -969,7 +978,7 @@ private struct SavedLineRow: View {
     var body: some View {
         SavedLineContent(
             segment: segment, slots: slots, time: showsTime ? timeText : nil,
-            showsSpeaker: CaptionLayout.showsSpeakerLabel(for: segment, after: previous),
+            showsSpeaker: showsSpeaker,
             isUncertain: isUncertain, languageCode: languageCode, lineSize: lineSize,
             emphasizeNumbers: emphasizeNumbers, linkingPhoneNumbers: true
         )

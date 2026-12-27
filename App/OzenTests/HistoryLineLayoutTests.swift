@@ -15,6 +15,22 @@ struct HistoryLineLayoutTests {
                      startTimestamp: 0, isCommitted: true, isStarred: starred)
     }
 
+    @Test("Adjacent stars and search results keep the first speaker label and changes of turn", arguments: [true, false])
+    func speakerLabelsAtJumps(searching: Bool) {
+        var lines = [line("Hello"), line("Yes"), line("Tuesday"), line("At noon"), line("Thanks"), line("One more thing")]
+        lines[4].speakerName = "Alex"
+        lines[5].speakerName = "Alex"
+        lines[5].startTimestamp = CaptionLayout.quietGapSeconds
+        if searching {
+            lines[1].isStarred = true
+        } else {
+            for i in 2..<lines.count { lines[i].isStarred = true }
+        }
+        let index = HistoryDetailIndex(segments: lines, matches: lines.dropFirst(2).map(\.id), isSearch: searching)
+        let labels = lines.map { HistoryDetailView.showsSpeaker(for: $0, in: index) }
+        #expect(labels == [true, searching, true, false, true, true])
+    }
+
     @Test("A jump to a numbered star moves the counter and the next jump wraps from there")
     func numberJumpContinuesFromItsStar() {
         let numbers = [line("8:00", starred: true), line("9:00"), line("10:00", starred: true), line("11:00", starred: true)]
