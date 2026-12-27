@@ -127,6 +127,11 @@ If you import a recording, the original stays where you kept it. The
 numbers are part of the settings, with the same backup and transfer rules
 as conversations.
 
+Deleting a saved speaker removes their voice prints. Earlier conversations
+can still show the name in History, search results and exports. Delete any
+conversations you no longer want to keep. Copies you already shared stay
+with their recipients.
+
 ### The journal
 
 The journal is a short list of what happened to the captions (started,
