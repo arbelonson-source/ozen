@@ -89,23 +89,28 @@ struct HiddenSpeakerSettingsTests {
 
     enum Edit: CaseIterable, Sendable {
         case rename, renameAndShow, delete, hideAndDelete, hideAndRename, renameVisible, hideFirstImport
-        case hiddenGuestTakesName
+        case hiddenGuestTakesName, visibleGuestTakesName, unknownNameClaimed
     }
 
-    @Test("An import follows the original speaker when a hidden voice is involved and skips a deleted speaker", .serialized,
+    @Test("A pending import follows the original speaker or skips a name claimed by someone else", .serialized,
           arguments: Edit.allCases)
     func editDuringImport(_ edit: Edit) async throws {
         defer { try? FileManager.default.removeItem(at: file) }
         let startsHidden = edit == .rename || edit == .renameAndShow || edit == .delete
         let reader = SpeakerProfile(name: "Dana", embedding: [1, 0, 0], hidden: startsHidden)
-        let guest = SpeakerProfile(name: "Guest", embedding: [0, 1, 0], hidden: edit == .hiddenGuestTakesName)
+        let guestHidden = edit == .hiddenGuestTakesName || edit == .unknownNameClaimed
+        let guest = SpeakerProfile(name: "Guest", embedding: [0, 1, 0], hidden: guestHidden)
         var settings = AppSettings.default
-        settings.speakerProfiles = edit == .hideFirstImport ? [guest] : [reader, guest]
+        settings.speakerProfiles = edit == .hideFirstImport || edit == .unknownNameClaimed ? [guest] : [reader, guest]
         try SettingsStore(fileURL: file).save(settings)
 
         let slow = SlowRecording()
         let model = openModel(embedder: slow)
-        let names = ["Dana.wav", "dana 2.wav"]
+        let names = switch edit {
+        case .visibleGuestTakesName: ["dana 1.m4a"]
+        case .unknownNameClaimed: ["dana.wav"]
+        default: ["Dana.wav", "dana 2.wav"]
+        }
         let urls = names.map { file.deletingLastPathComponent().appendingPathComponent($0) }
         let importing = Task { @MainActor in
             await model.enroll(recordings: urls) { url in
@@ -115,7 +120,11 @@ struct HiddenSpeakerSettingsTests {
         }
         #expect(await eventually { slow.gate.state.started })
         let original = model.settings.speakerProfiles.first { $0.name == reader.name }
-        #expect(original?.hidden == startsHidden)
+        if edit == .unknownNameClaimed {
+            #expect(original == nil)
+        } else {
+            #expect(original?.hidden == startsHidden)
+        }
         if edit == .delete || edit == .hideAndDelete {
             if edit == .hideAndDelete { model.setSpeakerHidden(true, named: reader.name) }
             model.removeSpeaker(named: reader.name)
@@ -133,7 +142,7 @@ struct HiddenSpeakerSettingsTests {
         let keptGuest = saved.filter { $0.name == (edit == .renameVisible ? guest.name : reader.name) }
         #expect(keptGuest.map(\.id) == [guest.id])
         #expect(keptGuest.map(\.hidden) == [guest.hidden])
-        if edit == .delete || edit == .hideAndDelete {
+        if edit == .delete || edit == .hideAndDelete || edit == .unknownNameClaimed {
             #expect(result.added.isEmpty)
             #expect(result.unusable == names)
             #expect(saved.count == 1)
@@ -142,6 +151,12 @@ struct HiddenSpeakerSettingsTests {
             #expect(result.unusable.isEmpty)
             #expect(saved.map(\.name) == ["Reader", "Guest", "Dana", "dana"])
             #expect(saved.map(\.hidden) == [false, false, false, false])
+        } else if edit == .visibleGuestTakesName {
+            #expect(result.added == ["Reader": 1])
+            #expect(result.unusable.isEmpty)
+            #expect(saved.map(\.name) == ["Reader", "Dana", "Reader"])
+            #expect(saved.map(\.hidden) == [false, false, false])
+            #expect(saved.first?.id == reader.id)
         } else {
             let expected = edit == .hideFirstImport ? ["Dana": 1, "Reader": 1] : ["Reader": 2]
             #expect(result.added == expected)

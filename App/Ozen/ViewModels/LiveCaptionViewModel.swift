@@ -2968,6 +2968,7 @@ public final class LiveCaptionViewModel {
     ) async -> RecordingImport.Result {
         var result = RecordingImport.Result()
         var speakers = recordingSpeakers
+        var imported = Set<UUID>()
         for url in urls {
             let fileName = url.lastPathComponent
             guard let name = RecordingImport.personName(fromFileName: fileName) else {
@@ -2980,7 +2981,7 @@ public final class LiveCaptionViewModel {
             if scoped { url.stopAccessingSecurityScopedResource() }
             guard let samples,
                   let embedding = await pipeline.embeddingInBackground(forEnrollmentSamples: samples),
-                  let saved = saveRecording(name: name, embedding: embedding, original: original)
+                  let saved = saveRecording(name: name, embedding: embedding, original: original, imported: imported)
             else {
                 result.unusable.append(fileName)
                 continue
@@ -2990,6 +2991,7 @@ public final class LiveCaptionViewModel {
             if original == nil || (original?.name != name && saved.name == name) {
                 speakers += SavedSpeaker.grouping([saved])
             }
+            imported.insert(saved.id)
             result.added[saved.name, default: 0] += 1
         }
         return result
@@ -2998,7 +3000,8 @@ public final class LiveCaptionViewModel {
     @discardableResult
     public func enroll(name: String, samples: [Float]) -> Bool {
         guard let embedding = pipeline.embedding(forEnrollmentSamples: samples) else { return false }
-        return saveRecording(name: name, embedding: embedding) != nil
+        let speaker = recordingSpeaker(for: name, among: recordingSpeakers)
+        return saveRecording(name: name, embedding: embedding, original: speaker) != nil
     }
 
     private var recordingSpeakers: [SavedSpeaker] {
@@ -3013,7 +3016,9 @@ public final class LiveCaptionViewModel {
         return matches.count == 1 ? matches.first : nil
     }
 
-    private func saveRecording(name: String, embedding: [Float], original: SavedSpeaker? = nil) -> SpeakerProfile? {
+    private func saveRecording(
+        name: String, embedding: [Float], original: SavedSpeaker?, imported: Set<UUID> = []
+    ) -> SpeakerProfile? {
         let speakers = recordingSpeakers
         let current = original.flatMap { person in
             let ids = Set(person.profileIDs)
@@ -3025,9 +3030,16 @@ public final class LiveCaptionViewModel {
         // Keep the file's spelling for an ordinary, unclaimed name.
         // If another person took it, follow the original voice instead.
         let match = recordingSpeaker(for: name, among: speakers)
+        // An unassigned recording must not join someone who took the name while it loaded.
+        if original == nil, let match, match.profileIDs.contains(where: { !imported.contains($0) }) { return nil }
         var destination = match.flatMap { $0.isHidden ? $0.name : nil } ?? name
-        if let current, original?.isHidden == true || current.isHidden || speakers.contains(where: { $0.name == destination }) {
-            destination = current.name
+        if let current {
+            // A different spelling saved earlier in this batch isn't another person taking the name.
+            let taken = settings.speakerProfiles.contains { profile in
+                profile.name == destination || (profile.name != current.name && !imported.contains(profile.id) &&
+                    SavedPersonMerge.isSamePerson(profile.name, destination))
+            }
+            if original?.isHidden == true || current.isHidden || taken { destination = current.name }
         }
         let profile = SpeakerProfile.another(of: destination, embedding: embedding, among: settings.speakerProfiles)
         pipeline.enroll(profile: profile)
