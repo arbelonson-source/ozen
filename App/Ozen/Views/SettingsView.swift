@@ -210,10 +210,7 @@ struct SettingsView: View {
         NavigationStack {
             settingsForm
             .onAppear { isOnScreen = true }
-            .onDisappear {
-                isOnScreen = false
-                saveUnsavedEntries()
-            }
+            .onDisappear { isOnScreen = false }
             // Swiped down, a pasted key was dropped as well; Close asks.
             .interactiveDismissDisabled(hasUnsavedCloudKey)
             .navigationTitle(tr("הגדרות", "Settings"))
@@ -315,6 +312,8 @@ struct SettingsView: View {
                 Text(question.text)
             }
         }
+        // A pushed guide hides the form while the person is still entering the code.
+        .onDisappear { saveUnsavedEntries() }
     }
 
     private var helperSettingsNote: some View {
@@ -675,6 +674,7 @@ struct SettingsView: View {
             let codeFieldName = hasHomeServerCode ? tr("קוד חדש במקום השמור", "New code instead of the saved one") : tr("קוד הצימוד מהמחשב", "The pairing code from the computer")
             SecureField(codeFieldName, text: $homeServerCodeDraft)
                 .accessibilityLabel(codeFieldName)
+                .accessibilityIdentifier("homeServerCodeField")
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onSubmit(saveHomeServerCodeAndSay)

@@ -1641,6 +1641,40 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(heightAfter, heightBefore - 20, "restore room: Restore took \(heightBefore - heightAfter) pt from the editor (\(heightBefore) pt before Clear, \(heightAfter) pt after)")
     }
 
+    func testOpeningTheHomeComputerGuideLeavesTheCodeAsADraft() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "homeServer", "-uiTestUILanguage", "english", "-uiTestPaused"]
+        app.launch()
+        defer { app.terminate() }
+        let settings = app.buttons["settingsButton"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        tapBarButtonWhenReachable(app, settings, "settings", opens: "settingsScreen")
+        let guide = app.descendants(matching: .any)["homeServerGuideRow"]
+        func goToComputer() {
+            let sections = app.descendants(matching: .any)["settingsSections"].firstMatch
+            XCTAssertTrue(sections.waitForExistence(timeout: 10))
+            sections.tap()
+            let computer = app.buttons["Home computer"]
+            XCTAssertTrue(computer.waitForExistence(timeout: 5))
+            computer.tap()
+            let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: guide)
+            XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed)
+        }
+        goToComputer()
+        let field = scrollDownUntilVisible(app, identifier: "homeServerCodeField")
+        XCTAssertTrue(field.exists)
+        bringOffBottomEdge(app, field)
+        field.tap()
+        field.typeText("123")
+        let save = app.buttons["Save code"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        if !guide.isHittable { goToComputer() }
+        guide.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["homeServerGuideScreen"].waitForExistence(timeout: 10))
+        barControl(app, named: "Settings").tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 5), "Looking up the code must leave the unfinished entry unsaved")
+    }
+
     /// The home computer setup guide, reached from Settings, at the
     /// largest text size: four steps of long Hebrew text and a share
     /// button, never screenshotted before.
