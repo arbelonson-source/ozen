@@ -2941,10 +2941,10 @@ public final class CaptionPipeline {
             )
             let readerEvidence = answer == .unsure &&
                 (voiceGate.hasReaderEvidence(check.id) || check.readback?.readerEvidence == true)
-            // A stale prefix can cover only the first part of a reader's
-            // turn. Keep its interval open for a later, timed final.
-            let moreSpeech = (line.isProvisionalCommit || (ending && unfinished.contains(check.id))) &&
-                (voiceSamples.last?.speech.end ?? 0) > end && voiceGate.mayMatchReader(check.id)
+            // A guessed end can precede the next voice window. Keep a
+            // timed reader prefix private until the actual final arrives.
+            let readerPrefix = (line.isProvisionalCommit || (ending && unfinished.contains(check.id))) &&
+                check.end != nil && voiceGate.mayMatchReader(check.id)
             voiceGate.forget(check.id)
             // An incomplete readback can't yet match the earlier caption.
             // The stale commit timer also finishes an abandoned partial.
@@ -2972,12 +2972,12 @@ public final class CaptionPipeline {
                 possibleReadbacks[check.id] = parked
                 continue
             }
-            if moreSpeech && !ending && !stalled {
+            if readerPrefix && !ending && !stalled {
                 possibleReadbacks[check.id] = check
                 continue
             }
             let interrupted = (stalled || (ending && (matching || buffered))) && answer == .unsure
-            let repeated = moreSpeech || exactRepeat || (cutOff && possibleRepeat)
+            let repeated = readerPrefix || exactRepeat || (cutOff && possibleRepeat)
             let previous = check.wasVisible ? segments.last { $0.id == check.id } : nil
             guard !interrupted, !repeated, answer == .show || answer == .unsure else {
                 if var prefix = previous, !prefix.isSettled {
@@ -3247,7 +3247,7 @@ public final class CaptionPipeline {
         // "still settling" until the stale-commit safety net catches up.
         var heardToken = token
         heardToken.text = heardText
-        guard silencePhraseGuard.admits(heardToken, at: now()) else {
+        guard silencePhraseGuard.admits(heardToken, at: now(), hasPreview: isKnown) else {
             if token.isFinal { commitWithoutNewWords(token.utteranceID) }
             return
         }
@@ -4012,7 +4012,9 @@ public final class CaptionPipeline {
     /// alert list changing (a word added, removed or toggled) also needs
     /// this to be resent, not just the plain vocabulary list changing.
     private func primedVocabulary(userVocabulary: [String]) -> [String] {
-        VocabularyHints.combining(vocabulary: userVocabulary, keywordAlerts: keywordMatcher.alerts)
+        let terms = VocabularyHints.combining(vocabulary: userVocabulary, keywordAlerts: keywordMatcher.alerts)
+        silencePhraseGuard.setListedWords(terms)
+        return terms
     }
 
     private func trackDownload(_ progress: EnginePreparationProgress, at time: TimeInterval) {

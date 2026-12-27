@@ -670,6 +670,26 @@ class CaptionPipeline(
     /** What the screen says: chosen, and not switched off between two tries. */
     val soundsOnlyShown: Boolean get() = soundsOnlyChosen && soundPolicy.preferences.isEnabled
 
+    /**
+     * With [soundsOnlyShown]: the microphone stopped and nothing is heard, so
+     * nobody may be told that sounds are listened for. Not said for the first
+     * retries of a microphone that did deliver, over in a few seconds; true
+     * until it delivers again, not only until it opens. The choice itself stands meanwhile, and with it
+     * the listening service: without that Android takes the microphone away.
+     */
+    val soundsOnlyStartingAgain: Boolean
+        get() = soundsOnlyShown && (soundsOnlyOutLong || (!isListeningForSoundsOnly && otherAppWait.waiting && otherAppWait.attempts > 0))
+
+    private var soundsOnlyOutLong = false
+        set(value) {
+            if (field == value) return
+            field = value
+            onPhaseChange?.invoke(phase)
+        }
+
+    /** What [soundsOnlyChunks] stood at when the microphone was last lost: no more by the next loss, and it opened without ever delivering. */
+    private var soundsOnlyChunksWhenLost = 0
+
     private val soundsOnlyOpening = ArrayList<UUID>()
 
     /**
@@ -3123,7 +3143,7 @@ class CaptionPipeline(
         // still must not swallow a true final: the words already shown
         // are good, so commit them now instead of leaving the line
         // "still settling" until the stale-commit safety net catches up.
-        if (!silencePhraseGuard.admits(token.copy(text = heardText), now())) {
+        if (!silencePhraseGuard.admits(token.copy(text = heardText), now(), hasPreview = isKnown)) {
             if (token.isFinal) commitWithoutNewWords(token.utteranceID)
             return
         }
@@ -3941,7 +3961,7 @@ class CaptionPipeline(
      * this to be resent, not just the plain vocabulary list changing.
      */
     private fun primedVocabulary(userVocabulary: List<String>): List<String> =
-        VocabularyHints.combining(userVocabulary, keywordMatcher.alerts)
+        VocabularyHints.combining(userVocabulary, keywordMatcher.alerts).also(silencePhraseGuard::setListedWords)
 
     private fun trackDownload(progress: EnginePreparationProgress, time: Double) {
         downloadQuiet?.cancel()
@@ -5191,7 +5211,9 @@ class CaptionPipeline(
                 return
             }
             if (soundsOnlyChosen) {
-                if (otherAppWait.attempts == 0) soundsOnlyAttempts = 0
+                // Taken again and again: opening it is not hearing with it, so it
+                // is called listening only once sound arrives.
+                if (otherAppWait.attempts == 0) soundsOnlyAttempts = 0 else soundsOnlyOutLong = true
                 val delaySeconds = otherAppWait.nextDelaySeconds()
                 cancelSoundsOnlyRetry()
                 soundsOnlyRetryTask = scope.launch {
@@ -5375,6 +5397,8 @@ class CaptionPipeline(
         tearDownSession()
         if (!loading) dropEngines()
         releaseVoiceModel()
+        soundsOnlyOutLong = false
+        soundsOnlyChunksWhenLost = soundsOnlyChunks
         soundsOnlyChosen = true
         soundsOnlyStoppedByItself = false
         soundsOnlyAttempts = 0
@@ -5522,8 +5546,8 @@ class CaptionPipeline(
         soundsOnlySilence.reset()
         audio.onCaptureLost = { soundsOnlyLost(fan, "the microphone never settled after it changed") }
         soundsOnlyWatch?.cancel()
+        var seen = soundsOnlyChunks
         soundsOnlyWatch = scope.launch {
-            var seen = soundsOnlyChunks
             var quiet = 0
             while (isActive) {
                 delay(SOUNDS_ONLY_STALL_CHECK_SECONDS.seconds)
@@ -5531,6 +5555,7 @@ class CaptionPipeline(
                 soundsOnlyMicrophoneSilent = soundsOnlySilence.isSilent
                 val count = soundsOnlyChunks
                 if (count != seen || systemInterrupted) {
+                    if (count != seen) soundsOnlyOutLong = false
                     seen = count
                     quiet = 0
                     continue
@@ -5549,6 +5574,8 @@ class CaptionPipeline(
         statsData.audioStalls += 1
         logEvent(PipelineEvent.Kind.Note("sounds only: $reason"))
         stopListeningForSounds()
+        if (soundsOnlyChunks == soundsOnlyChunksWhenLost) soundsOnlyOutLong = true
+        soundsOnlyChunksWhenLost = soundsOnlyChunks
         retrySoundsOnly()
     }
 
@@ -5567,6 +5594,7 @@ class CaptionPipeline(
             return
         }
         soundsOnlyAttempts += 1
+        if (soundsOnlyAttempts > SOUNDS_ONLY_QUIET_RETRIES) soundsOnlyOutLong = true
         soundsOnlyRetryTask?.cancel()
         soundsOnlyRetryTask = scope.launch {
             delay(wait.seconds)
@@ -6219,6 +6247,8 @@ class CaptionPipeline(
          * A night of a minute or more of listening starts the count again.
          */
         internal val SOUNDS_ONLY_RETRY_SECONDS = listOf(1.0, 3.0, 10.0, 30.0, 60.0, 120.0, 300.0)
+        /** The retries, four seconds in all, before the status stops saying that sounds are listened for. */
+        internal const val SOUNDS_ONLY_QUIET_RETRIES = 2
         internal const val SOUNDS_ONLY_HEALTHY_SECONDS = 60.0
         internal const val SOUNDS_ONLY_STALL_CHECK_SECONDS = 2.0
         internal const val SOUNDS_ONLY_STALL_CHECKS = 3

@@ -26,7 +26,7 @@ import com.arbelonson.ozen.core.AlertBuzzGuard
 import com.arbelonson.ozen.core.AlertSuggestions
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
-import com.arbelonson.ozen.core.AwaySoundRecord
+import com.arbelonson.ozen.core.AwaySounds
 import com.arbelonson.ozen.core.CaptionAnnouncer
 import com.arbelonson.ozen.core.CaptionConfidence
 import com.arbelonson.ozen.core.CaptionPipeline
@@ -87,6 +87,7 @@ import com.arbelonson.ozen.core.SessionJournal
 import com.arbelonson.ozen.core.SpeakerProfile
 import com.arbelonson.ozen.core.SpeakingOutput
 import com.arbelonson.ozen.core.StarredLine
+import com.arbelonson.ozen.core.StarterModel
 import com.arbelonson.ozen.core.FileTranscriptKeeper
 import com.arbelonson.ozen.core.NamedLine
 import com.arbelonson.ozen.core.TranscriptHistoryStore
@@ -136,6 +137,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class CaptionSession(
@@ -422,8 +425,9 @@ class CaptionSession(
 
     /**
      * Whether the last run was ended while it set up the chosen model. Read
-     * once as the app starts; if it was, the first appearance waits for her
-     * choice between a lighter model and trying the same one again.
+     * once as the app starts; if it was, the first appearance waits for the
+     * file to be checked, then for the choice between a lighter model (where
+     * there is one: Base has none) and trying the same one again.
      */
     internal var loadCrash = LoadCrashLaunch(null)
         private set
@@ -486,8 +490,8 @@ class CaptionSession(
 
     internal fun checkLoadMarker() {
         val current = settings.current.value
-        loadCrash = LoadCrashLaunch.from(loadMarker, current.phoneModel, current.spokenLanguage, totalMemory())
-        loadCrash.showing.value?.let { note("The app was ended while it set up ${current.phoneModel.file}; offered ${it.file}") }
+        loadCrash = LoadCrashLaunch.from(loadMarker, current.phoneModel, current.spokenLanguage, totalMemory(), starter = StarterModel.settingsFor(current)?.phoneModel)
+        loadCrash.showing.value?.let { note("The app was ended while it set up ${it.crashed.file}; offered ${it.lighter?.file ?: "nothing lighter"}") }
     }
 
     fun dismissLoadCrash() = loadCrash.dismiss()
@@ -502,23 +506,25 @@ class CaptionSession(
     }
 
     /**
-     * After the app was ended while it set up the chosen model, a damaged file
+     * After the app was ended while it set up a model (the chosen one, or the
+     * small starter model that captions while that one downloads), a damaged file
      * is the likelier cause than too little memory: the file is checked (its
      * size first, then its checksum, off the main thread) and, if it is not
      * the published one, removed, so the captions that follow fetch it again
      * instead of ending the app the same way. Only done after such a crash,
      * never on an ordinary start.
      */
-    suspend fun removeDamagedAfterCrash() {
-        if (loadCrash.showing.value == null) return
-        val current = settings.current.value.phoneModel
-        DamagedModelCleanup(PhoneModelDownloader(File(modelFolder, current.file), current.source, modelFetcher)).run {
-            note("${current.file} did not match the published file after the app was ended while it set up; removed")
+    suspend fun removeDamagedAfterCrash() = crashedModelCheck.withLock {
+        val crashed = loadCrash.showing.value?.crashed ?: return@withLock
+        DamagedModelCleanup(PhoneModelDownloader(File(modelFolder, crashed.file), crashed.source, modelFetcher)).run {
+            note("${crashed.file} did not match the published file after the app was ended while it set up; removed")
             loadCrash.dismiss()
             phoneModels.refreshInstalled()
             damagedModelNotice.value = true
         }
     }
+
+    private val crashedModelCheck = Mutex()
 
     private var screensInFront = 0
     private var screenHasFocus = false
@@ -548,11 +554,10 @@ class CaptionSession(
             awayAlerts.takePostedIdentifiers().forEach(notifier::withdraw)
             notifier.withdrawAwayAlerts()
             notifier.withdraw(BatteryWarning.NOTIFICATION_IDENTIFIER)
-            heardWhileAway?.let { missed ->
-                heardWhileAway = null
-                awaySoundStore.record = null
-                if (pipeline.currentBannerSoundAlert?.id != missed.id) showMissedSound(AwaySoundRecord.inCurrentLanguage(missed))
-            }
+            val live = pipeline.currentBannerSoundAlert
+            val missed = heardWhileAway.returned { it.id == live?.id }
+            awaySoundStore.record = heardWhileAway.record
+            if (missed.isNotEmpty() || live != null) showMissedSounds(missed, live)
             stopAnnouncer.comingBack(pipeline.phase)?.let { announceStopOrReturn(it, pipeline.phase) }
             untold?.let { word ->
                 untold = null
@@ -1029,6 +1034,7 @@ class CaptionSession(
         CaptionState.startRefused(false)
         replies.userTookControl()
         dropRecordingHandover()
+        choices += 1
         scope.launch { pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = comingBack) }
     }
 
@@ -1047,7 +1053,13 @@ class CaptionSession(
             scope.launch { pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = true) }
             return
         }
+        choices += 1
+        val asked = choices
         scope.launch {
+            // "Try again" takes the card away while its model may still be
+            // checked: a damaged file opened then ends the app once more.
+            removeDamagedAfterCrash()
+            if (asked != choices) return@launch
             val current = chosenSettings()
             when (pipeline.phase) {
                 PipelinePhase.Idle -> pipeline.start(current)
@@ -1058,7 +1070,11 @@ class CaptionSession(
         }
     }
 
+    /** Counts what she chose: a start that waited for the model check gives way to a pause, a stop or another start since. */
+    private var choices = 0
+
     fun pause() {
+        choices += 1
         dropRecordingHandover()
         light.stop()
         replies.userTookControl()
@@ -1066,6 +1082,7 @@ class CaptionSession(
     }
 
     fun stopFromNotification() {
+        choices += 1
         light.stop()
         replies.userTookControl()
         // Stopped first: letting go of the hand-over before would save the temporary sounds-only as her night choice.
@@ -1357,7 +1374,7 @@ class CaptionSession(
         // Starting up took the marker. Android may end this process again
         // before she opens Ozen, and the next start must still know the
         // model didn't load, or it would load it again in front of her.
-        loadMarker.begin(settings.current.value.phoneModel.file)
+        loadMarker.begin((loadCrash.showing.value?.crashed ?: settings.current.value.phoneModel).file)
         tellRestartRefused()
         return false
     }
@@ -1431,6 +1448,7 @@ class CaptionSession(
             offerBackup = offersBackup(),
             network = pipeline.networkConditions,
             soundsOnly = pipeline.soundsOnlyShown,
+            soundsOnlyStartingAgain = pipeline.soundsOnlyStartingAgain,
             builtInOffered = builtInWhileWaitingOffer == BuiltInWhileWaiting.Offer.BuiltInOrCellularDownload,
             modelGettingReady = pipeline.waitingModelGettingReady,
             modelJustReady = SystemClock.elapsedRealtime() < modelReadyShownUntil,
@@ -2203,23 +2221,27 @@ class CaptionSession(
      * screen shows its banner; with the app away it is a notification.
      */
     /**
-     * The most important sound heard while the app was away, the newest of
-     * equals, as on the iPhone: a dog barking after the smoke alarm must not
-     * hide the alarm. Coming back takes its
-     * notification away (old alerts must not pass for new ones), and its
-     * banner time is over by then, so without this someone who unlocked the
-     * phone to see what buzzed found nothing at all.
+     * The different sounds heard while the app was away (see AwaySounds), as
+     * on the iPhone: a doorbell after a baby crying must not hide the baby,
+     * and a dog barking after the smoke alarm must not hide the alarm.
+     * Coming back takes their notifications away (old alerts must not pass
+     * for new ones), and their banner time is over by then, so without this
+     * someone who unlocked the phone to see what buzzed found nothing at all.
      */
-    private var heardWhileAway: SoundAlert? = AwaySoundRecord.decode(awaySoundStore.record, System.currentTimeMillis() / 1_000.0)
+    private val heardWhileAway = AwaySounds(awaySoundStore.record, System.currentTimeMillis() / 1_000.0)
 
-    /** Shown and read out once, with the clock time it was heard, and never buzzed or flashed: it isn't new. */
-    private fun showMissedSound(alert: SoundAlert) {
-        val missed = MissedSound(alert, clockTime(alert.timestamp))
-        CaptionState.missedSound(missed)
-        if (ScreenReader.isOn(context)) announce("${alert.event.name}. ${missedSoundNote(missed.at)}", SoundAlertSpeech.isUrgent(alert.event))
+    /** Shown and read out once, each with the clock time it was heard, and never buzzed or flashed: they aren't new. */
+    private fun showMissedSounds(alerts: List<SoundAlert>, live: SoundAlert?) {
+        val missed = alerts.map { MissedSound(it, clockTime(it.timestamp)) }
+        CaptionState.addMissedSounds(missed, live)
+        if (missed.isNotEmpty() && ScreenReader.isOn(context)) {
+            announce(missed.joinToString(". ") { "${it.alert.event.name}. ${missedSoundNote(it.at)}" }, alerts.any { SoundAlertSpeech.isUrgent(it.event) })
+        }
     }
 
-    fun dismissMissedSound() = CaptionState.missedSound(null)
+    fun dismissMissedSound() = CaptionState.missedSounds(emptyList())
+
+    fun dismissMissedSound(id: UUID) = CaptionState.dismissMissedSound(id)
 
     private val alertBuzzGuard = AlertBuzzGuard { SystemClock.elapsedRealtime() / 1_000.0 }
 
@@ -2229,10 +2251,10 @@ class CaptionSession(
 
     private fun soundHeard(alert: SoundAlert) {
         if (!appIsActive) {
-            heardWhileAway = heardWhileAway?.takeIf { it.event.importance > alert.event.importance } ?: alert
-            awaySoundStore.record = heardWhileAway?.let(AwaySoundRecord::encode)
+            heardWhileAway.heard(alert)
+            awaySoundStore.record = heardWhileAway.record
         }
-        CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert)
+        CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert, appIsActive)
         if (appIsActive) {
             guardedBuzz(alert.event.importance, AlertVibration.pattern(alert.event.importance), alert.event.importance)
             if (ScreenReader.isOn(context)) announce(SoundAlertSpeech.spoken(alert.event), SoundAlertSpeech.isUrgent(alert.event))

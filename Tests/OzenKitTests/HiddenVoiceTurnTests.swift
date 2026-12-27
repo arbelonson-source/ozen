@@ -9,6 +9,15 @@ struct HiddenVoiceTurnTests {
     @Test("A weak reader window holds the partial until the next window identifies the speaker",
           arguments: [true, false], [true, false])
     func weakReaderAtDeadline(guest: Bool, lateFinal: Bool) async throws {
+        try await checkDeadline(guest: guest, lateFinal: lateFinal, lateWindow: false)
+    }
+
+    @Test("A provisional caption waits when the next voice sample has not arrived", arguments: [true, false])
+    func provisionalReader(guest: Bool) async throws {
+        try await checkDeadline(guest: guest, lateFinal: true, lateWindow: true)
+    }
+
+    private func checkDeadline(guest: Bool, lateFinal: Bool, lateWindow: Bool) async throws {
         struct Reader: SpeakerEmbedding {
             let scores: [Float]
             var embeddingLength: Int? { 512 }
@@ -56,13 +65,21 @@ struct HiddenVoiceTurnTests {
         // At four seconds only the first two 1.5-second windows have scores.
         audio.push(Array(repeating: reader.scores[0], count: 24_000))
         audio.push(Array(repeating: reader.scores[1], count: 24_000))
-        audio.push(Array(repeating: reader.scores[2], count: 16_000))
-        try #require(await eventually { pipeline.stats.speechChunks == 3 && !pipeline.isReadingVoice })
+        if !lateWindow { audio.push(Array(repeating: reader.scores[2], count: 16_000)) }
+        let expectedChunks = lateWindow ? 2 : 3
+        try #require(await eventually { pipeline.stats.speechChunks == expectedChunks && !pipeline.isReadingVoice })
         clock.advance(HiddenVoice.longestWait)
         pipeline.commitStaleSegments()
         #expect(pipeline.segments.isEmpty)
         #expect(alerts.isEmpty)
 
+        if lateWindow {
+            clock.advance(2.1)
+            pipeline.commitStaleSegments()
+            #expect(pipeline.segments.isEmpty)
+            #expect(alerts.isEmpty)
+            audio.push(Array(repeating: reader.scores[2], count: 16_000))
+        }
         clock.advance(0.5)
         audio.push(Array(repeating: reader.scores[2], count: 8_000))
         try #require(await eventually { pipeline.stats.speechChunks == 4 && !pipeline.isReadingVoice })

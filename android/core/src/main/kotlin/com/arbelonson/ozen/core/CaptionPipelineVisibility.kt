@@ -225,11 +225,11 @@ internal class CaptionPipelineVisibility {
             )
             val possibleRepeat = unsure && unfinished && (ending || line.isProvisionalCommit) &&
                 (exact || HiddenVoiceRepeat.isPossiblePrefix(line, reference, comparedAt, allowShort))
-            // A stale prefix can cover only the first part of a reader's
-            // turn. Wait for the real end before assigning the later voice.
-            val moreSpeech = unfinished && (ending || line.isProvisionalCommit) &&
-                item.span != null && lastSpeech > item.until && gate.mayMatchReader(id)
-            if (moreSpeech && !ending && !possibleRepeat) {
+            // A guessed end can precede the next voice window. Keep a
+            // timed reader prefix private until the actual final arrives.
+            val readerPrefix = unfinished && (ending || line.isProvisionalCommit) &&
+                item.span != null && gate.mayMatchReader(id)
+            if (readerPrefix && !ending && !possibleRepeat) {
                 item.updated = false
                 continue
             }
@@ -246,7 +246,7 @@ internal class CaptionPipelineVisibility {
                 item.deadline = null
                 break
             }
-            val hide = item.matchedBeforeEdit || exact || possibleRepeat || moreSpeech || decision == HiddenVoice.Line.HIDE || unsure && inFlight
+            val hide = item.matchedBeforeEdit || exact || possibleRepeat || readerPrefix || decision == HiddenVoice.Line.HIDE || unsure && inFlight
             if (hide) withheld.add(id)
             if (!enabled || ending || line.isSettled || hide) {
                 iterator.remove()

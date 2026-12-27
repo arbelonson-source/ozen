@@ -108,14 +108,15 @@ class HiddenVoiceLiveTest {
 
     @Test
     fun `a stale prefix waits for the last voice window in a delayed final`() {
-        for (guest in listOf(false, true)) {
+        for (guest in listOf(false, true)) for (lateWindow in listOf(false, true)) {
             val last = if (guest) voice(0.25f, 0.45f, 6) else voice(0.627f, 0.50f, 5)
             marginalTurn(last) { live ->
                 repeat(2) { live.window(0.5f) }
                 live.words("Avi is", end = 48_000)
-                live.window(0.5f)
+                if (!lateWindow) live.window(0.5f)
                 live.waitMillis(6_100)
                 live.assertNothingPublished()
+                if (lateWindow) live.window(0.5f)
                 live.words("Avi is coming tomorrow", final = true, end = 72_000)
                 if (guest) {
                     assertEquals("Avi is coming tomorrow", live.pipeline.segments.single().text)
