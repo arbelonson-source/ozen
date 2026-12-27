@@ -2073,22 +2073,24 @@ public final class LiveCaptionViewModel {
     }
 
     public var backupOfferMegabytes: Int {
-        let size = backupModelOption?.sizeMB ?? 0
-        return BackupModel.sizeToOffer(status: backupModelStatus, modelMegabytes: size) ?? size
+        guard let option = backupModelOption else { return 0 }
+        return modelStore.isInstalled(option.variant) ? BackupTokenizer.downloadMegabytes : option.sizeMB
     }
 
     public var backupModelStatus: BackupModelStatus {
         _ = backupModelChecks
         guard let option = backupModelOption else { return .notNeeded }
         let variant = option.variant
+        let needsOnlyTokenizer = modelStore.isInstalled(variant)
         return BackupModel.status(
             engine: settings.engine,
             installed: modelStore.isBackupReady(variant),
-            sizeMegabytes: option.sizeMB,
+            sizeMegabytes: needsOnlyTokenizer ? BackupTokenizer.downloadMegabytes : option.sizeMB,
             downloading: backupModelVariant == variant ? backupModelProgress : nil,
             failed: backupModelFailedVariant == variant,
             shortfallMegabytes: StorageSpaceGate.shortfallMegabytes(
-                downloadMegabytes: option.remainingInstallMegabytes(onDiskBytes: modelStore.sizeOnDisk(of: variant)),
+                downloadMegabytes: needsOnlyTokenizer ? BackupTokenizer.downloadMegabytes :
+                    option.remainingInstallMegabytes(onDiskBytes: modelStore.sizeOnDisk(of: variant)),
                 availableBytes: DeviceStorage.availableBytes()
             ),
             network: pipeline.networkConditions,

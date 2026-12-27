@@ -44,7 +44,9 @@ struct LiveCaptionViewModelTests {
         }
         store.markComplete(variant: variant)
         #expect(store.isInstalled(variant))
+        #expect(viewModel.backupOfferMegabytes == 3)
         #expect(viewModel.backupModelStatus != .ready)
+        if case .missing(let size) = viewModel.backupModelStatus { #expect(size == 3) }
         let tokenizer = try #require(BackupTokenizer(variant: variant, cache: base, model: store.folder(for: variant)))
         let folder = base.appendingPathComponent("models/openai/whisper-\(tokenizer.family)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -57,6 +59,7 @@ struct LiveCaptionViewModelTests {
         #expect(reopened.backupModelStatus == .ready)
         try FileManager.default.removeItem(at: folder.appendingPathComponent("tokenizer_config.json"))
         #expect(reopened.backupModelStatus != .ready)
+        #expect(reopened.backupOfferMegabytes == 3)
     }
 
     @Test("on a device that can't vibrate, the buzz for her name or for talk resuming becomes a flash every screen shows; a sound flashes by itself, and a device that buzzes gets none")

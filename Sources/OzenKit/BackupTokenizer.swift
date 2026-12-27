@@ -1,6 +1,7 @@
 import Foundation
 
 public struct BackupTokenizer: Sendable {
+    public static let downloadMegabytes = 3
     public let family: String
     private let directory: URL
     private let loadedModel: URL

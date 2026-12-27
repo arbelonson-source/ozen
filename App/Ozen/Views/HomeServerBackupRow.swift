@@ -51,7 +51,7 @@ struct HomeServerBackupRow: View {
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
         } message: {
-            Text(tr("גודל המודל הוא בערך %1. הורדה בחבילת הגלישה עלולה לעלות כסף או לגמור את נפח הגלישה.", "The model is about %1. Over cellular data this can cost money or use up your data plan.", args: ["\(PhasePresentation.sizeText(megabytes: viewModel.backupModelOption?.sizeMB ?? 0))"]))
+            Text(tr("גודל ההורדה הוא בערך %1. הורדה בחבילת הגלישה עלולה לעלות כסף או לגמור את נפח הגלישה.", "The download is about %1. Over cellular data this can cost money or use up your data plan.", args: ["\(PhasePresentation.sizeText(megabytes: viewModel.backupOfferMegabytes))"]))
         }
         .onChange(of: status) { previous, now in
             guard BackupModel.announces(now, after: previous), let text = Self.message(now) else { return }
