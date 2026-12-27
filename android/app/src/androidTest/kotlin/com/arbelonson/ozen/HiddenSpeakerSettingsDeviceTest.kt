@@ -22,11 +22,18 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -119,7 +126,18 @@ class HiddenSpeakerSettingsDeviceTest {
     private fun hide(name: String) = compose.onNodeWithTag("hideSpeaker:$name")
         .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
-        .assert(hasContentDescription("$name — Don't caption this person"))
+        .assert(hasContentDescription("\u2068$name\u2069 — Don't caption this person"))
+
+    @Test
+    fun aRightToLeftNameStaysIntactWhenTheSwitchIsInEnglish() {
+        val reader = profile("דנה 2", 0)
+        save(reader)
+        withSpeakers { _, _ ->
+            hide(reader.name).assertIsOff().performClick()
+            hide(reader.name).assertIsOn()
+        }
+        assertEquals(listOf(reader.copy(hidden = true)), settings().current.value.speakerProfiles)
+    }
 
     @Test
     fun oneSwitchCoversEveryPrintAndRemembersBothChoicesAcrossSessions() {
@@ -161,6 +179,36 @@ class HiddenSpeakerSettingsDeviceTest {
             hide("Dana").assertIsOff().assertIsNotEnabled()
         }
         assertTrue(settings().current.value.speakerProfiles.none { it.hidden })
+    }
+
+    @Test
+    fun renamingKeepsHidingAndAMixedMergeExplainsItWillTurnOff() {
+        val reader = profile("Reader", 0).copy(hidden = true)
+        // Dani was already merged. The first print alone would wrongly suggest both people are hidden.
+        val first = profile("Dani", 1).copy(hidden = true)
+        val second = profile("Dani", 2)
+        save(reader, first, second)
+        withSpeakers { _, holder ->
+            val save = compose.onNode(hasText("Save") and hasAnyAncestor(isDialog()))
+            fun rename(from: String, to: String) {
+                compose.onNodeWithText(from).performScrollTo().performClick()
+                compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextReplacement(to)
+                save.performClick()
+            }
+            rename("Reader", "Dana")
+            hide("Dana").assertIsOn()
+            hide("Dani").assertIsOff()
+            rename("Dana", "dani")
+            val merge = isDialog() and hasAnyDescendant(hasText("Merge"))
+            compose.onNode(hasText("Don't caption this person — Off", substring = true) and hasAnyAncestor(merge)).assertIsDisplayed()
+            compose.onNode(hasText("Cancel") and hasAnyAncestor(merge)).performClick()
+            assertEquals(listOf(reader.copy(name = "Dana"), first, second), holder.current.value.speakerProfiles)
+            save.performClick()
+            compose.onNode(hasText("Merge") and hasAnyAncestor(merge)).performClick()
+            hide("Dani").assertIsOff()
+            compose.onNodeWithTag("hideSpeaker:Dana").assertDoesNotExist()
+        }
+        assertEquals(listOf(reader.copy(name = "Dani"), first, second), settings().current.value.speakerProfiles)
     }
 
     @Test

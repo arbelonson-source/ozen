@@ -157,12 +157,12 @@ struct NameSpeakerSheet: View {
     /// save and close at once, and a near-miss on the next row filed this
     /// voice under the wrong person, with deleting that person the only way
     /// back; Save still commits it.
-    private func savedChoice(_ speaker: SavedSpeaker, chosen: Bool) -> some View {
+    private func savedChoice<Title: View>(_ speaker: SavedSpeaker, @ViewBuilder title: () -> Title) -> some View {
         Button {
             name = speaker.name
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Label(speaker.name, systemImage: chosen ? "checkmark.circle.fill" : "person.wave.2")
+                title()
                 if speaker.isHidden {
                     Text(hiddenStatus)
                         .font(.footnote)
@@ -170,10 +170,10 @@ struct NameSpeakerSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .multilineTextAlignment(.leading)
         }
         .accessibilityLabel(Text(verbatim: speaker.name))
         .accessibilityValue(Text(verbatim: speaker.isHidden ? hiddenStatus : ""))
-        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
     var body: some View {
@@ -224,7 +224,12 @@ struct NameSpeakerSheet: View {
                 if segment.speakerClusterID != nil, !speakers.isEmpty {
                     Section(tr("דוברים שמורים", "Saved speakers")) {
                         ForEach(speakers) { speaker in
-                            savedChoice(speaker, chosen: speaker.name == chosenName)
+                            let saved = speaker.name
+                            let chosen = saved == chosenName
+                            savedChoice(speaker) {
+                                Label(saved, systemImage: chosen ? "checkmark.circle.fill" : "person.wave.2")
+                            }
+                            .accessibilityAddTraits(chosen ? .isSelected : [])
                         }
                     }
                 }

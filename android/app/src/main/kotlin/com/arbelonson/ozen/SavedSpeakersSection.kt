@@ -131,6 +131,7 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked ->
         if (picked.isNotEmpty()) RecordingImports.start(speakers, picked)
     }
+    val savedSpeakers = remember(profiles) { SavedSpeaker.grouping(profiles) }
     if (profiles.isNotEmpty()) {
         val usableIDs = remember(profiles) {
             profiles.filter { profile ->
@@ -140,7 +141,7 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
             }.mapTo(HashSet()) { it.id }
         }
         SettingsGroup {
-            for (speaker in SavedSpeaker.grouping(profiles)) {
+            for (speaker in savedSpeakers) {
                 item {
                     SavedSpeakerControls(
                         speaker, speakers,
@@ -191,7 +192,7 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
     renaming?.let { name ->
         RenameSpeakerDialog(
             name,
-            savedNames = profiles.map { it.name },
+            savedSpeakers = savedSpeakers,
             onRename = { newName ->
                 renaming = null
                 speakers.renameSpeaker(name, newName)
@@ -216,6 +217,8 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
         )
     }
 }
+
+private fun hideSpeakerTitle() = tr("לא להציג בכתוביות את המילים של האדם הזה", "Don't caption this person")
 
 @Composable
 private fun SavedSpeakerControls(
@@ -265,21 +268,21 @@ private fun SavedSpeakerControls(
             if (!largeText) delete()
         }
         if (largeText) Row(Modifier.align(Alignment.End).padding(end = 8.dp)) { delete() }
-        val hide = tr("לא להציג בכתוביות את המילים של האדם הזה", "Don't caption this person")
+        val hide = hideSpeakerTitle()
         SettingSwitchRow(
             title = hide,
             checked = speaker.isHidden,
             onCheckedChange = { hidden ->
                 if (!hidden || !needsRecording) speakers.setSpeakerHidden(name, hidden)
             },
-            modifier = Modifier.testTag("hideSpeaker:$name").semantics { contentDescription = "$name — $hide" },
+            modifier = Modifier.testTag("hideSpeaker:$name").semantics { contentDescription = "\u2068$name\u2069 — $hide" },
             enabled = !needsRecording || speaker.isHidden,
         )
     }
 }
 
 @Composable
-private fun RenameSpeakerDialog(name: String, savedNames: List<String>, onRename: (String) -> Unit, onDismiss: () -> Unit) {
+private fun RenameSpeakerDialog(name: String, savedSpeakers: List<SavedSpeaker>, onRename: (String) -> Unit, onDismiss: () -> Unit) {
     var draft by rememberSaveable(name) { mutableStateOf(name) }
     var merging by rememberSaveable(name) { mutableStateOf<String?>(null) }
     AlertDialog(
@@ -294,7 +297,7 @@ private fun RenameSpeakerDialog(name: String, savedNames: List<String>, onRename
         confirmButton = {
             TextButton(
                 onClick = {
-                    val target = SavedPersonMerge.target(name, draft, savedNames)
+                    val target = SavedPersonMerge.target(name, draft, savedSpeakers.map { it.name })
                     if (target == null) onRename(draft) else merging = target
                 },
             ) { Text(tr("שמירה", "Save")) }
@@ -303,10 +306,14 @@ private fun RenameSpeakerDialog(name: String, savedNames: List<String>, onRename
     )
     merging?.let { target ->
         val (question, explanation) = SavedPersonMerge.question(target)
+        val pair = savedSpeakers.filter { it.name == name || it.name == target }
+        val message = if (pair.any { it.isHidden } && pair.any { !it.isHidden }) {
+            "$explanation\n\n${hideSpeakerTitle()} — ${tr("כבוי", "Off")}"
+        } else explanation
         AlertDialog(
             onDismissRequest = { merging = null },
             title = { Text(question) },
-            text = { DialogText(explanation) },
+            text = { DialogText(message) },
             confirmButton = { TextButton(onClick = { merging = null; onRename(target) }) { Text(tr("מיזוג", "Merge")) } },
             dismissButton = { TextButton(onClick = { merging = null }) { Text(tr("ביטול", "Cancel")) } },
         )

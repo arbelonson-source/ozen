@@ -268,7 +268,7 @@ struct SettingsView: View {
                     mergeQuestion = nil
                 }
             } message: {
-                Text(SavedPersonMerge.question(mergingInto: mergeQuestion?.target ?? "").message)
+                Text(speakerMergeExplanation)
             }
             .confirmationDialog(
                 tr("למחוק את %1 מהדוברים השמורים?", "Delete %1 from saved speakers?", args: ["\(pendingSpeakerRemoval ?? "")"]),
@@ -1498,6 +1498,24 @@ struct SettingsView: View {
 
     // MARK: - Speakers
 
+    private static var hideSpeakerTitle: String {
+        tr("לא להציג בכתוביות את המילים של האדם הזה", "Don't caption this person")
+    }
+
+    private var speakerMergeExplanation: String {
+        guard let mergeQuestion else { return "" }
+        return Self.speakerMergeMessage(from: mergeQuestion.profile.id, into: mergeQuestion.target, profiles: viewModel.settings.speakerProfiles)
+    }
+
+    static func speakerMergeMessage(from id: UUID, into target: String, profiles: [SpeakerProfile]) -> String {
+        let message = SavedPersonMerge.question(mergingInto: target).message
+        let speakers = SavedSpeaker.grouping(profiles)
+        guard let source = speakers.first(where: { $0.profileIDs.contains(id) }),
+              let destination = speakers.first(where: { $0.name == target }),
+              source.isHidden != destination.isHidden else { return message }
+        return message + "\n\n" + hideSpeakerTitle + " — " + tr("כבוי", "Off")
+    }
+
     private var hiddenSpeakerNote: String {
         tr("כשהאפשרות מופעלת, הכתוביות מתעכבות מעט בזמן זיהוי הקול. הזיהוי עלול לטעות.", "When this is on, captions wait briefly for a voice match. Ozen can mistake one voice for another.")
     }
@@ -1518,7 +1536,7 @@ struct SettingsView: View {
 
     private func savedSpeakerRow(_ speaker: SavedSpeaker) -> some View {
         let recordingNote = speakerRecordingNote(for: speaker)
-        let title = tr("לא להציג בכתוביות את המילים של האדם הזה", "Don't caption this person")
+        let title = Self.hideSpeakerTitle
         return VStack(alignment: .leading, spacing: 4) {
             Button {
                 renameText = speaker.name
@@ -1555,7 +1573,7 @@ struct SettingsView: View {
             }
             .frame(minHeight: 44)
             .disabled(recordingNote != nil && !speaker.isHidden)
-            .accessibilityLabel(Text(verbatim: "\(speaker.name) — \(title)"))
+            .accessibilityLabel(Text(verbatim: "\u{2068}\(speaker.name)\u{2069} — \(title)"))
             .accessibilityHint(recordingNote ?? hiddenSpeakerNote)
             .accessibilityIdentifier("hideSpeakerToggle-\(speaker.name)")
         }

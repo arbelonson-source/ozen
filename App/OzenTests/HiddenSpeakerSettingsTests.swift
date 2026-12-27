@@ -150,6 +150,33 @@ struct HiddenSpeakerSettingsTests {
         }
     }
 
+    @Test("A merge warns in either direction only when the two speakers have different caption settings")
+    func mergeExplainsWhenHidingTurnsOff() {
+        let reader = SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)
+        let other = SpeakerProfile(name: "Dana", embedding: [0, 1, 0], hidden: true)
+        let mixed = SpeakerProfile(name: "Dana ", embedding: [0, 0, 1], hidden: true)
+        let guest = SpeakerProfile(name: "Guest", embedding: [0, 1, 0])
+        let profiles = [reader, other, mixed, SpeakerProfile(name: mixed.name, embedding: [1, 1, 0]), guest]
+        func message(_ source: SpeakerProfile, _ target: String) -> String {
+            SettingsView.speakerMergeMessage(from: source.id, into: target, profiles: profiles)
+        }
+
+        Localization.$override.withValue(.english) {
+            let off = "\n\nDon't caption this person — Off"
+            let dana = SavedPersonMerge.question(mergingInto: "Dana").message
+            #expect(message(reader, mixed.name) == dana + off)
+            #expect(message(mixed, reader.name) == SavedPersonMerge.question(mergingInto: reader.name).message + off)
+            #expect(message(reader, other.name) == dana)
+            #expect(message(guest, mixed.name) == dana)
+            #expect(message(reader, "reader") == SavedPersonMerge.question(mergingInto: "reader").message)
+            let removed = SpeakerProfile(name: reader.name, embedding: [1, 0, 0], hidden: true)
+            #expect(message(removed, mixed.name) == dana)
+        }
+        Localization.$override.withValue(.hebrew) {
+            #expect(message(reader, guest.name).hasSuffix("\n\nלא להציג בכתוביות את המילים של האדם הזה — כבוי"))
+        }
+    }
+
     @Test("A merged speaker stays visible until all the recordings are explicitly hidden")
     func mixedMergeKeepsGuestVisible() throws {
         defer { try? FileManager.default.removeItem(at: file) }
