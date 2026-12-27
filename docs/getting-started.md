@@ -382,7 +382,9 @@ If the switch is dimmed or Ozen often misses the reader’s voice,
 choose **Add speaker** again and use the same name. A second sample
 in the room where you use captions can help. Under the reader’s name, turn on
 **Don't caption this person**. It starts off for each person. Ozen remembers
-the choice for all the recordings under that name.
+the choice for all the recordings under that name. If you merge two
+people with different settings, the switch turns off for the combined
+voice. Check it again after the merge.
 
 Try a short sentence with one other person. Wait for the words to
 appear, then have the reader say them aloud once. The first caption
