@@ -83,12 +83,12 @@ struct CloudSilenceGateTests {
     }
 
     @Test("speech that starts in the last few milliseconds still goes with its lead-in")
-    func startsInTheRemainder() {
+    func startsInTheRemainder() throws {
         var pieces = CloudAudioFrames()
         _ = feed(&pieces, seconds: 12, level: 0)
         #expect(pieces.add((0..<400).map { $0 % 2 == 0 ? 0.2 : -0.2 }).isEmpty)
         let last = pieces.finish() ?? []
-        #expect(last.count >= 800 + CloudSpeechEngine.sampleRate * 3 / 10)
+        try #require(last.count >= 800 + CloudSpeechEngine.sampleRate * 3 / 10)
         #expect(last.count <= CloudAudioFrames.longest)
         #expect(last.filter { $0 != 0 }.count == 400)
         #expect(last[last.count - 800] == 0.2)

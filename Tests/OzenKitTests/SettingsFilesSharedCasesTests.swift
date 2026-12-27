@@ -110,7 +110,7 @@ struct SettingsFilesSharedCasesTests {
         let defaults = table["defaults"] as! [String: Any]
         let cases = table["cases"] as! [[String: Any]]
         var failures: [String] = []
-        #expect(rawFiles.count == cases.count)
+        try #require(rawFiles.count == cases.count)
         for (index, item) in cases.enumerated() {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-settings-files-\(UUID())", isDirectory: true)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -138,7 +138,7 @@ struct SettingsFilesSharedCasesTests {
         let table = try JSONSerialization.jsonObject(with: source) as! [String: Any]
         let cases = table["cases"] as! [[String: Any]]
         let rawFiles = Self.rawFiles(in: source)
-        #expect(rawFiles.count == cases.count)
+        try #require(rawFiles.count == cases.count)
         for (index, item) in cases.enumerated() where item["file"] != nil {
             let data = try #require(rawFiles[index], "\(item["note"] as! String)")
             let again = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
