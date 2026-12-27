@@ -255,7 +255,7 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
         app.settings.change { it.spokenLanguage = UILanguage.Amharic }
         val settings = app.settings.current.value
         show {
-            OnboardingScreen(settings, true, true, true, {}, {}, {}, {}, {}, FakePhoneModels(app.settings), {}, {}, {})
+            OnboardingScreen(settings, true, true, true, {}, {}, {}, {}, {}, FakePhoneModels(app.settings), {}, {}, {}, onFontSize = {})
         }
         val title = tr("מודל הדיבור", "The speech model")
         for (turn in 0 until 8) {

@@ -13,13 +13,9 @@ struct DiagnosticsView: View {
     @State private var journalLines: [String] = []
     @State private var hasMarkedLines = false
     @State private var problemClips: [URL] = []
-    /// Built once on appearing, and again right before it's actually sent
-    /// or copied, rather than on every body evaluation: this screen also
-    /// shows a live `inputLevel` meter that updates ~20 times a second
-    /// while listening, and `report` joins hundreds of lines from
-    /// `eventLog` and the journal, which is wasted work to redo on each of
-    /// those ticks when nobody has asked to see the report itself.
-    @State private var reportText = ""
+    /// Use the report's disk checks for the on-screen rows too. Checking
+    /// the tokenizer reads and parses its whole file.
+    @State private var report = ReportState()
     @State private var reportSentHome: Bool?
     @State private var sendingHome = false
     /// Whether iOS lets Ozen show notifications at all. The last send's
@@ -46,22 +42,23 @@ struct DiagnosticsView: View {
     var body: some View {
         Form {
             Section {
-                ShareLink(item: reportText, subject: Text(tr("דוח אבחון של אוזן", "Ozen diagnostics report"))) {
+                ShareLink(item: report.text, subject: Text(tr("דוח אבחון של אוזן", "Ozen diagnostics report"))) {
                     Label(tr("שליחת הדוח", "Send report"), systemImage: "square.and.arrow.up")
                 }
+                .disabled(!report.canShare)
                 Button {
-                    reportText = report
-                    UIPasteboard.general.string = reportText
+                    refreshReport()
+                    UIPasteboard.general.string = report.text
                     copied = true
                 } label: {
                     Label(copied ? tr("הועתק", "Copied") : tr("העתקת הדוח", "Copy report"), systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
                 if viewModel.canSendReportToHomeServer {
                     Button {
-                        reportText = report
+                        refreshReport()
                         sendingHome = true
                         Task {
-                            reportSentHome = await viewModel.sendReportToHomeServer(reportText)
+                            reportSentHome = await viewModel.sendReportToHomeServer(report.text)
                             sendingHome = false
                         }
                     } label: {
@@ -86,51 +83,19 @@ struct DiagnosticsView: View {
 
             Section(tr("מצב", "Status")) {
                 DiagnosticsRow(tr("שלב", "Stage"), stageText)
+                if let failure = viewModel.phase.failure {
+                    DiagnosticsRow(tr("פרטי תקלה", "Failure details"), failure.detail)
+                }
                 DiagnosticsRow(tr("מנוע פעיל", "Active engine"), viewModel.pipeline.activeEngineKind?.displayName ?? "—")
                 DiagnosticsRow(tr("מודל Whisper", "Whisper model"), identifier: "diagnosticsWhisperModel", modelName)
                 DiagnosticsRow(tr("שפה", "Language"), Localization.language.name(ofLanguageCode: viewModel.settings.languageCode))
-                if let failure = viewModel.phase.failure {
-                    LabeledContent(tr("פרטי תקלה", "Failure details")) {
-                        Text(failure.detail)
-                            .font(.caption)
-                            .multilineTextAlignment(.leading)
-                    }
-                }
             }
 
-            Section(tr("אודיו", "Audio")) {
-                DiagnosticsRow(tr("מיקרופון נבחר", "Selected microphone"), viewModel.selectedInput?.portName ?? "—")
-                DiagnosticsRow(tr("מיקרופונים זמינים", "Available microphones"), "\(viewModel.availableInputs.count)")
-                ForEach(viewModel.availableInputs) { input in
-                    Text("\(input.portName) · \(MicPickerView.typeName(for: input.portType))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                DiagnosticsRow(tr("עוצמה עכשיו", "Level now"), String(format: "%.0f%%", viewModel.inputLevel * 100))
-                    .wantsLiveInputLevel()
-                DiagnosticsRow(tr("חבילות אודיו", "Audio chunks"), "\(viewModel.stats.audioChunksReceived)")
-                DiagnosticsRow(tr("שניות אודיו", "Audio seconds"), NumberText.decimal(viewModel.stats.audioSecondsReceived, places: 1))
-                DiagnosticsRow(tr("החלפות מיקרופון", "Microphone changes"), "\(viewModel.stats.inputChanges)")
-                DiagnosticsRow(tr("תקיעות מיקרופון", "Microphone stalls"), "\(viewModel.stats.audioStalls)")
-                DiagnosticsRow(tr("רמות קול (dBFS)", "Sound levels (dBFS)"), Self.levelsText(viewModel.stats.inputLevels))
-                DiagnosticsRow(tr("נשמע כדיבור", "Sounded like speech"), viewModel.stats.speechShare.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
-                DiagnosticsRow(tr("זיהוי צלילים", "Sound detection"), viewModel.stats.soundDetectionRunning ? tr("פועל", "Running") : (viewModel.isListening ? tr("נעצר", "Stopped") : "—"))
-            }
+            DiagnosticsAudioSection(viewModel: viewModel)
 
             nearMissesSection
 
-            Section(tr("תמלול", "Transcription")) {
-                DiagnosticsRow(tr("עדכונים מהמנוע", "Updates from engine"), "\(viewModel.stats.tokensReceived)")
-                DiagnosticsRow(tr("שורות שנסגרו", "Lines closed"), "\(viewModel.stats.segmentsCommitted)")
-                DiagnosticsRow(tr("שורות על המסך", "Lines on screen"), "\(viewModel.segments.count)")
-                DiagnosticsRow(tr("עיכוב בכתוביות", "Caption lag"), viewModel.stats.captionLagSeconds.map { tr("%1 שנ׳", "%1 s", args: ["\(NumberText.decimal($0, places: 1))"]) } ?? "—")
-                DiagnosticsRow(tr("הפעלות מחדש", "Restarts"), "\(viewModel.stats.engineRestarts)")
-                DiagnosticsRow(tr("דוברים שזוהו", "Speakers identified"), "\(viewModel.pipeline.speakerClusters.count)")
-                DiagnosticsRow(tr("דוברים חדשים מאז שהאפליקציה נפתחה", "New speakers since the app opened"), "\(viewModel.stats.speakerClustersOpened)")
-                if let started = viewModel.stats.sessionStartedAt {
-                    DiagnosticsRow(tr("ההאזנה התחילה", "Listening started"), Date(timeIntervalSince1970: started).formatted(inAppLanguage: .omitted, time: .standard))
-                }
-            }
+            DiagnosticsTranscriptionSection(viewModel: viewModel)
 
             Section(tr("התאוששות", "Recovery")) {
                 DiagnosticsRow(tr("ניסיון חוזר אוטומטי", "Automatic retry"), retryText)
@@ -143,16 +108,13 @@ struct DiagnosticsView: View {
             }
 
             Section {
-                let lines = viewModel.pipeline.eventLog.reportLines(utcOffsetAt: DiagnosticsReport.utcOffset(at:))
-                if lines.isEmpty {
+                let events = viewModel.pipeline.eventLog.events.suffix(12)
+                if events.isEmpty {
                     Text(tr("עוד לא קרה כלום", "Nothing has happened yet"))
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(Array(lines.suffix(12).reversed().enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.caption.monospaced())
-                            .environment(\.layoutDirection, .leftToRight)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(Array(events.reversed().enumerated()), id: \.offset) { _, event in
+                        logLine(event.reportLine(utcOffsetSeconds: DiagnosticsReport.utcOffset(at: event.at)))
                     }
                 }
             } header: {
@@ -166,21 +128,18 @@ struct DiagnosticsView: View {
                     viewModel.markProblem()
                     reloadJournal()
                     problemClips = viewModel.problemAudio?.clips() ?? []
-                    reportText = report
+                    refreshReport()
                 } label: {
                     Label(tr("לסמן בעיה עכשיו", "Mark a problem now"), systemImage: "exclamationmark.bubble")
                 }
                 ForEach(Array(journalLines.suffix(15).reversed().enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(.caption.monospaced())
-                        .environment(\.layoutDirection, .leftToRight)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    logLine(line)
                 }
                 if hasMarkedLines {
                     Button(role: .destructive) {
                         viewModel.deleteMarkedCaptionLines()
                         reloadJournal()
-                        reportText = report
+                        refreshReport()
                     } label: {
                         Label(tr("מחיקת שורות הכתוביות שנשמרו כאן", "Delete the caption lines kept here"), systemImage: "trash")
                     }
@@ -212,8 +171,8 @@ struct DiagnosticsView: View {
             }
 
             Section(tr("מודל ומילים", "Model and words")) {
-                DiagnosticsRow(tr("מצב המודל", "Model state"), Self.describe(modelState))
-                DiagnosticsRow(tr("טוקנייזר שמור", "Tokenizer cached"), store.hasCachedTokenizer() ? tr("כן", "Yes") : tr("לא (צריך אינטרנט פעם אחת)", "No (needs internet once)"))
+                DiagnosticsRow(tr("מצב המודל", "Model state"), report.modelState.map { Self.describe($0) } ?? "—")
+                DiagnosticsRow(tr("טוקנייזר שמור", "Tokenizer cached"), report.tokenizerCached.map { $0 ? tr("כן", "Yes") : tr("לא (צריך אינטרנט פעם אחת)", "No (needs internet once)") } ?? "—")
                 DiagnosticsRow(tr("שמות ומילים", "Names and words"), "\(viewModel.vocabulary.count)")
                 DiagnosticsRow(tr("התראות על מילים", "Word alerts"), "\(viewModel.settings.keywordAlerts.filter(\.isEnabled).count)")
             }
@@ -233,9 +192,10 @@ struct DiagnosticsView: View {
         .task {
             reloadJournal()
             problemClips = viewModel.problemAudio?.clips() ?? []
+            loadLocalChecks()
             notificationReach = await AlertNotifier.shared.reach()
             builtInRecognition = await AppleSpeechEngine.onDeviceReport(languageCodes: ["he", viewModel.settings.languageCode])
-            reportText = report
+            assembleReport()
             // "Send report" shares this text as it stands: kept current
             // while the screen is open, not frozen at the moment it opened.
             // The journal and the notification answer too, less often:
@@ -248,7 +208,7 @@ struct DiagnosticsView: View {
                     reloadJournal()
                     notificationReach = await AlertNotifier.shared.reach()
                 }
-                reportText = report
+                refreshReport()
             }
         }
         .accessibilityIdentifier("diagnosticsScreen")
@@ -277,8 +237,12 @@ struct DiagnosticsView: View {
         return WhisperModelCatalog.option(for: variant)?.displayName ?? variant
     }
 
-    private var modelState: ModelFolderState {
-        store.state(of: viewModel.settings.whisperModelVariant)
+    private func logLine(_ line: String) -> some View {
+        Text(line)
+            .font(.subheadline.monospaced())
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .environment(\.layoutDirection, .leftToRight)
     }
 
     private var notificationsText: String {
@@ -330,8 +294,31 @@ struct DiagnosticsView: View {
         }
     }
 
-    private var report: String {
-        DiagnosticsReport(viewModel: viewModel, journalLines: journalLines, notificationReach: notificationReach, modelState: modelState, tokenizerCached: store.hasCachedTokenizer(), builtInRecognition: builtInRecognition).text
+    @MainActor
+    struct ReportState {
+        var modelState: ModelFolderState?
+        var tokenizerCached: Bool?
+        private(set) var text = ""
+        var canShare: Bool { !text.isEmpty }
+
+        mutating func assemble(viewModel: LiveCaptionViewModel, journalLines: [String], notificationReach: NotificationReach?, builtInRecognition: String?) {
+            guard let modelState, let tokenizerCached else { return }
+            text = DiagnosticsReport(viewModel: viewModel, journalLines: journalLines, notificationReach: notificationReach, modelState: modelState, tokenizerCached: tokenizerCached, builtInRecognition: builtInRecognition).text
+        }
+    }
+
+    private func loadLocalChecks() {
+        report.modelState = store.state(of: viewModel.settings.whisperModelVariant)
+        report.tokenizerCached = store.hasCachedTokenizer()
+    }
+
+    private func assembleReport() {
+        report.assemble(viewModel: viewModel, journalLines: journalLines, notificationReach: notificationReach, builtInRecognition: builtInRecognition)
+    }
+
+    private func refreshReport() {
+        loadLocalChecks()
+        assembleReport()
     }
 
     /// Alert sounds the classifier heard, but not surely enough to alert:
@@ -366,9 +353,64 @@ struct DiagnosticsView: View {
     }
 }
 
-/// A label with its value. At the largest text sizes the two side by side
-/// left the value a narrow column that broke words mid-way, so there the
-/// value goes under the label, as wide as the row.
+// Only these sections need to redraw on every audio chunk. The level
+// changes even more frequently and has its own observation scope.
+private struct DiagnosticsAudioSection: View {
+    let viewModel: LiveCaptionViewModel
+
+    var body: some View {
+        let stats = viewModel.stats
+        Section(tr("אודיו", "Audio")) {
+            DiagnosticsRow(tr("מיקרופון נבחר", "Selected microphone"), viewModel.selectedInput?.portName ?? "—")
+            DiagnosticsLevelRow(viewModel: viewModel)
+            DiagnosticsRow(tr("מיקרופונים זמינים", "Available microphones"), "\(viewModel.availableInputs.count)")
+            ForEach(viewModel.availableInputs) { input in
+                Text("\(input.portName) · \(MicPickerView.typeName(for: input.portType))")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            DiagnosticsRow(tr("חבילות אודיו", "Audio chunks"), "\(stats.audioChunksReceived)")
+            DiagnosticsRow(tr("שניות אודיו", "Audio seconds"), NumberText.decimal(stats.audioSecondsReceived, places: 1))
+            DiagnosticsRow(tr("החלפות מיקרופון", "Microphone changes"), "\(stats.inputChanges)")
+            DiagnosticsRow(tr("תקיעות מיקרופון", "Microphone stalls"), "\(stats.audioStalls)")
+            DiagnosticsRow(tr("רמות קול (dBFS)", "Sound levels (dBFS)"), DiagnosticsView.levelsText(stats.inputLevels))
+            DiagnosticsRow(tr("נשמע כדיבור", "Sounded like speech"), stats.speechShare.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
+            DiagnosticsRow(tr("זיהוי צלילים", "Sound detection"), stats.soundDetectionRunning ? tr("פועל", "Running") : (viewModel.isListening ? tr("נעצר", "Stopped") : "—"))
+        }
+    }
+}
+
+private struct DiagnosticsLevelRow: View {
+    let viewModel: LiveCaptionViewModel
+
+    var body: some View {
+        DiagnosticsRow(tr("עוצמה עכשיו", "Level now"), String(format: "%.0f%%", viewModel.inputLevel * 100))
+            .wantsLiveInputLevel()
+    }
+}
+
+private struct DiagnosticsTranscriptionSection: View {
+    let viewModel: LiveCaptionViewModel
+
+    var body: some View {
+        let stats = viewModel.stats
+        Section(tr("תמלול", "Transcription")) {
+            DiagnosticsRow(tr("עדכונים מהמנוע", "Updates from engine"), "\(stats.tokensReceived)")
+            DiagnosticsRow(tr("שורות שנסגרו", "Lines closed"), "\(stats.segmentsCommitted)")
+            DiagnosticsRow(tr("שורות על המסך", "Lines on screen"), "\(viewModel.segments.count)")
+            DiagnosticsRow(tr("עיכוב בכתוביות", "Caption lag"), stats.captionLagSeconds.map { tr("%1 שנ׳", "%1 s", args: ["\(NumberText.decimal($0, places: 1))"]) } ?? "—")
+            DiagnosticsRow(tr("הפעלות מחדש", "Restarts"), "\(stats.engineRestarts)")
+            DiagnosticsRow(tr("דוברים שזוהו", "Speakers identified"), "\(viewModel.pipeline.speakerClusters.count)")
+            DiagnosticsRow(tr("דוברים חדשים מאז שהאפליקציה נפתחה", "New speakers since the app opened"), "\(stats.speakerClustersOpened)")
+            if let started = stats.sessionStartedAt {
+                DiagnosticsRow(tr("ההאזנה התחילה", "Listening started"), Date(timeIntervalSince1970: started).formatted(inAppLanguage: .omitted, time: .standard))
+            }
+        }
+    }
+}
+
+/// Use both columns only when both strings fit. Long errors and large text
+/// get the full row width for the reading.
 private struct DiagnosticsRow: View {
     let label: String
     let value: String
@@ -381,26 +423,40 @@ private struct DiagnosticsRow: View {
         self.identifier = identifier
     }
 
+    private var labelText: some View {
+        Text(label)
+            .accessibilityIdentifier(identifier.map { $0 + "Label" } ?? "")
+    }
+
+    private var valueText: some View {
+        Text(value)
+            .fontWeight(.medium)
+            .monospacedDigit()
+            .foregroundStyle(.primary)
+            .textSelection(.enabled)
+            .accessibilityIdentifier(identifier.map { $0 + "Value" } ?? "")
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            labelText.accessibilitySortPriority(1)
+            valueText
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var body: some View {
         if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(label)
-                    .accessibilityIdentifier(identifier.map { $0 + "Label" } ?? "")
-                Text(value)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier(identifier.map { $0 + "Value" } ?? "")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            stacked.accessibilityElement(children: .contain)
         } else {
-            LabeledContent {
-                Text(value)
-                    .textSelection(.enabled)
-                    .accessibilityIdentifier(identifier.map { $0 + "Value" } ?? "")
-            } label: {
-                Text(label)
-                    .accessibilityIdentifier(identifier.map { $0 + "Label" } ?? "")
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    labelText.fixedSize()
+                    Spacer(minLength: 0)
+                    valueText.fixedSize()
+                }
+                stacked
             }
             // One stop: read apart, a right-to-left screen gave the value
             // before its name.

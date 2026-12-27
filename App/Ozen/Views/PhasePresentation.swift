@@ -54,6 +54,7 @@ struct PhasePresentation {
         case .pause: tr("השהיית כתוביות", "Pause captions")
         case .resume: tr("המשך כתוביות", "Continue captions")
         case .start: tr("התחלת כתוביות", "Start captions")
+        case .stopSpeaking: tr("עצירת הדיבור", "Stop speaking")
         default: nil
         }
     }
@@ -63,6 +64,7 @@ struct PhasePresentation {
         switch action {
         case .pause: "pause.fill"
         case .resume, .start: "play.fill"
+        case .stopSpeaking: "stop.fill"
         default: systemImage
         }
     }
@@ -71,6 +73,9 @@ struct PhasePresentation {
     /// button's own words now give.
     var stateDetail: String? {
         guard let detail, actionLabel != nil else { return detail }
+        if action == .stopSpeaking, let separator = detail.range(of: " · ") {
+            return String(detail[..<separator.lowerBound])
+        }
         let hints = [
             tr("הקישו כדי להשהות", "Tap to pause"),
             tr("הקישו כדי להמשיך", "Tap to continue"),
