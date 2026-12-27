@@ -223,7 +223,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 if StorageSpaceGate.isOutOfSpace(error) {
                     return Self.outOfSpace(variant: modelVariant, error: error)
                 }
-                return .unavailable(.modelDownloadFailed, "\(modelVariant): \(error)")
+                return .unavailable(EngineUnavailability(kind: .modelDownloadFailed, detail: "\(modelVariant): \(error)", connectionLost: ConnectionCutOff.isCutOff(error)))
             }
         }
 
@@ -277,7 +277,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                         return .unavailable(EngineUnavailability(
                             kind: .modelDownloadFailed,
                             detail: "\(variant): load failed (\(error)); repair download failed: \(downloadError)",
-                            modelWasRemoved: removedDamaged
+                            modelWasRemoved: removedDamaged,
+                            connectionLost: ConnectionCutOff.isCutOff(downloadError)
                         ))
                     }
                     progress(EnginePreparationProgress(stage: .loadingModel, detail: variant, isFirstTime: firstTime))
@@ -315,7 +316,11 @@ public actor WhisperKitEngine: TranscriptionEngine {
             // load. Offline at that moment is a connection problem, and
             // saying "model broken" would send the user the wrong way.
             if !store.hasCachedTokenizer() {
-                return .unavailable(.modelDownloadFailed, "\(modelVariant): first load needs the internet once to fetch the tokenizer: \(error)")
+                return .unavailable(EngineUnavailability(
+                    kind: .modelDownloadFailed,
+                    detail: "\(modelVariant): first load needs the internet once to fetch the tokenizer: \(error)",
+                    connectionLost: ConnectionCutOff.isCutOff(error)
+                ))
             }
             return .unavailable(.modelLoadFailed, "\(modelVariant): \(error)")
         }
