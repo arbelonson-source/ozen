@@ -444,6 +444,10 @@ struct LiveCaptionView: View {
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
+            if let message = viewModel.helperMessageURL {
+                HelperMessageButton(message: message)
+                    .transition(.banner(from: .top, reduceMotion: reduceMotion))
+            }
             if viewModel.showsHomeServerUpdateBanner {
                 HomeServerUpdateBanner(claim: viewModel.claimHomeServerUpdateAnnouncement, behindSettings: showingSettings) {
                     withAnimation(reduceMotion ? nil : .default) { viewModel.dismissHomeServerUpdate() }

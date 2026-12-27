@@ -440,6 +440,7 @@ fun SettingsScreen(
                     SpeechSection(current.speechRate, onRate = { rate -> settings.change { it.speechRate = rate } }, canSay, onSpeak, voiceNotice)
                     SpokenLanguageSection(current.spokenLanguage, engineSettings::chooseSpokenLanguage)
                     LanguageSection(current.appLanguage, onAppLanguage)
+                    HelperPhoneSection(current.helperPhone) { typed -> settings.change { it.helperPhone = typed } }
                     EngineSection(engineSettings, current, onCellularDownloads, modelsOnPhone = phoneModels != null)
                     if (phoneModels != null) PhoneModelSection(current, phoneModels)
                     val reveal = if (still) EnterTransition.None else fadeIn(tween(180)) + expandVertically(tween(240), expandFrom = Alignment.Top)
@@ -848,6 +849,27 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
     }
     // The iPhone's footer, less its sentence about VoiceOver.
     GroupFootnote(tr("סימן שאלה ליד שורה אומר שייתכן שהיא לא נשמעה נכון. מספרים כמו שעה, כמות כדורים או מספר טלפון מודגשים בצבע אחר, כדי שלא יתפספסו. לחיצה ארוכה על שורה מאפשרת לבקש שיחזרו עליה. אחרי רבע שעה בלי דיבור המסך ננעל כרגיל, והכתוביות וההתראות ממשיכות. כשהכתוביות פועלות לבד, הכפתורים שבתחתית נעלמים אחרי כמה שניות כדי לא להסתיר את השורה החדשה; נגיעה במסך מחזירה אותם. השורות האחרונות מופיעות גם במסך הנעילה, בלי לפתוח את הנעילה, ולכן כל מי שמסתכל בטלפון יכול לקרוא אותן.", "A question mark next to a line means it may not have been heard correctly. Numbers like the time, a pill count, or a phone number are highlighted in another color so they aren’t missed. A long press on a line lets you ask for it to be repeated. After a quarter hour without speech the screen locks as usual, and captions and alerts keep going. While captions are running on their own, the buttons at the bottom drop away after a few seconds so they don’t hide the new line; touching the screen brings them back. The last lines also appear on the lock screen without unlocking the phone; anyone looking at the phone can read them."))
+}
+
+/** The number the caption screen's "Text whoever set up the phone" writes to; see `HelperContact`. */
+@Composable
+private fun HelperPhoneSection(saved: String, onChange: (String) -> Unit) {
+    GroupFootnote(tr("ההגדרות מכאן והלאה מיועדות למי שהגדיר את הטלפון", "The settings from here on are for whoever set up the phone"), Modifier.padding(top = OzenSpacing.Unit))
+    // Its own copy while typing: the saved one comes back a moment later
+    // and would put the cursor at the end.
+    var typed by rememberSaveable { mutableStateOf(saved) }
+    OutlinedTextField(
+        value = typed,
+        onValueChange = {
+            typed = it
+            onChange(it)
+        },
+        label = { Text(tr("מספר הטלפון שלכם", "Your phone number")) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("helper-phone"),
+    )
+    GroupFootnote(tr("כשהכתוביות צריכות תיקון שרק אתם יכולים לעשות, יופיע במסך הכתוביות כפתור שכותב לכם הודעה עם הבעיה. המספר נשמר רק בטלפון הזה.", "When captions need something only you can fix, the caption screen shows a button that writes you a message with the problem. The number stays on this phone."))
 }
 
 @Composable

@@ -2209,6 +2209,23 @@ public final class LiveCaptionViewModel {
         }
     }
 
+    public var helperPhone: String {
+        get { settings.helperPhone }
+        set {
+            guard newValue != settings.helperPhone else { return }
+            settings.helperPhone = newValue
+            persist()
+        }
+    }
+
+    /// Opens a written message to whoever set up the phone, while something
+    /// only they can fix has stopped the captions or has the phone covering
+    /// for another engine. Nil the rest of the time, and with no number.
+    public var helperMessageURL: URL? {
+        let covering = pipeline.isCoveringForCloud ? pipeline.coverReason.map { EngineUnavailability(kind: $0, detail: pipeline.coverDetail ?? "") } : nil
+        return HelperContact.problem(phase.failure?.engineUnavailability ?? covering).flatMap { HelperContact.messageURL(to: settings.helperPhone, problem: $0) }
+    }
+
     public var flashCameraLight: Bool {
         get { settings.flashCameraLight }
         set {

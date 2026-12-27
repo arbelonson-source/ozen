@@ -395,6 +395,11 @@ class AppSettings(
     var flashCameraLight: Boolean = false,
     /** Selects the encrypted code file committed with this address. Older installations use the original file. */
     var homeServerCodeId: UUID? = null,
+    /**
+     * The phone of whoever set this phone up, as they typed it, for the
+     * button that writes to them (see `HelperContact`). Empty for none.
+     */
+    var helperPhone: String = "",
 ) {
     /**
      * Text a newer version saved for [engine], [cloudProvider] or
@@ -612,6 +617,7 @@ class AppSettings(
             homeServerCertificatePin = homeServerCertificatePin,
             homeServerCodeId = homeServerCodeId,
             flashCameraLight = flashCameraLight,
+            helperPhone = helperPhone,
         )
         other.homeServerBeam = homeServerBeam
         other.vocabulary = vocabulary
@@ -627,7 +633,7 @@ class AppSettings(
         speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage, notifyWhenInBackground,
         allowCellularModelDownload, historyRetention, quietHours, nameAlertOfferDismissed, betterModelOfferDeclines,
         betterModelOfferSnoozedUntil, phoneModelFile, phoneSpeed, phoneLiveMeasurement, modelFitDismissed,
-        homeServerCertificatePin, homeServerCodeId, flashCameraLight, handPickedModelFile, unread,
+        homeServerCertificatePin, homeServerCodeId, flashCameraLight, handPickedModelFile, helperPhone, unread,
     )
 
     override fun equals(other: Any?): Boolean = other is AppSettings && fields() == other.fields()
@@ -685,6 +691,7 @@ class AppSettings(
         homeServerCodeId?.let { put("homeServerCodeId", it.toString()) }
         homeServerCertificatePin?.let { put("homeServerCertificatePin", it) }
         put("flashCameraLight", flashCameraLight)
+        put("helperPhone", helperPhone)
     }.toString()
 
     companion object {
@@ -862,6 +869,7 @@ class AppSettings(
                 homeServerCodeId = container.lenientString("homeServerCodeId")?.takeIf { settingsUuidPattern.matches(it) }?.let(UUID::fromString),
                 homeServerCertificatePin = container.lenientString("homeServerCertificatePin")?.takeIf { CertificatePin.shape.matches(it) },
                 flashCameraLight = container.lenientBoolean("flashCameraLight") ?: defaults.flashCameraLight,
+                helperPhone = container.lenientString("helperPhone") ?: defaults.helperPhone,
             )
             var threshold = container.lenientFloat("speakerSimilarityThreshold") ?: defaults.speakerSimilarityThreshold
             // The Settings slider's range; a file saying otherwise gets the nearest edge.

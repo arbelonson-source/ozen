@@ -29,6 +29,24 @@ import kotlin.test.assertTrue
 
 class CaptionStateTest {
     @Test
+    fun `a problem only whoever set up the phone can fix offers to write to them, stopped or covered for, and nothing else does`() {
+        Localization.withLanguage(UILanguage.English) {
+            fun failed(kind: EngineUnavailability.Kind) = CaptionScreenState(
+                phase = PipelinePhase.Failed(PipelineFailure(PipelineFailure.Kind.EngineUnavailable, "", engineUnavailability = EngineUnavailability(kind, ""))),
+            )
+            fun covering(kind: EngineUnavailability.Kind) = CaptionScreenState(phase = PipelinePhase.Listening, coveringForCloud = true, coverReason = kind)
+            val phone = "050-123-4567"
+            for (state in listOf(failed(EngineUnavailability.Kind.CloudOutOfCredit), covering(EngineUnavailability.Kind.CloudOutOfCredit))) {
+                assertTrue(state.helperMessage(phone).orEmpty().startsWith("sms:0501234567?body=Can%20you%20help"), "$state")
+                assertNull(state.helperMessage(""))
+            }
+            assertNull(failed(EngineUnavailability.Kind.NoInternet).helperMessage(phone))
+            assertNull(covering(EngineUnavailability.Kind.NoInternet).helperMessage(phone))
+            assertNull(CaptionScreenState(phase = PipelinePhase.Listening).helperMessage(phone))
+        }
+    }
+
+    @Test
     fun `the lighter-model card shows only when captions are stopped and no call holds the audio`() {
         assertTrue(CaptionScreenState(phase = PipelinePhase.Idle).allowsModelOffer)
         assertTrue(CaptionScreenState(phase = PipelinePhase.Paused).allowsModelOffer)

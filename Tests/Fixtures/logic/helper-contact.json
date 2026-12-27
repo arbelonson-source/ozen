@@ -1,0 +1,26 @@
+{
+ "about": "HelperContact on both phones: numbers (what was typed, and the number a messages app gets, null for none) and problems (an EngineUnavailability's kind and detail, and what the message to whoever set up the phone says, in English; null where she isn't sent to ask for help).",
+ "numbers": [
+  {"typed": "050-123-4567", "number": "0501234567"},
+  {"typed": "+972 (50) 123 4567", "number": "+972501234567"},
+  {"typed": "\u200e+972 50-123-4567\u200f", "number": "+972501234567"},
+  {"typed": "٠٥٠١٢٣٤٥٦٧", "number": "0501234567"},
+  {"typed": "03.123.4567", "number": "031234567"},
+  {"typed": "", "number": null},
+  {"typed": "   ", "number": null},
+  {"typed": "12345", "number": null},
+  {"typed": "1234567890123456", "number": null},
+  {"typed": "Dana 0501234567", "number": null},
+  {"typed": "דנה", "number": null}
+ ],
+ "problems": [
+  {"kind": "cloudKeyNeeded", "detail": "no key for the cloud service", "says": "Cloud transcription isn’t set up"},
+  {"kind": "cloudOutOfCredit", "detail": "", "says": "Cloud transcription’s budget ran out"},
+  {"kind": "homeServerRejected", "detail": "", "says": "The home computer didn’t accept the pairing code"},
+  {"kind": "homeServerUnreachable", "detail": "timed out", "says": null},
+  {"kind": "noInternet", "detail": "", "says": null},
+  {"kind": "waitingForWiFi", "detail": "", "says": null},
+  {"kind": "permissionDenied", "detail": "", "says": null},
+  {"kind": "temporarilyUnavailable", "detail": "", "says": null}
+ ]
+}
