@@ -959,6 +959,23 @@ class HistoryScreenDeviceTest {
 
         compose.onNodeWithText("Next match (3 of 2)").assertDoesNotExist()
         compose.onNodeWithText("Next match (1 of 2)").assertExists()
+        // The corrected match is gone. The first tap visits the first
+        // remaining line, even if it is already within the viewport.
+        val readerBefore = ScreenReader.isOn
+        val announceBefore = ScreenReader.announce
+        val announced = CopyOnWriteArrayList<String>()
+        try {
+            ScreenReader.isOn = { true }
+            ScreenReader.announce = { _, text -> announced += text }
+            compose.onNodeWithText("Next match (1 of 2)").performClick()
+            compose.waitUntil(5_000) { announced.any { "Search fix test" in it } }
+            assertTrue(announced.toString(), announced.any { "aval came early" in it })
+            compose.onNodeWithText("Next match (1 of 2)").performClick()
+            compose.onNodeWithText("Next match (2 of 2)").assertExists()
+        } finally {
+            ScreenReader.isOn = readerBefore
+            ScreenReader.announce = announceBefore
+        }
     }
 
     @Test

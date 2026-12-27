@@ -5,16 +5,25 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -24,7 +33,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.TranscriptHistoryStore
@@ -76,6 +88,68 @@ class HistoryBrowseDeviceTest {
         assertEquals(end, lensCenter(), 0.01f)
         compose.runOnIdle { direction.value = LayoutDirection.Ltr }
         assertEquals(1f - end, lensCenter(), 0.03f)
+    }
+
+    @Test
+    fun restoringHistoryKeepsTheFirstVisibleResultWhenSearchMovesAboveTheList() {
+        val now = System.currentTimeMillis() / 1_000.0
+        val rows = (1..30).map {
+            TranscriptSessionSummary(
+                id = UUID.randomUUID(), startedAt = now, endedAt = null, segmentCount = 2,
+                preview = "Clinic visit $it.", engine = TranscriptionEngineKind.HomeServer,
+            )
+        }
+        val scale = mutableStateOf<Float?>(1.3f)
+        compose.runOnUiThread {
+            val app = compose.activity.application as OzenApplication
+            val conversations = object : SavedConversations by app.captions.savedConversations {
+                override suspend fun historyForDisplay(query: String): TranscriptHistoryStore.Listing {
+                    val previews = if (query.isEmpty()) rows.map { it.copy(preview = "Opening words") }
+                    else rows.filter { it.preview.contains(query) }
+                    return TranscriptHistoryStore.Listing(previews, null, 0)
+                }
+
+                override val lastSaveFailure: String? = null
+                override fun sizeOnDisk() = 0L
+            }
+            compose.activity.setContent {
+                val saved = rememberSaveableStateHolder()
+                val height = LocalWindowInfo.current.containerSize.height
+                val fontScale = scale.value
+                if (height > 0 && fontScale != null) saved.SaveableStateProvider("history") {
+                    CompositionLocalProvider(LocalDensity provides Density(height / 800f, fontScale)) {
+                        OzenTheme(dark = true) {
+                            HistoryScreen(conversations, true, HistoryRetention.Forever, false, false, 30.0, onClose = {}, languageCode = "en")
+                        }
+                    }
+                }
+            }
+        }
+        val inList = hasAnyAncestor(hasScrollToIndexAction())
+        val results = compose.onAllNodesWithText("Clinic visit ", substring = true)
+        fun firstVisibleResult(): String {
+            val first = results.fetchSemanticsNodes().filter { it.boundsInRoot.height > 0f }.minBy { it.boundsInRoot.top }
+            return first.config[SemanticsProperties.Text].first { "Clinic visit " in it.text }.text
+        }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasSetTextAction()).assert(inList).performTextReplacement("Clinic")
+        compose.waitUntil(5_000) { results.fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(8)
+        val before = firstVisibleResult()
+        assertTrue(before.contains("Clinic visit 7."))
+
+        compose.runOnIdle { scale.value = null }
+        compose.onNode(hasScrollToIndexAction()).assertDoesNotExist()
+        compose.runOnIdle { scale.value = 1f }
+        compose.waitUntil(5_000) { results.fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasSetTextAction()).assertIsDisplayed().assert(inList.not()).assert(hasText("Clinic"))
+        assertEquals(before, firstVisibleResult())
+
+        compose.runOnIdle { scale.value = null }
+        compose.onNode(hasScrollToIndexAction()).assertDoesNotExist()
+        compose.runOnIdle { scale.value = 1.3f }
+        compose.waitUntil(5_000) { results.fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(before, firstVisibleResult())
     }
 
     @Test

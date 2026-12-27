@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -90,6 +91,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -296,7 +298,17 @@ fun HistoryScreen(
         travel.asState()
     } else null
     var exportSkipped by rememberSaveable { mutableIntStateOf(0) }
-    val place = rememberLazyListState()
+    val shortWindow = shortHistoryWindow()
+    // Search occupies item zero only on a short screen. Keep the same
+    // result at the top if the phone turns or the text size changes.
+    val header = if (shortWindow) 1 else 0
+    val place = rememberSaveable(saver = listSaver<LazyListState, Int>(
+        save = { listOf(it.firstVisibleItemIndex, it.firstVisibleItemScrollOffset, header) },
+        restore = { (index, offset, savedHeader) ->
+            if (index == 0 && savedHeader != header) LazyListState()
+            else LazyListState(index + header - savedHeader, offset)
+        },
+    )) { LazyListState() }
     val open = openID
     if (open != null) {
         ConversationScreen(conversations, UUID.fromString(open), search.query, marksUncertain, emphasizeNumbers, captionSize, onClose = { openID = null }, languageCode = languageCode)
@@ -383,7 +395,6 @@ fun HistoryScreen(
                 HistoryDays.grouped(search.results(shown.summaries), now = shown.now, utcOffsetSeconds = ::localOffset)
             }
             val names = remember(shown, chosen, search.isCurrent) { search.speakers(shown.summaries) }
-            val shortWindow = shortHistoryWindow()
             val compactList = shortWindow && shown.summaries.isNotEmpty()
             val stars = remember(shown, search.showsAll) { if (search.showsAll) shown.summaries.sumOf { it.starredCount } else 0 }
             val keyboard = LocalSoftwareKeyboardController.current
@@ -1193,10 +1204,10 @@ internal fun ConversationScreen(
                         ) {
                             // Navigation comes first so that it stays in reach when the action rows scroll.
                             if (shown.matches.size > 1) {
-                                val current = shown.matches.indexOf(selectedLine).coerceAtLeast(0)
+                                val current = shown.matches.indexOf(selectedLine).takeIf { it >= 0 }
                                 ConversationJumps(
                                     Icons.Rounded.KeyboardArrowDown,
-                                    SearchMatches.nextTitle(current, shown.matches.size),
+                                    SearchMatches.nextTitle(current ?: 0, shown.matches.size),
                                     tr("התוצאה הקודמת", "Previous match"),
                                 ) { backwards ->
                                     val next = SearchMatches.step(current, shown.matches.size, backwards)
