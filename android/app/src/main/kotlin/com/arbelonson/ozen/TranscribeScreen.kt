@@ -467,6 +467,7 @@ private fun DonePage(done: FileTranscription.Done, captionSize: Double, close: (
             ShareRecordingText(done)
             if (done.endMissing) RecordingNotice(endMissingMessage, "transcribe-end-missing", warning = true)
             RecordingNotice(done.history.message, "transcribe-saved", warning = done.leavingLosesText)
+            RecordingPrivacy()
         }
     }
 }
@@ -522,7 +523,6 @@ private fun RecordingDetails(done: FileTranscription.Done, justFinished: Boolean
     }
     if (expanded) {
         Text(tr("מודל: %1", "Model: %1", listOf(done.model.displayName)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        RecordingPrivacy()
     }
 }
 

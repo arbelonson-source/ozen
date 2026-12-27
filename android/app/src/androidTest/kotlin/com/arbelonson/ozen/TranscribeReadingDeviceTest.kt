@@ -138,15 +138,21 @@ class TranscribeReadingDeviceTest {
             assertEquals(tag, action.size.height.toFloat(), action.boundsInRoot.height, 1f)
         }
         val heading = compose.onNodeWithTag("transcribe-name").assertTextEquals(name)
+        val privacy = compose.onNodeWithTag("transcribe-privacy")
+        val modelDetails = compose.onNodeWithText(model.displayName, substring = true)
+        privacy.assertExists()
+        modelDetails.assertDoesNotExist()
         heading.performSemanticsAction(SemanticsActions.Expand)
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText(name, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertTrue(layouts.single().lineCount > 1)
         assertFalse(layouts.single().hasVisualOverflow)
         compose.onNodeWithTag(TRANSCRIBE_LINE).assertIsDisplayed()
-        compose.onNodeWithTag("transcribe-privacy").performScrollTo().assertIsDisplayed()
+        modelDetails.assertExists()
+        privacy.performScrollTo().assertIsDisplayed()
         heading.performSemanticsAction(SemanticsActions.Collapse)
-        compose.onNodeWithTag("transcribe-privacy").assertDoesNotExist()
+        modelDetails.assertDoesNotExist()
+        privacy.performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("transcribe-saved").performScrollTo().assertIsDisplayed().assertTextEquals(HistorySave.Failed.message)
     }
 
