@@ -151,7 +151,11 @@ enum ScreenshotFixtures {
         // Seeded directly rather than through the Settings toggle, which
         // also kicks off a real notification-permission request -- not
         // something a screenshot test should be poking.
-        viewModel.notifyWhenInBackground = true
+        // A previous fixture can leave a listening record, and a fresh
+        // simulator has no notification permission. Test warnings separately.
+        let captionGallery = ProcessInfo.processInfo.arguments.contains("-uiTestCaptionGallery")
+        viewModel.notifyWhenInBackground = !captionGallery
+        if captionGallery { viewModel.dismissListeningCut() }
 
         switch variant {
         case .hebrewDefault:

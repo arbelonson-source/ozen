@@ -137,12 +137,15 @@ final class OzenScreenshotUITests: XCTestCase {
 
     private func run(variant: String, name: String) throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", variant]
+        app.launchArguments = ["-uiTestScreenshots", variant, "-uiTestCaptionGallery"]
         app.launch()
 
         let transcript = app.descendants(matching: .any)["transcriptScroll"]
         XCTAssertTrue(transcript.waitForExistence(timeout: 10), "\(name): the transcript never appeared")
         capture(app, name: "\(name)-controls-visible")
+        for banner in ["awayAlertsBlockedBanner", "listeningCutBanner"] {
+            XCTAssertFalse(app.descendants(matching: .any)[banner].exists, "\(name): unexpected \(banner)")
+        }
         // No banner is up, so the strip for them above the captions takes
         // no room: an empty one, half the screen tall, once pushed the
         // captions down under the buttons.
