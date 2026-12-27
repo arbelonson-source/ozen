@@ -324,9 +324,11 @@ class HistoryScreenDeviceTest {
         waitFor("Nice weather we are having")
         compose.onNodeWithText("Nice weather we are having", substring = true).performClick()
 
-        waitFor("Numbers mentioned")
+        openSection("Numbers mentioned")
         assertFalse(shownLine("Come back at 10:30 on Sunday"))
-        val shortcut = compose.onNode(numberShortcut and hasText("Come back at 10:30", substring = true))
+        val target = numberShortcut and hasText("Come back at 10:30", substring = true)
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(target)
+        val shortcut = compose.onNode(target)
         assertEquals("Jump to this line in the conversation", shortcut.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
         shortcut.performClick()
         compose.waitUntil(5_000) { shownLine("Come back at 10:30 on Sunday") }
@@ -768,12 +770,22 @@ class HistoryScreenDeviceTest {
         }
     }
 
-    private fun openNaming() {
-        val name = hasText("Name this conversation")
+    private fun openSection(title: String) {
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+        val heading = compose.onNodeWithText(title)
+        if (heading.fetchSemanticsNode().config.getOrNull(SemanticsActions.Expand) != null) {
+            heading.performSemanticsAction(SemanticsActions.Expand)
+        }
+    }
+
+    private fun openNaming() = openConversationAction("Name this conversation")
+
+    private fun openConversationAction(label: String) {
+        val action = hasText(label)
         val more = hasText("More")
-        compose.waitUntil(5_000) { compose.onAllNodes(name or more).fetchSemanticsNodes().isNotEmpty() }
-        if (compose.onAllNodes(name).fetchSemanticsNodes().isEmpty()) compose.onNode(more).performClick()
-        compose.onNode(name).performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(action or more).fetchSemanticsNodes().isNotEmpty() }
+        if (compose.onAllNodes(action).fetchSemanticsNodes().isEmpty()) compose.onNode(more).performScrollTo().performClick()
+        compose.onNode(action).performScrollTo().performClick()
     }
 
     private fun openFixFor(line: String) {
@@ -992,7 +1004,7 @@ class HistoryScreenDeviceTest {
         waitFor("Summary test weather is lovely")
         compose.onNodeWithText("Summary test weather is lovely", substring = true).performClick()
 
-        waitFor("Summary")
+        openSection("Summary")
         compose.onNodeWithText("2 speakers", substring = true).assertExists()
         compose.onNodeWithText("19 words", substring = true).assertExists()
         compose.onNodeWithText("15 words · 79%").assertExists()
@@ -1408,8 +1420,13 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("Back").performClick()
         waitFor("Dentist visit")
         compose.onNodeWithText("Search what was said").performTextInput("dentist visit")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Naming test other conversation", substring = true).fetchSemanticsNodes().isEmpty() }
-        compose.onNodeWithText("Dentist visit", substring = true).performClick()
+        // Both rows disappear while the search is running.
+        val result = hasText("Dentist visit", substring = true) and hasClickAction() and hasSetTextAction().not()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(result).fetchSemanticsNodes().size == 1 &&
+                compose.onAllNodesWithText("Naming test other conversation", substring = true).fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNode(result).assertIsDisplayed().performClick()
 
         openNaming()
         compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).assert(hasText("Dentist visit"))
@@ -3076,13 +3093,12 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("Device history line to delete", substring = true).performClick()
         // The conversation is read off the main thread, which waitForIdle
         // doesn't wait for: its buttons appear once it has been read.
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Delete").performClick()
+        openConversationAction("Delete")
         compose.onNodeWithText("Delete this conversation?").assertExists()
         compose.onNodeWithText("Cancel").performClick()
         assertNotNull(store.load(id))
 
-        compose.onNodeWithText("Delete").performClick()
+        openConversationAction("Delete")
         compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
         // The file is deleted off the main thread, the conversation closes a
         // moment after, and the list then reads the conversations again off

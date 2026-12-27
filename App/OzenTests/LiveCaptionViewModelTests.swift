@@ -3,6 +3,8 @@ import Testing
 @testable import OzenKit
 import OzenPlatform
 import Foundation
+import SwiftUI
+import UIKit
 
 // Runs only via `xcodebuild test` on a macOS CI runner (needs the real app
 // target). The fakes (FakeAudioCapturer, FakeEngine, FakeEmbedder) come
@@ -1285,6 +1287,33 @@ struct LiveCaptionViewModelOnboardingTests {
             embedder: FakeEmbedder()
         )
         return (LiveCaptionViewModel(settingsStore: SettingsStore(fileURL: file), pipeline: pipeline), file)
+    }
+
+    @Test("The walkthrough follows text size changes before the caption screen opens")
+    func walkthroughTracksDynamicType() async throws {
+        let (viewModel, _) = makeViewModel()
+        viewModel.phoneBodySize = 53
+        let walkthrough = OnboardingView(viewModel: viewModel)
+        let host = UIHostingController(rootView: walkthrough.environment(\.dynamicTypeSize, .large))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
+        let wasAwake = UIApplication.shared.isIdleTimerDisabled
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            UIApplication.shared.isIdleTimerDisabled = wasAwake
+        }
+        window.rootViewController = host
+        window.isHidden = false
+        try #require(await eventually { viewModel.display.fontSize == DisplayPreferences.usualFontSize })
+
+        host.rootView = walkthrough.environment(\.dynamicTypeSize, .accessibility5)
+        try #require(await eventually { viewModel.display.fontSize == DisplayPreferences.maximumFontSize })
+        #expect(!viewModel.display.fontSizeChosen)
+
+        viewModel.display.fontSize = 40
+        host.rootView = walkthrough.environment(\.dynamicTypeSize, .large)
+        try #require(await eventually { viewModel.phoneBodySize == 17 })
+        #expect(viewModel.display.fontSize == 40)
     }
 
     @Test("a fresh install shows onboarding; finishing it is remembered on disk")

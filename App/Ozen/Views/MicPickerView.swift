@@ -17,6 +17,10 @@ struct MicPickerView: View {
     @State private var settleAt = ContinuousClock.now
     @State private var settled: SwitchCheck?
 
+    var microphoneActive: Bool {
+        !viewModel.isInterruptedBySystem && (viewModel.isListening || viewModel.isListeningForSoundsOnly)
+    }
+
     struct SwitchCheck: Equatable {
         let tapNumber: Int
         let selectedUID: String?
@@ -28,7 +32,7 @@ struct MicPickerView: View {
     }
 
     private var switchCheck: SwitchCheck? {
-        guard let message = Self.warning(tapped: tapped, selected: viewModel.selectedInput, listening: viewModel.captionsAreRunning) else { return nil }
+        guard let message = Self.warning(tapped: tapped, selected: viewModel.selectedInput, listening: microphoneActive) else { return nil }
         return SwitchCheck(tapNumber: tapNumber, selectedUID: viewModel.selectedInputUID, message: message)
     }
 
@@ -78,7 +82,7 @@ struct MicPickerView: View {
                             .font(.subheadline)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if viewModel.captionsAreRunning && viewModel.selectedInput == nil {
+                    if microphoneActive && viewModel.selectedInput == nil {
                         LiveInputMeter(viewModel: viewModel)
                     }
                 } header: {
@@ -104,7 +108,7 @@ struct MicPickerView: View {
                 do { try await Task.sleep(until: settleAt, clock: .continuous) } catch { return }
                 guard !Task.isCancelled, check == switchCheck else { return }
                 // The route callback and this timer can arrive together.
-                if viewModel.captionsAreRunning { viewModel.refreshInputs() }
+                if microphoneActive { viewModel.refreshInputs() }
                 guard let warning = check.warning(ifCurrent: switchCheck) else { return }
                 settled = check
                 Announcement.post(warning)
@@ -142,7 +146,7 @@ struct MicPickerView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
 
-            if isSelected && viewModel.captionsAreRunning {
+            if isSelected && microphoneActive {
                 LiveInputMeter(viewModel: viewModel)
                     .padding(.bottom, 4)
             }
@@ -153,13 +157,13 @@ struct MicPickerView: View {
 
     private var meterNote: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if viewModel.captionsAreRunning {
+            if microphoneActive {
                 Text(tr("דברו ובדקו שהפס זז. אם הוא לא זז, המיקרופון שנבחר לא קולט כלום.", "Speak and watch the bar move. If it doesn’t move, the selected microphone isn’t hearing anything."))
             } else if !viewModel.availableInputs.isEmpty {
                 Text(tr("מד העוצמה פועל רק בזמן ההאזנה.", "The meter is only active while listening."))
             }
             if viewModel.selectedInput != nil {
-                if viewModel.captionsAreRunning {
+                if microphoneActive {
                     Text(tr("המיקרופון המסומן הוא זה שמקליט עכשיו. אוזניות או מיקרופון שיתחברו יופיעו כאן אוטומטית.", "The marked microphone is the one recording now. Headphones or a microphone that connect will appear here automatically."))
                 } else if viewModel.settings.preferredInputUID == nil || viewModel.settings.preferredInputUID == viewModel.selectedInputUID {
                     Text(tr("המיקרופון המסומן הוא זה שהכתוביות ישתמשו בו. אוזניות או מיקרופון שיתחברו יופיעו כאן אוטומטית.", "The marked microphone is the one captions will use. Headphones or a microphone that connect will appear here automatically."))

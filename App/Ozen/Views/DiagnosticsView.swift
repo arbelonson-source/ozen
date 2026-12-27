@@ -15,9 +15,7 @@ struct DiagnosticsView: View {
     @State private var problemClips: [URL] = []
     /// Use the report's disk checks for the on-screen rows too. Checking
     /// the tokenizer reads and parses its whole file.
-    @State private var modelState: ModelFolderState?
-    @State private var tokenizerCached: Bool?
-    @State private var reportText = ""
+    @State private var report = ReportState()
     @State private var reportSentHome: Bool?
     @State private var sendingHome = false
     /// Whether iOS lets Ozen show notifications at all. The last send's
@@ -44,12 +42,13 @@ struct DiagnosticsView: View {
     var body: some View {
         Form {
             Section {
-                ShareLink(item: reportText, subject: Text(tr("דוח אבחון של אוזן", "Ozen diagnostics report"))) {
+                ShareLink(item: report.text, subject: Text(tr("דוח אבחון של אוזן", "Ozen diagnostics report"))) {
                     Label(tr("שליחת הדוח", "Send report"), systemImage: "square.and.arrow.up")
                 }
+                .disabled(!report.canShare)
                 Button {
                     refreshReport()
-                    UIPasteboard.general.string = reportText
+                    UIPasteboard.general.string = report.text
                     copied = true
                 } label: {
                     Label(copied ? tr("הועתק", "Copied") : tr("העתקת הדוח", "Copy report"), systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -59,7 +58,7 @@ struct DiagnosticsView: View {
                         refreshReport()
                         sendingHome = true
                         Task {
-                            reportSentHome = await viewModel.sendReportToHomeServer(reportText)
+                            reportSentHome = await viewModel.sendReportToHomeServer(report.text)
                             sendingHome = false
                         }
                     } label: {
@@ -172,8 +171,8 @@ struct DiagnosticsView: View {
             }
 
             Section(tr("מודל ומילים", "Model and words")) {
-                DiagnosticsRow(tr("מצב המודל", "Model state"), modelState.map { Self.describe($0) } ?? "—")
-                DiagnosticsRow(tr("טוקנייזר שמור", "Tokenizer cached"), tokenizerCached.map { $0 ? tr("כן", "Yes") : tr("לא (צריך אינטרנט פעם אחת)", "No (needs internet once)") } ?? "—")
+                DiagnosticsRow(tr("מצב המודל", "Model state"), report.modelState.map { Self.describe($0) } ?? "—")
+                DiagnosticsRow(tr("טוקנייזר שמור", "Tokenizer cached"), report.tokenizerCached.map { $0 ? tr("כן", "Yes") : tr("לא (צריך אינטרנט פעם אחת)", "No (needs internet once)") } ?? "—")
                 DiagnosticsRow(tr("שמות ומילים", "Names and words"), "\(viewModel.vocabulary.count)")
                 DiagnosticsRow(tr("התראות על מילים", "Word alerts"), "\(viewModel.settings.keywordAlerts.filter(\.isEnabled).count)")
             }
@@ -193,9 +192,10 @@ struct DiagnosticsView: View {
         .task {
             reloadJournal()
             problemClips = viewModel.problemAudio?.clips() ?? []
+            loadLocalChecks()
             notificationReach = await AlertNotifier.shared.reach()
             builtInRecognition = await AppleSpeechEngine.onDeviceReport(languageCodes: ["he", viewModel.settings.languageCode])
-            refreshReport()
+            assembleReport()
             // "Send report" shares this text as it stands: kept current
             // while the screen is open, not frozen at the moment it opened.
             // The journal and the notification answer too, less often:
@@ -294,12 +294,31 @@ struct DiagnosticsView: View {
         }
     }
 
+    @MainActor
+    struct ReportState {
+        var modelState: ModelFolderState?
+        var tokenizerCached: Bool?
+        private(set) var text = ""
+        var canShare: Bool { !text.isEmpty }
+
+        mutating func assemble(viewModel: LiveCaptionViewModel, journalLines: [String], notificationReach: NotificationReach?, builtInRecognition: String?) {
+            guard let modelState, let tokenizerCached else { return }
+            text = DiagnosticsReport(viewModel: viewModel, journalLines: journalLines, notificationReach: notificationReach, modelState: modelState, tokenizerCached: tokenizerCached, builtInRecognition: builtInRecognition).text
+        }
+    }
+
+    private func loadLocalChecks() {
+        report.modelState = store.state(of: viewModel.settings.whisperModelVariant)
+        report.tokenizerCached = store.hasCachedTokenizer()
+    }
+
+    private func assembleReport() {
+        report.assemble(viewModel: viewModel, journalLines: journalLines, notificationReach: notificationReach, builtInRecognition: builtInRecognition)
+    }
+
     private func refreshReport() {
-        let model = store.state(of: viewModel.settings.whisperModelVariant)
-        let cached = store.hasCachedTokenizer()
-        modelState = model
-        tokenizerCached = cached
-        reportText = DiagnosticsReport(viewModel: viewModel, journalLines: journalLines, notificationReach: notificationReach, modelState: model, tokenizerCached: cached, builtInRecognition: builtInRecognition).text
+        loadLocalChecks()
+        assembleReport()
     }
 
     /// Alert sounds the classifier heard, but not surely enough to alert:

@@ -9,11 +9,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasImeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -31,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixes
+import com.arbelonson.ozen.core.tr
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -43,25 +47,31 @@ class CorrectionEntryDeviceTest {
 
     private fun field(label: String) = compose.onNode(hasSetTextAction() and hasText(label))
 
+    private fun word(label: String) = compose.onNode(
+        SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and
+            (hasContentDescription(label) or hasText(label)),
+    )
+
     @Test
     fun aTappedPhraseIsEditableAndClearingItDropsTheSelection() {
         compose.runOnUiThread {
             compose.activity.setContent { FixWordDialog("by the see", "en", emptyList(), onSave = { _, _, _ -> }, onDismiss = {}) }
         }
-        compose.onNodeWithContentDescription("the").performClick()
-        compose.onNodeWithContentDescription("see").performClick()
-        val heard = field("Or type the wrong word")
+        word("the").performClick()
+        word("see").performClick()
+        val heard = field(tr("או הקלידו את המילה השגויה", "Or type the wrong word"))
         assertEquals("the see", heard.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         heard.performTextClearance()
-        compose.onNodeWithContentDescription("see").assertIsNotSelected()
+        word("see").assertIsNotSelected()
         heard.performTextInput("see")
         heard.assert(hasImeAction(ImeAction.Next)).performImeAction()
-        val written = field("How it should be written")
+        val written = field(tr("איך זה צריך להיכתב", "How it should be written"))
         written.assertIsFocused().performTextInput("a".repeat(WordFixes.MAXIMUM_LENGTH + 1))
-        compose.onNodeWithText("Save").assertIsNotEnabled()
-        compose.onNodeWithText("Up to 40 letters and spaces in each box.").assertExists()
+        compose.onNodeWithText(tr("שמירה", "Save")).assertIsNotEnabled()
+        val limit = tr("עד %1 אותיות ורווחים בכל שדה.", "Up to %1 letters and spaces in each box.", listOf("40"))
+        compose.onNodeWithText(limit).assertExists()
         written.performTextClearance()
-        compose.onNodeWithText("Up to 40 letters and spaces in each box.").assertDoesNotExist()
+        compose.onNodeWithText(limit).assertDoesNotExist()
     }
 
     @Test
@@ -78,10 +88,11 @@ class CorrectionEntryDeviceTest {
                 }
             }
         }
-        val heard = field("Heard").assert(hasImeAction(ImeAction.Next)).fetchSemanticsNode()
-        val written = field("Written").fetchSemanticsNode()
+        val heard = field(tr("מה שנשמע", "Heard")).assert(hasImeAction(ImeAction.Next)).fetchSemanticsNode()
+        val written = field(tr("מה שייכתב", "Written")).fetchSemanticsNode()
         assertTrue(written.positionInRoot.y >= heard.positionInRoot.y + heard.size.height - 1)
-        compose.onNodeWithContentDescription("Heard שלום, written שלם").assertExists()
-        compose.onNodeWithContentDescription("Delete the fix Heard שלום, written שלם").assertExists()
+        val spoken = tr("נשמע %1, ייכתב %2", "Heard %1, written %2", listOf("שלום", "שלם"))
+        compose.onNodeWithContentDescription(spoken).assertExists()
+        compose.onNodeWithContentDescription(tr("מחיקת התיקון %1", "Delete the fix %1", listOf(spoken))).assertExists()
     }
 }

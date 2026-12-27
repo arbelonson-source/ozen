@@ -27,12 +27,14 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.FileModelChoice
 import com.arbelonson.ozen.core.FileTranscription
 import com.arbelonson.ozen.core.HistorySave
+import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.TranscribedLine
 import com.arbelonson.ozen.core.TranscriptFormats
 import com.arbelonson.ozen.core.TranscriptionProgress
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.title
 import com.arbelonson.ozen.ui.OzenTheme
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -45,9 +47,17 @@ class TranscribeLayoutDeviceTest {
 
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
     private val model = FileModelChoice.toDownload(UILanguage.English)
+    private var previousLanguage: UILanguage? = null
+
+    @After
+    fun restoreLanguage() {
+        compose.runOnUiThread { previousLanguage?.let { Localization.language = it } }
+    }
 
     private fun show(state: FileTranscription) {
         compose.runOnUiThread {
+            if (previousLanguage == null) previousLanguage = Localization.language
+            Localization.language = UILanguage.English
             compose.activity.setContent {
                 CompositionLocalProvider(
                     LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f),

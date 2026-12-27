@@ -5,6 +5,21 @@ import OzenKit
 @Suite("Speech model transfer in Settings")
 @MainActor
 struct ModelTransferStatusTests {
+    @Test("A deleted model needs confirmation while the next storage scan is still pending")
+    func deletedModelRequiresConfirmationBeforeRescan() {
+        var files = ModelManagerFiles(installed: ["small", "base"], partial: ["tiny"],
+                                      sizes: ["small": 300, "base": 200, "tiny": 10])
+        let downloads = FailedModelDownloads()
+        func tap(_ variant: String) -> FailedModelDownloads.RowAction {
+            downloads.rowAction(variant, installed: files.installed.contains(variant), selected: false, listening: true)
+        }
+        #expect(tap("small") == .choose)
+        files.remove("small")
+        #expect(tap("small") == .confirmSwitch)
+        #expect(tap("base") == .choose)
+        #expect(files.sizes == ["base": 200, "tiny": 10])
+    }
+
     @Test("Checking a file replaces the completed download percentage")
     func checkingWins() {
         let completed = EnginePreparationProgress(stage: .downloadingModel, fraction: 1, detail: "small")
