@@ -10,6 +10,34 @@ import kotlinx.coroutines.test.runTest
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class HiddenVoiceSilenceTest {
     @Test
+    fun `a guest followed by a mostly quiet window still counts as one voice sample`() = runTest {
+        val audio = FakeAudioCapturer()
+        val engine = FakeEngine()
+        val windows = mutableListOf<FloatArray>()
+        val guest = object : SpeakerEmbedding {
+            override val embeddingLength = 512
+            override fun embed(samples: FloatArray, sampleRate: Double): FloatArray {
+                windows.add(samples.copyOf())
+                return FloatArray(512).apply { this[1] = 1f }
+            }
+        }
+        val pipeline = captionPipeline(audio, { engine }, guest, audioWatchdog = AudioStallWatchdog.disabled)
+        val reader = SpeakerProfile(name = "Dana", embedding = FloatArray(512).apply { this[0] = 1f }, hidden = true)
+        pipeline.start(AppSettings.default.apply { speakerProfiles = listOf(reader) })
+        testScheduler.runCurrent()
+        val text = "I can help"
+        engine.emit(TranscriptToken(UUID.randomUUID(), text, true, virtualNow(),
+            speechStartSample = 0, speechEndSample = 11_200))
+        testScheduler.runCurrent()
+        repeat(7) { audio.push(FloatArray(1_600) { 0.25f }) }
+        repeat(8) { audio.push(FloatArray(1_600) { 0.0004f }) }
+        testScheduler.runCurrent()
+        pipeline.stop()
+        assertContentEquals(FloatArray(24_000) { 0.25f }, windows.single())
+        assertEquals(text, pipeline.segments.single().text)
+    }
+
+    @Test
     fun `a short reply after a long pause keeps its words at stop`() = runTest {
         val audio = FakeAudioCapturer()
         val engine = FakeEngine()

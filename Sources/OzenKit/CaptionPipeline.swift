@@ -3523,8 +3523,15 @@ public final class CaptionPipeline {
             analyzingVoiceRun = run
             if voiceGate.isEnabled { matchingSpeech = speech }
             voiceBeingRead = heardDuring.map { ($0, WordPlace(wordsBefore: wordsBefore, prefixBefore: prefixBefore)) }
+            // When quiet fills most of a fixed CAM++ window, it can
+            // drown out the last syllable. Pad only the model input
+            // with the same speech. It still counts as one vote.
+            let voiced = window.count - (boundary - speech.end)
+            let pad = voiceGate.isEnabled && embedder.embeddingLength == 512 &&
+                window.count == windowSamples && voiced > 0 && voiced * 2 <= window.count
             let computed = await Task.detached(priority: .userInitiated) {
-                embedder.embed(samples: window, sampleRate: sampleRate)
+                let input = pad ? window.indices.map { window[$0 % voiced] } : window
+                return embedder.embed(samples: input, sampleRate: sampleRate)
             }.value
             if analyzingVoiceRun == run { analyzingVoiceRun = nil }
             guard runID == run else { return }

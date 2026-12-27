@@ -3360,7 +3360,13 @@ class CaptionPipeline(
                 analyzingVoiceRun = run
                 voiceBeingRead = heardDuring?.let { VoiceBeingRead(it, WordPlace(wordsBefore, prefixBefore)) }
                 if (visibility.enabled) visibility.beginWindow(heardDuring, speech)
+                // Pad a mostly quiet CAM++ window with its own speech.
+                // Only the model input changes. This is still one vote.
+                val voiced = window.size - (boundary - speech.end).toInt()
+                val pad = visibility.enabled && embedder.embeddingLength == 512 &&
+                    window.size == windowSamples && voiced > 0 && voiced * 2 <= window.size
                 val computed = withContext(embedderContext) {
+                    if (pad) for (i in voiced until window.size) window[i] = window[i - voiced]
                     embedder.embed(window, SAMPLE_RATE)
                 }
                 if (analyzingVoiceRun == run) analyzingVoiceRun = null
