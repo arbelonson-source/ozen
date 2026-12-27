@@ -14,6 +14,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -484,6 +485,50 @@ class HomeServerEngineTest {
             EngineUnavailability.Kind.HomeServerUnreachable,
             engine(socket(READY), address = "http://x").checkAvailability("he").unavailability?.kind,
         )
+    }
+
+    @Test
+    fun delayedHomeRepliesUseFinalBoundariesOnlyWhenHidingVoices() = runTest {
+        val replies = listOf(
+            """{"type":"text","utterance":0,"text":"first words","final":false,"end_s":3.5}""",
+            """{"type":"text","utterance":0,"text":"","final":true,"end_s":3.3}""",
+            """{"type":"text","utterance":1,"text":"","final":true,"end_s":4}""",
+            """{"type":"text","utterance":2,"text":"next words","final":false,"end_s":7.8}""",
+        )
+        for (enabled in listOf(false, true)) {
+            val server = engine(socket(READY, replies))
+            if (enabled) server.includeSpeechBounds = true
+            val heard = listen(server, flowOf(FloatArray(124_792)))
+            assertNull(heard.error)
+            assertEquals(listOf("first words", "first words", "next words", "next words" + CaptionStabilizer.CUT_OFF_MARK), heard.tokens.map { it.text })
+            assertTrue(heard.tokens.last().isCutOff)
+            val spans = heard.tokens.map { it.speechStartSample to it.speechEndSample }
+            if (enabled) {
+                // A final trims silence. The last timestamp rounds up by half a millisecond.
+                assertEquals(listOf(0 to 56_000, 0 to 52_800, 64_000 to 124_792, 64_000 to 124_792), spans)
+            } else {
+                assertTrue(spans.all { it.first == null && it.second == null })
+            }
+        }
+    }
+
+    @Test
+    fun invalidOrAbsentHomeTimingKeepsTextAndResumesAfterTheNextValidFinal() = runTest {
+        for (time in listOf(null, "\"2\"", "1e400", "-1", "0.5", "1", "4.001")) {
+            val invalid = time?.let { ""","end_s":$it""" }.orEmpty()
+            val replies = listOf(
+                """{"type":"text","utterance":0,"text":"one","final":true,"end_s":1}""",
+                """{"type":"text","utterance":1,"text":"two","final":true$invalid}""",
+                """{"type":"text","utterance":2,"text":"three","final":true,"end_s":3}""",
+                """{"type":"text","utterance":3,"text":"four","final":true,"end_s":4}""",
+            )
+            val server = engine(socket(READY, replies)).apply { includeSpeechBounds = true }
+            val heard = listen(server, flowOf(FloatArray(64_000)))
+            assertNull(heard.error)
+            assertEquals(listOf("one", "two", "three", "four"), heard.tokens.map { it.text })
+            assertEquals(listOf(0, null, null, 48_000), heard.tokens.map { it.speechStartSample }, invalid)
+            assertEquals(listOf(16_000, null, null, 64_000), heard.tokens.map { it.speechEndSample }, invalid)
+        }
     }
 
     @Test

@@ -9,6 +9,7 @@ private actor SlowCloseSocket: HomeServerSocket {
     private(set) var sentBytes = 0
     private(set) var closeRequested = false
     private(set) var receiveEnded = false
+    var waitingForFrame: Bool { waiter != nil }
     private var released = false
     private var queue: [String] = []
     private var waiter: CheckedContinuation<String, Error>?
@@ -127,7 +128,8 @@ struct HomeServerLateCloseTests {
         let first = Task { do { for try await _ in engine.stream(languageCode: "he", audio: audio1.stream) {} } catch {} }
         #expect(await until { await old.sentTexts.contains { $0.contains(#""type":"hello""#) } })
         await engine.setVocabulary(["warmup"])
-        #expect(await until { await old.sentTexts.contains { $0.contains("vocabulary") } })
+        #expect(await until { await old.sentTexts.contains { $0.contains(#""type":"vocabulary""#) } })
+        #expect(await until { await old.waitingForFrame })
         first.cancel()
         #expect(await until { await old.closeRequested })
 
