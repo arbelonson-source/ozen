@@ -1,0 +1,59 @@
+name: Small Hebrew model test
+
+# Scores a small Hebrew model beside the Whisper sizes a weak phone runs today,
+# on the same clips, before anyone spends a day converting it for the phones
+# (#274). Started by hand: it downloads several models.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Hugging Face name of the model to try"
+        required: true
+        default: "itayinbar/Ozen-v1"
+
+permissions:
+  contents: read
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install what reads the models
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          pip install -q torch==2.16.0 transformers==5.27.1 soundfile numpy
+
+      - name: Get the Hebrew clips
+        run: FLEURS_CACHE="$RUNNER_TEMP/fleurs" bash scripts/model-release/fetch-test-speech.sh "$RUNNER_TEMP/clips"
+
+      - name: Transcribe and score
+        env:
+          CANDIDATE: ${{ inputs.model }}
+        run: |
+          set -euo pipefail
+          for model in "$CANDIDATE" openai/whisper-base openai/whisper-small; do
+            out="report/${model//\//-}"
+            mkdir -p "$out"
+            python3 scripts/model-release/small-model-wer.py "$model" "$RUNNER_TEMP/clips" "$out" | tee "$out/speed"
+            python3 scripts/model-release/wer.py "$out" 1000 --refs "$RUNNER_TEMP/clips/refs.jsonl" > "$out/wer"
+            {
+              echo "### \`$model\`"
+              echo '```'
+              cat "$out/speed"
+              grep -E '^total' "$out/wer"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: small-model-report
+          path: report
