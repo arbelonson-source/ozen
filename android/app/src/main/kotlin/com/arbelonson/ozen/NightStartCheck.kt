@@ -31,8 +31,9 @@ import com.arbelonson.ozen.ui.OzenSpacing
 
 /**
  * What starting sounds-only for the night looks at, with the words of the
- * Night alerts screen: the phone's battery rules, Do Not Disturb, and the
- * Emergency channel being off or silent. Listening starts whatever it finds.
+ * Night alerts screen: Ozen's own alerts for a dark screen, the phone's
+ * battery rules, Do Not Disturb, and the Emergency channel being off or
+ * silent. Listening starts whatever it finds.
  */
 object NightStartCheck {
     /** Sounds only the person chose; the same listening held for a recording being turned into text is not a night start. */
@@ -41,11 +42,13 @@ object NightStartCheck {
     /** Kept for the whole app: whether this night's check has run, whichever screen was open when sounds only began. */
     internal val latch = NightCheckLatch()
 
-    enum class Problem { Battery, NotificationsOff, EmergencyOff, EmergencySilent, EmergencyNoBuzz, DoNotDisturb }
+    enum class Problem { Battery, OffInOzen, NotificationsOff, EmergencyOff, EmergencySilent, EmergencyNoBuzz, DoNotDisturb }
 
-    fun problems(batteryExempt: Boolean, dndThrough: Boolean, alarmsAllowed: Boolean, alarmsPostable: Boolean, notificationsAllowed: Boolean = true, alarmsBuzz: Boolean = true): List<Problem> = buildList {
+    fun problems(batteryExempt: Boolean, dndThrough: Boolean, alarmsAllowed: Boolean, alarmsPostable: Boolean, notificationsAllowed: Boolean = true, alarmsBuzz: Boolean = true, ozenAlerts: Boolean = true): List<Problem> = buildList {
         if (!batteryExempt) add(Problem.Battery)
-        if (!notificationsAllowed) {
+        if (!ozenAlerts) {
+            add(Problem.OffInOzen)
+        } else if (!notificationsAllowed) {
             add(Problem.NotificationsOff)
         } else if (!alarmsAllowed) {
             add(if (alarmsPostable) Problem.EmergencySilent else Problem.EmergencyOff)
@@ -87,10 +90,14 @@ object NightStartCheck {
         AlertNotifier.alarmsPostable(context),
         AlertNotifier.allowed(context),
         AlertNotifier.emergencyWarning(context, true, false) != EmergencyChannelNotice.Warning.NoBuzz,
+        ozen(context).settings.current.value.notifyWhenInBackground,
     )
+
+    internal fun ozen(context: android.content.Context) = context.applicationContext as OzenApplication
 
     fun text(problem: Problem, phoneLabel: (String) -> String? = { null }): String = when (problem) {
         Problem.Battery -> NightAlerts.batteryText(false, phoneLabel = phoneLabel)
+        Problem.OffInOzen -> tr("האפשרות ״התראה בטלפון כשהמסך כבוי״ כבויה בהגדרות של אוזן, ולכן כשהמסך כבוי לא תגיע שום התראה.", "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will arrive when the screen is off.")
         Problem.NotificationsOff -> tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off.")
         Problem.DoNotDisturb -> NightAlerts.dndText(false, alarmsAllowed = true, phoneLabel = phoneLabel)
         Problem.EmergencySilent -> NightAlerts.dndText(false, alarmsAllowed = false, phoneLabel = phoneLabel, alarmsSilent = true)
@@ -130,6 +137,10 @@ internal fun NightStartCard(soundsOnly: Boolean) {
             open = { problem ->
                 when (problem) {
                     NightStartCheck.Problem.Battery -> NightAlerts.openBatteryList(context)
+                    NightStartCheck.Problem.OffInOzen -> {
+                        NightStartCheck.ozen(context).settings.change { it.notifyWhenInBackground = true }
+                        shownText = NightStartCheck.encode(NightStartCheck.stillOpen(problems, NightStartCheck.check(context)))
+                    }
                     NightStartCheck.Problem.NotificationsOff -> openNotificationSettings(context)
                     else -> AlertNotifier.openAlarmSettings(context)
                 }
@@ -162,6 +173,7 @@ internal fun NightStartCardBody(
             Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
             val label = when (problem) {
                 NightStartCheck.Problem.Battery -> tr("פתחו את הגדרות הסוללה", "Open the battery list")
+                NightStartCheck.Problem.OffInOzen -> tr("הפעלה", "Turn on")
                 NightStartCheck.Problem.NotificationsOff -> tr("פתיחת הגדרות הטלפון", "Open the phone’s settings")
                 else -> tr("פתחו את הגדרות החירום", "Open the Emergency settings")
             }

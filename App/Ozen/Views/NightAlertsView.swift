@@ -10,7 +10,7 @@ struct NightAlertsView: View {
     @State private var testSent = false
 
     private var notifications: NightAlertsChecklist.Notifications {
-        NightAlertsChecklist.notifications(authorization: access.authorization, alerts: access.alerts, lockScreen: access.lockScreen, ozenAlerts: ozenAlerts)
+        NightAlertsChecklist.notifications(authorization: access.authorization, alerts: access.alerts, lockScreen: access.lockScreen, sound: access.sound, ozenAlerts: ozenAlerts)
     }
 
     private var notificationsDone: Bool { notifications == .allowed }
@@ -33,6 +33,8 @@ struct NightAlertsView: View {
             tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off.")
         case .hiddenWhenLocked:
             tr("בהגדרות הטלפון, ההתראות של אוזן לא מוצגות במסך הנעילה, ולכן כשהטלפון נעול לא תראו אותן.", "In the phone’s settings, Ozen’s notifications are hidden on the Lock Screen, so you won’t see them while the phone is locked.")
+        case .quiet:
+            NotificationReachText.quiet
         case .offInOzen:
             tr("האפשרות ״התראה בטלפון כשהמסך כבוי״ כבויה בהגדרות של אוזן, ולכן כשהמסך כבוי לא תגיע שום התראה.", "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will arrive when the screen is off.")
         }

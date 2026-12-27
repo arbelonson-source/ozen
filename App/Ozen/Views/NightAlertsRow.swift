@@ -42,9 +42,10 @@ struct NightAlertsAccess {
     var authorization = NightAlertsChecklist.Authorization.notDetermined
     var alerts = NightAlertsChecklist.Setting.enabled
     var lockScreen = NightAlertsChecklist.Setting.enabled
+    var sound = NightAlertsChecklist.Setting.enabled
 
     func summary(ozenAlerts: Bool) -> NightAlertsChecklist.Summary {
-        NightAlertsChecklist.summary(authorization: authorization, alerts: alerts, lockScreen: lockScreen, ozenAlerts: ozenAlerts)
+        NightAlertsChecklist.summary(authorization: authorization, alerts: alerts, lockScreen: lockScreen, sound: sound, ozenAlerts: ozenAlerts)
     }
 
     static func current() async -> NightAlertsAccess {
@@ -66,6 +67,11 @@ struct NightAlertsAccess {
         case .notSupported: access.lockScreen = .notSupported
         case .disabled: access.lockScreen = .disabled
         default: access.lockScreen = .enabled
+        }
+        switch settings.soundSetting {
+        case .notSupported: access.sound = .notSupported
+        case .disabled: access.sound = .disabled
+        default: access.sound = .enabled
         }
         return access
     }

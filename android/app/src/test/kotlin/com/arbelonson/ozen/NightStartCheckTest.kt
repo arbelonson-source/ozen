@@ -5,8 +5,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class NightStartCheckTest {
-    private fun found(battery: Boolean = true, dnd: Boolean = true, allowed: Boolean = true, postable: Boolean = true, notifications: Boolean = true, buzz: Boolean = true) =
-        NightStartCheck.problems(battery, dnd, allowed, postable, notifications, buzz)
+    private fun found(battery: Boolean = true, dnd: Boolean = true, allowed: Boolean = true, postable: Boolean = true, notifications: Boolean = true, buzz: Boolean = true, ozen: Boolean = true) =
+        NightStartCheck.problems(battery, dnd, allowed, postable, notifications, buzz, ozen)
 
     @Test
     fun `nothing is wrong when all three are right`() {
@@ -88,6 +88,14 @@ class NightStartCheckTest {
     @Test
     fun `fixing the battery does not bring in a problem from the other kind`() {
         assertEquals(listOf(Problem.Battery), NightStartCheck.stillOpen(listOf(Problem.Battery), listOf(Problem.Battery, Problem.DoNotDisturb)))
+    }
+
+    @Test
+    fun `alerts switched off in Ozen are named before what the phone does with them, and turning them on shows what is left`() {
+        assertEquals(listOf(Problem.OffInOzen), found(ozen = false))
+        assertEquals(listOf(Problem.Battery, Problem.OffInOzen), found(battery = false, notifications = false, ozen = false))
+        assertEquals(listOf(Problem.NotificationsOff), NightStartCheck.stillOpen(listOf(Problem.OffInOzen), found(notifications = false)))
+        assertEquals(emptyList(), NightStartCheck.stillOpen(listOf(Problem.OffInOzen), found()))
     }
 
     @Test
