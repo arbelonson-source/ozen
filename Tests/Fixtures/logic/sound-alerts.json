@@ -91,6 +91,8 @@
  "matching": [
   {"note": "known labels at or above the floor, the most important first", "minimumConfidence": 0.3, "candidates": [["speech", 0.9], ["door_bell", 0.5], ["smoke_detector", 0.4], ["cat", 0.95], ["music", 0.2], ["dog_howl", 0.3]], "expected": [["smoke_detector", 0.4], ["door_bell", 0.5], ["dog_howl", 0.3], ["cat", 0.95]]},
   {"note": "the same importance, the most confident first", "minimumConfidence": 0.3, "candidates": [["door_bell", 0.5], ["knock", 0.8], ["baby_crying", 0.6]], "expected": [["knock", 0.8], ["baby_crying", 0.6], ["door_bell", 0.5]]},
+  {"note": "an air raid siren before a siren or an ambulance the same reading scored higher", "minimumConfidence": 0.3, "candidates": [["siren", 0.8], ["civil_defense_siren", 0.6], ["ambulance_siren", 0.7]], "expected": [["civil_defense_siren", 0.6], ["siren", 0.8], ["ambulance_siren", 0.7]]},
+  {"note": "an air raid siren before a smoke detector scored higher, and both kept", "minimumConfidence": 0.3, "candidates": [["smoke_detector", 0.9], ["civil_defense_siren", 0.6]], "expected": [["civil_defense_siren", 0.6], ["smoke_detector", 0.9]]},
   {"note": "nothing heard", "minimumConfidence": 0.3, "candidates": [], "expected": []},
   {"note": "a kettle under both labels in one reading", "minimumConfidence": 0.5, "candidates": [["whistling", 0.55], ["boiling", 0.7], ["music", 0.9]], "expected": [["boiling", 0.7], ["whistling", 0.55], ["music", 0.9]]}
  ],

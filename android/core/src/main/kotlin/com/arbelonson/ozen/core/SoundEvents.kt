@@ -187,6 +187,8 @@ object SoundEventCatalog {
 
     val identifiers: Set<String> get() = events.map { it.identifier }.toSet()
 
+    private const val AIR_RAID_SIREN = "civil_defense_siren"
+
     /**
      * Turns one classifier window's raw candidates (identifier to
      * confidence) into [SoundObservation]s, keeping every one this app
@@ -201,7 +203,9 @@ object SoundEventCatalog {
      * caption screen takes up the first of a reading and lets a weaker
      * label of the same reading go, so a smoke alarm the classifier also
      * scored higher as an alarm clock sends one notification, the smoke
-     * alarm's, instead of both.
+     * alarm's, instead of both. An air raid siren comes before the other
+     * critical sounds: a classifier often scores the same wail higher as a
+     * plain or ambulance siren, and only this one means going to a shelter.
      */
     fun matchingObservations(
         candidates: Iterable<Pair<String, Double>>,
@@ -212,11 +216,11 @@ object SoundEventCatalog {
         return candidates
             .filter { it.first in known && it.second >= minimumConfidence }
             .map { SoundObservation(it.first, it.second, timestamp) }
-            .sortedWith { lhs, rhs ->
-                val left = event(lhs.identifier)?.importance ?: SoundEvent.Importance.Low
-                val right = event(rhs.identifier)?.importance ?: SoundEvent.Importance.Low
-                if (left != right) right.compareTo(left) else rhs.confidence.compareTo(lhs.confidence)
-            }
+            .sortedWith(
+                compareByDescending<SoundObservation> { event(it.identifier)?.importance ?: SoundEvent.Importance.Low }
+                    .thenByDescending { it.identifier == AIR_RAID_SIREN }
+                    .thenByDescending { it.confidence },
+            )
     }
 }
 

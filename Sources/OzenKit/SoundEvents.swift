@@ -181,6 +181,8 @@ public enum SoundEventCatalog {
         Set(events.map(\.identifier))
     }
 
+    static let airRaidSiren = "civil_defense_siren"
+
     /// Turns one classifier window's raw candidates into `SoundObservation`s,
     /// keeping every one this app tracks regardless of where it landed in
     /// the window's ranking. Apple's classifier reports ~300 labels; when
@@ -193,7 +195,9 @@ public enum SoundEventCatalog {
     /// caption screen takes up the first of a reading and lets a weaker
     /// label of the same reading go, so a smoke alarm the classifier also
     /// scored higher as an alarm clock sends one notification, the smoke
-    /// alarm's, instead of both.
+    /// alarm's, instead of both. An air raid siren comes before the other
+    /// critical sounds: a classifier often scores the same wail higher as a
+    /// plain or ambulance siren, and only this one means going to a shelter.
     public static func matchingObservations(
         from candidates: some Sequence<(identifier: String, confidence: Double)>,
         minimumConfidence: Double,
@@ -206,7 +210,9 @@ public enum SoundEventCatalog {
             .sorted { lhs, rhs in
                 let left = event(for: lhs.identifier)?.importance ?? .low
                 let right = event(for: rhs.identifier)?.importance ?? .low
-                return left != right ? left > right : lhs.confidence > rhs.confidence
+                if left != right { return left > right }
+                let isAirRaid = (lhs.identifier == airRaidSiren, rhs.identifier == airRaidSiren)
+                return isAirRaid.0 != isAirRaid.1 ? isAirRaid.0 : lhs.confidence > rhs.confidence
             }
     }
 }
