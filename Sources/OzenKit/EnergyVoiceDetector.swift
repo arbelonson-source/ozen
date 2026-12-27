@@ -84,6 +84,12 @@ public struct EnergyVoiceDetector: Sendable {
     private var recentLevels: [(level: Float, samples: Int)] = []
     private var recentSamples = 0
 
+    /// How many samples to read at a time: 43 ms at 16 kHz, about what
+    /// this phone's own microphone hands over, and what the home computer
+    /// reads. The rates above are per reading, so larger pieces make the
+    /// floor follow the room more slowly.
+    static let blockSamples = 688
+
     /// The line for cutting what goes to Whisper, a fifth lower than the
     /// default (6.0 dB over the noise floor, 4.1 dB when it holds still).
     /// Measured on the owner's desktop with the voice check on: a speaker

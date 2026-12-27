@@ -26,6 +26,7 @@ public actor HomeServerEngine: TranscriptionEngine {
     /// Told what release the computer says it runs, at each hello it answers.
     private let onRelease: @Sendable (_ address: String, _ release: String?) -> Void
     private var speechDetector = EnergyVoiceDetector.forWhisperLines()
+    private var unreadSamples: [Float] = []
     private var samplesSent = 0
     private var speechSinceReply: Int?
     private var stalled = false
@@ -204,6 +205,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         samplesSent = 0
         speechSinceReply = nil
         speechDetector = EnergyVoiceDetector.forWhisperLines()
+        unreadSamples = []
         let sender = Task {
             for await chunk in audio {
                 if Task.isCancelled { return }
@@ -375,7 +377,7 @@ public actor HomeServerEngine: TranscriptionEngine {
     /// here closes the connection, and the phone's own model takes over.
     private func noteSent(_ chunk: [Float]) -> Bool {
         samplesSent += chunk.count
-        let speech = speechDetector.isSpeech(chunk)
+        let speech = hearsSpeech(chunk)
         if speechSinceReply == nil, speech {
             speechSinceReply = samplesSent
         }
@@ -384,6 +386,22 @@ public actor HomeServerEngine: TranscriptionEngine {
         else { return false }
         stalled = true
         return true
+    }
+
+    /// Reads `chunk` in the pieces the detector is tuned for. A Bluetooth
+    /// microphone hands over larger ones, and read whole, a fan turning up
+    /// in a quiet room passed for speech the computer never answered.
+    private func hearsSpeech(_ chunk: [Float]) -> Bool {
+        unreadSamples += chunk
+        let size = EnergyVoiceDetector.blockSamples
+        var speech = false
+        var read = 0
+        while unreadSamples.count - read >= size {
+            if speechDetector.isSpeech(Array(unreadSamples[read..<read + size])) { speech = true }
+            read += size
+        }
+        unreadSamples.removeFirst(read)
+        return speech
     }
 
     private func noteReply() {

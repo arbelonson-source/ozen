@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.core
 
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -378,6 +379,23 @@ class HomeServerEngineTest {
         assertNull(runStuck(loud, replyEvery = 5))
         val garbage = runStuck(loud, replyEvery = 5) { "<html>502 Bad Gateway</html>" }
         assertEquals(EngineUnavailability.Kind.HomeServerUnreachable, (garbage as? EngineUnavailability)?.kind)
+    }
+
+    @Test
+    fun `a fan turning up in a quiet room is not speech the computer failed to answer`() = runTest {
+        val socket = socket(READY)
+        val server = engineWith(socket, stallSeconds = 2.0)
+        val feed = AudioFeed()
+        val collected = collecting(server.stream("he", feed.flow))
+        // Six quiet seconds, six in which the fan gets 12 dB louder, four at that level.
+        for (index in 0 until 160) {
+            val level = 0.0008 * 10.0.pow((index - 60).coerceIn(0, 60) * 0.2 / 20)
+            feed.add(listOf(FloatArray(1600) { level.toFloat() }))
+        }
+        feed.finish()
+        collected.job.join()
+        assertNull(collected.error)
+        assertEquals(160 * 3200, socket.sentBytes)
     }
 
     @Test

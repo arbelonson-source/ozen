@@ -4,6 +4,7 @@ import java.net.URI
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.min
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -72,6 +73,8 @@ class HomeServerEngine(
 
     private val lock = Any()
     private var speechDetector = EnergyVoiceDetector.forWhisperLines()
+    private val block = FloatArray(EnergyVoiceDetector.BLOCK_SAMPLES)
+    private var blockFill = 0
     private var samplesSent = 0
     private var speechSinceReply: Int? = null
     private var stalled = false
@@ -226,6 +229,7 @@ class HomeServerEngine(
             samplesSent = 0
             speechSinceReply = null
             speechDetector = EnergyVoiceDetector.forWhisperLines()
+            blockFill = 0
         }
         // Not children of this call, as the Swift engine's tasks are not: a
         // send that does not end when cancelled must not hold the stream up.
@@ -413,7 +417,7 @@ class HomeServerEngine(
      */
     private fun noteSent(chunk: FloatArray): Boolean = synchronized(lock) {
         samplesSent += chunk.size
-        val speech = speechDetector.isSpeech(chunk)
+        val speech = hearsSpeech(chunk)
         if (speechSinceReply == null && speech) {
             speechSinceReply = samplesSent
         }
@@ -421,6 +425,27 @@ class HomeServerEngine(
         if (!((samplesSent - start).toDouble() >= stallSeconds * 16_000)) return@synchronized false
         stalled = true
         true
+    }
+
+    /**
+     * Reads [chunk] in the pieces the detector is tuned for. This phone's
+     * microphone hands over 100 ms at a time, and read whole, a fan turning
+     * up in a quiet room passed for speech the computer never answered.
+     */
+    private fun hearsSpeech(chunk: FloatArray): Boolean {
+        var speech = false
+        var read = 0
+        while (read < chunk.size) {
+            val taken = min(block.size - blockFill, chunk.size - read)
+            chunk.copyInto(block, blockFill, read, read + taken)
+            blockFill += taken
+            read += taken
+            if (blockFill == block.size) {
+                blockFill = 0
+                if (speechDetector.isSpeech(block)) speech = true
+            }
+        }
+        return speech
     }
 
     private fun noteReply() {
