@@ -374,9 +374,14 @@ not include it.
 
 If Ozen keeps captioning what someone reads back, open **Settings** and
 find **Saved speakers**. Choose **Add speaker** if the reader isn’t
-listed. A nickname is enough. Under the reader’s name, turn on
-**Don't caption this person**. If Ozen asks for a new recording, use
-the same name. The switch starts off for each person. Ozen remembers
+listed. Enter a nickname and tap **Record and save (30 seconds)**.
+Allow microphone access if asked. Once recording starts, have only the
+reader speak naturally for the full 30 seconds.
+
+If the switch is dimmed or Ozen often misses the reader’s voice,
+choose **Add speaker** again and use the same name. A second sample
+in the room where you use captions can help. Under the reader’s name, turn on
+**Don't caption this person**. It starts off for each person. Ozen remembers
 the choice for all the recordings under that name.
 
 Try a short sentence with one other person. Wait for the words to
