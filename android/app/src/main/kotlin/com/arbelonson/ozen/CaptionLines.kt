@@ -137,6 +137,18 @@ internal fun CaptionLines(
                 if (list.layoutInfo.totalItemsCount > 0) list.follow(list.layoutInfo.totalItemsCount - 1, marks)
             }
     }
+    // A late speaker name on an earlier line can push unchanged words off
+    // the bottom. Only follow if the reader is still where we left them.
+    LaunchedEffect(list, following) {
+        if (!following) return@LaunchedEffect
+        snapshotFlow { list.canScrollForward }.collect { clipped ->
+            if (!clipped || list.isScrollInProgress) return@collect
+            withFrameNanos { }
+            if (list.isScrollInProgress || !list.canScrollForward || list.place() != marks.at) return@collect
+            val last = list.layoutInfo.totalItemsCount - 1
+            if (last >= 0) list.follow(last, marks)
+        }
+    }
     // In sp, as the words are: a larger text size set on the phone grows the
     // room between lines along with the words. In dp it stayed the same.
     val room = with(LocalDensity.current) { DisplayPreferences.captionLineSpacing(display.fontSize).sp.toDp() }
