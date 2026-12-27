@@ -89,15 +89,16 @@ struct HiddenSpeakerSettingsTests {
 
     enum Edit: CaseIterable, Sendable {
         case rename, renameAndShow, delete, hideAndDelete, hideAndRename, renameVisible, hideFirstImport
+        case hiddenGuestTakesName
     }
 
-    @Test("An import follows a reader hidden before or during a rename and skips a deleted reader", .serialized,
+    @Test("An import follows the original speaker when a hidden voice is involved and skips a deleted speaker", .serialized,
           arguments: Edit.allCases)
     func editDuringImport(_ edit: Edit) async throws {
         defer { try? FileManager.default.removeItem(at: file) }
         let startsHidden = edit == .rename || edit == .renameAndShow || edit == .delete
         let reader = SpeakerProfile(name: "Dana", embedding: [1, 0, 0], hidden: startsHidden)
-        let guest = SpeakerProfile(name: "Guest", embedding: [0, 1, 0])
+        let guest = SpeakerProfile(name: "Guest", embedding: [0, 1, 0], hidden: edit == .hiddenGuestTakesName)
         var settings = AppSettings.default
         settings.speakerProfiles = edit == .hideFirstImport ? [guest] : [reader, guest]
         try SettingsStore(fileURL: file).save(settings)
@@ -131,7 +132,7 @@ struct HiddenSpeakerSettingsTests {
         let saved = openModel().settings.speakerProfiles
         let keptGuest = saved.filter { $0.name == (edit == .renameVisible ? guest.name : reader.name) }
         #expect(keptGuest.map(\.id) == [guest.id])
-        #expect(keptGuest.map(\.hidden) == [false])
+        #expect(keptGuest.map(\.hidden) == [guest.hidden])
         if edit == .delete || edit == .hideAndDelete {
             #expect(result.added.isEmpty)
             #expect(result.unusable == names)
@@ -147,7 +148,9 @@ struct HiddenSpeakerSettingsTests {
             #expect(result.unusable.isEmpty)
             let prints = saved.filter { $0.name == "Reader" }
             let count = edit == .hideFirstImport ? 2 : 3
-            #expect(prints.map(\.hidden) == Array(repeating: edit != .renameAndShow, count: count))
+            let readerHidden = edit != .renameAndShow && edit != .hiddenGuestTakesName
+            #expect(prints.map(\.hidden) == Array(repeating: readerHidden, count: count))
+            if edit == .hiddenGuestTakesName { #expect(prints.contains { $0.id == reader.id }) }
         }
     }
 

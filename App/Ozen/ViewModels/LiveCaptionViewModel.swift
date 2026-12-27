@@ -3022,15 +3022,12 @@ public final class LiveCaptionViewModel {
         // A pending file must not recreate a deleted person or attach
         // their voice to someone who has since taken the same name.
         if original != nil && current == nil { return nil }
-        // Follow the person if hiding was on at either end of the wait.
-        // Ordinary recordings still take their spelling from the file.
-        let destination: String
-        if let current, original?.isHidden == true || current.isHidden {
+        // Keep the file's spelling for an ordinary, unclaimed name.
+        // If another person took it, follow the original voice instead.
+        let match = recordingSpeaker(for: name, among: speakers)
+        var destination = match.flatMap { $0.isHidden ? $0.name : nil } ?? name
+        if let current, original?.isHidden == true || current.isHidden || speakers.contains(where: { $0.name == destination }) {
             destination = current.name
-        } else if let match = recordingSpeaker(for: name, among: speakers), match.isHidden {
-            destination = match.name
-        } else {
-            destination = name
         }
         let profile = SpeakerProfile.another(of: destination, embedding: embedding, among: settings.speakerProfiles)
         pipeline.enroll(profile: profile)
