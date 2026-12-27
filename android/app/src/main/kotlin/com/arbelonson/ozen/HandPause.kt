@@ -9,19 +9,22 @@ interface HandPauseStore {
     fun save(pausedAt: Long?): Boolean
 }
 
-class PreferencesHandPauseStore(private val preferences: SharedPreferences) : HandPauseStore {
-    constructor(context: Context) : this(context.getSharedPreferences("ozen-hand-pause", Context.MODE_PRIVATE))
+class PreferencesHandPauseStore private constructor(private val opening: PreferencesOpening) : HandPauseStore {
+    constructor(preferences: SharedPreferences) : this(PreferencesOpening.opened(preferences))
+
+    constructor(context: Context) : this(PreferencesOpening.aside(context, NAME, KEY))
 
     override var pausedAt: Long?
-        get() = runCatching { preferences.getLong(KEY, 0L) }.getOrDefault(0L).takeIf { it != 0L }
+        get() = runCatching { opening.preferences.getLong(KEY, 0L) }.getOrDefault(0L).takeIf { it != 0L }
         set(value) {
             save(value)
         }
 
     override fun save(pausedAt: Long?): Boolean =
-        runCatching { preferences.edit().apply { if (pausedAt == null) remove(KEY) else putLong(KEY, pausedAt) }.commit() }.getOrDefault(false)
+        runCatching { opening.preferences.edit().apply { if (pausedAt == null) remove(KEY) else putLong(KEY, pausedAt) }.commit() }.getOrDefault(false)
 
     private companion object {
+        const val NAME = "ozen-hand-pause"
         const val KEY = "paused-at"
     }
 }

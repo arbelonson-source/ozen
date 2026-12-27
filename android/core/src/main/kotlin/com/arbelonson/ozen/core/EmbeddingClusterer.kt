@@ -57,20 +57,18 @@ class EmbeddingClusterer(
      * and used to open a "new speaker" every time it did (twelve of them
      * from one person). A doubtful window is held, counted with the nearest
      * voice, and only opens a speaker if the very next window agrees with it.
-     * At 0.25, a voice close to the phone still scored under it often
-     * enough to open speakers who weren't there; at 0.40, across 36 recorded
-     * conversations, a speaker more than the truth fell from 1.7 to 1.4 per
-     * conversation up close and from 0.34 to 0.12 across a room, with
-     * labels right at least as often.
+     * Measured on three recorded meetings of four people each (AMI corpus,
+     * one table microphone): at 0.20 it opened 8 to 16 speakers and gave
+     * 91.6% of windows to the right person; at 0.40, 5 to 7 speakers and
+     * 93.7%.
      */
     var newSpeakerMargin: Float = 0.40f
 
     /**
      * The same, when the nearest voice is a known person. A doubtful window
-     * counted with them shows their name, not just a number: at 0.40 here
-     * too, in 600 simulated families (four people enrolled, two guests, 60
-     * lines each), a guest's line carried a family name 24.9% of the time
-     * instead of 22.9%.
+     * counted with them shows their name, not just a number, so fewer
+     * windows count as doubtful here: a guest gets a number of their own
+     * sooner instead of a family name.
      */
     var namedSpeakerMargin: Float = 0.25f
 
@@ -113,6 +111,21 @@ class EmbeddingClusterer(
      */
     private val retired = ArrayList<SpeakerCluster>()
 
+    /**
+     * The numbers of the unnamed voices that dropped out of [retired],
+     * without their voice prints, for as long as a line can show them.
+     * Without it a day of television took the labels off the morning's
+     * lines, and naming one person saved the conversations of days before
+     * again with "Unknown speaker" on every line of the others.
+     */
+    private val forgottenNumbers = HashMap<Int, Int>()
+
+    /**
+     * The first id opened in this conversation: a voice from an earlier one
+     * has a number of that conversation, not one of [usedNumbers].
+     */
+    private var firstIDOfConversation = 0
+
     /** When each voice was last given a window, in windows since launch. */
     private val lastHeard = HashMap<Int, Int>()
     private var windowsHeard = 0
@@ -141,16 +154,22 @@ class EmbeddingClusterer(
         clusterList.removeAll { it.id == oldest.id }
         lastHeard.remove(oldest.id)
         retired.add(oldest)
-        if (retired.size > RETIRED_LIMIT) {
-            val overflow = retired.size - RETIRED_LIMIT
-            val evicted = retired.take(overflow).map { it.number }.toSet()
-            repeat(overflow) { retired.removeAt(0) }
+        val evicted = forgetOldestRetired().map { it.number }.toSet()
+        if (evicted.isNotEmpty()) {
             // Free a number only once nothing shows it: a voice from an
             // earlier conversation ageing out shares its number with one
             // numbered from 1 again since, maybe still talking.
             val shown = (clusterList + retired).filter { it.name == null }.map { it.number }.toSet()
             usedNumbers.removeAll(evicted - shown)
         }
+    }
+
+    /** Drops the voices past [RETIRED_LIMIT], keeping only their numbers. */
+    private fun forgetOldestRetired(): List<SpeakerCluster> {
+        val dropped = retired.take(maxOf(0, retired.size - RETIRED_LIMIT))
+        repeat(dropped.size) { retired.removeAt(0) }
+        for (cluster in dropped) forgottenNumbers[cluster.id] = cluster.number
+        return dropped
     }
 
     private fun match(embedding: FloatArray): Int {
@@ -240,19 +259,25 @@ class EmbeddingClusterer(
 
     /**
      * Tags an existing (already-inferred) cluster with a name after the
-     * fact: the "who is this?" flow on a transcript segment.
+     * fact: the "who is this?" flow on a transcript segment. Its number is
+     * free for the next stranger, as after [enroll]: left taken, the next
+     * one was Speaker 2 with no Speaker 1 anywhere.
      */
     fun nameCluster(id: Int, name: String) {
         val index = clusterList.indexOfFirst { it.id == id }
         if (index >= 0) {
-            clusterList[index] = clusterList[index].copy(name = name)
+            val cluster = clusterList[index]
+            if (cluster.name == null) usedNumbers.remove(cluster.number)
+            clusterList[index] = cluster.copy(name = name, number = 0)
             return
         }
         val retiredIndex = retired.indexOfFirst { it.id == id }
         if (retiredIndex >= 0) {
             // Someone named from an earlier conversation's line is a known
             // voice now, and is listened for again.
-            clusterList.add(retired.removeAt(retiredIndex).copy(name = name))
+            val cluster = retired.removeAt(retiredIndex)
+            if (cluster.id >= firstIDOfConversation) usedNumbers.remove(cluster.number)
+            clusterList.add(cluster.copy(name = name, number = 0))
         }
     }
 
@@ -265,21 +290,22 @@ class EmbeddingClusterer(
         doubtful = null
         val ended = clusterList.filter { it.name == null }
         retired.addAll(ended)
-        if (retired.size > RETIRED_LIMIT) {
-            repeat(retired.size - RETIRED_LIMIT) { retired.removeAt(0) }
-        }
+        forgetOldestRetired()
         clusterList.removeAll { it.name == null }
         for (cluster in ended) lastHeard.remove(cluster.id)
         usedNumbers.clear()
+        firstIDOfConversation = nextID
     }
+
+    /** The screen was cleared: no line is left to show the number of a voice that is no longer kept. */
+    fun linesCleared() = forgottenNumbers.clear()
 
     fun cluster(id: Int): SpeakerCluster? =
         clusterList.firstOrNull { it.id == id } ?: retired.lastOrNull { it.id == id }
 
     fun displayName(forClusterID: Int?): String {
-        val cluster = forClusterID?.let { id ->
-            clusterList.firstOrNull { it.id == id } ?: retired.lastOrNull { it.id == id }
-        } ?: return unknownSpeakerName
+        val id = forClusterID ?: return unknownSpeakerName
+        val cluster = cluster(id) ?: return forgottenNumbers[id]?.let(::genericName) ?: unknownSpeakerName
         return cluster.name ?: genericName(cluster.number)
     }
 
@@ -290,7 +316,9 @@ class EmbeddingClusterer(
     fun displayNames(): (Int?) -> String {
         val generic = HashMap<Int, String>()
         val names = HashMap<Int, String>()
-        val label = { cluster: SpeakerCluster -> cluster.name ?: generic.getOrPut(cluster.number) { genericName(cluster.number) } }
+        val numbered = { number: Int -> generic.getOrPut(number) { genericName(number) } }
+        val label = { cluster: SpeakerCluster -> cluster.name ?: numbered(cluster.number) }
+        for ((id, number) in forgottenNumbers) names[id] = numbered(number)
         for (cluster in retired) names[cluster.id] = label(cluster)
         for (cluster in clusterList.asReversed()) names[cluster.id] = label(cluster)
         val unknown = unknownSpeakerName

@@ -497,7 +497,9 @@ public final class LiveCaptionViewModel {
         self.historyStore = historyStore ?? TranscriptHistoryStore(
             directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-history-\(UUID())")
         )
-        self.historyWriter = TranscriptHistoryWriter(store: self.historyStore)
+        self.historyWriter = TranscriptHistoryWriter(store: self.historyStore, log: { text in
+            journal?.append(text, at: Date().timeIntervalSince1970)
+        })
         self.knownSoundIdentifiers = knownSoundIdentifiers
         self.audioManager = audioManager
         self.synthesizer = synthesizer
@@ -1215,7 +1217,8 @@ public final class LiveCaptionViewModel {
         await setWhisperModel(fitted)
     }
 
-    public func completeOnboarding() {
+    public func completeOnboarding(microphoneDenied: Bool = false) {
+        if microphoneDenied { hasHandledLaunch = true }
         settings.hasCompletedOnboarding = true
         persist()
     }
@@ -2349,6 +2352,10 @@ public final class LiveCaptionViewModel {
     /// which the retention sweep leaves alone while she reads them.
     @ObservationIgnored private var openedHistoryIDs: Set<UUID> = []
 
+    var protectedHistoryIDs: Set<UUID> {
+        Set([historySessionID] + closedHistorySessions.map(\.id)).union(openedHistoryIDs)
+    }
+
     public func historyOpened(_ id: UUID) {
         openedHistoryIDs.insert(id)
     }
@@ -2375,24 +2382,20 @@ public final class LiveCaptionViewModel {
     public func deleteExpiredHistory(now: TimeInterval = Date().timeIntervalSince1970) async -> Int {
         lastRetentionCheck = now
         let retention = settings.historyRetention
-        guard retention != .forever else { return 0 }
-        let onScreen = conversationsOnScreen
+        let onScreen = protectedHistoryIDs
         let writer = historyWriter
         let clips = problemAudio
+        let journal = self.journal
         let deleted = await Task.detached(priority: .utility) {
             if let cutoff = retention.cutoff(now: now) {
                 clips?.deleteClips(olderThan: cutoff)
             }
-            return writer.deleteExpiredIDsNow(retention: retention, now: now, protecting: onScreen)
+            return writer.deleteExpiredIDsNow(retention: retention, now: now, protecting: onScreen, journal: journal)
         }.value
         if !deleted.isEmpty {
-            ExportScratchFolder.standard.afterExpirySweep(deleted: deleted, onScreenAtStart: onScreen, openNow: conversationsOnScreen)
+            ExportScratchFolder.standard.afterExpirySweep(deleted: deleted, onScreenAtStart: onScreen, openNow: protectedHistoryIDs)
         }
         return deleted.count
-    }
-
-    private var conversationsOnScreen: Set<UUID> {
-        Set([historySessionID] + closedHistorySessions.map(\.id)).union(openedHistoryIDs)
     }
 
     // MARK: - Keyword alerts
@@ -2932,9 +2935,9 @@ public final class LiveCaptionViewModel {
 
     /// Voice memos opened from Files: each recording becomes one more voice
     /// print for the person its file is named after ("Savta 2.m4a" goes to
-    /// Savta). Separate prints per recording, not one average: on the Hebrew
-    /// speaker bench, three separate short prints named the right person 84%
-    /// of the time against 71% for the same audio averaged into one.
+    /// Savta). Separate prints per recording, not one average: a voice
+    /// recorded in two places gives two different prints, and their average
+    /// matches neither as well as its own.
     public func enroll(
         recordings urls: [URL],
         load: @escaping @Sendable (URL) -> [Float]? = { AudioFileSamples.load($0) }
@@ -2968,7 +2971,7 @@ public final class LiveCaptionViewModel {
     }
 
     private func save(name: String, embedding: [Float]) -> Bool {
-        let profile = SpeakerProfile(name: name, embedding: embedding)
+        let profile = SpeakerProfile.another(of: name, embedding: embedding, among: settings.speakerProfiles)
         pipeline.enroll(profile: profile)
         settings.speakerProfiles.append(profile)
         persist()
@@ -3004,14 +3007,23 @@ public final class LiveCaptionViewModel {
         let isAnotherSavedPerson = name != oldName && settings.speakerProfiles.contains(where: { $0.name == name })
         let lineOnly = onlyThisLine || (oldName != nil && isAnotherSavedPerson)
         let isRespelling = !lineOnly && pipeline.isRespelling(name, ofLine: segment)
-        guard let centroid = pipeline.nameSpeaker(of: segment, name: name, onlyThisLine: lineOnly) else { return false }
+        let voice: [Float]
+        switch pipeline.nameLine(segment, name: name, onlyThisLine: lineOnly) {
+        case .voice(let print): voice = print
+        case .movedWithoutVoice:
+            // The line shows the right person: saying it wasn't saved was
+            // wrong, and its conversation kept the old name in History.
+            speakerLabelsChanged()
+            return true
+        case .notNamed: return false
+        }
         if let oldName, isRespelling, !isAnotherSavedPerson, settings.speakerProfiles.contains(where: { $0.name == oldName }) {
             // Fixed here, a spelling stayed wrong in the names list and in
             // every earlier saved conversation, which the same fix made in
             // Settings reaches.
             if oldName != name { renamePerson(from: oldName, to: name) }
         } else {
-            settings.speakerProfiles.append(SpeakerProfile(name: name, embedding: centroid))
+            settings.speakerProfiles.append(.another(of: name, embedding: voice, among: settings.speakerProfiles))
             persist()
             speakerLabelsChanged()
         }

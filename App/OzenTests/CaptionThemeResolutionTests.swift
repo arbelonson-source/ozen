@@ -28,6 +28,21 @@ struct CaptionThemeResolutionTests {
         #expect(CaptionTheme(.highContrast, system: .light).preferredScheme == .dark)
     }
 
+    @Test("Ocean and Paper keep their own backgrounds, number colours and system appearance")
+    func fixedTintedLooks() {
+        let presets: [(DisplayPreferences.Theme, ColorScheme)] = [(.ocean, .dark), (.paper, .light)]
+        for (choice, scheme) in presets {
+            let palette = CaptionColors.look(for: choice)
+            for phone in [ColorScheme.light, .dark] {
+                let theme = CaptionTheme(choice, system: phone)
+                #expect(theme.colorScheme == scheme)
+                #expect(theme.preferredScheme == scheme)
+                #expect(theme.background == Color(rgb: palette.background))
+                #expect(theme.numberText == Color(rgb: palette.numberText))
+            }
+        }
+    }
+
     @Test("Increase Contrast draws words still being heard as strongly as finished ones, and thickens cards")
     func increasedContrast() {
         for look in DisplayPreferences.Theme.allCases {

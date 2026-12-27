@@ -28,3 +28,39 @@ struct AudioLeavesPhoneTests {
         #expect(settings.audioLeavesPhone)
     }
 }
+
+struct OnboardingSummaryTests {
+    @Test func checkingTheSelectedModelDoesNotAnnounceAResultEarly() {
+        let checking = OnboardingSummary(microphone: true, note: .modelDownload, modelInstalled: nil)
+        #expect(checking.heading == .pending)
+        #expect(!checking.needsDownload)
+        let denied = OnboardingSummary(microphone: false, note: .modelDownload, modelInstalled: nil)
+        #expect(denied.heading == .microphoneDenied)
+        let remote = OnboardingSummary(microphone: true, note: .homeComputer, modelInstalled: nil)
+        #expect(remote.heading == .ready)
+    }
+
+    @Test func aMissingMicrophoneNeverLooksReady() {
+        for installed in [true, false] {
+            let denied = OnboardingSummary(microphone: false, note: .modelDownload, modelInstalled: installed)
+            #expect(denied.heading == .microphoneDenied)
+            #expect(denied.needsDownload == !installed)
+            let unasked = OnboardingSummary(microphone: nil, note: .modelDownload, modelInstalled: installed)
+            #expect(unasked.heading == .pending)
+        }
+    }
+
+    @Test func returningToSetupDoesNotPromiseAnUnnecessaryDownload() {
+        let installed = OnboardingSummary(microphone: true, note: .modelDownload, modelInstalled: true)
+        #expect(!installed.needsDownload)
+        #expect(installed.heading == .ready)
+        let missing = OnboardingSummary(microphone: true, note: .modelDownload, modelInstalled: false)
+        #expect(missing.needsDownload)
+        #expect(missing.heading == .pending)
+        for note in [FirstRunNote.speechPermission, .homeComputer, .none] {
+            let remote = OnboardingSummary(microphone: true, note: note, modelInstalled: false)
+            #expect(!remote.needsDownload)
+            #expect(remote.heading == (note == .speechPermission ? .pending : .ready))
+        }
+    }
+}

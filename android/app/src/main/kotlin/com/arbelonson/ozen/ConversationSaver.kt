@@ -7,6 +7,7 @@ import com.arbelonson.ozen.core.ConversationBreak
 import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.HistorySave
 import com.arbelonson.ozen.core.ProblemAudioStore
+import com.arbelonson.ozen.core.SessionJournal
 import com.arbelonson.ozen.core.TranscriptHistoryWriter
 import com.arbelonson.ozen.core.TranscriptSegment
 import com.arbelonson.ozen.core.TranscriptSessionRecord
@@ -86,6 +87,10 @@ class ConversationSaver(
      * still shows the saving warning, as it did while the screen waited.
      */
     private val saveDone: () -> Unit = {},
+    /** The diagnostics journal: the caption lines marked problems kept of an expired conversation leave it with the conversation. */
+    private val journal: SessionJournal? = null,
+    /** Runs after the journal lost lines, so a copy of it read earlier is dropped. */
+    private val journalChanged: () -> Unit = {},
     /** Cached exports, each in its own folder. */
     private val sharedCopies: java.io.File? = null,
     /** Told of an autosave that failed; the autosave goes on with the next one. */
@@ -352,15 +357,17 @@ class ConversationSaver(
         else -> HistorySave.Failed
     }
 
+    fun protectedHistoryIDs(): Set<UUID> = closed.keys + reading + id
+
     /** Deletes what the retention setting says has expired, now, after any save in flight. */
     suspend fun deleteExpired(now: Double = this.now()): Int {
         lastRetentionCheck = now
         val retention = settings().historyRetention
-        if (retention == HistoryRetention.Forever) return 0
-        val onScreen = closed.keys + reading + id
+        val onScreen = protectedHistoryIDs()
         return withContext(io) {
             deleteOldClips(retention, now)
-            writer.deleteExpiredNow(retention, now, onScreen).also(::forgetSharedCopyAfter)
+            val removalsBefore = journalRemovals()
+            writer.deleteExpiredNow(retention, now, onScreen, journal).also { afterExpiry(it, removalsBefore) }
         }
     }
 
@@ -781,17 +788,21 @@ class ConversationSaver(
         if (at - lastRetentionCheck <= RETENTION_CHECK_SECONDS) return
         lastRetentionCheck = at
         val retention = settings().historyRetention
-        if (retention == HistoryRetention.Forever) return
-        val onScreen = closed.keys + reading + id
+        val onScreen = protectedHistoryIDs()
         scope.launch(io) {
             deleteOldClips(retention, at)
-            forgetSharedCopyAfter(writer.deleteExpiredNow(retention, at, onScreen))
+            val removalsBefore = journalRemovals()
+            afterExpiry(writer.deleteExpiredNow(retention, at, onScreen, journal), removalsBefore)
         }
     }
 
-    /** Any export may contain expired words. Give recent shares time to finish writing and be read. */
-    private fun forgetSharedCopyAfter(deleted: Int) {
-        if (deleted > 0) sharedCopies?.let(SharedFile::pruneAfterExpiry)
+    private fun journalRemovals() = journal?.removalCount ?: 0
+
+    /** A sweep can finish an earlier journal cleanup without deleting anything itself: a copy read before is stale then too. */
+    private fun afterExpiry(deleted: Int, removalsBefore: Long) {
+        if (deleted > 0 || journalRemovals() != removalsBefore) journalChanged()
+        if (deleted == 0) return
+        sharedCopies?.let(SharedFile::pruneAfterExpiry)
     }
 
     /** A marked problem's sound is her voice: it keeps no longer than her conversations do. */

@@ -2,6 +2,8 @@ package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.AudioInputDescriptor
 import com.arbelonson.ozen.core.AwayCatchUp
+import com.arbelonson.ozen.core.AwaySounds
+import com.arbelonson.ozen.core.SoundEventCatalog
 import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ControlBarAutoHide
@@ -62,7 +64,11 @@ data class CaptionLine(
     val rightToLeft: Boolean = true,
     /** The language it was heard in, which it is read and its numbers picked out by; null follows the setting. */
     val languageCode: String? = null,
-)
+    /** A pause can make the line editable while the engine can still revise its words. */
+    val isProvisionalCommit: Boolean = false,
+) {
+    val isSettled: Boolean get() = isFinal && !isProvisionalCommit
+}
 
 /** When the words before a quiet stretch were last heard, and when talk picked up again. */
 data class QuietGap(val lastWordsAt: Double, val resumedAt: Double)
@@ -79,7 +85,9 @@ data class AwayMark(val line: UUID, val count: Int, val offersJump: Boolean)
  * conversation that holds it, null when it was not saved.
  */
 /** A sound heard while the app was away, its banner time over by the time she came back; [at] is its clock time. */
-data class MissedSound(val alert: SoundAlert, val at: String)
+data class MissedSound(val alert: SoundAlert, val at: String) {
+    val key: String get() = SoundEventCatalog.alertKey(alert.event)
+}
 
 data class EarlierLines(val conversation: UUID?, val line: UUID)
 
@@ -132,6 +140,8 @@ data class CaptionScreenState(
     val earlier: EarlierLines? = null,
     /** Running low while the microphone is on; see `BatteryAdvisor`. */
     val battery: BatteryWarning? = null,
+    /** The screen stays on through a long quiet on a charger; see `ScreenAwakePolicy`. */
+    val onCharger: Boolean = false,
     /** The sound alert the banner shows while its time lasts; see `CaptionPipeline.currentBannerSoundAlert`. */
     val sound: SoundAlert? = null,
     /** The newest sound alert raised, which flashes the screen's edge when it is new to the screen. */
@@ -203,6 +213,7 @@ data class CaptionScreenState(
         keepAwakeWhileListening = keepAwakeWhileListening,
         lastActivityAt = lastActivityAt,
         now = maxOf(now, lastActivityAt ?: 0.0),
+        isOnCharger = onCharger,
     )
 
     fun hidesButtons(autoHide: Boolean, followingLatest: Boolean, screenReaderOn: Boolean, pointerAccessOn: Boolean = false, lastTouchAt: Double, now: Double): Boolean =
@@ -422,6 +433,7 @@ object CaptionState {
                     id = segment.id,
                     text = shape.text,
                     isFinal = segment.isCommitted,
+                    isProvisionalCommit = segment.isProvisionalCommit,
                     unsure = shape.unsure,
                     doubtfulWords = if (segment.isCommitted) segment.uncertainWords else emptyList(),
                     starred = isStarred,
@@ -548,12 +560,14 @@ object CaptionState {
         state.value = state.value.copy(sound = alert)
     }
 
-    /** A new sound takes the banners of what was heard while away down only while the screen shows, as on the iPhone. */
+    /** A live sound replaces only a previous alert of the same kind. */
     fun soundHeard(banner: SoundAlert?, heard: SoundAlert, appIsActive: Boolean = true) {
         state.value = state.value.copy(
             sound = banner,
             heardSound = heard,
-            missedSounds = if (appIsActive) emptyList() else state.value.missedSounds,
+            missedSounds = if (appIsActive) {
+                state.value.missedSounds.filterNot { it.key == SoundEventCatalog.alertKey(heard.event) }
+            } else state.value.missedSounds,
         )
     }
 
@@ -561,6 +575,16 @@ object CaptionState {
 
     fun missedSounds(missed: List<MissedSound>) {
         state.value = state.value.copy(missedSounds = missed)
+    }
+
+    fun addMissedSounds(missed: List<MissedSound>, live: SoundAlert?) {
+        val liveKey = live?.let { SoundEventCatalog.alertKey(it.event) }
+        val earlier = state.value.missedSounds.filterNot { it.key == liveKey }
+        missedSounds(
+            (missed + earlier).distinctBy { it.key }
+                .sortedWith(compareByDescending<MissedSound> { it.alert.event.importance }.thenByDescending { it.alert.timestamp })
+                .take(AwaySounds.KEPT_AT_MOST),
+        )
     }
 
     fun dismissMissedSound(id: UUID) {
@@ -582,6 +606,10 @@ object CaptionState {
 
     fun phoneSoundStopped(show: Boolean) {
         state.value = state.value.copy(phoneSoundStopped = show)
+    }
+
+    fun onCharger(on: Boolean) {
+        if (state.value.onCharger != on) state.value = state.value.copy(onCharger = on)
     }
 
     fun battery(warning: BatteryWarning?) {

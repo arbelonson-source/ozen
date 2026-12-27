@@ -170,6 +170,20 @@ class CaptionStateTest {
     }
 
     @Test
+    fun `a provisional line stays final for editing and settles even when its words do not change`() {
+        val segment = line("Meet me by the entrance", committed = true)
+        show(PipelinePhase.Listening, listOf(segment.copy(isProvisionalCommit = true)))
+        val provisional = CaptionState.screen.value.lines.single()
+        assertTrue(provisional.isFinal)
+        assertFalse(provisional.isSettled)
+
+        show(PipelinePhase.Listening, listOf(segment))
+        val settled = CaptionState.screen.value.lines.single()
+        assertTrue(settled.isSettled)
+        assertEquals(provisional.copy(isProvisionalCommit = false), settled)
+    }
+
+    @Test
     fun `a phone number becomes callable only once the engine has settled its line`() {
         val settled = line("Call the clinic on 050 123 4567", committed = true)
         val provisional = TranscriptSegment(
@@ -362,7 +376,7 @@ class CaptionStateTest {
     }
 
     @Test
-    fun `a sound heard while away keeps the banners of the sounds before it, and one heard on screen takes them down`() {
+    fun `a new live sound replaces only its own missed banner`() {
         CaptionState.clear()
         fun heard(sound: String) = SoundAlert(event = SoundEventCatalog.event(sound)!!, confidence = 0.9, timestamp = 100.0)
         val baby = MissedSound(heard("baby_crying"), "10:00")
@@ -372,7 +386,25 @@ class CaptionStateTest {
         CaptionState.soundHeard(knock, knock, appIsActive = false)
         assertEquals(listOf(doorbell, baby), CaptionState.screen.value.missedSounds)
         CaptionState.soundHeard(knock, knock, appIsActive = true)
-        assertEquals(emptyList(), CaptionState.screen.value.missedSounds)
+        assertEquals(listOf(doorbell, baby), CaptionState.screen.value.missedSounds)
+        val again = heard("door_bell")
+        CaptionState.soundHeard(again, again)
+        assertEquals(listOf(baby), CaptionState.screen.value.missedSounds)
+        val smoke = MissedSound(heard("smoke_detector"), "02:10")
+        val siren = MissedSound(heard("siren"), "02:11")
+        CaptionState.missedSounds(listOf(smoke, siren))
+        val newer = MissedSound(heard("police_siren"), "03:00")
+        CaptionState.addMissedSounds(listOf(newer, doorbell, baby), null)
+        assertEquals(3, CaptionState.screen.value.missedSounds.size)
+        assertTrue(smoke in CaptionState.screen.value.missedSounds)
+        assertTrue(newer in CaptionState.screen.value.missedSounds)
+        assertFalse(siren in CaptionState.screen.value.missedSounds)
+        CaptionState.addMissedSounds(emptyList(), newer.alert)
+        assertFalse(newer in CaptionState.screen.value.missedSounds)
+        CaptionState.missedSounds(listOf(smoke, siren))
+        val police = heard("police_siren")
+        CaptionState.soundHeard(police, police)
+        assertEquals(listOf(smoke), CaptionState.screen.value.missedSounds)
         CaptionState.clear()
     }
 
@@ -429,6 +461,20 @@ class CaptionStateTest {
         assertTrue(screen.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 14 * 60))
         assertFalse(screen.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 15 * 60))
         assertFalse(screen.keepsScreenOn(keepAwakeWhileListening = false, now = 1_000.0))
+    }
+
+    @Test
+    fun `on the charger the screen stays on through a long quiet, and locks as usual once unplugged`() {
+        CaptionState.clear()
+        showAt(PipelinePhase.Listening, lastLineAt = 1_000.0, listeningSince = 400.0)
+        CaptionState.onCharger(true)
+        assertTrue(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 20 * 60))
+        showAt(PipelinePhase.Listening, lastLineAt = 1_000.0, listeningSince = 400.0)
+        assertTrue(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 8 * 3_600))
+        assertFalse(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = false, now = 1_000.0))
+        CaptionState.onCharger(false)
+        assertFalse(CaptionState.screen.value.keepsScreenOn(keepAwakeWhileListening = true, now = 1_000.0 + 20 * 60))
+        CaptionState.clear()
     }
 
     @Test

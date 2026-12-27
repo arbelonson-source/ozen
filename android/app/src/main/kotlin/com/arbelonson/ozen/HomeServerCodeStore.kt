@@ -10,6 +10,7 @@ import com.arbelonson.ozen.core.PrivateFileWrites
 import java.io.File
 import java.security.KeyStore
 import java.util.UUID
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -56,6 +57,25 @@ class HomeServerCodeStore(
     fun readFor(target: AppSettings): String? {
         if (!matches(target)) return null
         return read().takeIf { matches(target) }
+    }
+
+    /**
+     * A code is saved for [target] and may open the next time, even when [readFor] gave none
+     * because the key store did not answer just now. Not a file a failed removal emptied, and
+     * not one sealed with a key the phone no longer has: only pairing again replaces that.
+     * Nothing here deletes the file.
+     */
+    fun keptFor(target: AppSettings): Boolean {
+        if (!matches(target)) return false
+        return StartupResources.awayFromMain { synchronized(oneAtATime) { kept(path(currentId)) } } && matches(target)
+    }
+
+    private fun kept(source: File): Boolean = source.length() > 0L && try {
+        cipher.open(source.readBytes()).isNotEmpty()
+    } catch (_: AEADBadTagException) {
+        false
+    } catch (_: Exception) {
+        true
     }
 
     private fun look(id: UUID?): Saved? {

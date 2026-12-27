@@ -41,8 +41,8 @@ final class LockScreenCaptionsActivity: LockScreenCaptionsDisplaying {
     @discardableResult
     func show(_ content: LockScreenCaptionContent, mayStart: Bool) -> Bool {
         let state = CaptionActivityAttributes.ContentState(
-            lines: content.lines.map {
-                CaptionActivityAttributes.ContentState.Line(speaker: $0.speaker, text: $0.text, isFinal: $0.isFinal, sameSpeakerAsAbove: $0.sameSpeakerAsAbove)
+            lines: zip(content.lines, content.speakerLabels).map { line, label in
+                CaptionActivityAttributes.ContentState.Line(speaker: line.speaker, text: line.text, isFinal: line.isFinal, sameSpeakerAsAbove: line.sameSpeakerAsAbove, label: label)
             },
             status: content.status,
             ageNote: content.ageNote,

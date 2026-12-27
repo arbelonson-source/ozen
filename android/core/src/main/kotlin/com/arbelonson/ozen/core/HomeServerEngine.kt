@@ -59,6 +59,8 @@ class HomeServerEngine(
     private val certificatePin: String? = null,
     /** Told what release the computer says it runs, at each hello it answers. */
     private val onRelease: (address: String, release: String?) -> Unit = { _, _ -> },
+    /** True while a pairing code is saved on the phone, also when [token] gives none because it would not open just now. */
+    private val codeKept: () -> Boolean = { false },
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.HomeServer
 
@@ -470,9 +472,18 @@ class HomeServerEngine(
         val url = HomeServer.url(address)
             ?: throw EngineUnavailability.homeServerUnreachable(if (HomeServer.needsEncryptedAddress(address)) HomeServer.NEEDS_ENCRYPTION else HomeServer.NO_ADDRESS)
         val code = pairingCode
-        if (code.isNullOrEmpty()) throw EngineUnavailability.homeServerRejected(HomeServer.NO_CODE)
+        if (code.isNullOrEmpty()) throw missingCode()
         return Target(url, code, certificatePin)
     }
+
+    /**
+     * No code to send. With none saved, only the person can help. A saved one
+     * the phone could not open just now was taken for none: nothing tried
+     * again, and the person was told to pair again over a hiccup that had
+     * passed a second later. It is tried again like a computer that did not answer.
+     */
+    private fun missingCode(): EngineUnavailability =
+        if (codeKept()) EngineUnavailability.homeServerUnreachable(HomeServer.CODE_NOT_OPENED) else EngineUnavailability.homeServerRejected(HomeServer.NO_CODE)
 
     /**
      * Opens a connection, says hello and waits for the server's answer.
@@ -498,7 +509,7 @@ class HomeServerEngine(
             // code it was built with for its own computer, and the pipeline
             // builds a new engine for the new code.
             val reply = firstReply(socket, handshakeSeconds) {
-                if (token().isNullOrEmpty()) throw EngineUnavailability.homeServerRejected(HomeServer.NO_CODE)
+                if (token().isNullOrEmpty()) throw missingCode()
                 HomeServer.hello(target.token, languageCode, terms, purpose, client, beam)
             }
             return when (val message = HomeServerMessage.parse(reply)) {

@@ -45,6 +45,13 @@ object HomeServer {
     internal const val NO_CODE = "no pairing code"
 
     /**
+     * A pairing code is saved, but the phone could not open it just now (its
+     * key store did not answer). The pairing is fine and the code is there
+     * the next time, so this is a lost link that is tried again, not a rejection.
+     */
+    const val CODE_NOT_OPENED = "the saved pairing code could not be opened just now"
+
+    /**
      * The computer's certificate is no longer the one in the QR code: only
      * scanning the code again helps, so it is a rejection, not a lost link.
      */
@@ -200,6 +207,17 @@ object HomeServer {
     /** Every session on the computer is taken (it keeps sixteen open): it is on and fine, and a try a little later gets a place, so it is retried on the usual schedule like any answer the phone did not expect. */
     fun busy(why: EngineUnavailability?): Boolean =
         why?.kind == EngineUnavailability.Kind.HomeServerUnreachable && why.detail.startsWith(BUSY_PREFIX)
+
+    /** The phone keeps a pairing code but could not open it just now: the computer is not to blame, and a retry usually works. */
+    fun codeNotOpened(why: EngineUnavailability?): Boolean =
+        why?.kind == EngineUnavailability.Kind.HomeServerUnreachable && why.detail == CODE_NOT_OPENED
+
+    fun codeNotOpenedTitle(): String = tr("הטלפון לא הצליח לפתוח את קוד הצימוד השמור", "The phone couldn’t open its saved pairing code")
+
+    fun codeNotOpenedAdvice(): String = tr("אם זה חוזר, הפעילו מחדש את הטלפון", "If this keeps happening, restart the phone")
+
+    /** What Test connection and the stopped-captions notice say about it, as whole sentences. */
+    fun codeNotOpenedText(): String = codeNotOpenedTitle() + ". " + codeNotOpenedAdvice() + "."
 
     fun busyText(): String = tr("המחשב בבית עסוק עם טלפונים אחרים. אוזן תנסה שוב בעוד רגע.", "The home computer is busy with other phones. Ozen tries again in a moment.")
 
@@ -648,6 +666,8 @@ sealed class HomeServerCheck {
 
     data object Busy : HomeServerCheck()
 
+    data object CodeNotOpened : HomeServerCheck()
+
     data object SecureMismatch : HomeServerCheck()
 
     data object LanguageNotCovered : HomeServerCheck()
@@ -666,6 +686,7 @@ sealed class HomeServerCheck {
                     HomeServer.NO_ADDRESS -> NotSetUp
                     HomeServer.NEEDS_ENCRYPTION -> NeedsEncryptedAddress
                     HomeServer.UNSUPPORTED_LANGUAGE -> LanguageNotCovered
+                    HomeServer.CODE_NOT_OPENED -> CodeNotOpened
                     else -> when {
                         availability.why.detail.startsWith(HomeServer.SECURE_MISMATCH_PREFIX) -> SecureMismatch
                         availability.why.detail.startsWith(HomeServer.BUSY_PREFIX) -> Busy

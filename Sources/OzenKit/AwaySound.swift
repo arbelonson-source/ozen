@@ -4,6 +4,7 @@ public struct AwaySound: Sendable, Equatable {
     public struct Heard: Sendable, Equatable {
         public let alert: SoundAlert
         public let at: TimeInterval
+        fileprivate var key: String { SoundEventCatalog.alertKey(for: alert.event) }
 
         public init(alert: SoundAlert, at: TimeInterval) {
             self.alert = alert
@@ -20,20 +21,22 @@ public struct AwaySound: Sendable, Equatable {
     public init() {}
 
     public mutating func heard(_ alert: SoundAlert, at time: TimeInterval, appIsActive: Bool) {
+        let key = SoundEventCatalog.alertKey(for: alert.event)
         guard !appIsActive else {
-            shownSounds = []
+            shownSounds.removeAll { $0.key == key }
             return
         }
-        let key = SoundEventCatalog.alertKey(for: alert.event)
-        waiting.removeAll { SoundEventCatalog.alertKey(for: $0.alert.event) == key }
+        waiting.removeAll { $0.key == key }
         waiting = Self.kept(waiting + [Heard(alert: alert, at: time)])
     }
 
     public mutating func screenReturned(bannerStillUp: (SoundAlert) -> Bool) {
         defer { waiting = [] }
+        guard !waiting.isEmpty else { return }
+        let updated = Set(waiting.map(\.key))
+        let earlier = shownSounds.filter { !updated.contains($0.key) }
         let missed = waiting.filter { !bannerStillUp($0.alert) }
-        guard !missed.isEmpty else { return }
-        shownSounds = missed.map { Heard(alert: $0.alert.inCurrentLanguage, at: $0.at) }
+        shownSounds = Self.kept(missed + earlier).map { Heard(alert: $0.alert.inCurrentLanguage, at: $0.at) }
     }
 
     public mutating func close() {
