@@ -906,7 +906,6 @@ public final class CaptionPipeline {
                 return (speech, sample.embedding, sample.unnamedScore)
             }
         }
-        replayVoices.removeAll()
         isCoveringForCloud = nextStartCoversCloud
         nextStartCoversCloud = false
         if !isCoveringForCloud {
@@ -1144,6 +1143,9 @@ public final class CaptionPipeline {
             prepared = nil
             crossing = nil
         }
+        // If the phone model fails to load, the home computer can still
+        // hear the same replay. Keep its voice matches until an engine starts.
+        replayVoices.removeAll()
         unheardReplayFrom = nil
         sessionAudioStart = max(sessionAudioStart, replayFloor)
         replayedSamples = prepared == nil ? 0 : selectedReplay.count
@@ -1302,7 +1304,6 @@ public final class CaptionPipeline {
     }
 
     public func stop() {
-        replayVoices.removeAll()
         stopCount += 1
         soundsOnlyRequestPending = false
         forgetCloudWaitRestart()
@@ -1602,7 +1603,6 @@ public final class CaptionPipeline {
             replayTask = nil
             replayFloor = sessionAudioStart + fanOut.discardBeforeListening()
         }
-        replayVoices.removeAll()
         // The same engine can finish a suppressed line after Clear. Keep
         // its decision, but never count its audio against the next line.
         withheldLines.formIntersection(stillChanging)
@@ -4273,6 +4273,7 @@ public final class CaptionPipeline {
     /// Clear leaves the live sample clock running. A later handover must
     /// neither replay earlier speech nor trim a new line against old words.
     private func discardReplay() {
+        replayVoices.removeAll()
         replayFloor = recentAudio.totalAppended
         historyAudioBoundary = 0
         untimedReplayOpen = false
