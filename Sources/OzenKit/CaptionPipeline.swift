@@ -2862,6 +2862,10 @@ public final class CaptionPipeline {
             )
             let readerEvidence = answer == .unsure &&
                 (voiceGate.hasReaderEvidence(check.id) || check.readback?.readerEvidence == true)
+            // A stale prefix can cover only the first part of a reader's
+            // turn. Keep its interval open for a later, timed final.
+            let moreSpeech = (line.isProvisionalCommit || (ending && unfinished.contains(check.id))) &&
+                (voiceSamples.last?.speech.end ?? 0) > end && voiceGate.mayMatchReader(check.id)
             voiceGate.forget(check.id)
             // An incomplete readback can't yet match the earlier caption.
             // The stale commit timer also finishes an abandoned partial.
@@ -2889,8 +2893,12 @@ public final class CaptionPipeline {
                 possibleReadbacks[check.id] = parked
                 continue
             }
+            if moreSpeech && !ending && !stalled {
+                possibleReadbacks[check.id] = check
+                continue
+            }
             let interrupted = (stalled || (ending && (matching || buffered))) && answer == .unsure
-            let repeated = exactRepeat || (cutOff && possibleRepeat)
+            let repeated = moreSpeech || exactRepeat || (cutOff && possibleRepeat)
             let previous = check.wasVisible ? segments.last { $0.id == check.id } : nil
             guard !interrupted, !repeated, answer == .show || answer == .unsure else {
                 if var prefix = previous, !prefix.isSettled {

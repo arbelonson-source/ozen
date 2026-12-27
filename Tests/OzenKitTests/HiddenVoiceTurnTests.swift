@@ -6,8 +6,9 @@ import Testing
 @Suite("A speaker change after a guest's first words are visible")
 @MainActor
 struct HiddenVoiceTurnTests {
-    @Test("A weak reader window holds the partial until the next window identifies the speaker", arguments: [true, false])
-    func weakReaderAtDeadline(guest: Bool) async throws {
+    @Test("A weak reader window holds the partial until the next window identifies the speaker",
+          arguments: [true, false], [true, false])
+    func weakReaderAtDeadline(guest: Bool, lateFinal: Bool) async throws {
         struct Reader: SpeakerEmbedding {
             let scores: [Float]
             var embeddingLength: Int? { 512 }
@@ -37,7 +38,7 @@ struct HiddenVoiceTurnTests {
         await pipeline.start(settings: settings)
         var alerts: [UUID] = []
         pipeline.onKeywordHits = { _, line in alerts.append(line.id) }
-        let deadline = clock.now + HiddenVoice.longestWait
+        let deadline = clock.now + (lateFinal ? 6.1 : HiddenVoice.longestWait)
         withObservationTracking {
             _ = pipeline.segments
             _ = pipeline.keywordHits
@@ -46,7 +47,12 @@ struct HiddenVoiceTurnTests {
         }
 
         let id = UUID(), text = "Tomorrow morning at nine"
-        pipeline.handle(token: token(id, text, at: clock.now))
+        var partial = token(id, lateFinal ? "Tomorrow morning" : text, at: clock.now)
+        if lateFinal {
+            partial.speechStartSample = 0
+            partial.speechEndSample = 48_000
+        }
+        pipeline.handle(token: partial)
         // At four seconds only the first two 1.5-second windows have scores.
         audio.push(Array(repeating: reader.scores[0], count: 24_000))
         audio.push(Array(repeating: reader.scores[1], count: 24_000))
@@ -61,8 +67,19 @@ struct HiddenVoiceTurnTests {
         audio.push(Array(repeating: reader.scores[2], count: 8_000))
         try #require(await eventually { pipeline.stats.speechChunks == 4 && !pipeline.isReadingVoice })
         let expected = guest ? [id] : []
-        #expect(pipeline.segments.map(\.id) == expected)
-        pipeline.handle(token: token(id, text, final: true, at: clock.now))
+        var final = token(id, text, final: true, at: clock.now)
+        if lateFinal {
+            clock.advance(1.6)
+            pipeline.commitStaleSegments()
+            #expect(pipeline.segments.isEmpty)
+            #expect(alerts.isEmpty)
+            clock.advance(0.5)
+            final.speechStartSample = 0
+            final.speechEndSample = 72_000
+        } else {
+            #expect(pipeline.segments.map(\.id) == expected)
+        }
+        pipeline.handle(token: final)
         #expect(pipeline.segments.map(\.id) == expected)
         #expect(pipeline.committedLineCount == expected.count)
         #expect(pipeline.keywordHits.map(\.segmentID) == expected)

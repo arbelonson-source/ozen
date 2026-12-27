@@ -102,6 +102,10 @@ struct HiddenVoiceGate: Sendable {
         evidence[id]?.windows.contains(.hidden) == true
     }
 
+    func mayMatchReader(_ id: UUID) -> Bool {
+        evidence[id]?.samples?.contains { $0.window == .hidden } == true
+    }
+
     func decision(for id: UUID, ended: Bool, waited: TimeInterval) -> HiddenVoice.Line {
         guard isEnabled else { return .show }
         let line = HiddenVoice.line(evidence[id]?.windows ?? [], ended: ended, waited: waited)
@@ -112,7 +116,7 @@ struct HiddenVoiceGate: Sendable {
             }
             // A marginal syllable may still be followed by a second clear
             // match or a guest. Keep the partial private until we know.
-            if !ended, waited >= HiddenVoice.longestWait, samples.contains(where: { $0.window == .hidden }) {
+            if !ended, waited >= HiddenVoice.longestWait, mayMatchReader(id) {
                 return .unsure
             }
         }
