@@ -92,8 +92,9 @@ class LargestTextCaptionScreenDeviceTest {
         shell("wm size $size")
         shell("wm density 360")
         shell("settings put system accelerometer_rotation 0")
-        shell("settings put system user_rotation ${if (sideways) 1 else 0}")
+        if (!sideways) shell("settings put system user_rotation 0")
         compose.activityRule.scenario.recreate()
+        if (sideways) compose.turnTheScreen(sideways = true)
         val (width, height) = size.split("x").map { it.toInt() }
         val expected = if (sideways) height to width else width to height
         compose.waitUntil(15_000) {
@@ -225,6 +226,33 @@ class LargestTextCaptionScreenDeviceTest {
         jump.assertIsDisplayed().performClick()
         compose.waitForIdle()
         assertAtBottom(lines.last())
+        jump.assertDoesNotExist()
+    }
+
+    @Test
+    fun returningToTheBottomByAccessibilityFollowsAWrappingPartial() {
+        val lines = talkBeforeVoiceMatch()
+        val at = lines.last().lastUpdateTimestamp + 1.0
+        val partial = TranscriptSegment(UUID.randomUUID(), "Meet", isCommitted = false, startTimestamp = at, lastUpdateTimestamp = at)
+        showTalk(lines + partial)
+        assertAtBottom(partial)
+        val height = compose.onNode(hasText(partial.text)).fetchSemanticsNode().size.height
+
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToIndex(2)
+        compose.waitForIdle()
+        val jump = compose.onNode(hasText(jumpToLatestTitle(0)))
+        jump.assertIsDisplayed()
+        compose.onNode(hasText(partial.text)).assertIsNotDisplayed()
+        list.performScrollToIndex(lines.size)
+        compose.waitForIdle()
+        assertAtBottom(partial)
+
+        val wrapped = partial.copy(text = "Meet at the park gate", lastUpdateTimestamp = at + 0.5)
+        showTalk(lines + wrapped)
+        val words = compose.onNode(hasText(wrapped.text)).fetchSemanticsNode()
+        assertTrue("the partial must wrap", words.size.height > height)
+        assertAtBottom(wrapped)
         jump.assertDoesNotExist()
     }
 

@@ -1263,7 +1263,8 @@ private fun CaptionScreen(
         snapshotFlow { list.place() }
             .drop(1)
             .collect { at ->
-                if (marks.scrolling > 0 || at == marks.at) return@collect
+                // A reader can scroll back to the exact place we last followed.
+                if (marks.scrolling > 0 || (following && at == marks.at)) return@collect
                 val atEnd = !list.canScrollForward
                 if (following && !atEnd) countWhenLeft = lineCount
                 following = atEnd
