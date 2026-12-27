@@ -22,6 +22,20 @@ struct DroppedLinesTests {
         #expect(reasons("...") == [])
     }
 
+    @Test("a first repeated phrase without enough speech is unsure, not a return")
+    func firstRepeat() {
+        let dropped = DroppedLines()
+        var guardian = SilencePhraseGuard(dropped: dropped)
+        let token = TranscriptToken(utteranceID: .init(), text: "תודה, תודה", isFinal: true, timestamp: 0)
+        let shown = guardian.admits(token, at: 0)
+        #expect(!shown)
+        #expect(dropped.count(.cameBack) == 0)
+        #expect(dropped.count(.unsurePhrase) == 1)
+        let before = dropped.summary
+        _ = guardian.admits(token, at: 1, hasPreview: true)
+        #expect(dropped.summary == before)
+    }
+
     @Test("the quiet room guard counts finished lines only")
     func quietRoom() {
         let dropped = DroppedLines()

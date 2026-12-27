@@ -1020,6 +1020,23 @@ struct HomeServerEngineTests {
         #expect(await socket.sentTexts.first?.contains(#""purpose":"captions""#) == true)
     }
 
+    @Test("the home computer keeps a preview without counting a lost line", .timeLimit(.minutes(1)))
+    func countedPreview() async throws {
+        let dropped = DroppedLines()
+        let socket = ScriptedSocket(helloReply: ready, afterEnd: [text(0, "תודה שצפיתם", final: true)])
+        let engine = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), droppedLines: dropped)
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        var iterator = engine.stream(languageCode: "he", audio: audio).makeAsyncIterator()
+        await socket.until { !$0.sentTexts.isEmpty }
+        await socket.deliver(text(0, "שלום", final: false))
+        #expect(try await iterator.next()?.text == "שלום")
+        feed.finish()
+        let kept = try #require(try await iterator.next())
+        #expect(kept.isFinal && kept.text == "שלום")
+        #expect(try await iterator.next() == nil)
+        #expect(dropped.summary == DroppedLines().summary)
+    }
+
     @Test("after a long conversation, a late frame for a line just finished still isn't shown again", .timeLimit(.minutes(1)))
     func lateFrameAfterManyLines() async throws {
         let socket = ScriptedSocket(helloReply: ready)

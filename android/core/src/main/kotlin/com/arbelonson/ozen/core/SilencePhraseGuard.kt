@@ -20,41 +20,41 @@ class SilencePhraseGuard(
         listedTags = soundTags intersect words.map { WhisperResultFilter.normalize(it) }.toSet()
     }
 
-    fun admits(token: TranscriptToken, time: Double): Boolean {
-        val shown = lets(token, time)
-        if (!shown && token.isFinal) dropped.add(listOf(DropReason.CameBack))
-        return shown
+    fun admits(token: TranscriptToken, time: Double, hasPreview: Boolean = false): Boolean {
+        val reason = rejection(token, time) ?: return true
+        if (token.isFinal && !hasPreview) dropped.add(listOf(reason))
+        return false
     }
 
-    private fun lets(token: TranscriptToken, time: Double): Boolean {
+    private fun rejection(token: TranscriptToken, time: Double): DropReason? {
         val words = Words(token.text)
-        if (!words.has(0)) return true
+        if (!words.has(0)) return null
         val matched = phrases(words)
         if (matched == null || matched.map { it in soundTags }.toSet().size != 1 || namesSomeone(matched, token.text)) {
             lastPhraseAt = null
             shownPhraseLine = null
             waitingForVoice = null
-            return true
+            return null
         }
         val plausible = matched.size == 1 || isVoicedRepeat(matched, token.voicedChunks)
         if (token.utteranceID == shownPhraseLine && plausible) {
             lastPhraseAt = time
-            return true
+            return null
         }
         val stillThisLine = token.utteranceID == waitingForVoice
         val cameBack = !stillThisLine && (lastPhraseAt?.let { time - it < QUIET_SECONDS } ?: false)
         lastPhraseAt = time
         if (cameBack) {
             waitingForVoice = null
-            return false
+            return DropReason.CameBack
         }
         if (!plausible) {
             waitingForVoice = token.utteranceID
-            return false
+            return DropReason.UnsurePhrase
         }
         waitingForVoice = null
         shownPhraseLine = token.utteranceID
-        return true
+        return null
     }
 
     private fun namesSomeone(matched: List<String>, text: String): Boolean =

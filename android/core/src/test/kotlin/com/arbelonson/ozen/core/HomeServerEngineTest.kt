@@ -487,6 +487,29 @@ class HomeServerEngineTest {
     }
 
     @Test
+    fun countedPreview() = runTest {
+        val dropped = DroppedLines()
+        val socket = socket(READY, afterEnd = listOf(scriptedText(0, "תודה שצפיתם", final = true)))
+        val engine = HomeServerEngine(
+            address = "10.0.0.5",
+            token = { "1234" },
+            connector = ScriptedConnector(socket),
+            droppedLines = dropped,
+        )
+        val feed = AudioFeed()
+        val collected = collecting(engine.stream("he", feed.flow))
+        assertTrue(waitUntil { socket.sentTexts.isNotEmpty() })
+        socket.deliver(scriptedText(0, "שלום", final = false))
+        assertTrue(waitUntil { collected.tokens.size == 1 })
+        feed.finish()
+        collected.job.join()
+        assertNull(collected.error)
+        assertEquals(listOf("שלום", "שלום"), collected.tokens.map { it.text })
+        assertTrue(collected.tokens.last().isFinal)
+        assertEquals(DroppedLines().summary, dropped.summary)
+    }
+
+    @Test
     fun `replies become tokens - one id per line, a new id for the next, an empty final keeps the words, the end closes cleanly`() = runTest {
         val socket = socket(READY, afterEnd = listOf(scriptedText(1, "", final = true)))
         val feed = AudioFeed()

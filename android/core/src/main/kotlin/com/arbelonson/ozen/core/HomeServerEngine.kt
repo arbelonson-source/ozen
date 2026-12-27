@@ -379,11 +379,11 @@ class HomeServerEngine(
                 echo,
             )
             val text = pass.text
-            if (message.isFinal) droppedLines.add(pass.dropped)
             // A final pass that comes back empty (the model changed its
             // mind about a quiet tail) keeps what was already on screen.
             val words = if (text.isEmpty()) (shown[number] ?: "") else text
             if (message.isFinal) {
+                if (text.isNotEmpty() || words.isEmpty()) droppedLines.add(pass.dropped)
                 ids.remove(number)
                 shown.remove(number)
                 finished.add(number)

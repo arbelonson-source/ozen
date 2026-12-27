@@ -262,6 +262,32 @@ class CloudSpeechEngineTest {
     }
 
     @Test
+    fun `a filtered final keeps the preview without a lost line`() = runTest {
+        val http = http(listOf(FakeCloudHTTP.Answer.Text("שלום"), FakeCloudHTTP.Answer.Text("You.")))
+        val feed = AudioFeed()
+        val dropped = DroppedLines()
+        val engine = CloudSpeechEngine(
+            http = http,
+            timeSource = testScheduler.timeSource,
+            audioDispatcher = StandardTestDispatcher(testScheduler),
+            droppedLines = dropped,
+            apiKey = { "sk-test" },
+        )
+        val collected = collecting(engine.stream("he", feed.flow))
+        feed.add(speech(3.0))
+        assertTrue(eventually { http.transcriptionRequests.size == 1 })
+        feed.add(silence(1.0))
+        feed.finish()
+        collected.job.join()
+        assertNull(collected.error)
+        val received = collected.tokens
+        assertEquals(listOf("שלום", "שלום"), received.map { it.text })
+        assertEquals(DroppedLines().summary, dropped.summary)
+        assertEquals(listOf(false, true), received.map { it.isFinal })
+        assertEquals(1, received.map { it.utteranceID }.toSet().size)
+    }
+
+    @Test
     fun `a 30 second sentence, live requests carry only its newest seconds, the finished line still carries all of it`() = runTest(timeout = 1.minutes) {
         val http = http(listOf(FakeCloudHTTP.Answer.Text("מילה")))
         val feed = AudioFeed()

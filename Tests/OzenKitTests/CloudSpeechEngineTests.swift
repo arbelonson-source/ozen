@@ -285,6 +285,29 @@ struct CloudSpeechEngineTests {
         #expect(Set(received.map(\.utteranceID)).count == 1)
     }
 
+    @Test("a filtered final keeps the preview without a lost line")
+    func countedPreview() async throws {
+        let http = FakeCloudHTTP(answers: [.text("שלום"), .text("תודה שצפיתם")])
+        let dropped = DroppedLines()
+        let engine = CloudSpeechEngine(http: http, droppedLines: dropped, apiKey: { "sk-test" })
+        let (audio, input) = AsyncStream<[Float]>.makeStream()
+        let tokens = engine.stream(languageCode: "he", audio: audio)
+        let collected = Task {
+            var received: [TranscriptToken] = []
+            for try await token in tokens { received.append(token) }
+            return received
+        }
+        for chunk in speech(seconds: 3) { input.yield(chunk) }
+        #expect(await eventually { http.transcriptionRequests.count == 1 })
+        for chunk in silence(seconds: 1) { input.yield(chunk) }
+        input.finish()
+        let received = try await collected.value
+        #expect(received.map(\.text) == ["שלום", "שלום"])
+        #expect(dropped.summary == DroppedLines().summary)
+        #expect(received.map(\.isFinal) == [false, true])
+        #expect(Set(received.map(\.utteranceID)).count == 1)
+    }
+
     @Test("a 30 second sentence: live requests carry only its newest seconds, the finished line still carries all of it", .timeLimit(.minutes(1)))
     func longSentenceSendsLess() async throws {
         let http = FakeCloudHTTP(answers: [.text("מילה")])

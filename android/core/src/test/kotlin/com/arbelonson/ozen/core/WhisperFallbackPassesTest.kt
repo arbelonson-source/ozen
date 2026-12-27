@@ -63,6 +63,9 @@ class WhisperFallbackPassesTest {
         val spoken = { text: String -> listOf(WhisperSegment(text = text, noSpeechProbability = 0f, tokens = pieces)) }
         assertTrue(WhisperPassScoring.compressionRatio(spoken("").first(), eot) in 2.4f..4.8f)
         assertEquals(1, temperatures(final) { spoken("እሺ ነገ ጠዋት እንገናኝ") }.size)
+        val repeated = List(4) { "Get out now!" }.joinToString(" ")
+        assertTrue(TextRepetition.score(repeated) <= 2.4)
+        assertEquals(3, temperatures(final) { spoken(repeated) }.size)
         assertEquals(3, temperatures(final) { spoken(List(6) { "התקדם בנושא הזה" }.joinToString(" ")) }.size)
     }
 

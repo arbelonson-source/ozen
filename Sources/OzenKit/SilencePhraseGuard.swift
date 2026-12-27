@@ -25,40 +25,40 @@ public struct SilencePhraseGuard: Sendable {
         listedTags = Self.soundTags.intersection(words.map(WhisperResultFilter.normalize))
     }
 
-    public mutating func admits(_ token: TranscriptToken, at time: TimeInterval) -> Bool {
-        let shown = lets(token, at: time)
-        if !shown, token.isFinal { dropped.add([.cameBack]) }
-        return shown
+    public mutating func admits(_ token: TranscriptToken, at time: TimeInterval, hasPreview: Bool = false) -> Bool {
+        guard let reason = rejection(token, at: time) else { return true }
+        if token.isFinal, !hasPreview { dropped.add([reason]) }
+        return false
     }
 
-    private mutating func lets(_ token: TranscriptToken, at time: TimeInterval) -> Bool {
+    private mutating func rejection(_ token: TranscriptToken, at time: TimeInterval) -> DropReason? {
         var words = WhisperResultFilter.NormalizedWords(token.text)
-        guard words.has(0) else { return true }
+        guard words.has(0) else { return nil }
         guard let matched = phrases(in: &words), Set(matched.map(Self.soundTags.contains)).count == 1, !namesSomeone(matched, in: token.text) else {
             lastPhraseAt = nil
             shownPhraseLine = nil
             waitingForVoice = nil
-            return true
+            return nil
         }
         let plausible = matched.count == 1 || Self.isVoicedRepeat(matched, voicedChunks: token.voicedChunks)
         if token.utteranceID == shownPhraseLine, plausible {
             lastPhraseAt = time
-            return true
+            return nil
         }
         let stillThisLine = token.utteranceID == waitingForVoice
         let cameBack = !stillThisLine && (lastPhraseAt.map { time - $0 < Self.quietSeconds } ?? false)
         lastPhraseAt = time
         if cameBack {
             waitingForVoice = nil
-            return false
+            return .cameBack
         }
         guard plausible else {
             waitingForVoice = token.utteranceID
-            return false
+            return .unsurePhrase
         }
         waitingForVoice = nil
         shownPhraseLine = token.utteranceID
-        return true
+        return nil
     }
 
     private func namesSomeone(_ matched: [String], in text: String) -> Bool {

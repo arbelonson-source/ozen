@@ -24,6 +24,19 @@ class DroppedLinesTest {
     }
 
     @Test
+    fun firstRepeat() {
+        val dropped = DroppedLines()
+        val guardian = SilencePhraseGuard(dropped = dropped)
+        val token = TranscriptToken(utteranceID = java.util.UUID.randomUUID(), text = "תודה, תודה", isFinal = true, timestamp = 0.0)
+        assertEquals(false, guardian.admits(token, 0.0))
+        assertEquals(0, dropped.count(DropReason.CameBack))
+        assertEquals(1, dropped.count(DropReason.UnsurePhrase))
+        val before = dropped.summary
+        guardian.admits(token, 1.0, hasPreview = true)
+        assertEquals(before, dropped.summary)
+    }
+
+    @Test
     fun `the quiet room guard counts finished lines only`() {
         val dropped = DroppedLines()
         val guardian = SilencePhraseGuard(dropped = dropped)

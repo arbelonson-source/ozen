@@ -36,10 +36,9 @@ class WhisperFallbackPasses(private val single: WhisperSinglePass) : WhisperPass
         val whole = WhisperSegment(text = "", noSpeechProbability = 0f, tokens = tokens)
         val ratio = WhisperPassScoring.compressionRatio(whole, specialTokenBegin)
         if (ratio > 2 * options.compressionRatioThreshold) return true
-        if (ratio > options.compressionRatioThreshold &&
-            TextRepetition.score(segments.joinToString("") { it.text }) > options.compressionRatioThreshold
-        ) {
-            return true
+        if (ratio > options.compressionRatioThreshold) {
+            val text = segments.joinToString("") { it.text }
+            if (WhisperResultFilter.saysAPhraseOver(text) || TextRepetition.score(text) > options.compressionRatioThreshold) return true
         }
         return averageLogprob(tokens, options) < options.logProbThreshold
     }

@@ -347,11 +347,11 @@ public actor HomeServerEngine: TranscriptionEngine {
                 echo: echo
             )
             let text = pass.text
-            if isFinal { droppedLines.add(pass.dropped) }
             // A final pass that comes back empty (the model changed its
             // mind about a quiet tail) keeps what was already on screen.
             let words = text.isEmpty ? (shown[number] ?? "") : text
             if isFinal {
+                if !text.isEmpty || words.isEmpty { droppedLines.add(pass.dropped) }
                 ids[number] = nil
                 shown[number] = nil
                 finished.insert(number)

@@ -2762,7 +2762,7 @@ public final class CaptionPipeline {
         // "still settling" until the stale-commit safety net catches up.
         var heardToken = token
         heardToken.text = heardText
-        guard silencePhraseGuard.admits(heardToken, at: now()) else {
+        guard silencePhraseGuard.admits(heardToken, at: now(), hasPreview: isKnown) else {
             if token.isFinal { commitWithoutNewWords(token.utteranceID) }
             return
         }

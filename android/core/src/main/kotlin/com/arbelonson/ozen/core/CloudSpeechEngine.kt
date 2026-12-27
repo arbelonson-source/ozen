@@ -256,7 +256,7 @@ class CloudSpeechEngine(
                 val started = timeSource.markNow()
                 for (attempt in 1..(if (isFinal) 2 else 1)) {
                     try {
-                        turns = transcribe(window, key, languageCode, isFinal)
+                        turns = transcribe(window, key, languageCode, isFinal, lastShownText.isNotEmpty())
                         lastFailure = null
                         renewApproval(key)
                         break
@@ -365,7 +365,7 @@ class CloudSpeechEngine(
         }
     }
 
-    private suspend fun transcribe(window: FloatArray, key: String, languageCode: String, isFinal: Boolean): List<String> {
+    private suspend fun transcribe(window: FloatArray, key: String, languageCode: String, isFinal: Boolean, hasPreview: Boolean): List<String> {
         // The echo check matches the names this request was sent with,
         // even if the list changes while it is out.
         val (names, echo) = synchronized(lock) { vocabulary to echo }
@@ -400,7 +400,7 @@ class CloudSpeechEngine(
             if (readBack) dropped.add(DropReason.NamesList)
             !readBack
         }
-        if (isFinal) droppedLines.add(dropped)
+        if (isFinal && (!hasPreview || heard.isNotEmpty())) droppedLines.add(dropped)
         return heard
     }
 

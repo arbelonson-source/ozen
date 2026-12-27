@@ -2939,7 +2939,7 @@ class CaptionPipeline(
         // still must not swallow a true final: the words already shown
         // are good, so commit them now instead of leaving the line
         // "still settling" until the stale-commit safety net catches up.
-        if (!silencePhraseGuard.admits(token.copy(text = heardText), now())) {
+        if (!silencePhraseGuard.admits(token.copy(text = heardText), now(), hasPreview = isKnown)) {
             if (token.isFinal) commitWithoutNewWords(token.utteranceID)
             return
         }

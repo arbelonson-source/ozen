@@ -260,7 +260,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
             let started = ContinuousClock.now
             for attempt in 1...(isFinal ? 2 : 1) {
                 do {
-                    turns = try await transcribe(window, key: key, languageCode: languageCode, isFinal: isFinal)
+                    turns = try await transcribe(window, key: key, languageCode: languageCode, isFinal: isFinal, hasPreview: !lastShownText.isEmpty)
                     lastFailure = nil
                     if approvedKey == key { approvedAt = now() }
                     break
@@ -359,7 +359,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         }
     }
 
-    private func transcribe(_ window: [Float], key: String, languageCode: String, isFinal: Bool) async throws -> [String] {
+    private func transcribe(_ window: [Float], key: String, languageCode: String, isFinal: Bool, hasPreview: Bool) async throws -> [String] {
         // The echo check matches the names this request was sent with,
         // even if the list changes while it is out.
         let echo = self.echo
@@ -390,7 +390,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         // line that can hardly be anything else is taken for the list.
         let heard = turns.filter { !(provider.readsNamesAsText && echo?.isLikelyReadBack($0) == true) }
         dropped += Array(repeating: .namesList, count: turns.count - heard.count)
-        if isFinal { droppedLines.add(dropped) }
+        if isFinal, !hasPreview || !heard.isEmpty { droppedLines.add(dropped) }
         return heard
     }
 }
