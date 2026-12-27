@@ -2083,7 +2083,7 @@ public final class LiveCaptionViewModel {
         let variant = option.variant
         return BackupModel.status(
             engine: settings.engine,
-            installed: modelStore.isInstalled(variant),
+            installed: modelStore.isBackupReady(variant),
             sizeMegabytes: option.sizeMB,
             downloading: backupModelVariant == variant ? backupModelProgress : nil,
             failed: backupModelFailedVariant == variant,
@@ -2116,7 +2116,7 @@ public final class LiveCaptionViewModel {
         let modelStore = modelStore
         Task {
             do {
-                _ = try await modelStore.download(variant: variant, allowCellular: allowCellular) { fraction in
+                try await modelStore.prepareBackup(variant: variant, allowCellular: allowCellular) { fraction in
                     Task { @MainActor [weak self] in
                         guard let self, self.backupModelVariant == variant, let shown = self.backupModelProgress else { return }
                         // Whole percents only, all any row shows: the caption
