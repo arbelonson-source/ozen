@@ -85,6 +85,8 @@ class SerialQueue(name: String = "ozen.serial-queue") {
 class TranscriptHistoryWriter(
     private val store: TranscriptHistoryStore,
     private val queue: SerialQueue = SerialQueue("ozen.history-writer"),
+    /** Hears of a delete the phone refused, in words that name the file and never what the conversation said. */
+    private val log: (String) -> Unit = {},
 ) {
     private val failure = FailureBox()
     private val lastWritten = WrittenRecord()
@@ -630,13 +632,17 @@ class TranscriptHistoryWriter(
      * Deletes conversations that have outlived the retention setting,
      * after the saves already queued. Returns how many were deleted. One
      * with a star still waiting for room is kept: its file had no star yet,
-     * and the conversation was deleted as old, star and all.
+     * and the conversation was deleted as old, star and all. The caption lines
+     * a marked problem kept of a deleted conversation leave [journal] too.
      */
-    fun deleteExpiredNow(retention: HistoryRetention, now: Double, protecting: Set<UUID>): Int {
-        val cutoff = retention.cutoff(now) ?: return 0
+    fun deleteExpiredNow(retention: HistoryRetention, now: Double, protecting: Set<UUID>, journal: SessionJournal? = null): Int {
+        val cutoff = retention.cutoff(now) ?: run {
+            if (journal != null) store.retryJournalCleanup(journal, log)
+            return 0
+        }
         return queue.sync {
             lastWritten.record = null
-            store.deleteConversations(cutoff, protecting + pendingRenames.stars.filter { it.starring }.map { it.sessionID })
+            store.deleteConversations(cutoff, protecting + pendingRenames.stars.filter { it.starring }.map { it.sessionID }, journal, log)
         }
     }
 

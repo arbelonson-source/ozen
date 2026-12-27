@@ -3,6 +3,8 @@ import Testing
 @testable import OzenKit
 import OzenPlatform
 import Foundation
+import SwiftUI
+import UIKit
 
 // Runs only via `xcodebuild test` on a macOS CI runner (needs the real app
 // target). The fakes (FakeAudioCapturer, FakeEngine, FakeEmbedder) come
@@ -854,7 +856,7 @@ struct LiveCaptionViewModelAlertTests {
     }
 
     @Test("keyword alerts round-trip through settings and reach the pipeline without a restart; adding a listed word switches it back on")
-    func keywordAlertsCRUD() async {
+    func keywordAlertsCRUD() async throws {
         let store = SettingsStore(fileURL: temporaryURL("vm").appendingPathExtension("json"))
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder())
@@ -863,7 +865,7 @@ struct LiveCaptionViewModelAlertTests {
 
         viewModel.addKeywordAlert(phrase: " סבתא ")
         viewModel.addKeywordAlert(phrase: "סבתא")   // duplicate, ignored
-        #expect(viewModel.keywordAlerts.count == 1)
+        try #require(viewModel.keywordAlerts.count == 1)
         #expect(store.load().keywordAlerts.first?.phrase == "סבתא")
         #expect(viewModel.stats.engineRestarts == 0)
 
@@ -1287,6 +1289,33 @@ struct LiveCaptionViewModelOnboardingTests {
         return (LiveCaptionViewModel(settingsStore: SettingsStore(fileURL: file), pipeline: pipeline), file)
     }
 
+    @Test("The walkthrough follows text size changes before the caption screen opens")
+    func walkthroughTracksDynamicType() async throws {
+        let (viewModel, _) = makeViewModel()
+        viewModel.phoneBodySize = 53
+        let walkthrough = OnboardingView(viewModel: viewModel)
+        let host = UIHostingController(rootView: walkthrough.environment(\.dynamicTypeSize, .large))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
+        let wasAwake = UIApplication.shared.isIdleTimerDisabled
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            UIApplication.shared.isIdleTimerDisabled = wasAwake
+        }
+        window.rootViewController = host
+        window.isHidden = false
+        try #require(await eventually { viewModel.display.fontSize == DisplayPreferences.usualFontSize })
+
+        host.rootView = walkthrough.environment(\.dynamicTypeSize, .accessibility5)
+        try #require(await eventually { viewModel.display.fontSize == DisplayPreferences.maximumFontSize })
+        #expect(!viewModel.display.fontSizeChosen)
+
+        viewModel.display.fontSize = 40
+        host.rootView = walkthrough.environment(\.dynamicTypeSize, .large)
+        try #require(await eventually { viewModel.phoneBodySize == 17 })
+        #expect(viewModel.display.fontSize == 40)
+    }
+
     @Test("a fresh install shows onboarding; finishing it is remembered on disk")
     func onboardingPersists() {
         let (viewModel, file) = makeViewModel()
@@ -1359,6 +1388,17 @@ struct LiveCaptionViewModelOnboardingTests {
         viewModel.completeOnboarding()
         #expect(viewModel.takeFirstAppearance())
         #expect(viewModel.takeFirstAppearance() == false)
+    }
+
+    @Test("Done after denying the microphone opens captions without auto-starting")
+    func deniedWalkthroughWaitsForStart() {
+        let (viewModel, _) = makeViewModel()
+        viewModel.completeOnboarding(microphoneDenied: true)
+        #expect(viewModel.hasCompletedOnboarding)
+        #expect(!viewModel.takeFirstAppearance())
+        viewModel.showOnboardingAgain()
+        viewModel.completeOnboarding()
+        #expect(viewModel.takeFirstAppearance())
     }
 
     @Test("a Siri start / stop drives the pipeline like the buttons do")
@@ -3100,6 +3140,104 @@ struct LiveCaptionViewModelDeleteConversationTests {
         #expect(history.load(id: earlier.id)?.segments.first?.speakerName == "Dr. Cohen")
     }
 
+    private func savedPeople(_ people: [SpeakerProfile]) throws -> (LiveCaptionViewModel, FakeEngine, FakeAudioCapturer, TranscriptHistoryStore, SettingsStore) {
+        let engine = FakeEngine()
+        let audio = FakeAudioCapturer()
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-people-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let history = TranscriptHistoryStore(directoryURL: directory.appendingPathComponent("history", isDirectory: true))
+        let store = SettingsStore(fileURL: directory.appendingPathComponent("settings.json"))
+        var settings = AppSettings.default
+        settings.speakerProfiles = people
+        try store.save(settings)
+        return (LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, historyStore: history), engine, audio, history, store)
+    }
+
+    @Test("an old line moved to another saved person says it saved, saves no voice print, and its closed conversation follows")
+    func oldLineMovedToASavedPerson() async throws {
+        let (viewModel, engine, audio, history, _) = try savedPeople([
+            SpeakerProfile(name: "Dana", embedding: [1, 0, 0]), SpeakerProfile(name: "Yossi", embedding: [0, 1, 0]),
+        ])
+        await viewModel.start()
+        let heard = viewModel.pipeline.stats.audioChunksReceived
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        audio.push([0])
+        #expect(await eventually { viewModel.pipeline.stats.audioChunksReceived == heard + 2 })
+        await say("the doctor said one pill", at: Date().timeIntervalSince1970 - 30 * 60, into: engine, until: viewModel, count: 1)
+        #expect(viewModel.displayName(for: viewModel.segments[0]) == "Dana")
+        #expect(viewModel.checkForConversationBreak())
+        let earlier = try #require(history.listSummaries().first)
+
+        #expect(viewModel.nameSpeaker(of: viewModel.segments[0], name: "Yossi"))
+        viewModel.waitForHistorySaves()
+
+        #expect(viewModel.displayName(for: viewModel.segments[0]) == "Yossi")
+        #expect(history.load(id: earlier.id)?.segments.map(\.speakerName) == ["Yossi"])
+        #expect(viewModel.settings.speakerProfiles.map(\.name) == ["Dana", "Yossi"])
+
+        #expect(!viewModel.nameSpeaker(of: viewModel.segments[0], name: "Moshe Cohen"))
+        viewModel.waitForHistorySaves()
+        #expect(history.load(id: earlier.id)?.segments.map(\.speakerName) == ["Yossi"])
+        #expect(viewModel.settings.speakerProfiles.map(\.name) == ["Dana", "Yossi"])
+    }
+
+    @Test("a closed conversation keeps every other line's label when one voice in it is named, renamed, joined to another person and deleted")
+    func closedConversationKeepsTheOtherLabels() async throws {
+        let (viewModel, engine, audio, history, _) = try savedPeople([])
+        await viewModel.start()
+        let start = Date().timeIntervalSince1970 - 30 * 60
+        for (index, level) in [Float(0.5), -0.5].enumerated() {
+            let heard = viewModel.pipeline.stats.audioChunksReceived
+            audio.push([Float](repeating: level, count: 24_000))
+            audio.push([0])
+            #expect(await eventually { viewModel.pipeline.stats.audioChunksReceived == heard + 2 })
+            await say("line \(index)", at: start, into: engine, until: viewModel, count: index + 1)
+        }
+        #expect(viewModel.checkForConversationBreak())
+        let earlier = try #require(history.listSummaries().first)
+        func labels() -> [String?]? {
+            viewModel.waitForHistorySaves()
+            return history.load(id: earlier.id)?.segments.map(\.speakerName)
+        }
+        let second = EmbeddingClusterer.genericName(number: 2)
+        #expect(labels() == [EmbeddingClusterer.genericName(number: 1), second])
+
+        #expect(viewModel.nameSpeaker(of: viewModel.segments[0], name: "Dana"))
+        #expect(labels() == ["Dana", second])
+        viewModel.renameProfile(id: viewModel.settings.speakerProfiles[0].id, to: "Daniela")
+        #expect(labels() == ["Daniela", second])
+        #expect(viewModel.enroll(name: "Rina", samples: [Float](repeating: 0.25, count: 96_000)))
+        viewModel.renameProfile(id: viewModel.settings.speakerProfiles[0].id, to: "Rina")
+        #expect(labels() == ["Rina", second])
+        viewModel.removeSpeaker(named: "Rina")
+        #expect(labels()?.last == second)
+        #expect(labels()?.contains("Rina") == false)
+    }
+
+    @Test("another recording of a person who isn't captioned, and a line named after them, stay hidden; a new person is shown")
+    func newPrintsOfAHiddenPersonAreHidden() async throws {
+        let (viewModel, engine, audio, _, store) = try savedPeople([SpeakerProfile(name: "Mom", embedding: [0, 0, 1], hidden: true)])
+        #expect(viewModel.enroll(name: "Mom", samples: [Float](repeating: 0.25, count: 96_000)))
+        await viewModel.start()
+        let heard = viewModel.pipeline.stats.audioChunksReceived
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        audio.push([0])
+        #expect(await eventually { viewModel.pipeline.stats.audioChunksReceived == heard + 2 })
+        await say("good morning", at: Date().timeIntervalSince1970, into: engine, until: viewModel, count: 1)
+        #expect(viewModel.nameSpeaker(of: viewModel.segments[0], name: "Mom"))
+        #expect(viewModel.enroll(name: "Dana", samples: [Float](repeating: -0.5, count: 96_000)))
+
+        let saved = store.load().speakerProfiles
+        #expect(saved.map(\.name) == ["Mom", "Mom", "Mom", "Dana"])
+        #expect(saved.map(\.hidden) == [true, true, true, false])
+
+        viewModel.renameProfile(id: saved[0].id, to: "Mother")
+        #expect(SavedSpeaker.grouping(store.load().speakerProfiles).map(\.isHidden) == [true, false])
+        viewModel.renameProfile(id: saved[0].id, to: "Dana")
+        #expect(SavedSpeaker.grouping(store.load().speakerProfiles).map(\.isHidden) == [false])
+    }
+
     @Test("renaming an already-named speaker updates its saved profile instead of adding a duplicate")
     func renamingSpeakerDoesNotDuplicateProfile() async throws {
         let engine = FakeEngine()
@@ -3765,6 +3903,35 @@ struct LiveCaptionViewModelHistoryRetentionTests {
         #expect(await viewModel.deleteExpiredHistory(now: now + 60 * day) == 0)
         viewModel.historyClosed(reading.id)
         #expect(await viewModel.deleteExpiredHistory(now: now + 60 * day) == 1)
+    }
+
+    @Test("an expired conversation takes the caption lines a marked problem kept of it out of the journal")
+    func expiryClearsMarkedCaptionLines() async throws {
+        let engine = FakeEngine()
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-retention-journal-\(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = TranscriptHistoryStore(directoryURL: directory.appendingPathComponent("history", isDirectory: true))
+        let settingsStore = SettingsStore(fileURL: directory.appendingPathComponent("settings.json"))
+        let journal = SessionJournal(fileURL: directory.appendingPathComponent("journal.log"))
+        let viewModel = LiveCaptionViewModel(settingsStore: settingsStore, pipeline: pipeline, historyStore: history, journal: journal)
+        await viewModel.finishLaunchHousekeeping()
+
+        let day: TimeInterval = 86_400
+        let now = Date().timeIntervalSince1970
+        let old = TranscriptSessionRecord(
+            id: UUID(), startedAt: now - 40 * day, endedAt: now - 40 * day, engine: .whisperKit, modelVariant: nil, inputName: nil,
+            segments: [SavedSegment(id: UUID(), text: "מזמן", speakerName: nil, speakerClusterID: nil, startTimestamp: now - 40 * day, isCommitted: true)]
+        )
+        try history.save(old)
+        journal.append("PROBLEM MARKED: engine whisperKit model - lang he microphone -", at: now - 40 * day + 10)
+        journal.append("  line (1): words from long ago", at: now - 40 * day + 11)
+
+        viewModel.historyRetention = .month
+        #expect(await viewModel.deleteExpiredHistory() == 1)
+        let kept = journal.entries().map(\.text)
+        #expect(!kept.contains { $0.contains("words from long ago") })
+        #expect(kept.contains { $0.hasPrefix("PROBLEM MARKED") })
     }
 
     @Test("with captions running on screen for days, an autosave still lets old conversations expire")

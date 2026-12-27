@@ -16,7 +16,7 @@ public enum HistorySubtitles {
             let start = starts[index]
             let next = index + 1 < starts.count ? starts[index + 1] : lastEnd(record, after: start)
             let end = min(max(next, start), start + longestCueSeconds)
-            return TranscribedLine(startSeconds: start, endSeconds: end, text: said(spoken[index]))
+            return TranscribedLine(startSeconds: start, endSeconds: end, text: spoken[index].text, speaker: speaker(spoken[index]))
         }
     }
 
@@ -29,8 +29,8 @@ public enum HistorySubtitles {
         return endedAt - record.startedAt
     }
 
-    private static func said(_ segment: SavedSegment) -> String {
-        guard let name = segment.speakerName, !name.isEmpty, !TranscriptSessionSummary.isUnknownSpeakerLabel(name) else { return segment.text }
-        return "\(name): \(segment.text)"
+    private static func speaker(_ segment: SavedSegment) -> String? {
+        guard let name = segment.speakerName, !name.isEmpty, !TranscriptSessionSummary.isUnknownSpeakerLabel(name) else { return nil }
+        return name
     }
 }

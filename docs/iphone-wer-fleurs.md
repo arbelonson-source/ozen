@@ -1,8 +1,8 @@
 # iPhone caption pipeline on the FLEURS Hebrew clips
 
-The same clips as [the Android page](android-wer-fleurs.md), fed through the iPhone app's own `CaptionPipeline` and `WhisperKitEngine` by `WerBaselineTests`. Run on 2026-12-10 in the iOS Simulator on a GitHub macOS runner (run 48482039843), model Ozen Turbo Hebrew (`ozen-turbo-hebrew-a3-8bit`, the iPhone's default for Hebrew), language he, no names list.
+On 2026-12-10, [WerBaselineTests](../Tests/OzenPlatformTests/WerBaselineTests.swift) fed the same clips as [the Android study](android-wer-fleurs.md) through the iPhone app’s `CaptionPipeline` and `WhisperKitEngine`. The test ran in the iOS Simulator on a GitHub macOS runner (run 48482039843). It used Ozen Turbo Hebrew (`ozen-turbo-hebrew-a3-8bit`), the default for Hebrew at the time, with language `he` and no names list.
 
-**32 of the 36 clips (he-00 to he-31).** The run stopped at its time budget and the last four have not been run. Every row below that says "same 32" scores exactly those clips.
+**The first run covered 32 of 36 clips (he-00 to he-31)** before it reached its time limit. Every row marked “same 32” scores exactly those clips. The [follow-up on quiet sentence endings](#quiet-sentence-endings-2026-12-11) includes the remaining four.
 
 ## Result
 
@@ -14,7 +14,7 @@ The same clips as [the Android page](android-wer-fleurs.md), fed through the iPh
 | Android app, emulator | all 36 | 22.5% | 24.5% | 22.5% | 0 | 26.3 s (min 20.7, max 54.7) |
 | plain whisper.cpp | all 36 | 19.3% | 21.4% | 19.3% | 0 | |
 
-The Android rows are the shipped settings (`run10-minimum-after-patch`, no minimum window), and plain whisper.cpp is beam search over the whole clip (`run11-gap-analysis`), both rescored here with the same `wer.py`. Both use the `q5_0` file of the Ozen model; the iPhone uses the 8-bit Core ML file, so part of any difference may be the file and not the app.
+The Android rows use the settings from `run10-minimum-after-patch` (no minimum window). Plain whisper.cpp used beam search over the whole clip (`run11-gap-analysis`). Both were rescored with the same `wer.py`. Both used the `q5_0` file of the Ozen model. The iPhone used the 8-bit Core ML file, which may account for part of the difference.
 
 The delays are simulator seconds, not phone seconds. The Simulator has no Neural Engine and one pass of the model took about 20 to 40 s there. They cannot be compared with Android's emulator seconds either. Base and Small were not run.
 
@@ -36,7 +36,7 @@ Words wrong, fair count.
 
 All five clips that came out as two lines are in this table. The section below shows what was found later: all five mostly came right once a line was no longer ended under a soft voice. Simulator passes are also far slower than a phone's, which changes what each pass hears, so a real phone may not lose the same words.
 
-[A later check](iphone-carry-over.md) found that nothing carries over from one pass to the next, and that the ends of these five clips never reached the model.
+[A later check](iphone-carry-over.md) found no evidence of carry-over between passes on these clips. The ends of four clips never reached the model. On he-15 the model returned no words for a stretch in the middle and struggled to decode the last line.
 
 Raw output: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run18-iphone/`.
 
@@ -84,8 +84,12 @@ The waits are simulator seconds from different runners and do not compare: with 
 
 ## Running it
 
-The "iPhone words wrong" workflow runs by hand only and holds a macOS runner for most of an hour, so start it when no CI run is waiting:
+The [iPhone words wrong workflow](../.github/workflows/iphone-wer.yml) runs manually and can occupy a macOS runner for up to an hour. Start it when no CI run is waiting.
 
     gh workflow run iphone-wer.yml -f variants=ozen-turbo-hebrew-a3-8bit -f first=0 -f count=36
 
-`first` and `count` split the clips over several runs; this run finished 32 within the default budget of 38 minutes of testing. `variants` takes several models separated by commas (`base`, `small`). The run's `iphone-wer-results` artifact holds one JSON report per clip and the `wer.py` output, which scores the clips that have a report and names the ones left out. To combine runs, copy their reports into one folder and score it with `wer.py --present`.
+Use `first` and `count` to split the clips across runs. The first run finished 32 within the default 38-minute testing budget. `variants` accepts comma-separated model names such as `base,small`.
+
+The `iphone-wer-results` artifact holds per-clip JSON reports and the score for each model. To combine runs, copy reports for the same model and settings into one folder. From the repository root, replace `reports` with that folder and use the [Hebrew FLEURS references](../scripts/model-release/test-speech/he-clips.jsonl). The scorer lists any clips left out.
+
+    python3 scripts/model-release/wer.py --present reports 100 --refs scripts/model-release/test-speech/he-clips.jsonl

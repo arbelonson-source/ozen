@@ -3720,8 +3720,10 @@ class DocNumbers(unittest.TestCase):
         self.assertIn(f"rm {path}", removal)
         self.assertIn('sudo loginctl enable-linger "$USER"', readme)
         self.assertIn('sudo loginctl disable-linger "$USER"', removal)
-        rule = re.search(r"`sudo ufw allow (from \S+ to any port \d+ proto tcp)`", readme).group(1)
-        self.assertIn(f"sudo ufw delete allow {rule}", removal)
+        rules = re.findall(r"`sudo ufw allow (from \S+ to any port \d+ proto tcp)`", readme)
+        self.assertTrue(rules, "No example firewall rule in the setup instructions")
+        for rule in rules:
+            self.assertIn(f"sudo ufw delete allow {rule}", removal)
 
 
 class EncryptedHomePort(unittest.TestCase):

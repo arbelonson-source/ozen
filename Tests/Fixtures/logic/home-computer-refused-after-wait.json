@@ -32,6 +32,7 @@
       "name": "stopped while a recording is being transcribed: no second speech model beside it, the refusal shows once the recording is done",
       "while": "transcribing",
       "answer": {"kind": "homeServerRejected", "detail": "pairing code refused bad_token"},
+      "nextConnection": {"kind": "homeServerUnreachable", "detail": "connection lost during transcription"},
       "expect": {"kind": "homeServerRejected", "detail": "pairing code refused bad_token"}
     },
     {

@@ -88,6 +88,7 @@ import com.arbelonson.ozen.core.SpeakerProfile
 import com.arbelonson.ozen.core.SpeakingOutput
 import com.arbelonson.ozen.core.StarredLine
 import com.arbelonson.ozen.core.FileTranscriptKeeper
+import com.arbelonson.ozen.core.NamedLine
 import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptHistoryWriter
 import com.arbelonson.ozen.core.TranscriptSegment
@@ -685,7 +686,7 @@ class CaptionSession(
         }
     }
 
-    private val historyWriter = TranscriptHistoryWriter(historyStore)
+    private val historyWriter = TranscriptHistoryWriter(historyStore, log = ::note)
 
     private val conversations = ConversationSaver(
         writer = historyWriter,
@@ -703,6 +704,8 @@ class CaptionSession(
         onMainThread = ::onMainThread,
         speakerNames = pipeline::speakerNames,
         saveDone = ::refreshSavingTrouble,
+        journal = journal,
+        journalChanged = { lastRead = null },
         sharedCopies = File(context.cacheDir, SHARED_FOLDER),
     )
 
@@ -717,6 +720,14 @@ class CaptionSession(
         override fun list(): List<TranscriptSessionSummary> {
             historyWriter.waitUntilIdle()
             return historyStore.listSummaries()
+        }
+
+        override suspend fun historyForDisplay(query: String): TranscriptHistoryStore.Listing {
+            val protectedIDs = conversations.protectedHistoryIDs()
+            return withContext(Dispatchers.IO) {
+                historyWriter.waitUntilIdle()
+                historyStore.historyForDisplay(query, protectedIDs)
+            }
         }
 
         override fun listForExport(): List<TranscriptSessionSummary?> {
@@ -1907,13 +1918,19 @@ class CaptionSession(
         val named = SavedPersonMerge.destination(oldName, SavedPersonMerge.submitted(name, savedNames), savedNames)
         val lineOnly = SpeakerNaming.movesOnlyTheLine(oldName, trimmed, savedNames, asked = onlyThisLine)
         val isRespelling = !lineOnly && pipeline.isRespelling(trimmed, line)
-        val print = pipeline.nameSpeaker(line, named, lineOnly)
-            ?: return pipeline.segments.firstOrNull { it.id == lineID }?.let { pipeline.displayName(it) == named } == true
+        val print = when (val done = pipeline.nameLine(line, named, lineOnly)) {
+            is NamedLine.Voice -> done.print
+            NamedLine.MovedWithoutVoice -> {
+                speakerLabelsChanged()
+                return true
+            }
+            NamedLine.NotNamed -> return false
+        }
         when (val naming = SpeakerNaming.of(oldName, trimmed, savedNames, isRespelling)) {
             is SpeakerNaming.Rename -> renamePerson(naming.from, named)
             SpeakerNaming.Unchanged -> Unit
             SpeakerNaming.NewPrint -> {
-                settings.change { it.speakerProfiles = it.speakerProfiles + SpeakerProfile(name = named, embedding = print) }
+                settings.change { it.speakerProfiles = it.speakerProfiles + SpeakerProfile.another(named, print, it.speakerProfiles) }
                 speakerLabelsChanged()
             }
         }
@@ -2026,7 +2043,7 @@ class CaptionSession(
         }.getOrNull() ?: recording.lastPathSegment?.substringAfterLast('/') ?: recording.toString()
 
     private fun save(name: String, print: FloatArray) {
-        val profile = SpeakerProfile(name = name, embedding = print)
+        val profile = SpeakerProfile.another(name, print, settings.current.value.speakerProfiles)
         pipeline.enroll(profile)
         settings.change { it.speakerProfiles = it.speakerProfiles + profile }
     }

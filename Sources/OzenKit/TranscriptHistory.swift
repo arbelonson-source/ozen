@@ -1030,22 +1030,30 @@ public struct TranscriptHistoryStore: Sendable {
         }
     }
 
-    /// A conversation's prepared search text, split back into its two
-    /// halves. The as-said half stays one string until a result's preview
-    /// needs its lines: every search used to split it for every saved
-    /// conversation, matching or not, as Android stopped doing in 360995cf.
+    /// Walk the three sections together only as far as the preview needs.
+    /// Empty lines, including a final missing language, keep them aligned.
     struct PreparedSearch {
         let words: String
         let saidText: Substring
         let languageText: Substring
 
-        var languages: [String] {
-            languageText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        struct Lines {
+            var remaining: Substring?
+
+            mutating func next() -> Substring? {
+                guard let text = remaining else { return nil }
+                guard let end = text.firstIndex(of: "\n") else {
+                    remaining = nil
+                    return text
+                }
+                remaining = text[text.index(after: end)...]
+                return text[..<end]
+            }
         }
 
-        var said: [String] {
+        var said: Lines {
             Self.splits?.add()
-            return saidText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            return Lines(remaining: saidText)
         }
 
         /// Counts the splits while a test looks; nil otherwise.
@@ -1239,6 +1247,24 @@ public struct TranscriptHistoryStore: Sendable {
         }
     }
 
+    private enum LineMatch { case none, partial, all }
+
+    private static func lineMatch(_ words: [SearchWord], in text: String, allowPartial: Bool) -> LineMatch {
+        var hit = false
+        var miss = false
+        for word in words {
+            if word.found(in: text) {
+                hit = true
+            } else if allowPartial {
+                miss = true
+            } else {
+                return .none
+            }
+            if hit && miss { return .partial }
+        }
+        return hit ? .all : .none
+    }
+
     /// The lines of a conversation that a search for `query` found, in
     /// order, by the words of the line and the name of who said it: those
     /// holding every word, or when no line does, those holding any.
@@ -1258,10 +1284,10 @@ public struct TranscriptHistoryStore: Sendable {
         for (index, segment) in record.segments.enumerated() {
             if index % 64 == 0, isCancelled() { return nil }
             let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
-            if words.allSatisfy({ $0.found(in: text) }) {
-                holdingAll.append(segment.id)
-            } else if holdingAll.isEmpty, words.contains(where: { $0.found(in: text) }) {
-                holdingAny.append(segment.id)
+            switch lineMatch(words, in: text, allowPartial: holdingAll.isEmpty) {
+            case .all: holdingAll.append(segment.id)
+            case .partial: holdingAny.append(segment.id)
+            case .none: break
             }
         }
         return holdingAll.isEmpty ? holdingAny : holdingAll
@@ -1276,8 +1302,11 @@ public struct TranscriptHistoryStore: Sendable {
         var names = NormalizedNames()
         for segment in record.segments {
             let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
-            if words.allSatisfy({ $0.found(in: text) }) { return segment.id }
-            if firstHoldingAny == nil, words.contains(where: { $0.found(in: text) }) { firstHoldingAny = segment.id }
+            switch lineMatch(words, in: text, allowPartial: firstHoldingAny == nil) {
+            case .all: return segment.id
+            case .partial: firstHoldingAny = segment.id
+            case .none: break
+            }
         }
         return firstHoldingAny
     }
@@ -1306,16 +1335,21 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     private func summaries(of files: [URL]) -> [TranscriptSessionSummary] {
-        files
-            .compactMap { url -> TranscriptSessionSummary? in
-                if let cached = cachedSummary(forRecordFile: url) { return cached }
-                let read = Self.modificationDate(of: url)
-                guard let record = decodeRecord(at: url) else { return nil }
-                let summary = TranscriptSessionSummary(summarizing: record)
-                writeSummary(summary, forRecordFile: url, recordModifiedAt: read)
-                return summary
-            }
-            .sorted { $0.startedAt > $1.startedAt }
+        files.compactMap { summaryForListing($0) }.sorted { $0.startedAt > $1.startedAt }
+    }
+
+    private func summaryForListing(_ url: URL, unreadable: (Data, Date?) -> Void = { _, _ in }) -> TranscriptSessionSummary? {
+        if let cached = cachedSummary(forRecordFile: url) { return cached }
+        let read = Self.modificationDate(of: url)
+        memory.countRecordRead()
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let record = Self.decodeRecord(from: data) else {
+            unreadable(data, read)
+            return nil
+        }
+        let summary = TranscriptSessionSummary(summarizing: record)
+        writeSummary(summary, forRecordFile: url, recordModifiedAt: read)
+        return summary
     }
 
     /// Case-insensitive substring search over segment text and speaker
@@ -1342,7 +1376,7 @@ public struct TranscriptHistoryStore: Sendable {
                 if let prepared = cachedSearchText(forRecordFile: url).flatMap(Self.preparedSearch) {
                     guard words.allSatisfy({ $0.found(in: prepared.words) }) else { return nil }
                     if var summary = cachedSummary(forRecordFile: url) {
-                        if let snippet = Self.matchingSnippet(for: query, in: prepared) {
+                        if let snippet = Self.matchingSnippet(for: words, in: prepared) {
                             summary.preview = snippet.text
                             summary.languageCode = snippet.languageCode
                         }
@@ -1358,7 +1392,7 @@ public struct TranscriptHistoryStore: Sendable {
                 writeSummary(summary, forRecordFile: url, recordModifiedAt: read)
                 writeSearchText(text, forRecordFile: url, recordModifiedAt: read)
                 guard let prepared = Self.preparedSearch(text), words.allSatisfy({ $0.found(in: prepared.words) }) else { return nil }
-                if let snippet = Self.matchingSnippet(for: query, in: prepared) {
+                if let snippet = Self.matchingSnippet(for: words, in: prepared) {
                     summary.preview = snippet.text
                     summary.languageCode = snippet.languageCode
                 }
@@ -1368,18 +1402,25 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     /// The first line (see `searchableText`) that holds every word of
-    /// `query` — or, when none does, the first that holds any, matching
+    /// the query — or, when none does, the first that holds any, matching
     /// the same fallback `search` itself uses — as it was said, truncated
     /// like a normal preview. Read from the prepared search text, so a
     /// search never reads a conversation back off disk to build it.
-    static func matchingSnippet(for query: String, in prepared: PreparedSearch) -> (text: String, languageCode: String?)? {
-        let words = searchWords(query)
-        guard !words.isEmpty else { return nil }
-        let searchable = prepared.words.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let lines = zip(searchable, zip(prepared.said, prepared.languages)).filter { !$0.0.isEmpty }
-        let line = lines.first(where: { line in words.allSatisfy { $0.found(in: line.0) } })
-            ?? lines.first(where: { line in words.contains { $0.found(in: line.0) } })
-        return line.map { (TranscriptSessionSummary.truncatedForPreview($0.1.0), $0.1.1.isEmpty ? nil : $0.1.1) }
+    private static func matchingSnippet(for words: [SearchWord], in prepared: PreparedSearch) -> (text: String, languageCode: String?)? {
+        var searchable = PreparedSearch.Lines(remaining: prepared.words[...])
+        var said = prepared.said
+        var languages = PreparedSearch.Lines(remaining: prepared.languageText)
+        var selected: (text: Substring, language: Substring)?
+        while let line = searchable.next(), let text = said.next(), let language = languages.next() {
+            guard !line.isEmpty else { continue }
+            let match = lineMatch(words, in: String(line), allowPartial: selected == nil)
+            guard match != .none else { continue }
+            selected = (text, language)
+            if match == .all { break }
+        }
+        return selected.map {
+            (TranscriptSessionSummary.truncatedForPreview(String($0.text)), $0.language.isEmpty ? nil : String($0.language))
+        }
     }
 
     /// Every starred line in saved history, newest conversation first and
@@ -1584,6 +1625,123 @@ public struct TranscriptHistoryStore: Sendable {
         try FileManager.default.removeItem(at: url)
     }
 
+    /// Deletes the conversation files that cannot be read (damaged for good,
+    /// or empty) and were last written before `cutoff`: the list skips them,
+    /// so nothing else would ever remove the words they may still hold. A
+    /// file named in `protected`, or one that cannot be read at this moment
+    /// (not the same as damaged), stays. So does a file that is valid JSON
+    /// this build cannot decode: a newer build may have written it, and it
+    /// may be a conversation kept by choice. Both that and a file that
+    /// cannot be deleted are reported to `log` by name, never by content.
+    /// The marked caption lines of a deleted file's conversation leave
+    /// `journal`. Returns how many went.
+    public func deleteUnreadable(modifiedBefore cutoff: TimeInterval, protecting protected: Set<UUID> = [], journal: SessionJournal? = nil, log: (String) -> Void = { _ in }) -> Int {
+        deleteExpiredFiles(before: cutoff, protecting: protected, onlyDamaged: true, journal: journal, log: log).count
+    }
+
+    private struct HistoryFile {
+        let url: URL
+        let id: UUID?
+        let summary: TranscriptSessionSummary?
+        let modified: TimeInterval?
+
+        func expires(before cutoff: TimeInterval, onlyDamaged: Bool) -> Bool {
+            if let summary { return !onlyDamaged && !summary.isKeptByChoice && summary.lastActiveAt < cutoff }
+            return modified.map { $0 < cutoff } ?? false
+        }
+    }
+
+    private func retentionFiles(protecting protected: Set<UUID>, cutoff: TimeInterval, log: (String) -> Void) -> [HistoryFile] {
+        recordFiles().map { url in
+            let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent)
+            var damaged: TimeInterval?
+            let summary = summaryForListing(url) { data, date in
+                guard let modified = date?.timeIntervalSince1970, modified < cutoff else { return }
+                if let id, protected.contains(id) { return }
+                if (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) != nil {
+                    log("kept, valid JSON this version cannot read: \(url.lastPathComponent)")
+                } else {
+                    damaged = modified
+                }
+            }
+            return HistoryFile(url: url, id: id, summary: summary, modified: damaged)
+        }
+    }
+
+    /// Search results have no retention scan. Only a full listing can report zero damaged files.
+    public func historyForDisplay(query: String, protecting protected: Set<UUID>) -> (summaries: [TranscriptSessionSummary], damagedDates: [TimeInterval]?, unreadable: Int) {
+        guard query.isEmpty else { return (search(query), nil, 0) }
+        let files = retentionFiles(protecting: protected, cutoff: .infinity, log: { _ in })
+        let summaries = files.compactMap(\.summary).sorted { $0.startedAt > $1.startedAt }
+        let unreadable = files.lazy.filter { $0.id != nil && $0.summary == nil }.count
+        return (summaries, files.compactMap(\.modified), unreadable)
+    }
+
+    func deleteExpiredFiles(before cutoff: TimeInterval, protecting protected: Set<UUID>, onlyDamaged: Bool, journal: SessionJournal?, log: (String) -> Void) -> (count: Int, ids: Set<UUID>) {
+        lock.lock()
+        defer { lock.unlock() }
+        retryCacheDeletes()
+        var deleted = 0
+        var deletedIDs: Set<UUID> = []
+        let files = retentionFiles(protecting: protected, cutoff: cutoff, log: log)
+        let expired = files.filter { file in
+            if let id = file.id, protected.contains(id) { return false }
+            return file.expires(before: cutoff, onlyDamaged: onlyDamaged)
+        }
+        var pending: PendingCaptionRemovals?
+        var targets: [URL: PendingCaptionRemovals.Target] = [:]
+        if let journal {
+            let starts = Set(files.compactMap { $0.summary?.startedAt }).sorted()
+            let next = Dictionary(uniqueKeysWithValues: zip(starts, starts.dropFirst()))
+            for file in expired {
+                guard let id = file.id else { continue }
+                let summary = file.summary?.id == id ? file.summary : nil
+                targets[file.url] = PendingCaptionRemovals.Target(
+                    stem: file.url.deletingPathExtension().lastPathComponent,
+                    summary: summary, next: summary.flatMap { next[$0.startedAt] }
+                )
+            }
+            // Reserve the retry record before deleting anything, even when
+            // there may not be room for a second copy of the journal.
+            do {
+                pending = try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: Array(targets.values))
+            } catch {
+                log("could not prepare journal cleanup")
+                return (0, [])
+            }
+        }
+        var removed: [PendingCaptionRemovals.Target] = []
+        for file in expired {
+            let url = file.url
+            do {
+                try FileManager.default.removeItem(at: url)
+                deleted += 1
+                if let id = file.id {
+                    deletedIDs.insert(id)
+                    if let target = targets[url] { removed.append(target) }
+                    encodedLines.forget(id)
+                    searchLines.forget(id)
+                }
+                memory.forget(url)
+                removeCaches(forRecordFile: url)
+            } catch {
+                log("delete failed: \(url.lastPathComponent)")
+            }
+        }
+        pending?.finish(deleted: removed, log: log)
+        return (deleted, deletedIDs)
+    }
+
+    func retryJournalCleanup(_ journal: SessionJournal, log: (String) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        do {
+            try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: []).finish(deleted: [], log: log)
+        } catch {
+            log("could not read pending journal cleanup")
+        }
+    }
+
     public func deleteAll() throws {
         lock.lock()
         defer { lock.unlock() }
@@ -1657,17 +1815,17 @@ public struct TranscriptHistoryStore: Sendable {
                 // reads "two pills at ten thirty" in a chat should know too.
                 let unsure = marksUncertain && CaptionConfidence.isUncertain(segment, engine: record.engine, model: record.modelVariant)
                 let warning = unsure ? tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") : ""
-                let line: String
                 // "Unknown speaker:" on every unrecognised line says nothing;
                 // numbered voices ("Speaker 2") still tell turns apart.
-                if let name = segment.speakerName, !name.isEmpty, !TranscriptSessionSummary.isUnknownSpeakerLabel(name) {
-                    line = "\(star)[\(time)] \(warning)\(name): \(said)"
-                } else {
-                    line = "\(star)[\(time)] \(warning)\(said)"
-                }
+                let name = segment.speakerName.flatMap { TranscriptSessionSummary.isUnknownSpeakerLabel($0) ? nil : $0 }
+                // A Hebrew name before an English line set the whole line
+                // right to left ("?how did you sleep :סבתא"): the line's own
+                // direction mark goes first (`SpeakerLine`).
+                let parts = SpeakerLine.parts(name, said)
+                let line = "\(star)[\(time)] \(warning)\(parts.name)\(parts.text)"
                 // Pasted into a chat, a line opening with an English word
                 // would be laid out left to right and read out of order.
-                return CaptionLayout.marked(line)
+                return parts.mark.isEmpty ? CaptionLayout.marked(line) : parts.mark + line
             }
         let date = formattedDate(record.startedAt, utcOffsetSeconds: record.utcOffsetSeconds ?? offset(record.startedAt))
         let heading = namedHeading(title: record.title, date: date) ?? tr("שיחה מתאריך %1", "Conversation from %1", args: ["\(date)"])
@@ -1838,14 +1996,11 @@ public struct TranscriptHistoryStore: Sendable {
             let time = formattedClockTime(line.segment.startTimestamp, utcOffsetSeconds: line.utcOffsetSeconds(at: line.segment.startTimestamp) ?? offset(line.segment.startTimestamp))
             let said = CaptionLayout.isolatingNumbers(line.segment.text)
             let warning = marksUncertain && line.isUncertain ? tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") : ""
-            let text: String
-            if let name = line.segment.speakerName, !name.isEmpty, !TranscriptSessionSummary.isGenericLabel(name) {
-                text = "[\(time)] \(warning)\(name): \(said)"
-            } else {
-                text = "[\(time)] \(warning)\(said)"
-            }
+            let name = line.segment.speakerName.flatMap { TranscriptSessionSummary.isGenericLabel($0) ? nil : $0 }
+            let parts = SpeakerLine.parts(name, said)
+            let text = "[\(time)] \(warning)\(parts.name)\(parts.text)"
             // As in `exportText`: read in order when pasted into a chat.
-            block.append(CaptionLayout.marked(text))
+            block.append(parts.mark.isEmpty ? CaptionLayout.marked(text) : parts.mark + text)
         }
         if !block.isEmpty { blocks.append(block.joined(separator: "\n")) }
         return blocks.joined(separator: "\n\n")

@@ -92,7 +92,7 @@ class HomeServerRefusedAfterWaitSharedCasesTest {
     }
 
     /** The phone's own model finishes downloading meanwhile, so nothing but the recording keeps it from taking over. */
-    private suspend fun TestScope.transcribing(answer: EngineUnavailability, expected: EngineUnavailability, name: String) {
+    private suspend fun TestScope.transcribing(answer: EngineUnavailability, next: EngineUnavailability?, expected: EngineUnavailability, name: String) {
         val server = FakeEngine(kind = TranscriptionEngineKind.HomeServer, availability = EngineAvailability.Unavailable(offline))
         val onPhone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit).apply { pendingDownload = 819 }
         val captions = captions(server, onPhone)
@@ -104,9 +104,12 @@ class HomeServerRefusedAfterWaitSharedCasesTest {
         delay(1_000.milliseconds)
         assertEquals(0, onPhone.prepareCount, "$name: a second speech model was loaded beside the recording's")
         assertEquals(offline, captions.phase.failure?.engineUnavailability, "$name: not left waiting")
+        val checks = server.prepareCount
+        if (next != null) server.availability = EngineAvailability.Unavailable(next)
         captions.endRecordingTranscription()
         assertTrue(eventually { captions.activeEngineKind == TranscriptionEngineKind.WhisperKit && captions.phase == PipelinePhase.Listening }, "$name: ${captions.phase}")
         assertTrue(eventually { captions.coverReason == expected.kind && captions.coverDetail == expected.detail }, "$name: still covering for ${captions.coverReason} ${captions.coverDetail}")
+        assertEquals(checks, server.prepareCount, "$name: asked again after the refusal")
         captions.stop()
     }
 
@@ -117,7 +120,7 @@ class HomeServerRefusedAfterWaitSharedCasesTest {
             val name = case.getValue("name").jsonPrimitive.content
             when (val mode = case.getValue("while").jsonPrimitive.content) {
                 "stopped" -> stopped(case.why("answer"), case["nextConnection"]?.let { case.why("nextConnection") }, case.why("expect"), name)
-                "transcribing" -> transcribing(case.why("answer"), case.why("expect"), name)
+                "transcribing" -> transcribing(case.why("answer"), case["nextConnection"]?.let { case.why("nextConnection") }, case.why("expect"), name)
                 "covering" -> covering(case.why("answer"), case.why("expect"), name)
                 else -> error("unknown mode $mode")
             }

@@ -11,12 +11,17 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,22 +37,27 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Subtitles
@@ -56,10 +66,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -71,6 +83,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -78,15 +91,23 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -95,21 +116,31 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -141,6 +172,7 @@ import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.tr
+import com.arbelonson.ozen.ui.Chevron
 import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.EmptyState
 import com.arbelonson.ozen.ui.GroupFootnote
@@ -172,6 +204,12 @@ interface SavedConversations {
     fun list(): List<TranscriptSessionSummary>
 
     fun listForExport(): List<TranscriptSessionSummary?> = list()
+
+    suspend fun historyForDisplay(query: String): TranscriptHistoryStore.Listing = withContext(Dispatchers.IO) {
+        if (query.isNotBlank()) return@withContext TranscriptHistoryStore.Listing(search(query), null, 0)
+        val listed = listForExport()
+        TranscriptHistoryStore.Listing(listed.filterNotNull(), emptyList(), listed.count { it == null })
+    }
 
     /** The conversations where every word of [query] was said, each previewed by the line that matched. */
     fun search(query: String): List<TranscriptSessionSummary>
@@ -252,11 +290,28 @@ fun HistoryScreen(
     // Kept while a conversation or the starred lines are open, so Back finds
     // the list as she left it, as on the iPhone, not reloading from the top.
     var loaded by remember { mutableStateOf<HistoryList?>(null) }
+    val search = HistorySearch(query, speakerFilter, loaded?.query)
+    // One sweep for each new result set. Scrolling and returning from a conversation never restart it.
+    val sweep = if (search.isCurrent && search.query.isNotEmpty() && !ReducedMotion.isOn()) {
+        val travel = remember(search.query, speakerFilter) { Animatable(0f) }
+        LaunchedEffect(travel) { travel.animateTo(1f, tween(350)) }
+        travel.asState()
+    } else null
     var exportSkipped by rememberSaveable { mutableIntStateOf(0) }
-    val place = rememberLazyListState()
+    val shortWindow = shortHistoryWindow()
+    // Search occupies item zero only on a short screen. Keep the same
+    // result at the top if the phone turns or the text size changes.
+    val header = if (shortWindow) 1 else 0
+    val place = rememberSaveable(saver = listSaver<LazyListState, Int>(
+        save = { listOf(it.firstVisibleItemIndex, it.firstVisibleItemScrollOffset, header) },
+        restore = { (index, offset, savedHeader) ->
+            if (index == 0 && savedHeader != header) LazyListState()
+            else LazyListState(index + header - savedHeader, offset)
+        },
+    )) { LazyListState() }
     val open = openID
     if (open != null) {
-        ConversationScreen(conversations, UUID.fromString(open), query, marksUncertain, emphasizeNumbers, captionSize, onClose = { openID = null }, languageCode = languageCode)
+        ConversationScreen(conversations, UUID.fromString(open), search.query, marksUncertain, emphasizeNumbers, captionSize, onClose = { openID = null }, languageCode = languageCode)
         return
     }
     var showingStarred by rememberSaveable { mutableStateOf(false) }
@@ -267,20 +322,21 @@ fun HistoryScreen(
     BackHandler(onBack = onClose)
     val pickRecording = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked -> picked?.let { onTranscribe?.invoke(it) } }
     var reloads by remember { mutableIntStateOf(0) }
-    val searching = query.isNotBlank()
+    val searching = search.query.isNotEmpty()
     // Every search reads every saved conversation, so it waits for a pause
     // in typing and runs off the main thread; a newer search cancels this one.
-    LaunchedEffect(reloads, query) {
+    LaunchedEffect(reloads, search.query) {
         if (searching) delay(250)
+        val (summaries, damagedDates, unreadable) = conversations.historyForDisplay(search.query)
         val list = withContext(Dispatchers.IO) {
-            val listed = if (searching) conversations.search(query) else conversations.listForExport()
-            val summaries = listed.filterNotNull()
             val now = System.currentTimeMillis() / 1_000.0
             HistoryList(
+                query = search.query,
                 summaries = summaries,
-                unreadable = listed.size - summaries.size,
+                unreadable = unreadable,
+                damagedDates = damagedDates,
                 now = now,
-                size = ByteSize.text(conversations.sizeOnDisk()),
+                size = if (searching) "" else ByteSize.text(conversations.sizeOnDisk()),
                 onThisDate = if (searching) emptyList() else OnThisDay.matches(summaries, now, ::localOffset).take(3),
             )
         }
@@ -316,8 +372,9 @@ fun HistoryScreen(
         close = tr("סגירה", "Close"),
         onClose = onClose,
         actions = {
-            TextButton(onClick = { confirmingDeleteAll = true }, enabled = loaded?.summaries?.isNotEmpty() == true && !deletes.busy) {
-                Text(tr("מחיקת הכול", "Delete all"), color = if (loaded?.summaries?.isNotEmpty() == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            val canDeleteAll = search.showsAll && loaded?.summaries?.isNotEmpty() == true && !deletes.busy
+            TextButton(onClick = { confirmingDeleteAll = true }, enabled = canDeleteAll) {
+                Text(tr("מחיקת הכול", "Delete all"), color = if (canDeleteAll) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
     ) {
@@ -334,57 +391,128 @@ fun HistoryScreen(
             LoadingNote()
         } else {
             val chosen = speakerFilter
-            val days = remember(shown, chosen) {
-                val withChosen = if (chosen == null) shown.summaries else shown.summaries.filter { chosen in it.speakerNames }
-                HistoryDays.grouped(withChosen, now = shown.now, utcOffsetSeconds = ::localOffset)
+            val days = remember(shown, chosen, search.isCurrent) {
+                HistoryDays.grouped(search.results(shown.summaries), now = shown.now, utcOffsetSeconds = ::localOffset)
             }
-            val names = remember(shown, chosen) {
-                val top = TranscriptSessionSummary.topSpeakerNames(shown.summaries)
-                if (chosen == null || chosen in top) top else listOf(chosen) + top
+            val names = remember(shown, chosen, search.isCurrent) { search.speakers(shown.summaries) }
+            val compactList = shortWindow && shown.summaries.isNotEmpty()
+            val stars = remember(shown, search.showsAll) { if (search.showsAll) shown.summaries.sumOf { it.starredCount } else 0 }
+            val keyboard = LocalSoftwareKeyboardController.current
+            val focus = LocalFocusManager.current
+            LaunchedEffect(place, keyboard) {
+                place.interactionSource.interactions.collect { if (it is DragInteraction.Start) keyboard?.hide() }
             }
+            val field: @Composable () -> Unit = {
+                SearchField(query) { value ->
+                    if (value.trim() != search.query) place.requestScrollToItem(0)
+                    query = value
+                }
+            }
+            // Keep search within reach on a long list. On short screens let it scroll away with the controls.
+            if (!shortWindow) field()
             LazyColumn(
                 modifier = Modifier.fillMaxSize().imePadding(),
                 state = place,
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item(key = "search") {
-                    SearchField(query, onChange = { query = it })
+                if (shortWindow) item(key = "search") { field() }
+                if (saving && conversations.lastSaveFailure != null) item(key = "save-failure") {
+                    Text(
+                        tr(
+                            "השמירה האחרונה של שיחה נכשלה, כנראה כי נגמר המקום בטלפון. ייתכן שמה שנאמר מאז לא נשמר.",
+                            "The last conversation save failed, probably because the phone is out of space. What was said since then may not have been saved.",
+                        ),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
                 }
-                val allUnreadable = !searching && shown.summaries.isEmpty() && shown.unreadable > 0
-                if (allUnreadable) item(key = "unreadable") {
-                    TranscriptHistoryStore.exportAllSkippedNotice(shown.unreadable)?.let { notice ->
-                        Text(notice, modifier = Modifier.padding(horizontal = 16.dp))
+                // Keep the field mounted while typing, without allowing a tap on a stale match.
+                if (!search.isCurrent) {
+                    item(key = "waiting") {
+                        val waiting = tr("רק רגע", "Just a moment")
+                        if (ReducedMotion.isOn()) {
+                            Text(waiting, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = OzenSpacing.Page))
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().semantics { contentDescription = waiting })
+                        }
+                    }
+                    return@LazyColumn
+                }
+                if (names.isNotEmpty()) item(key = "speakers") {
+                    SpeakerFilterChips(names, chosen) { name ->
+                        keyboard?.hide()
+                        speakerFilter = if (name == chosen) null else name
                     }
                 }
-                if (onTranscribe != null && !searching) item(key = "transcribe") {
-                    SettingsGroup(dividerInset = 56.dp, modifier = Modifier.padding(horizontal = 16.dp)) {
-                        item {
+                val allUnreadable = search.showsAll && shown.summaries.isEmpty() && shown.unreadable > 0
+                if (allUnreadable) item(key = "unreadable") {
+                    TranscriptHistoryStore.exportAllSkippedNotice(shown.unreadable)?.let { notice ->
+                        Text(notice, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = OzenSpacing.Page))
+                    }
+                }
+                if (days.isEmpty() && !allUnreadable) item(key = "empty") {
+                    val message = HistoryTexts.emptyMessage(search.query, saving, chosen)
+                    if (search.showsAll) {
+                        EmptyState(
+                            icon = Icons.Rounded.History,
+                            title = tr("שיחות", "Conversations"),
+                            body = message,
+                            modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                        )
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth().padding(OzenSpacing.Page),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            HistorySearchIllustration(sweep)
+                            Text(
+                                message,
+                                style = MaterialTheme.typography.titleMedium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                            TonalButton(tr("הצגת כל השיחות", "Show all conversations"), onClick = {
+                                focus.clearFocus()
+                                query = ""
+                                speakerFilter = null
+                                place.requestScrollToItem(0)
+                            })
+                        }
+                    }
+                }
+                if (search.showsAll && (stars > 0 || onTranscribe != null)) item(key = "shortcuts") {
+                    SettingsGroup(dividerInset = 56.dp) {
+                        if (stars > 0) item {
+                            StarredLinesRow(stars, onOpen = { showingStarred = true })
+                        }
+                        if (onTranscribe != null) item {
                             SettingRow(
                                 tr("המרת הקלטה לטקסט", "Transcribe a recording"),
                                 icon = Icons.Rounded.UploadFile,
-                                subtitle = tr("הודעה קולית, הרצאה או סרטון. ההקלטה נשארת בטלפון.", "A voice note, lecture or video. The recording stays on this phone."),
+                                subtitle = if (compactList) null else tr("הודעה קולית, הרצאה או סרטון. ההקלטה נשארת בטלפון.", "A voice note, lecture or video. The recording stays on this phone."),
                                 onClick = { pickRecording.launch(arrayOf("audio/*", "video/*")) },
                                 modifier = Modifier.testTag("history-transcribe"),
                             )
                         }
                     }
                 }
-                // A chosen name keeps filtering while she searches, so its
-                // chip stays too: hidden, it would drop every other
-                // conversation from the results with no way to clear it.
-                if ((!searching || chosen != null) && names.isNotEmpty()) item(key = "speakers") {
-                    SpeakerFilterChips(names, chosen, onChoose = { name -> speakerFilter = if (name == chosen) null else name })
-                }
-                if (!searching) item(key = "saving") {
-                    SavingSection(
+                if (search.showsAll) item(key = "saving") {
+                    var open by rememberSaveable { mutableStateOf(!saving) }
+                    if (compactList && saving) {
+                        HistoryDisclosure(tr("שמירת שיחות", "Saving conversations"), open) { open = !open }
+                    }
+                    if (!compactList || !saving || open) SavingSection(
                         saving = saving,
                         retention = retention,
                         size = shown.size,
-                        failure = conversations.lastSaveFailure,
                         onSaving = conversations::switchSaving,
-                        onRetention = { choice ->
-                            if (choice.expiringCount(shown.summaries, System.currentTimeMillis() / 1_000.0) != 0) pendingRetentionValue = choice.rawValue else keepFor(choice)
+                        onRetention = shown.damagedDates?.let { dates ->
+                            { choice ->
+                                val count = choice.expiringCount(shown.summaries, System.currentTimeMillis() / 1_000.0, dates)
+                                if (count != 0) pendingRetentionValue = choice.rawValue else keepFor(choice)
+                            }
                         },
                         onShareAll = if (shown.summaries.isNotEmpty()) {
                             {
@@ -399,46 +527,50 @@ fun HistoryScreen(
                         },
                     )
                 }
-                val stars = shown.summaries.sumOf { it.starredCount }
-                if (!searching && stars > 0) item(key = "starred") {
-                    StarredLinesRow(stars, onOpen = { showingStarred = true })
-                }
-                if (shown.onThisDate.isNotEmpty()) item(key = "on-this-date") {
+                if (search.showsAll && shown.onThisDate.isNotEmpty()) item(key = "on-this-date") {
                     Column(modifier = Modifier.testTag(ON_THIS_DATE), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionHeader(tr("בתאריך הזה בשנים קודמות", "On this date in earlier years"))
                         for (session in shown.onThisDate) {
-                            ConversationRowView(ConversationRow.of(session, languageCode = languageCode), onOpen = { openID = session.id.toString() }, onDelete = { pendingDeletionID = session.id.toString() })
+                            ConversationRowView(
+                                ConversationRow.of(session, languageCode = languageCode, anniversaryAsOf = shown.now),
+                                onOpen = { openID = session.id.toString() },
+                                onDelete = { pendingDeletionID = session.id.toString() },
+                            )
                         }
                     }
                 }
-                if (days.isEmpty() && !allUnreadable) {
-                    item(key = "empty") {
-                        EmptyState(
-                            icon = if (searching) Icons.Rounded.SearchOff else Icons.Rounded.History,
-                            title = tr("שיחות", "Conversations"),
-                            body = HistoryTexts.emptyMessage(query, saving, chosen),
-                        )
-                    }
-                }
                 for (day in days) {
-                    item(key = "day-${day.id}") { SectionHeader(day.title) }
-                    items(day.sessions, key = { it.id.toString() }) { session ->
+                    item(key = "day-${day.id}", contentType = "day") { SectionHeader(day.title) }
+                    items(day.sessions, key = { it.id.toString() }, contentType = { "conversation" }) { session ->
                         // A deleted conversation fades and the rest close up over it.
-                        Box(Modifier.animateItem()) {
-                            ConversationRowView(ConversationRow.of(session, languageCode = languageCode), onOpen = { openID = session.id.toString() }, onDelete = { pendingDeletionID = session.id.toString() })
+                        Box(if (search.showsAll && !ReducedMotion.isOn()) Modifier.animateItem() else Modifier) {
+                            ConversationRowView(
+                                ConversationRow.of(session, languageCode = languageCode),
+                                onOpen = { openID = session.id.toString() },
+                                onDelete = { pendingDeletionID = session.id.toString() },
+                                isSearchResult = searching,
+                                sweep = sweep,
+                            )
                         }
                     }
                 }
             }
         }
     }
-    val loadedSummaries = loaded?.summaries
-    if (pendingRetention != null && loadedSummaries != null) {
+    val list = loaded
+    if (pendingRetention != null && list?.damagedDates != null) {
         val choice = pendingRetention
+        val now = System.currentTimeMillis() / 1_000.0
+        val cutoff = choice.cutoff(now)
         AlertDialog(
             onDismissRequest = { pendingRetentionValue = null },
-            title = { Text(HistoryTexts.expiryWarning(choice.expiringCount(loadedSummaries, System.currentTimeMillis() / 1_000.0) ?: 0)) },
-            text = { DialogText(tr("שיחות עם שורה מסומנת או עם שם לא יימחקו.", "Conversations with a starred line or a name won’t be deleted.")) },
+            title = { Text(HistoryTexts.expiryWarning(choice.expiringCount(list.summaries, now, list.damagedDates) ?: 0)) },
+            text = {
+                val kept = tr("שיחות עם שורה מסומנת או עם שם לא יימחקו.", "Conversations with a starred line or a name won’t be deleted.")
+                DialogText(if (cutoff != null && list.damagedDates.any { it < cutoff }) {
+                    tr("המספר כולל גם קובצי שיחות פגומים שלא מופיעים בהיסטוריה.", "This includes damaged conversation files that don’t appear in History.") + " " + kept
+                } else kept)
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -486,30 +618,61 @@ fun HistoryScreen(
 }
 
 private class HistoryList(
+    val query: String,
     val summaries: List<TranscriptSessionSummary>,
     val unreadable: Int,
+    val damagedDates: List<Double>?,
     val now: Double,
     val size: String,
     val onThisDate: List<TranscriptSessionSummary>,
 )
 
+@Composable
+internal fun HistorySearchIllustration(sweep: State<Float>?) {
+    val ink = MaterialTheme.colorScheme.primary
+    val factor = if (shortHistoryWindow()) 0.65f else 1f
+    Canvas(Modifier.size(112.dp * factor, 76.dp * factor)) {
+        val unit = minOf(size.width / 112f, size.height / 76f)
+        val travel = sweep?.value ?: 1f
+        val lens = Offset(46f + 28f * travel, 31f + 8f * travel) * unit
+        scale(scaleX = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, scaleY = 1f) {
+            drawLine(ink.copy(alpha = 0.66f), Offset(11.5f, 15.5f) * unit, Offset(76.5f, 15.5f) * unit, 11f * unit, StrokeCap.Round)
+            drawLine(ink.copy(alpha = 0.34f), Offset(11.5f, 35.5f) * unit, Offset(56.5f, 35.5f) * unit, 11f * unit, StrokeCap.Round)
+            drawLine(ink, lens + Offset(13f, 13f) * unit, lens + Offset(29f, 29f) * unit, 9f * unit, StrokeCap.Round)
+            drawCircle(ink, 22f * unit, lens)
+            drawCircle(NUMBER_YELLOW, 17f * unit, lens)
+            drawArc(
+                Color.White, 195f, 58f, useCenter = false,
+                topLeft = lens - Offset(11f, 11f) * unit,
+                size = Size(22f * unit, 22f * unit),
+                style = Stroke(width = 3f * unit, cap = StrokeCap.Round),
+            )
+        }
+    }
+}
+
 /** The people most often in these conversations; a tap shows only the conversations with that person, a second tap everyone again. */
 @Composable
 private fun SpeakerFilterChips(names: List<String>, chosen: String?, onChoose: (String) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for (name in names) {
-            FilterChip(
-                selected = name == chosen,
-                onClick = { onChoose(name) },
-                label = { Text(name) },
-                shape = MaterialTheme.shapes.extraLarge,
-                leadingIcon = if (name == chosen) { { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) } } else null,
-                // The chip itself is the tap area, so it is a full 48 dp tall, as the iPhone's 44 points.
-                modifier = Modifier.testTag("speakerChip:$name").heightIn(min = 48.dp),
-            )
+    val scroll = rememberScrollState()
+    LaunchedEffect(chosen) { if (chosen != null) scroll.scrollTo(0) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val chipWidth = maxWidth
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(scroll),
+            horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (name in names) key(name) {
+                FilterChip(
+                    selected = name == chosen,
+                    onClick = { onChoose(name) },
+                    label = { Text(name) },
+                    shape = MaterialTheme.shapes.extraLarge,
+                    leadingIcon = if (name == chosen) { { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) } } else null,
+                    modifier = Modifier.testTag("speakerChip:$name").widthIn(max = chipWidth).heightIn(min = OzenSpacing.MinTouch),
+                )
+            }
         }
     }
 }
@@ -525,25 +688,37 @@ internal const val SPEAKER_SHARE = "speakerShare:"
 
 @Composable
 private fun SearchField(query: String, onChange: (String) -> Unit) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    var focused by remember { mutableStateOf(false) }
+    val shape = MaterialTheme.shapes.extraLarge
     TextField(
         value = query,
         onValueChange = onChange,
-        placeholder = { Text(tr("חיפוש במה שנאמר", "Search what was said")) },
+        label = { Text(tr("חיפוש במה שנאמר", "Search what was said")) },
         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
         trailingIcon = if (query.isNotEmpty()) {
-            { TextButton(onClick = { onChange("") }) { Text(tr("ניקוי", "Clear")) } }
+            {
+                IconButton(onClick = { onChange("") }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = tr("ניקוי", "Clear"))
+                }
+            }
         } else {
             null
         },
         singleLine = true,
-        shape = MaterialTheme.shapes.extraLarge,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+        shape = shape,
         colors = TextFieldDefaults.colors(
+            focusedLeadingIconColor = MaterialTheme.colorScheme.primary,
             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
         ),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier),
     )
 }
 
@@ -553,22 +728,11 @@ private fun SavingSection(
     saving: Boolean,
     retention: HistoryRetention,
     size: String,
-    failure: String?,
     onSaving: (Boolean) -> Unit,
-    onRetention: (HistoryRetention) -> Unit,
+    onRetention: ((HistoryRetention) -> Unit)?,
     onShareAll: (() -> Unit)?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (saving && failure != null) {
-            Text(
-                tr(
-                    "השמירה האחרונה של שיחה נכשלה, כנראה כי נגמר המקום בטלפון. ייתכן שמה שנאמר מאז לא נשמר.",
-                    "The last conversation save failed, probably because the phone is out of space. What was said since then may not have been saved.",
-                ),
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-        }
         var choosing by remember { mutableStateOf(false) }
         SettingsGroup {
             item { SettingSwitchRow(tr("שמירת שיחות", "Save conversations"), checked = saving, onCheckedChange = onSaving) }
@@ -576,6 +740,7 @@ private fun SavingSection(
                 Box {
                     SettingRow(
                         tr("מחיקה אוטומטית", "Automatic deletion"),
+                        enabled = onRetention != null,
                         onClick = { choosing = true },
                         trailing = { TrailingValue(HistoryTexts.name(retention)) },
                     )
@@ -586,7 +751,7 @@ private fun SavingSection(
                                 text = { Text(HistoryTexts.name(choice)) },
                                 onClick = {
                                     choosing = false
-                                    if (choice != retention) onRetention(choice)
+                                    if (choice != retention) onRetention?.invoke(choice)
                                 },
                             )
                         }
@@ -602,11 +767,17 @@ private fun SavingSection(
 }
 
 @Composable
-private fun ConversationRowView(row: ConversationRow, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun ConversationRowView(
+    row: ConversationRow,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+    isSearchResult: Boolean = false,
+    sweep: State<Float>? = null,
+) {
     val delete = tr("מחיקה", "Delete")
     var menu by remember { mutableStateOf(false) }
     Box {
-        ConversationRowContent(row, onOpen, onHold = { menu = true }, actions = listOf(CustomAccessibilityAction(delete) { onDelete(); true }))
+        ConversationRowContent(row, isSearchResult, sweep, onOpen, onHold = { menu = true }, actions = listOf(CustomAccessibilityAction(delete) { onDelete(); true }))
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text(delete) }, onClick = { menu = false; onDelete() })
         }
@@ -614,51 +785,85 @@ private fun ConversationRowView(row: ConversationRow, onOpen: () -> Unit, onDele
 }
 
 @Composable
-private fun ConversationRowContent(row: ConversationRow, onOpen: () -> Unit, onHold: () -> Unit, actions: List<CustomAccessibilityAction>) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+private fun Modifier.historyMatch(sweep: State<Float>?): Modifier {
+    val light = onLightScreen()
+    return drawBehind {
+        val reveal = ((sweep?.value ?: 1f) * 1.4f).coerceAtMost(1f)
+        if (reveal == 1f) {
+            drawKeywordField(light)
+        } else {
+            val gap = OzenSpacing.Unit.toPx()
+            val width = (size.width + 2 * gap) * reveal
+            val x = if (layoutDirection == LayoutDirection.Rtl) size.width + gap - width else -gap
+            clipRect(x, -gap, x + width, size.height + gap) { drawKeywordField(light) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ConversationRowContent(
+    row: ConversationRow,
+    isSearchResult: Boolean,
+    sweep: State<Float>?,
+    onOpen: () -> Unit,
+    onHold: () -> Unit,
+    actions: List<CustomAccessibilityAction>,
+) {
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .onHold(onHold)
                 .clickable(role = Role.Button, onClick = onOpen)
                 .semantics { customActions = actions }
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
         ) {
-            row.title?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface) }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    row.time,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = if (row.title == null) FontWeight.SemiBold else FontWeight.Normal,
-                    modifier = Modifier.weight(1f),
-                )
-                row.duration?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            row.title?.let { Text(it, style = type.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface) }
+            if (row.preview.isNotBlank()) LineDirection(row.previewRightToLeft) {
+                val words = if (row.title == null) type.titleMedium else type.bodyLarge
+                Box(Modifier.fillMaxWidth()) {
+                    Text(
+                        CaptionSpeechText.line(row.preview, row.preview, row.previewLanguage),
+                        modifier = if (isSearchResult) Modifier.historyMatch(sweep) else Modifier,
+                        maxLines = if (isSearchResult || LocalDensity.current.fontScale >= 1.3f) Int.MAX_VALUE else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = colors.onSurface,
+                        style = if (isSearchResult) words.copy(fontWeight = FontWeight.SemiBold) else words,
+                    )
+                }
             }
             row.speakers?.let { names ->
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(names, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                    Text(names, style = type.bodyMedium, color = colors.onSurfaceVariant)
                 }
             }
-            Text(row.preview, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface)
-            // As on the iPhone, the starred lines' count beside the line count,
-            // heard as words rather than a star symbol and a number.
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(row.lines, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                row.starredSpoken?.let { spoken ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clearAndSetSemantics { contentDescription = spoken },
-                    ) {
-                        Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(14.dp), tint = starColour())
-                        Text("${row.starred}", style = MaterialTheme.typography.labelMedium, color = starColour())
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(row.time, style = type.labelLarge, color = colors.onSurfaceVariant)
+                    row.duration?.let { Text(it, style = type.bodyMedium, color = colors.onSurfaceVariant) }
+                    Text(row.lines, style = type.bodyMedium, color = colors.onSurfaceVariant)
+                    row.starredSpoken?.let { spoken ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clearAndSetSemantics { contentDescription = spoken },
+                        ) {
+                            Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(18.dp), tint = starColour())
+                            Text("${row.starred}", style = type.labelLarge, color = colors.onSurface)
+                        }
                     }
                 }
+                Chevron()
             }
         }
     }
@@ -696,12 +901,14 @@ internal fun ConversationScreen(
         conversations.opened(id)
         onDispose { conversations.doneWith(id) }
     }
-    var loaded by remember { mutableStateOf<OpenConversation?>(null) }
+    var loaded by remember(id, query) { mutableStateOf<OpenConversation?>(null) }
     val list = rememberLazyListState()
-    var current by remember { mutableIntStateOf(0) }
-    var starAt by remember { mutableIntStateOf(0) }
-    var jumpedToStar by remember { mutableStateOf(false) }
-    var arrived by remember { mutableStateOf<UUID?>(null) }
+    // The list restores the reading position. Jumping to the original
+    // target again on rotation would also announce it a second time.
+    var initialJumpDone by rememberSaveable(id, query, line) { mutableStateOf(false) }
+    var selectedLine by rememberSaveable(id, query, line) { mutableStateOf<UUID?>(null) }
+    var announceArrival by rememberSaveable(id, query, line) { mutableStateOf(false) }
+    var arrived by remember(id, query, line) { mutableStateOf<UUID?>(null) }
     val marking = rememberCoroutineScope()
     // A new mark ends the one before it, which would otherwise take the new
     // one away early.
@@ -731,10 +938,7 @@ internal fun ConversationScreen(
     // still one of them; otherwise its next tap starts from the first.
     fun show(now: OpenConversation) {
         val before = loaded
-        current = SearchMatches.position(current, before?.matches ?: emptyList(), now.matches) ?: 0
-        val star = SearchMatches.position(starAt, before?.starred ?: emptyList(), now.starred)
-        starAt = star ?: 0
-        if (star == null) jumpedToStar = false
+        if (now.matchesAreAll && selectedLine != null && selectedLine !in now.matches && selectedLine !in now.starred) selectedLine = null
         // Read again before the first reading's summary was ready.
         val extras = now.extras
         if (before?.record != null && before.extras == null && extras != null) makeRoom(now, extras)
@@ -775,8 +979,7 @@ internal fun ConversationScreen(
     var cantRead by remember { mutableStateOf(false) }
     var readTries by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
-    LaunchedEffect(id, marksUncertain, readTries) {
-        var jumped = false
+    LaunchedEffect(id, query, line, marksUncertain, readTries) {
         while (true) {
             // Read again and not read just now, the screen keeps what it
             // shows. It went back to what it showed as the reading began,
@@ -797,31 +1000,35 @@ internal fun ConversationScreen(
             if (now != null) {
                 cantRead = false
                 show(now)
-                if (!jumped && now.matches.isNotEmpty()) {
-                    jumped = true
+                val firstMatch = now.matches.firstOrNull()
+                if (!initialJumpDone && firstMatch != null) {
                     withFrameNanos {}
-                    list.scrollToItem(now.headerItems + now.indexOfLine(now.matches.first()).coerceAtLeast(0))
+                    list.scrollToItem(now.headerItems + now.indexOfLine(firstMatch).coerceAtLeast(0))
+                    initialJumpDone = true
+                    selectedLine = firstMatch
                 }
                 val held = now.indexOfLine(line)
-                if (!jumped && held >= 0) {
-                    jumped = true
-                    // As on the iPhone: "next starred" goes on from the line she
-                    // came for, which is marked for a moment so she sees it.
-                    now.starred.indexOf(line).takeIf { it >= 0 }?.let {
-                        starAt = it
-                        jumpedToStar = true
-                    }
+                if (!initialJumpDone && held >= 0) {
                     withFrameNanos {}
                     list.scrollToItem(now.headerItems + held)
+                    initialJumpDone = true
+                    selectedLine = line?.takeIf { it in now.starred }
+                    announceArrival = true
                     arrival?.cancel()
                     arrival = marking.launch {
                         arrived = line
                         delay(2_000)
                         arrived = null
                     }
-                    // A screen reader hears which line it was, as after a jump:
-                    // the mark alone told a blind or deaf-blind person nothing.
-                    AnnouncementHold.waitOut { ScreenReader.saidLine(context, now.lines[held]) }
+                }
+                // A turn while a safety alert is speaking can interrupt the
+                // wait. Finish the announcement without scrolling again.
+                if (announceArrival && held >= 0) {
+                    AnnouncementHold.waitOut {
+                        if (!announceArrival) return@waitOut null
+                        announceArrival = false
+                        ScreenReader.saidLine(context, now.lines[held])
+                    }
                 }
             }
             if (!conversations.isCurrent(id)) break
@@ -861,6 +1068,7 @@ internal fun ConversationScreen(
     fun jumpTo(shown: OpenConversation, target: UUID) {
         val index = shown.indexOfLine(target)
         if (index < 0) return
+        announceArrival = false
         touched = true
         scope.launch {
             list.scrollToItem(shown.headerItems + index)
@@ -976,43 +1184,58 @@ internal fun ConversationScreen(
             shown.record == null -> Text(tr("השיחה לא נמצאה", "Conversation not found"), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
             else -> {
                 val matched = shown.matches.toSet()
-                // At the largest text on a small phone the chips wrapped into rows
-                // that left the lines a strip: they keep at most a third of the
-                // room and scroll inside it.
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val room = maxHeight
+                    val largeText = LocalDensity.current.fontScale >= 1.3f
+                    val shortWindow = shortHistoryWindow()
+                    val compact = shortWindow || room < 480.dp || maxWidth < 300.dp
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                         // Held above the lines, unlike the name: opened at a line far
                         // down, the conversation can still be shared, named or deleted,
                         // and each jump goes on from where the last one left the list.
-                        // At the largest text four buttons need half the room, or the
-                        // second one is cut through.
-                        FlowRow(modifier = Modifier.fillMaxWidth().heightIn(max = if (LocalDensity.current.fontScale >= 1.5f) room / 2 else room / 3).verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ActionChip(Icons.Rounded.Share, tr("שיתוף", "Share"), onClick = { scope.launch { shareOrSayFull(context) { shareSheet(context, shown.record, marksUncertain, languageCode) } } })
-                            ActionChip(Icons.Rounded.Subtitles, tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"), onClick = { scope.launch { shareOrSayFull(context) { subtitlesShareSheet(context, shown.record, languageCode) } } })
-                            ActionChip(Icons.Rounded.Edit, tr("מתן שם לשיחה", "Name this conversation"), onClick = { naming = shown.record.title ?: "" })
-                            ActionChip(Icons.Rounded.Delete, tr("מחיקה", "Delete"), onClick = { confirmingDelete = true }, colour = MaterialTheme.colorScheme.error)
+                        // Keep jumps and sharing in view. Long translations can
+                        // still wrap, without pushing the transcript offscreen.
+                        val actionsScroll = rememberScrollState()
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = if (largeText) room / 2 else room / 3)
+                                .fadeWhenMoreBelow(actionsScroll).verticalScroll(actionsScroll),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            // Navigation comes first so that it stays in reach when the action rows scroll.
                             if (shown.matches.size > 1) {
-                                ActionChip(
+                                val current = shown.matches.indexOf(selectedLine).takeIf { it >= 0 }
+                                ConversationJumps(
                                     Icons.Rounded.KeyboardArrowDown,
-                                    SearchMatches.nextTitle(current, shown.matches.size),
-                                    onClick = {
-                                        current = (current + 1) % shown.matches.size
-                                        jumpTo(shown, shown.matches[current])
-                                    },
-                                )
+                                    SearchMatches.nextTitle(current ?: 0, shown.matches.size),
+                                    tr("התוצאה הקודמת", "Previous match"),
+                                ) { backwards ->
+                                    val next = SearchMatches.step(current, shown.matches.size, backwards)
+                                    val target = shown.matches[next]
+                                    selectedLine = target
+                                    jumpTo(shown, target)
+                                }
                             }
                             if (shown.starred.isNotEmpty()) {
-                                ActionChip(
+                                val starAt = shown.starred.indexOf(selectedLine).takeIf { it >= 0 }
+                                ConversationJumps(
                                     Icons.Rounded.Star,
-                                    SearchMatches.starredTitle(starAt, shown.starred.size, jumpedToStar),
-                                    onClick = {
-                                        starAt = if (jumpedToStar) (starAt + 1) % shown.starred.size else 0
-                                        jumpedToStar = true
-                                        jumpTo(shown, shown.starred[starAt])
-                                    },
-                                )
+                                    SearchMatches.starredTitle(starAt ?: 0, shown.starred.size, starAt != null),
+                                    if (shown.starred.size > 1) tr("השורה המסומנת הקודמת", "Previous starred line") else null,
+                                ) { backwards ->
+                                    val next = SearchMatches.step(starAt, shown.starred.size, backwards)
+                                    val target = shown.starred[next]
+                                    selectedLine = target
+                                    jumpTo(shown, target)
+                                }
                             }
+                            ActionChip(Icons.Rounded.Share, tr("שיתוף", "Share"), onClick = { scope.launch { shareOrSayFull(context) { shareSheet(context, shown.record, marksUncertain, languageCode) } } })
+                            ConversationActions(
+                                compact = compact,
+                                onSubtitles = { scope.launch { shareOrSayFull(context) { subtitlesShareSheet(context, shown.record, languageCode) } } },
+                                onName = { naming = shown.record.title ?: "" },
+                                onDelete = { confirmingDelete = true },
+                            )
                         }
                         LazyColumn(
                             state = list,
@@ -1047,12 +1270,10 @@ internal fun ConversationScreen(
                                     }
                                 }
                             }
-                            // A saved line looks like plain text and a tap does nothing, so
-                            // the hold that opens its menu is said here, once, under the date.
                             item(key = "when") {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     SectionHeader(conversationHeading(shown.record.startedAt, now = System.currentTimeMillis() / 1_000.0, utcOffsetSeconds = shown.record.utcOffsetSeconds))
-                                    Footnote(tr("לחיצה ארוכה על שורה מאפשרת לסמן אותה כחשובה, להעתיק אותה או לתקן מילה.", "Press and hold a line to mark it as important, copy it or fix a word."))
+                                    if (!shortWindow) SavedLineTip()
                                 }
                             }
                             if (shown.record.cutShort) {
@@ -1085,6 +1306,7 @@ internal fun ConversationScreen(
                                 }
                             }
                             item(key = "source") {
+                                if (shortWindow) SavedLineTip()
                                 Text(shown.record.sourceLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
                             }
                         }
@@ -1181,12 +1403,71 @@ private fun DeletionFailed(onClose: () -> Unit) {
 }
 
 @Composable
-private fun ActionChip(icon: ImageVector, label: String, onClick: () -> Unit, colour: Color = MaterialTheme.colorScheme.onSurface) {
+private fun ConversationJumps(icon: ImageVector, next: String, previous: String?, step: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (previous != null) {
+            IconButton(onClick = { step(true) }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = previous)
+            }
+        }
+        ActionChip(icon, next, prominent = true, onClick = { step(false) })
+    }
+}
+
+@Composable
+internal fun ConversationActions(compact: Boolean, onSubtitles: () -> Unit, onName: () -> Unit, onDelete: () -> Unit) {
+    val subtitles = tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)")
+    val name = tr("מתן שם לשיחה", "Name this conversation")
+    val delete = tr("מחיקה", "Delete")
+    val error = MaterialTheme.colorScheme.error
+    if (!compact) {
+        ActionChip(Icons.Rounded.Subtitles, subtitles, onClick = onSubtitles)
+        ActionChip(Icons.Rounded.Edit, name, onClick = onName)
+        ActionChip(Icons.Rounded.Delete, delete, onClick = onDelete, colour = error)
+        return
+    }
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        ActionChip(Icons.Rounded.MoreHoriz, tr("עוד", "More"), onClick = { expanded = true })
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(subtitles) },
+                leadingIcon = { Icon(Icons.Rounded.Subtitles, contentDescription = null) },
+                onClick = { expanded = false; onSubtitles() },
+            )
+            DropdownMenuItem(
+                text = { Text(name) },
+                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                onClick = { expanded = false; onName() },
+            )
+            DropdownMenuItem(
+                text = { Text(delete, color = error) },
+                leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = error) },
+                onClick = { expanded = false; onDelete() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActionChip(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    prominent: Boolean = false,
+    colour: Color = if (prominent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+) {
     AssistChip(
         onClick = onClick,
-        label = { Text(label) },
+        label = {
+            Text(label, style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading), textAlign = TextAlign.Center)
+        },
         leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
-        colors = AssistChipDefaults.assistChipColors(labelColor = colour, leadingIconContentColor = colour),
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = if (prominent) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+            labelColor = colour,
+            leadingIconContentColor = colour,
+        ),
         modifier = Modifier.heightIn(min = 48.dp),
     )
 }
@@ -1197,11 +1478,45 @@ internal fun LoadingNote(icon: ImageVector = Icons.Rounded.History) {
 }
 
 @Composable
+private fun shortHistoryWindow(): Boolean = with(LocalDensity.current) {
+    fontScale >= 1.3f || LocalWindowInfo.current.containerSize.height.toDp() < 680.dp
+}
+
+@Composable
+private fun SavedLineTip() {
+    Footnote(tr("לחיצה ארוכה על שורה מאפשרת לסמן אותה כחשובה, להעתיק אותה או לתקן מילה.", "Press and hold a line to mark it as important, copy it or fix a word."))
+}
+
+@Composable
+private fun HistoryDisclosure(title: String, open: Boolean, toggle: () -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = toggle)
+                .semantics {
+                    heading()
+                    if (open) collapse { toggle(); true } else expand { toggle(); true }
+                }
+                .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Icon(if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, contentDescription = null)
+        }
+    }
+}
+
+@Composable
 private fun GroupCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val compact = shortHistoryWindow()
+    var open by rememberSaveable { mutableStateOf(false) }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { heading() })
-            content()
+        Column {
+            if (compact) HistoryDisclosure(title, open) { open = !open }
+            if (!compact || open) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!compact) Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { heading() })
+                content()
+            }
         }
     }
 }
@@ -1278,6 +1593,7 @@ private fun NumbersSection(numbers: NumbersMentioned, languageOf: (SavedSegment)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .testTag("history-number-shortcut")
                     .clickable(onClickLabel = jump, role = Role.Button) { onJump(said) }
                     .onHold { menu = true }
                     .semantics {
@@ -1363,8 +1679,13 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
                 line.time?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 line.speaker?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = SpeakerColour.of(line.cluster, it, onLightScreen(), line.slot)) }
                 val words = savedLineStyle(captionSize)
+                val marked = remember(line.id) { MutableTransitionState(line.starred) }
+                marked.targetState = line.starred
                 Row {
-                    if (line.starred) Text("★", color = starColour(), style = words, modifier = Modifier.padding(end = 6.dp))
+                    if (!marked.isIdle || line.starred) {
+                        val side = with(LocalDensity.current) { words.fontSize.toDp() }
+                        CaptionStar(marked, starColour(), Modifier.padding(top = side / 4, end = 6.dp).size(side))
+                    }
                     if (line.unsure) UnsureMark(words.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(captionText(line.text, emphasizeNumbers, numberColor = null, linkingPhoneNumbers = true, decimalComma = usesDecimalComma(line.languageCode), languageCode = line.languageCode), style = words)
                 }

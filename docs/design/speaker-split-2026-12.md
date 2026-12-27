@@ -1,5 +1,7 @@
 # Splitting a line when a second person starts talking (iPhone design, for the Android port)
 
+This design records the original rules and review changes. Both phones split lines in [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129). For current examples, see the [iPhone tests](../../Tests/OzenKitTests/CaptionPipelineSpeakerSplitTests.swift) and [Android tests](../../android/core/src/test/kotlin/com/arbelonson/ozen/core/CaptionPipelineSpeakerSplitTest.kt).
+
 Problem: one line (one engine utterance) can hold two people ("how are you / fine thanks" with no pause, or B cutting A off). The voice analysis gave every 1.5 s window to the open line and the last window overwrote the line's speaker, so the whole line showed the last person.
 
 ## Rules (CaptionPipeline.hear / trySplit, CaptionStabilizer.split)

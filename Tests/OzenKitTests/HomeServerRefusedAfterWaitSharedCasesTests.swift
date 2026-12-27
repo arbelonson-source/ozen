@@ -136,12 +136,15 @@ struct HomeServerRefusedAfterWaitSharedCasesTests {
         #expect(waitsOn, "\(item.name): the wait did not go on after a check during the recording")
         #expect(phone.prepareCount == 0, "\(item.name): a second speech model was loaded beside the recording's")
         #expect(captions.phase.failure?.engineUnavailability == offline, "\(item.name): not left waiting: \(captions.phase)")
+        let checks = server.prepareCount
+        if let next = item.nextConnection { server.availability = .unavailable(next.unavailability) }
         captions.endRecordingTranscription()
         waits.releaseOldest()
         let expected = item.expect.unavailability
         let told = await eventually {
             captions.phase == .listening && captions.activeEngineKind == .whisperKit && captions.coverReason == expected.kind && captions.coverDetail == expected.detail
         }
+        #expect(server.prepareCount == checks, "The original refusal should survive the recording")
         #expect(told, "\(item.name): \(captions.phase), covering for \(String(describing: captions.coverReason)) \(String(describing: captions.coverDetail))")
     }
 
