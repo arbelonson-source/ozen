@@ -1,5 +1,6 @@
 {
  "amharic": {
+  "This device can’t open the link.": "ይህ መሣሪያ አገናኙን መክፈት አይችልም።",
   "Ocean": "ውቅያኖስ",
   "Paper": "ወረቀት",
   "While listening": "በማዳመጥ ላይ እያለ",
@@ -1285,6 +1286,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
+  "This device can’t open the link.": "لا يمكن فتح الرابط على هذا الجهاز.",
   "Ocean": "المحيط",
   "Paper": "ورق",
   "While listening": "أثناء الاستماع",
@@ -2570,6 +2572,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
+  "This device can’t open the link.": "此设备无法打开该链接。",
   "Ocean": "海洋",
   "Paper": "纸张",
   "While listening": "聆听时",
@@ -3855,6 +3858,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
+  "This device can’t open the link.": "Cet appareil ne peut pas ouvrir le lien.",
   "Ocean": "Océan",
   "Paper": "Papier",
   "While listening": "Pendant l’écoute",
@@ -5140,6 +5144,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
+  "This device can’t open the link.": "Der Link kann auf diesem Gerät nicht geöffnet werden.",
   "Ocean": "Ozean",
   "Paper": "Papier",
   "While listening": "Beim Zuhören",
@@ -6425,6 +6430,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
+  "This device can’t open the link.": "यह डिवाइस लिंक नहीं खोल सकता।",
   "Ocean": "महासागर",
   "Paper": "कागज़",
   "While listening": "सुनते समय",
@@ -7710,6 +7716,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
+  "This device can’t open the link.": "Não é possível abrir a ligação neste dispositivo.",
   "Ocean": "Oceano",
   "Paper": "Papel",
   "While listening": "Durante a escuta",
@@ -8995,6 +9002,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
+  "This device can’t open the link.": "На этом устройстве не удаётся открыть ссылку.",
   "Ocean": "Океан",
   "Paper": "Бумага",
   "While listening": "Во время прослушивания",
@@ -10280,6 +10288,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
+  "This device can’t open the link.": "Este dispositivo no puede abrir el enlace.",
   "Ocean": "Océano",
   "Paper": "Papel",
   "While listening": "Durante la escucha",
@@ -11565,6 +11574,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
+  "This device can’t open the link.": "На цьому пристрої не вдається відкрити посилання.",
   "Ocean": "Океан",
   "Paper": "Папір",
   "While listening": "Під час прослуховування",

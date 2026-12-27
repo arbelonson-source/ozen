@@ -63,7 +63,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -375,7 +374,7 @@ private fun CaptionLineRow(
     val problem = tr("הכתוביות לא טובות? לסמן בעיה", "Captions not good? Mark a problem")
     val context = LocalContext.current
     val copyLine = { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(copy, line.copied)) }
-    val uris = LocalUriHandler.current
+    val openExternal = rememberOpenExternal()
     var menu by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxWidth().onHold { menu = true }) {
         CaptionLineContent(
@@ -395,7 +394,7 @@ private fun CaptionLineRow(
                 add(CustomAccessibilityAction(problem) { onMarkProblem(); true })
                 for (phone in line.phones) {
                     val call = tr("להתקשר ל־%1", "Call %1", listOf(PhoneNumbers.spokenForm(phone, line.spoken)))
-                    add(CustomAccessibilityAction(call) { uris.openUri(phone.url); true })
+                    add(CustomAccessibilityAction(call) { openExternal(phone.url) })
                 }
             },
         )

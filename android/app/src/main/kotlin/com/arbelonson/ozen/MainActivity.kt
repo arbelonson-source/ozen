@@ -99,7 +99,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -1417,10 +1416,10 @@ private fun CaptionScreen(
                     }
                     ArrivingBanner(Unit.takeIf { state.savingTrouble }) { SavingTroubleBanner(state.savingTroubleUnreadable, state.savingTroubleOnlyUnreadable, onDismissSavingTrouble) }
                     ArrivingBanner(homeComputer?.takeIf { state.homeUpdate.showsBanner(TranscriptionEngineKind.HomeServer, it) }) { address ->
-                        val uris = LocalUriHandler.current
+                        val openExternal = rememberOpenExternal()
                         HomeComputerOutOfDateBanner(
                             address,
-                            onHelp = { runCatching { uris.openUri(HomeServerUpdateNotice.HELP_URL) } },
+                            onHelp = { openExternal(HomeServerUpdateNotice.HELP_URL) },
                             onDismiss = { CaptionState.dismissHomeComputerUpdate(address) },
                         )
                     }
