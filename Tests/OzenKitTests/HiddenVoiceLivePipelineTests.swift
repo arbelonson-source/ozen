@@ -57,6 +57,30 @@ struct HiddenVoiceLivePipelineTests {
         #expect(pipeline.committedLineCount == 0)
     }
 
+    @Test("A guest can correct the train time on a new line within a second")
+    func quickGuestTimeCorrection() async throws {
+        let clock = TestClock()
+        let (pipeline, audio, _) = makePipeline(now: { clock.now })
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        await pipeline.start(settings: settings)
+        let ids = [UUID(), UUID()]
+        let lines = ["The train leaves at 10:30", "The train leaves at 10:35"]
+        for index in ids.indices {
+            clock.advance(0.8)
+            pipeline.handle(token: TranscriptToken(
+                utteranceID: ids[index], text: lines[index], isFinal: true, timestamp: clock.now,
+                speechStartSample: index * 12_800, speechEndSample: (index + 1) * 12_800
+            ))
+            audio.push(Array(repeating: -0.5, count: 8_000))
+            audio.push(Array(repeating: 0, count: 4_800))
+            try #require(await eventually { pipeline.committedLineCount == index + 1 })
+        }
+        #expect(pipeline.segments.map(\.id) == ids)
+        #expect(pipeline.segments.map(\.text) == lines)
+    }
+
     @Test("A guest saying the same words is shown once their voice is heard")
     func guest() async throws {
         let engine = FakeEngine()
@@ -80,6 +104,45 @@ struct HiddenVoiceLivePipelineTests {
         #expect(shown.last == [finalText])
         #expect(pipeline.segments.map(\.text) == [finalText])
         #expect(pipeline.segments.first?.isCommitted == true)
+    }
+
+    @Test("Ten readbacks stay hidden between two identical guest captions and alerts")
+    func tenReadbacksBetweenGuestLines() async throws {
+        let clock = TestClock()
+        let (pipeline, audio, _) = makePipeline(now: { clock.now })
+        defer { if pipeline.phase != .idle { pipeline.stop() } }
+        var settings = AppSettings.default
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        settings.keywordAlerts = [KeywordAlert(phrase: "Meet")]
+        await pipeline.start(settings: settings)
+        var presented = Set<UUID>()
+        var alerts: [UUID] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            presented.formUnion(pipeline?.segments.map(\.id) ?? [])
+        }
+        pipeline.onKeywordHits = { _, line in alerts.append(line.id) }
+        var guests: [UUID] = []
+        for turn in 0...11 {
+            let id = UUID()
+            let guest = turn == 0 || turn == 11
+            if guest { guests.append(id) }
+            pipeline.handle(token: token(id, partial, at: clock.now))
+            pipeline.handle(token: TranscriptToken(
+                utteranceID: id, text: finalText, isFinal: true, timestamp: clock.now,
+                speechStartSample: turn * 48_000, speechEndSample: (turn + 1) * 48_000
+            ))
+            try await hearTwoWindows(guest ? -0.5 : 0.5, audio: audio, pipeline: pipeline)
+            clock.advance(3)
+            pipeline.commitStaleSegments()
+            #expect(pipeline.segments.map(\.id) == guests)
+        }
+        pipeline.stop()
+        #expect(presented == Set(guests))
+        #expect(alerts == guests)
+        #expect(pipeline.keywordHits.map(\.segmentID) == guests)
+        #expect(pipeline.segments.map(\.id) == guests)
+        #expect(pipeline.segments.map(\.text) == [finalText, finalText])
+        #expect(pipeline.committedLineCount == 2)
     }
 
     @Test("A stale readback waits for the final words and keeps a corrected time", arguments: [true, false])

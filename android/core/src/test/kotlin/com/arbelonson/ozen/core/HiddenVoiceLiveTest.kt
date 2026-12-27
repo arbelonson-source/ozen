@@ -347,6 +347,52 @@ class HiddenVoiceLiveTest {
     }
 
     @Test
+    fun `a guest can correct the time on a new line less than a second later`() = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        val first = "Avi is coming tomorrow at 10:30"
+        val correction = "Avi is coming tomorrow at 10:35"
+        live.words(first, final = true)
+        live.waitMillis(4_000)
+        assertEquals(first, live.pipeline.segments.single().text)
+        live.waitMillis(800)
+        live.words(correction, final = true)
+        live.waitMillis(4_000)
+        assertEquals(listOf(first, correction), live.pipeline.segments.map { it.text })
+        assertEquals(live.pipeline.segments.map { it.id }, live.alerts.map { it.id })
+    }
+
+    @Test
+    fun `ten hidden readbacks leave both identical guest turns visible and alerted`() = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        val phrase = "Avi is coming tomorrow"
+        fun say(sample: Float): UUID {
+            val id = UUID.randomUUID()
+            live.words("Avi is", utteranceID = id)
+            repeat(2) {
+                live.waitMillis(1_500)
+                live.window(sample)
+            }
+            live.words(phrase, final = true, utteranceID = id)
+            return id
+        }
+
+        val first = say(-0.5f)
+        assertEquals(first, live.pipeline.segments.single().id)
+        repeat(10) { say(0.5f) }
+        val guests = listOf(first, say(-0.5f))
+        live.waitMillis(4_000)
+
+        assertEquals(guests, live.shown.map { it.id }.distinct())
+        assertEquals(guests, live.pipeline.segments.map { it.id })
+        assertTrue(live.pipeline.segments.all { it.isSettled && it.text == phrase })
+        assertEquals(guests, live.alerts.map { it.id })
+        assertEquals(guests, live.pipeline.keywordHits.map { it.segmentID })
+        assertEquals(guests.toSet(), live.pipeline.keywordHitSegmentIDs)
+    }
+
+    @Test
     fun `one reader window and a repeat of the guest's words never create a second caption or alert`() = runTest {
         val live = Live(this)
         live.start(hidden)
