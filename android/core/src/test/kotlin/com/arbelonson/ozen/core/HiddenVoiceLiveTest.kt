@@ -1,0 +1,285 @@
+package com.arbelonson.ozen.core
+
+import java.util.UUID
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+
+class HiddenVoiceLiveTest {
+    private val reader = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f))
+    private val hidden = reader.copy(hidden = true)
+
+    private class Live(private val scope: TestScope) {
+        private val engine = FakeEngine()
+        private val audio = FakeAudioCapturer()
+        val pipeline = scope.captionPipeline(audio, { engine }, audioWatchdog = AudioStallWatchdog.disabled)
+        val shown = mutableListOf<TranscriptSegment>()
+        val alerts = mutableListOf<TranscriptSegment>()
+        private var id = UUID.randomUUID()
+        private var sent = 0
+        private var windows = 0
+
+        suspend fun start(profile: SpeakerProfile) {
+            val settings = AppSettings.default
+            settings.speakerProfiles = listOf(profile)
+            settings.keywordAlerts = listOf(KeywordAlert(phrase = "Avi"))
+            pipeline.onCaptionsChanged = { shown.addAll(pipeline.segments) }
+            pipeline.onKeywordHits = { _, segment -> alerts.add(segment) }
+            pipeline.enroll(profile)
+            pipeline.start(settings)
+        }
+
+        fun words(text: String, final: Boolean = false, utteranceID: UUID = id) {
+            engine.emit(TranscriptToken(utteranceID, text, final, scope.virtualNow()))
+            scope.testScheduler.runCurrent()
+            assertEquals(++sent, pipeline.stats.tokensReceived)
+            if (final && utteranceID == id) id = UUID.randomUUID()
+        }
+
+        fun window(sample: Float) {
+            audio.push(FloatArray(24_000) { sample })
+            scope.testScheduler.runCurrent()
+            assertEquals(++windows, pipeline.stats.speechChunks)
+        }
+
+        fun waitMillis(millis: Long) {
+            scope.testScheduler.advanceTimeBy(millis)
+            scope.testScheduler.runCurrent()
+        }
+
+        fun guestThenStalePartial(partial: String): TranscriptSegment {
+            words("Avi is coming tomorrow at 10:30", final = true)
+            waitMillis(4_000)
+            val guest = pipeline.segments.single()
+            assertTrue(guest.isSettled)
+            words(partial)
+            waitMillis(6_000)
+            pipeline.commitStaleSegments()
+            return guest
+        }
+
+        fun assertNothingPublished() {
+            assertTrue(shown.isEmpty(), "Visible during a caption callback: $shown")
+            assertTrue(alerts.isEmpty(), "Visible during a keyword callback: $alerts")
+            assertTrue(pipeline.segments.isEmpty())
+            assertTrue(pipeline.keywordHits.isEmpty())
+            assertTrue(pipeline.keywordHitSegmentIDs.isEmpty())
+            assertEquals(0, pipeline.committedLineCount)
+        }
+    }
+
+    @Test
+    fun `a hidden reader never appears even during a partial or a keyword callback`() = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        live.words("Avi is")
+        live.assertNothingPublished()
+        live.window(0.5f)
+        live.words("Avi is coming")
+        live.assertNothingPublished()
+        live.window(0.5f)
+        live.words("Avi is coming tomorrow", final = true)
+        live.waitMillis(5_000)
+        live.assertNothingPublished()
+    }
+
+    @Test
+    fun `a guest still gets a finished caption and a single alert with a reader hidden`() = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        live.words("Avi is")
+        live.assertNothingPublished()
+        live.window(-0.5f)
+        live.words("Avi is coming tomorrow", final = true)
+        val line = live.pipeline.segments.single()
+        assertEquals("Avi is coming tomorrow", line.text)
+        assertTrue(line.isCommitted)
+        assertTrue(live.shown.any { it.id == line.id && it.isCommitted })
+        assertEquals(1, live.pipeline.committedLineCount)
+        assertEquals(line.id, live.alerts.single().id)
+        assertEquals(line.id, live.pipeline.keywordHits.single().segmentID)
+        assertEquals(setOf(line.id), live.pipeline.keywordHitSegmentIDs)
+    }
+
+    @Test
+    fun `a saved voice is visible by default before the first voice window`() = runTest {
+        val live = Live(this)
+        live.start(reader)
+        live.words("Avi is")
+        assertEquals("Avi is", live.pipeline.segments.single().text)
+        assertTrue(live.shown.any { !it.isCommitted && it.text == "Avi is" })
+        assertEquals("Avi is", live.alerts.single().text)
+        live.window(0.5f)
+        live.window(0.5f)
+        live.words("Avi is coming tomorrow", final = true)
+        assertTrue(live.pipeline.segments.single().isCommitted)
+        assertEquals(1, live.alerts.size)
+    }
+
+    @Test
+    fun `hiding a saved voice while listening takes effect on the next utterance`() = runTest {
+        val live = Live(this)
+        live.start(reader)
+        live.pipeline.setSpeakerProfiles(listOf(hidden))
+        live.words("Avi is")
+        live.window(0.5f)
+        live.window(0.5f)
+        live.waitMillis(5_000)
+        live.assertNothingPublished()
+        live.words("Avi is coming tomorrow", final = true)
+        live.assertNothingPublished()
+    }
+
+    @Test
+    fun `a guest's latest words appear four seconds after the first partial`() = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        live.words("Avi is")
+        live.window(-0.5f)
+        live.waitMillis(3_000)
+        live.words("Avi is coming")
+        live.waitMillis(999)
+        live.assertNothingPublished()
+        live.waitMillis(1)
+        val partial = live.pipeline.segments.single()
+        assertEquals("Avi is coming", partial.text)
+        assertTrue(!partial.isCommitted)
+        assertEquals(partial.id, live.alerts.single().id)
+        live.words("Avi is coming tomorrow", final = true)
+        assertEquals(partial.id, live.pipeline.segments.single().id)
+        assertTrue(live.pipeline.segments.single().isSettled)
+        assertEquals(1, live.alerts.size)
+    }
+
+    @Test
+    fun `a reader cannot extend a visible guest partial on the same utterance`() = extendGuestLine(readerTakesOver = true)
+
+    @Test
+    fun `the same guest can extend a visible partial on the same utterance`() = extendGuestLine(readerTakesOver = false)
+
+    private fun extendGuestLine(readerTakesOver: Boolean) = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        val prefix = "The last bus leaves at six"
+        val extended = "$prefix and the train at seven"
+        live.words(prefix)
+        live.window(-0.5f)
+        live.waitMillis(4_000)
+        val guest = live.pipeline.segments.single()
+        assertEquals(prefix, guest.text)
+        assertTrue(!guest.isCommitted)
+        live.words(extended)
+        assertEquals(prefix, live.pipeline.segments.single().text)
+        repeat(2) {
+            live.waitMillis(1_500)
+            live.window(if (readerTakesOver) 0.5f else -0.5f)
+        }
+        live.words(extended, final = true)
+        live.waitMillis(4_000)
+        val expected = if (readerTakesOver) prefix else extended
+        assertTrue(live.shown.all { it.id == guest.id && (it.text == prefix || it.text == expected) })
+        assertEquals(expected, live.shown.last().text)
+        val line = live.pipeline.segments.single()
+        assertEquals(guest.id, line.id)
+        assertEquals(expected, line.text)
+        assertTrue(line.isSettled)
+        assertEquals(1, live.pipeline.committedLineCount)
+    }
+
+    @Test
+    fun `a partial without voice evidence waits for the six second provisional commit`() = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        live.words("Avi is coming tomorrow")
+        live.waitMillis(5_999)
+        live.assertNothingPublished()
+        live.waitMillis(1)
+        val line = live.pipeline.segments.single()
+        assertTrue(line.isCommitted && line.isProvisionalCommit)
+        assertEquals("Avi is coming tomorrow", line.text)
+        assertTrue(live.shown.all { it.isProvisionalCommit })
+        assertEquals(line.id, live.alerts.single().id)
+        assertEquals(1, live.pipeline.committedLineCount)
+    }
+
+    @Test
+    fun `a stale readback prefix never flashes before the late final`() = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        val guest = live.guestThenStalePartial("Avi is coming")
+        assertEquals(listOf(guest), live.pipeline.segments)
+        live.words(guest.text, final = true)
+        live.waitMillis(4_000)
+        assertEquals(listOf(guest), live.pipeline.segments)
+        assertTrue(live.shown.all { it.id == guest.id })
+        assertEquals(guest.id, live.alerts.single().id)
+        assertEquals(1, live.pipeline.committedLineCount)
+    }
+
+    @Test
+    fun `an overdue readback final still compares against the caption visible when its prefix was held`() = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        val guest = live.guestThenStalePartial("Avi is coming")
+        val newer = (1..5).map { "Please use the entrance at gate $it" }
+        for (line in newer) live.words(line, final = true, utteranceID = UUID.randomUUID())
+        live.waitMillis(4_000)
+        val expected = listOf(guest.text) + newer
+        assertEquals(expected, live.pipeline.segments.map { it.text })
+        live.waitMillis(17_000)
+        live.words(guest.text, final = true)
+        live.waitMillis(4_000)
+        assertEquals(expected, live.pipeline.segments.map { it.text })
+        assertTrue(live.shown.all { it.id == guest.id || it.text in newer })
+        assertEquals(guest.id, live.alerts.single().id)
+        assertEquals(expected.size, live.pipeline.committedLineCount)
+    }
+
+    @Test
+    fun `a stale exact repeat can still become a guest correction`() = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        val guest = live.guestThenStalePartial("Avi is coming tomorrow at 10:30")
+        assertEquals(listOf(guest), live.pipeline.segments)
+        val correction = "Avi is coming tomorrow at 10:35"
+        live.words(correction, final = true)
+        live.waitMillis(4_000)
+        assertEquals(listOf(guest.text, correction), live.pipeline.segments.map { it.text })
+        assertTrue(live.shown.all { it.id == guest.id || (it.isSettled && it.text == correction) })
+        assertEquals(listOf(guest.text, correction), live.alerts.map { it.text })
+        assertEquals(2, live.pipeline.committedLineCount)
+    }
+
+    @Test
+    fun `a different provisional time stays visible even when its digits start the same`() = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        val reply = "Avi is coming tomorrow at 10"
+        val guest = live.guestThenStalePartial(reply)
+        assertEquals(listOf(guest.text, reply), live.pipeline.segments.map { it.text })
+        assertTrue(live.pipeline.segments.last().isProvisionalCommit)
+    }
+
+    @Test
+    fun `one reader window and a repeat of the guest's words never create a second caption or alert`() = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        live.words("Avi is")
+        live.window(-0.5f)
+        live.words("Avi is coming tomorrow.", final = true)
+        val guest = live.pipeline.segments.single()
+        assertTrue(guest.isSettled)
+        live.words("Avi is coming")
+        live.window(0.5f)
+        live.waitMillis(4_100)
+        live.words("Avi is coming tomorrow", final = true)
+        live.waitMillis(5_000)
+        assertEquals(listOf(guest), live.pipeline.segments)
+        assertTrue(live.shown.all { it.id == guest.id })
+        assertEquals(guest.id, live.alerts.single().id)
+        assertEquals(guest.id, live.pipeline.keywordHits.single().segmentID)
+        assertEquals(1, live.pipeline.committedLineCount)
+    }
+}

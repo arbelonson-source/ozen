@@ -1,0 +1,284 @@
+package com.arbelonson.ozen.core
+
+import java.util.UUID
+
+/** The stabilizer keeps the engine's full text. Only releases from this queue
+ * reach the public transcript, the announcer, saved history and keyword alerts. */
+internal class CaptionPipelineVisibility {
+    private val gate = HiddenVoiceGate()
+    private val voices = HiddenVoiceSpans()
+    private val replay = HiddenVoiceSpans()
+    private var origin = 0L
+    private var lastSpeech = 0L
+    private var buffered: AudioSpan? = null
+    private val held = linkedMapOf<UUID, Held>()
+    private val withheld = mutableSetOf<UUID>()
+    private var reading: AudioSpan? = null
+    private var readerLine: UUID? = null
+    private var through = 0L
+    private var samplesRead = 0L
+    var ignoreThrough = 0L
+        private set
+    private var recentAt = Double.NEGATIVE_INFINITY
+    private var unclaimedFrom = 0L
+
+    private class Held(var line: TranscriptSegment, var since: Double, var from: Long) {
+        var span: AudioSpan? = null
+        var until = 0L
+        var queuedThrough = 0L
+        var wasVisible = false
+        var updated = true
+        var matchedBeforeEdit = false
+        var cutOff = false
+        var repeat: Readback? = null
+        var deadline: Double? = since + HiddenVoice.LONGEST_WAIT
+    }
+
+    // A late final can arrive after other people have spoken or the
+    // original sentence has aged out of the recent captions.
+    private class Readback(val shown: List<TranscriptSegment>, val at: Double)
+
+    val enabled: Boolean get() = gate.enabled
+    fun withheld(id: UUID): Boolean = id in withheld
+    val pending: Boolean get() = held.isNotEmpty()
+    val deadline: Double? get() = held.values.firstOrNull { it.updated }?.deadline
+
+    fun setSpeakerProfiles(profiles: List<SpeakerProfile>, size: Int? = null, threshold: Float = HiddenVoice.HIDDEN_FROM) {
+        // A rename can replace the classifier's samples before a pending
+        // final arrives. Never let it erase a match already made.
+        val matched = held.keys.filter { gate.decision(it, false, 0.0) == HiddenVoice.Line.HIDE }
+        gate.setSpeakerProfiles(profiles, size, threshold)
+        for (id in matched) {
+            if (gate.decision(id, false, 0.0) != HiddenVoice.Line.HIDE) held[id]?.matchedBeforeEdit = true
+        }
+        if (!enabled) {
+            voices.clear()
+            replay.clear()
+            reading = null
+            readerLine = null
+            buffered = null
+        }
+    }
+
+    fun offer(line: TranscriptSegment, span: AudioSpan?, samples: Long, now: Double, wasVisible: Boolean = false) {
+        if (line.id in withheld) return
+        val previous = held[line.id]
+        val first = previous == null || (previous.line.isProvisionalCommit && !previous.cutOff)
+        val item = held.getOrPut(line.id) { Held(line, now, unclaimedFrom) }
+        if (item.wasVisible && !item.updated) {
+            item.since = now
+            item.deadline = now + HiddenVoice.LONGEST_WAIT
+        }
+        if (wasVisible) item.wasVisible = true
+        item.line = line
+        item.updated = true
+        if (span != null) item.span = span
+        item.until = item.span?.end ?: maxOf(item.until, samples)
+        item.queuedThrough = maxOf(item.queuedThrough, minOf(samples, item.until))
+        val active = reading
+        if (readerLine == null && active != null && (span == null || span.holds(active))) readerLine = line.id
+        // A recognizer without sample positions can deliver its first words
+        // after speech stopped. Consume only unclaimed speech since the last
+        // line, never the clusterer's remembered speaker or a reused print.
+        val own = item.span ?: if (first && now - recentAt in 0.0..HiddenVoice.LONGEST_WAIT) {
+            AudioSpan(maxOf(unclaimedFrom, lastSpeech - FRESH_SAMPLES), lastSpeech)
+        } else null
+        if (own != null) voices.consume(own) { voice, other -> gate.heard(line.id, voice, other) }
+        if (line.isCommitted) unclaimedFrom = maxOf(unclaimedFrom, item.until)
+    }
+
+    fun beginWindow(id: UUID?, speech: AudioSpan) {
+        buffered = null
+        if (speech.end <= ignoreThrough) return
+        reading = speech
+        readerLine = id?.takeIf { held[it]?.span?.holds(speech) != false }
+            ?: held.values.firstOrNull { !it.line.isProvisionalCommit && it.span == null && it.until == it.from }?.line?.id
+    }
+
+    fun endWindow(
+        id: UUID?,
+        speech: AudioSpan,
+        embedding: FloatArray?,
+        end: Long,
+        now: Double,
+        clusters: List<SpeakerCluster> = emptyList(),
+    ): Boolean {
+        if (reading !== speech) return false
+        through = maxOf(through, end)
+        val candidate = id ?: readerLine
+        reading = null
+        readerLine = null
+        if (embedding == null || !enabled) return true
+        // Measure before the current window is added to a centroid. An
+        // unnamed cluster can be the reader too, so only a clear guest
+        // competes with the saved voices.
+        var other: Float? = null
+        for (cluster in clusters) {
+            if (cluster.name != null) continue
+            val score = cosineSimilarity(embedding, cluster.centroid)
+            if (score >= HiddenVoice.SOMEONE_ELSE_BELOW && (other == null || score > other) && gate.isGuest(cluster.centroid)) {
+                other = score
+            }
+        }
+        replay.add(embedding, AudioSpan(origin + speech.start, origin + speech.end), other)
+        val matching = held.values.firstOrNull { it.span?.holds(speech) == true }
+        if (matching == null && candidate != null && candidate in withheld) return true
+        val target = matching ?: candidate?.let { held[it] }?.takeIf { it.span == null }
+            ?: held.values.firstOrNull { it.span == null && it.until >= speech.end }
+        if (target != null) {
+            gate.heard(target.line.id, embedding, other)
+            unclaimedFrom = maxOf(unclaimedFrom, speech.end)
+        } else {
+            voices.add(embedding, speech, other)
+            lastSpeech = speech.end
+            recentAt = now
+        }
+        return true
+    }
+
+    fun discardReplay() = replay.clear()
+
+    fun startRun(start: Long, replayed: Long, now: () -> Double) {
+        // Tokens from the previous stream are fenced by runID.
+        withheld.clear()
+        origin = start
+        if (!enabled) return
+        if (replayed == 0L) {
+            replay.clear()
+        } else {
+            voices.restoreReplay(replay, start, replayed)
+            unclaimedFrom = -replayed
+            recentAt = now()
+        }
+    }
+
+    fun bufferedSpeech(start: Long, end: Long) {
+        buffered = if (end > ignoreThrough) AudioSpan(start, end) else null
+    }
+
+    fun received(end: Long) {
+        samplesRead = maxOf(samplesRead, end)
+    }
+
+    fun startAt(samples: Long) {
+        replay.clear()
+        ignoreThrough = maxOf(0L, samples)
+        unclaimedFrom = ignoreThrough
+        passed(ignoreThrough)
+    }
+
+    fun passed(end: Long): Boolean {
+        buffered = null
+        received(end)
+        val was = through
+        through = maxOf(through, end)
+        return held.values.any { it.updated && it.line.isCommitted && it.until > was && it.until <= through }
+    }
+
+    fun split(id: UUID, tail: UUID, windows: Int) {
+        gate.split(id, tail, windows)
+        if (readerLine == id) readerLine = tail
+    }
+
+    fun finishing() {
+        for (item in held.values) item.cutOff = !item.line.isSettled
+    }
+
+    /** Keep display order even when a later line's voice is ready first. */
+    fun release(
+        now: Double,
+        ending: Boolean,
+        visible: () -> List<TranscriptSegment>,
+        publish: (TranscriptSegment) -> Unit,
+    ) {
+        val iterator = held.entries.iterator()
+        while (iterator.hasNext()) {
+            val (id, item) = iterator.next()
+            if (!item.updated && !ending && enabled) continue
+            val line = item.line
+            val waited = now - item.since
+            val unmeasured = buffered?.let { speech ->
+                item.span?.holds(speech) ?: (speech.end > item.from && (!line.isSettled || speech.start < item.until))
+            } == true
+            val inFlight = enabled && (unmeasured || readerLine == id || reading?.let { item.span?.holds(it) } == true || item.queuedThrough > samplesRead)
+            val missing = !item.wasVisible && item.span == null && item.until <= item.from
+            val pending = enabled && (inFlight || item.until > through || missing)
+            val expired = waited >= HiddenVoice.LONGEST_WAIT
+            if (!ending && enabled && !expired && (!line.isCommitted || pending)) break
+            if (!ending && inFlight && waited < MAX_MATCH_TIME) {
+                item.deadline = item.since + MAX_MATCH_TIME
+                break
+            }
+            val decision = gate.decision(id, ending || line.isCommitted, waited)
+            // A guessed end may be a prefix of an earlier caption. Leave
+            // the real final free to correct it without delaying other IDs.
+            val unsure = decision == HiddenVoice.Line.UNSURE
+            val readback = item.repeat
+            val unfinished = !line.isSettled || item.cutOff
+            val exact = unsure && (ending || line.isCommitted) && HiddenVoiceRepeat.matches(
+                line, readback?.shown ?: visible(), readback?.at ?: now, allowShort = gate.hasReaderEvidence(id),
+            )
+            val possibleRepeat = unsure && unfinished && (ending || line.isProvisionalCommit) &&
+                (exact || HiddenVoiceRepeat.isPossiblePrefix(line, readback?.shown ?: visible(), readback?.at ?: now))
+            if (possibleRepeat && !ending) {
+                if (readback == null) item.repeat = Readback(visible().takeLast(HiddenVoiceRepeat.RECENT_LINES), now)
+                item.updated = false
+                continue
+            }
+            // A fragment can be the beginning of a repeat. Wait for enough
+            // words to compare, even if there is no voice model available.
+            if (!ending && !inFlight && !line.isCommitted && decision == HiddenVoice.Line.UNSURE) {
+                item.deadline = null
+                break
+            }
+            val hide = item.matchedBeforeEdit || exact || possibleRepeat || decision == HiddenVoice.Line.HIDE || unsure && inFlight
+            if (hide) withheld.add(id)
+            if (!enabled || ending || line.isSettled || hide) {
+                iterator.remove()
+                gate.forget(id)
+            }
+            if (hide) {
+                val prefix = visible().lastOrNull { it.id == id }
+                if (prefix != null && !prefix.isSettled) publish(prefix.copy(isCommitted = true, isProvisionalCommit = false))
+            } else if (item.updated && decision != HiddenVoice.Line.WAIT) {
+                item.updated = false
+                item.wasVisible = true
+                item.repeat = null
+                if (!line.isSettled) {
+                    // The next words on this ID may be a different person.
+                    gate.forget(id)
+                    item.from = maxOf(item.until, through)
+                }
+                publish(line)
+            }
+        }
+    }
+
+    fun clearing(changing: Set<UUID>) {
+        for (id in changing) {
+            if (held[id]?.matchedBeforeEdit == true || gate.decision(id, true, 0.0) == HiddenVoice.Line.HIDE) {
+                withheld.add(id)
+            }
+        }
+    }
+
+    fun clear() {
+        held.clear()
+        gate.clear()
+        voices.clear()
+        reading = null
+        buffered = null
+        lastSpeech = 0L
+        readerLine = null
+        recentAt = Double.NEGATIVE_INFINITY
+        through = 0L
+        samplesRead = 0L
+        ignoreThrough = 0L
+        unclaimedFrom = 0L
+    }
+
+    private companion object {
+        const val MAX_MATCH_TIME = 2 * HiddenVoice.LONGEST_WAIT
+        val FRESH_SAMPLES = (HiddenVoice.LONGEST_WAIT * RecognitionRequestPolicy.SAMPLE_RATE).toLong()
+    }
+}

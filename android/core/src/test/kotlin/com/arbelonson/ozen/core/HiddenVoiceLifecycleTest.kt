@@ -1,0 +1,167 @@
+package com.arbelonson.ozen.core
+
+import java.util.UUID
+import java.util.concurrent.Executor
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+
+class HiddenVoiceLifecycleTest {
+    private class Room(val scope: TestScope) {
+        private val audio = FakeAudioCapturer()
+        private val engine = FakeEngine()
+        private val pending = ArrayDeque<Runnable>()
+        private val voices = Executor { pending.addLast(it) }.asCoroutineDispatcher()
+        val pipeline = scope.captionPipeline(audio, { engine }, embedderContext = voices)
+        val shown = mutableListOf<String>()
+        val reader = UUID.randomUUID()
+
+        suspend fun start() {
+            val profile = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+            pipeline.enroll(profile)
+            pipeline.onCaptionsChanged = { shown.addAll(pipeline.segments.map { it.text }) }
+            pipeline.start(AppSettings.default.apply { speakerProfiles = listOf(profile) })
+        }
+
+        fun beginReader() {
+            words(reader, "Reading aloud")
+            queue(0.5f)
+            finishVoices()
+            assertHidden()
+        }
+
+        fun words(id: UUID, text: String, final: Boolean = false) {
+            val expected = pipeline.stats.tokensReceived + 1
+            engine.emit(TranscriptToken(id, text, final, scope.virtualNow()))
+            scope.testScheduler.runCurrent()
+            assertEquals(expected, pipeline.stats.tokensReceived)
+        }
+        fun queue(sample: Float) {
+            audio.push(FloatArray(24_000) { sample })
+            scope.testScheduler.runCurrent()
+            assertEquals(1, pending.size)
+        }
+
+        fun bufferReaderSpeech() {
+            val expected = pipeline.stats.speechChunks + 1
+            audio.push(FloatArray(8_000) { 0.5f })
+            scope.testScheduler.runCurrent()
+            assertEquals(expected, pipeline.stats.speechChunks)
+            assertTrue(pending.isEmpty())
+        }
+
+        fun finishVoices() {
+            scope.testScheduler.runCurrent()
+            while (pending.isNotEmpty()) {
+                pending.removeFirst().run()
+                scope.testScheduler.runCurrent()
+            }
+        }
+        fun assertHidden() {
+            assertTrue(shown.isEmpty(), "Caption callback exposed $shown")
+            assertTrue(pipeline.segments.isEmpty())
+            assertEquals(0, pipeline.committedLineCount)
+        }
+        fun hearGuest() {
+            val guest = UUID.randomUUID()
+            words(guest, "Lunch")
+            finishVoices()
+            queue(-0.5f)
+            words(guest, "Lunch is ready", final = true)
+            assertHidden()
+            finishVoices()
+            assertEquals("Lunch is ready", pipeline.segments.single().takeIf { it.isCommitted }?.text)
+            assertEquals(setOf("Lunch is ready"), shown.toSet())
+            assertEquals(1, pipeline.committedLineCount)
+        }
+    }
+
+    private fun listening(body: suspend Room.() -> Unit) = runTest {
+        val room = Room(this)
+        try {
+            room.start()
+            room.body()
+        } finally {
+            room.finishVoices()
+        }
+    }
+
+    @Test fun stopNeverCommitsAHeldPartial() = listening {
+        beginReader()
+        queue(0.5f)
+        pipeline.stop()
+        assertHidden()
+        scope.testScheduler.advanceTimeBy(5_000)
+        finishVoices()
+        assertHidden()
+    }
+
+    @Test fun stopDoesNotPublishTheReaderWithSpeechStillBuffered() = listening {
+        beginReader()
+        bufferReaderSpeech()
+        pipeline.stop()
+        assertHidden()
+        finishVoices()
+        assertHidden()
+    }
+
+    @Test fun anUnclaimedGuestBeforeAnInterruptionCannotExposeTheReader() = listening {
+        queue(-0.5f)
+        finishVoices()
+        pipeline.systemInterruptionChanged(active = true)
+        pipeline.systemInterruptionChanged(active = false)
+        beginReader()
+        queue(0.5f)
+        finishVoices()
+        words(reader, "Reading aloud again", final = true)
+        assertHidden()
+        hearGuest()
+    }
+
+    @Test fun pausedReaderCannotHideTheNextGuest() = listening {
+        beginReader()
+        queue(0.5f)
+        pipeline.pause()
+        assertHidden()
+        pipeline.resume()
+        hearGuest()
+    }
+
+    @Test fun pauseHidesAnUnfinishedReadbackAfterOneReaderWindow() = pauseDuringPrefix(0.5f, visible = false)
+
+    @Test fun pauseKeepsTheSameUnfinishedWordsFromAClearGuest() = pauseDuringPrefix(-0.5f, visible = true)
+
+    private fun pauseDuringPrefix(sample: Float, visible: Boolean) = listening {
+        val guest = UUID.randomUUID()
+        val prefix = "Avi is coming tomorrow"
+        val original = "$prefix at 10:30"
+        words(guest, "Avi is")
+        queue(-0.5f)
+        finishVoices()
+        words(guest, original, final = true)
+        assertTrue(pipeline.segments.single().isSettled)
+
+        words(UUID.randomUUID(), prefix)
+        queue(sample)
+        finishVoices()
+        pipeline.pause()
+
+        val expected = if (visible) listOf(original, CaptionStabilizer.markingCutOff(prefix)) else listOf(original)
+        assertEquals(expected, pipeline.segments.map { it.text })
+        assertEquals(expected.toSet(), shown.toSet())
+        assertEquals(expected.size, pipeline.committedLineCount)
+    }
+
+    @Test fun finalWaitsForTheSecondMatchAndTheGuestStillAppears() = listening {
+        beginReader()
+        queue(0.5f)
+        words(reader, "Reading aloud again", final = true)
+        assertHidden()
+        finishVoices()
+        assertHidden()
+        hearGuest()
+    }
+}

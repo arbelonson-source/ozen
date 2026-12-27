@@ -75,6 +75,47 @@ class HomeServerReplayTest {
     private fun Rig.lines() = captions.segments.map { it.text }
 
     @Test
+    fun `the phone replay keeps a hidden reader out of captions and alerts while the next guest appears`() = runTest {
+        val rig = rig()
+        val reader = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+        val settings = homeSettings()
+        settings.speakerProfiles = listOf(reader)
+        settings.keywordAlerts = listOf(KeywordAlert(phrase = "Avi"))
+        val shown = mutableListOf<String>()
+        val alerts = mutableListOf<String>()
+        rig.captions.onCaptionsChanged = { shown.addAll(rig.lines()) }
+        rig.captions.onKeywordHits = { _, segment -> alerts.add(segment.text) }
+        rig.captions.enroll(reader)
+        rig.phone.reportsSpeechPositions = true
+        rig.captions.start(settings)
+        rig.home.emit(line("Avi is coming", isFinal = false))
+        assertTrue(eventually { rig.captions.stats.tokensReceived == 1 })
+        repeat(2) {
+            rig.audio.push(FloatArray(24_000) { 0.5f })
+            testScheduler.runCurrent()
+        }
+        assertEquals(2, rig.captions.stats.speechChunks)
+        rig.lose()
+        assertTrue(eventually { rig.phone.samplesSeen.size == 48_000 })
+        val beforeReplay = rig.captions.stats.tokensReceived
+        rig.phone.emit(line("Avi is coming tomorrow").copy(speechStartSample = 0, speechEndSample = 48_000))
+        assertTrue(eventually { rig.captions.stats.tokensReceived > beforeReplay })
+        delay(4_100)
+        assertTrue(shown.isEmpty(), "Reader appeared during the handover: $shown")
+        assertTrue(alerts.isEmpty())
+        assertEquals(0, rig.captions.committedLineCount)
+
+        val guest = "The train is here"
+        rig.audio.push(FloatArray(24_000) { -0.5f })
+        assertTrue(eventually { rig.phone.samplesSeen.size == 72_000 })
+        rig.phone.emit(line(guest).copy(speechStartSample = 48_000, speechEndSample = 72_000))
+        assertTrue(eventually { rig.lines() == listOf(guest) && rig.captions.segments.single().isSettled })
+        assertTrue(shown.isNotEmpty() && shown.all { it == guest })
+        assertTrue(alerts.isEmpty())
+        assertEquals(1, rig.captions.committedLineCount)
+    }
+
+    @Test
     fun `speech said after the home computer's last line, before the phone took over, is captioned by the phone first`() = runTest {
         val rig = listening()
         rig.said(10.0)
