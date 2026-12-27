@@ -5,25 +5,34 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextDirection
 import com.arbelonson.ozen.core.HomeServer
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.WhisperModelCatalog
 import com.arbelonson.ozen.core.tr
+import com.arbelonson.ozen.ui.OzenScreen
+import com.arbelonson.ozen.ui.OzenSpacing
+import com.arbelonson.ozen.ui.PrimaryButton
 
 internal object HomeServerGuide {
+    const val DOWNLOAD_STEP = 2
+
     val steps: List<Pair<String, String>>
         get() = listOf(
             tr("מחשב מתאים", "A suitable computer") to tr("מחשב Windows בבית עם כרטיס מסך של NVIDIA. לכרטיס המסך צריך להיות לפחות 6 ג׳יגה זיכרון (8 ג׳יגה ומעלה לכתוביות מדויקות יותר). המחשב צריך להיות דלוק כשרוצים לקבל ממנו כתוביות.", "A Windows computer at home with an NVIDIA graphics card of at least 6 GB (8 GB or more for the more accurate captions). It has to be on when captions should come from it."),
@@ -51,21 +60,63 @@ internal object HomeServerGuide {
 @Composable
 internal fun HomeServerGuideScreen(spoken: UILanguage, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
-    val context = LocalContext.current
-    Screen(title = tr("הכנת המחשב בבית", "Setting up the home computer"), close = tr("חזרה", "Back"), onClose = onClose) {
-        Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    OzenScreen(title = tr("הכנת המחשב בבית", "Setting up the home computer"), onBack = onClose) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(top = OzenSpacing.Unit, bottom = OzenSpacing.Section),
+            verticalArrangement = Arrangement.spacedBy(OzenSpacing.Section),
+        ) {
             HomeServerGuide.steps.forEachIndexed { index, (title, text) ->
-                Column(modifier = Modifier.semantics(mergeDescendants = true) {}) {
-                    Text("${index + 1}. $title", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val number = index + 1
+                Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+                    Text(
+                        "$number. $title",
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium.copy(lineBreak = LineBreak.Heading),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(text, style = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Paragraph))
+                    if (number == HomeServerGuide.DOWNLOAD_STEP) SetupDownload()
                 }
             }
-            OutlinedButton(onClick = { HomeServerGuide.sendLink(context) }) { Text(tr("שליחת קישור ההורדה", "Send the download link")) }
-            SelectionContainer {
-                Text(HomeServer.setupDownload.toString(), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Text(tr("מחשב שנכנס למצב שינה לא עונה, כמו מחשב כבוי. ההתקנה מציעה למנוע ממנו להירדם מעצמו כשהוא מחובר לחשמל.", "A computer that has gone to sleep doesn’t answer, just like one that is off. Setup offers to stop it from falling asleep by itself while it is plugged in."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(HomeServerGuide.whenTheComputerIsOff(spoken), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ComputerAvailabilityNotes(spoken)
         }
+    }
+}
+
+@Composable
+private fun SetupDownload() {
+    val context = LocalContext.current
+    PrimaryButton(
+        tr("שליחת קישור ההורדה", "Send the download link"),
+        onClick = { HomeServerGuide.sendLink(context) },
+        icon = Icons.Rounded.Share,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    SelectionContainer {
+        Text(
+            HomeServer.setupDownload.toString(),
+            modifier = Modifier.fillMaxWidth(),
+            fontFamily = FontFamily.Monospace,
+            style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ComputerAvailabilityNotes(spoken: UILanguage) {
+    Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+        HorizontalDivider()
+        Text(
+            tr("מחשב שנכנס למצב שינה לא עונה, כמו מחשב כבוי. ההתקנה מציעה למנוע ממנו להירדם מעצמו כשהוא מחובר לחשמל.", "A computer that has gone to sleep doesn’t answer, just like one that is off. Setup offers to stop it from falling asleep by itself while it is plugged in."),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            HomeServerGuide.whenTheComputerIsOff(spoken),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

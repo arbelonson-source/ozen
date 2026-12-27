@@ -37,7 +37,7 @@ data class CaptionTheme(
                     pendingText = look.pendingText.colour().copy(alpha = look.pendingAlpha.toFloat()),
                     numberText = look.numberText.colour(),
                     chrome = look.chrome.colour(),
-                    isLight = theme == Theme.Light,
+                    isLight = look.isLight,
                     boxesNumbers = theme == Theme.HighContrast,
                 )
             }
@@ -48,6 +48,8 @@ data class CaptionTheme(
             Theme.HighContrast -> tr("צהוב על שחור", "Yellow on black")
             Theme.Light -> tr("שחור על לבן", "Black on white")
             Theme.MatchPhone -> tr("כמו בטלפון (בהיר או כהה)", "Match the phone (light or dark)")
+            Theme.Ocean -> tr("אוקיינוס", "Ocean")
+            Theme.Paper -> tr("נייר", "Paper")
         }
     }
 }

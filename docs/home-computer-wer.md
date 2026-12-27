@@ -2,9 +2,13 @@
 
 The same 36 one-sentence clips, 522 reference words, 519 in the fair count, that [the phones are measured on](android-wer-fleurs.md), fed through the home-computer server's own path (`server/ozen_server.py`), so the phone and the computer are judged by one number. Run on 2026-12-09.
 
+The 9 December results below predate the fix for quiet sentence endings. The
+[10 December follow-up](#how-much-audio-the-finished-line-pass-reads-q213-2026-12-10)
+measured the same clips after the fix. Both runs used the CPU.
+
 ## What was run
 
-- The real server, started as it would be at home: `ozen_server.py --device cpu --compute-type int8 --final-model ivrit-ai/whisper-large-v3-ct2 --general-model ""` (the general model is for other languages and is not used for Hebrew). That is the setup's pair of models for a card of 8 GB or more: `ivrit-ai/whisper-large-v3-turbo-ct2` for live words (greedy) and `ivrit-ai/whisper-large-v3-ct2` for finished lines (beam 5, temperatures 0, 0.2, 0.4). Both are the files the server downloads by default (faster-whisper 1.2.1, CTranslate2 format), taken from the laptop's own cache.
+- The server ran with `ozen_server.py --device cpu --compute-type int8 --final-model ivrit-ai/whisper-large-v3-ct2 --general-model ""` (the general model is for other languages and is not used for Hebrew). It used `ivrit-ai/whisper-large-v3-turbo-ct2` for live words (greedy) and `ivrit-ai/whisper-large-v3-ct2` for finished lines (beam 5, temperatures 0, 0.2, 0.4). Both came from the laptop's own cache (faster-whisper 1.2.1, CTranslate2 format). Windows setup selects this pair on cards with 8 GB or more. [Linux needs the `--final-model` option](../server/README.md#running-it-on-linux) for the second model.
 - Each clip was sent to its WebSocket the way a phone does: hello with language `he`, then the audio as 16 kHz mono 16-bit chunks of 688 samples at real time, 1.5 s of silence, then `end`. So live passes, the pause that closes a line, the voice gate and the finished-line pass all ran. The text scored is what the phone would have on screen: for each line the server numbered, its last text that was not empty (a finished pass that comes back empty keeps the live words, as both phones do), in line order. Driver: `scripts/model-release/home-computer-wer.py`. The script does not apply the phone's result filter (`WhisperResultFilter`) to the server's segments, so a line the phone would reject is still counted here.
 - Machine: builder-48gb, 16 cores, **no graphics card, CPU only** (int8, since float16 does not run on a processor). The owner's computer has a GPU and runs float16, so the seconds here are not comparable and only the words are. Int8 against float16 can move a few words; that is not measured here.
 - Scored with `scripts/model-release/wer.py`. Raw output, server log and the scoring: `/srv/nas/Agents/night-shift/ozen/test-speech/app-wer/run15-home-computer/`.

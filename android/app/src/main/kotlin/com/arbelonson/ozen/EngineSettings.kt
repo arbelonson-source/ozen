@@ -370,7 +370,11 @@ class EngineSettings(
         val stored = storeHomeComputerEntries(addressDraft, pairingCodeDraft, target)
         onStored(stored)
         if (!stored.codeKept) return null
-        return checkHomeComputer()
+        val check = checkHomeComputer()
+        // A saved code that would not open may open by now, and the test may just have used it:
+        // read it again so the row shows it as saved (with Delete code) once it opens.
+        if (pairingCodeUnopened.value) loadKeyState()
+        return check
     }
 
     /** False when a typed key or the address could not be stored, so Settings can stay open and say so instead of closing on it. */

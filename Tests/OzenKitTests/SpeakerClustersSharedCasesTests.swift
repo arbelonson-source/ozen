@@ -10,6 +10,12 @@ struct SpeakerClustersSharedCasesTests {
         (value as! [NSNumber]).map(\.floatValue)
     }
 
+    private static func stranger(_ index: Int) -> [Float] {
+        var vector = [Float](repeating: 0, count: 300)
+        vector[index] = 1
+        return vector
+    }
+
     @Test("the same voices are the same speakers, doubts and numbers as in the shared table")
     func sharedTable() throws {
         let table = try JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as! [String: Any]
@@ -31,11 +37,35 @@ struct SpeakerClustersSharedCasesTests {
                 case "enroll":
                     let id = clusterer.enroll(name: op["name"] as! String, embedding: Self.vector(op["v"]))
                     #expect(id == step["id"] as! Int, "\(note): enrolled speaker at step \(index + 1)")
-                default:
+                case "name":
+                    clusterer.nameCluster(id: op["id"] as! Int, name: op["name"] as! String)
+                case "forgetName":
+                    clusterer.forgetName(op["name"] as! String)
+                case "strangers":
+                    for index in 0..<(op["count"] as! Int) { clusterer.assign(embedding: Self.stranger(index)) }
+                case "conversations":
+                    for index in 0..<(op["count"] as! Int) {
+                        clusterer.assign(embedding: Self.stranger(index))
+                        clusterer.startNewConversation()
+                    }
+                case "linesCleared":
                     clusterer.startNewConversation()
+                    clusterer.linesCleared()
+                case "newConversation":
+                    clusterer.startNewConversation()
+                case let unknown:
+                    Issue.record("\(note): no such op \(unknown)")
                 }
             }
-            let left = expect["clusters"] as! [[String: Any]]
+            let names = clusterer.displayNames()
+            for want in expect["labels"] as? [[String: Any]] ?? [] {
+                let id = want["id"] as! Int
+                let label = (want["label"] as? NSNumber).map { EmbeddingClusterer.genericName(number: $0.intValue) }
+                    ?? want["label"] as? String ?? EmbeddingClusterer.unknownSpeakerName
+                #expect(clusterer.displayName(forClusterID: id) == label, "\(note): label of speaker \(id)")
+                #expect(names(id) == label, "\(note): saved label of speaker \(id)")
+            }
+            guard let left = expect["clusters"] as? [[String: Any]] else { continue }
             #expect(clusterer.clusters.count == left.count, "\(note): speakers left")
             for (cluster, want) in zip(clusterer.clusters, left) {
                 #expect(cluster.id == want["id"] as! Int, "\(note): id")
@@ -44,6 +74,6 @@ struct SpeakerClustersSharedCasesTests {
                 #expect(cluster.name == want["name"] as? String, "\(note): name of speaker \(cluster.id)")
             }
         }
-        #expect(cases.count >= 25)
+        #expect(cases.count >= 39)
     }
 }

@@ -53,17 +53,20 @@ struct ColourContrastSharedCasesTests {
 
     static func iPhonePairs() -> [String: Pair] {
         var pairs: [String: Pair] = [:]
-        let looks: [(String, CaptionColors.Look)] = [("dark", CaptionColors.look(for: .dark)), ("highContrast", CaptionColors.look(for: .highContrast)), ("light", CaptionColors.look(for: .light))]
         let highlight = CaptionColors.keywordHighlight
-        for (name, look) in looks {
+        for theme in DisplayPreferences.Theme.allCases where theme != .matchPhone {
+            let name = theme.rawValue
+            let look = CaptionColors.look(for: theme)
             pairs["caption.\(name).text"] = Pair(look.text, on: look.background)
             pairs["caption.\(name).pending"] = Pair(look.pendingText, alpha: look.pendingAlpha, on: look.background)
             pairs["caption.\(name).number"] = Pair(look.numberText, on: look.background)
             pairs["caption.\(name).chrome"] = Pair(look.chrome, on: look.background)
-            let field = name == "light" ? CaptionColors.keywordHighlightAlphaOnLight : CaptionColors.keywordHighlightAlphaOnDark
-            pairs["caption.\(name).text.onHighlight"] = Pair(look.text, on: highlight, bgAlpha: field, over: look.background)
-            pairs["caption.\(name).pending.onHighlight"] = Pair(look.pendingText, alpha: look.pendingAlpha, on: highlight, bgAlpha: field, over: look.background)
-            pairs["caption.\(name).number.onHighlight"] = Pair(look.numberText, on: highlight, bgAlpha: field, over: look.background)
+            // Caption rows draw the same solid yellow field as History, even on a tinted background.
+            let field = look.isLight ? CaptionColors.keywordHighlightAlphaOnLight : CaptionColors.keywordHighlightAlphaOnDark
+            let base = look.isLight ? CaptionColors.white : CaptionColors.black
+            pairs["caption.\(name).text.onHighlight"] = Pair(look.text, on: highlight, bgAlpha: field, over: base)
+            pairs["caption.\(name).pending.onHighlight"] = Pair(look.pendingText, alpha: look.pendingAlpha, on: highlight, bgAlpha: field, over: base)
+            pairs["caption.\(name).number.onHighlight"] = Pair(look.numberText, on: highlight, bgAlpha: field, over: base)
         }
         for (slot, colour) in CaptionColors.speakerOnDark.enumerated() { pairs["speaker.onDark.\(slot)"] = Pair(colour, on: CaptionColors.black) }
         for (slot, colour) in CaptionColors.speakerOnLight.enumerated() { pairs["speaker.onLight.\(slot)"] = Pair(colour, on: CaptionColors.white) }
