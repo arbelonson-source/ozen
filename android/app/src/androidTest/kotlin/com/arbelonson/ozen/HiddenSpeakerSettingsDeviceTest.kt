@@ -293,10 +293,19 @@ class HiddenSpeakerSettingsDeviceTest {
 
     @Test
     fun aPendingImportFollowsTheVisibleSpeakerWhenAHiddenGuestTakesTheirName() {
+        checkPendingImportFollowsReader("Dana 2.wav", hiddenGuest = true)
+    }
+
+    @Test
+    fun aLowercaseImportFollowsTheOriginalSpeakerWhenAnotherVisiblePersonTakesTheirName() {
+        checkPendingImportFollowsReader("dana 1.wav", hiddenGuest = false)
+    }
+
+    private fun checkPendingImportFollowsReader(fileName: String, hiddenGuest: Boolean) {
         val dana = profile("Dana", 0)
-        val guest = profile("Guest", 1).copy(hidden = true)
+        val guest = profile("Guest", 1).copy(hidden = hiddenGuest)
         save(dana, guest)
-        val recording = recording("Dana 2.wav", "speakerA_clip1.wav")
+        val recording = recording(fileName, "speakerA_clip1.wav")
         withSpeakers { session, _ ->
             val result = runBlocking(Dispatchers.Main) {
                 val importing = async(start = CoroutineStart.UNDISPATCHED) { session.addRecordings(listOf(recording)) }
@@ -308,7 +317,8 @@ class HiddenSpeakerSettingsDeviceTest {
             assertEquals(mapOf("Reader" to 1), result.added)
             assertTrue(result.unusable.isEmpty())
             hide("Reader").assertIsOff()
-            hide("Dana").assertIsOn()
+            if (hiddenGuest) hide("Dana").assertIsOn() else hide("Dana").assertIsOff()
+            compose.onNodeWithTag("hideSpeaker:dana").assertDoesNotExist()
         }
         val saved = settings().current.value.speakerProfiles
         assertEquals(dana.copy(name = "Reader"), saved.single { it.id == dana.id })
@@ -316,6 +326,26 @@ class HiddenSpeakerSettingsDeviceTest {
         val imported = saved.single { it.id != dana.id && it.id != guest.id }
         assertEquals("Reader", imported.name)
         assertTrue(!imported.hidden)
+    }
+
+    @Test
+    fun aNewRecordingCannotJoinAHiddenGuestRenamedWhileItLoads() {
+        val guest = profile("Guest", 1).copy(hidden = true)
+        save(guest)
+        val recording = recording("dana.wav", "speakerA_clip1.wav")
+        withSpeakers { session, _ ->
+            hide("Guest").assertIsOn()
+            val result = runBlocking(Dispatchers.Main) {
+                val importing = async(start = CoroutineStart.UNDISPATCHED) { session.addRecordings(listOf(recording)) }
+                assertTrue(importing.isActive)
+                session.renameSpeaker("Guest", "Dana")
+                importing.await()
+            }
+            assertTrue(result.added.isEmpty())
+            assertEquals(listOf("dana.wav"), result.unusable)
+            hide("Dana").assertIsOn()
+        }
+        assertEquals(listOf(guest.copy(name = "Dana")), settings().current.value.speakerProfiles)
     }
 
     @Test

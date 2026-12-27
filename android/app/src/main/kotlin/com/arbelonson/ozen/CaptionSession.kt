@@ -2035,6 +2035,7 @@ class CaptionSession(
      */
     override suspend fun addRecordings(recordings: List<Uri>): RecordingImport.Result {
         val targets = recordingTargets()
+        val imported = mutableSetOf<UUID>()
         val added = LinkedHashMap<String, Int>()
         val unusable = mutableListOf<String>()
         for (recording in recordings) {
@@ -2042,7 +2043,7 @@ class CaptionSession(
             val name = RecordingImport.personName(fileName)
             val samples = name?.let { withContext(Dispatchers.IO) { AudioFileSamples.load(context, recording) } }
             val print = samples?.let { pipeline.embeddingInBackground(it, keepModel = true) }
-            val savedName = if (name != null && print != null) save(name, print, targets) else null
+            val savedName = if (name != null && print != null) save(name, print, targets, imported) else null
             if (savedName == null) {
                 unusable += fileName
                 continue
@@ -2065,22 +2066,32 @@ class CaptionSession(
         people.firstOrNull { it.name == name }
             ?: people.singleOrNull { SavedPersonMerge.isSamePerson(it.name, name) }
 
-    private fun save(name: String, print: FloatArray, targets: MutableList<SavedSpeaker>): String? {
+    private fun save(
+        name: String, print: FloatArray, targets: MutableList<SavedSpeaker>, imported: MutableSet<UUID> = mutableSetOf(),
+    ): String? {
         val profiles = settings.current.value.speakerProfiles
-        val people = if (profiles.any { it.hidden }) SavedSpeaker.grouping(profiles) else emptyList()
-        var savedName = recordingSpeaker(name, people)?.takeIf { it.isHidden }?.name ?: name
+        val people = SavedSpeaker.grouping(profiles)
+        val match = recordingSpeaker(name, people)
+        var savedName = match?.takeIf { it.isHidden }?.name ?: name
         // A reader can be hidden and renamed while recordings load. Follow
         // their original prints even when hiding was off at the start.
         val original = recordingSpeaker(name, targets)
+        // An unassigned recording must not join someone who took the name while it loaded.
+        if (original == null && match?.profileIDs?.any { it !in imported } == true) return null
         if (original != null) {
             // A pending file must not bring back a deleted person or
             // attach the voice to someone who now has the same name.
             val current = profiles.firstOrNull { it.id in original.profileIDs }?.name ?: return null
-            if (original.isHidden || people.any { it.name == current && it.isHidden } || profiles.any { it.name == savedName }) {
+            // A different spelling saved earlier in this batch isn't another person taking the name.
+            val taken = profiles.any {
+                it.name == savedName || (it.name != current && it.id !in imported && SavedPersonMerge.isSamePerson(it.name, savedName))
+            }
+            if (original.isHidden || people.any { it.name == current && it.isHidden } || taken) {
                 savedName = current
             }
         }
         val profile = SpeakerProfile.another(savedName, print, profiles)
+        imported += profile.id
         pipeline.enroll(profile)
         settings.change { it.speakerProfiles = it.speakerProfiles + profile }
         pipeline.setSpeakerProfiles(settings.current.value.speakerProfiles)
