@@ -313,6 +313,11 @@ class HistoryScreenDeviceTest {
         previous.performClick()
         compose.waitUntil(5_000) { shownLine("Remind me about the dentist") }
         compose.onNodeWithText("Next match (2 of 2)").assertExists()
+
+        turnThePhone()
+        waitFor("Next match (")
+        compose.onNodeWithText("Next match (2 of 2)").assertIsDisplayed()
+        assertTrue(shownLine("Remind me about the dentist"))
     }
 
     @Test
@@ -1730,6 +1735,15 @@ class HistoryScreenDeviceTest {
             compose.onNodeWithContentDescription(target, substring = true).performClick()
             compose.waitUntil(5_000) { shownLine(target) }
             compose.waitUntil(5_000) { announced.any { target in it } }
+
+            val reading = "Arrival speech filler line 14"
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(spokenLine(reading))
+            assertTrue(shownLine(reading))
+            assertFalse(shownLine(target))
+            turnThePhone()
+            waitForText("Share")
+            assertTrue("The conversation lost its reading position", shownLine(reading))
+            assertEquals("The starred line was read again", 1, announced.count { target in it })
         } finally {
             ScreenReader.announce = announceBefore
         }
@@ -2772,6 +2786,11 @@ class HistoryScreenDeviceTest {
 
         compose.onNodeWithText("Next starred (2 of 3)").performClick()
         compose.onNodeWithText("Next starred (3 of 3)").assertExists()
+
+        turnThePhone()
+        waitForText("Share")
+        compose.onNodeWithText("Next starred (3 of 3)").performClick()
+        compose.onNodeWithText("Next starred (1 of 3)").assertExists()
     }
 
     // Beside the words, where only the line's background shows: the star is yellow too.
