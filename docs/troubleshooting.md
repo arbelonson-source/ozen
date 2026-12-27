@@ -516,8 +516,9 @@ actual doorbell separately to check recognition.
   Every search term must appear somewhere in the saved text, name or
   speaker labels. Parts of words can match. If the app misheard the word,
   try the spelling you saw or browse by date.
-- **A long conversation opens at the first search result.** Give it a
-  moment to show the summary, numbers and remaining matches.
+- **A long conversation shows the first match before the summary.**
+  In the iPhone and iPad preview after build 129, you can start reading
+  while Ozen finds the other matches and prepares the summary and numbers.
 - **Earlier lines were saved. Tap to read them** (shurot mukdamot yoter
   nishmeru). The caption screen keeps the newest 300 lines. Tap the note
   to read older lines in History. If saving was off or failed, the note
