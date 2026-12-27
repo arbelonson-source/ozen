@@ -38,6 +38,14 @@ be-shartei apel) in Settings lets it send audio to Apple when the device
 cannot recognize the chosen language locally. If local recognition is
 available, Ozen still uses it.
 
+### Speaking a reply on Android
+
+When you ask Ozen to say a reply aloud, Android’s text-to-speech service
+receives the text. Ozen checks for an installed voice that the service
+reports can work offline. If it cannot select one for your language, the
+reply stays on screen. The installed speech service controls how it
+processes text. Use **Full screen, big letters** to show a reply without speaking it.
+
 ### What someone can see on a locked phone
 
 In Settings, **Captions on the lock screen too** and **Alert on phone
