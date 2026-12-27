@@ -903,7 +903,7 @@ class CaptionSession(
         pipeline.onPreparationProgress = phaseChanges::preparationProgressed
         pipeline.onCaptionsChanged = ::publish
         pipeline.onLineSplit = conversations::lineSplit
-        pipeline.onPrivateReplayLine = conversations::privateReplayLine
+        pipeline.onPrivateLine = conversations::excludeFromHistory
         pipeline.onInputsChanged = ::publishInputs
         pipeline.onNetworkChanged = ::publish
         pipeline.onKeywordHits = ::wordsHeard
@@ -2076,7 +2076,9 @@ class CaptionSession(
             // A pending file must not bring back a deleted person or
             // attach the voice to someone who now has the same name.
             val current = profiles.firstOrNull { it.id in original.profileIDs }?.name ?: return null
-            if (original.isHidden || people.any { it.name == current && it.isHidden }) savedName = current
+            if (original.isHidden || people.any { it.name == current && it.isHidden } || profiles.any { it.name == savedName }) {
+                savedName = current
+            }
         }
         val profile = SpeakerProfile.another(savedName, print, profiles)
         pipeline.enroll(profile)

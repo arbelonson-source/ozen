@@ -358,7 +358,7 @@ class ConversationSaver(
         }
     }
 
-    fun privateReplayLine(id: UUID) {
+    fun excludeFromHistory(id: UUID) {
         privateLineIDs.add(id)
     }
 

@@ -7,11 +7,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -19,6 +25,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -32,9 +39,13 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -83,7 +94,7 @@ class HiddenSpeakerSettingsDeviceTest {
         return Uri.fromFile(file)
     }
 
-    private fun withSpeakers(test: (CaptionSession, SettingsHolder) -> Unit) {
+    private fun withSpeakers(rtlKeyboard: Boolean = false, test: (CaptionSession, SettingsHolder) -> Unit) {
         val holder = settings()
         val previous = Localization.language
         val session = compose.runOnUiThread {
@@ -103,7 +114,16 @@ class HiddenSpeakerSettingsDeviceTest {
                 Localization.language = UILanguage.English
                 compose.activity.setContent {
                     val current by holder.current.collectAsState()
-                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                    val input = LocalInputModeManager.current
+                    if (rtlKeyboard) DisposableEffect(input) {
+                        val before = input.inputMode
+                        input.requestInputMode(InputMode.Keyboard)
+                        onDispose { input.requestInputMode(before) }
+                    }
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f),
+                        LocalLayoutDirection provides if (rtlKeyboard) LayoutDirection.Rtl else LocalLayoutDirection.current,
+                    ) {
                         OzenTheme(dark = false) {
                             Column(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
                                 SavedSpeakersSection(current.speakerProfiles, session, onAdd = {})
@@ -137,6 +157,41 @@ class HiddenSpeakerSettingsDeviceTest {
             hide(reader.name).assertIsOn()
         }
         assertEquals(listOf(reader.copy(hidden = true)), settings().current.value.speakerProfiles)
+    }
+
+    @Test
+    fun keyboardHidesOnlyTheRenamedReaderAfterCancellingDeleteInRtl() {
+        val renamed = profile("Reader", 0)
+        val guest = profile("Dani", 1)
+        save(renamed.copy(name = "Dana"), guest)
+        withSpeakers(rtlKeyboard = true) { _, holder ->
+            fun awaitFocus(active: Boolean) = compose.waitUntil(5_000) { compose.runOnUiThread { compose.activity.hasWindowFocus() == active } }
+            val name = compose.onNodeWithText("Dana")
+            name.performSemanticsAction(SemanticsActions.RequestFocus)
+            name.assertIsDisplayed().assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextReplacement("Reader")
+            compose.onNode(hasText("Save") and hasAnyAncestor(isDialog())).performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNode(isDialog()).assertDoesNotExist()
+            awaitFocus(true)
+            val delete = compose.onNode(hasContentDescription("Delete Reader"))
+            delete.performSemanticsAction(SemanticsActions.RequestFocus)
+            delete.assertIsDisplayed().assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            compose.onNodeWithText("Delete Reader from saved speakers?").assertExists()
+            awaitFocus(false)
+            val cancel = compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog()))
+            cancel.performSemanticsAction(SemanticsActions.RequestFocus)
+            cancel.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            compose.onNode(isDialog()).assertDoesNotExist()
+            awaitFocus(true)
+            delete.assertIsDisplayed().assertIsFocused()
+            assertEquals(listOf(renamed, guest), holder.current.value.speakerProfiles)
+            val toggle = compose.onNodeWithTag("hideSpeaker:Reader")
+            toggle.performSemanticsAction(SemanticsActions.RequestFocus)
+            toggle.assertIsFocused().assertIsDisplayed().assertIsOff().performKeyInput { pressKey(Key.Enter) }
+            hide("Reader").assertIsFocused().assertIsOn()
+            hide("Dani").assertIsOff()
+        }
+        assertEquals(listOf(renamed.copy(hidden = true), guest), settings().current.value.speakerProfiles)
     }
 
     @Test
@@ -234,6 +289,33 @@ class HiddenSpeakerSettingsDeviceTest {
         assertEquals("Guest", merged.name)
         assertEquals(3, merged.profileIDs.size)
         assertTrue(!merged.isHidden)
+    }
+
+    @Test
+    fun aPendingImportFollowsTheVisibleSpeakerWhenAHiddenGuestTakesTheirName() {
+        val dana = profile("Dana", 0)
+        val guest = profile("Guest", 1).copy(hidden = true)
+        save(dana, guest)
+        val recording = recording("Dana 2.wav", "speakerA_clip1.wav")
+        withSpeakers { session, _ ->
+            val result = runBlocking(Dispatchers.Main) {
+                val importing = async(start = CoroutineStart.UNDISPATCHED) { session.addRecordings(listOf(recording)) }
+                assertTrue(importing.isActive)
+                session.renameSpeaker("Dana", "Reader")
+                session.renameSpeaker("Guest", "Dana")
+                importing.await()
+            }
+            assertEquals(mapOf("Reader" to 1), result.added)
+            assertTrue(result.unusable.isEmpty())
+            hide("Reader").assertIsOff()
+            hide("Dana").assertIsOn()
+        }
+        val saved = settings().current.value.speakerProfiles
+        assertEquals(dana.copy(name = "Reader"), saved.single { it.id == dana.id })
+        assertEquals(guest.copy(name = "Dana"), saved.single { it.id == guest.id })
+        val imported = saved.single { it.id != dana.id && it.id != guest.id }
+        assertEquals("Reader", imported.name)
+        assertTrue(!imported.hidden)
     }
 
     @Test

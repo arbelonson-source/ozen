@@ -441,6 +441,7 @@ class CaptionPipeline(
     private var sessionAudioStart = 0L
     private var replayFloor = 0L
     private var historyResumedAt = 0L
+    private var untimedReplayOpen = false
     private var lastFinalHeard: HeardLine? = null
     private var cutOffHeard: HeardLine? = null
     private val utteranceFirstHeard = HashMap<UUID, Long>()
@@ -553,8 +554,8 @@ class CaptionPipeline(
     /** History follows a line's privacy choice before either part reaches the screen. */
     var onLineSplit: ((UUID, UUID) -> Unit)? = null
 
-    /** The backup engine can give earlier speech a new line ID. */
-    var onPrivateReplayLine: ((UUID) -> Unit)? = null
+    /** Earlier speech can acquire a new ID after saving has resumed. */
+    var onPrivateLine: ((UUID) -> Unit)? = null
 
     fun historySavingResumed() {
         historyResumedAt = recentAudio.totalAppended
@@ -1371,6 +1372,7 @@ class CaptionPipeline(
             replaying(replay, fan.outputs[0], run, if (crossing == null) ReplayCrossing() else null)
         }
         replayedSamples = replay.size.toLong()
+        untimedReplayOpen = replayedSamples > 0
         replayOwedUntil = pendingReplayOwed.takeIf { replay.isNotEmpty() && engine.reportsSpeechPositions }
         heardVoices.clear()
         resetVisibility()
@@ -3038,7 +3040,7 @@ class CaptionPipeline(
             replayedLines = emptySet()
             replayDedupe = emptyList()
         }
-        preserveReplayPrivacy(token)
+        excludePrivateSpeech(token)
         dropLinesTheReplayRewrites()
         val span = noteSpan(token)
         var enriched = token
@@ -5755,6 +5757,7 @@ class CaptionPipeline(
     private fun discardReplay() {
         replayFloor = recentAudio.totalAppended
         historyResumedAt = 0L
+        untimedReplayOpen = false
         visibility.discardReplay()
         lastFinalHeard = null
         cutOffHeard = null
@@ -5837,21 +5840,26 @@ class CaptionPipeline(
         pendingReplayedLines = segments.filter { it.isCommitted && it.id in inside.keys }.map { it.id }.toSet()
     }
 
-    private fun preserveReplayPrivacy(token: TranscriptToken) {
-        if (replayedSamples == 0L || historyResumedAt <= sessionAudioStart - replayedSamples) return
+    // A late first caption or a replacement recognizer can give private
+    // speech a new ID. Sample zero includes any replay before the live mic.
+    private fun excludePrivateSpeech(token: TranscriptToken) {
+        if (historyResumedAt == 0L) return
+        val firstPublic = historyResumedAt - (sessionAudioStart - replayedSamples)
+        if (firstPublic <= 0) return
+        val prefix = replayVoiceStart
+        if (token.utteranceID == replayVoiceLine && prefix != null && prefix + replayedSamples >= firstPublic) return
         val start = token.speechStartSample
-        if (start == null) {
-            // Without timing, inherit only from lines this token actually replaces.
-            for (line in replayedLines) onLineSplit?.invoke(line, token.utteranceID)
+        val end = token.speechEndSample
+        if (start != null && start >= firstPublic) {
+            untimedReplayOpen = false
             return
         }
-        if (start >= replayedSamples) return
-        // Zero is the first live sample. A repeated prefix may already have been trimmed.
-        val first = start - replayedSamples
-        val floor = if (token.utteranceID == replayVoiceLine) replayVoiceStart else null
-        if (sessionAudioStart + maxOf(first, floor ?: first) < historyResumedAt) {
-            onPrivateReplayLine?.invoke(token.utteranceID)
-        }
+        // Until new audio arrives, even an untimed result is private.
+        if (start == null && !untimedReplayOpen && recentAudio.totalAppended > historyResumedAt &&
+            (end == null || end > firstPublic)
+        ) return
+        onPrivateLine?.invoke(token.utteranceID)
+        if (token.isFinal && end != null && end >= firstPublic) untimedReplayOpen = false
     }
 
     /**
@@ -5899,6 +5907,7 @@ class CaptionPipeline(
      */
     private fun endReplayOverlap(run: UUID) {
         if (runID != run) return
+        untimedReplayOpen = false
         // A replay still owed a finished line is the engine's to write, however late: see `endsReplayOverlapAtLiveSpeech`.
         if (replayOwedUntil != null) return
         if (replayUtterance != null) {

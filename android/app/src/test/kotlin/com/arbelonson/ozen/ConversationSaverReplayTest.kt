@@ -48,10 +48,12 @@ class ConversationSaverReplayTest {
         override fun refreshInputs() = Unit
     }
 
-    private class Engine(override val kind: TranscriptionEngineKind) : TranscriptionEngine {
+    private class Engine(
+        override val kind: TranscriptionEngineKind,
+        override val reportsSpeechPositions: Boolean = true,
+    ) : TranscriptionEngine {
         val tokens = Channel<TranscriptToken>(Channel.UNLIMITED)
         var samples = 0
-        override val reportsSpeechPositions = true
         override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit) = EngineAvailability.Available
         override fun stream(languageCode: String, audio: Flow<FloatArray>) = channelFlow {
             val input = launch { audio.collect { samples += it.size } }
@@ -61,8 +63,16 @@ class ConversationSaverReplayTest {
     }
 
     @Test
-    fun replayedPrivateGuestStaysVisibleAndOutOfHistory() = runTest {
-        val home = Engine(TranscriptionEngineKind.HomeServer)
+    fun replayedPrivateGuestStaysVisibleAndOutOfHistory() = privateGuest(disconnect = true)
+
+    @Test
+    fun delayedFirstGuestTokenAfterSavingResumesStaysOutOfHistory() = privateGuest(disconnect = false)
+
+    @Test
+    fun untimedFirstGuestTokenBeforeNewAudioStaysOutOfHistory() = privateGuest(disconnect = false, timed = false)
+
+    private fun privateGuest(disconnect: Boolean, timed: Boolean = true) = runTest {
+        val home = Engine(TranscriptionEngineKind.HomeServer, reportsSpeechPositions = timed)
         val phone = Engine(TranscriptionEngineKind.WhisperKit)
         val microphone = Microphone()
         val reader = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
@@ -94,7 +104,7 @@ class ConversationSaverReplayTest {
             now = now,
         )
         pipeline.onLineSplit = saver::lineSplit
-        pipeline.onPrivateReplayLine = saver::privateReplayLine
+        pipeline.onPrivateLine = saver::excludeFromHistory
         suspend fun speech() {
             microphone.chunks.send(FloatArray(24_000) { -0.5f })
             testScheduler.runCurrent()
@@ -102,7 +112,8 @@ class ConversationSaverReplayTest {
         }
         suspend fun Engine.words(text: String, start: Int, final: Boolean = true): UUID {
             val id = UUID.randomUUID()
-            tokens.send(TranscriptToken(id, text, final, now(), speechStartSample = start, speechEndSample = start + 24_000))
+            val position = start.takeIf { reportsSpeechPositions }
+            tokens.send(TranscriptToken(id, text, final, now(), speechStartSample = position, speechEndSample = position?.plus(24_000)))
             testScheduler.runCurrent()
             return id
         }
@@ -110,6 +121,24 @@ class ConversationSaverReplayTest {
             pipeline.enroll(reader)
             pipeline.start(settings)
             assertEquals(PipelinePhase.Listening, pipeline.phase)
+            if (!disconnect) {
+                saver.switchSaving(false).invoke()
+                speech()
+                assertEquals(24_000, home.samples)
+                assertEquals(0, pipeline.stats.tokensReceived)
+                assertTrue(pipeline.pendingLineIDs().isEmpty())
+                saver.switchSaving(true).invoke()
+                val delayed = home.words("The private reply", 0)
+                assertEquals(listOf(delayed), pipeline.segments.map { it.id })
+                speech()
+                assertEquals(48_000, home.samples)
+                val next = home.words("See you tomorrow", 24_000)
+                assertEquals(listOf(delayed, next), pipeline.segments.map { it.id })
+                saver.save(ended = true)
+                assertEquals(listOf(next), assertNotNull(store.load(saver.currentId)).segments.map { it.id })
+                assertEquals(listOf(null, saver.currentId), pipeline.segments.indices.map(saver::savedConversation))
+                return@runTest
+            }
             speech()
             val first = home.words("Good morning", 0)
             assertEquals(listOf(first), pipeline.segments.map { it.id })
