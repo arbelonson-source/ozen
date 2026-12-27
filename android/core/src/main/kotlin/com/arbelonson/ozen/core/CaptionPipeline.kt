@@ -3507,7 +3507,9 @@ class CaptionPipeline(
             if (merged.speakerClusterID == null) {
                 merged = merged.copy(speakerClusterID = segments[index].speakerClusterID)
             }
-            setSegment(index, merged)
+            // Every write draws the caption list again, and a line being
+            // written is read again several times a second.
+            if (!segments[index].readsTheSame(merged)) setSegment(index, merged)
         } else {
             shownLines = shownLines.adding(segment)
         }

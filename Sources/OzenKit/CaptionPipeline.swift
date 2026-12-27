@@ -3329,7 +3329,9 @@ public final class CaptionPipeline {
             if segment.speakerClusterID == nil {
                 segment.speakerClusterID = segments[index].speakerClusterID
             }
-            segments[index] = segment
+            // Every write redraws the whole caption list, and a line being
+            // written is read again several times a second (see `give`).
+            if !segments[index].readsTheSame(as: segment) { segments[index] = segment }
         } else {
             segments.append(segment)
         }
