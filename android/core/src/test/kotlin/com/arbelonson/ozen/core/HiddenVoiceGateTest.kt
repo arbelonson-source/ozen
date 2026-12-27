@@ -299,6 +299,34 @@ class HiddenVoiceGateTest {
     }
 
     @Test
+    fun anUnrelatedEditPreservesBothHalvesOfAClearSplit() {
+        val other = SpeakerProfile(name = "Other", embedding = guest, hidden = true)
+        gate.setSpeakerProfiles(listOf(profile, other))
+        hear(line, reader, reader)
+        gate.split(line, reply, 1)
+        gate.setSpeakerProfiles(listOf(profile, other.copy(hidden = false)))
+        for (id in listOf(line, reply)) {
+            gate.heard(id, reader)
+            assertEquals(HiddenVoice.Line.HIDE, gate.decision(id, true, 3.0))
+        }
+    }
+
+    @Test
+    fun aSplitKeepsOnlyTheMatchingVoiceAfterAnEdit() {
+        val other = SpeakerProfile(name = "Other", embedding = floatArrayOf(-1f, 0f), hidden = true)
+        gate.setSpeakerProfiles(listOf(profile, other))
+        hear(line, guest, reader)
+        gate.split(line, reply, 1)
+        gate.setSpeakerProfiles(listOf(profile, other.copy(hidden = false)))
+        gate.heard(line, reader)
+        gate.heard(reply, reader)
+        assertEquals(HiddenVoice.Line.UNSURE, gate.decision(line, true, 3.0))
+        assertEquals(HiddenVoice.Line.HIDE, gate.decision(reply, true, 3.0))
+        gate.heard(reply, guest)
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(reply, true, 4.5))
+    }
+
+    @Test
     fun aMergeThatShowsTheReaderClearsEarlierMatchesEvenWithAnotherReaderHidden() {
         val shown = SpeakerProfile(name = "Guest", embedding = guest)
         val another = SpeakerProfile(name = "Other", embedding = floatArrayOf(-1f, 0f), hidden = true)

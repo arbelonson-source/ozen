@@ -5,7 +5,9 @@ import kotlin.math.sqrt
 
 internal class HiddenVoiceGate {
     private val windows = mutableMapOf<UUID, MutableList<HiddenVoice.Window>>()
-    private val matches = mutableMapOf<UUID, MutableList<Pair<FloatArray, Float?>>>()
+    // Keep the votes aligned across splits without retaining guest embeddings.
+    private class Match(val voice: FloatArray, val unnamed: Float?)
+    private val matches = mutableMapOf<UUID, MutableList<Match?>>()
     companion object {
         private const val MAX_WINDOWS = 8
         // Only a small dip below the guest cutoff is eligible. Other
@@ -43,7 +45,7 @@ internal class HiddenVoiceGate {
             // Preserve a run of clear matches only if all still match.
             // A later guest can finish this line or split onto the next.
             matches.entries.removeAll { (_, turn) ->
-                turn.any { (voice, unnamed) -> match(voice, unnamed)?.window != HiddenVoice.Window.HIDDEN }
+                turn.any { it == null || match(it.voice, it.unnamed)?.window != HiddenVoice.Window.HIDDEN }
             }
             windows.keys.retainAll(matches.keys)
         }
@@ -57,8 +59,8 @@ internal class HiddenVoiceGate {
         val window = sample.window
         val line = windows.getOrPut(id) { mutableListOf() }
         if (line.isEmpty()) matches[id] = mutableListOf()
-        if (window != HiddenVoice.Window.HIDDEN || line.size >= MAX_WINDOWS) matches.remove(id)
-        matches[id]?.add(embedding to unnamed)
+        if (line.size >= MAX_WINDOWS) matches.remove(id)
+        matches[id]?.add(if (window == HiddenVoice.Window.HIDDEN) Match(embedding, unnamed) else null)
         line.add(window)
         // Retain references only for a short, intact CAM++ turn. Never
         // judge a longer conversation from a subset of its windows.
@@ -145,10 +147,17 @@ internal class HiddenVoiceGate {
         val line = windows[id] ?: return
         samples.remove(id)
         samples.remove(tail)
-        matches.remove(id)
-        matches.remove(tail)
-        val moved = line.subList((line.size - count).coerceAtLeast(0), line.size)
-        windows.getOrPut(tail) { mutableListOf() }.addAll(0, moved)
+        val cut = (line.size - count).coerceAtLeast(0)
+        val moved = line.subList(cut, line.size)
+        val target = windows.getOrPut(tail) { mutableListOf() }
+        val split = matches[id]?.run { subList(cut, size) }
+        if (split != null && moved.size + target.size <= MAX_WINDOWS && (target.isEmpty() || tail in matches)) {
+            matches.getOrPut(tail) { mutableListOf() }.addAll(0, split)
+        } else {
+            matches.remove(tail)
+        }
+        split?.clear()
+        target.addAll(0, moved)
         moved.clear()
         if (line.isEmpty()) forget(id)
     }
