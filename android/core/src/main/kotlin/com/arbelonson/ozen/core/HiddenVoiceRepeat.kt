@@ -13,12 +13,12 @@ object HiddenVoiceRepeat {
         return recentMatch(candidate, segments, now) { it == words }
     }
 
-    fun isPossiblePrefix(candidate: TranscriptSegment, segments: List<TranscriptSegment>, now: Double): Boolean {
+    fun isPossiblePrefix(candidate: TranscriptSegment, segments: List<TranscriptSegment>, now: Double, allowShort: Boolean = false): Boolean {
         if (segments.isEmpty()) return false
         val words = tokens(candidate.text)
         if (words.isEmpty()) return false
         return recentMatch(candidate, segments, now) { shown ->
-            if (words.size > shown.size || !distinctive(shown)) return@recentMatch false
+            if (words.size > shown.size || !distinctive(shown, allowShort)) return@recentMatch false
             for (index in 0 until words.lastIndex) {
                 if (words[index] != shown[index]) return@recentMatch false
             }

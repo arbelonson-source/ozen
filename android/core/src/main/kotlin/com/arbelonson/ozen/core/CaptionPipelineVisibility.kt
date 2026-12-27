@@ -36,7 +36,7 @@ internal class CaptionPipelineVisibility {
 
     // A late final can arrive after other people have spoken or the
     // original sentence has aged out of the recent captions.
-    private class Readback(val shown: List<TranscriptSegment>, val at: Double)
+    private class Readback(val shown: List<TranscriptSegment>, val at: Double, val readerEvidence: Boolean)
 
     val enabled: Boolean get() = gate.enabled
     fun withheld(id: UUID): Boolean = id in withheld
@@ -215,13 +215,18 @@ internal class CaptionPipelineVisibility {
             val unsure = decision == HiddenVoice.Line.UNSURE
             val readback = item.repeat
             val unfinished = !line.isSettled || item.cutOff
+            val allowShort = unsure && (gate.hasReaderEvidence(id) || readback?.readerEvidence == true)
+            val reference = readback?.shown ?: visible()
+            val comparedAt = readback?.at ?: now
             val exact = unsure && (ending || line.isCommitted) && HiddenVoiceRepeat.matches(
-                line, readback?.shown ?: visible(), readback?.at ?: now, allowShort = gate.hasReaderEvidence(id),
+                line, reference, comparedAt, allowShort,
             )
             val possibleRepeat = unsure && unfinished && (ending || line.isProvisionalCommit) &&
-                (exact || HiddenVoiceRepeat.isPossiblePrefix(line, readback?.shown ?: visible(), readback?.at ?: now))
+                (exact || HiddenVoiceRepeat.isPossiblePrefix(line, reference, comparedAt, allowShort))
             if (possibleRepeat && !ending) {
-                if (readback == null) item.repeat = Readback(visible().takeLast(HiddenVoiceRepeat.RECENT_LINES), now)
+                // Editing another saved person can clear the measurements
+                // before the real final arrives. Keep the original evidence.
+                item.repeat = Readback(reference.takeLast(HiddenVoiceRepeat.RECENT_LINES), comparedAt, allowShort)
                 item.updated = false
                 continue
             }

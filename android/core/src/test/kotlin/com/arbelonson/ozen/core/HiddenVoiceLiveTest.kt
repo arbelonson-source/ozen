@@ -219,6 +219,46 @@ class HiddenVoiceLiveTest {
     }
 
     @Test
+    fun `one reader window keeps a short stale prefix hidden through the late final`() = shortReadback(correction = null)
+
+    @Test
+    fun `a held short prefix releases Yesterday when the final extends Yes`() = shortReadback(correction = "Yesterday")
+
+    private fun shortReadback(correction: String?) = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        live.words("Yes!", final = true)
+        live.waitMillis(4_000)
+        val guest = live.pipeline.segments.single()
+        assertEquals("Yes!", guest.text)
+        assertTrue(guest.isSettled)
+        assertTrue(live.shown.any { it.id == guest.id && it.isSettled })
+
+        val updates = mutableListOf<List<TranscriptSegment>>()
+        live.pipeline.onCaptionsChanged = { updates.add(live.pipeline.segments.toList()) }
+        val id = UUID.randomUUID()
+        live.words("Ye", utteranceID = id)
+        live.window(0.5f)
+        live.waitMillis(6_000)
+        live.pipeline.commitStaleSegments()
+        assertEquals(listOf(guest), live.pipeline.segments)
+        updates.forEach { assertEquals(listOf(guest), it) }
+        live.words(correction ?: guest.text, final = true, utteranceID = id)
+        live.waitMillis(4_000)
+        val expected = if (correction == null) listOf(guest) else {
+            val released = live.pipeline.segments.last()
+            assertEquals(id, released.id)
+            assertEquals(correction, released.text)
+            assertTrue(released.isSettled)
+            listOf(guest, released)
+        }
+        updates.forEach { assertTrue(it == listOf(guest) || it == expected) }
+        if (correction != null) assertEquals(expected, updates.last())
+        assertEquals(expected, live.pipeline.segments)
+        assertEquals(expected.size, live.pipeline.committedLineCount)
+    }
+
+    @Test
     fun `an overdue readback final still compares against the caption visible when its prefix was held`() = runTest {
         val live = Live(this)
         live.start(hidden)

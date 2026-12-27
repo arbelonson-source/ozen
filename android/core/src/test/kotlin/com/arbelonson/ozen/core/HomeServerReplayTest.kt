@@ -116,6 +116,49 @@ class HomeServerReplayTest {
     }
 
     @Test
+    fun replayedGuestWordsDoNotDecideWhoSpokeTheNewWords() = runTest {
+        for (readerNext in listOf(true, false)) {
+            val rig = rig()
+            val reader = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+            val settings = homeSettings()
+            settings.speakerProfiles = listOf(reader)
+            settings.keywordAlerts = listOf(KeywordAlert(phrase = "Avi"))
+            val shown = mutableListOf<String>()
+            val alerts = mutableListOf<String>()
+            rig.captions.onCaptionsChanged = { shown.addAll(rig.lines()) }
+            rig.captions.onKeywordHits = { _, segment -> alerts.add(segment.text) }
+            rig.captions.enroll(reader)
+            rig.phone.reportsSpeechPositions = true
+            rig.captions.start(settings)
+            try {
+                val guest = "We can meet at noon tomorrow"
+                val suffix = "Avi is arriving"
+                rig.audio.push(FloatArray(24_000) { -0.5f })
+                testScheduler.runCurrent()
+                rig.home.emit(line(guest).copy(speechStartSample = 0, speechEndSample = 24_000))
+                assertTrue(eventually { rig.lines() == listOf(guest) })
+                repeat(2) {
+                    rig.audio.push(FloatArray(24_000) { if (readerNext) 0.5f else -0.5f })
+                    testScheduler.runCurrent()
+                }
+                assertEquals(3, rig.captions.stats.speechChunks)
+                rig.lose()
+                assertTrue(eventually { rig.phone.samplesSeen.size == 72_000 })
+                val before = rig.captions.stats.tokensReceived
+                rig.phone.emit(line("at noon tomorrow $suffix").copy(speechStartSample = 0, speechEndSample = 72_000))
+                assertTrue(eventually { rig.captions.stats.tokensReceived > before })
+                delay(4_100)
+                val expected = if (readerNext) listOf(guest) else listOf(guest, suffix)
+                assertEquals(expected, rig.lines())
+                assertTrue(shown.all { it in expected }, "Unexpected caption during replay: $shown")
+                assertEquals(if (readerNext) emptyList() else listOf(suffix), alerts)
+            } finally {
+                rig.captions.stop()
+            }
+        }
+    }
+
+    @Test
     fun `speech said after the home computer's last line, before the phone took over, is captioned by the phone first`() = runTest {
         val rig = listening()
         rig.said(10.0)

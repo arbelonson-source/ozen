@@ -140,6 +140,34 @@ class HiddenVoiceGateTest {
     }
 
     @Test
+    fun changingAnotherSpeakerWhileAShortReadbackIsParkedKeepsTheLateFinalHidden() {
+        val visibility = CaptionPipelineVisibility()
+        val other = SpeakerProfile(name = "Other", embedding = floatArrayOf(-1f, 0f), hidden = true)
+        val original = TranscriptSegment(reply, "Yes!", true, startTimestamp = 0.0, lastUpdateTimestamp = 0.0)
+        val partial = TranscriptSegment(line, "Ye", false, startTimestamp = 1.0, lastUpdateTimestamp = 1.0)
+        val shown = mutableListOf(original)
+        fun release(now: Double) = visibility.release(now, false, { shown }) { shown.add(it) }
+        visibility.setSpeakerProfiles(listOf(profile, other))
+        visibility.offer(partial, null, 0, 1.0)
+        for ((index, voice) in listOf(reader, floatArrayOf(0.4f, 0.9165f)).withIndex()) {
+            val speech = AudioSpan(index * 24_000L, (index + 1) * 24_000L)
+            visibility.received(speech.end)
+            visibility.beginWindow(line, speech)
+            assertTrue(visibility.endWindow(line, speech, voice, speech.end, 1.0 + speech.end / 16_000.0))
+        }
+        visibility.offer(partial.copy(isCommitted = true, isProvisionalCommit = true), null, 48_000, 7.0)
+        release(7.0)
+        assertTrue(visibility.pending && visibility.deadline == null)
+        visibility.setSpeakerProfiles(listOf(profile, other.copy(hidden = false)))
+        release(8.0)
+        assertEquals(listOf(original), shown)
+        visibility.offer(original.copy(id = line, startTimestamp = 1.0, lastUpdateTimestamp = 9.0), null, 48_000, 9.0)
+        release(9.0)
+        assertEquals(listOf(original), shown)
+        assertTrue(visibility.withheld(line))
+    }
+
+    @Test
     fun changingAnotherPersonBetweenTwoMatchesDoesNotExposeTheReader() {
         val other = SpeakerProfile(name = "Other", embedding = guest, hidden = true)
         gate.setSpeakerProfiles(listOf(profile, other))

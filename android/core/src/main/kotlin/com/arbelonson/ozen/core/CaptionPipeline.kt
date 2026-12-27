@@ -446,11 +446,13 @@ class CaptionPipeline(
     private var pendingReplayDedupe: List<String> = emptyList()
     private var replayDedupe: List<String> = emptyList()
     private var replayUtterance: UUID? = null
+    private var replayVoiceStart: Long? = null
+    private var replayVoiceLine: UUID? = null
     private var replayGraceCrossedMidUtterance = false
     private var pendingReplayedLines: Set<UUID> = emptySet()
     private var replayedLines: Set<UUID> = emptySet()
 
-    private class HeardLine(val position: Long, val text: String, val endedAt: Long)
+    private class HeardLine(val position: Long, val text: String, val endedAt: Long, val timedEnd: Long? = null)
 
     /**
      * Where a replay begins in [recentAudio], the last line's words it
@@ -467,6 +469,7 @@ class CaptionPipeline(
         val firstHeard: Map<UUID, Long>,
         val heardAt: Long?,
         val cutOff: HeardLine?,
+        val timedEnd: Long?,
     )
     private var pendingReplayFrom: ReplayFrom? = null
     private var unheardReplayFrom: ReplayFrom? = null
@@ -1077,6 +1080,11 @@ class CaptionPipeline(
         cutOffHeard = null
         utteranceFirstHeard.clear()
         val replay = pendingReplay
+        // Voice windows use zero for the first live sample. A cut-off line
+        // can replace the prefix, in which case its timing is unknown.
+        replayVoiceStart = pendingReplayFrom?.takeIf { it.dedupe == pendingReplayDedupe }
+            ?.timedEnd?.minus(sessionAudioStart)
+        replayVoiceLine = null
         unheardReplayFrom = pendingReplayFrom
         pendingReplayFrom = null
         replayDedupe = pendingReplayDedupe
@@ -2907,7 +2915,13 @@ class CaptionPipeline(
             // A line cut off by a lost connection was never finished: the replay hears it again.
             val finished = incoming.isFinal && !incoming.isCutOff
             if (finished) utteranceFirstHeard.remove(incoming.utteranceID) else utteranceFirstHeard[incoming.utteranceID] = heardAt
-            if (finished && cleaned.isNotEmpty()) lastFinalHeard = HeardLine(heardAt, cleaned, recentAudio.totalAppended)
+            if (finished && cleaned.isNotEmpty()) {
+                val captured = recentAudio.totalAppended
+                val timedEnd = if (visibility.enabled && settingsInUse?.engine == TranscriptionEngineKind.HomeServer && end != null) {
+                    (sessionAudioStart + end - replayedSamples).takeIf { it in sessionAudioStart..captured }
+                } else null
+                lastFinalHeard = HeardLine(heardAt, cleaned, captured, timedEnd)
+            }
             if (incoming.isCutOff && cleaned.isNotEmpty()) cutOffHeard = HeardLine(heardAt, cleaned, recentAudio.totalAppended) else if (finished) cutOffHeard = null
         }
         if (incoming.isFinal) incomingText.remove(incoming.utteranceID) else incomingText[incoming.utteranceID] = cleaned
@@ -3628,7 +3642,14 @@ class CaptionPipeline(
     ) {
         if (visibility.withheld(line.id)) return
         if (visibility.enabled) {
-            visibility.offer(line, lineSpans[line.id], recentAudio.totalAppended - sessionAudioStart, now())
+            // When the backup joins an already shown prefix to a reply,
+            // the prefix's speaker cannot identify the remaining words.
+            val span = lineSpans[line.id]
+            val floor = replayVoiceStart
+            val speech = if (line.id == replayVoiceLine && span != null && floor != null) {
+                AudioSpan(maxOf(span.start, floor), span.end)
+            } else span
+            visibility.offer(line, speech, recentAudio.totalAppended - sessionAudioStart, now())
             return
         }
         if (countFirst) noteFinished(line, previous)
@@ -5717,7 +5738,10 @@ class CaptionPipeline(
             begin = maxOf(begin, heard.position - (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong())
             dedupe = comparableWords(heard.text)
         }
-        return ReplayFrom(begin, dedupe, lastFinalHeard?.endedAt, HashMap(utteranceFirstHeard), lastFinalHeard?.position, cutOffHeard)
+        return ReplayFrom(
+            begin, dedupe, lastFinalHeard?.endedAt, HashMap(utteranceFirstHeard),
+            lastFinalHeard?.position, cutOffHeard, lastFinalHeard?.timedEnd,
+        )
     }
 
     /**
@@ -5863,6 +5887,7 @@ class CaptionPipeline(
             replayUtterance = null
         }
         if (wholeLine) return null
+        if (replayVoiceStart != null) replayVoiceLine = token.utteranceID
         return raw.drop(overlap).joinToString(" ")
     }
 
