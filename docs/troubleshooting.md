@@ -348,8 +348,9 @@ actual doorbell separately to check recognition.
   Replace a bottom control with Ozen. Starting from the locked phone
   requires unlocking it.
 - **The screen turned off while listening.** After fifteen minutes with
-  nothing said, the phone locks as usual, even if you chose to keep it
-  awake during speech. Unlock to read and check the status.
+  nothing said, the phone locks as usual on battery. Unlock to read and
+  check the status. On a charger the screen stays on through long pauses
+  if **Screen doesn’t turn off while listening** is on in Settings.
 - **A saved conversation appears after an interruption.** A card says
   “The conversation from … minutes ago was saved” (ha-sicha mi-lifnei …
   dakot). Tap the card to read what Ozen saved. If it keeps happening,

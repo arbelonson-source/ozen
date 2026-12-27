@@ -124,9 +124,10 @@ describe changes in the source that may be newer than the
   up. As people keep talking, that button shows a count like **3 new
   lines**. Ozen normally keeps the newest 300 lines on screen. For older
   lines, open [History](docs/getting-started.md#history) if saving is on.
-- Turn on **Show speaker names** to see who starts each turn. If you keep
-  the screen awake while listening, it locks as usual after a quarter hour
-  with nothing said.
+- Turn on **Show speaker names** to see who starts each turn.
+- Turn on **Screen doesn’t turn off while listening** to keep the screen
+  awake. On battery the phone locks as usual after a quarter hour with
+  nothing said, but on a charger it stays on.
 - With VoiceOver or TalkBack, Ozen can read each finished line aloud in
   its language. Turn off **VoiceOver reads new lines aloud** or **TalkBack
   reads new lines aloud** in Settings to silence those readings. Alerts
