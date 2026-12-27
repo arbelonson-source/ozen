@@ -32,8 +32,8 @@ struct HiddenVoiceGate: Sendable {
     }
 
     private static let camDimensions = 512
-    // Only the narrow band just below the guest cutoff is eligible.
-    // The weak part must clear that cutoff by as much against the strong parts.
+    // Only a small dip below the guest cutoff is eligible. Other
+    // weak syllables can fall between the guest and reader thresholds.
     private static let margin: Float = 0.05
     private static let weakest = HiddenVoice.someoneElseBelow - margin
     static let competingFrom = weakest - HiddenVoice.lead

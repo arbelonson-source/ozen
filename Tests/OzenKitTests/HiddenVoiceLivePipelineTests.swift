@@ -57,6 +57,32 @@ struct HiddenVoiceLivePipelineTests {
         #expect(pipeline.committedLineCount == 0)
     }
 
+    @Test("Editing another saved voice keeps an unfinished reader line open to a guest", arguments: [true, false])
+    func guestAfterUnrelatedProfileEdit(rename: Bool) async throws {
+        let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        let reader = SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)
+        var other = SpeakerProfile(name: "Visitor", embedding: [0, 0, 1], hidden: true)
+        settings.speakerProfiles = [reader, other]
+        await pipeline.start(settings: settings)
+
+        let id = UUID()
+        pipeline.handle(token: token(id, partial))
+        try await hearTwoWindows(0.5, audio: audio, pipeline: pipeline)
+        if rename { other.name = "Neighbor" } else { other.hidden = false }
+        pipeline.setSpeakerProfiles([reader, other])
+        #expect(pipeline.segments.isEmpty)
+
+        // One window of a new voice keeps the continuation on the same line.
+        audio.push(Array(repeating: -0.5, count: 24_000))
+        try #require(await eventually { pipeline.stats.speechChunks == 3 && !pipeline.isReadingVoice })
+        pipeline.handle(token: token(id, finalText, final: true))
+        #expect(pipeline.segments.map(\.id) == [id])
+        #expect(pipeline.segments.map(\.text) == [finalText])
+        #expect(pipeline.committedLineCount == 1)
+    }
+
     @Test("A guest can correct the train time on a new line within a second")
     func quickGuestTimeCorrection() async throws {
         let clock = TestClock()
