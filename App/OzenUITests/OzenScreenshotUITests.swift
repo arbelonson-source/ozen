@@ -260,7 +260,6 @@ final class OzenScreenshotUITests: XCTestCase {
             }
         }
         XCTAssertTrue(app.buttons[saveTitle].exists, "\(name): the sheet has no \(saveTitle) button")
-        XCTAssertTrue(app.switches.firstMatch.waitForExistence(timeout: 5), "\(name): the sheet has no every-time switch")
         XCTAssertTrue(app.textFields[hintField].exists, "\(name): the sheet has no \(hintField) field")
         let word = app.buttons.matching(NSPredicate(format: "label == %@", wordButton)).firstMatch
         if !word.waitForExistence(timeout: 5) { print("TREE-DUMP", app.debugDescription) }
@@ -272,6 +271,8 @@ final class OzenScreenshotUITests: XCTestCase {
         // down, so the target is checked where the finger lands, again once
         // the keyboard has moved the sheet.
         settle(word)
+        let always = app.switches.firstMatch
+        XCTAssertTrue(always.waitForExistence(timeout: 5) && always.isHittable, "\(name): Fix it every time is out of reach")
         print("FIX-WORD-FRAMES \(name) open: word \(word.frame), save \(app.buttons[saveTitle].frame)")
         XCTAssertGreaterThanOrEqual(word.frame.height, 44, "\(name): the word button is \(word.frame.height) pt tall, under the 44-point touch target (\(word.frame))")
         XCTAssertGreaterThanOrEqual(word.frame.width, 44, "\(name): the word button is \(word.frame.width) pt wide, under the 44-point touch target (\(word.frame))")
