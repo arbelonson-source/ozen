@@ -42,6 +42,8 @@ enum ScreenshotFixtures {
         /// family member would see the app on her phone.
         case galleryDark
         case galleryLight
+        case galleryOcean
+        case hebrewGalleryPaper
         /// The Hebrew App Store picture in the light theme, at the gallery's
         /// size: `hebrewLightTheme`'s 50 ran the conversation past the screen.
         case hebrewGalleryLight
@@ -116,8 +118,10 @@ enum ScreenshotFixtures {
         viewModel.completeOnboarding()
         // The conversation is written with `tr`, so the language has to be
         // set before it is seeded for its lines to come out in English.
-        if variant == .galleryDark || variant == .galleryLight || variant == .modelFitEnglish || variant == .awaySound {
+        if [.galleryDark, .galleryLight, .galleryOcean, .modelFitEnglish, .awaySound].contains(variant) {
             viewModel.setAppLanguage(.english)
+        } else if variant == .hebrewGalleryPaper {
+            viewModel.setAppLanguage(.hebrew)
         } else if variant == .arabic {
             viewModel.setAppLanguage(.arabic)
         } else if variant == .amharicBigCaptions {
@@ -203,6 +207,9 @@ enum ScreenshotFixtures {
             viewModel.pipeline.addLineForScreenshots("This is the newest caption.")
         case .galleryDark:
             break
+        case .galleryOcean, .hebrewGalleryPaper:
+            viewModel.display.fontSize = 32
+            viewModel.display.theme = variant == .galleryOcean ? .ocean : .paper
         case .galleryLight:
             // At 40, and still at 36, the conversation ran past the screen
             // and its top sat under the clock.

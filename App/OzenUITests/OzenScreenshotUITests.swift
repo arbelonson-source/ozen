@@ -227,7 +227,8 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5), "away sound: closing it left it there")
     }
 
-    private func fixWordSheet(variant: String, name: String, lineText: String, menuTitle: String, saveTitle: String, hintField: String, wordButton: String) throws {
+    private func fixWordSheet(variant: String, name: String, lineText: String, menuTitle: String, saveTitle: String,
+                              hintField: String, wordButton: String, replacement: String, corrected: String) throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", variant]
         app.launch()
@@ -277,6 +278,22 @@ final class OzenScreenshotUITests: XCTestCase {
         print("FIX-WORD-FRAMES \(name) typing: word \(word.frame), save \(app.buttons[saveTitle].frame)")
         XCTAssertGreaterThanOrEqual(word.frame.height, 44, "\(name): with the keyboard up the word button is \(word.frame.height) pt tall, under the 44-point touch target (\(word.frame))")
         capture(app, name: name)
+
+        // Type into the field the word selected. Tapping or scrolling to
+        // the preview here would hide a regression on shorter screens.
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        app.typeText(replacement)
+        let preview = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", corrected)).firstMatch
+        guard preview.waitForExistence(timeout: 5) else {
+            capture(app, name: "\(name)-missing-preview")
+            return XCTFail("Missing corrected caption in \(name)")
+        }
+        settle(preview)
+        capture(app, name: "\(name)-preview")
+        XCTAssertTrue(keyboard.exists && preview.isHittable && app.buttons[saveTitle].isEnabled)
+        XCTAssertGreaterThanOrEqual(preview.frame.minY, app.buttons[saveTitle].frame.maxY)
+        XCTAssertLessThanOrEqual(preview.frame.maxY, keyboard.frame.minY)
     }
 
     private func settle(_ element: XCUIElement) {
@@ -290,11 +307,13 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testFixWordSheetHebrew() throws {
-        try fixWordSheet(variant: "hebrewDefault", name: "fix-word-sheet-hebrew", lineText: "בוקר טוב", menuTitle: "תיקון מילה", saveTitle: "שמירה", hintField: "או הקלידו את המילה השגויה", wordButton: "בוקר")
+        try fixWordSheet(variant: "hebrewDefault", name: "fix-word-sheet-hebrew", lineText: "בוקר טוב", menuTitle: "תיקון מילה", saveTitle: "שמירה", hintField: "או הקלידו את המילה השגויה", wordButton: "בוקר",
+                         replacement: "יום", corrected: "יום טוב")
     }
 
     func testFixWordSheetEnglish() throws {
-        try fixWordSheet(variant: "galleryDark", name: "fix-word-sheet-english", lineText: "Good morning", menuTitle: "Fix a word", saveTitle: "Save", hintField: "Or type the wrong word", wordButton: "morning")
+        try fixWordSheet(variant: "galleryDark", name: "fix-word-sheet-english", lineText: "Good morning", menuTitle: "Fix a word", saveTitle: "Save", hintField: "Or type the wrong word", wordButton: "morning",
+                         replacement: "evening", corrected: "Good evening")
     }
 
     func testWordFixesSettingsHebrew() throws {
@@ -356,6 +375,14 @@ final class OzenScreenshotUITests: XCTestCase {
 
     func testHebrewLightTheme() throws {
         try run(variant: "hebrewLightTheme", name: "hebrew-light-theme")
+    }
+
+    func testOceanCaptions() throws {
+        try run(variant: "galleryOcean", name: "english-ocean")
+    }
+
+    func testPaperCaptionsInHebrew() throws {
+        try run(variant: "hebrewGalleryPaper", name: "hebrew-paper")
     }
 
     func testEnglish() throws {
