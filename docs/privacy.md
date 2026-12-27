@@ -252,7 +252,9 @@ Ozen never sends a report automatically. In **Settings** (hagdarot) →
 
 - **Send report** (shlichat ha-doch) opens the phone's share sheet. You pick
   where it goes, such as a messaging app.
-- **Copy report** (ha'atakat ha-doch) puts the text on the clipboard.
+- **Copy report** (ha'atakat ha-doch) puts the text on the clipboard. On an
+  iPhone or iPad it stays on that device, and the clipboard drops it after ten
+  minutes.
 - **Send the report to the home computer** (shlichat ha-doch la-machshev
   ba-bayit) shows only when a home computer is set up. The computer saves it
   in its reports folder and keeps the newest 50.

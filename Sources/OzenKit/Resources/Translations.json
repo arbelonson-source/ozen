@@ -1,5 +1,6 @@
 {
  "amharic": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "ትላልቅ ፊደላት በዚህ ስክሪን ላይ ሊከፈቱ አይችሉም። መጀመሪያ እዚህ ይጨርሱ፣ ከዚያ እንደገና ይሞክሩ።",
   "Ocean": "ውቅያኖስ",
   "Paper": "ወረቀት",
   "While listening": "በማዳመጥ ላይ እያለ",
@@ -1288,6 +1289,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "لا يمكن فتح الحروف الكبيرة فوق هذه الشاشة. أنهوا هنا أولًا، ثم حاولوا مرة أخرى.",
   "Ocean": "المحيط",
   "Paper": "ورق",
   "While listening": "أثناء الاستماع",
@@ -2576,6 +2578,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "无法在此页面上打开大字体。请先完成这里的操作，然后再试一次。",
   "Ocean": "海洋",
   "Paper": "纸张",
   "While listening": "聆听时",
@@ -3864,6 +3867,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "Les grandes lettres ne peuvent pas s’ouvrir par-dessus cet écran. Terminez d’abord ici, puis réessayez.",
   "Ocean": "Océan",
   "Paper": "Papier",
   "While listening": "Pendant l’écoute",
@@ -5152,6 +5156,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "Die großen Buchstaben können sich nicht über diesem Bildschirm öffnen. Schließen Sie zuerst hier ab und versuchen Sie es dann erneut.",
   "Ocean": "Ozean",
   "Paper": "Papier",
   "While listening": "Beim Zuhören",
@@ -6440,6 +6445,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "बड़े अक्षर इस स्क्रीन के ऊपर नहीं खुल सकते। पहले यहाँ का काम पूरा करें, फिर दोबारा कोशिश करें।",
   "Ocean": "महासागर",
   "Paper": "कागज़",
   "While listening": "सुनते समय",
@@ -7728,6 +7734,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "As letras grandes não podem abrir por cima deste ecrã. Termine primeiro aqui e depois tente de novo.",
   "Ocean": "Oceano",
   "Paper": "Papel",
   "While listening": "Durante a escuta",
@@ -9016,6 +9023,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "Крупные буквы не могут открыться поверх этого экрана. Сначала закончите здесь, затем попробуйте снова.",
   "Ocean": "Океан",
   "Paper": "Бумага",
   "While listening": "Во время прослушивания",
@@ -10304,6 +10312,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "Las letras grandes no se pueden abrir encima de esta pantalla. Termina primero aquí y vuelve a intentarlo.",
   "Ocean": "Océano",
   "Paper": "Papel",
   "While listening": "Durante la escucha",
@@ -11592,6 +11601,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
+  "Big letters can’t open over this screen. Finish here first, then try again.": "Великі літери не можуть відкритися поверх цього екрана. Спершу закінчіть тут, а потім спробуйте знову.",
   "Ocean": "Океан",
   "Paper": "Папір",
   "While listening": "Під час прослуховування",

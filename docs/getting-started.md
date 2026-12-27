@@ -258,7 +258,8 @@ Press and hold a caption to open its menu.
   speaker yet, try again after the person has spoken a little longer.
 - **Fix a word** (tikun mila) corrects a finished line. Turn on **Fix it
   every time** if you want Ozen to apply the correction to future matches.
-- **Copy** (ha'atakah) copies the line.
+- **Copy** (ha'atakah) copies the line. On iPhone and iPad, paste it
+  on the same device within ten minutes.
 - **Open the whole conversation, to share or search** appears when a
   saved conversation is available for that line.
 - **Captions not good? Mark a problem** (ha-ktuviyot lo tovot? lesamen

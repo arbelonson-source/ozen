@@ -356,13 +356,7 @@ struct SoundAlertBanner: View {
                 .symbolEffect(.bounce, value: rung)
                 .onAppear { if !reduceMotion, heardAt == nil { rung = true } }
             VStack(alignment: .leading, spacing: 4) {
-                if dynamicTypeSize.isAccessibilitySize {
-                    BannerTitle(alert.event.name)
-                } else {
-                    Text(alert.event.name)
-                        .font(.title3.weight(.bold))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                BannerTitle(alert.event.name, style: .sound)
                 Text(heardWhileAway ?? (alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
