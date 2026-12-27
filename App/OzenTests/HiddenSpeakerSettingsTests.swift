@@ -1,0 +1,179 @@
+import Foundation
+import Testing
+@testable import Ozen
+@testable import OzenKit
+
+@Suite("Saved speakers on iPhone and iPad")
+@MainActor
+struct HiddenSpeakerSettingsTests {
+    private let file = FileManager.default.temporaryDirectory
+        .appendingPathComponent("ozen-hidden-speaker-\(UUID()).json")
+
+    private func openModel(embedder: any SpeakerEmbedding = FakeEmbedder()) -> LiveCaptionViewModel {
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { FakeEngine(kind: $0.engine) },
+            embedder: embedder
+        )
+        return LiveCaptionViewModel(settingsStore: SettingsStore(fileURL: file), pipeline: pipeline)
+    }
+
+    @Test("Hiding starts off, covers every recording of just one speaker and survives reopening in both directions")
+    func switchSurvivesReopening() throws {
+        defer { try? FileManager.default.removeItem(at: file) }
+        let model = openModel()
+        try #require(model.enroll(name: "דנה", samples: [Float](repeating: 0.25, count: 96_000)))
+        try #require(model.enroll(name: "דנה לוי", samples: [Float](repeating: -0.5, count: 96_000)))
+        try #require(model.enroll(name: "דנה", samples: [Float](repeating: 0.3, count: 96_000)))
+        let original = model.settings.speakerProfiles
+        #expect(original.map(\.hidden) == [false, false, false])
+        #expect(SavedSpeaker.grouping(original).map(\.isHidden) == [false, false])
+
+        model.setSpeakerHidden(true, named: "דנה")
+        let reopened = openModel()
+        let saved = reopened.settings.speakerProfiles
+        #expect(saved == model.settings.speakerProfiles)
+        #expect(saved.map(\.id) == original.map(\.id))
+        #expect(saved.map(\.embedding) == original.map(\.embedding))
+        #expect(saved.map(\.hidden) == [true, false, true])
+        #expect(SavedSpeaker.grouping(saved).map(\.isHidden) == [true, false])
+        #expect(HiddenVoice.window([0, 0, 1], saved: saved) == .hidden)
+        #expect(HiddenVoice.window([0, 1, 0], saved: saved) == .someoneElse)
+
+        reopened.setSpeakerHidden(true, named: "דנה")
+        #expect(reopened.settings.speakerProfiles == saved)
+        reopened.setSpeakerHidden(true, named: "דנה לוי")
+        reopened.setSpeakerHidden(false, named: "דנה")
+        let guestOnly = openModel()
+        #expect(guestOnly.settings.speakerProfiles.map(\.hidden) == [false, true, false])
+        guestOnly.setSpeakerHidden(false, named: "דנה לוי")
+        #expect(guestOnly.settings.speakerProfiles == original)
+        #expect(openModel().settings.speakerProfiles == original)
+    }
+
+    @Test("New recordings keep the hidden speaker's spelling unless a visible speaker matches exactly",
+          arguments: ["Guest", "mom"])
+    func recordingUsesSavedChoice(visibleName: String) async throws {
+        defer { try? FileManager.default.removeItem(at: file) }
+        var settings = AppSettings.default
+        settings.speakerProfiles = [
+            SpeakerProfile(name: "Mom", embedding: [0, 0, 1], hidden: true),
+            SpeakerProfile(name: visibleName, embedding: [0, 1, 0])
+        ]
+        try SettingsStore(fileURL: file).save(settings)
+        let model = openModel()
+        let shouldHide = visibleName != "mom"
+        let savedName = shouldHide ? "Mom" : "mom"
+        let samples = [Float](repeating: shouldHide ? 0.25 : -0.5, count: 96_000)
+        try #require(model.enroll(name: "mom", samples: samples))
+        let recording = file.deletingLastPathComponent().appendingPathComponent("mom 2.m4a")
+        let result = await model.enroll(recordings: [recording]) { _ in samples }
+        #expect(result.added == [savedName: 1])
+        #expect(result.unusable.isEmpty)
+
+        let saved = openModel().settings.speakerProfiles
+        #expect(saved.map(\.name) == ["Mom", visibleName, savedName, savedName])
+        #expect(saved.map(\.hidden) == [true, false, shouldHide, shouldHide])
+        #expect(SavedSpeaker.grouping(saved).map(\.isHidden) == [true, false])
+    }
+
+    private struct SlowRecording: SpeakerEmbedding {
+        let gate = BlockingEmbedder()
+        var embeddingLength: Int? { 3 }
+
+        func embed(samples: [Float], sampleRate: Double) -> [Float]? {
+            if samples.first == 0.25 { return [1, 0, 0] }
+            return gate.embed(samples: samples, sampleRate: sampleRate)
+        }
+    }
+
+    enum Edit: CaseIterable, Sendable {
+        case rename, renameAndShow, delete, hideAndRename, renameVisible, hideFirstImport
+    }
+
+    @Test("An import follows a reader hidden before or during a rename and skips a deleted reader", .serialized,
+          arguments: Edit.allCases)
+    func editDuringImport(_ edit: Edit) async throws {
+        defer { try? FileManager.default.removeItem(at: file) }
+        let startsHidden = edit == .rename || edit == .renameAndShow || edit == .delete
+        let reader = SpeakerProfile(name: "Dana", embedding: [1, 0, 0], hidden: startsHidden)
+        let guest = SpeakerProfile(name: "Guest", embedding: [0, 1, 0])
+        var settings = AppSettings.default
+        settings.speakerProfiles = edit == .hideFirstImport ? [guest] : [reader, guest]
+        try SettingsStore(fileURL: file).save(settings)
+
+        let slow = SlowRecording()
+        let model = openModel(embedder: slow)
+        let names = ["Dana.wav", "dana 2.wav"]
+        let urls = names.map { file.deletingLastPathComponent().appendingPathComponent($0) }
+        let importing = Task { @MainActor in
+            await model.enroll(recordings: urls) { url in
+                let finishFirst = edit == .hideFirstImport && url == urls.first
+                return [Float](repeating: finishFirst ? 0.25 : 0.5, count: 96_000)
+            }
+        }
+        #expect(await eventually { slow.gate.state.started })
+        let original = model.settings.speakerProfiles.first { $0.name == reader.name }
+        #expect(original?.hidden == startsHidden)
+        if edit == .delete {
+            model.removeSpeaker(named: reader.name)
+        } else if let original {
+            if edit == .hideAndRename || edit == .hideFirstImport { model.setSpeakerHidden(true, named: reader.name) }
+            model.renameProfile(id: original.id, to: "Reader")
+            if edit == .renameAndShow { model.setSpeakerHidden(false, named: "Reader") }
+        }
+        if edit != .renameVisible { model.renameProfile(id: guest.id, to: reader.name) }
+        #expect(!slow.gate.state.finished)
+        slow.gate.letGo()
+
+        let result = await importing.value
+        let saved = openModel().settings.speakerProfiles
+        let keptGuest = saved.filter { $0.name == (edit == .renameVisible ? guest.name : reader.name) }
+        #expect(keptGuest.map(\.id) == [guest.id])
+        #expect(keptGuest.map(\.hidden) == [false])
+        if edit == .delete {
+            #expect(result.added.isEmpty)
+            #expect(result.unusable == names)
+            #expect(saved.count == 1)
+        } else if edit == .renameVisible {
+            #expect(result.added == ["Dana": 1, "dana": 1])
+            #expect(result.unusable.isEmpty)
+            #expect(saved.map(\.name) == ["Reader", "Guest", "Dana", "dana"])
+            #expect(saved.map(\.hidden) == [false, false, false, false])
+        } else {
+            let expected = edit == .hideFirstImport ? ["Dana": 1, "Reader": 1] : ["Reader": 2]
+            #expect(result.added == expected)
+            #expect(result.unusable.isEmpty)
+            let prints = saved.filter { $0.name == "Reader" }
+            let count = edit == .hideFirstImport ? 2 : 3
+            #expect(prints.map(\.hidden) == Array(repeating: edit != .renameAndShow, count: count))
+        }
+    }
+
+    @Test("A merged speaker stays visible until all the recordings are explicitly hidden")
+    func mixedMergeKeepsGuestVisible() throws {
+        defer { try? FileManager.default.removeItem(at: file) }
+        let reader = SpeakerProfile(name: "Reader", embedding: [1, 0, 0])
+        let guest = SpeakerProfile(name: "Guest", embedding: [0, 1, 0])
+        var settings = AppSettings.default
+        settings.speakerProfiles = [reader, guest]
+        try SettingsStore(fileURL: file).save(settings)
+        let model = openModel()
+        model.setSpeakerHidden(true, named: reader.name)
+        model.renameProfile(id: reader.id, to: guest.name)
+        let merged = openModel()
+        let prints = merged.settings.speakerProfiles
+        #expect(prints.map(\.hidden) == [true, false])
+        #expect(SavedSpeaker.grouping(prints).map(\.isHidden) == [false])
+        #expect(HiddenVoice.window(reader.embedding, saved: prints) == .someoneElse)
+
+        merged.setSpeakerHidden(true, named: reader.name)
+        #expect(merged.settings.speakerProfiles == prints)
+        merged.setSpeakerHidden(true, named: guest.name)
+        let hidden = openModel().settings.speakerProfiles
+        #expect(hidden.map(\.hidden) == [true, true])
+        #expect(HiddenVoice.window(guest.embedding, saved: hidden) == .hidden)
+        merged.setSpeakerHidden(false, named: guest.name)
+        #expect(openModel().settings.speakerProfiles.map(\.hidden) == [false, false])
+    }
+}

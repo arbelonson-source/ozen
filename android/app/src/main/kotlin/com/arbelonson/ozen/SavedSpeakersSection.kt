@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -71,6 +72,9 @@ interface SpeakerBook {
 
     /** Every voice print of [name] is deleted, and the lines on screen stop showing the name. */
     fun removeSpeaker(name: String)
+
+    /** Applies the caption choice to every recording saved under [name]. */
+    fun setSpeakerHidden(name: String, hidden: Boolean) {}
 
     fun setSpeakerSeparation(threshold: Float)
 
@@ -127,41 +131,34 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked ->
         if (picked.isNotEmpty()) RecordingImports.start(speakers, picked)
     }
-    SettingsGroup(dividerInset = 56.dp) {
-        for (speaker in SavedSpeaker.grouping(profiles)) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("savedSpeaker:${speaker.name}").padding(start = 16.dp, end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Icon(Icons.Rounded.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable(onClickLabel = tr("שינוי שם", "Rename"), role = Role.Button) { renaming = speaker.name }
-                            .heightIn(min = 48.dp)
-                            .padding(vertical = 8.dp),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(speaker.name, style = MaterialTheme.typography.bodyLarge)
-                        // Voices saved before the September 2026 voice model are
-                        // never matched again, silently.
-                        if (speakers.needsNewRecording(speaker)) {
-                            Text(
-                                tr("נשמר בגרסה ישנה ולכן לא מזוהה. כדי לתקן, בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "Saved by an older version and not recognized. To fix: “Add speaker” with the same name."),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cautionOrange(),
-                            )
-                        }
-                    }
-                    // Whose: a screen reader otherwise hears "Delete" once per person. The word
-                    // on the button has no semantics of its own, or it was said again after the name.
-                    val deleteWho = tr("מחיקת %1", "Delete %1", listOf(speaker.name))
-                    TextButton(onClick = { removing = speaker.name }, modifier = Modifier.semantics { contentDescription = deleteWho }) { Text(tr("מחיקה", "Delete"), Modifier.clearAndSetSemantics {}) }
+    if (profiles.isNotEmpty()) {
+        val usableIDs = remember(profiles) {
+            profiles.filter { profile ->
+                // Match HiddenVoiceGate. A zero, non-finite or overflowing print has no usable direction.
+                val norm = profile.embedding.fold(0f) { sum, sample -> sum + sample * sample }
+                norm > 0f && norm.isFinite()
+            }.mapTo(HashSet()) { it.id }
+        }
+        SettingsGroup {
+            for (speaker in SavedSpeaker.grouping(profiles)) {
+                item {
+                    SavedSpeakerControls(
+                        speaker, speakers,
+                        usablePrints = speaker.copy(profileIDs = speaker.profileIDs.filter { it in usableIDs }),
+                        onRename = { renaming = speaker.name },
+                        onDelete = { removing = speaker.name },
+                    )
                 }
             }
         }
+        Footnote(
+            tr(
+                "כשהאפשרות מופעלת, הכתוביות מתעכבות מעט בזמן זיהוי הקול. הזיהוי עלול לטעות.",
+                "When this is on, captions wait briefly for a voice match. Ozen can mistake one voice for another.",
+            ),
+        )
+    }
+    SettingsGroup(dividerInset = 56.dp) {
         item { SettingRow(tr("הוספת דובר", "Add speaker"), icon = Icons.Rounded.PersonAdd, onClick = onAdd) }
         item {
             SettingRow(
@@ -216,6 +213,67 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
                 ) { Text(tr("מחיקה", "Delete"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text(tr("ביטול", "Cancel")) } },
+        )
+    }
+}
+
+@Composable
+private fun SavedSpeakerControls(
+    speaker: SavedSpeaker,
+    speakers: SpeakerBook,
+    usablePrints: SavedSpeaker,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val name = speaker.name
+    // A valid old print and an empty current print cannot stand in for one usable current print.
+    val needsRecording = usablePrints.profileIDs.isEmpty() || speakers.needsNewRecording(usablePrints)
+    val largeText = LocalDensity.current.fontScale > LARGEST_ORDINARY_FONT_SCALE
+    val deleteWho = tr("מחיקת %1", "Delete %1", listOf(name))
+    val delete: @Composable () -> Unit = {
+        TextButton(onClick = onDelete, modifier = Modifier.semantics { contentDescription = deleteWho }) {
+            Text(tr("מחיקה", "Delete"), Modifier.clearAndSetSemantics {})
+        }
+    }
+    Column(Modifier.testTag("savedSpeaker:$name")) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (!largeText) Icon(Icons.Rounded.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Column(
+                modifier = Modifier.weight(1f)
+                    .clickable(onClickLabel = tr("שינוי שם", "Rename"), role = Role.Button, onClick = onRename)
+                    .heightIn(min = 48.dp)
+                    .padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(name, style = MaterialTheme.typography.titleMedium)
+                if (needsRecording) {
+                    Text(
+                        if (speakers.needsNewRecording(speaker)) {
+                            tr("נשמר בגרסה ישנה ולכן לא מזוהה. כדי לתקן, בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "Saved by an older version and not recognized. To fix: “Add speaker” with the same name.")
+                        } else {
+                            tr("כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.", "To be recognized by name again, their voice needs to be recorded again.")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cautionOrange(),
+                    )
+                }
+            }
+            if (!largeText) delete()
+        }
+        if (largeText) Row(Modifier.align(Alignment.End).padding(end = 8.dp)) { delete() }
+        val hide = tr("לא להציג בכתוביות את המילים של האדם הזה", "Don't caption this person")
+        SettingSwitchRow(
+            title = hide,
+            checked = speaker.isHidden,
+            onCheckedChange = { hidden ->
+                if (!hidden || !needsRecording) speakers.setSpeakerHidden(name, hidden)
+            },
+            modifier = Modifier.testTag("hideSpeaker:$name").semantics { contentDescription = "$name — $hide" },
+            enabled = !needsRecording || speaker.isHidden,
         )
     }
 }

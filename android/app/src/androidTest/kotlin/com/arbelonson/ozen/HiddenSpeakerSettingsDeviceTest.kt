@@ -1,0 +1,214 @@
+package com.arbelonson.ozen
+
+import android.net.Uri
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.SavedSpeaker
+import com.arbelonson.ozen.core.SettingsStore
+import com.arbelonson.ozen.core.SpeakerProfile
+import com.arbelonson.ozen.core.UILanguage
+import com.arbelonson.ozen.ui.OzenTheme
+import java.io.File
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class HiddenSpeakerSettingsDeviceTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    @get:Rule
+    val work = TemporaryFolder(context.cacheDir)
+
+    private fun profile(name: String, index: Int, length: Int = 512) =
+        SpeakerProfile(name = name, embedding = FloatArray(length).apply { this[index] = 1f })
+
+    private fun settings() = SettingsHolder(SettingsStore(File(work.root, "settings.json")))
+
+    private fun save(vararg profiles: SpeakerProfile) {
+        assertTrue(settings().changeAndSave { it.speakerProfiles = profiles.toList() })
+    }
+
+    private fun recording(name: String, clip: String): Uri {
+        val samples = DeviceClips.asset(clip)
+        val file = work.newFile(name)
+        DeviceClips.writeWav(file, samples + samples + samples)
+        return Uri.fromFile(file)
+    }
+
+    private fun withSpeakers(test: (CaptionSession, SettingsHolder) -> Unit) {
+        val holder = settings()
+        val previous = Localization.language
+        val session = compose.runOnUiThread {
+            CaptionSession(
+                context, holder,
+                HomeServerCodeStore(File(work.root, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work.root, "keys"), KeystoreCodeCipher()),
+                ClipAudio(FloatArray(0)),
+                modelFolder = File(work.root, "models"),
+                historyFolder = File(work.root, "history"),
+                journalFile = File(work.root, "journal"),
+                problemAudioFolder = File(work.root, "audio"),
+            )
+        }
+        try {
+            compose.runOnUiThread {
+                Localization.language = UILanguage.English
+                compose.activity.setContent {
+                    val current by holder.current.collectAsState()
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                        OzenTheme(dark = false) {
+                            Column(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
+                                SavedSpeakersSection(current.speakerProfiles, session, onAdd = {})
+                            }
+                        }
+                    }
+                }
+            }
+            test(session, holder)
+        } finally {
+            compose.runOnUiThread {
+                compose.activity.setContent {}
+                Localization.language = previous
+                session.close()
+            }
+            assertTrue(holder.waitForWrites())
+        }
+    }
+
+    private fun hide(name: String) = compose.onNodeWithTag("hideSpeaker:$name")
+        .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+        .assert(hasContentDescription("$name — Don't caption this person"))
+
+    @Test
+    fun oneSwitchCoversEveryPrintAndRemembersBothChoicesAcrossSessions() {
+        val first = profile("Dana", 0)
+        val guest = profile("Dani", 1)
+        val second = profile("Dana", 2)
+        save(first, guest, second)
+        val hidden = listOf(first.copy(hidden = true), guest, second.copy(hidden = true))
+        withSpeakers { _, holder ->
+            hide("Dani").assertIsOff()
+            hide("Dana").assertIsOff().assertIsEnabled().assertHasClickAction().performClick()
+            hide("Dana").assertIsOn()
+            hide("Dani").assertIsOff()
+            assertEquals(hidden, holder.current.value.speakerProfiles)
+        }
+        withSpeakers { _, holder ->
+            assertEquals(hidden, holder.current.value.speakerProfiles)
+            hide("Dani").assertIsOff()
+            hide("Dana").assertIsOn().performClick()
+            hide("Dana").assertIsOff()
+        }
+        assertEquals(listOf(first, guest, second), settings().current.value.speakerProfiles)
+    }
+
+    @Test
+    fun aLegacyPrintCanBeUnhiddenButHidingNeedsARecognizableVoice() {
+        save(
+            profile("Dana", 0, 192).copy(hidden = true),
+            profile("Dani", 1, 192),
+            SpeakerProfile(name = "Noa", embedding = FloatArray(512)),
+            SpeakerProfile(name = "Oren", embedding = FloatArray(512)),
+            profile("Oren", 2, 192),
+        )
+        withSpeakers { _, _ ->
+            hide("Dani").assertIsOff().assertIsNotEnabled()
+            hide("Noa").assertIsOff().assertIsNotEnabled()
+            hide("Oren").assertIsOff().assertIsNotEnabled()
+            hide("Dana").assertIsOn().assertIsEnabled().performClick()
+            hide("Dana").assertIsOff().assertIsNotEnabled()
+        }
+        assertTrue(settings().current.value.speakerProfiles.none { it.hidden })
+    }
+
+    @Test
+    fun anImportedPrintStaysHiddenThroughRenameUntilJoinedWithAVisiblePerson() {
+        save(profile("Dana", 0).copy(hidden = true), profile("Guest", 1))
+        val recording = recording("DANA 2.wav", "speakerA_clip1.wav")
+        withSpeakers { session, holder ->
+            val result = runBlocking {
+                withContext(Dispatchers.Main) { session.addRecordings(listOf(recording)) }
+            }
+            assertEquals(mapOf("Dana" to 1), result.added)
+            hide("Dana").assertIsOn()
+            compose.runOnIdle { session.renameSpeaker("Dana", "Reader") }
+            hide("Reader").assertIsOn()
+            val renamed = holder.current.value.speakerProfiles.filter { it.name == "Reader" }
+            assertEquals(2, renamed.size)
+            assertTrue(renamed.all { it.hidden })
+            compose.runOnIdle { session.renameSpeaker("Reader", "Guest") }
+            hide("Guest").assertIsOff()
+            compose.onNodeWithTag("hideSpeaker:Reader").assertDoesNotExist()
+        }
+        val merged = SavedSpeaker.grouping(settings().current.value.speakerProfiles).single()
+        assertEquals("Guest", merged.name)
+        assertEquals(3, merged.profileIDs.size)
+        assertTrue(!merged.isHidden)
+    }
+
+    @Test
+    fun renamingAndDeletingHiddenPeopleDuringImportCannotBringTheirOldNamesBack() {
+        val dana = profile("Dana", 0).copy(hidden = true)
+        save(dana, profile("Noa", 1).copy(hidden = true))
+        val recordings = listOf(recording("DANA 2.wav", "speakerA_clip1.wav"), recording("Noa.wav", "speakerB_clip1.wav"))
+        withSpeakers { session, _ ->
+            val result = runBlocking(Dispatchers.Main) {
+                // Run up to the first file read. Both edits happen before the import resumes on Main.
+                val importing = async(start = CoroutineStart.UNDISPATCHED) { session.addRecordings(recordings) }
+                assertTrue(importing.isActive)
+                session.renameSpeaker("Dana", "Reader")
+                session.removeSpeaker("Noa")
+                importing.await()
+            }
+            assertEquals(mapOf("Reader" to 1), result.added)
+            assertEquals(listOf("Noa.wav"), result.unusable)
+            hide("Reader").assertIsOn()
+        }
+        val saved = settings().current.value.speakerProfiles
+        assertEquals(listOf("Reader", "Reader"), saved.map { it.name })
+        assertEquals(dana.id, saved.first().id)
+        assertTrue(saved.all { it.hidden })
+    }
+}

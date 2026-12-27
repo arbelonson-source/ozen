@@ -69,7 +69,7 @@ public final class LiveCaptionViewModel {
     }
     func seedSavedVoicesForScreenshots(_ names: [String]) {
         settings.speakerProfiles = names.enumerated().map { SpeakerProfile(name: $0.element, embedding: [0, 0, Float($0.offset + 1)]) }
-        persist()
+        speakerProfilesChanged()
     }
     func seedSpokenLanguageForScreenshots(_ language: UILanguage, model: String? = nil) {
         settings.spokenLanguage = language
@@ -524,6 +524,7 @@ public final class LiveCaptionViewModel {
         for profile in settings.speakerProfiles {
             pipeline.enroll(profile: profile)
         }
+        pipeline.setSpeakerProfiles(settings.speakerProfiles)
         audioManager?.onInterruption = { [weak self] began in
             self?.systemInterruptionChanged(began: began)
         }
@@ -2903,6 +2904,19 @@ public final class LiveCaptionViewModel {
 
     // MARK: - Speakers
 
+    public func setSpeakerHidden(_ hidden: Bool, named name: String) {
+        guard settings.speakerProfiles.contains(where: { $0.name == name && $0.hidden != hidden }) else { return }
+        for index in settings.speakerProfiles.indices where settings.speakerProfiles[index].name == name {
+            settings.speakerProfiles[index].hidden = hidden
+        }
+        speakerProfilesChanged()
+    }
+
+    private func speakerProfilesChanged() {
+        pipeline.setSpeakerProfiles(settings.speakerProfiles)
+        persist()
+    }
+
     /// Records `seconds` of the person talking and saves them as a named
     /// profile. Returns false if the recording was too short/quiet to get
     /// a usable voice print.
@@ -2914,6 +2928,7 @@ public final class LiveCaptionViewModel {
     }
 
     public func enroll(name: String, seconds: Double, onProgress: @MainActor (Double) -> Void) async -> Bool {
+        let original = recordingSpeaker(for: name, among: recordingSpeakers)
         var heardItAll = false
         let samples = await pipeline.captureEnrollmentSamples(seconds: seconds) { fraction in
             heardItAll = fraction >= 1
@@ -2927,7 +2942,7 @@ public final class LiveCaptionViewModel {
         guard let embedding = await pipeline.embeddingInBackground(forEnrollmentSamples: samples),
               heardItAll || !Task.isCancelled
         else { return false }
-        return save(name: name, embedding: embedding)
+        return saveRecording(name: name, embedding: embedding, original: original) != nil
     }
 
     /// Voice memos opened from Files: each recording becomes one more voice
@@ -2940,23 +2955,30 @@ public final class LiveCaptionViewModel {
         load: @escaping @Sendable (URL) -> [Float]? = { AudioFileSamples.load($0) }
     ) async -> RecordingImport.Result {
         var result = RecordingImport.Result()
+        var speakers = recordingSpeakers
         for url in urls {
             let fileName = url.lastPathComponent
             guard let name = RecordingImport.personName(fromFileName: fileName) else {
                 result.unusable.append(fileName)
                 continue
             }
+            let original = recordingSpeaker(for: name, among: speakers)
             let scoped = url.startAccessingSecurityScopedResource()
             let samples = await Task.detached(priority: .userInitiated) { load(url) }.value
             if scoped { url.stopAccessingSecurityScopedResource() }
             guard let samples,
-                  let embedding = await pipeline.embeddingInBackground(forEnrollmentSamples: samples)
+                  let embedding = await pipeline.embeddingInBackground(forEnrollmentSamples: samples),
+                  let saved = saveRecording(name: name, embedding: embedding, original: original)
             else {
                 result.unusable.append(fileName)
                 continue
             }
-            _ = save(name: name, embedding: embedding)
-            result.added[name, default: 0] += 1
+            // A speaker added by the first file can be hidden and renamed
+            // while the next recording of the same person is loading.
+            if original == nil || (original?.name != name && saved.name == name) {
+                speakers += SavedSpeaker.grouping([saved])
+            }
+            result.added[saved.name, default: 0] += 1
         }
         return result
     }
@@ -2964,15 +2986,43 @@ public final class LiveCaptionViewModel {
     @discardableResult
     public func enroll(name: String, samples: [Float]) -> Bool {
         guard let embedding = pipeline.embedding(forEnrollmentSamples: samples) else { return false }
-        return save(name: name, embedding: embedding)
+        return saveRecording(name: name, embedding: embedding) != nil
     }
 
-    private func save(name: String, embedding: [Float]) -> Bool {
-        let profile = SpeakerProfile.another(of: name, embedding: embedding, among: settings.speakerProfiles)
+    private var recordingSpeakers: [SavedSpeaker] {
+        SavedSpeaker.grouping(settings.speakerProfiles)
+    }
+
+    // “mom 2.m4a” belongs to hidden “Mom” unless the spelling could
+    // refer to another saved person. Exact names always keep their choice.
+    private func recordingSpeaker(for name: String, among speakers: [SavedSpeaker]) -> SavedSpeaker? {
+        if let exact = speakers.first(where: { $0.name == name }) { return exact }
+        let matches = speakers.filter { SavedPersonMerge.isSamePerson($0.name, name) }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    private func saveRecording(name: String, embedding: [Float], original: SavedSpeaker? = nil) -> SpeakerProfile? {
+        let speakers = recordingSpeakers
+        let current = original.flatMap { person in
+            let ids = Set(person.profileIDs)
+            return speakers.first { !ids.isDisjoint(with: $0.profileIDs) }
+        }
+        // Follow the person if hiding was on at either end of the wait.
+        // Ordinary recordings still take their spelling from the file.
+        let destination: String
+        if original?.isHidden == true || current?.isHidden == true {
+            guard let current else { return nil }
+            destination = current.name
+        } else if let match = recordingSpeaker(for: name, among: speakers), match.isHidden {
+            destination = match.name
+        } else {
+            destination = name
+        }
+        let profile = SpeakerProfile.another(of: destination, embedding: embedding, among: settings.speakerProfiles)
         pipeline.enroll(profile: profile)
         settings.speakerProfiles.append(profile)
-        persist()
-        return true
+        speakerProfilesChanged()
+        return profile
     }
 
     /// The "who is this?" flow: tag an already-inferred cluster by name
@@ -3021,7 +3071,7 @@ public final class LiveCaptionViewModel {
             if oldName != name { renamePerson(from: oldName, to: name) }
         } else {
             settings.speakerProfiles.append(.another(of: name, embedding: voice, among: settings.speakerProfiles))
-            persist()
+            speakerProfilesChanged()
             speakerLabelsChanged()
         }
         return true
@@ -3049,15 +3099,14 @@ public final class LiveCaptionViewModel {
     public func removeSpeaker(named name: String) {
         guard settings.speakerProfiles.contains(where: { $0.name == name }) else { return }
         settings.speakerProfiles.removeAll { $0.name == name }
-        persist()
         pipeline.forgetSpeakerName(name)
+        speakerProfilesChanged()
         speakerLabelsChanged()
     }
 
     public func removeProfile(id: UUID) {
         guard let removed = settings.speakerProfiles.first(where: { $0.id == id }) else { return }
         settings.speakerProfiles.removeAll { $0.id == id }
-        persist()
         // Another saved profile may share the name; only forget it when
         // nobody by that name is left.
         if !settings.speakerProfiles.contains(where: { $0.name == removed.name }) {
@@ -3065,6 +3114,7 @@ public final class LiveCaptionViewModel {
         } else {
             pipeline.forgetProfile(id: removed.id)
         }
+        speakerProfilesChanged()
         speakerLabelsChanged()
     }
 
@@ -3103,6 +3153,7 @@ public final class LiveCaptionViewModel {
         // renamed, lines matched to the person's other prints kept the old
         // spelling while the saved list showed the new one.
         pipeline.renameSpeakers(named: oldName, to: newName)
+        pipeline.setSpeakerProfiles(settings.speakerProfiles)
         speakerLabelsChanged()
         historyWriter.renameSpeakerInBackground(from: oldName, to: newName)
     }

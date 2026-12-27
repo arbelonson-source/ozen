@@ -152,7 +152,9 @@ import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.PhoneSound
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.RecordingIntent
+import com.arbelonson.ozen.core.SavedSpeaker
 import com.arbelonson.ozen.core.SoundAlert
+import com.arbelonson.ozen.core.SpeakerProfile
 import com.arbelonson.ozen.core.SpokenLanguageNote
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.TranscriptionEngineKind
@@ -757,7 +759,7 @@ private fun OzenApp(
                                 wordFixes = current.wordFixes,
                                 onNameSpeaker = app.captions::nameSpeaker,
                                 savedPersonRenamed = app.captions::savedPersonRenamed,
-                                savedSpeakerNames = { app.captions.savedSpeakerNames },
+                                speakerProfiles = current.speakerProfiles,
                                 speakerNameOf = app.captions::speakerNameOf,
                                 onAskToRepeat = {
                                     repeatSilentNotice = if (app.captions.askToRepeat()) context.getSystemService(AudioManager::class.java)?.let(VoiceNotice::silentMedia) else null
@@ -1059,7 +1061,7 @@ private fun CaptionScreen(
     wordFixes: List<WordFix>,
     onNameSpeaker: (line: UUID, name: String, onlyThisLine: Boolean) -> Boolean,
     savedPersonRenamed: (line: UUID, name: String) -> String?,
-    savedSpeakerNames: () -> List<String>,
+    speakerProfiles: List<SpeakerProfile>,
     speakerNameOf: (line: UUID) -> String?,
     onAskToRepeat: (() -> Unit)?,
     onSay: () -> Unit,
@@ -1223,10 +1225,15 @@ private fun CaptionScreen(
         naming = line.id
     }
     naming?.let { id ->
+        val (savedNames, hiddenNames) = remember(speakerProfiles) {
+            val people = SavedSpeaker.grouping(speakerProfiles)
+            people.map { it.name } to people.filter { it.isHidden }.mapTo(mutableSetOf()) { it.name }
+        }
         NameSpeakerDialog(
             namingText,
             hasVoice = namingHasVoice,
-            savedNames = remember(id) { savedSpeakerNames() },
+            savedNames = savedNames,
+            hiddenNames = hiddenNames,
             renames = { name -> savedPersonRenamed(id, name) },
             currentName = { speakerNameOf(id) },
             languageCode = namingLanguage ?: languageCode,
