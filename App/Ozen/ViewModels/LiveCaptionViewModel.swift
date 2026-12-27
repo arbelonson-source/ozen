@@ -68,7 +68,7 @@ public final class LiveCaptionViewModel {
         homeServerAnswered(address: settings.homeServerAddress, release: "v0.1.0")
     }
     func seedSavedVoicesForScreenshots(_ names: [String]) {
-        settings.speakerProfiles = names.enumerated().map { SpeakerProfile(name: $0.element, embedding: [0, 0, Float($0.offset + 1)]) }
+        settings.speakerProfiles = names.enumerated().map { pipeline.speakerForScreenshots($0.element, index: $0.offset) }
         speakerProfilesChanged()
     }
     func seedSpokenLanguageForScreenshots(_ language: UILanguage, model: String? = nil) {
@@ -329,6 +329,9 @@ public final class LiveCaptionViewModel {
     private struct ClosedHistorySession {
         let id: UUID
         let lines: Range<Int>
+        // A line still changing when saving stopped may now contain private
+        // words. A later star or rename can only save its public prefix.
+        var publicPrefixes: [UUID: TranscriptSegment]
         let startedAt: TimeInterval
         let endedAt: TimeInterval?
         let engine: TranscriptionEngineKind
@@ -1601,7 +1604,7 @@ public final class LiveCaptionViewModel {
         let segments = pipeline.segments
         let lines = session.lines.clamped(to: segments.indices)
         let record = TranscriptSessionRecord.make(
-            from: Array(segments[lines]),
+            from: Self.historyLines(segments, in: lines, excluding: pipeline.historyExcludedIDs, prefixes: session.publicPrefixes),
             speakerName: { [pipeline] in pipeline.displayName(for: $0) },
             id: session.id,
             startedAt: session.startedAt,
@@ -2276,7 +2279,11 @@ public final class LiveCaptionViewModel {
             // after it; switched back on, saving starts with the next line.
             // Without this, the next save after switching it back on wrote
             // every line said while it was off.
-            closeHistorySession(endedAt: currentHistorySegments.map(\.lastUpdateTimestamp).max())
+            let lines = newValue ? [] : currentHistorySegments
+            var prefixes: [UUID: TranscriptSegment] = [:]
+            for line in lines where !line.isSettled { prefixes[line.id] = line }
+            closeHistorySession(endedAt: lines.map(\.lastUpdateTimestamp).max(), publicPrefixes: prefixes)
+            pipeline.excludePendingFromHistory()
             settings.saveHistory = newValue
             persist()
         }
@@ -2692,7 +2699,12 @@ public final class LiveCaptionViewModel {
         guard let fixed = WordFixes.normalized([fix]).first else { return .lineChanged }
         defer { refreshSavingTrouble() }
         if pipeline.segments.contains(where: { $0.id == lineID }) {
-            guard let text = pipeline.correctWord(inSegment: lineID, with: fixed) else { return .lineChanged }
+            guard var text = pipeline.correctWord(inSegment: lineID, with: fixed) else { return .lineChanged }
+            if let index = closedHistorySessions.lastIndex(where: { $0.publicPrefixes[lineID] != nil }),
+               let prefix = closedHistorySessions[index].publicPrefixes[lineID] {
+                text = WordFixes.apply([fixed], to: prefix.text)
+                closedHistorySessions[index].publicPrefixes[lineID]?.text = text
+            }
             correctedLine(lineID, text: text)
             if let sessionID {
                 historyWriter.replaceTextNow(sessionID: sessionID, segmentID: lineID, text: text)
@@ -3230,9 +3242,11 @@ public final class LiveCaptionViewModel {
         guard settings.saveHistory else { return }
         let lines = pipeline.segments
         let offset = min(historySegmentOffset, lines.count)
+        let excluded = pipeline.historyExcludedIDs
         // After a conversation break the next conversation starts at its
         // first line, not at the moment the break was noticed.
-        guard let startedAt = ConversationBreak.start(listeningSince: historySessionStartedAt, firstLineAt: lines[offset...].first?.startTimestamp)
+        let first = lines[offset...].first { !excluded.contains($0.id) }
+        guard let startedAt = ConversationBreak.start(listeningSince: historySessionStartedAt, firstLineAt: first?.startTimestamp)
         else { return }
         // A save after captions stopped (going to the background, a star,
         // a name, Clear, a start that failed) keeps the end the stop wrote.
@@ -3263,7 +3277,7 @@ public final class LiveCaptionViewModel {
         let zone = TimeZone.current.identifier
         let record: @Sendable () -> TranscriptSessionRecord = {
             TranscriptSessionRecord.make(
-                from: offset == 0 ? lines : Array(lines[offset...]),
+                from: Self.historyLines(lines, in: offset..<lines.count, excluding: excluded),
                 speakerName: { names($0) },
                 id: id,
                 startedAt: startedAt,
@@ -3428,7 +3442,8 @@ public final class LiveCaptionViewModel {
     }
 
     private func conversationID(holdingLineAt index: Int) -> UUID? {
-        guard pipeline.segments.indices.contains(index) else { return nil }
+        guard pipeline.segments.indices.contains(index),
+              !pipeline.historyExcludedIDs.contains(pipeline.segments[index].id) else { return nil }
         if index >= historySegmentOffset { return historySessionID }
         return closedHistorySessions.last(where: { $0.lines.contains(index) })?.id
     }
@@ -3472,10 +3487,23 @@ public final class LiveCaptionViewModel {
         historySessionStartedAt = nil
     }
 
+    // Session boundaries are screen indices. Slice before filtering so a
+    // late private caption can't shift a public line into another session.
+    private nonisolated static func historyLines(
+        _ segments: [TranscriptSegment], in range: Range<Int>, excluding excluded: Set<UUID>,
+        prefixes: [UUID: TranscriptSegment] = [:]
+    ) -> [TranscriptSegment] {
+        if excluded.isEmpty && prefixes.isEmpty { return range == segments.indices ? segments : Array(segments[range]) }
+        return segments[range].compactMap { line in
+            if let prefix = prefixes[line.id] { return prefix }
+            return excluded.contains(line.id) ? nil : line
+        }
+    }
+
     private var currentHistorySegments: [TranscriptSegment] {
         let segments = pipeline.segments
-        guard historySegmentOffset > 0 else { return segments }
-        return Array(segments.dropFirst(min(historySegmentOffset, segments.count)))
+        let offset = min(historySegmentOffset, segments.count)
+        return Self.historyLines(segments, in: offset..<segments.count, excluding: pipeline.historyExcludedIDs)
     }
 
     /// Closes the saved conversation after a long quiet stretch, so the
@@ -3493,13 +3521,14 @@ public final class LiveCaptionViewModel {
     /// line. Its lines stay on screen, and a star or a name given to one
     /// of them later still reaches its file. A conversation had while
     /// saving was off is never saved, then or later.
-    private func closeHistorySession(endedAt: TimeInterval?) {
+    private func closeHistorySession(endedAt: TimeInterval?, publicPrefixes: [UUID: TranscriptSegment] = [:]) {
         if settings.saveHistory {
             persistHistory(ended: true, endedAt: endedAt)
             if let startedAt = historyConversationStart {
                 closedHistorySessions.append(ClosedHistorySession(
                     id: historySessionID,
                     lines: historySegmentOffset..<pipeline.segments.count,
+                    publicPrefixes: publicPrefixes,
                     startedAt: startedAt,
                     endedAt: endedAt,
                     engine: transcribingSettings.engine,

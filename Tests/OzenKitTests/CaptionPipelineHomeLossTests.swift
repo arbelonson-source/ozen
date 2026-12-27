@@ -250,6 +250,65 @@ struct CaptionPipelineHomeLossTests {
         #expect(pipeline.segments.map(\.text) == (reader ? [] : [text]))
     }
 
+    enum AfterReader: CaseIterable, Sendable {
+        case guest, clearThenGuest, clearThenSilence
+    }
+
+    @Test("Clear keeps earlier speech out of the phone replay without losing the next guest",
+          arguments: [true, false], AfterReader.allCases)
+    func clearBeforeHomeLoss(hideReader: Bool, afterReader: AfterReader) async throws {
+        let home = FakeEngine(kind: .homeServer)
+        let phone = FakeEngine(kind: .whisperKit)
+        phone.reportsSpeechPositions = true
+        let (pipeline, audio, _) = makePipeline(engines: [.homeServer: home, .whisperKit: phone])
+        defer { pipeline.stop() }
+        var settings = homeSettings
+        if hideReader {
+            settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        }
+        await pipeline.start(settings: settings)
+        audio.push([Float](repeating: -0.25, count: 24_000))
+        try #require(await eventually { home.samplesSeen.count == 24_000 })
+        let first = "We can meet at noon"
+        home.emit(TranscriptToken(
+            utteranceID: UUID(), text: first, isFinal: true, timestamp: 1_000,
+            speechStartSample: 0, speechEndSample: 24_000
+        ))
+        try #require(await eventually { pipeline.segments.map(\.text) == [first] })
+
+        let reader = [Float](repeating: 0.5, count: 24_000)
+        audio.push(reader)
+        audio.push(reader)
+        try #require(await eventually { home.samplesSeen.count == 72_000 })
+        home.emit(TranscriptToken(
+            utteranceID: UUID(), text: "Avi is arriving", isFinal: false, timestamp: 1_000,
+            speechStartSample: 24_000, speechEndSample: 72_000
+        ))
+        try #require(await eventually { pipeline.stats.tokensReceived == 2 })
+        if afterReader != .guest {
+            pipeline.clearTranscript()
+            #expect(pipeline.segments.isEmpty)
+        }
+        let tail = [Float](repeating: afterReader == .clearThenSilence ? 0 : -0.5, count: 24_000)
+        audio.push(tail)
+        try #require(await eventually { home.samplesSeen.count == 96_000 })
+        await lose(home, pipeline)
+
+        // The first live chunk marks the end even when the replay is empty.
+        audio.push([Float](repeating: 0.75, count: 1_600))
+        try #require(await eventually { phone.samplesSeen.contains(0.75) })
+        let heard = phone.samplesSeen
+        let live = try #require(heard.firstIndex(of: 0.75))
+        let expected: [Float] = switch afterReader {
+        case .guest: home.samplesSeen
+        case .clearThenGuest: tail
+        case .clearThenSilence: []
+        }
+        #expect(live == expected.count)
+        let matches = heard[..<live].elementsEqual(expected)
+        #expect(matches)
+    }
+
     @Test("a stretch with no speech in it is not replayed")
     func silenceIsNotReplayed() async {
         let (pipeline, audio, home, phone) = rig()
@@ -410,6 +469,75 @@ struct CaptionPipelineHomeLossTests {
     func replayBufferIsBounded() {
         #expect(CaptionPipeline.replayBufferLimit(replaySamples: 320_000) == 100 + AudioFanOut.defaultBufferLimit)
         #expect(CaptionPipeline.replayBufferLimit(replaySamples: 0) == AudioFanOut.defaultBufferLimit)
+    }
+
+    @Test("Clear during phone setup drops the old replay and keeps audio captured after the tap",
+          arguments: [true, false])
+    func clearDuringPhonePreparation(clear: Bool) async throws {
+        let (pipeline, audio, home, phone) = rig()
+        defer { pipeline.stop() }
+        await listen(pipeline, audio, home)
+        audio.push([Float](repeating: 0.25, count: 24_000))
+        try #require(await eventually { home.samplesSeen.count == 25_600 })
+        let gate = PrepareGate()
+        phone.prepareGate = gate
+        home.endStream(throwing: EngineUnavailability(kind: .homeServerUnreachable, detail: "gone"))
+        #expect(await eventually { phone.heldPrepares == 1 })
+
+        // The microphone is already recording while the phone model loads.
+        let before = [Float](repeating: 0.5, count: 1_600)
+        audio.push(before)
+        #expect(await eventually { pipeline.recentAudioSamples.last == 0.5 })
+        if clear { pipeline.clearTranscript() }
+        let after = [Float](repeating: -0.5, count: 24_000)
+        audio.push(after)
+        #expect(await eventually { pipeline.recentAudioSamples.last == -0.5 })
+        #expect(phone.samplesSeen.isEmpty)
+        await gate.open()
+
+        try #require(await eventually { pipeline.isCoveringForCloud && pipeline.phase.isListening })
+        let live = [Float](repeating: 0.75, count: 1_600)
+        audio.push(live)
+        try #require(await eventually { phone.samplesSeen.last == 0.75 })
+        let expected = (clear ? [] : home.samplesSeen + before) + after + live
+        let heard = phone.samplesSeen
+        #expect(heard.count == expected.count)
+        let matches = heard.elementsEqual(expected)
+        #expect(matches)
+    }
+
+    @Test("Clear while the phone sets up decoding cancels the selected replay before the first read",
+          arguments: [true, false])
+    func clearDuringDecodeProgressSetup(clear: Bool) async throws {
+        let (pipeline, audio, home, phone) = rig()
+        defer { pipeline.stop() }
+        await listen(pipeline, audio, home)
+        audio.push([Float](repeating: 0.25, count: 24_000))
+        try #require(await eventually { home.samplesSeen.count == 25_600 })
+
+        let gate = PrepareGate()
+        phone.reportsDecoding = true
+        phone.decodeProgressGate = gate
+        home.endStream(throwing: EngineUnavailability(kind: .homeServerUnreachable, detail: "gone"))
+        // With no early mic chunks, the first suspension in startingAudio
+        // is setDecodeProgress. Clear cannot rely on the sample count changing.
+        #expect(await eventually { pipeline.isCoveringForCloud && pipeline.phase == .startingAudio })
+        #expect(phone.samplesSeen.isEmpty)
+        if clear { pipeline.clearTranscript() }
+        let guest = [Float](repeating: -0.5, count: 24_000)
+        audio.push(guest)
+        #expect(await eventually { pipeline.recentAudioSamples.last == -0.5 })
+        await gate.open()
+
+        try #require(await eventually { pipeline.isCoveringForCloud && pipeline.phase.isListening })
+        let live = [Float](repeating: 0.75, count: 1_600)
+        audio.push(live)
+        try #require(await eventually { phone.samplesSeen.last == 0.75 })
+        let expected = (clear ? [] : home.samplesSeen) + guest + live
+        let heard = phone.samplesSeen
+        #expect(heard.count == expected.count)
+        let matches = heard.elementsEqual(expected)
+        #expect(matches)
     }
 
     @Test("stopping while the phone is taking over replays nothing")
