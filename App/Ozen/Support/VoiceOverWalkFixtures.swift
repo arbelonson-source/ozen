@@ -2,6 +2,7 @@
 import Foundation
 import SwiftUI
 import OzenKit
+import OzenPlatform
 
 @MainActor
 enum VoiceOverWalkFixtures {
@@ -17,6 +18,41 @@ enum VoiceOverWalkFixtures {
 
     static func logFocus(_ text: String) {
         log("focused: " + text)
+    }
+
+    static func logTime(_ event: String) {
+        log("at \(Int(Date().timeIntervalSince1970 * 1000)) ms: \(event)")
+    }
+
+    private static func footprintMegabytes() -> Double {
+        Double(DeviceMemory.footprintBytes() ?? 0) / 1_048_576
+    }
+
+    private static func seedLongLecture(into viewModel: LiveCaptionViewModel) {
+        guard let text = ProcessInfo.processInfo.environment["OZEN_LONG_LECTURE"], let lecture = try? LongLecture(recipe: Data(text.utf8)) else {
+            log("lecture: no recipe")
+            return
+        }
+        var record = lecture.record()
+        let shift = Date().timeIntervalSince1970 - 4 * 3_600 - record.startedAt
+        record.startedAt += shift
+        record.endedAt = record.endedAt.map { $0 + shift }
+        record.segments = record.segments.map { line in
+            var moved = line
+            moved.startTimestamp += shift
+            return moved
+        }
+        record.title = "Lecture seven fourteen"
+        _ = try? viewModel.historyStore.save(record)
+        log("lecture first: \(record.segments.first?.text ?? "")")
+        log("lecture last: \(record.segments.last?.text ?? "")")
+        log("lecture words: \(lecture.nearEndWord) \(lecture.absentWord)")
+        Task { @MainActor in
+            while !Task.isCancelled {
+                log(String(format: "memory MB: %.1f", footprintMegabytes()))
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
     }
 
     private static func log(_ entry: String) {
@@ -42,6 +78,9 @@ enum VoiceOverWalkFixtures {
         }
         if steps.contains("longHistory") {
             _ = try? viewModel.historyStore.save(longConversation())
+        }
+        if steps.contains("lectureHistory") {
+            seedLongLecture(into: viewModel)
         }
         if steps.contains("savedVoices") {
             viewModel.seedSavedVoicesForScreenshots([tr("דנה", "Dana"), tr("דנה אברהמי", "Dana Abrahami")])

@@ -15,7 +15,21 @@ public enum CaptionProblemText {
             ?? tr("המיקרופון לא מגיב", "The microphone isn’t responding")
     }
 
+    public static var microphoneSilent: String {
+        tr("אין צליל מהמיקרופון", "No sound from the microphone")
+    }
+
+    public static var checkMute: String {
+        tr("בדקו את המיקרופון או את מתג ההשתקה שלו", "Check the microphone or its mute switch")
+    }
+
     public static var transcriptionStopped: String { tr("התמלול נעצר", "Transcription stopped") }
+
+    public static var speechRecognitionBlocked: String { tr("זיהוי הדיבור חסום בטלפון הזה", "Speech recognition is blocked on this phone") }
+
+    public static var whoCanAllowSpeechRecognition: String {
+        tr("אשרו אותו ב״זמן מסך״, או בקשו ממי שמנהל את הטלפון", "Allow it in Screen Time, or ask whoever manages the phone")
+    }
 
     public static func languageNotAvailable(engine: TranscriptionEngineKind?, language: UILanguage) -> String {
         let name = engineName(engine)

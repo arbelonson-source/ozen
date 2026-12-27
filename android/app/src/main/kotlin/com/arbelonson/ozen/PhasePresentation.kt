@@ -162,6 +162,7 @@ class PhasePresentation private constructor(
         get() {
             val detail = detail ?: return null
             if (action == Action.None) return detail
+            if (action == Action.StopSpeaking) return detail.substringBefore(" · ")
             val hints = listOf(
                 tr("הקישו כדי להשהות", "Tap to pause"),
                 tr("הקישו כדי להמשיך", "Tap to continue"),
@@ -349,6 +350,10 @@ class PhasePresentation private constructor(
                     HomeServer.languageCoverDetail(coverDetail, spokenLanguage) != null ->
                     listening(HomeServer.languageCoverDetail(coverDetail, spokenLanguage)!!, Action.Pause)
 
+                coveringForCloud && coveredEngine == TranscriptionEngineKind.HomeServer &&
+                    coverReason == EngineUnavailability.Kind.HomeServerUnreachable && coverDetail == HomeServer.CODE_NOT_OPENED ->
+                    listening(HomeServer.codeNotOpenedTitle() + " · " + tr("הקישו כדי להשהות", "Tap to pause"), Action.Pause)
+
                 coveringForCloud && coveredEngine == TranscriptionEngineKind.HomeServer ->
                     listening(
                         tr("אין חיבור למחשב בבית, ממשיכים בזיהוי שבטלפון · הקישו כדי להשהות", "Can’t reach the home computer, so the phone carries on by itself · Tap to pause"),
@@ -479,15 +484,17 @@ class PhasePresentation private constructor(
             ) {
                 // Without the phone's own model nothing can cover for the
                 // computer, so the way out is a backup, not another retry.
+                val backupDetail = if (scheduledRetry != null) {
+                    tr("מנסים שוב אוטומטית · הקישו כדי להוסיף גיבוי בטלפון", "Trying again on its own · Tap to add a backup on the phone")
+                } else if (HomeServer.answeredWrongly(failure.engineUnavailability) || HomeServer.languageNotCovered(failure.engineUnavailability) || HomeServer.codeNotOpened(failure.engineUnavailability)) {
+                    tr("הקישו כדי להוסיף גיבוי בטלפון", "Tap to add a backup on the phone")
+                } else {
+                    HomeServer.unreachableBackupDetail()
+                }
                 result = PhasePresentation(
                     title = result.title,
-                    detail = if (scheduledRetry != null) {
-                        tr("מנסים שוב אוטומטית · הקישו כדי להוסיף גיבוי בטלפון", "Trying again on its own · Tap to add a backup on the phone")
-                    } else if (HomeServer.answeredWrongly(failure.engineUnavailability) || HomeServer.languageNotCovered(failure.engineUnavailability)) {
-                        tr("הקישו כדי להוסיף גיבוי בטלפון", "Tap to add a backup on the phone")
-                    } else {
-                        HomeServer.unreachableBackupDetail()
-                    },
+                    // A code that keeps not opening is the phone's own trouble: the restart advice stays beside the backup.
+                    detail = if (HomeServer.codeNotOpened(failure.engineUnavailability)) HomeServer.codeNotOpenedAdvice() + " · " + backupDetail else backupDetail,
                     systemImage = result.systemImage,
                     tint = PhaseTint.Attention,
                     isBusy = scheduledRetry != null,
@@ -770,6 +777,14 @@ class PhasePresentation private constructor(
                         systemImage = "globe",
                         tint = PhaseTint.Attention,
                         action = Action.OpenEngineSettings,
+                    )
+                } else if (HomeServer.codeNotOpened(engineFailure)) {
+                    PhasePresentation(
+                        title = HomeServer.codeNotOpenedTitle(),
+                        detail = HomeServer.codeNotOpenedAdvice() + " · " + tr("הקישו כדי לנסות שוב", "Tap to try again"),
+                        systemImage = "key",
+                        tint = PhaseTint.Attention,
+                        action = Action.Retry,
                     )
                 } else if (HomeServer.answeredWrongly(engineFailure)) {
                     PhasePresentation(

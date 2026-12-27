@@ -9,9 +9,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -23,20 +29,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Update
@@ -63,17 +70,18 @@ import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Spellcheck
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.NumberText
 import com.arbelonson.ozen.core.PhoneModelLanguage
+import com.arbelonson.ozen.ui.BesideOrUnder
 import com.arbelonson.ozen.ui.Chevron
 import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.OzenSpacing
@@ -88,64 +96,75 @@ import com.arbelonson.ozen.ui.TonalButton
 import com.arbelonson.ozen.ui.TrailingValue
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -163,7 +182,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -236,10 +255,13 @@ fun SettingsScreen(
     onScrolledToBackup: () -> Unit = {},
     phoneModels: PhoneModels? = null,
 ) {
-    val current by settings.current.collectAsStateWithLifecycle()
+    val current = settings.current.collectAsStateWithLifecycle().value
     val cloudKeyDraft = rememberSaveable(current.cloudProvider) { mutableStateOf("") }
-    val addressDraft = rememberSaveable(current.homeServerAddress) { mutableStateOf(current.homeServerAddress) }
-    val codeDraft = rememberSaveable { mutableStateOf("") }
+    val pairings by engineSettings.computerPairings.collectAsStateWithLifecycle()
+    val addressDraft = key(pairings) {
+        rememberSaveable(current.homeServerAddress) { mutableStateOf(current.homeServerAddress) }
+    }
+    val codeDraft = key(pairings) { rememberSaveable { mutableStateOf("") } }
     // As on the iPhone, what was typed but never saved with Done or its
     // button is kept as Settings closes instead of silently dropped.
     val closing = rememberCoroutineScope()
@@ -248,24 +270,38 @@ fun SettingsScreen(
     // rather than closing as if the cloud were set up.
     var keyNotStored by rememberSaveable { mutableStateOf(false) }
     var addressNotKept by rememberSaveable { mutableStateOf(false) }
+    var addressLost by rememberSaveable { mutableStateOf(true) }
+    var codeLost by rememberSaveable { mutableStateOf(false) }
     var keyAlsoLost by rememberSaveable { mutableStateOf(false) }
     val finishClosing: (Boolean) -> Unit = { withKey ->
         closing.launch {
             var addressKept = true
+            var codeKept = true
             var keyKept = true
             val typedCode = codeDraft.value
             val kept = engineSettings.saveUnsavedEntries(
                 if (withKey) cloudKeyDraft.value else "",
                 addressDraft.value,
                 typedCode,
+                target = current,
                 onStored = {
                     addressKept = it.addressKept
+                    codeKept = it.codeKept
                     // A code that is saved is not sent again on a retry, which would restart captions again.
                     if (it.codeStored && codeDraft.value == typedCode) codeDraft.value = ""
                 },
                 onKeyKept = { keyKept = it },
             )
-            if (kept) onClose() else if (!addressKept) { keyAlsoLost = !keyKept; addressNotKept = true } else keyNotStored = true
+            if (kept) {
+                onClose()
+            } else if (!addressKept || !codeKept) {
+                addressLost = !addressKept
+                codeLost = !codeKept
+                keyAlsoLost = !keyKept
+                addressNotKept = true
+            } else {
+                keyNotStored = true
+            }
         }
     }
     if (addressNotKept) {
@@ -273,8 +309,12 @@ fun SettingsScreen(
             onDismissRequest = { addressNotKept = false },
             title = { Text(SavingTroubleNotice.title) },
             text = {
-                val address = tr("הכתובת של המחשב בבית לא נשמרה בטלפון, ותיעלם אחרי הפעלה מחדש.", "The home computer’s address wasn’t kept on the phone, and will be lost after a restart.")
-                Text(if (keyAlsoLost) address + " " + tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again.") else address)
+                val lost = listOfNotNull(
+                    tr("הכתובת של המחשב בבית לא נשמרה בטלפון, ותיעלם אחרי הפעלה מחדש.", "The home computer’s address wasn’t kept on the phone, and will be lost after a restart.").takeIf { addressLost },
+                    tr("הקוד לא נשמר. נסו שוב.", "The code wasn’t saved. Try again.").takeIf { codeLost },
+                    tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again.").takeIf { keyAlsoLost },
+                )
+                Text(lost.joinToString(" "))
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -347,13 +387,18 @@ fun SettingsScreen(
     // Kept out here, so back from a page of its own Settings is where it was
     // left, not at its top again.
     val scroll = rememberScrollState()
+    val still = ReducedMotion.isOn()
     val shift = with(LocalDensity.current) { 30.dp.roundToPx() } * if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     AnimatedContent(
         targetState = page,
         transitionSpec = {
-            val way = if (targetState == SettingsPage.Main) -1 else 1
-            (fadeIn(tween(210, delayMillis = 90)) + slideInHorizontally(tween(300)) { way * shift }) togetherWith
-                (fadeOut(tween(90)) + slideOutHorizontally(tween(300)) { -way * shift })
+            if (still) {
+                (EnterTransition.None togetherWith ExitTransition.None).using(null)
+            } else {
+                val way = if (targetState == SettingsPage.Main) -1 else 1
+                (fadeIn(tween(210, delayMillis = 90)) + slideInHorizontally(tween(300)) { way * shift }) togetherWith
+                    (fadeOut(tween(90)) + slideOutHorizontally(tween(300)) { -way * shift })
+            }
         },
         label = "settings page",
     ) { shown ->
@@ -378,7 +423,7 @@ fun SettingsScreen(
             SettingsPage.Night -> NightAlertsScreen(current.soundAlerts.isEnabled, onSounds = { showingSounds = true }, onClose = { showingNight = false })
             SettingsPage.Main -> {
                 BackHandler(onBack = close)
-                SettingsPageFrame(tr("הגדרות", "Settings"), scroll = scroll, onClose = close, closeLabel = tr("סגירה", "Close")) {
+                MainSettingsFrame(scroll, close) {
                     DisplaySection(settings, current.display, current.engine)
                     AlertsSection(
                         current.keywordAlerts.count { it.isEnabled },
@@ -397,10 +442,12 @@ fun SettingsScreen(
                     LanguageSection(current.appLanguage, onAppLanguage)
                     EngineSection(engineSettings, current, onCellularDownloads, modelsOnPhone = phoneModels != null)
                     if (phoneModels != null) PhoneModelSection(current, phoneModels)
-                    AnimatedVisibility(current.engine == TranscriptionEngineKind.Cloud) {
+                    val reveal = if (still) EnterTransition.None else fadeIn(tween(180)) + expandVertically(tween(240), expandFrom = Alignment.Top)
+                    val hide = if (still) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(tween(180), shrinkTowards = Alignment.Top)
+                    AnimatedVisibility(current.engine == TranscriptionEngineKind.Cloud, enter = reveal, exit = hide) {
                         Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { CloudSection(engineSettings, current, cloudKeyDraft) }
                     }
-                    AnimatedVisibility(current.engine == TranscriptionEngineKind.HomeServer) {
+                    AnimatedVisibility(current.engine == TranscriptionEngineKind.HomeServer, enter = reveal, exit = hide) {
                         Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { HomeComputerSection(engineSettings, current, addressDraft, codeDraft, backup, scrollToBackup, onScrolledToBackup, onGuide = { showingGuide = true }) }
                     }
                     WordsSection(current.vocabulary.size, onOpen = { showingWords = true })
@@ -428,40 +475,177 @@ fun SettingsScreen(
 /** The pages Settings opens over itself. */
 private enum class SettingsPage { Main, Words, Diagnostics, Guide, Support, Sounds, ImportantWords, Enrollment, Night }
 
+// Index the headings actually on the page. The engine, language and text size
+// can all change the destination order or positions while Settings is open.
+private class SettingsSections {
+    val headings = mutableStateMapOf<String, LayoutCoordinates>()
+    var viewport: LayoutCoordinates? = null
+    var keyboardDestination by mutableStateOf<String?>(null)
+}
+
+private val LocalSettingsSections = staticCompositionLocalOf<SettingsSections?> { null }
+
+@Composable
+private fun Modifier.settingsAnchor(title: String): Modifier {
+    val sections = LocalSettingsSections.current ?: return this
+    DisposableEffect(sections, title) {
+        onDispose {
+            sections.headings.remove(title)
+            if (sections.keyboardDestination == title) sections.keyboardDestination = null
+        }
+    }
+    val anchor = onPlaced { sections.headings[title] = it }
+    if (sections.keyboardDestination != title || !LocalWindowInfo.current.isWindowFocused) return anchor
+
+    // Once the popup gives focus back, start Tab traversal here and immediately
+    // advance to the first control. Headings never stay in the regular Tab order.
+    val start = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(start) {
+        if (start.requestFocus(FocusDirection.Enter)) focus.moveFocus(FocusDirection.Next)
+        sections.keyboardDestination = null
+    }
+    return anchor.focusRequester(start).focusTarget()
+}
+
+@Composable
+private fun MainSettingsFrame(scroll: ScrollState, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val sections = remember { SettingsSections() }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Box(Modifier.weight(1f).onPlaced { sections.viewport = it }) {
+                CompositionLocalProvider(LocalSettingsSections provides sections) {
+                    SettingsPageFrame(tr("הגדרות", "Settings"), scroll, close, tr("סגירה", "Close"), content = content)
+                }
+            }
+            if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+                SettingsSectionMenu(sections, scroll)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionMenu(sections: SettingsSections, scroll: ScrollState) {
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    // On a tall screen several final sections can share the same scroll limit.
+    var bottomChoice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(scroll.canScrollForward) {
+        if (scroll.canScrollForward) bottomChoice = null
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Box {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .clickable(role = Role.Button) { open = true }
+                .padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.List, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Text(
+                tr("חלקי ההגדרות", "Settings sections"),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(Icons.Rounded.ExpandLess, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            val input = LocalInputModeManager.current
+            val destinations = sections.headings.filterValues { it.isAttached }.toList().sortedBy { it.second.positionInRoot().y }
+            val top = sections.viewport?.takeIf { it.isAttached }?.positionInRoot()?.y ?: 0f
+            val current = when {
+                !scroll.canScrollBackward -> 0
+                !scroll.canScrollForward -> destinations.indexOfFirst { it.first == bottomChoice }.takeIf { it >= 0 } ?: destinations.lastIndex
+                else -> destinations.indexOfLast { it.second.positionInRoot().y <= top + 1f }.coerceAtLeast(0)
+            }
+            val marker = remember { BringIntoViewRequester() }
+            LaunchedEffect(open) {
+                if (open) {
+                    withFrameNanos {}
+                    marker.bringIntoView()
+                }
+            }
+            destinations.forEachIndexed { index, (title, target) ->
+                SettingsMenuChoice(
+                    title,
+                    current = index == current,
+                    modifier = if (index == current) Modifier.bringIntoViewRequester(marker) else Modifier,
+                ) {
+                    val keyboard = input.inputMode == InputMode.Keyboard
+                    open = false
+                    scope.launch {
+                        val viewport = sections.viewport ?: return@launch
+                        if (!viewport.isAttached || !target.isAttached) return@launch
+                        val distance = viewport.localPositionOf(target, Offset.Zero).y.roundToInt()
+                        scroll.scrollTo(if (index == 0) 0 else scroll.value + distance)
+                        bottomChoice = title.takeUnless { scroll.canScrollForward }
+                        if (keyboard) sections.keyboardDestination = title
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsMenuChoice(title: String, current: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    DropdownMenuItem(
+        modifier = modifier
+            .background(if (current) scheme.secondaryContainer else Color.Transparent)
+            .semantics { selected = current },
+        text = {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (current) scheme.onSecondaryContainer else scheme.onSurface,
+                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                modifier = Modifier.padding(vertical = OzenSpacing.Unit),
+            )
+        },
+        trailingIcon = if (current) {
+            { Icon(Icons.Rounded.Check, contentDescription = null, tint = scheme.onSecondaryContainer) }
+        } else null,
+        onClick = onClick,
+    )
+}
+
 /**
  * How the captions look, first as on the iPhone: the size is kept when the
  * slider is let go, not at every step of a drag, and the sample line shows
  * the size, weight and colours as they will be.
  */
 @Composable
-private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences, engine: TranscriptionEngineKind) {
-    SectionHeader(tr("תצוגה", "Display"))
+internal fun CaptionSizeControl(display: DisplayPreferences, onSize: (Double) -> Unit) {
     var size by remember(display.fontSize) { mutableFloatStateOf(display.fontSize.toFloat()) }
     val density = LocalDensity.current
     val drawnSize = DrawnCaptionSize.label(size.roundToInt().toDouble()) { with(density) { it.sp.toDp().value.toDouble() } }
     val sizeLabel = tr("גודל טקסט", "Text size")
     val look = CaptionTheme.of(display.theme, isSystemInDarkTheme(), phoneAsksForMoreContrast())
-    val lockScreenBlocked = lockScreenNotificationsBlocked()
-    val lockScreenBlockedText = tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן הכתוביות לא יופיעו במסך הנעילה.", "Ozen’s notifications are turned off in the phone’s settings, so captions won’t appear on the lock screen.")
-    AnnounceWhenShown(display.lockScreenCaptions && lockScreenBlocked, lockScreenBlockedText)
-    SettingsGroup {
+    SettingsGroup(modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)) {
         item {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Row(modifier = Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
-                    Text(sizeLabel, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    Text(
-                        "$drawnSize",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape).padding(horizontal = 12.dp, vertical = 4.dp),
-                    )
-                }
+                LabelAndValue(
+                    label = { Text(sizeLabel, style = MaterialTheme.typography.bodyLarge) },
+                    value = {
+                        Text(
+                            "$drawnSize",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape).padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                    },
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("A", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics {})
                     OzenSlider(
                         value = size,
                         onValueChange = { size = it },
-                        onValueChangeFinished = { settings.change { it.display = it.display.copy(fontSize = size.roundToInt().toDouble()) } },
+                        onValueChangeFinished = { onSize(size.roundToInt().toDouble()) },
                         valueRange = DisplayPreferences.minimumFontSize.toFloat()..DisplayPreferences.maximumFontSize.toFloat(),
                         steps = ((DisplayPreferences.maximumFontSize - DisplayPreferences.minimumFontSize) / 2).toInt() - 1,
                         modifier = Modifier.weight(1f).semantics {
@@ -473,7 +657,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
                 }
                 if (size.roundToInt() != DisplayPreferences.default.fontSize.roundToInt()) {
                     TextButton(
-                        onClick = { settings.change { it.display = it.display.copy(fontSize = DisplayPreferences.default.fontSize) } },
+                        onClick = { onSize(DisplayPreferences.default.fontSize) },
                     ) { Text(tr("חזרה לגודל הרגיל", "Back to the usual size")) }
                 }
             }
@@ -496,29 +680,144 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
                 fontWeight = if (display.boldText) FontWeight.Bold else FontWeight.Medium,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .background(look.background, MaterialTheme.shapes.medium)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
-                    .padding(16.dp)
+                    .background(look.background)
+                    .padding(OzenSpacing.Page)
                     .drawBehind { sample?.let { drawNumberBoxes(it, look.numberText) } },
             )
         }
     }
-    SectionHeader(tr("צבעים", "Colors"))
-    SettingsGroup {
-        for (theme in DisplayPreferences.Theme.entries) {
-            item {
-                ChoiceRow(CaptionTheme.name(theme), summary = null, selected = display.theme == theme) {
-                    settings.change { it.display = it.display.copy(theme = theme) }
+}
+
+@Composable
+private fun CaptionThemeChoices(display: DisplayPreferences, onChoose: (DisplayPreferences.Theme) -> Unit) {
+    val systemDark = isSystemInDarkTheme()
+    val themes = DisplayPreferences.Theme.entries
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+        val tileWidth = 138.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val gap = 12.dp
+        val columns = when {
+            themes.size % 3 == 0 && maxWidth >= tileWidth * 3 + gap * 2 -> 3
+            maxWidth >= tileWidth * 2 + gap -> 2
+            else -> 1
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            for (line in themes.chunked(columns)) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    for (theme in line) key(theme) {
+                        CaptionThemeChoice(
+                            theme, display, systemDark,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            onClick = { onChoose(theme) },
+                        )
+                    }
                 }
             }
         }
     }
-    Spacer(Modifier.height(OzenSpacing.Unit))
+}
+
+@Composable
+private fun CaptionThemeChoice(
+    theme: DisplayPreferences.Theme,
+    display: DisplayPreferences,
+    systemDark: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val selected = display.theme == theme
+    val amount by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = if (ReducedMotion.isOn()) snap() else tween(220),
+        label = "caption theme selection",
+    )
+    val scheme = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.large
+    val look = CaptionTheme.of(theme, systemDark)
+    val timeLook = if (theme == DisplayPreferences.Theme.MatchPhone) CaptionTheme.of(theme, !systemDark) else look
+    val weight = if (display.boldText) FontWeight.Bold else FontWeight.Medium
+    val timeInk = if (display.emphasizeNumbers) timeLook.numberText else timeLook.text
+    Column(
+        modifier.clip(shape)
+            .background(lerp(scheme.surfaceContainer, scheme.primaryContainer, amount))
+            .border((1f + 2f * amount).dp, lerp(scheme.outlineVariant, scheme.primary, amount), shape)
+            .selectable(selected, role = Role.RadioButton, onClick = onClick),
+    ) {
+        Column(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
+            Text(
+                tr("היום", "Today"),
+                modifier = Modifier.fillMaxWidth().background(look.background).padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+                color = look.text,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = weight,
+            )
+            Box(
+                Modifier.fillMaxWidth().background(timeLook.background).padding(top = 4.dp, bottom = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val outline = if (display.emphasizeNumbers && timeLook.boxesNumbers) {
+                    Modifier.border(2.dp, timeInk, MaterialTheme.shapes.extraSmall)
+                } else Modifier
+                Text(
+                    "18:30",
+                    modifier = outline.padding(horizontal = 6.dp, vertical = 2.dp),
+                    color = timeInk,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = if (display.emphasizeNumbers) FontWeight.ExtraBold else weight,
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().fillMaxHeight().heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = OzenSpacing.Unit),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
+        ) {
+            Text(
+                CaptionTheme.name(theme),
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                Modifier.size(22.dp)
+                    .border(2.dp, lerp(scheme.outline, scheme.primary, amount), CircleShape)
+                    .background(scheme.primary.copy(alpha = amount), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = scheme.onPrimary,
+                    modifier = Modifier.size(18.dp).graphicsLayer {
+                        alpha = amount
+                        scaleX = 0.5f + amount * 0.5f
+                        scaleY = scaleX
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences, engine: TranscriptionEngineKind) {
+    SectionHeader(tr("תצוגה", "Display"))
+    val lockScreenBlocked = lockScreenNotificationsBlocked()
+    val lockScreenBlockedText = tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן הכתוביות לא יופיעו במסך הנעילה.", "Ozen’s notifications are turned off in the phone’s settings, so captions won’t appear on the lock screen.")
+    AnnounceWhenShown(display.lockScreenCaptions && lockScreenBlocked, lockScreenBlockedText)
+    CaptionSizeControl(display) { size -> settings.change { it.display = it.display.copy(fontSize = size) } }
     SettingsGroup(dividerInset = 56.dp) {
         item {
             SettingSwitchRow(tr("טקסט מודגש", "Bold text"), display.boldText, { on -> settings.change { it.display = it.display.copy(boldText = on) } }, icon = Icons.Rounded.FormatBold)
         }
+        item {
+            SettingSwitchRow(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), display.emphasizeNumbers, { on -> settings.change { it.display = it.display.copy(emphasizeNumbers = on) } }, icon = Icons.Rounded.Pin)
+        }
+    }
+    SectionHeader(tr("צבעים", "Colors"))
+    CaptionThemeChoices(display) { theme -> settings.change { it.display = it.display.copy(theme = theme) } }
+    SectionHeader(tr("בזמן ההאזנה", "While listening"))
+    SettingsGroup(dividerInset = 56.dp) {
         item {
             SettingSwitchRow(tr("הצגת שמות הדוברים", "Show speaker names"), display.showSpeakerNames, { on -> settings.change { it.display = it.display.copy(showSpeakerNames = on) } }, icon = Icons.Rounded.RecordVoiceOver)
         }
@@ -538,9 +837,6 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
         }
         item {
             SettingSwitchRow(tr("TalkBack מקריא שורות חדשות", "TalkBack reads new lines aloud"), display.announceNewLines, { on -> settings.change { it.display = it.display.copy(announceNewLines = on) } }, icon = Icons.AutoMirrored.Rounded.VolumeUp)
-        }
-        item {
-            SettingSwitchRow(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), display.emphasizeNumbers, { on -> settings.change { it.display = it.display.copy(emphasizeNumbers = on) } }, icon = Icons.Rounded.Pin)
         }
         item {
             SettingSwitchRow(tr("כתוביות גם במסך הנעילה", "Captions on the lock screen too"), display.lockScreenCaptions, { on -> settings.change { it.display = it.display.copy(lockScreenCaptions = on) } }, icon = Icons.Rounded.Lock)
@@ -643,15 +939,22 @@ private fun CloudConsentDialog(service: CloudProvider, onAllow: () -> Unit, onCa
     )
 }
 
+internal class CredentialRowState(held: Boolean, deleteFailed: Boolean) {
+    val showSaved = held && !deleteFailed
+    val showDelete = held || deleteFailed
+    val showWarning = deleteFailed
+}
+
 @Composable
 private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, keyDraft: MutableState<String>) {
     val service = current.cloudProvider
     val keysHeld by engineSettings.cloudKeysHeld.collectAsStateWithLifecycle()
-    val hasKey = service in keysHeld
     val keyCheck by engineSettings.cloudKeyCheck.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var draft by keyDraft
     var saveFailed by remember(service) { mutableStateOf(false) }
+    val deleteFailedFor by engineSettings.cloudKeyDeleteFailed.collectAsStateWithLifecycle()
+    val keyRow = CredentialRowState(service in keysHeld, service in deleteFailedFor)
     var confirmingDelete by rememberSaveable { mutableStateOf(false) }
     var askingConsent by rememberSaveable { mutableStateOf(false) }
     val refused = keyCheck?.refusesKey == true
@@ -688,7 +991,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                 // A refused key isn't shown as a green "saved" with the
                 // refusal further down: the refusal takes the green line's place.
-                if (hasKey) {
+                if (keyRow.showSaved) {
                     keyCheck?.takeIf { refused }?.let { KeyCheckLine(it) } ?: Text(tr("מפתח שמור בטלפון", "Key saved on the phone"), color = savedGreen())
                 } else {
                     Text(
@@ -709,7 +1012,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
                     },
                     label = {
                         Text(
-                            if (hasKey) {
+                            if (keyRow.showSaved) {
                                 tr("מפתח חדש במקום השמור", "New key instead of the saved one")
                             } else {
                                 tr("הדביקו כאן את המפתח של %1", "Paste your %1 key here", listOf(service.displayName))
@@ -724,8 +1027,9 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
                 )
                 if (draft.isNotBlank()) PrimaryButton(tr("שמירת המפתח", "Save key"), onClick = save, modifier = Modifier.fillMaxWidth())
                 if (saveFailed) Warning(tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again."))
-                keyCheck?.takeIf { !refused }?.let { KeyCheckLine(it) }
-                if (hasKey) {
+                keyCheck?.takeIf { keyRow.showSaved && !refused }?.let { KeyCheckLine(it) }
+                if (keyRow.showDelete) {
+                    if (keyRow.showWarning) Warning(tr("המפתח לא נמחק מהטלפון. נסו שוב.", "The key wasn’t deleted from the phone. Try again."))
                     TextButton(onClick = { confirmingDelete = true }) {
                         Text(tr("מחיקת המפתח", "Delete key"), color = MaterialTheme.colorScheme.error)
                     }
@@ -788,8 +1092,13 @@ private fun HomeComputerSection(
     val saved = current.homeServerAddress
     var address by addressDraft
     val hasCode by engineSettings.pairingCodeHeld.collectAsStateWithLifecycle()
+    val codeUnopened by engineSettings.pairingCodeUnopened.collectAsStateWithLifecycle()
+    // A saved code that would not open is not shown as saved, but it can still be tested: the answer says why.
+    val codeToTest = hasCode || codeUnopened
     var code by codeDraft
     var codeSaveFailed by remember { mutableStateOf(false) }
+    val codeDeleteFailed by engineSettings.pairingCodeDeleteFailed.collectAsStateWithLifecycle()
+    val codeRow = CredentialRowState(hasCode, codeDeleteFailed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val addressFocus = remember { FocusRequester() }
@@ -798,7 +1107,7 @@ private fun HomeComputerSection(
     var check by remember { mutableStateOf<HomeServerCheck?>(null) }
     var checkGeneration by remember { mutableIntStateOf(0) }
     var addressNotKept by remember { mutableStateOf(false) }
-    var confirmingCodeDelete by rememberSaveable { mutableStateOf(false) }
+    var confirmingCodeDelete by key(current.homeServerCodeId) { rememberSaveable { mutableStateOf(false) } }
     val forgetCheck = {
         check = null
         checkGeneration += 1
@@ -833,7 +1142,7 @@ private fun HomeComputerSection(
         forgetCheck()
         addressNotKept = false
         scope.launch {
-            val written = engineSettings.saveHomeComputerAddress(typed)
+            val written = engineSettings.saveHomeComputerAddress(typed, current.homeServerCodeId)
             focusThenSay(addressFocus, HomeServer.addressSaveOutcome(typed, HomeServer.announcementPin(typed, savedBefore, pinBefore), writeFailed = !written))
         }
         Unit
@@ -842,7 +1151,7 @@ private fun HomeComputerSection(
         var stored = false
         if (code.isNotBlank()) {
             val typed = code
-            stored = engineSettings.savePairingCode(typed)
+            stored = engineSettings.savePairingCode(typed, current)
             codeSaveFailed = !stored
             if (stored) {
                 if (code == typed) code = ""
@@ -867,7 +1176,7 @@ private fun HomeComputerSection(
             forgetCheck()
             addressNotKept = false
             var generation = checkGeneration
-            val result = engineSettings.testConnection(typed, typedCode) { stored ->
+            val result = engineSettings.testConnection(typed, typedCode, current) { stored ->
                 if (!stored.addressKept) {
                     addressNotKept = true
                     ScreenReader.said(context, SavingTroubleNotice.title)
@@ -935,7 +1244,7 @@ private fun HomeComputerSection(
         }
         item {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-                if (hasCode) Text(tr("קוד צימוד שמור בטלפון", "Pairing code saved on the phone"), color = savedGreen())
+                if (codeRow.showSaved) Text(tr("קוד צימוד שמור בטלפון", "Pairing code saved on the phone"), color = savedGreen())
                 OutlinedTextField(
                     value = code,
                     onValueChange = {
@@ -943,7 +1252,7 @@ private fun HomeComputerSection(
                         codeSaveFailed = false
                     },
                     label = {
-                        Text(if (hasCode) tr("קוד חדש במקום השמור", "New code instead of the saved one") else tr("קוד הצימוד מהמחשב", "The pairing code from the computer"))
+                        Text(if (codeRow.showSaved) tr("קוד חדש במקום השמור", "New code instead of the saved one") else tr("קוד הצימוד מהמחשב", "The pairing code from the computer"))
                     },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
@@ -955,10 +1264,10 @@ private fun HomeComputerSection(
                 if (codeSaveFailed) Warning(tr("הקוד לא נשמר. נסו שוב.", "The code wasn’t saved. Try again."))
             }
         }
-        if (engineSettings.canTestConnection(address, code, hasCode) || check != null) {
+        if (engineSettings.canTestConnection(address, code, codeToTest) || check != null) {
             item {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-                    if (engineSettings.canTestConnection(address, code, hasCode)) {
+                    if (engineSettings.canTestConnection(address, code, codeToTest)) {
                         val checkingText = tr("בודקים…", "Checking…")
                         PrimaryButton(
                             tr("בדיקת חיבור", "Test connection"),
@@ -980,7 +1289,8 @@ private fun HomeComputerSection(
             }
         }
         item { HomeComputerBeam(engineSettings, current.homeServerBeam, onMoved = forgetCheck) }
-        if (hasCode) {
+        if (codeRow.showDelete) {
+            if (codeRow.showWarning) item { Warning(tr("הקוד לא נמחק מהטלפון. נסו שוב.", "The code wasn’t deleted from the phone. Try again."), Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             item {
                 TextButton(onClick = { confirmingCodeDelete = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
                     Text(tr("מחיקת הקוד", "Delete code"), color = MaterialTheme.colorScheme.error)
@@ -1001,8 +1311,7 @@ private fun HomeComputerSection(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        scope.launch { engineSettings.deletePairingCode() }
-                        forgetCheck()
+                        scope.launch { if (engineSettings.deletePairingCode(current.homeServerCodeId)) forgetCheck() }
                         confirmingCodeDelete = false
                     },
                 ) { Text(tr("למחוק", "Delete"), color = MaterialTheme.colorScheme.error) }
@@ -1121,10 +1430,7 @@ private fun HomeComputerBeam(engineSettings: EngineSettings, beam: Int, onMoved:
                 stateDescription = description
             },
         )
-        Row(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
-            Text(tr("מהיר יותר", "Faster"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-            Text(tr("מדויק יותר", "More accurate"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        SliderEndpoints(tr("מהיר יותר", "Faster"), tr("מדויק יותר", "More accurate"))
         Text(
             tr("ההבדל בזמן ההמתנה קטן מאוד, חלקיק שנייה. עדיף להשאיר על 5, אלא אם אתם יודעים מה אתם עושים.", "The difference in waiting time is very small, a fraction of a second. Leave it at 5 unless you know what you’re doing."),
             style = MaterialTheme.typography.bodySmall,
@@ -1152,6 +1458,7 @@ internal fun HomeComputerCheckLabel(check: HomeServerCheck, address: String, lan
         HomeServerCheck.NeedsEncryptedAddress -> tr("מחוץ לרשת הביתית צריך להשתמש בכתובת שמתחילה ב־wss://", "Outside the home network, use the address that starts with wss://") to cautionOrange()
         HomeServerCheck.AnsweredWrongly -> HomeServer.answeredWronglyText() to cautionOrange()
         HomeServerCheck.Busy -> HomeServer.busyText() to cautionOrange()
+        HomeServerCheck.CodeNotOpened -> HomeServer.codeNotOpenedText() to cautionOrange()
         HomeServerCheck.SecureMismatch -> HomeServer.secureMismatchText() to cautionOrange()
         HomeServerCheck.LanguageNotCovered -> HomeServer.languageNotCoveredTitle(language) to cautionOrange()
     }
@@ -1199,23 +1506,14 @@ private fun cloudServiceFooter(service: CloudProvider): String = when (service) 
 
 @Composable
 internal fun ChoiceRow(title: String, summary: String?, selected: Boolean, enabled: Boolean = true, icon: ImageVector? = null, onSelect: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .selectable(selected = selected, enabled = enabled, onClick = onSelect, role = Role.RadioButton)
-            .alpha(if (enabled) 1f else 0.5f)
-            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-            summary?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        RadioButton(selected = selected, onClick = null, enabled = enabled, modifier = Modifier.padding(12.dp))
-    }
+    SettingRow(
+        title,
+        modifier = Modifier.selectable(selected = selected, enabled = enabled, onClick = onSelect, role = Role.RadioButton),
+        icon = icon,
+        subtitle = summary,
+        enabled = enabled,
+        trailing = { RadioButton(selected = selected, onClick = null, enabled = enabled) },
+    )
 }
 
 /**
@@ -1411,37 +1709,43 @@ private fun HourStepper(title: String, row: String, hour: Int, onChange: (Int) -
     val shown = hour.toString().padStart(2, '0') + ":00"
     val earlier = HourStepperText.button(later = false, row = row)
     val later = HourStepperText.button(later = true, row = row)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(start = 16.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .semantics(mergeDescendants = true) {
+    BesideOrUnder(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit),
+        gap = OzenSpacing.Page,
+        underAtEnd = true,
+        start = {
+            Column(
+                modifier = Modifier.semantics(mergeDescendants = true) {
                     stateDescription = shown
                     progressBarRangeInfo = ProgressBarRangeInfo(hour.toFloat(), 0f..23f, steps = 22)
                     setProgress { target -> onChange(target.roundToInt().coerceIn(0, 23)); true }
                 },
-        ) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(shown, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics { })
-        }
-        TextButton(onClick = { onChange(hour - 1) }, enabled = hour > 0, modifier = Modifier.semantics { contentDescription = earlier }) { Text("−", fontSize = 24.sp) }
-        TextButton(onClick = { onChange(hour + 1) }, enabled = hour < 23, modifier = Modifier.semantics { contentDescription = later }) { Text("+", fontSize = 24.sp) }
-    }
+            ) {
+                Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(shown, style = MaterialTheme.typography.titleMedium, modifier = Modifier.clearAndSetSemantics {})
+            }
+        },
+        end = {
+            Row(horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+                FilledTonalIconButton(onClick = { onChange(hour - 1) }, enabled = hour > 0, modifier = Modifier.size(OzenSpacing.MinTouch)) {
+                    Icon(Icons.Rounded.Remove, contentDescription = earlier)
+                }
+                FilledTonalIconButton(onClick = { onChange(hour + 1) }, enabled = hour < 23, modifier = Modifier.size(OzenSpacing.MinTouch)) {
+                    Icon(Icons.Rounded.Add, contentDescription = later)
+                }
+            }
+        },
+    )
 }
 
 /** The names and words every engine is given as a hint, after the engine as on the iPhone. */
 @Composable
 private fun WordsSection(count: Int, onOpen: () -> Unit) {
-    SettingsGroup(modifier = Modifier.padding(top = OzenSpacing.Unit), dividerInset = 56.dp) {
+    val title = tr("שמות ומילים מיוחדות", "Names and special words")
+    SettingsGroup(modifier = Modifier.settingsAnchor(title).padding(top = OzenSpacing.Unit), dividerInset = 56.dp) {
         item {
             SettingRow(
-                tr("שמות ומילים מיוחדות", "Names and special words"),
+                title,
                 icon = Icons.Rounded.Spellcheck,
                 onClick = onOpen,
                 trailing = { TrailingValue(if (count == 0) tr("הרשימה ריקה", "Empty") else "$count") },
@@ -1466,11 +1770,12 @@ private fun SpeechSection(rate: Float, onRate: (Float) -> Unit, canSay: (String)
     SettingsGroup(dividerInset = 56.dp) {
         item {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Row(modifier = Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Slider(
+                LabelAndValue(
+                    label = { Text(label, style = MaterialTheme.typography.bodyLarge) },
+                    value = { Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+                OzenSlider(
                     value = shown,
                     onValueChange = { shown = it },
                     onValueChangeFinished = { onRate(SliderStops.speechRate.kept(shown)) },
@@ -1481,16 +1786,23 @@ private fun SpeechSection(rate: Float, onRate: (Float) -> Unit, canSay: (String)
                         stateDescription = SliderSpeech.speechRate(shown.toDouble())
                     },
                 )
-                Row(modifier = Modifier.clearAndSetSemantics {}) {
-                    Text(tr("איטי", "Slow"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    Text(tr("מהיר", "Fast"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                SliderEndpoints(tr("איטי", "Slow"), tr("מהיר", "Fast"))
             }
         }
         item { SettingRow(tr("השמעת דוגמה", "Play a sample"), icon = Icons.Rounded.PlayArrow, onClick = { onSpeak(sample) }, enabled = canSay(sample)) }
     }
     VoiceNotices(listOfNotNull(voiceNotice))
     GroupFootnote(tr("הכתוביות מושהות בזמן שהטלפון מדבר, וממשיכות לבד אחר כך.", "Captions pause while the phone is speaking, and resume on their own."))
+}
+
+@Composable
+private fun SliderEndpoints(start: String, end: String) {
+    Row(Modifier.fillMaxWidth().clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
+        val style = MaterialTheme.typography.bodySmall
+        val color = MaterialTheme.colorScheme.onSurfaceVariant
+        Text(start, style = style, color = color, modifier = Modifier.weight(1f))
+        Text(end, style = style, color = color, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+    }
 }
 
 /**
@@ -1515,14 +1827,10 @@ private fun LanguageSection(chosen: AppLanguage, onChoose: (AppLanguage) -> Unit
                 )
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                     for (language in AppLanguage.entries) {
-                        DropdownMenuItem(
-                            modifier = Modifier.semantics { selected = language == chosen },
-                            text = { Text(languageName(language)) },
-                            onClick = {
-                                open = false
-                                if (language != chosen) onChoose(language)
-                            },
-                        )
+                        SettingsMenuChoice(languageName(language), current = language == chosen) {
+                            open = false
+                            if (language != chosen) onChoose(language)
+                        }
                     }
                 }
             }
@@ -1552,14 +1860,10 @@ private fun SpokenLanguageSection(chosen: UILanguage, onChoose: (UILanguage) -> 
                 )
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                     for (language in UILanguage.entries) {
-                        DropdownMenuItem(
-                            modifier = Modifier.semantics { selected = language == chosen },
-                            text = { Text(language.spokenName) },
-                            onClick = {
-                                open = false
-                                onChoose(language)
-                            },
-                        )
+                        SettingsMenuChoice(language.spokenName, current = language == chosen) {
+                            open = false
+                            onChoose(language)
+                        }
                     }
                 }
             }
@@ -1722,7 +2026,20 @@ internal fun ClearCaptionsRow(saving: Boolean, saveFailing: () -> Boolean, onCle
 
 @Composable
 internal fun SectionHeader(text: String) {
-    com.arbelonson.ozen.ui.SectionHeader(text)
+    if (LocalSettingsSections.current == null) {
+        com.arbelonson.ozen.ui.SectionHeader(text)
+    } else {
+        Text(
+            text,
+            modifier = Modifier.settingsAnchor(text)
+                .padding(horizontal = OzenSpacing.Page)
+                .padding(top = OzenSpacing.Section - OzenSpacing.Unit)
+                .semantics { heading() },
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
 }
 
 @Composable
@@ -1751,13 +2068,12 @@ internal fun SettingsPageFrame(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical)).imePadding().verticalScroll(scroll)) {
+        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(scroll)) {
             OzenTopBar(title, onClose = onClose, closeLabel = closeLabel, actions = actions, insets = false)
             Column(
                 modifier = Modifier
                     .padding(horizontal = OzenSpacing.Page)
-                    .padding(bottom = OzenSpacing.Section)
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                    .padding(bottom = OzenSpacing.Section),
                 verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
                 content = content,
             )
@@ -1790,32 +2106,6 @@ internal fun ScreenTitle(title: String, actions: @Composable RowScope.() -> Unit
 @Composable
 internal fun LabelAndValue(label: @Composable () -> Unit, value: @Composable () -> Unit, modifier: Modifier = Modifier, gap: Dp = 16.dp) {
     BesideOrUnder(start = label, end = value, underAtEnd = false, modifier = modifier, gap = gap)
-}
-
-@Composable
-private fun BesideOrUnder(start: @Composable () -> Unit, end: @Composable () -> Unit, underAtEnd: Boolean, modifier: Modifier = Modifier, gap: Dp = 0.dp) {
-    Layout(contents = listOf(start, end), modifier = modifier) { (starts, ends), constraints ->
-        val first = starts.single()
-        val second = ends.single()
-        val width = constraints.maxWidth
-        val space = gap.roundToPx()
-        if (first.minIntrinsicWidth(Constraints.Infinity) + space + second.maxIntrinsicWidth(Constraints.Infinity) <= width) {
-            val after = second.measure(Constraints(maxWidth = width))
-            val before = first.measure(Constraints(maxWidth = width - after.width - space))
-            val height = maxOf(before.height, after.height, constraints.minHeight)
-            layout(width, height) {
-                before.placeRelative(0, (height - before.height) / 2)
-                after.placeRelative(width - after.width, (height - after.height) / 2)
-            }
-        } else {
-            val above = first.measure(Constraints(maxWidth = width))
-            val below = second.measure(Constraints(maxWidth = width))
-            layout(width, maxOf(above.height + below.height, constraints.minHeight)) {
-                above.placeRelative(0, 0)
-                below.placeRelative(if (underAtEnd) width - below.width else 0, above.height)
-            }
-        }
-    }
 }
 
 @Composable

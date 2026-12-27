@@ -88,4 +88,53 @@ class HistoryAutosaveSharedCasesTest {
         assertTrue(cases.size > 10)
         assertEquals(emptyList(), failures, failures.joinToString("\n"))
     }
+
+    @Test
+    fun retryCacheDelete() {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/history-cache-delete.json")
+        val cases = Json.parseToJsonElement(file.readText()).jsonObject.getValue("cases").jsonArray
+        val failures = mutableListOf<String>()
+        for (item in cases.map { it.jsonObject }) {
+            val dir = temporary.make("ozen-cache-delete-")
+            val store = TranscriptHistoryStore(dir)
+            val saved = record(Json.parseToJsonElement("""{"id":1,"lines":["needle"]}""").jsonObject)
+            store.save(saved)
+            val kept = record(Json.parseToJsonElement("""{"id":2,"lines":["other"],"title":"kept"}""").jsonObject)
+            val action = item.getValue("delete").jsonPrimitive.content
+            if (action != "all") store.save(kept)
+            val cache = File(dir, "summaries")
+            val paths = listOf(".json", ".search-v8.txt", ".search-v1.txt").map { File(cache, "${saved.id}$it") }
+            paths[1].copyTo(paths[2])
+            val newer = dir.listFiles().orEmpty().maxOf { it.lastModified() } + 5_000
+            paths.forEach { assertTrue(it.setLastModified(newer)) }
+            assertEquals(1, store.search("needle").size)
+            assertTrue(cache.setWritable(false, false))
+            try {
+                when (action) {
+                    "one" -> store.delete(saved.id)
+                    "all" -> store.deleteAll()
+                    "expired" -> assertEquals(1, store.deleteConversations(200.0))
+                    else -> error("unknown delete case")
+                }
+                assertTrue(store.search("needle").isEmpty())
+                assertEquals(0, store.deleteConversations(200.0))
+                assertTrue(paths.all { it.exists() })
+            } finally {
+                assertTrue(cache.setWritable(true))
+            }
+            if (item.getValue("retry").jsonPrimitive.content == "launch") {
+                TranscriptHistoryStore(dir)
+            } else {
+                assertEquals(0, store.deleteConversations(200.0))
+            }
+            if (action != "all") {
+                assertTrue(File(cache, "${kept.id}.json").exists())
+                assertTrue(File(cache, "${kept.id}.search-v8.txt").exists())
+            }
+            for (path in paths) {
+                if (path.exists()) failures += "left behind after $item: ${path.name}"
+            }
+        }
+        assertEquals(emptyList(), failures, failures.joinToString("\n"))
+    }
 }

@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.AnnotatedString
@@ -15,6 +16,8 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.arbelonson.ozen.core.CaptionColours
 import com.arbelonson.ozen.core.NumberEmphasis
@@ -85,6 +88,37 @@ private fun boxSpans(ranges: List<OpenEndRange<Int>>, text: String): List<Pair<I
         }
     }
     return boxes
+}
+
+// Both cues fit inside the first 16 dp of the reading margin. Drawing them there
+// leaves the full line width intact when a name arrives or the words settle.
+private fun DrawScope.captionMarginX(): Float {
+    val distance = 11.dp.toPx()
+    return if (layoutDirection == LayoutDirection.Rtl) size.width + distance else -distance
+}
+
+internal fun DrawScope.drawSpeakerDot(colour: Color, labelSize: TextUnit) {
+    val firstLineCenter = minOf(size.height / 2, labelSize.toPx() * 1.35f / 2)
+    drawCircle(colour, radius = 5.dp.toPx(), center = Offset(captionMarginX(), firstLineCenter))
+}
+
+internal fun DrawScope.drawPendingMarker(colour: Color) {
+    val x = captionMarginX()
+    val inset = minOf(5.dp.toPx(), size.height * 0.2f)
+    drawLine(colour, Offset(x, inset), Offset(x, size.height - inset), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+}
+
+// Draw the field into the surrounding space so a keyword does not
+// narrow the caption or move its words onto different lines.
+internal fun DrawScope.drawKeywordField(light: Boolean) {
+    val side = 6.dp.toPx()
+    val edge = 3.dp.toPx()
+    drawRoundRect(
+        CaptionColours.highlightField(dark = !light).colour(),
+        topLeft = Offset(-side, -edge),
+        size = Size(size.width + side * 2, size.height + edge * 2),
+        cornerRadius = CornerRadius(8.dp.toPx()),
+    )
 }
 
 fun DrawScope.drawNumberBoxes(layout: TextLayoutResult, colour: Color) {

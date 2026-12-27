@@ -70,6 +70,10 @@ public actor WhisperKitEngine: TranscriptionEngine {
 
     public nonisolated var reportsDecodeProgress: Bool { true }
     public nonisolated var reportsSpeechPositions: Bool { true }
+    public nonisolated var intakeSamples: Int? { yieldedFinals.intake.samples }
+    public nonisolated var hasUndecodedSpeech: Bool { yieldedFinals.intake.isWaiting }
+    private nonisolated let yieldedFinals = YieldedFinals()
+    public nonisolated var finalsYielded: Int { yieldedFinals.count }
 
     public func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async {
         decodeProgress = report
@@ -219,7 +223,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 if StorageSpaceGate.isOutOfSpace(error) {
                     return Self.outOfSpace(variant: modelVariant, error: error)
                 }
-                return .unavailable(.modelDownloadFailed, "\(modelVariant): \(error)")
+                return .unavailable(EngineUnavailability(kind: .modelDownloadFailed, detail: "\(modelVariant): \(error)", connectionLost: ConnectionCutOff.isCutOff(error)))
             }
         }
 
@@ -273,7 +277,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                         return .unavailable(EngineUnavailability(
                             kind: .modelDownloadFailed,
                             detail: "\(variant): load failed (\(error)); repair download failed: \(downloadError)",
-                            modelWasRemoved: removedDamaged
+                            modelWasRemoved: removedDamaged,
+                            connectionLost: ConnectionCutOff.isCutOff(downloadError)
                         ))
                     }
                     progress(EnginePreparationProgress(stage: .loadingModel, detail: variant, isFirstTime: firstTime))
@@ -311,7 +316,11 @@ public actor WhisperKitEngine: TranscriptionEngine {
             // load. Offline at that moment is a connection problem, and
             // saying "model broken" would send the user the wrong way.
             if !store.hasCachedTokenizer() {
-                return .unavailable(.modelDownloadFailed, "\(modelVariant): first load needs the internet once to fetch the tokenizer: \(error)")
+                return .unavailable(EngineUnavailability(
+                    kind: .modelDownloadFailed,
+                    detail: "\(modelVariant): first load needs the internet once to fetch the tokenizer: \(error)",
+                    connectionLost: ConnectionCutOff.isCutOff(error)
+                ))
             }
             return .unavailable(.modelLoadFailed, "\(modelVariant): \(error)")
         }
@@ -389,11 +398,12 @@ public actor WhisperKitEngine: TranscriptionEngine {
         languageCode: String,
         audio: AsyncStream<[Float]>
     ) -> AsyncThrowingStream<TranscriptToken, Error> {
-        AsyncThrowingStream { continuation in
+        let finals = yieldedFinals.begin()
+        return AsyncThrowingStream { continuation in
             let task = Task {
                 await self.beginStreaming()
                 do {
-                    try await self.runStreaming(languageCode: languageCode, audio: audio, continuation: continuation)
+                    try await self.runStreaming(languageCode: languageCode, audio: audio, continuation: continuation, finals: finals)
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish()
@@ -465,7 +475,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
     private func runStreaming(
         languageCode: String,
         audio: AsyncStream<[Float]>,
-        continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
+        continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation,
+        finals: YieldedFinals.Stream
     ) async throws {
         guard var pipe else { throw EngineError.notPrepared }
 
@@ -476,6 +487,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
         // (see `VoiceEvidence`).
         let silero = SileroVoiceScorer()
         let intake = SpeechIntake(
+            progress: finals.intake,
             detector: .forWhisperLines(),
             pauseSamples: pauseSamples,
             voiceScorer: silero.map { scorer in scorer.score },
@@ -488,7 +500,10 @@ public actor WhisperKitEngine: TranscriptionEngine {
             }
             intake.markFinished()
         }
-        defer { intakeTask.cancel() }
+        defer {
+            intakeTask.cancel()
+            finals.intake.finish()
+        }
 
         // Reports how far the decoding has got in the audio this stream was
         // given, for the replay grace (`reportsDecodeProgress`). `gone` is
@@ -761,6 +776,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             let shown = text.isEmpty ? lastShownText : text
             let shownConfidence = text.isEmpty ? lastShownConfidence : confidence
             if !shown.isEmpty {
+                if isFinal { finals.add() }
                 continuation.yield(TranscriptToken(
                     utteranceID: utteranceID,
                     text: shown,

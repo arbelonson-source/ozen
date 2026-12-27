@@ -2,6 +2,51 @@ import Foundation
 import Testing
 @testable import OzenKit
 
+/// Holds back the checks for the computer until a test lets one go, so how many have run does not depend on how fast the machine is: a pipeline that has answered twelve early checks goes back at once, however the phone's model is getting on.
+private actor CheckTicks {
+    // Share one minute across all checks, starting when the first one is released.
+    private lazy var deadline = ContinuousClock.now + .seconds(60)
+    private var allowed = 0
+    private var parked: (id: UUID, wake: CheckedContinuation<Void, Never>)?
+    private(set) var released = 0
+    private(set) var sleeps = 0
+    private(set) var waits: [Duration] = []
+
+    func sleep(_ wait: Duration) async {
+        sleeps += 1
+        waits.append(wait)
+        if allowed > 0 {
+            allowed -= 1
+            return
+        }
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { wake in
+                if Task.isCancelled { wake.resume() } else { parked = (id, wake) }
+            }
+        } onCancel: {
+            Task { await self.unpark(id) }
+        }
+    }
+
+    func release() -> (Int, ContinuousClock.Instant) {
+        released += 1
+        if let parked {
+            self.parked = nil
+            parked.wake.resume()
+        } else {
+            allowed += 1
+        }
+        return (released, deadline)
+    }
+
+    private func unpark(_ id: UUID) {
+        guard let parked, parked.id == id else { return }
+        self.parked = nil
+        parked.wake.resume()
+    }
+}
+
 @MainActor
 @Suite("The way back to a home computer that died")
 struct HomeServerReturnTests {
@@ -9,7 +54,7 @@ struct HomeServerReturnTests {
     private let phone = FakeEngine(kind: .whisperKit)
     private let audio = FakeAudioCapturer()
 
-    private func captionsAtHome(quiet: Double = 0, opening: Duration = .zero) async -> CaptionPipeline {
+    private func captionsAtHome(quiet: Double = 0, opening: Duration = .zero, checks: CheckTicks? = nil) async -> CaptionPipeline {
         computer.opening(takes: opening)
         phone.reportsSpeechPositions = true
         let (computer, phone) = (computer, phone)
@@ -20,8 +65,11 @@ struct HomeServerReturnTests {
                 return HomeServerEngine(address: settings.homeServerAddress, token: { "code" }, connector: computer)
             },
             embedder: FakeEmbedder(),
-            recovery: .disabled
+            recovery: .disabled,
+            // The fake microphone sends bursts only. A long wait between checks is not a broken microphone.
+            audioWatchdog: .disabled
         )
+        if let checks { captions.homeServerCheckSleep = { await checks.sleep($0) } }
         captions.homeServerRecheckSeconds = 1_000
         captions.homeServerReturnCheckSeconds = 0.05
         captions.homeServerSwitchBackQuietSeconds = quiet
@@ -47,8 +95,29 @@ struct HomeServerReturnTests {
         captions.activeEngineKind == .whisperKit && captions.phase == .listening
     }
 
-    private func isBack(_ captions: CaptionPipeline) async -> Bool {
-        await eventually { captions.activeEngineKind == .homeServer && captions.phase == .listening }
+    private func isBack(_ captions: CaptionPipeline) -> Bool {
+        captions.activeEngineKind == .homeServer && captions.phase == .listening
+    }
+
+    /// Lets one check for the computer go and waits until it is over: the next one is waiting, or the captions went back.
+    private func oneCheck(_ checks: CheckTicks, _ captions: CaptionPipeline) async throws {
+        let (number, deadline) = await checks.release()
+        var finished = false
+        while ContinuousClock.now < deadline {
+            if await checks.sleeps > number || isBack(captions) {
+                finished = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(finished, "Home computer check \(number) did not finish. Caption phase was \(captions.phase)")
+    }
+
+    private func checksUntilBack(_ checks: CheckTicks, _ captions: CaptionPipeline) async throws {
+        for _ in 0..<6 where !isBack(captions) {
+            try await oneCheck(checks, captions)
+        }
+        #expect(isBack(captions), "The computer did not take over after six checks")
     }
 
     private func waitForThePhone(_ captions: CaptionPipeline) async {
@@ -86,7 +155,7 @@ struct HomeServerReturnTests {
         phoneSays("one two")
         await pause(0.3)
         computer.start()
-        #expect(await isBack(captions))
+        #expect(await eventually { isBack(captions) })
         captions.stop()
     }
 
@@ -98,24 +167,24 @@ struct HomeServerReturnTests {
         phoneSays("one two")
         let asked = computer.asked
         computer.start()
-        #expect(await isBack(captions))
+        #expect(await eventually { isBack(captions) })
         #expect(computer.asked - asked >= 3, "each answer in a row asks the computer, not a remembered yes")
         captions.stop()
     }
 
     @Test("an early check waits for the phone's model to write what it was given")
-    func waitsForTheReplay() async {
-        let captions = await captionsAtHome()
+    func waitsForTheReplay() async throws {
+        let checks = CheckTicks()
+        let captions = await captionsAtHome(checks: checks)
+        defer { captions.stop() }
         captions.switchBackAfterAnsweredChecks = 1_000
-        captions.homeServerReturnCheckSeconds = 0.2
         await computer.dropConnection()
         await waitForThePhone(captions)
-        await pause(0.5)
+        for _ in 0..<3 { try await oneCheck(checks, captions) }
         #expect(onPhone(captions), "went back before the phone's model wrote the replayed sentence")
         phoneSays("one two")
-        #expect(await isBack(captions))
+        try await checksUntilBack(checks, captions)
         #expect(captions.segments.map(\.text) == ["one two"])
-        captions.stop()
     }
 
     /// When checks start, in seconds after the fall-back, if each takes `timeout` to give up.
@@ -133,26 +202,29 @@ struct HomeServerReturnTests {
     }
 
     @Test("a line that ends before the replayed sentence does not let an early check switch back")
-    func anEarlierLineIsNotTheReplay() async {
-        let captions = await captionsAtHome()
+    func anEarlierLineIsNotTheReplay() async throws {
+        let checks = CheckTicks()
+        let captions = await captionsAtHome(checks: checks)
+        defer { captions.stop() }
         captions.switchBackAfterAnsweredChecks = 1_000
-        captions.homeServerReturnCheckSeconds = 0.2
         await talk(captions, 3)
         await computer.dropConnection()
         await waitForThePhone(captions)
         phoneSays("earlier", end: 1_600)
         let asked = computer.asked
-        #expect(await eventually { computer.asked >= asked + 4 })
+        for _ in 0..<4 { try await oneCheck(checks, captions) }
+        #expect(computer.asked >= asked + 4)
         #expect(onPhone(captions), "went back with the cut-off sentence still unwritten")
         phoneSays("the cut off sentence")
-        #expect(await isBack(captions))
+        try await checksUntilBack(checks, captions)
         #expect(captions.segments.map(\.text) == ["earlier", "the cut off sentence"])
-        captions.stop()
     }
 
     @Test("the quick checks start when the phone's model is ready, however long it takes to load")
-    func quickChecksStartWhenTheModelIsReady() async {
-        let captions = await captionsAtHome()
+    func quickChecksStartWhenTheModelIsReady() async throws {
+        let checks = CheckTicks()
+        let captions = await captionsAtHome(checks: checks)
+        defer { captions.stop() }
         let start = ContinuousClock.now
         var loadTook = Duration.zero
         captions.homeClock = { start + loadTook }
@@ -165,8 +237,8 @@ struct HomeServerReturnTests {
         await loading.open()
         await waitForThePhone(captions)
         phoneSays("one two")
-        #expect(await isBack(captions))
-        captions.stop()
+        try await checksUntilBack(checks, captions)
+        #expect(await checks.waits.first.map { $0 < .seconds(1) } == true, "the first check waited for the usual minute")
     }
 
     @Test("a computer that stays off is asked every five seconds for a minute, then once a minute, however long each check takes")
@@ -183,7 +255,7 @@ struct HomeServerReturnTests {
         await waitForThePhone(captions)
         phoneSays("one")
         computer.start()
-        #expect(await isBack(captions))
+        #expect(await eventually { isBack(captions) })
         await talk(captions, 1)
         await computer.kill()
         #expect(await eventually { onPhone(captions) })

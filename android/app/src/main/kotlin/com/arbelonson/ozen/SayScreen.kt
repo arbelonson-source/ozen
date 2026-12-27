@@ -1,29 +1,30 @@
 package com.arbelonson.ozen
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -32,11 +33,16 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -60,23 +66,34 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.QuickPhraseUndo
@@ -86,7 +103,6 @@ import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.OzenTopBar
 import com.arbelonson.ozen.ui.PrimaryButton
 import com.arbelonson.ozen.ui.SettingsGroup
-import com.arbelonson.ozen.ui.TonalButton
 import kotlinx.coroutines.launch
 
 /**
@@ -115,6 +131,8 @@ internal fun SayScreen(
     captionSize: Double,
     onClose: () -> Unit,
     voiceNotices: List<String> = emptyList(),
+    notSpoken: Boolean = false,
+    onTryAgain: () -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     var lastTyped by rememberSaveable { mutableStateOf<String?>(null) }
@@ -129,15 +147,15 @@ internal fun SayScreen(
     // Both before the big letters return below, so opening them does not cancel a waiting Undo.
     val scope = rememberCoroutineScope()
     val addNew = { text: String ->
-        val trimmed = text.trim()
-        val isNew = trimmed.isNotEmpty() && trimmed !in phrases
-        if (isNew) undo.currentSnackbarData?.dismiss()
+        undo.currentSnackbarData?.dismiss()
         onAddPhrase(text)
-        if (isNew) ScreenReader.saidAdded(context, trimmed)
+        ScreenReader.saidAdded(context, text)
     }
-    val addPhrase = {
-        addNew(newPhrase)
-        newPhrase = ""
+    val addPhrase: () -> Unit = {
+        QuickPhrases.newEntry(newPhrase, phrases)?.let {
+            addNew(it)
+            newPhrase = ""
+        }
     }
     // What the pad says becomes "Play again" here, as on the iPhone.
     val speakTyped = {
@@ -147,15 +165,14 @@ internal fun SayScreen(
     // Only as the screen opens: back from the pad, as on the iPhone, the
     // keyboard would otherwise cover what she came back to tap. Nor over
     // the phrase editor when a turn of the phone rebuilds the screen.
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (!bigLetters && !editing) focus.requestFocus() }
+    var focusOnOpen by remember { mutableStateOf(!bigLetters && !editing) }
     // Opened again on an earlier draft: typing goes on after it. Text set
     // from outside becomes the field's own, as on the big letters.
     var typing by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     val typed = typingValue(draft, typing)
     SideEffect { typing = typed }
     if (bigLetters) {
-        BigTextScreen(draft, onDraft, look, captionSize, canSpeak = canSay(draft), onSpeak = speakTyped, onClose = { bigLetters = false })
+        BigTextScreen(draft, onDraft, look, captionSize, canSpeak = canSay(draft), onSpeak = speakTyped, onClose = { bigLetters = false }, notSpoken = notSpoken, onTryAgain = onTryAgain)
         return
     }
     val play = tr("השמעה", "Play")
@@ -174,13 +191,20 @@ internal fun SayScreen(
         Unit
     }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column(modifier = Modifier.fillMaxSize().imePadding()) {
-            Column(modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-                OzenTopBar(tr("להגיד משהו", "Say something"), onClose = onClose, closeLabel = tr("סגירה", "Close"))
+        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            ReplyPage(Modifier.weight(1f)) { draftLines ->
+                OzenTopBar(tr("להגיד משהו", "Say something"), onClose = onClose, closeLabel = tr("סגירה", "Close"), insets = false)
                 Column(
-                    modifier = Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)).padding(horizontal = 16.dp).navigationBarsPadding(),
+                    modifier = Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val focus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) {
+                        if (focusOnOpen) {
+                            focusOnOpen = false
+                            focus.requestFocus()
+                        }
+                    }
                     OutlinedTextField(
                         value = typed,
                         onValueChange = {
@@ -188,15 +212,14 @@ internal fun SayScreen(
                             if (it.text != draft) onDraft(it.text)
                         },
                         placeholder = { Text(tr("הקלידו מה להגיד…", "Type what to say…")) },
-                        textStyle = MaterialTheme.typography.titleLarge,
-                        maxLines = 4,
+                        textStyle = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Content),
+                        maxLines = draftLines,
                         shape = MaterialTheme.shapes.large,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { speakTyped() }),
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ReplyButtons {
                         // Stop is always there, dimmed until the phone talks: it used to appear
                         // where Play had been, so a second tap on Play, by someone who can't hear
                         // that the sentence had started, cut it off.
@@ -205,75 +228,113 @@ internal fun SayScreen(
                             onClick = speakTyped,
                             icon = Icons.AutoMirrored.Rounded.VolumeUp,
                             enabled = draft.isNotBlank() && canSay(draft),
-                            modifier = Modifier.weight(1f),
                         )
-                        TonalButton(tr("עצירה", "Stop"), onClick = onStop, icon = Icons.Rounded.Stop, enabled = speaking, modifier = Modifier.weight(1f))
+                        StopReplyButton(speaking, onStop)
                     }
+                    // Keep this target in place when the last reply appears. A second tap
+                    // in the same spot should never unexpectedly play the reply again.
+                    val bigLettersFor = tr("כדי שמישהו יוכל לכתוב לכם, או כדי להראות למי שמולכם מה כתבתם", "Let someone write to you, or show the person you’re talking with what you wrote")
+                    TextButton(
+                        onClick = { bigLetters = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { onClick(label = bigLettersFor) { bigLetters = true; true } },
+                    ) {
+                        Icon(Icons.Rounded.Fullscreen, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(tr("מסך מלא באותיות גדולות", "Full screen, big letters"), textAlign = TextAlign.Center)
+                    }
+                    if (UILanguage.isUnreadable(draft, Localization.language)) Text(VoiceNotice.unreadableText(), color = cautionOrange())
+                    if (notSpoken) NotSpokenNotice(cautionOrange(), onTryAgain)
                     lastTyped?.let { phrase ->
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // At large text the whole reply can span several screens.
+                        // Keep the replay and save icons beside the first line.
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { onSpeak(phrase) },
                                 enabled = canSay(phrase),
+                                shape = MaterialTheme.shapes.large,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = tr("השמעה חוזרת: %1", "Play again: %1", listOf(phrase)) },
                             ) {
-                                Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
+                                ReplayIcon(phrase, Modifier.align(Alignment.Top))
                                 Spacer(Modifier.width(8.dp))
-                                Text(phrase, maxLines = PhraseLines.limit(LocalDensity.current.fontScale), overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(
+                                    phrase,
+                                    style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Content),
+                                    maxLines = PhraseLines.limit(LocalDensity.current.fontScale),
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
                             }
                             if (phrase !in phrases) {
-                                IconButton(onClick = { addNew(phrase) }, modifier = Modifier.semantics { contentDescription = tr("הוספה למשפטים המוכנים", "Add to quick phrases") }) {
+                                FilledTonalIconButton(
+                                    onClick = { addNew(phrase) },
+                                    modifier = Modifier.size(48.dp).semantics { contentDescription = tr("הוספה למשפטים המוכנים", "Add to quick phrases") },
+                                ) {
                                     Icon(Icons.Rounded.Add, contentDescription = null)
                                 }
                             }
                         }
                     }
-                    // As on the iPhone, a screen reader hears what the big letters are for.
-                    val bigLettersFor = tr("כדי שמישהו יוכל לכתוב לכם, או כדי להראות למי שמולכם מה כתבתם", "Let someone write to you, or show the person you’re talking with what you wrote")
-                    TonalButton(
-                        tr("מסך מלא באותיות גדולות", "Full screen, big letters"),
-                        onClick = { bigLetters = true },
-                        icon = Icons.Rounded.Fullscreen,
-                        modifier = Modifier.fillMaxWidth().semantics { onClick(label = bigLettersFor) { bigLetters = true; true } },
-                    )
-                    if (UILanguage.isUnreadable(draft, Localization.language)) Text(VoiceNotice.unreadableText(), color = cautionOrange())
                     VoiceNotices(voiceNotices)
                     MediaVolumeNotice()
                     SpeakingRouteNotice()
-                    Row(modifier = Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(tr("משפטים מוכנים", "Quick phrases"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f).padding(start = 16.dp).semantics { heading() })
-                        TextButton(
-                            onClick = {
-                                editing = !editing
-                                // The keyboard covered the editor that just opened.
-                                if (editing) focusManager.clearFocus()
-                            },
-                        ) {
-                            if (!editing) {
-                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
+                    LabelAndValue(
+                        modifier = Modifier.padding(top = 8.dp, start = 16.dp),
+                        label = {
+                            Text(tr("משפטים מוכנים", "Quick phrases"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
+                        },
+                        value = {
+                            TextButton(
+                                onClick = {
+                                    editing = !editing
+                                    if (editing) focusManager.clearFocus()
+                                },
+                            ) {
+                                if (!editing) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text(if (editing) tr("סיום", "Done") else tr("עריכה", "Edit"))
                             }
-                            Text(if (editing) tr("סיום", "Done") else tr("עריכה", "Edit"))
-                        }
-                    }
+                        },
+                    )
                     if (editing) {
-                        // Instead of the phrases to tap, not beside them as on the
-                        // iPhone: the same phrase twice on one screen, once to say
-                        // and once to delete, is one too many.
-                        Text(tr("לחיצה על משפט מאפשרת להזיז אותו או למחוק אותו.", "Tap a phrase to move it or delete it."), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        val canAdd = QuickPhrases.newEntry(newPhrase, phrases) != null
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = newPhrase,
                                 onValueChange = { newPhrase = it },
                                 placeholder = { Text(tr("משפט חדש", "New phrase")) },
-                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+                                maxLines = 3,
                                 shape = MaterialTheme.shapes.large,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = { if (newPhrase.isNotBlank()) addPhrase() }),
+                                keyboardActions = KeyboardActions(onDone = { addPhrase() }),
                                 modifier = Modifier.weight(1f),
                             )
-                            IconButton(onClick = addPhrase, enabled = newPhrase.isNotBlank(), modifier = Modifier.semantics { contentDescription = tr("הוספה", "Add") }) {
+                            FilledIconButton(
+                                onClick = addPhrase,
+                                enabled = canAdd,
+                                modifier = Modifier.size(48.dp).semantics { contentDescription = tr("הוספה", "Add") },
+                            ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null)
                             }
+                        }
+                        if (!canAdd && newPhrase.isNotBlank()) {
+                            Text(
+                                tr("״%1״ כבר ברשימה.", "“%1” is already in the list.", listOf(newPhrase.trim())),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
+                        if (phrases.isNotEmpty()) {
+                            Text(
+                                tr("לחיצה על משפט מאפשרת להזיז אותו או למחוק אותו.", "Tap a phrase to move it or delete it."),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
                         }
                         SettingsGroup {
                             phrases.forEachIndexed { at, phrase ->
@@ -295,23 +356,12 @@ internal fun SayScreen(
                         SettingsGroup {
                             for ((phrase, sayable) in sayableNow) {
                                 item {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(enabled = sayable, onClickLabel = play, role = Role.Button) { onSpeak(phrase) }
-                                            .heightIn(min = 56.dp)
-                                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                    ) {
-                                        Text(
-                                            phrase,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = if (sayable) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = if (sayable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
+                                    PhraseRow(
+                                        phrase = phrase,
+                                        icon = if (sayable) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                                        enabled = sayable,
+                                        modifier = Modifier.clickable(enabled = sayable, onClickLabel = play, role = Role.Button) { onSpeak(phrase) },
+                                    )
                                 }
                             }
                         }
@@ -323,7 +373,7 @@ internal fun SayScreen(
             // there, sat under the Undo bar and could not be scrolled out from under it.
             // Read before the page, so a screen reader finds Undo at once.
             SnackbarHost(undo, modifier = Modifier.align(Alignment.CenterHorizontally).semantics { isTraversalGroup = true; traversalIndex = -1f }) {
-                Snackbar(it, modifier = Modifier.navigationBarsPadding().padding(16.dp))
+                Snackbar(it, modifier = Modifier.padding(16.dp))
             }
         }
     }
@@ -346,7 +396,126 @@ internal fun SayScreen(
     }
 }
 
-/** Held, or through the screen reader's action, a phrase is deleted at once, as the iPhone's swipe does; the screen offers it back. */
+@Composable
+private fun ReplyPage(modifier: Modifier, content: @Composable (Int) -> Unit) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val style = MaterialTheme.typography.titleLarge
+        val line = with(LocalDensity.current) { style.lineHeight.toDp() }
+        // Above a keyboard keep the editor to whole lines in roughly two fifths of
+        // the viewport, including the field's vertical padding. Longer replies scroll.
+        val lines = ((maxHeight * 0.4f - 32.dp) / line).toInt().coerceIn(1, 4)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            content(lines)
+        }
+    }
+}
+
+@Composable
+private fun ReplyButtons(content: @Composable () -> Unit) {
+    Layout(content = content, modifier = Modifier.fillMaxWidth()) { (play, stop), constraints ->
+        val width = constraints.maxWidth
+        val gap = 8.dp.roundToPx()
+        val available = width - gap
+        val playMinimum = play.maxIntrinsicWidth(Constraints.Infinity)
+        val stopMinimum = stop.maxIntrinsicWidth(Constraints.Infinity)
+        // Keep both controls near the keyboard, giving a longer translation
+        // the extra room it needs before moving Stop to a second row.
+        if (playMinimum + stopMinimum <= available) {
+            val playWidth = (available / 2).coerceIn(playMinimum, available - stopMinimum)
+            val first = play.measure(Constraints.fixedWidth(playWidth))
+            val second = stop.measure(Constraints.fixedWidth(available - playWidth))
+            val height = maxOf(first.height, second.height)
+            layout(width, height) {
+                first.placeRelative(0, (height - first.height) / 2)
+                second.placeRelative(playWidth + gap, (height - second.height) / 2)
+            }
+        } else {
+            val first = play.measure(Constraints.fixedWidth(width))
+            val second = stop.measure(Constraints.fixedWidth(width))
+            layout(width, first.height + gap + second.height) {
+                first.placeRelative(0, 0)
+                second.placeRelative(0, first.height + gap)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StopReplyButton(speaking: Boolean, onStop: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val target = if (speaking) 1f else 0f
+    val emphasis = if (ReducedMotion.isOn()) target else animateFloatAsState(
+        target, tween(if (speaking) 300 else 160), label = "Speech playback",
+    ).value
+    val fill = lerp(colors.surfaceContainerHighest, colors.primaryContainer, emphasis)
+    FilledTonalButton(
+        onClick = onStop,
+        enabled = speaking,
+        modifier = Modifier.heightIn(min = 56.dp).semantics { contentDescription = tr("עצירת הדיבור", "Stop speaking") },
+        shape = RoundedCornerShape(28.dp - 12.dp * emphasis),
+        border = BorderStroke(2.dp, colors.primary.copy(alpha = emphasis)),
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = fill,
+            contentColor = colors.onPrimaryContainer,
+            disabledContainerColor = fill,
+        ),
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+    ) {
+        // One outward pulse on speech start. Only the artwork moves, so Stop
+        // works immediately even if playback ends before the pulse finishes.
+        Icon(
+            Icons.Rounded.Stop,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp).drawBehind {
+                if (speaking && emphasis < 1f) {
+                    drawCircle(
+                        color = colors.primary,
+                        radius = (7.dp + 8.dp * emphasis).toPx(),
+                        alpha = 0.8f * (1f - emphasis),
+                        style = Stroke(1.5.dp.toPx()),
+                    )
+                }
+            },
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(tr("עצירה", "Stop"), style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun ReplayIcon(phrase: String, modifier: Modifier) {
+    val turn = if (ReducedMotion.isOn()) null else remember(phrase) { Animatable(0f) }
+    if (turn != null) LaunchedEffect(turn) { turn.animateTo(1f, tween(320)) }
+    Icon(
+        Icons.Rounded.Replay,
+        contentDescription = null,
+        modifier = modifier.size(18.dp).graphicsLayer {
+            val remaining = 1f - (turn?.value ?: 1f)
+            rotationZ = 85f * remaining
+            scaleX = 1f - 0.2f * remaining
+            scaleY = scaleX
+        },
+    )
+}
+
+@Composable
+private fun PhraseRow(phrase: String, icon: ImageVector, enabled: Boolean, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            phrase,
+            style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+            color = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(icon, contentDescription = null, tint = if (enabled) colors.primary else colors.onSurfaceVariant)
+    }
+}
+
 @Composable
 private fun EditablePhraseRow(phrase: String, onMoveUp: (() -> Unit)?, onMoveDown: (() -> Unit)?, onDelete: () -> Unit) {
     // The iPhone drags a phrase to its place; here, as with Delete, the
@@ -358,16 +527,14 @@ private fun EditablePhraseRow(phrase: String, onMoveUp: (() -> Unit)?, onMoveDow
     )
     var menu by remember { mutableStateOf(false) }
     Box {
-        Text(
-            phrase,
-            style = MaterialTheme.typography.bodyLarge,
+        PhraseRow(
+            phrase = phrase,
+            icon = Icons.Rounded.MoreVert,
+            enabled = true,
             modifier = Modifier
-                .fillMaxWidth()
                 .onHold { menu = true }
                 .clickable(onClickLabel = tr("הזזה או מחיקה", "Move or delete"), role = Role.Button) { menu = true }
-                .semantics { customActions = choices.map { (label, act) -> CustomAccessibilityAction(label) { act(); true } } }
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .semantics { customActions = choices.map { (label, act) -> CustomAccessibilityAction(label) { act(); true } } },
         )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             for ((label, act) in choices) {

@@ -59,8 +59,14 @@ class HomeServerEngine(
     private val certificatePin: String? = null,
     /** Told what release the computer says it runs, at each hello it answers. */
     private val onRelease: (address: String, release: String?) -> Unit = { _, _ -> },
+    /** True while a pairing code is saved on the phone, also when [token] gives none because it would not open just now. */
+    private val codeKept: () -> Boolean = { false },
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.HomeServer
+
+    private val pairingCode = token()
+
+    internal fun hasCurrentCode(): Boolean = pairingCode == token()
 
     private class Target(val url: URI, val token: String, val pin: String?)
 
@@ -465,10 +471,19 @@ class HomeServerEngine(
     private fun destination(): Target {
         val url = HomeServer.url(address)
             ?: throw EngineUnavailability.homeServerUnreachable(if (HomeServer.needsEncryptedAddress(address)) HomeServer.NEEDS_ENCRYPTION else HomeServer.NO_ADDRESS)
-        val code = token()
-        if (code.isNullOrEmpty()) throw EngineUnavailability.homeServerRejected(HomeServer.NO_CODE)
+        val code = pairingCode
+        if (code.isNullOrEmpty()) throw missingCode()
         return Target(url, code, certificatePin)
     }
+
+    /**
+     * No code to send. With none saved, only the person can help. A saved one
+     * the phone could not open just now was taken for none: nothing tried
+     * again, and the person was told to pair again over a hiccup that had
+     * passed a second later. It is tried again like a computer that did not answer.
+     */
+    private fun missingCode(): EngineUnavailability =
+        if (codeKept()) EngineUnavailability.homeServerUnreachable(HomeServer.CODE_NOT_OPENED) else EngineUnavailability.homeServerRejected(HomeServer.NO_CODE)
 
     /**
      * Opens a connection, says hello and waits for the server's answer.
@@ -488,8 +503,15 @@ class HomeServerEngine(
             // Sent inside the timed wait: a connection that never completes
             // (a computer asleep, a route that goes nowhere) holds the send
             // itself, for the system's minute rather than these seconds.
-            val hello = HomeServer.hello(target.token, languageCode, terms, purpose, client, beam)
-            val reply = firstReply(socket, handshakeSeconds, hello)
+            // The hello is made only once the connection is open: opening
+            // can take seconds, and a code deleted meanwhile must not be
+            // sent. A replaced one is not looked up: this engine keeps the
+            // code it was built with for its own computer, and the pipeline
+            // builds a new engine for the new code.
+            val reply = firstReply(socket, handshakeSeconds) {
+                if (token().isNullOrEmpty()) throw missingCode()
+                HomeServer.hello(target.token, languageCode, terms, purpose, client, beam)
+            }
             return when (val message = HomeServerMessage.parse(reply)) {
                 is HomeServerMessage.Ready -> socket.also { onRelease(address, message.release) }
                 is HomeServerMessage.Refused ->
@@ -515,9 +537,12 @@ class HomeServerEngine(
     private fun Throwable.isCertificateMismatch(): Boolean =
         generateSequence(this) { it.cause }.any { it.message == PinnedTrustManager.MISMATCH }
 
-    private suspend fun firstReply(socket: HomeServerSocket, seconds: Double, after: String? = null): String = supervisorScope {
+    private suspend fun firstReply(socket: HomeServerSocket, seconds: Double, after: (() -> String)? = null): String = supervisorScope {
         val reply = async {
-            if (after != null) socket.send(after)
+            if (after != null) {
+                socket.opened()
+                socket.send(after())
+            }
             socket.receive()
         }
         val timer = async<String> {

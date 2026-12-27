@@ -1,6 +1,13 @@
 # Keeping the home computer up to date (spec, December 2026)
 
-Status: proposal. No code changed. The owner picks (see "Decision needed").
+This is the original December 2026 proposal. The source now implements
+**Option A**. The server reports its release, and both phone apps can ask
+for a manual update. There is no weekly self-update. For current instructions,
+see [Keeping it updated](../home-computer.md#keeping-it-updated).
+
+The published **v0.4.129** server sends only the protocol version. Phone
+builds from the newer source treat a missing release as out of date, so
+reinstalling that same server will leave the notice in place.
 
 ## The problem
 
@@ -134,6 +141,6 @@ messages) that people cannot re-run setup.
 
 ## Decision needed
 
-Reply **A** to build the version report and the "run setup again" notice on
-server, iPhone and Android (three small PRs), **B** to start the self-update
-(needs a signing key decision first), or **defer** to do nothing for now.
+The original choices were **A**, the version report and the "run setup again"
+notice on server, iPhone and Android (three small PRs), **B**, weekly updates
+(requiring a signing key decision first), or **defer**. The source now uses A.

@@ -43,12 +43,12 @@ class OzenColorsTest {
             "onSecondaryContainer/secondaryContainer" to (onSecondaryContainer to secondaryContainer),
             "onError/error" to (onError to error),
             "onErrorContainer/errorContainer" to (onErrorContainer to errorContainer),
-            "primary/surface" to (primary to surface),
-            "error/surface" to (error to surface),
         )
         for ((name, ground) in grounds) {
             pairs["onSurface/$name"] = onSurface to ground
             pairs["onSurfaceVariant/$name"] = onSurfaceVariant to ground
+            pairs["primary/$name"] = primary to ground
+            pairs["error/$name"] = error to ground
         }
         return pairs
     }
@@ -58,6 +58,20 @@ class OzenColorsTest {
         for ((variant, scheme) in variants) for ((pair, colors) in scheme.textPairs()) {
             val ratio = contrast(colors.first, colors.second)
             assertTrue(ratio >= 4.5, "$variant $pair is only %.2f:1".format(ratio))
+        }
+    }
+
+    @Test
+    fun highContrastTextPassesAAAIncludingOnStatusAndAlertCards() {
+        for (dark in listOf(false, true)) {
+            val standard = OzenColors.scheme(dark).textPairs()
+            val scheme = OzenColors.scheme(dark, highContrast = true)
+            for ((pair, colors) in scheme.textPairs()) {
+                val ratio = contrast(colors.first, colors.second)
+                assertTrue(ratio >= 7.0, "high contrast dark=$dark $pair is only %.2f:1".format(ratio))
+                val (text, background) = standard.getValue(pair)
+                assertTrue(ratio >= contrast(text, background), "high contrast dark=$dark makes $pair harder to read")
+            }
         }
     }
 

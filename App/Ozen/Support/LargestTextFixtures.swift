@@ -39,7 +39,7 @@ enum LargestTextFixtures {
         if arguments.contains("-uiTestBackupQuestion") {
             viewModel.backupOfferedAfterPairing = true
         }
-        if arguments.contains("-uiTestPairingLink"), let link = URL(string: "ozen://pair?address=wss%3A%2F%2F192.168.1.20%3A8766&code=example-code-123") {
+        if arguments.contains("-uiTestPairingLink"), let link = URL(string: "ozen://pair?address=wss%3A%2F%2F192.168.1.20%3A8766&code=example-code-123&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk") {
             viewModel.pipeline.pauseForScreenshots()
             _ = viewModel.takeFirstAppearance()
             viewModel.openURL(link)

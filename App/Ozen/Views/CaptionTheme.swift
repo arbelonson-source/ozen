@@ -37,7 +37,7 @@ struct CaptionTheme {
         pendingText = increased ? text : Color(rgb: look.pendingText).opacity(look.pendingAlpha)
         numberText = Color(rgb: look.numberText)
         chrome = Color(rgb: look.chrome)
-        colorScheme = resolved == .light ? .light : .dark
+        colorScheme = look.isLight ? .light : .dark
         preferredScheme = theme == .matchPhone ? nil : colorScheme
     }
 
@@ -47,6 +47,8 @@ struct CaptionTheme {
         case .highContrast: return tr("צהוב על שחור", "Yellow on black")
         case .light: return tr("שחור על לבן", "Black on white")
         case .matchPhone: return tr("כמו בטלפון (בהיר או כהה)", "Match the phone (light or dark)")
+        case .ocean: return tr("אוקיינוס", "Ocean")
+        case .paper: return tr("נייר", "Paper")
         }
     }
 }
@@ -80,6 +82,18 @@ extension Color {
 }
 
 extension Color {
+    nonisolated static func systemTint(_ hue: BannerPalette.Hue) -> Color {
+        switch hue {
+        case .orange: return .orange
+        case .red: return .red
+        case .yellow: return .yellow
+        case .green: return .green
+        case .purple: return .purple
+        case .blue: return .blue
+        case .grey: return .secondary
+        }
+    }
+
     nonisolated init(rgb: CaptionColors.RGB) {
         switch (rgb.red, rgb.green, rgb.blue) {
         case (1, 1, 1): self = .white

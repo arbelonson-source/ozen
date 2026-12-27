@@ -60,6 +60,10 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+        <activity-alias
+            android:name=".StartCaptions"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
         <service
             android:name=".CaptionsTileService"
             android:exported="true"

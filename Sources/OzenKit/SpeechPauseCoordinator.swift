@@ -11,7 +11,8 @@ public protocol SpeechSynthesizing: AnyObject {
     /// queued, and only this tells the two apart.
     var isBusy: Bool { get }
     var hasHebrewVoice: Bool { get }
-    var onSpeakingChanged: (@MainActor (Bool) -> Void)? { get set }
+    /// The speaking state and the generation supplied for that utterance.
+    var onSpeakingChanged: (@MainActor (Bool, Int) -> Void)? { get set }
     /// Re-checks which Hebrew voice is installed. `hasHebrewVoice` is only
     /// ever set once at launch otherwise, so installing or removing a
     /// voice in iOS Settings and coming straight back would go unnoticed
@@ -20,7 +21,7 @@ public protocol SpeechSynthesizing: AnyObject {
     /// Whether the phone has a voice for `language`; without one iOS reads
     /// the text with another language's voice, which nobody understands.
     func hasVoice(for language: UILanguage) -> Bool
-    func speak(_ text: String, rate: Float)
+    func speak(_ text: String, rate: Float, generation: Int)
     func stop()
 }
 
@@ -66,6 +67,7 @@ public struct SpeechPauseCoordinator: Sendable, Equatable {
     /// Someone paused, resumed, started or stopped captions by hand since
     /// the last phrase was asked for.
     private var userChoseSinceSpeaking = false
+    private var releaseAfterCall: Int?
 
     public init() {}
 
@@ -102,6 +104,35 @@ public struct SpeechPauseCoordinator: Sendable, Equatable {
         guard isHoldingCaptions else { return false }
         isHoldingCaptions = false
         return captionsPaused
+    }
+
+    public enum CallEndAction: Sendable, Equatable {
+        case none, resumeCaptions, releaseSession
+    }
+
+    public mutating func actionAfterCall(phase: PipelinePhase, synthesizerBusy: Bool, soundsOnly: Bool) -> CallEndAction {
+        defer { releaseAfterCall = nil }
+        if callEnded(captionsPaused: phase == .paused) { return .resumeCaptions }
+        guard let pending = releaseAfterCall,
+              shouldReleaseSession(generation: pending, synthesizerBusy: synthesizerBusy, phase: phase, soundsOnly: soundsOnly)
+        else { return .none }
+        return .releaseSession
+    }
+
+    /// After the settle delay, when no captions are held for the phrase: the
+    /// phone talking set the audio session up again, and with captions
+    /// stopped or paused by hand nothing else will hand it back, so the
+    /// music or podcast the person had playing stays silent. True means:
+    /// give the session back now. Not while captions run or are held for the
+    /// phrase, nor when another phrase was asked for or is still playing,
+    /// nor during a call (the system has the session then), nor while sound
+    /// alerts listen on their own (`soundsOnly`): they keep the phase idle or
+    /// paused and need the session.
+    public mutating func shouldReleaseSession(generation checked: Int, synthesizerBusy: Bool, phase: PipelinePhase, duringCall: Bool = false, soundsOnly: Bool = false) -> Bool {
+        guard !isHoldingCaptions, checked == generation, !synthesizerBusy, !soundsOnly,
+              phase == .idle || phase == .paused else { return false }
+        releaseAfterCall = duringCall ? checked : nil
+        return !duringCall
     }
 
     /// The user paused, resumed, stopped or restarted by hand. Their

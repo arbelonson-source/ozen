@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 
 class OnDeviceWhisperEngineUndecodedSpeechTest {
@@ -41,6 +43,21 @@ class OnDeviceWhisperEngineUndecodedSpeechTest {
 
     private suspend fun waitUntil(condition: () -> Boolean) {
         withTimeout(15_000) { while (!condition()) delay(20) }
+    }
+
+    @Test
+    fun `intake reports new speech during the silence sleep`() = runTest {
+        val passes = HeldPasses(CompletableDeferred(), CompletableDeferred())
+        val engine = OnDeviceWhisperEngine("fake-model", Loader(passes), passDispatcher = StandardTestDispatcher(testScheduler))
+        assertEquals(EngineAvailability.Available, engine.prepare("he") {})
+        val audio = Channel<FloatArray>(Channel.UNLIMITED)
+        val lines = backgroundScope.launch { engine.stream("he", audio.receiveAsFlow()).toList() }
+        testScheduler.runCurrent()
+        assertFalse(engine.hasUndecodedSpeech)
+        audio.send(chunk(0.003f))
+        testScheduler.runCurrent()
+        assertTrue(engine.hasUndecodedSpeech, "missing speech before the decoder wakes")
+        lines.cancel()
     }
 
     @Test

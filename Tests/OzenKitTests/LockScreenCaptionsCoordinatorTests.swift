@@ -434,4 +434,33 @@ struct LockScreenCaptionsCoordinatorTests {
         coordinator.refresh()
         #expect(display.shown.last?.textSize == .large)
     }
+
+    @Test("closing the app takes the lock screen away and nothing starts it again")
+    func terminationEndsIt() {
+        let (coordinator, display, captions) = make()
+        captions.texts = ["one"]
+        coordinator.refresh()
+        #expect(display.isRunning && coordinator.isShowing)
+
+        coordinator.appWillTerminate()
+        #expect(display.ends == 1)
+        #expect(!display.isRunning && !coordinator.isShowing)
+
+        captions.texts.append("two")
+        coordinator.refresh()
+        coordinator.appActivityChanged(isActive: true)
+        #expect(!display.isRunning && !coordinator.isShowing)
+        #expect(display.startAttempts == 1)
+    }
+
+    @Test("closing the app with nothing on the lock screen still asks the display to end any left over")
+    func terminationWithNothingShowing() {
+        let (coordinator, display, captions) = make()
+        captions.situation.phase = .idle
+        coordinator.refresh()
+        #expect(!coordinator.isShowing)
+        coordinator.appWillTerminate()
+        #expect(display.ends == 1)
+        #expect(!coordinator.isShowing)
+    }
 }

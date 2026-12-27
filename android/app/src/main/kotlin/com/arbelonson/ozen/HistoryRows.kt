@@ -39,20 +39,34 @@ data class ConversationRow(
     val duration: String?,
     val speakers: String?,
     val preview: String,
+    val previewLanguage: String,
+    val previewRightToLeft: Boolean,
     val lines: String,
     val starred: Int = 0,
     val starredSpoken: String? = null,
 ) {
     companion object {
-        fun of(summary: TranscriptSessionSummary, zone: ZoneId = ZoneId.systemDefault(), languageCode: String) = ConversationRow(
+        fun of(
+            summary: TranscriptSessionSummary,
+            zone: ZoneId = ZoneId.systemDefault(),
+            languageCode: String,
+            anniversaryAsOf: Double? = null,
+        ) = ConversationRow(
             id = summary.id,
-            title = summary.title,
-            time = clockTime(summary.startedAt, ownZone(summary.utcOffsetSeconds, zone)),
+            // A title hit can be the preview itself. Compare before adding direction marks.
+            title = summary.title?.takeUnless { it == summary.preview },
+            time = if (anniversaryAsOf == null) {
+                clockTime(summary.startedAt, ownZone(summary.utcOffsetSeconds, zone))
+            } else {
+                conversationHeading(summary.startedAt, anniversaryAsOf, zone, summary.utcOffsetSeconds)
+            },
             duration = summary.durationSeconds?.let { ConversationStats.minutesText(it) },
             speakers = summary.speakerNames.takeIf { it.isNotEmpty() }?.let { names ->
                 names.take(3).joinToString(", ") + if (names.size > 3) tr(" ועוד", " and more") else ""
             },
-            preview = CaptionLayout.directed(summary.preview, summary.languageCode(languageCode)),
+            preview = if (summary.preview.isBlank()) "" else CaptionLayout.directed(summary.preview, summary.languageCode(languageCode)),
+            previewLanguage = summary.languageCode(languageCode),
+            previewRightToLeft = CaptionLayout.readsRightToLeft(summary.preview, summary.languageCode(languageCode)),
             lines = ConversationStats.linesText(summary.segmentCount),
             starred = summary.starredCount,
             starredSpoken = summary.starredCount.takeIf { it > 0 }?.let {
@@ -301,6 +315,16 @@ object HistoryTexts {
 }
 
 object SearchMatches {
+    fun step(current: Int?, count: Int, backwards: Boolean): Int {
+        require(count > 0)
+        if (current == null || current !in 0 until count) return if (backwards) count - 1 else 0
+        return if (backwards) {
+            if (current == 0) count - 1 else current - 1
+        } else {
+            if (current == count - 1) 0 else current + 1
+        }
+    }
+
     fun nextTitle(current: Int, count: Int): String =
         tr("התוצאה הבאה (%1 מתוך %2)", "Next match (%1 of %2)", listOf("${current + 1}", "$count"))
 
@@ -405,13 +429,13 @@ internal class OpenConversation(
             slots: SpeakerColorSlots = SavedLine.slotsOf(record?.segments.orEmpty()),
         ): OpenConversation {
             val searching = record != null && query.isNotBlank()
-            val firstMatch = if (searching && !withExtras) TranscriptHistoryStore.firstMatchingSegmentID(record!!, query) else null
+            val firstMatch = if (searching && !withExtras) TranscriptHistoryStore.firstMatchingSegmentID(record, query) else null
             return OpenConversation(
                 record = record,
                 lines = record?.let { SavedLine.of(it, markUncertain = marksUncertain, languageCode = languageCode, slots = slots) } ?: emptyList(),
                 matches = when {
                     !searching -> emptyList()
-                    withExtras -> TranscriptHistoryStore.matchingSegmentIDs(record!!, query)
+                    withExtras -> TranscriptHistoryStore.matchingSegmentIDs(record, query)
                     else -> listOfNotNull(firstMatch)
                 },
                 starred = record?.takeIf { query.isBlank() }?.segments?.filter { it.isStarred }?.map { it.id } ?: emptyList(),

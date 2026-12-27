@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import OzenKit
 
-/// The numbers the features page, the README and the troubleshooting guide promise her,
+/// The numbers the features page, the README and the troubleshooting guide describe,
 /// checked against the code that keeps them. Each phrase is built from the
 /// code's value where it can be, so changing one without the other fails
 /// here. Whitespace is flattened, so rewrapping a paragraph changes nothing.
@@ -31,6 +31,7 @@ struct DocNumbersTests {
         #expect(ScreenAwakePolicy.quietLockSeconds == 15 * 60)
         #expect(readme.contains("locks as usual after a quarter hour with nothing said"))
         #expect(guide.contains("After \(word(minutes(ScreenAwakePolicy.quietLockSeconds))) minutes with nothing said, the phone locks"))
+        #expect(guide.contains("On a charger the screen stays on") && readme.contains("on a charger it stays on"))
         #expect(LockScreenCaptions.clearAfterSeconds == 15 * 60)
         #expect(guide.contains("after a quarter of an hour it gives way to \"Listening\""))
         #expect(LockScreenCaptions.ageNoteAfterSeconds == 60)
@@ -108,18 +109,22 @@ struct DocNumbersTests {
         #expect(readme.contains("\(word(languages, capitalized: true)) languages"))
         #expect(readme.contains("\(word(languages, capitalized: true)) interface languages"))
         #expect(try doc("README.md").contains("### \(word(languages, capitalized: true)) languages"))
-        #expect(try doc("README.md").contains("\(word(languages, capitalized: true)): Hebrew, English, Arabic"))
+        #expect(try doc("README.md").contains("Choose from Hebrew, English, Arabic"))
     }
 
-    @Test("a sideloaded install: warned two days ahead, reminded the day before in daytime")
+    @Test("The setup guides describe the warning window and the earliest expiry after a daytime reminder")
     func installExpiry() throws {
         let readme = try doc("docs/features.md"), guide = try doc("docs/troubleshooting.md")
         let days = Int(InstallExpiry.warnAheadSeconds / 86_400)
-        #expect(readme.contains("\(word(days)) days ahead"))
-        #expect(guide.contains("\(word(days, capitalized: true)) days before, the caption screen says when"))
+        let hours = Int(InstallExpiry.reminderAheadSeconds / 3_600)
+        for text in [readme, guide] {
+            #expect(text.contains("during the last \(word(days)) days"))
+            #expect(text.contains("at least \(hours) hours before expiry"))
+        }
         #expect(InstallExpiry.reminderAheadSeconds == 86_400)
         #expect(InstallExpiry.reminderHours.lowerBound >= 8 && InstallExpiry.reminderHours.upperBound <= 21)
-        #expect(readme.contains("a reminder notification the day before, in daytime"))
+        #expect(readme.contains("a daytime notification"))
+        #expect(guide.contains("a daytime reminder"))
     }
 
     @Test("the home computer, the better-model offer, voices and the voice levels in the report")

@@ -7,7 +7,11 @@ extension StoppedCaptionsNotice {
         let problem: Problem
         switch failure.kind {
         case .audioSessionFailed:
-            problem = .title(CaptionProblemText.microphoneNotResponding(inputName: failure.inputName))
+            if failure.silentInput != nil {
+                problem = .sentence(CaptionProblemText.microphoneSilent + ". " + CaptionProblemText.checkMute + ".")
+            } else {
+                problem = .title(CaptionProblemText.microphoneNotResponding(inputName: failure.inputName))
+            }
         case .transcriptionStopped:
             problem = .title(CaptionProblemText.transcriptionStopped)
         case .engineUnavailable:

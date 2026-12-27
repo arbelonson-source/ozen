@@ -165,6 +165,10 @@ public struct EnginePreparationProgress: Sendable, Equatable {
 public struct EngineUnavailability: Sendable, Equatable, Error {
     public enum Kind: String, Sendable, Equatable {
         case permissionDenied
+        /// iPhone only: Screen Time or whoever manages the phone has turned
+        /// speech recognition off for the whole phone. Ozen's page in
+        /// Settings has no switch for it then, unlike `permissionDenied`.
+        case speechRecognitionRestricted
         case languageNotSupportedOnDevice
         case modelDownloadFailed
         case modelLoadFailed
@@ -199,14 +203,26 @@ public struct EngineUnavailability: Sendable, Equatable, Error {
     /// The model on the phone was found damaged and removed, so the
     /// screen can say why it is downloading again.
     public var modelWasRemoved: Bool
+    /// For `modelDownloadFailed`: the download stopped for want of a
+    /// connection (none, or it dropped midway), not over a damaged file or
+    /// the server's answer.
+    public var connectionLost: Bool
 
-    public init(kind: Kind, detail: String, downloadMegabytes: Int? = nil, missingMegabytes: Int? = nil, modelWasRemoved: Bool = false) {
+    public init(kind: Kind, detail: String, downloadMegabytes: Int? = nil, missingMegabytes: Int? = nil, modelWasRemoved: Bool = false, connectionLost: Bool = false) {
         self.kind = kind
         self.detail = detail
         self.downloadMegabytes = downloadMegabytes
         self.missingMegabytes = missingMegabytes
         self.modelWasRemoved = modelWasRemoved
+        self.connectionLost = connectionLost
     }
+}
+
+extension EngineUnavailability {
+    public static let speechRecognitionRestricted = EngineUnavailability(
+        kind: .speechRecognitionRestricted,
+        detail: "Speech recognition authorization status: restricted"
+    )
 }
 
 /// Whether an engine can actually be used right now, in this language, on
@@ -315,6 +331,21 @@ public protocol TranscriptionEngine: Sendable {
     /// can act on the position only after it has handled all of them.
     func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async
 
+    /// Whether speech the stream has taken in is still waiting to be decoded
+    /// into a finished line: heard, not yet captioned. A model taking over at
+    /// a pause waits for this to be false, or restarting cuts that speech off.
+    var hasUndecodedSpeech: Bool { get }
+
+    /// Samples classified by this stream, including replay. A starter
+    /// cannot give up audio still queued between capture and its intake.
+    var intakeSamples: Int? { get }
+
+    /// How many final lines the current stream has yielded so far. The
+    /// pipeline handles them on its own actor, a moment after they are
+    /// yielded, so a model taking over also waits until it has handled this
+    /// many, or the restart drops the last line.
+    var finalsYielded: Int { get }
+
     /// Whether this engine says when its stream is connected (`setConnectionReport`).
     var reportsConnection: Bool { get }
 
@@ -347,6 +378,9 @@ public protocol TranscriptionEngine: Sendable {
 public extension TranscriptionEngine {
     var reportsDecodeProgress: Bool { false }
     var reportsSpeechPositions: Bool { false }
+    var hasUndecodedSpeech: Bool { false }
+    var intakeSamples: Int? { nil }
+    var finalsYielded: Int { 0 }
 
     func forgetApproval() async {}
 

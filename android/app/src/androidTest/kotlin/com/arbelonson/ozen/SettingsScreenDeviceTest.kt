@@ -164,6 +164,7 @@ class SettingsScreenDeviceTest {
     private lateinit var engineBefore: TranscriptionEngineKind
     private lateinit var serviceBefore: CloudProvider
     private lateinit var addressBefore: String
+    private var pinBefore: String? = null
     private var acknowledgedBefore: Set<CloudProvider> = emptySet()
     private var codeBefore: String? = null
     private var beamBefore = 0
@@ -208,6 +209,7 @@ class SettingsScreenDeviceTest {
         engineBefore = app.settings.current.value.engine
         serviceBefore = app.settings.current.value.cloudProvider
         addressBefore = app.settings.current.value.homeServerAddress
+        pinBefore = app.settings.current.value.homeServerCertificatePin
         acknowledgedBefore = app.settings.current.value.cloudSoundAcknowledged
         codeBefore = app.homeServerCode.read()
         beamBefore = app.settings.current.value.homeServerBeam
@@ -226,6 +228,7 @@ class SettingsScreenDeviceTest {
         app.homeServerCode.remove()
         app.settings.change {
             it.homeServerAddress = ""
+            it.homeServerCertificatePin = null
             it.cloudSoundAcknowledged = emptySet()
         }
     }
@@ -242,6 +245,7 @@ class SettingsScreenDeviceTest {
             it.engine = engineBefore
             it.cloudProvider = serviceBefore
             it.homeServerAddress = addressBefore
+            it.homeServerCertificatePin = pinBefore
             it.cloudSoundAcknowledged = acknowledgedBefore
             it.homeServerBeam = beamBefore
             it.cloudModel = modelBefore
@@ -985,12 +989,13 @@ class SettingsScreenDeviceTest {
     fun aComputerPairedFromItsLinkWhileSettingsAreOpenShowsItsCodeAsSaved() {
         compose.onNodeWithText("Settings").performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
-        compose.onNodeWithText("The pairing code from the computer").performScrollTo()
+        compose.onNodeWithText("Computer address").performScrollTo().performTextInput("ws://192.168.1.21:8765")
+        compose.onNodeWithText("The pairing code from the computer").performScrollTo().performTextInput(UUID.randomUUID().toString())
         compose.onNodeWithText("Pairing code saved on the phone").assertDoesNotExist()
-        compose.runOnUiThread { app.pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123") }
+        compose.runOnUiThread { app.pairing.open("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk") }
         compose.onNodeWithText("Connect").performClick()
         compose.waitUntil(5_000) { app.homeServerCode.read() == "example-code-123" }
-        assertEquals("example-code-123", app.homeServerCode.read())
+        assertTrue(app.homeServerCode.read() == "example-code-123")
         val worked = "Connected with the code you scanned. Captions come from the computer at home."
         compose.waitUntil(5_000) { compose.onAllNodesWithText(worked).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasText("Close") and hasAnyAncestor(isDialog())).performClick()
@@ -998,6 +1003,10 @@ class SettingsScreenDeviceTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Pairing code saved on the phone").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Pairing code saved on the phone").performScrollTo()
         compose.onNodeWithText("Delete code").performScrollTo()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Close").fetchSemanticsNodes().isEmpty() }
+        assertEquals("wss://192.168.1.20:8766", app.settings.current.value.homeServerAddress)
+        assertTrue("Closing Settings replaced the scanned code", app.homeServerCode.read() == "example-code-123")
     }
 
     @Test
@@ -1005,7 +1014,7 @@ class SettingsScreenDeviceTest {
         val worked = "Connected with the code you scanned. Captions come from the computer at home."
         compose.runOnUiThread {
             app.pairing.paired.value = true
-            app.pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123")
+            app.pairing.open("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk")
         }
         compose.onNodeWithText("Connect to the home computer?").assertExists()
         compose.onNodeWithText(worked).assertDoesNotExist()
@@ -1015,16 +1024,28 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun aLinkToAComputerWithoutAnEncryptedPinnedAddressIsTurnedDownAndSaysWhy() {
+        val before = app.settings.current.value.homeServerAddress
+        compose.runOnUiThread { app.pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123") }
+        compose.onNodeWithText("Ozen didn’t use this link").assertExists()
+        compose.onNodeWithText("Connect to the home computer?").assertDoesNotExist()
+        compose.onNodeWithText("The home computer link didn’t come through").assertDoesNotExist()
+        compose.onNode(hasText("Close") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithText("Ozen didn’t use this link").assertDoesNotExist()
+        assertEquals(before, app.settings.current.value.homeServerAddress)
+    }
+
+    @Test
     fun turningThePhoneRightAfterConnectingFromAPairingLinkStillSavesTheCodeAndShowsIt() {
         compose.onNodeWithText("Settings").performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
-        compose.runOnUiThread { app.pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123") }
+        compose.runOnUiThread { app.pairing.open("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk") }
         compose.onNodeWithText("Connect").performClick()
         compose.activityRule.scenario.recreate()
         compose.waitUntil(5_000) { app.homeServerCode.read() == "example-code-123" }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Pairing code saved on the phone").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Connect").assertDoesNotExist()
-        assertEquals("ws://192.168.1.20:8765", app.settings.current.value.homeServerAddress)
+        assertEquals("wss://192.168.1.20:8766", app.settings.current.value.homeServerAddress)
     }
 
     @Test
@@ -1150,8 +1171,11 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText("Names and special words").performScrollTo()
         compose.onNode(hasText("Names and special words") and hasText("1")).assertExists()
 
-        compose.onNodeWithText("Names and special words").performClick()
-        val word = compose.onNode(hasText("Dr. Levi") and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)).fetchSemanticsNode()
+        // The keyboard may still be sliding in, and a touch aimed at the row then lands beside it.
+        compose.onNodeWithText("Names and special words").performSemanticsAction(SemanticsActions.OnClick)
+        val drLevi = hasText("Dr. Levi") and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)
+        compose.waitUntil(5_000) { compose.onAllNodes(drLevi).fetchSemanticsNodes().isNotEmpty() }
+        val word = compose.onNode(drLevi).fetchSemanticsNode()
         val delete = word.config[SemanticsActions.CustomActions].single { it.label == "Delete" }
         compose.runOnUiThread { delete.action() }
         compose.waitUntil(5_000) { app.settings.current.value.vocabulary.isEmpty() }
@@ -2607,20 +2631,20 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
-    fun eachStepOfAlertsThroughTheNightIsOneScreenReaderStopThatSaysItsStatusWithItsButtonApart() {
+    fun nightStepHeadingsSayTheirStatusApartFromInstructionsAndButtons() {
         NightAlerts.batteryExempt = { false }
         AlertNotifier.alarmsOverrideDoNotDisturb = { true }
         app.settings.change { it.notifyWhenInBackground = true }
         compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithText("Alerts through the night").performScrollTo().performClick()
-        val battery = compose.onNode(
-            hasText("Battery") and hasText(batteryAdvice) and hasStateDescription("Needs checking"),
-        )
-        battery.performScrollTo().assert(!hasClickAction())
+        compose.onNode(hasText("Battery") and isHeading() and hasStateDescription("Needs checking"))
+            .performScrollTo().assert(!hasClickAction())
+        compose.onNodeWithText(batteryAdvice).performScrollTo().assert(!isHeading() and !hasClickAction())
         compose.onNode(hasText("Open the battery list") and hasClickAction()).performScrollTo().assertExists()
-        compose.onNode(
-            hasText("Urgent sounds in Do Not Disturb") and hasText("Urgent sounds, like a smoke alarm, come through Do Not Disturb.") and hasStateDescription("Completed"),
-        ).performScrollTo().assertExists()
+        compose.onNode(hasText("Urgent sounds in Do Not Disturb") and isHeading() and hasStateDescription("Completed"))
+            .performScrollTo().assert(!hasClickAction())
+        compose.onNodeWithText("Urgent sounds, like a smoke alarm, come through Do Not Disturb.")
+            .performScrollTo().assert(!isHeading() and !hasClickAction())
         compose.onNodeWithContentDescription("Needs checking").assertDoesNotExist()
         compose.onNodeWithContentDescription("Completed").assertDoesNotExist()
     }

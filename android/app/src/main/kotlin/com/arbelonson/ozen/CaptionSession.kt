@@ -88,6 +88,7 @@ import com.arbelonson.ozen.core.SpeakerProfile
 import com.arbelonson.ozen.core.SpeakingOutput
 import com.arbelonson.ozen.core.StarredLine
 import com.arbelonson.ozen.core.FileTranscriptKeeper
+import com.arbelonson.ozen.core.NamedLine
 import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptHistoryWriter
 import com.arbelonson.ozen.core.TranscriptSegment
@@ -150,7 +151,9 @@ class CaptionSession(
     listeningRecords: ListeningRecordStore = PreferencesListeningStore(context),
     private val soundsOnlyChoice: SoundsOnlyStore = PreferencesSoundsOnlyStore(context),
     private val awaySoundStore: AwaySoundStore = PreferencesAwaySoundStore(context),
+    handPauseStore: HandPauseStore = PreferencesHandPauseStore(context),
 ) : DiagnosticsSource, SpeakerBook, PhoneBackup {
+    private val handPause = HandPause(handPauseStore) { note(it) }
     private val memoryReading = MemoryReading().also { it.refresh() }
     private val scope: CoroutineScope = errorGuardedScope { pipeline.unexpectedError(it) }
 
@@ -233,7 +236,13 @@ class CaptionSession(
         pipeline.starterCoversFirstDownload = true
     }
 
-    private val historyStore = TranscriptHistoryStore(historyFolder)
+    // Made on the main thread as the app starts: the leftovers of a save cut
+    // short are looked for and removed on a disk thread instead, or by the
+    // store's first save, edit, delete or listing if that comes sooner.
+    private val historyStore = TranscriptHistoryStore(historyFolder, sweepsOnOpen = false)
+    init {
+        scope.launch(Dispatchers.IO) { historyStore.sweepStrayTemporaries() }
+    }
     internal val fileKeeper = FileTranscriptKeeper(
         historyStore,
         File(historyFolder.absoluteFile.parentFile, "file-transcription-in-progress.txt"),
@@ -358,6 +367,56 @@ class CaptionSession(
         launchHandled = true
         return first && loadCrash.mayStartCaptions()
     }
+
+    /** A start request (the shortcut, the Quick Settings tile) is waiting for the caption screen's first appearance. */
+    private var askedForCaptions = false
+
+    fun captionsAskedFor() {
+        askedForCaptions = true
+    }
+
+    /**
+     * What the caption screen's first appearance in this run starts. After
+     * Android ended the app in the background, captions paused by hand stay
+     * paused (for up to [FirstAppearanceStart.PAUSE_HOLDS_MILLIS]), and a
+     * night of sounds only comes back as sounds only, not as captions.
+     */
+    fun takeFirstAppearanceStart(): FirstAppearanceStart {
+        val asked = askedForCaptions
+        askedForCaptions = false
+        if (!takeFirstAppearance()) return FirstAppearanceStart.StayStopped
+        val now = System.currentTimeMillis()
+        val start = FirstAppearanceStart.decide(
+            askedForCaptions = asked,
+            pausedAt = handPause.pausedAt(now),
+            now = now,
+            soundsOnlyChosen = soundsOnlyChoice.chosen,
+            soundsOnlyListening = pipeline.soundsOnlyChosen,
+        )
+        soundsOnlyComingBack = start == FirstAppearanceStart.SoundsOnly
+        return start
+    }
+
+    /**
+     * The sounds-only start that follows is the saved night choice coming
+     * back at the first appearance, not a new tap: a microphone that will
+     * not open then is tried again and does not end the choice.
+     */
+    private var soundsOnlyComingBack = false
+
+    /**
+     * Kept on the phone, so captions paused for a private talk are not
+     * started again when Ozen is opened after Android ended it. A pause the
+     * phone could not save still holds while Ozen stays open, and is written
+     * again each time the app comes to the front or leaves it.
+     */
+    fun pauseByHand() {
+        soundsOnlyComingBack = false
+        handPause.pause(System.currentTimeMillis())
+        stopFromNotification()
+    }
+
+    private fun forgetHandPause() = handPause.forget()
 
     private val loadMarker = ModelLoadMarker(PreferencesMarkerStore(context))
 
@@ -600,6 +659,7 @@ class CaptionSession(
             listeningNoticeCoveredNow.value = active && screenHasFocus
             if (active && microphoneGoneAtRestart) showMicrophoneGone()
             checkCaptionsStillRunning()
+            if (changed) handPause.saveAgain()
             if (changed && active) {
                 light.stop()
                 cameBack()
@@ -626,7 +686,7 @@ class CaptionSession(
         }
     }
 
-    private val historyWriter = TranscriptHistoryWriter(historyStore)
+    private val historyWriter = TranscriptHistoryWriter(historyStore, log = ::note)
 
     private val conversations = ConversationSaver(
         writer = historyWriter,
@@ -644,6 +704,9 @@ class CaptionSession(
         onMainThread = ::onMainThread,
         speakerNames = pipeline::speakerNames,
         saveDone = ::refreshSavingTrouble,
+        journal = journal,
+        journalChanged = { lastRead = null },
+        sharedCopies = File(context.cacheDir, SHARED_FOLDER),
     )
 
     /** Runs a step on the main thread and waits for it: History asks from a thread of its own. */
@@ -657,6 +720,19 @@ class CaptionSession(
         override fun list(): List<TranscriptSessionSummary> {
             historyWriter.waitUntilIdle()
             return historyStore.listSummaries()
+        }
+
+        override suspend fun historyForDisplay(query: String): TranscriptHistoryStore.Listing {
+            val protectedIDs = conversations.protectedHistoryIDs()
+            return withContext(Dispatchers.IO) {
+                historyWriter.waitUntilIdle()
+                historyStore.historyForDisplay(query, protectedIDs)
+            }
+        }
+
+        override fun listForExport(): List<TranscriptSessionSummary?> {
+            historyWriter.waitUntilIdle()
+            return historyStore.listForExport()
         }
 
         override fun search(query: String): List<TranscriptSessionSummary> {
@@ -909,7 +985,12 @@ class CaptionSession(
 
     /** Sounds kept only while a recording is transcribed are not her night choice: after the app is ended, captions are what she wants back. */
     private fun saveSoundsOnlyChoice() {
-        val chosen = pipeline.soundsOnlyChosen && !recordingHandover.pausedHere
+        val chosen = SoundsOnlyChoice.toSave(
+            chosen = pipeline.soundsOnlyChosen,
+            handedOver = recordingHandover.pausedHere,
+            stoppedByItself = pipeline.soundsOnlyStoppedByItself,
+            waitingForCall = pipeline.soundsOnlyWaitsForCall,
+        ) ?: return
         if (soundsOnlyChoice.chosen != chosen) soundsOnlyChoice.chosen = chosen
     }
 
@@ -933,25 +1014,30 @@ class CaptionSession(
 
     /** For the night: captions stop and the speech model is let go, while sound alerts keep listening. */
     fun listenForSoundsOnly() {
+        val comingBack = soundsOnlyComingBack
+        soundsOnlyComingBack = false
+        forgetHandPause()
         restartRefused = false
         refusalCard.captionsStarted()
         CaptionState.startRefused(false)
         replies.userTookControl()
         dropRecordingHandover()
-        scope.launch { pipeline.listenForSoundsOnly(chosenSettings()) }
+        scope.launch { pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = comingBack) }
     }
 
     /** [afterRestart]: the phone started the service again after ending the app; a night of sounds only comes back as that. */
     fun listen(afterRestart: Boolean = false) {
         // A start while a recording is being transcribed would load a second model; captions paused for it come back when it ends.
         if (recordingHandover.pausedHere && pipeline.isTranscribingRecording) return
+        soundsOnlyComingBack = false
+        forgetHandPause()
         dropRecordingHandover()
         restartRefused = false
         refusalCard.captionsStarted()
         CaptionState.startRefused(false)
         replies.userTookControl()
         if (ServiceRestart.soundsOnlyAfterRestart(afterRestart, soundsOnlyChoice.chosen)) {
-            scope.launch { pipeline.listenForSoundsOnly(chosenSettings()) }
+            scope.launch { pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = true) }
             return
         }
         scope.launch {
@@ -1036,6 +1122,7 @@ class CaptionSession(
             pipeline.stop()
         }
         settings.change { it.hasCompletedOnboarding = false }
+        forgetHandPause()
         launchHandled = false
     }
 
@@ -1053,6 +1140,12 @@ class CaptionSession(
     fun speak(text: String) = replies.speak(text, settings.current.value.speechRate)
 
     fun stopSpeaking() = replies.stop()
+
+    val replyNotSpoken get() = replies.notSpoken
+
+    fun speakReplyAgain() = replies.speakAgain()
+
+    fun dismissReplyNotSpoken() = replies.dismissNotSpoken()
 
     fun addQuickPhrase(phrase: String) {
         settings.change { it.quickPhrases = QuickPhrases.adding(phrase, it.quickPhrases, Localization.language) }
@@ -1236,7 +1329,9 @@ class CaptionSession(
     /**
      * The phone started the listening service again after ending the app.
      * Whether captions may start is [ServiceRestart]'s call; when they may
-     * not, the stopped-captions notice says so.
+     * not, the stopped-captions notice says so. Captions paused by hand
+     * stay stopped without a notice, and the pause is kept: only the
+     * person starts them again.
      */
     fun resumeAfterRestart(): Boolean {
         // No screen has opened in this process to set the app's language, and
@@ -1244,8 +1339,13 @@ class CaptionSession(
         // the default one.
         StartCaptionsRequest.applyAppLanguage(settings)
         note("Captions restarted by the phone after the app was ended")
-        tellListeningCut()
-        if (ServiceRestart.shouldListen(systemRestart = true, mayStartCaptions = mayStartCaptions(), soundsOnly = soundsOnlyChoice.chosen)) return true
+        val paused = handPause.holds(System.currentTimeMillis())
+        if (!paused) tellListeningCut()
+        if (ServiceRestart.shouldListen(systemRestart = true, mayStartCaptions = mayStartCaptions(), soundsOnly = soundsOnlyChoice.chosen, pausedByHand = paused)) return true
+        if (paused) {
+            note("Captions not started again: they were paused by hand")
+            return false
+        }
         note("Captions not started again: the app was ended while it set up the model")
         // Starting up took the marker. Android may end this process again
         // before she opens Ozen, and the next start must still know the
@@ -1362,9 +1462,11 @@ class CaptionSession(
     private fun readBattery(intent: Intent) {
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val pluggedIn = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        CaptionState.onCharger(pluggedIn)
         batteryWatch.reading(
             level = level.takeIf { it >= 0 && scale > 0 }?.let { it.toFloat() / scale },
-            pluggedIn = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0,
+            pluggedIn = pluggedIn,
             listening = microphoneOn,
         )
     }
@@ -1818,13 +1920,19 @@ class CaptionSession(
         val named = SavedPersonMerge.destination(oldName, SavedPersonMerge.submitted(name, savedNames), savedNames)
         val lineOnly = SpeakerNaming.movesOnlyTheLine(oldName, trimmed, savedNames, asked = onlyThisLine)
         val isRespelling = !lineOnly && pipeline.isRespelling(trimmed, line)
-        val print = pipeline.nameSpeaker(line, named, lineOnly)
-            ?: return pipeline.segments.firstOrNull { it.id == lineID }?.let { pipeline.displayName(it) == named } == true
+        val print = when (val done = pipeline.nameLine(line, named, lineOnly)) {
+            is NamedLine.Voice -> done.print
+            NamedLine.MovedWithoutVoice -> {
+                speakerLabelsChanged()
+                return true
+            }
+            NamedLine.NotNamed -> return false
+        }
         when (val naming = SpeakerNaming.of(oldName, trimmed, savedNames, isRespelling)) {
             is SpeakerNaming.Rename -> renamePerson(naming.from, named)
             SpeakerNaming.Unchanged -> Unit
             SpeakerNaming.NewPrint -> {
-                settings.change { it.speakerProfiles = it.speakerProfiles + SpeakerProfile(name = named, embedding = print) }
+                settings.change { it.speakerProfiles = it.speakerProfiles + SpeakerProfile.another(named, print, it.speakerProfiles) }
                 speakerLabelsChanged()
             }
         }
@@ -1907,9 +2015,9 @@ class CaptionSession(
     }
 
     /**
-     * Separate prints per recording, not one average, as on the iPhone: on
-     * the Hebrew speaker bench three separate short prints named the right
-     * person 84% of the time against 71% for the same audio averaged.
+     * Separate prints per recording, not one average, as on the iPhone: a
+     * voice recorded in two places gives two different prints, and their
+     * average matches neither as well as its own.
      */
     override suspend fun addRecordings(recordings: List<Uri>): RecordingImport.Result {
         val added = LinkedHashMap<String, Int>()
@@ -1937,7 +2045,7 @@ class CaptionSession(
         }.getOrNull() ?: recording.lastPathSegment?.substringAfterLast('/') ?: recording.toString()
 
     private fun save(name: String, print: FloatArray) {
-        val profile = SpeakerProfile(name = name, embedding = print)
+        val profile = SpeakerProfile.another(name, print, settings.current.value.speakerProfiles)
         pipeline.enroll(profile)
         settings.change { it.speakerProfiles = it.speakerProfiles + profile }
     }
@@ -2132,7 +2240,7 @@ class CaptionSession(
 
     private fun homeComputerEngine(settings: AppSettings) = HomeServerEngine(
         address = settings.homeServerAddress,
-        token = homeServerCode::read,
+        token = { homeServerCode.readFor(settings) },
         connector = connector,
         client = "Ozen ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}",
         beam = settings.homeServerBeam,
@@ -2141,6 +2249,7 @@ class CaptionSession(
             if (!HomeServerRelease.isOutOfDate(release)) ScreenReader.forgetSaid(homeUpdateSaidKey(address))
             CaptionState.homeComputerAnswered(address, release)
         },
+        codeKept = { homeServerCode.keptFor(settings) },
     )
 
     internal fun engine(settings: AppSettings): TranscriptionEngine = when (settings.engine) {

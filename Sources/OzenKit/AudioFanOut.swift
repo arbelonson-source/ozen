@@ -24,6 +24,7 @@ public struct AudioFanOut: Sendable {
     public let outputs: [AsyncStream<[Float]>]
     private let pump: Task<Void, Never>
     private let handedOut = ArrivalCounter()
+    let engineSamples = ArrivalCounter()
 
     /// Chunks handed to the outputs so far, counted before any consumer can
     /// read them: one that counts its own reads knows what still waits.
@@ -51,17 +52,19 @@ public struct AudioFanOut: Sendable {
         outputs = streams
 
         let sinks = continuations
-        pump = Task { [handedOut] in
+        pump = Task { [handedOut, engineSamples] in
             for await chunk in source {
                 if Task.isCancelled { break }
                 let glitched = !chunk.allSatisfy(\.isFinite)
                 let chunk = glitched ? Self.withoutGlitches(chunk) : chunk
                 if glitched { onGlitch() }
                 onChunk(chunk)
+                engineSamples.increment(by: chunk.count)
                 handedOut.increment()
-                for sink in sinks {
-                    sink.yield(chunk)
+                if case .dropped(let lost) = sinks[0].yield(chunk) {
+                    engineSamples.increment(by: -lost.count)
                 }
+                for sink in sinks.dropFirst() { sink.yield(chunk) }
             }
             for sink in sinks {
                 sink.finish()

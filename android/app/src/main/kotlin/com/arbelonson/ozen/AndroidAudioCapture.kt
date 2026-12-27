@@ -23,6 +23,7 @@ import com.arbelonson.ozen.core.AudioCapturing
 import com.arbelonson.ozen.core.AudioInputDescriptor
 import com.arbelonson.ozen.core.AudioPermission
 import com.arbelonson.ozen.core.AudioPortType
+import com.arbelonson.ozen.core.CapturedChunk
 import com.arbelonson.ozen.core.EnergyVoiceDetector
 import com.arbelonson.ozen.core.PhoneSound
 import com.arbelonson.ozen.core.PhoneSoundListening
@@ -30,6 +31,7 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.map
 
 /**
  * The microphone for the caption pipeline: 16 kHz mono from the source
@@ -123,8 +125,17 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         }
     }
 
+    // [sharing] is the screen sharing a phone-sound recording hears through; null for a microphone.
+    private class Source(val record: AudioRecord, val sharing: MediaProjection?) {
+        val playback: Boolean get() = sharing != null
+    }
+
+    // A failed switch leaves the previous recorder running until a retry
+    // succeeds, and for good when it already hears what was asked for.
     @Volatile
-    private var record: AudioRecord? = null
+    private var source: Source? = null
+    private val record: AudioRecord? get() = source?.record
+    override val capturingPlayback: Boolean get() = source?.playback == true
 
     @Volatile
     private var running = false
@@ -201,8 +212,10 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         refreshInputs()
     }
 
+    override fun startCapture(): Flow<FloatArray> = startTaggedCapture().map { it.samples }
+
     @SuppressLint("MissingPermission")
-    override fun startCapture(): Flow<FloatArray> = callbackFlow {
+    override fun startTaggedCapture(): Flow<CapturedChunk> = callbackFlow {
         stopCapture()
         val seen = sourceVersion
         val first = openSource()
@@ -210,26 +223,28 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
             close(IllegalStateException("the microphone could not be opened"))
             return@callbackFlow
         }
-        val made: AudioRecord = first
-        record = made
+        source = first
         main.post { routingChanged() }
         running = true
         worker = thread(name = "ozen-microphone") {
             val loop = CaptureLoop(
-                first = made,
+                first = first,
                 seen = seen,
                 version = { sourceVersion },
+                serves = { it.sharing === wantedSharing() },
                 open = { openSource() },
-                read = { record, buffer -> readChunk(record, buffer) },
-                retire = { retire(it) },
+                read = { input, buffer -> readChunk(input.record, buffer) },
+                retire = { retire(it.record) },
                 adopted = {
-                    record = it
+                    source = it
                     main.post { routingChanged() }
                 },
-                heard = { buffer, read ->
+                heard = { from, buffer, read ->
                     val chunk = FloatArray(read) { buffer[it] / 32768f }
                     inputLevel = EnergyVoiceDetector.meterLevel(EnergyVoiceDetector.rms(chunk))
-                    trySend(chunk)
+                    // Its source is told here, where it is recorded: by the time a
+                    // waiting chunk is read, the recording may be of something else.
+                    trySend(CapturedChunk(chunk, from.playback))
                 },
                 running = { running },
             )
@@ -237,7 +252,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
             try {
                 lost = loop.run()
             } finally {
-                retire(loop.current)
+                retire(loop.current.record)
                 inputLevel = 0f
                 if (lost && running) main.post { onCaptureLost?.invoke() }
                 channel.close()
@@ -251,7 +266,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         val current = worker
         worker = null
         if (current != null && current != Thread.currentThread()) current.join(1_000)
-        record = null
+        source = null
         inputInUse = null
         if (silenced) {
             main.removeCallbacks(callEndCheck)
@@ -334,14 +349,14 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         runCatching { ended.stop() }
     }
 
-    private fun openSource(): AudioRecord? {
+    private fun openSource(): Source? {
         val generation = sourceVersion
         val minimum = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minimum <= 0) return openFailed(generation)
         val size = maxOf(minimum, CHUNK * 2 * 4)
-        val shared = projection
+        val shared = wantedSharing()
         val made = try {
-            if (phoneSound.active && shared != null) phoneRecord(shared, size) else microphoneRecord(size)
+            if (shared != null) phoneRecord(shared, size) else microphoneRecord(size)
         } catch (error: SecurityException) {
             null
         } catch (error: IllegalArgumentException) {
@@ -356,22 +371,25 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
             return openFailed(generation)
         }
         try {
-            if (!phoneSound.active) selectedInputUID?.let { uid -> devices[uid]?.let { made.setPreferredDevice(it) } }
+            if (shared == null) selectedInputUID?.let { uid -> devices[uid]?.let { made.setPreferredDevice(it) } }
             made.startRecording()
             made.addOnRoutingChangedListener(routingListener, main)
         } catch (error: RuntimeException) {
             retire(made)
             return openFailed(generation)
         }
-        return made
+        return Source(made, shared)
     }
+
+    /** What a recording opened now would hear through: the sharing while the phone's sound is on, else the microphone (null). */
+    private fun wantedSharing(): MediaProjection? = projection.takeIf { phoneSound.active }
 
     /**
      * A failed phone-sound open hands back to the microphone right away, with the usual
      * "back to the microphone" notice, so captions keep running: a projection that fails to
      * open is rarely transient. Only the session that failed ([generation]) is ended.
      */
-    private fun openFailed(generation: Int): AudioRecord? {
+    private fun openFailed(generation: Int): Source? {
         if (phoneSound.active) main.post { if (generation == sourceVersion) projectionEnded() }
         return null
     }
@@ -435,20 +453,25 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
  * tested: reads chunks, swaps the recording when the source changes, and
  * reports whether the capture was lost. A swap that fails (null or any
  * exception) keeps the old recording, is not counted as done, and is tried
- * again after a growing pause; after [MAX_SWAP_ATTEMPTS] failures for one
- * requested source the capture counts as lost (a newly requested source starts
- * with a fresh count and is tried at once), so the existing restart path
- * opens everything afresh.
+ * again after a growing pause (a newly requested source starts with a fresh
+ * count and is tried at once). After [MAX_SWAP_ATTEMPTS] failures for one
+ * requested source, an old recording that already hears what was asked for
+ * ([serves]: the microphone, when a failed phone-sound start handed back to
+ * it) stays for good, is told to [adopted] and is lost only when its own
+ * reads fail. An old recording that hears something else counts as lost, so
+ * the existing restart path opens everything afresh: kept, the app would name
+ * one source and hear another.
  */
 internal class CaptureLoop<R : Any>(
     first: R,
     private var seen: Int,
     private val version: () -> Int,
+    private val serves: (R) -> Boolean,
     private val open: () -> R?,
     private val read: (R, ShortArray) -> Int,
     private val retire: (R) -> Unit,
     private val adopted: (R) -> Unit,
-    private val heard: (ShortArray, Int) -> Unit,
+    private val heard: (R, ShortArray, Int) -> Unit,
     private val running: () -> Boolean,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
@@ -481,10 +504,14 @@ internal class CaptureLoop<R : Any>(
                     retire(current)
                     current = next
                     adopted(next)
-                } else if (++failures >= MAX_SWAP_ATTEMPTS) {
-                    return true
-                } else {
+                } else if (++failures < MAX_SWAP_ATTEMPTS) {
                     retryAt = now() + SWAP_RETRY_MS * failures
+                } else if (serves(current)) {
+                    seen = wanted
+                    failures = 0
+                    adopted(current)
+                } else {
+                    return true
                 }
             }
             val count = read(current, buffer)
@@ -493,7 +520,7 @@ internal class CaptureLoop<R : Any>(
                 pause(EMPTY_READ_PAUSE_MS)
                 continue
             }
-            heard(buffer, count)
+            heard(current, buffer, count)
         }
         return false
     }

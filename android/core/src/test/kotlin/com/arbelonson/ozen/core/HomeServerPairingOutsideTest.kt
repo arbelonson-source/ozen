@@ -67,9 +67,15 @@ class HomeServerPairingOutsideTest {
     }
 
     @Test
-    fun `a home link keeps the usual text`() {
-        val text = assertNotNull(pairing("wss://192.168.1.20:8766")).confirmationText(UILanguage.English)
+    fun `a pinned home link keeps the usual text`() {
+        val text = assertNotNull(HomeServerPairing("wss://192.168.1.20:8766", "example-code-123", "EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk")).confirmationText(UILanguage.English)
         assertTrue(text.contains("192.168.1.20"))
         assertEquals(false, text.contains("home network"))
+    }
+
+    @Test
+    fun `an unpinned home address gets the internet warning`() {
+        val text = assertNotNull(pairing("wss://192.168.1.20:8766")).confirmationText(UILanguage.English)
+        assertTrue(text.startsWith("This computer is not on your home network"))
     }
 }

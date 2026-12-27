@@ -1,6 +1,6 @@
 # iPhone: does one caption pass carry anything into the next?
 
-No. On Android the speech library read leftovers of an earlier, longer pass, which made captions much worse. The iPhone uses a different library (WhisperKit 1.1.1), and on the same audio its results do not depend on what the model decoded before. No app code was changed.
+The five clips tested in the iOS Simulator showed no evidence of carry-over. On Android the speech library had read leftovers of an earlier, longer pass, which made captions much worse. The iPhone test used WhisperKit 1.1.1. No app code was changed.
 
 ## How it was checked
 
@@ -44,7 +44,7 @@ Decoding each clip in one pass, with the same model file, gives 7.1% words wrong
 
 On he-12, he-23, he-26 and he-01 the last words are in the whole-clip result and in none of the app's passes: the end of the clip did not reach the model. he-15 is different: it loses words in the middle, where a one-second pass came back empty, and its last line is the one that cannot be decoded.
 
-These recordings are very quiet, and the end of he-26 is below the -60 dBFS under which the app's speech detector counts a sound as silence. A change for quiet sentence endings, like the Android one, is being worked on separately; it was not measured here.
+These recordings are very quiet. The end of he-26 fell below the speech detector’s silence threshold of -60 dBFS. A [separate test on 2026-12-11](iphone-wer-fleurs.md#quiet-sentence-endings-2026-12-11) measured the change for quiet sentence endings.
 
 ## Limits
 

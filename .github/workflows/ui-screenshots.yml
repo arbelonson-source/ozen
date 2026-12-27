@@ -128,19 +128,6 @@ jobs:
           echo "runtime=$RUNTIME" >> "$GITHUB_OUTPUT"
           echo "device_type=$DEVICE_TYPE" >> "$GITHUB_OUTPUT"
 
-      - name: Boot the simulator
-        # The tidy status bar is set at the start of each test run (below),
-        # so a fresh simulator made for a second run gets it too.
-        timeout-minutes: 8
-        run: |
-          xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
-          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}"
-
-      - name: Turn on Full Keyboard Access
-        if: ${{ inputs.full_keyboard_access }}
-        timeout-minutes: 8
-        run: bash scripts/enable-full-keyboard-access.sh "${{ steps.sim.outputs.udid }}"
-
       - name: Work out which tests to run
         id: only
         env:
@@ -156,7 +143,7 @@ jobs:
             if [ "$KEYBOARD_ACCESS" = true ]; then
               ONLY=" -only-testing:OzenUITests/KeyboardWalkUITests"
             else
-              ONLY=" -skip-testing:OzenUITests/KeyboardWalkUITests"
+              ONLY=" -skip-testing:OzenUITests/KeyboardWalkUITests -skip-testing:OzenUITests/LongLectureUITests"
             fi
           else
             case "$ONLY_TEST" in
@@ -190,6 +177,20 @@ jobs:
             -scheme OzenUITests \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             2>&1 | tee xcodebuild-raw.log | xcpretty
+
+      - name: Boot the simulator
+        # Keep the simulator off during compilation, as in the iOS test job.
+        # The tidy status bar is set at the start of each test run (below),
+        # so a fresh simulator made for a second run gets it too.
+        timeout-minutes: 8
+        run: |
+          xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
+          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}"
+
+      - name: Turn on Full Keyboard Access
+        if: ${{ inputs.full_keyboard_access }}
+        timeout-minutes: 8
+        run: bash scripts/enable-full-keyboard-access.sh "${{ steps.sim.outputs.udid }}"
 
       - name: Run the screenshot UI tests
         # Ends the run as a failure, where the job's own limit would end it

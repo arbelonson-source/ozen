@@ -679,8 +679,8 @@ class CaptionPipeline(
     private var utteranceClusterAssignments = HashMap<UUID, Int>()
     private var correctedUtterances = HashSet<UUID>()
 
-    /** The newest voice print heard for each recent line, so a line said to be someone else can seed that person's voice. */
-    private var utteranceEmbeddings = HashMap<UUID, FloatArray>()
+    /** The voice print heard for each recent line, so a line said to be someone else can seed that person's voice (see [keepPrint]). */
+    private var utteranceEmbeddings = HashMap<UUID, VoicePrint>()
     private var utteranceEmbeddingOrder = ArrayDeque<UUID>()
 
     /**
@@ -707,7 +707,8 @@ class CaptionPipeline(
     private var silencePhraseGuard = SilencePhraseGuard()
     private val handFixes = HashMap<UUID, List<WordFix>>()
 
-    private class RecentSpeechCluster(val id: Int, val at: Double)
+    /** [print] is null when the window may be the end of that person's own line: the reply after it can be anybody's. */
+    private class RecentSpeechCluster(val id: Int, val at: Double, val print: VoicePrint?)
 
     /**
      * What the voice windows have said about the line being written: the
@@ -723,6 +724,9 @@ class CaptionPipeline(
         var suspectCluster: Int? = null
         var suspectWindows = 0
         var suspectEmbedding: FloatArray? = null
+
+        /** The newest clear window of each voice heard on the line. */
+        val clearPrints = HashMap<Int, FloatArray>()
         var suspectKnown = false
         var claimedLate = false
 
@@ -946,6 +950,16 @@ class CaptionPipeline(
      */
     private var waitingShown: EnginePreparationProgress? = null
     private var stopCount = 0
+
+    /**
+     * Counts [restart] calls and what else replaces one (the model taking
+     * over, settings changed while paused): a restart still asking what
+     * covers for the model gives way to the newer one.
+     */
+    private var restartCount = 0
+
+    /** Counts [pause] calls: one asked while a restart was still asking what covers for the model wins, also over a voice sample after it. */
+    private var pauseCount = 0
     private var recovery: AutoRecoveryPolicy = recovery.copy()
 
     /** Notices capture that died while the screen still says "listening". */
@@ -960,6 +974,10 @@ class CaptionPipeline(
      */
     private var systemInterrupted = false
     private var soundsOnlyAskedDuringCall = false
+    private var soundsOnlyAskedBack = false
+
+    /** Sounds alone were asked for during a call and start when it ends: not chosen yet, and not given up either. */
+    val soundsOnlyWaitsForCall: Boolean get() = soundsOnlyAskedDuringCall
 
     /**
      * A retry that came due while a voice sample was recording, with the
@@ -1192,17 +1210,17 @@ class CaptionPipeline(
                 allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
                 if (refuseDownload(megabytes, allowCellular)) return
             }
-            if (starterCoversFirstDownload && !starterGivenUp && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit &&
-                coverDownloadWithStarter(settings)
-            ) {
-                return
+            if (starterCoversFirstDownload && !starterGivenUp && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit) {
+                if (coverDownloadWithStarter(settings, megabytes, neededMegabytes, run)) return
+                allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
+                if (refuseDownload(megabytes, allowCellular)) return
             }
         }
         // Taking over mid-conversation (the home computer or the cloud
         // dropped out), the phone's model can take seconds to load; the
         // microphone listens from now, and what is said meanwhile waits in
         // its stream for the model instead of being lost.
-        val earlySource: Flow<FloatArray>? = if (isCoveringForCloud) startCaptureOrNull() else null
+        val earlySource = if (isCoveringForCloud) startTaggedCaptureOrNull() else null
         earlyCaptureRun = if (earlySource == null) null else run
         // The real microphone only starts recording when its flow is first
         // collected: collected from here, what is said while the model
@@ -1286,7 +1304,7 @@ class CaptionPipeline(
             fan = earlyFan
         } else {
             try {
-                fan = audioFanOut(audio.startCapture(), run)
+                fan = audioFanOut(audio.startTaggedCapture(), run)
             } catch (error: Exception) {
                 fail(PipelineFailure.Kind.AudioSessionFailed, describe(error))
                 return
@@ -1336,8 +1354,9 @@ class CaptionPipeline(
             engine.setConnectionReport(null)
         }
         if (runID != run) return abandon(fan)
+        finalsHandled = 0
         val tokens = engine.stream(settings.languageCode, engineAudio)
-        val embedderAudio = fan.outputs[1]
+        val embedderAudio = fan.taggedOutputs[1]
         val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
 
         if (!awaitsConnection) publishListening()
@@ -1368,6 +1387,7 @@ class CaptionPipeline(
                     confirmConnection(run)
                     if (crossing?.beginsAfterGrace(token.speechStartSample) == true) endReplayOverlap(run)
                     handleToken(token)
+                    if (token.isFinal) finalsHandled += 1
                     if (crossing?.tokenHandled() == true) endReplayOverlap(run)
                 }
             } catch (error: CancellationException) {
@@ -1431,6 +1451,8 @@ class CaptionPipeline(
         forgetCloudWaitRestart()
         soundsOnlyAskedDuringCall = false
         starterGivenUp = false
+        starterCutOff = false
+        connectionBackDuringStarter = false
         if (starterCover && waitingModelJob == null) preparing?.engine?.let { starting -> scope.launch { starting.cancelDownload() } }
         starterCover = false
         endWaitingModel()
@@ -1602,6 +1624,7 @@ class CaptionPipeline(
 
     fun pause() {
         if (!phase.isListening) return
+        pauseCount += 1
         listeningSince = null
         saveFitMeasurements()
         tearDownSession()
@@ -1687,10 +1710,15 @@ class CaptionPipeline(
      * address or code, the engine, a model). The phone's model covering
      * for the computer or the cloud is let go, so resuming tries what she
      * chose now: kept, the cover carried on and its recheck kept trying
-     * the address from before the change, never switching over.
+     * the address from before the change, never switching over. A restart
+     * held for a voice sample's end predates the change and is let go too:
+     * kept, the recording's end started captions in the old language.
      */
     fun settingsChangedWhilePaused() {
-        if (phase != PipelinePhase.Paused || !isCoveringForCloud) return
+        if (phase != PipelinePhase.Paused) return
+        restartCount += 1
+        restartAfterRecording = null
+        if (!isCoveringForCloud) return
         isCoveringForCloud = false
         nextStartCoversCloud = false
         coverReason = null
@@ -1709,6 +1737,8 @@ class CaptionPipeline(
      * shouldn't wipe what was already read.
      */
     suspend fun restart(settings: AppSettings) {
+        restartCount += 1
+        val mine = restartCount
         forgetCloudWaitRestart()
         // A voice sample holds the microphone: tearing the session down cut
         // it short, and `start` then refused to run, leaving captions idle
@@ -1719,10 +1749,78 @@ class CaptionPipeline(
         }
         cancelScheduledRetry()
         recovery.reset()
+        val stops = stopCount
+        val pauses = pauseCount
+        val pausedBefore = phase == PipelinePhase.Paused
+        // The request is what the cover covers for from now on: the model
+        // getting ready while the cover is asked takes over in the new
+        // language, and a switch changed meanwhile (sound alerts, mobile
+        // data downloads) lands in it instead of being undone afterwards.
+        val asks = coversSameModel(settings)
+        var covers = false
+        if (asks) {
+            coveredSettings = settings.copy()
+            covers = coverThroughRestart(settings)
+        }
+        // What happened while the cover was asked wins: a stop, a newer
+        // restart (the model taking over and settings changed while paused
+        // among them), a pause (the notification's Stop, also when a voice
+        // sample follows it), or a voice sample that took the microphone,
+        // which runs this restart once it ends.
+        if (stopCount != stops || restartCount != mine) return
+        val requested = if (asks) coveredSettings?.copy() ?: settings else settings
+        if (phase == PipelinePhase.Paused && pauseCount != pauses) return
+        if (isRecordingVoice) {
+            restartAfterRecording = requested.copy()
+            return
+        }
+        if (phase == PipelinePhase.Paused && !pausedBefore) return
         tearDownSession()
         phase = PipelinePhase.Idle
         statsData.engineRestarts += 1
-        start(settings)
+        val cover = if (covers && coversSameModel(requested)) {
+            if (starterCover) StarterModel.settingsFor(requested) else BuiltInWhileWaiting.captionSettings(requested)
+        } else {
+            null
+        }
+        if (cover == null) {
+            start(requested)
+            return
+        }
+        logEvent(PipelineEvent.Kind.Note("captions start again on what covers for the model while it gets ready"))
+        coveredSettings = requested.copy()
+        nextStartCoversCloud = true
+        // The starter loading again counts as a model getting ready: a
+        // retry of the chosen model meanwhile would load both at once.
+        val startsStarter = starterCover
+        if (startsStarter) starterStarting += 1
+        try {
+            start(cover)
+        } finally {
+            if (startsStarter) starterStarting -= 1
+        }
+        getWaitingModelReadyIfAllowed()
+    }
+
+    /**
+     * A restart on the same model while it gets ready behind the built-in
+     * recognition or the starter (the spoken language changed, say) goes
+     * on with that cover in the new settings: waiting for the model's
+     * preparation instead turned captions off until the download ended,
+     * minutes on a slow connection. False where the cover can't caption
+     * the new settings; the start then waits for the model, as before.
+     */
+    private suspend fun coverThroughRestart(settings: AppSettings): Boolean {
+        if (starterCover) return StarterModel.settingsFor(settings) != null
+        val builtIn = BuiltInWhileWaiting.captionSettings(settings)
+        val answer = probeEngine(builtIn).checkAvailability(builtIn.languageCode)
+        return answer.unavailability == null
+    }
+
+    private fun coversSameModel(settings: AppSettings): Boolean {
+        val covered = coveredSettings ?: return false
+        if (!isCoveringForCloud || coverReason != EngineUnavailability.Kind.WaitingForWiFi || waitingModelReady) return false
+        return settings.engine == TranscriptionEngineKind.WhisperKit && engineCacheKey(covered) == engineCacheKey(settings)
     }
 
     /**
@@ -1769,6 +1867,7 @@ class CaptionPipeline(
         forgetCloudWaitRestart()
         recovery.reset()
         outageWaited = 0.0
+        letCutOffStarterBack()
         retry(settings)
     }
 
@@ -1801,6 +1900,7 @@ class CaptionPipeline(
             incomingText.keys.retainAll(stillChanging)
             stabilizer = CaptionStabilizer(silenceCommitThreshold = stabilizer.silenceCommitThreshold)
             startNewConversation()
+            clusterer.linesCleared()
             keywordHits = emptyList()
             keywordHitSegmentIDs = emptySet()
             handFixes.clear()
@@ -2520,9 +2620,9 @@ class CaptionPipeline(
         return startCaptureOrNull()
     }
 
-    private fun audioFanOut(source: Flow<FloatArray>, run: UUID) = FlowAudioFanOut(
-        scope,
+    private fun audioFanOut(source: Flow<CapturedChunk>, run: UUID) = FlowAudioFanOut(
         source,
+        scope,
         count = if (soundDetector == null) 2 else 3,
         onGlitch = { if (runID == run) statsData.glitchedAudioChunks += 1 },
         onFailure = { error ->
@@ -2546,6 +2646,12 @@ class CaptionPipeline(
         null
     }
 
+    private fun startTaggedCaptureOrNull(): Flow<CapturedChunk>? = try {
+        audio.startTaggedCapture()
+    } catch (error: Exception) {
+        null
+    }
+
     /**
      * Tags an inferred cluster with a real name after the fact, returning
      * the voice print the caller should save for it.
@@ -2560,20 +2666,33 @@ class CaptionPipeline(
      * when the name looks like a spelling fix: the person said it was
      * someone else (Noa and Noam).
      */
-    fun nameSpeaker(of: TranscriptSegment, name: String, onlyThisLine: Boolean = false): FloatArray? {
-        val clusterID = of.speakerClusterID ?: return null
+    fun nameSpeaker(of: TranscriptSegment, name: String, onlyThisLine: Boolean = false): FloatArray? =
+        (nameLine(of, name, onlyThisLine) as? NamedLine.Voice)?.print
+
+    /**
+     * [nameSpeaker], telling a line moved to a person the phone already
+     * knows, with no voice print of its own to save, from one that couldn't
+     * be named at all.
+     */
+    fun nameLine(of: TranscriptSegment, name: String, onlyThisLine: Boolean = false): NamedLine {
+        val clusterID = of.speakerClusterID ?: return NamedLine.NotNamed
         val cluster = clusterer.clusters.firstOrNull { it.id == clusterID }
-        if (cluster != null && (onlyThisLine || !isRespelling(name, of))) return moveLine(of, name, cluster)
+        if (cluster != null && (onlyThisLine || !isRespelling(name, of))) return moveLine(of, name)
         clusterer.nameCluster(clusterID, name)
         speakerClusters = clusterer.clusters
-        return clusterer.clusters.firstOrNull { it.id == clusterID }?.centroid
+        return clusterer.clusters.firstOrNull { it.id == clusterID }?.let { NamedLine.Voice(it.centroid) } ?: NamedLine.NotNamed
     }
 
-    private fun moveLine(line: TranscriptSegment, name: String, from: SpeakerCluster): FloatArray? {
-        val ownVoice = utteranceEmbeddings[line.id] ?: if (utteranceClusterAssignments[line.id] == from.id) from.centroid else null
+    /**
+     * Gives back the line's own voice only, never the average of the person
+     * it was taken for. Saved under the new name, that average had the wrong
+     * person called by it from then on, after a restart too.
+     */
+    private fun moveLine(line: TranscriptSegment, name: String): NamedLine {
+        val ownVoice = utteranceEmbeddings[line.id]?.embedding
         val target = clusterer.clusters.firstOrNull { it.name == name }?.id
             ?: ownVoice?.let { clusterer.enrollWithoutMerging(name, it) }
-            ?: return null
+            ?: return NamedLine.NotNamed
         utteranceClusterAssignments[line.id] = target
         correctedUtterances.add(line.id)
         val index = segments.indexOfLast { it.id == line.id }
@@ -2582,7 +2701,7 @@ class CaptionPipeline(
             onCaptionsChanged?.invoke()
         }
         speakerClusters = clusterer.clusters
-        return ownVoice
+        return ownVoice?.let { NamedLine.Voice(it) } ?: NamedLine.MovedWithoutVoice
     }
 
     /**
@@ -2945,16 +3064,18 @@ class CaptionPipeline(
             if (assigned != null) {
                 enriched = enriched.copy(speakerClusterID = assigned)
             } else if (!token.startsNewSpeakerTurn) {
-                val voice = if (span != null) {
-                    if (stabilizer.line(token.utteranceID)?.speakerClusterID == null) heardVoices.voice(span) else null
+                val voice: Pair<Int, VoicePrint?>? = if (span != null) {
+                    if (stabilizer.line(token.utteranceID)?.speakerClusterID == null) heardVoices.voice(span)?.let { it.cluster to it.print } else null
                 } else if (!isKnown) {
-                    recentSpeechCluster?.takeIf { now() - it.at <= RECENT_SPEECH_CLUSTER_SECONDS }?.id
+                    recentSpeechCluster?.takeIf { now() - it.at <= RECENT_SPEECH_CLUSTER_SECONDS }?.let { it.id to it.print }
                 } else {
                     null
                 }
                 if (voice != null) {
-                    enriched = enriched.copy(speakerClusterID = voice)
-                    utteranceClusterAssignments[token.utteranceID] = voice
+                    val (cluster, print) = voice
+                    enriched = enriched.copy(speakerClusterID = cluster)
+                    if (print != null) keepPrint(print, token.utteranceID)
+                    utteranceClusterAssignments[token.utteranceID] = cluster
                 }
             }
         }
@@ -2985,7 +3106,7 @@ class CaptionPipeline(
     private class StopLoop : RuntimeException(null, null, false, false)
 
 
-    private suspend fun consumeEmbeddings(audioStream: Flow<FloatArray>, run: UUID) {
+    private suspend fun consumeEmbeddings(audioStream: Flow<CapturedChunk>, run: UUID) {
         var buffer = FloatList()
         var speechSamples = 0
         var silentSamples = 0
@@ -2994,10 +3115,16 @@ class CaptionPipeline(
         var speechTo = 0L
         val windowSamples = (EMBEDDING_WINDOW_SECONDS * SAMPLE_RATE).toInt()
         try {
-            audioStream.collect { chunk ->
+            audioStream.collect { captured ->
                 if (runID != run) throw StopLoop()
+                val chunk = captured.samples
                 statsData.audioChunksReceived += 1
-                audioWatchdog.heard(chunk, systemInterrupted)
+                // Exact zeros are what a captured phone sound delivers while nothing plays
+                // (a paused video, a quiet stretch of a call): only chunks that stop coming
+                // are a failure there, and those still reach the stall check. Each chunk says
+                // what it was recorded from: one that waited here through a switch back to
+                // the microphone is still phone sound.
+                audioWatchdog.heard(chunk, systemInterrupted || captured.playback)
                 statsData.audioSecondsReceived += chunk.size.toDouble() / SAMPLE_RATE
                 statsData.lastAudioAt = now()
 
@@ -3074,7 +3201,8 @@ class CaptionPipeline(
                     statsData.speakerClustersOpened += 1
                 }
                 speakerClusters = clusterer.clusters
-                heardVoices.add(clusterID, speech)
+                val print = VoicePrint(computed, isClear = !doubtful)
+                heardVoices.add(clusterID, speech, print)
 
                 val read = voiceBeingRead
                 voiceBeingRead = null
@@ -3108,7 +3236,8 @@ class CaptionPipeline(
                         lineVoices[openedLine.id]?.claimedLate = true
                         recentSpeechCluster = null
                     } else {
-                        recentSpeechCluster = RecentSpeechCluster(clusterID, now())
+                        val lineBefore = lastBefore?.let { id -> segments.lastOrNull { it.id == id } }
+                        recentSpeechCluster = RecentSpeechCluster(clusterID, now(), if (lineBefore?.speakerClusterID == clusterID) null else print)
                     }
                     return@collect
                 }
@@ -3189,12 +3318,13 @@ class CaptionPipeline(
             }
         }
         voice.windows[cluster] = (voice.windows[cluster] ?: 0) + 1
+        if (!doubtful) voice.clearPrints[cluster] = embedding
         if (wordless && cluster != voice.speaker) {
             voice.wordless[cluster] = (voice.wordless[cluster] ?: 0) + 1
             voice.wordlessFrom = wordsBefore
         }
         if (line in correctedUtterances) {
-            giveVoice(embedding, cluster, line)
+            giveVoice(embedding, cluster, line, isClear = !doubtful)
             return
         }
         val speaker = voice.speaker
@@ -3216,7 +3346,7 @@ class CaptionPipeline(
                 voice.suspectEmbedding = null
             }
             if (voice.speaker == null) voice.speaker = cluster
-            giveVoice(embedding, cluster, line)
+            giveVoice(embedding, cluster, line, isClear = !doubtful)
             return
         }
         // Once a change is confirmed and waiting for the engine's words, a window
@@ -3297,7 +3427,7 @@ class CaptionPipeline(
             val top = votes.maxByOrNull { it.value } ?: return
             if (top.key != still.speaker && top.value > (votes[still.speaker ?: -1] ?: 0)) {
                 still.speaker = top.key
-                giveVoice(embedding, top.key, line)
+                giveVoice(still.clearPrints[top.key] ?: embedding.takeIf { top.key == still.confirmedCluster }, top.key, line)
             }
             return
         }
@@ -3415,6 +3545,7 @@ class CaptionPipeline(
         lineVoices.remove(line)
         lineVoices[tailID] = LineVoice(tailID).also {
             it.windows[cluster] = maxOf(1, voice.suspectWindows)
+            it.clearPrints[cluster] = embedding
             it.speaker = cluster
             it.boundaryWords = engineWords.size - cut
             it.boundaryText = comparableWords(engineWords.drop(cut).joinToString(" "))
@@ -3429,14 +3560,32 @@ class CaptionPipeline(
         return true
     }
 
-    private fun giveVoice(embedding: FloatArray, clusterID: Int, line: UUID) {
-        if (utteranceEmbeddings.put(line, embedding) == null) {
+    /**
+     * Keeps the newest voice print of a line. A doubtful window never
+     * replaces a clear one: it can be the next person starting to talk. Nor
+     * does any window once the person said whose line it is.
+     */
+    private fun keepPrint(print: VoicePrint, line: UUID) {
+        if (utteranceEmbeddings[line]?.isClear == true && (!print.isClear || line in correctedUtterances)) return
+        if (utteranceEmbeddings.put(line, print) == null) {
             utteranceEmbeddingOrder.addLast(line)
             if (utteranceEmbeddingOrder.size > UTTERANCE_EMBEDDING_LIMIT) {
                 val evicted = utteranceEmbeddingOrder.removeFirst()
                 utteranceEmbeddings.remove(evicted)
                 utteranceClusterAssignments.remove(evicted)
             }
+        }
+    }
+
+    /**
+     * [embedding] is null when none of [clusterID]'s own windows was clear:
+     * the print of the voice the line had before is not theirs either.
+     */
+    private fun giveVoice(embedding: FloatArray?, clusterID: Int, line: UUID, isClear: Boolean = true) {
+        if (embedding != null) {
+            keepPrint(VoicePrint(embedding, isClear), line)
+        } else if (utteranceEmbeddings.remove(line) != null) {
+            utteranceEmbeddingOrder.remove(line)
         }
         // A line the person moved to someone else stays there.
         if (line in correctedUtterances) return
@@ -3483,13 +3632,11 @@ class CaptionPipeline(
         val segment = withHandFixes(shown)
         val index = segments.indexOfLast { it.id == segment.id }
         if (index >= 0) {
-            // The voice analysis names the speaker on the shown line only;
-            // the stabilizer's copy, committed after a pause, doesn't carry it.
-            var merged = segment
-            if (merged.speakerClusterID == null) {
-                merged = merged.copy(speakerClusterID = segments[index].speakerClusterID)
-            }
-            setSegment(index, merged)
+            // The voice analysis and the person name the speaker on the shown
+            // line only; the stabilizer's copy, committed after a pause,
+            // has none or the one from before, and put that one back.
+            val speaker = utteranceClusterAssignments[segment.id] ?: segments[index].speakerClusterID ?: segment.speakerClusterID
+            setSegment(index, if (speaker == segment.speakerClusterID) segment else segment.copy(speakerClusterID = speaker))
         } else {
             shownLines = shownLines.adding(segment)
         }
@@ -3593,6 +3740,16 @@ class CaptionPipeline(
         }
     }
 
+    private fun reusableEngine(key: String): TranscriptionEngine? {
+        val engine = engineCache[key] ?: return null
+        if (engine is HomeServerEngine && !engine.hasCurrentCode()) {
+            engineCache.remove(key)
+            engine.release()
+            return null
+        }
+        return engine
+    }
+
     private fun cachedEngine(settings: AppSettings): TranscriptionEngine {
         val key = engineCacheKey(settings)
         // Only the engine in use is kept. A Whisper engine holds its loaded
@@ -3601,7 +3758,7 @@ class CaptionPipeline(
         // until the system ended the app for using too much memory. Going back to
         // an earlier one loads it again, which takes seconds; restarts and
         // retries on the same settings still reuse it.
-        val cached = engineCache[key]
+        val cached = reusableEngine(key)
         if (cached != null) {
             dropEngines(keeping = cached)
             engineCache[key] = cached
@@ -3659,7 +3816,7 @@ class CaptionPipeline(
      */
     private fun probeEngine(settings: AppSettings): TranscriptionEngine {
         val key = engineCacheKey(settings)
-        engineCache[key]?.let { return it }
+        reusableEngine(key)?.let { return it }
         val engine = engineFactory(settings)
         engineCache[key] = engine
         return engine
@@ -3670,7 +3827,7 @@ class CaptionPipeline(
     // file kept captioning with the old language's model, or downloaded it.
     private fun engineCacheKey(settings: AppSettings): String =
         "${settings.engine.rawValue}|${settings.whisperModelVariant}|${settings.allowServerFallbackForAppleSpeech}|" +
-            "${settings.cloudProvider.rawValue}|${settings.chosenCloudModel}|${settings.homeServerAddress}|${settings.homeServerCertificatePin}|${settings.homeServerBeam}|" +
+            "${settings.cloudProvider.rawValue}|${settings.chosenCloudModel}|${settings.homeServerAddress}|${settings.homeServerCertificatePin}|${settings.homeServerCodeId}|${settings.homeServerBeam}|" +
             settings.phoneModel.file
 
     /**
@@ -3688,8 +3845,10 @@ class CaptionPipeline(
         // Chunks that are all exact zeros (a Bluetooth or USB microphone
         // that is not routed, a blocked microphone on older Android) count
         // as arriving above, yet carry nothing; the recovery limits stop a
-        // microphone that stays silent from restarting for ever.
-        val silent = !stalled && !systemInterrupted && audioWatchdog.isSilent
+        // microphone that stays silent from restarting for ever. The silence is
+        // counted from the microphone's own chunks; ones still waiting when the
+        // recorder moved to the phone's sound say nothing about what records now.
+        val silent = !stalled && !systemInterrupted && !audio.capturingPlayback && audioWatchdog.isSilent
         if (!stalled && !silent) return
         // Before Android 10 a call turns the recording to zeros without a
         // word: asked, the capture reports it as the call, and captions come
@@ -3959,7 +4118,21 @@ class CaptionPipeline(
                 // Answers this close together would come from the engine's
                 // memory of the last one, not from the computer.
                 (server as? HomeServerEngine)?.forgetVerified()
-                if (server.checkAvailability(chosen.languageCode) != EngineAvailability.Available ||
+                val answer = server.checkAvailability(chosen.languageCode)
+                val covered = coveredSettings
+                if (refusedOnceOpened(coverReason?.let { EngineUnavailability(it, coverDetail.orEmpty()) }, answer) &&
+                    isActive && isCoveringForCloud && covered != null && engineCacheKey(covered) == engineCacheKey(chosen)
+                ) {
+                    // As when the computer refuses the code from the start: the phone's model
+                    // carries on, the screen says the code was refused, and nothing asks again.
+                    logEvent(PipelineEvent.Kind.Note("the saved pairing code opens again and the home computer refuses it, the phone's model carries on"))
+                    coverReason = EngineUnavailability.Kind.HomeServerRejected
+                    coverDetail = answer.unavailability?.detail
+                    homeServerRecheck = null
+                    onCaptionsChanged?.invoke()
+                    return@launch
+                }
+                if (answer != EngineAvailability.Available ||
                     !isActive || !isCoveringForCloud || !coverCanBeReplaced
                 ) {
                     answered = 0
@@ -3983,6 +4156,27 @@ class CaptionPipeline(
                 return@launch
             }
         }
+    }
+
+    /**
+     * Captions waited, stopped or on the phone's model, for a saved code that would not open,
+     * and a later check found it opens but the computer refuses it: from then on only a
+     * person can help, as with a code refused from the start.
+     */
+    private fun refusedOnceOpened(waitingFor: EngineUnavailability?, answer: EngineAvailability): Boolean =
+        HomeServer.codeNotOpened(waitingFor) && answer.unavailability?.kind == EngineUnavailability.Kind.HomeServerRejected
+
+    /**
+     * The refusal a wait's check just brought, shown as captions failing with it, the same way
+     * as a refusal when captions start. Not by trying again: the engine remembers only an
+     * approval, so the new try asks the computer once more, and a connection lost on that
+     * try showed "can't reach the computer" and waited on, hiding the refusal. Not while a
+     * recording is transcribed, either: a phone model taking over would load beside its copy,
+     * so the wait asks again once the recording is done.
+     */
+    private fun showRefusal(answer: EngineAvailability) {
+        val why = answer.unavailability ?: return
+        fail(PipelineFailure.Kind.EngineUnavailable, why.detail, why)
     }
 
     private fun isHurryingHome(fellBack: TimeMark): Boolean =
@@ -4078,7 +4272,12 @@ class CaptionPipeline(
 
     private fun canSwitchBack(answeredChecks: Int): Boolean {
         if (analyzingVoiceRun == runID) return false
-        if (starterCover && currentEngine?.hasUndecodedSpeech == true) return false
+        if (starterCover) currentEngine?.let { engine ->
+            // Check in order: queued audio can become speech, then a final.
+            val taken = engine.intakeSamples
+            if (taken != null && taken < (fanOut?.engineSamples ?: 0L) + replayedSamples) return false
+            if (engine.hasUndecodedSpeech || engine.finalsYielded > finalsHandled) return false
+        }
         if (isBetweenSentences) return true
         if (answeredChecks < switchBackAfterAnsweredChecks) return false
         val lineOpen = stabilizer.lastLine?.let { !it.isCommitted } ?: false
@@ -4137,7 +4336,21 @@ class CaptionPipeline(
     var starterCoversFirstDownload = false
 
     private var starterCover = false
+    private var finalsHandled = 0
     private var starterGivenUp = false
+    // Base was given up only because its download was cut off. It is tried
+    // again once the connection returns or the person taps Retry, not at
+    // every timed retry: each try that fails uses up one of those.
+    private var starterCutOff = false
+
+    // The connection came back while a Base start was still running, so the
+    // report could not bring Base back yet: a cut-off that start ends with
+    // uses it, once.
+    private var connectionBackDuringStarter = false
+
+    private fun letCutOffStarterBack() {
+        if (starterCutOff) starterGivenUp = false
+    }
     // Counts the Base starts running: a network change then must not begin the
     // chosen model's download beside them, which a Base start would overwrite.
     // A counter, so an obsolete start finishing can't clear a newer one's hold.
@@ -4190,7 +4403,7 @@ class CaptionPipeline(
             ModelDownloadGate.Decision.Offline -> fail(
                 PipelineFailure.Kind.EngineUnavailable,
                 "$megabytes MB to download, no internet connection",
-                EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "offline", megabytes),
+                EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "offline", megabytes, connectionLost = true),
             )
         }
         return true
@@ -4228,7 +4441,27 @@ class CaptionPipeline(
      * takes over at a pause. Base that can't get ready leaves the chosen
      * model's own download first, as before. False where there is no starter.
      */
-    private suspend fun coverDownloadWithStarter(settings: AppSettings): Boolean {
+    private suspend fun coverDownloadWithStarter(settings: AppSettings, chosenLeftMegabytes: Int, chosenNeedsMegabytes: Int, run: UUID): Boolean {
+        val probed = StarterModel.settingsFor(settingsInUse ?: settings) ?: return false
+        val probe = probeEngine(probed)
+        // Back after a cut-off: the chosen model went on downloading in
+        // Base's place meanwhile, and may now be the nearer of the two.
+        if (starterCutOff) {
+            val starterLeft = probe.pendingDownloadMegabytes()
+            if (runID != run) return true
+            if (StarterModel.chosenIsFurtherAlong(chosenLeftMegabytes, starterLeft)) {
+                logEvent(PipelineEvent.Kind.Note("the chosen model has no more left to download than Base, the chosen model downloads first"))
+                return false
+            }
+        }
+        val starterNeeds = probe.pendingInstallMegabytes() ?: 0
+        if (runID != run) return true
+        val noRoomForBoth = storageShortfall(starterNeeds + chosenNeedsMegabytes) != null
+        if (runID != run) return true
+        if (noRoomForBoth) {
+            logEvent(PipelineEvent.Kind.Note("no room for both Base and the chosen model, the chosen model downloads first"))
+            return false
+        }
         // Kept as the covered settings themselves, so what is changed while
         // Base gets ready also reaches the fallback to the chosen model.
         val latest = (settingsInUse ?: settings).copy()
@@ -4251,13 +4484,27 @@ class CaptionPipeline(
         if (failure != null) {
             logEvent(PipelineEvent.Kind.Note("the Base starter model didn't get ready, the chosen model downloads first: ${failure.reason.detail}"))
             cancelScheduledRetry()
-            starterGivenUp = true
+            val canDownload = ModelDownloadGate.decide(network?.current, latest.allowCellularModelDownload || cellularDownloadApproved) == ModelDownloadGate.Decision.Proceed
+            val connectionBack = connectionBackDuringStarter
+            connectionBackDuringStarter = false
+            // Only a download refused or stopped for want of a connection
+            // waits for one; any other failure gives Base up. A cut-off is
+            // kept while it waits too, so the two downloads' remaining sizes
+            // are compared when the connection returns.
+            val cutOff = StarterModel.wasOnlyCutOff(failure.reason.engineUnavailability)
+            if (StarterModel.waitsForConnection(failure.reason.engineUnavailability, canDownload)) {
+                if (cutOff) starterCutOff = true
+            } else {
+                starterCutOff = cutOff
+                starterGivenUp = !(cutOff && connectionBack)
+            }
             starterCover = false
             tearDownSession()
             phase = PipelinePhase.Idle
             start(latest)
             return true
         }
+        connectionBackDuringStarter = false
         getWaitingModelReadyIfAllowed()
         return true
     }
@@ -4448,6 +4695,7 @@ class CaptionPipeline(
             if (moment && currentCoroutineContext().isActive && isCoveringForCloud && latest != null && engineCacheKey(latest) == key) {
                 waitingModelJob = null
                 logEvent(PipelineEvent.Kind.Note("the model is ready, captions go over to it from the built-in recognition"))
+                restartCount += 1
                 switchBack(latest.copy())
                 if (phase.isListening && activeEngineKind == latest.engine) builtInHandOvers += 1
                 return
@@ -4566,6 +4814,11 @@ class CaptionPipeline(
         val allowCellular = allowsCellularDownload
         val previous = lastNetwork
         lastNetwork = conditions
+        val couldDownload = previous?.let { ModelDownloadGate.canRetryDownload(it, allowCellular) } ?: false
+        if (!couldDownload && ModelDownloadGate.canRetryDownload(conditions, allowCellular)) {
+            if (starterStarting > 0) connectionBackDuringStarter = true
+            letCutOffStarterBack()
+        }
         onNetworkChanged?.invoke()
         getWaitingModelReadyIfAllowed(conditions)
         if (settingsInUse?.engine == TranscriptionEngineKind.Cloud) {
@@ -4705,7 +4958,7 @@ class CaptionPipeline(
                 scope.launch {
                     if (!soundsOnlyAskedDuringCall) return@launch
                     soundsOnlyAskedDuringCall = false
-                    listenForSoundsOnly()
+                    listenForSoundsOnly(broughtBack = soundsOnlyAskedBack)
                 }
                 return
             }
@@ -4867,9 +5120,13 @@ class CaptionPipeline(
      * short. Not during a call or a voice sample. A start still loading,
      * or a failure, is stopped for it: the button did nothing there before.
      * Starting captions again (or stopping) ends it. [settings] are the
-     * live ones, for a pipeline that never started.
+     * live ones, for a pipeline that never started. [broughtBack]: the
+     * night choice coming back after the app was ended, not a tap. A
+     * microphone that will not open is then tried again like any coming
+     * back, and running out of tries stops the sounds by themselves
+     * ([soundsOnlyStoppedByItself]) instead of leaving nothing chosen.
      */
-    suspend fun listenForSoundsOnly(settings: AppSettings? = null) {
+    suspend fun listenForSoundsOnly(settings: AppSettings? = null, broughtBack: Boolean = false) {
         if (runID in soundsOnlyOpening) return
         if (settings != null) {
             settingsInUse = settings.copy()
@@ -4878,6 +5135,7 @@ class CaptionPipeline(
         if (isRecordingVoice || soundDetector == null || !soundPolicy.preferences.isEnabled) return
         if (systemInterrupted) {
             soundsOnlyAskedDuringCall = true
+            soundsOnlyAskedBack = broughtBack
             return
         }
         val loading = phase.isTransitioning
@@ -4905,7 +5163,7 @@ class CaptionPipeline(
                 if (soundsOnlyChosen) dropEngines()
             }
         }
-        openSoundsOnly(retrying = false)
+        openSoundsOnly(retrying = broughtBack)
     }
 
     /**
@@ -5229,6 +5487,16 @@ class CaptionPipeline(
                     val server = cachedEngine(chosen)
                     val answer = server.checkAvailability(chosen.languageCode)
                     val still = phase
+                    if (refusedOnceOpened(failure.engineUnavailability, answer) && isActive && !systemInterrupted && !isRecordingVoice &&
+                        !isTranscribingRecording && still is PipelinePhase.Failed && still.reason == failure
+                    ) {
+                        // The code opens now and the computer refuses it: only a person can
+                        // fix that, so the refusal is shown, not the advice to restart the phone.
+                        logEvent(PipelineEvent.Kind.Note("the saved pairing code opens again and the home computer refuses it, showing it"))
+                        homeServerRecheck = null
+                        showRefusal(answer)
+                        return@launch
+                    }
                     if (answer != EngineAvailability.Available || !isActive || systemInterrupted || isRecordingVoice ||
                         still !is PipelinePhase.Failed || still.reason != failure
                     ) {

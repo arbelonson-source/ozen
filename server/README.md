@@ -1,190 +1,272 @@
 # Ozen home server
 
-Runs the same Hebrew speech model as the phone (ivrit.ai's Whisper Turbo) on
-a computer with an NVIDIA graphics card, and captions the phone's microphone
-over the network. The phone can keep its own model as a fallback: once it
-is downloaded (Settings → Home computer → "Download a backup to the
-phone"), captions carry on from the phone by themselves when this server
-can't be reached. Without it they wait, and start again within about 15
-seconds of the server answering; the phone's sound alerts keep listening
-meanwhile. With Ozen out of sight or the screen off, the phone asks
-less often after two minutes, up to every five minutes, and asks at once
-when it joins a network or Ozen is back on screen. On an iPhone with
-sound alerts off, iOS may pause Ozen once it is out of sight, and then it
-asks again only when Ozen is opened.
+The phone sends microphone audio to your computer over the network. The
+computer uses ivrit.ai's Whisper Turbo for live Hebrew captions and sends
+the words back. For live use, see the [graphics card and disk
+requirements](../README.md#home-computer-requirements). Linux also has a
+slower CPU option for trying it out.
 
-Measured on an RTX 2080 Ti: the first words of a line appear about a quarter
-of a second behind the speaker, and the finished line is on the phone about
-0.8-1 s after it was said (0.7 s of that is the quiet the server waits for
-before it calls a line finished). The main README has measurements for other
-cards.
+For a fallback, choose **Settings → Home computer → Download a backup
+to the phone**. Then the phone can keep captioning by itself when the
+computer is unreachable. Without a backup, captions wait while enabled
+sound alerts keep listening. With Ozen on screen, the phone normally
+reconnects within about 15 seconds of the server answering.
+With Ozen out of sight or the screen off, the phone asks less often after two minutes, up to every five minutes, and asks at once when it joins a network or Ozen is back on screen.
+On Android, after about ten minutes of that it no longer stays awake just to ask.
+With the screen and sound alerts off it asks the next time the phone wakes.
+On iPhone with sound alerts off, iOS may pause Ozen until you open it
+again. See [the phone guide](../docs/home-computer.md) for backup options.
+
+In tests on an RTX 2080 Ti, the first words of a line appeared about a quarter
+of a second behind the speaker. The finished line reached the phone about
+0.8–1 second after it was said (0.7 s of that is the quiet the server waits for
+before it calls a line finished). The [main README](../README.md#home-computer-requirements)
+has measurements for other cards.
+
+## Which version are you using?
+
+[Build 129 (v0.4.129)](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
+includes the Windows installer and its server ZIP. For Linux use the
+`server` folder from the source code, since the server ZIP omits
+`setup.sh`. Steps marked **current source** use newer files in this
+repository. To install those changes on Windows, run `setup-windows.ps1`
+directly. The `.cmd` file in the source tree downloads the latest release.
+
+The current source shows the server version at the bottom of the pairing
+page and sends it to the phone on connection. Linux setup uses the Git
+description when available. A copy without version information shows
+`dev`. Build 129 has no version line on the pairing page.
 
 ## Running it on Windows
 
-Needs an NVIDIA graphics card with at least 6 GB (8 GB or more for the
-accurate finished lines), GTX 16-series / RTX 20-series or newer.
+Use Windows 10 or 11 with the NVIDIA driver and a GTX 16-series or
+RTX 20-series card or newer. With 6 GB of graphics memory, allow 7 GB of
+free disk space. With 8 GB or more, setup automatically adds the more
+accurate model for finished lines and needs 12 GB free. The Windows
+installer requires a supported card.
 
-The easy way: download `Ozen-Home-Setup.cmd` from the newest release and
-double-click it. It asks Windows for permission, checks the graphics card
-before downloading anything (and says plainly when it isn't enough),
-installs everything into `C:\ozen`, asks whether to use the computer away
-from home too (Tailscale, one browser sign-in), and ends by showing the QR
-code for the phone. The Start menu then has "Ozen - pair a phone" to show
-the code again; it looks up the computer's address each time, so it stays
-right after a new router.
+Download [Ozen-Home-Setup.cmd](https://github.com/arbelonson-source/ozen/releases/latest/download/Ozen-Home-Setup.cmd)
+and double-click it. It asks Windows for permission and downloads the
+setup files. Setup checks the card before downloading the large files,
+installs into `C:\ozen` and offers optional access away from home through
+[Tailscale Funnel](#reaching-it-from-the-phone). This gives the computer a
+public address and needs a browser sign-in. Setup shows a QR code for the
+phone. **Ozen - pair a phone** in the Start menu looks up the address again
+each time you open it. If the address changes, scan the new code.
 
-By hand, in PowerShell as administrator, from this folder:
+For a manual install, open PowerShell as administrator in the extracted
+server ZIP or the source tree's `server` folder and run
 
 ```
 powershell -ExecutionPolicy Bypass -File setup-windows.ps1
 ```
 
-`-Quiet` skips the questions (a re-run that only updates the server).
+Add `-Quiet` to skip questions when updating. **Current source** also
+writes `%USERPROFILE%\Ozen\setup.log`, downloads the Hebrew models during
+setup and waits up to five minutes for the server to answer. With build
+129 the first server start downloads the models, so the QR code can appear
+before captions are ready.
 
-It makes a pairing code once (`C:\ozen\pairing-code`), lets the phone in
+Setup makes a pairing code once (`C:\ozen\pairing-code`), lets the phone in
 through the firewall on home networks, and registers a task that starts
 the server when Windows starts, before anyone logs in, and restarts it if it
 stops (also when three passes in a row fail, as after a graphics-driver
-fault). With 8 GB or more it also runs the accurate model for finished
-lines. Running it again updates the server and keeps the code; a computer
-whose server starts at sign-in (Windows refused the before-sign-in start
-the first time) keeps starting it that way without asking again. The log is
-`C:\ozen\server.log`.
+fault). Running setup again keeps the code. If Windows only allowed the
+server to start at sign-in, subsequent installs keep that setting. The
+server log is `C:\ozen\server.log`.
 
 ### When the phone can't reach it
 
 - **Asleep.** A sleeping computer answers nothing. Setup offers to stop it
-  sleeping while plugged in; by hand: Settings → System → Power → "When
+  sleeping while plugged in. To do this yourself, go to Settings → System → Power → "When
   plugged in, put my device to sleep after" → Never.
-- **"Public" network.** The firewall only lets the phone in on a network
-  Windows calls private. Setup asks when it sees a public one (a `-Quiet`
-  re-run only prints a warning); by hand: Settings → Network & internet → Wi-Fi (or
-  Ethernet) → your network → Network profile type → Private network.
+- **"Public" network.** The firewall rules apply only on private networks.
+  Setup offers to mark all connected public networks as private. If any
+  are shared, decline and change only your trusted home network in
+  Settings → Network & internet → Wi-Fi (or Ethernet) → your network →
+  Network profile type → Private network. A `-Quiet` update only warns.
 - **Models won't load.** When another program leaves the card short of memory,
   the server loads the models in `int8_float16` instead of `float16`, which
   takes about a third less of the card, and the log says "the speech models
   run in int8_float16". If even that doesn't fit, `C:\ozen\server.log` says so
   in plain words ("could not load or run the speech models on the graphics
-  card") and the server tries again every minute. Close games or other
-  programs using the card, or update the NVIDIA driver.
+  card"). With the launcher running, the server tries again every minute.
+  Close games or other programs using the card, or update the NVIDIA driver.
 
 ### Removing it
 
-In PowerShell as administrator (the setup keeps a copy of its script in the
-install folder; a computer set up with an older version has none there, so run
-`setup-windows.ps1` from the setup files folder with `-Uninstall -Dir C:\ozen`
-instead of `Ozen-Home-Setup.cmd`, which stops before copying it when the
-graphics card is missing, too old, or too small; for a folder you gave with
-`-Dir`, run the `setup-windows.ps1` in that folder, which removes the install it
-sits in):
+**Current source** saves the uninstaller in the install folder. In
+PowerShell as administrator, use that folder's path in this command.
 
 ```
 powershell -ExecutionPolicy Bypass -File C:\ozen\setup-windows.ps1 -Uninstall
 ```
 
-It lists what it will remove and asks first (add `-Yes` to skip the question).
-It stops and removes the startup task, removes the two firewall rules (`Ozen
-server` and `Ozen server (encrypted)`), the Start menu shortcut "Ozen - pair a
-phone" and the install folder (`C:\ozen`, or the folder you gave with `-Dir`).
-It refuses any folder that is not an Ozen install, and touches nothing else.
-Running it again is safe: it says there is nothing left to remove.
+**Build 129** has no uninstaller. Open PowerShell as administrator in
+the current source tree's `server` folder and use its
+[setup-windows.ps1](setup-windows.ps1) directly.
+Replace `C:\ozen` with your install folder if different. This works even
+if the graphics card was removed.
 
-The speech models (in `C:\ozen\hf`, usually several GB) are kept, together with
-the uninstall script so the models can be removed later, and the
-message says how much space they take and the exact command to remove them too (add
-`-RemoveModels`; if you used another folder, also `-Dir` with it). A folder is only removed if it holds
-Ozen's `run.cmd` or `ozen_server.py`.
-Tailscale is left installed, because other programs may use it: to remove it,
-run `tailscale funnel reset`, then uninstall Tailscale in Settings, Apps. On the
-phone, Settings → Home computer → delete the code; captions go back to the
-phone's own model.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Uninstall -Dir C:\ozen
+```
+
+Review the list before confirming (`-Yes` skips confirmation). This
+removes the startup task, both Ozen firewall rules, the Start menu
+shortcut and the install folder's contents, including pairing details and
+reports. The script checks for an Ozen installation before removing it.
+It keeps the speech models in `hf`, the uninstall script and a marker so
+you can remove the models later. It shows their size and the command to
+remove them too (`-RemoveModels`).
+
+The setup log and Tailscale remain in place. If nothing else uses Funnel,
+`tailscale funnel reset` removes all Funnel settings on this computer.
+If no other program needs Tailscale, uninstall it in Settings → Apps.
+On the phone, delete the code in **Settings → Home computer** to return
+to the phone's own model.
 
 ## Running it on Linux
 
-Linux, or Windows through WSL (Ubuntu). On Windows the normal NVIDIA driver
-already gives WSL the graphics card; install nothing else from NVIDIA.
+Use Linux or Ubuntu through WSL. For graphics acceleration use the NVIDIA
+driver on the host. On Windows the regular Windows driver makes the card
+available to WSL. Both Linux options need Python 3 with `venv` and `ensurepip`
+(`sudo apt install python3-venv` on Ubuntu).
+
+From the source tree's `server` folder run **one** of these commands.
+
+| Command | Use | Free disk space for current setup |
+|---|---|---|
+| `bash setup.sh` | NVIDIA card with at least 6 GB, Hebrew Turbo model | 7 GB |
+| `bash setup.sh --cpu` | Slower trial on the processor, using `int8` | 5 GB |
+
+Both install in `~/ozen-server` by default. They print the pairing code,
+keep it in `~/ozen-server/pairing-code` readable only by you and try to
+make `pairing.html`. Open that file to [pair the phone](#pairing-the-phone).
+Keep the code private.
+
+**Current source** checks disk space on first install and checks the
+graphics card unless you use `--cpu`. It downloads the Hebrew Turbo
+model, starts the server in the background and waits up to five minutes
+for an answer. The setup log is `~/ozen-server/setup.log`. To update,
+get the newer source files and run setup again with the same options,
+including `--service` if you chose [start at boot](#starting-with-the-computer).
+
+**Build 129** only prepares the server. Start it yourself after setup.
+Use the same command for a manual start after a restart if you have no
+service. Start only one copy.
 
 ```
-bash setup.sh
 ~/ozen-server/run.sh
 ```
 
-`setup.sh` installs everything into `~/ozen-server`, makes a pairing code
-once (kept in `~/ozen-server/pairing-code`, readable only by you) and prints
-it. Running it again updates the server and keeps the code. `bash setup.sh
---cpu` sets up a copy without a graphics card, for trying it out only.
+### Models and caption settings
 
-With a graphics card of 8 GB or more, add `--final-model
-ivrit-ai/whisper-large-v3-ct2` to the start command (in `run.sh`, or `run.cmd`
-on Windows): the fast model keeps writing the live words and the full one
-writes each finished line. On a 2080 Ti that cut mistakes by about 15% with a
+With 8 GB or more of graphics memory and 12 GB free on disk, Linux can
+use a second model for finished Hebrew lines. Windows setup selects it
+automatically. For a manual Linux start, use this command in place of
+the one above.
+
+```sh
+~/ozen-server/run.sh --final-model ivrit-ai/whisper-large-v3-ct2
+```
+
+The fast model keeps writing the live words and the full one writes
+each finished line. On a 2080 Ti that cut mistakes by about 15% with a
 TV loud in the room or the speaker across it, for about 0.4 s more per
 finished line.
 If the full model fails on its own (the card runs short of memory for it),
 the fast model writes the finished lines until it works again, and the log
 says so once.
 
-A line in which a voice detector hears almost no voice (under 5% of it, and
-less than a fifth of a second in all) is skipped before the model sees it:
-kitchen clatter and a TV room hum turned into about ten invented lines a
-minute, and none with the check, with no change on real speech. On 225
-recordings of household sounds and noise it skipped 210; without it, the
+A voice detector skips a line with very little speech (under 5% of it,
+and less than a fifth of a second in all). In a test, kitchen clatter and
+TV room hum produced about ten invented lines a minute. The check cut
+that to zero, with no change on real speech. It skipped 210 of 225
+recordings of household sounds and noise. Without it, the
 full model wrote "toda raba" (thank you) on 139 of them. `--speech-gate 0`
 turns it off.
 
 The phone's names list goes to the model twice, as a prompt and as
 hotwords, and each copy is limited to about 100 tokens (two dozen names or
-so, from the top of the list): the names share the model's context with
+so, from the top of the list). The names share the model's context with
 the caption itself, and with 60 names 98 of 120 test sentences came back
 cut short.
 
-Finished lines are written with beam 5 (`--beam`), live words with beam 1: on
-the 2080 Ti that cut conversation mistakes from 8.9% to 8.3% for about 0.15 s
-more per finished line.
+Finished lines are written with beam 5 (`--beam`), live words with beam 1
+by default. The phone's **Speed or accuracy** setting overrides the
+default for finished lines. On the 2080 Ti, using
+beam 5 cut conversation mistakes from 8.9% to 8.3% for about 0.15 s more
+per finished line.
 
-The models stay on the graphics card from the moment the server starts. On
+By default, the Hebrew models stay on the graphics card from startup. On
 a computer that also runs games or other models, `--unload-after 15` loads
 them only when a phone connects and frees the card after 15 minutes with no
 phone connected. The phone hears back at once, and the first words come a
 few seconds late while the models load. Testing the connection from the
-phone or sending it a report loads nothing. If the card is too full to load them even in
-`int8_float16`, that phone uses its own model for the session, and the next
-one tries again.
+phone or sending it a report loads nothing. If the card is too full to load
+the models even in `int8_float16`, the phone can use a downloaded backup.
+The next caption session tries the computer again.
 
 A phone set to another spoken language than Hebrew is captioned by the
 general Whisper Turbo model (`--general-model`, `large-v3-turbo` by
 default), since the Hebrew models are trained for Hebrew alone. It is
-downloaded from Hugging Face the first time such a phone connects (about
-1.6 GB), loads only while such a phone is connected, and leaves the card
-after `--unload-after` minutes without one, or 10 when that isn't set.
+downloaded from Hugging Face the first time a caption session needs it
+(about 1.6 GB). It leaves the card after `--unload-after` minutes without
+such a connection, or 10 minutes when that option is unset.
 `--general-model ""` turns it off, and every phone gets the Hebrew models.
-Don't count on it for Amharic: in plain whisper.cpp this same model scored a 197%
-word error rate on Amharic, which counts the wrong words it added as well as the
-ones it got wrong (`docs/android-wer-fleurs-languages.md`), and nobody has
-measured the home computer on Amharic. For Amharic captions use a cloud service
-that takes Amharic (see `docs/cloud-services.md`).
+For Amharic, this model had a [197% word error rate in plain
+whisper.cpp](../docs/android-wer-fleurs-languages.md), counting extra
+words as well as mistakes. Ozen has no equivalent measurement for
+Amharic on the home server. For Amharic captions, use a
+[cloud service](../docs/cloud-services.md) that supports the language.
 
 Each connection is logged with what it was for (`check` when the phone only
 tests that the server is there, `captions` when it streams, `report` when it
 sends a diagnostics report to keep in `reports/`) and the app build
-that made it, and ends with a summary: minutes of audio, lines written, and
+that made it. The summary shows minutes of audio, lines written, and
 how long a finished line took. Measurements on the same card make live lines
 lag by many seconds, so run them only when the log shows no captions session.
 
-The first start downloads the model (about 1.6 GB, 3 GB more for the full one). After that
-it starts from the copy on disk without going online: with the internet down and the home
-network up, asking Hugging Face first kept it from starting for 4.5 minutes, now 2.5 seconds.
-A newer version of a model is not fetched by itself; deleting its `models--...` folder
-(under `C:\ozen\hf\hub` on Windows, `~/.cache/huggingface/hub` on Linux) gets the newest at
-the next start.
-The pairing code goes into the phone: Settings, Transcription engine, Home computer.
+The Hebrew Turbo model is about 1.6 GB and the full model adds about 3 GB.
+The server downloads any missing model the first time it loads it. Once
+cached, it can start offline. In a test with only the home network up,
+using the cached copy cut startup from 4.5 minutes to 2.5 seconds.
+The server uses the cached version until you remove its `models--...`
+folder, then downloads the latest one on next use. The default cache is
+`C:\ozen\hf\hub` on Windows and `~/.cache/huggingface/hub` on Linux.
 
 ### Starting with the computer
 
-The Windows setup registers a task that starts the server with Windows.
-On Linux, a systemd user service does the same. Save this as
-`~/.config/systemd/user/ozen-server.service` (leave out `--final-model` on
-a card under 8 GB):
+Windows setup registers the startup task. On Linux with systemd, the
+**current source** can create and enable a user service for you. From
+the source tree's `server` folder run
+
+```sh
+bash setup.sh --service
+```
+
+Add `--cpu` for a processor installation. Setup enables the user service
+at boot, replaces the background server started by the same installer
+and sets a five-second restart delay. If you started `run.sh` in a
+terminal, stop that copy first.
+
+To add the second model to the service on a card with 8 GB or more, run
+`systemctl --user edit ozen-server` and save this override. Adjust the
+path if you changed `OZEN_HOME`, then run
+`systemctl --user restart ozen-server`.
+
+```ini
+[Service]
+ExecStart=
+ExecStart=%h/ozen-server/run.sh --final-model ivrit-ai/whisper-large-v3-ct2
+```
+
+**Build 129** needs manual service setup. Stop any copy running in a
+terminal. Create `~/.config/systemd/user/` if necessary.
+Save this as `~/.config/systemd/user/ozen-server.service`.
+Omit `--final-model` and its value for CPU
+use or a card under 8 GB.
 
 ```ini
 [Unit]
@@ -205,108 +287,144 @@ systemctl --user enable --now ozen-server
 sudo loginctl enable-linger "$USER"
 ```
 
-The last line starts it at boot, before anyone signs in. Its log:
-`journalctl --user -u ozen-server`.
+The last line allows the service to start at boot, before anyone signs
+in. For either service, read the log with `journalctl --user -u ozen-server`.
 
 ### Removing it on Linux
+
+Run the **current source** script from its `server` folder. The script
+in build 129 ignores `--uninstall` and runs setup again. If you used a
+custom `OZEN_HOME`, supply the same setting. Stop any manually started
+copy first.
 
 ```
 bash setup.sh --uninstall
 ```
 
-It lists what it will remove and asks first (add `--yes` to skip the question):
-the systemd user service (stopped, disabled, its file deleted) and the install
-folder (`~/ozen-server`, or the one in `OZEN_HOME`). It refuses a folder that
-is not an Ozen install, such as your home folder, and touches nothing else.
-Running it again is safe.
+The script lists what it will remove and asks first (`--yes` skips the
+question). It stops the background server started by setup, removes the
+systemd user service if present and deletes the install folder, including
+pairing details and reports. It checks for an Ozen install and refuses
+your home folder.
 
-The speech models in the Hugging Face cache (`~/.cache/huggingface/hub`) are
-kept, because other programs may use them; the message says how many GB they
-take. Add `--remove-models` to delete the ones Ozen downloaded; the uninstall reads the cache setting (`HF_HOME`,
-`HF_HUB_CACHE`) from `run.sh`, and if you changed it since setup, give the same setting again. A cache inside the
-install folder is kept too (only the rest of the folder is removed) unless you add `--remove-models`. The start-at-boot
-setting (`sudo loginctl disable-linger "$USER"`) and any firewall rule you
-added yourself are also left alone.
+Speech models stay in the Hugging Face cache by default. The script shows
+how much space they use. It also keeps a cache inside the install folder
+and its containing directory. Add `--remove-models` only if nothing else
+needs those files. If you changed the cache path, give the same `HF_HOME`
+or `HF_HUB_CACHE` setting again. Any firewall rules you added and the
+account's start-at-boot setting stay in place. If no other services need
+that setting, undo it with `sudo loginctl disable-linger "$USER"`.
 
 ## The log file
 
-When the server is started by `run.cmd` (Windows) or by `setup.sh` without
-`--service` (Linux), it writes `server.log` itself, with `--log-file`. At 5 MB
-the file rolls over: `server.log` becomes `server.log.1`, that becomes
-`server.log.2`, and the oldest is deleted, so at most about 15 MB are used,
-on every platform and whenever the server runs. Lines hold times, addresses,
-counts and errors, never caption text or audio. A second file, `server.err`,
-catches only what the program prints outside the log (a crash message). At
-5 MB it is kept as `server.err.1` and started again: on Windows each time the
-server starts, on Linux each time `run.sh` restarts it. When the graphics card
-keeps failing, `run.sh` waits longer between restarts, from 5 seconds up to 5
-minutes. If the copy to `server.err.1` fails (a full disk), `server.err` is
-left as it is. On Linux the log files are readable by your account only; on
-Windows they keep the install folder's permissions.
-The systemd service does not use `--log-file`: its log stays in the journal
-(`journalctl --user -u ozen-server`), so no line is written twice.
+On Windows, open `C:\ozen\server.log`. On Linux, a manual `run.sh`
+launch writes to the terminal and the systemd service uses the journal
+(`journalctl --user -u ozen-server`). The background server started by
+current Linux setup without `--service` writes to `~/ozen-server/server.log`.
+
+- **Build 129** moves the Windows log to `server.log.1` when it exceeds
+  5 MB, checked only at server startup. It can grow larger between starts.
+- **Current source** uses `--log-file` for Windows and for the Linux
+  background launch. At 5 MB the server rotates the log and keeps two
+  previous files (`server.log.1` and `server.log.2`), about 15 MB total.
+  A separate `server.err` catches output such as crash messages. If it
+  exceeds 5 MB, Windows moves it to `server.err.1` at startup. Linux
+  checks it when the launcher retries, keeping the original if copying
+  fails. Linux restricts the log files to your account. Windows uses the
+  install folder's permissions.
 
 ## When something goes wrong
 
-The pairing page (`pairing.html`, the one with the QR code) shows the newest
-problem in red under its title, in one plain sentence, because the installers
-run the server hidden and nobody sees `server.log`. The same sentence is kept in
-`last-problem.txt` next to it. It goes away by itself when the problem is gone:
-the speech models load, the port opens, or a phone with the right code connects.
-Run `python pairing.py` again if the page looks out of date.
+Both versions show encrypted connection problems on the pairing page.
+With **build 129**, check the log for other failures. Its Linux launcher
+retries only after exit codes 3 and 4 (graphics or model failures).
 
-- **"wrong pairing code from ..." in the log:** a phone sent a code that is not
-  the one in `pairing-code` (an old QR code, or somebody else's phone). The log
-  gives the phone's address, never either code. Scan the code on the pairing page
-  again on that phone.
-- **"Another program is already using port 8765":** something else on this
-  computer holds the port (or the one you gave with `--port`, or a second copy
-  of Ozen). Close it and start Ozen again. Ozen stops with exit code 5 and waits
-  a minute before the launcher starts it again; `run.sh` waits longer each time,
-  up to 5 minutes, and the Windows launcher waits a minute plus its 5 seconds.
-- **"The speech models could not be loaded":** the graphics card is out of
-  memory or its driver is too old; see the log for the exact error.
+**Current source** also shows the latest problem in red on the pairing
+page and saves it in `last-problem.txt`. The notice clears when the
+models load, the port opens or a phone with the right code connects.
+Refresh the page or [make it again](#pairing-the-phone) if it looks
+out of date. The following messages and retry rules apply to this version.
+
+- **“wrong pairing code from ...”** The phone sent a different code,
+  possibly from an old QR code. The log gives the address and omits both
+  codes. Scan the current QR code on that phone.
+- **“Another program is already using port 8765”** Check whether a copy
+  of Ozen is already running on that port or the one you gave with
+  `--port`. On a port conflict Ozen waits a minute before exiting with
+  code 5. The launcher adds its usual delay, five seconds on Windows.
+- **The server stopped.** On Linux, `run.sh` waits 5 seconds between
+  restarts at first, rising to 5 minutes after repeated failures. It
+  restarts the server after every exit except 0 (stopped on purpose),
+  2 (a usage error or a missing or invalid `pairing-code`), 126 and
+  127 (the program could not be started), and 129, 130 and 143 (stopped by a
+  hang-up, Ctrl+C or a stop request). A crash, such as 1, 134, 137 (out of
+  memory) or 139, is written as "stopped unexpectedly (exit status N)" and the
+  server starts again after the growing wait. Look in `server.err` after
+  `setup.sh` without `--service`, in the journal under the systemd
+  service or in the terminal when you run `run.sh` yourself. With the
+  service (`Restart=always`, `RestartSec=5`), systemd starts
+  `run.sh` again after any exit of it, even 0, 2, 126 or 127, so the list above
+  applies only to terminal and `setsid` launches. On Windows, `run.cmd`
+  starts the server again after every exit, including a clean stop. To
+  stop the scheduled copy, stop **Ozen server** in Task Scheduler.
+- **“The speech models could not be loaded”** Check the log for the
+  exact error. The card may lack free memory or need a newer driver.
 
 ## Pairing the phone
 
-Both setup scripts end by making `pairing.html` next to the server: a QR code
-with the address and code in it. Open the iPhone's Camera, point it at the
-code, tap the Ozen link, and confirm. On Android, scan it with the camera or
-a QR scanner and tap the Ozen link; or open Settings → Home computer and
-type the address and the code in by hand, then tap Save code. To make it again, or for a different
-address: `python pairing.py --address wss://<computer>.<tailnet>.ts.net`.
+Open `pairing.html` in the install folder. Scan the QR code with the
+iPhone Camera or an Android camera or QR scanner. Tap the Ozen link,
+check the computer's address and confirm. Scanning lets Ozen verify the
+computer's certificate on your home network. Typing the plain home address
+and code by hand in **Settings → Transcription engine → Home computer**
+uses an unencrypted connection. See [connecting the phone](../docs/home-computer.md#connecting-the-phone)
+for details.
+
+To regenerate the page, use **Ozen - pair a phone** on Windows or run
+the matching command below. The printed link contains the pairing code.
+Keep it private.
+
+| System | Command |
+|---|---|
+| Windows PowerShell | `C:\ozen\venv\Scripts\python.exe C:\ozen\pairing.py` |
+| Linux | `~/ozen-server/venv/bin/python ~/ozen-server/pairing.py` |
+
+Add `--lan` for the home network or `--address wss://<computer>.<tailnet>.ts.net`
+with your actual Funnel address.
 
 ## Reaching it from the phone
 
-- **Same Wi-Fi:** the computer's address, for example `192.168.1.20`. The
-  Windows setup lets the phone through the firewall (two rules, `Ozen server` for port 8765 and `Ozen server (encrypted)` for port 8766); on Linux with a
-  firewall on (ufw is, on some distributions), let it in from the home
-  network: `sudo ufw allow from 192.168.1.0/24 to any port 8765 proto tcp`
-  (your network's own range in place of `192.168.1.0/24`). Tailscale
-  Funnel needs no rule: it reaches the server from the computer itself.
-- **Encrypted at home:** the pairing code for a home address also carries
-  the fingerprint of a certificate this computer makes for itself (kept in
-  `lan-cert.pem` and `lan-key.pem` next to the pairing code; never delete
-  them, or every phone has to be paired again; if one of them is damaged, for
-  example by a power cut just after they were made, Ozen makes a new pair, says
-  so in its log, and the phones ask for the QR code again). The phone then connects to
+- **Same Wi-Fi.** The phone uses the computer's home address, such as
+  `192.168.1.20`. Windows setup adds private-network firewall rules for
+  `Ozen server` (port 8765) and `Ozen server (encrypted)` (port 8766).
+  On Linux with UFW enabled, allow the encrypted connection from your
+  home network with `sudo ufw allow from 192.168.1.0/24 to any port 8766 proto tcp`,
+  replacing `192.168.1.0/24` with your network's range. Only if a phone
+  still needs the plain connection, use the corresponding rule
+  `sudo ufw allow from 192.168.1.0/24 to any port 8765 proto tcp`. Funnel reaches
+  the server from the computer itself.
+- **Encrypted at home.** The QR code for a home address carries the
+  fingerprint of a certificate this computer makes for itself. Keep
+  `lan-cert.pem` and `lan-key.pem` next to the pairing code. If either
+  file is lost or damaged, Ozen makes a new certificate and each phone
+  needs to scan the QR code again. The phone connects to
   port 8766 over TLS and accepts only that certificate, so the sound, the
-  code and the names list can't be read on the Wi-Fi. On Linux with a
-  firewall, let port 8766 in the same way as 8765 (`--tls-port 0` turns the
-  encrypted port off). If the encrypted port can't open, the program logs
-  an error and the pairing page says why (another program is using port
-  8766: close it and start Ozen again; the `cryptography` library is
-  missing: run `setup.sh` again); phones paired to it can't connect until
-  then, and `python pairing.py` makes the page again. Phones paired before this keep working on the plain
-  port until they scan the code again.
-- **From anywhere, no app on the phone:** Tailscale Funnel gives the
-  server a public `wss://` address with a real certificate:
-  `tailscale funnel --bg 8765` (on Windows, in the Windows command prompt;
-  WSL's port shows up on Windows' own localhost), then enter
+  code and the names list can't be read on the Wi-Fi. If the encrypted
+  port can't open, check the pairing page and log. If another program
+  is using 8766, close it and restart Ozen. If `cryptography` is missing,
+  run setup again. Phones paired to the encrypted port need it to work.
+  Older pairings keep using the plain port until you scan the QR code
+  again. To disable encryption, pass `--tls-port 0` to both the server
+  and the pairing script.
+- **Away from home.** Tailscale Funnel gives the server a public `wss://`
+  address with a trusted certificate. Only the computer needs Tailscale.
+  Run `tailscale funnel --bg 8765` on that computer (in the Windows
+  command prompt for WSL, if the server is reachable from Windows on
+  localhost), then enter
   `wss://<computer>.<tailnet>.ts.net` in the phone. The
   `https://<computer>.<tailnet>.ts.net` that the funnel command prints works
-  too; the app turns it into `wss://`. Or run `python pairing.py` again:
-  while a Funnel reaches port 8765 at its root (or a server started with
+  too. The app turns it into `wss://`. Or [regenerate the pairing page](#pairing-the-phone).
+  While a Funnel reaches port 8765 at its root (or a server started with
   `--port`, given to `pairing.py` the same way) the QR code carries that
   address, and otherwise the home Wi-Fi one. Only someone with the pairing code
   gets captions. Away from Wi-Fi the phone uses about 120 MB of mobile data
@@ -314,51 +432,50 @@ address: `python pairing.py --address wss://<computer>.<tailnet>.ts.net`.
 
 ## Security notes
 
-What this computer exposes, and why:
-
-- **Two ports, on every network address of the computer** (`--host` defaults to
-  `0.0.0.0`): 8765, plain `ws://`, and 8766, `wss://` with the computer's own
-  certificate, which the phone pins. Nothing else listens: no web page, no
-  admin port, no file access. The Windows firewall rules are for private
+- **Two ports.** By default the server listens on all IPv4 addresses
+  (`--host 0.0.0.0`) on port 8765 for plain `ws://` and port 8766 for
+  `wss://` with the computer's own certificate. Ozen exposes no web
+  page, admin port or file access. The Windows firewall rules are for private
   networks only, and Linux setup adds no rule.
 - **The plain port is open on the home network too.** A phone that was paired
   by typing the address in, or before the encrypted port existed, sends the
-  code and the sound over it unencrypted; the QR code always prefers 8766 for a
+  code and the sound over it unencrypted. The QR code defaults to 8766 for a
   home address. Someone on the same Wi-Fi who can see the traffic could read
   that. To close both ports to the home network, first move every phone to the
-  Funnel address: turn Funnel on, make a new QR code with `pairing.py` and scan
+  Funnel address. Turn Funnel on, make a new QR code with `pairing.py` and scan
   it again on every phone, because a phone paired with a home-network code
   keeps that address. Only then run the server with `--host 127.0.0.1`, which
   Tailscale Funnel still reaches from this computer itself.
-- **Tailscale Funnel**, when the setup turns it on, makes port 8765 reachable
-  from the internet with a real certificate (`wss://`, the Funnel ends the
-  encryption). Only that one port is exposed, and only with the pairing code.
-- **Before the code is proven nothing happens**: no model is loaded, nothing is
-  transcribed, and a connection that says nothing is dropped after 10 s. At most
-  1024 connections wait for a hello at once; a message is at most 4 MB.
-- **The pairing code** is 96 random bits (`secrets.token_urlsafe(12)`), kept in
-  `pairing-code` readable by this account only, and compared in constant time.
-  It does not expire: change it by deleting `pairing-code`, running the setup
-  again, and scanning the new QR code on every phone. What stops guessing is
-  the code's length. Wrong codes are answered one a second in total, and while
-  32 are waiting, further wrong ones are dropped with no reply and no log line.
-  The right code is checked at once and never refused or slowed because of
-  other people's guesses.
-- **At most 16 sessions** run at once; a 17th paired phone is told "busy" and
-  captions by itself. Audio waiting for the graphics card is capped at two
-  minutes (the oldest is dropped), and a phone that stops sending still has to
-  answer the server's ping every 20 s or is disconnected.
-- **What is written down:** the log (`server.log`, or `journalctl --user -u
-  ozen-server`) holds the time, the phone's address, the app name (80
-  characters at most), counts and errors, never caption text, sound or the
-  pairing code. The setup log leaves the code out too. Only when a person
-  sends a diagnostics report from the phone does the server save it, as
-  `reports/<time>.txt` (this account only, newest 50 kept, cut at 1,000,000
-  characters each, so a UTF-8 file can be larger than 1 MB); it can hold lines of conversation, so delete that folder when it is no longer
-  needed. `pairing.html` holds the code: keep it private.
-- **The log's size:** the Windows start script moves `server.log` aside once it
-  is over 5 MB, but only when the server starts. A server that runs for months
-  can grow it past that; delete it now and then, or restart the server.
+- **Tailscale Funnel.** Anyone can reach the public address. The encrypted
+  connection ends at Funnel, which forwards to port 8765 on this computer.
+  Ozen requires the pairing code to use the service.
+- **Before pairing.** A connection cannot trigger a model load or start
+  transcription before the code is verified. A silent connection is
+  dropped after 10 seconds. Up to 1,024 connections can wait for an
+  initial message, and each incoming message is limited to 4 MiB.
+- **Pairing code.** Setup generates 96 random bits
+  (`secrets.token_urlsafe(12)`). The server compares codes in constant
+  time. The code never expires. To replace it, delete `pairing-code`,
+  run setup again and scan the new QR code on every phone. Keep
+  `pairing-code` and `pairing.html` private. Linux restricts them to the
+  current account. On Windows check who can read the install folder.
+- **Connection limits in current source.** The server replies to wrong
+  codes at most once per second across all connections. When the queue
+  of 32 fills, it drops further wrong attempts without a reply or log
+  entry. Correct codes skip that queue. Up to 16 sessions can run at
+  once. A further paired phone gets a “busy” reply and can use a
+  downloaded backup. Build 129 lacks these two limits.
+- **Audio and connections.** Above two minutes of queued audio, the
+  server drops the oldest unprocessed sound. It sends a ping every
+  10 seconds and disconnects if a reply takes more than 20 seconds.
+- **Logs and reports.** The [log](#the-log-file) holds times, connection
+  addresses, the app name and build (up to 80 characters), counts and
+  errors. Ozen does not log caption text, audio or the pairing code.
+  When you send a diagnostics report, the server saves it in
+  `reports/<time>.txt`. It keeps the newest 50 and limits each report
+  body to 1,000,000 characters, which may exceed 1 MB in UTF-8. Reports
+  can contain conversation text. Keep them private and delete them when
+  no longer needed.
 
 ## Checking it
 
@@ -366,12 +483,12 @@ What this computer exposes, and why:
 cd ~/ozen-server && venv/bin/python try_server.py ws://localhost:8765 "$(cat pairing-code)" some-hebrew-16k.wav
 ```
 
-plays the recording to the server in real time, the way the phone sends
+This sends a 16 kHz recording to the server in real time, the way the phone sends
 it, and prints each finished line and how long after it was said it
 arrived. Give it a text file with what is said in the recording as a
 fourth argument and it also prints the share of words it got wrong
 (punctuation doesn't count).
 
 Whether the server stays steady over hours (memory, threads, open files,
-delay) is checked by `scripts/server-soak.py`; see
+delay) is checked by [server-soak.py](../scripts/server-soak.py). See
 [docs/home-computer-soak.md](../docs/home-computer-soak.md).

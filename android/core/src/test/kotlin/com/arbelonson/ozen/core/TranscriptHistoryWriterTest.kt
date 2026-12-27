@@ -1315,4 +1315,28 @@ class TranscriptHistoryWriterTest {
         assertTrue(Thread.currentThread() !in madeOn)
         assertEquals(3, store.load(first.id)?.segments?.size)
     }
+
+    @Test
+    fun `a record that cannot be made on the queue is reported without crashing, and the next save still works`() = withWriterDirectory { dir ->
+        val store = TranscriptHistoryStore(dir)
+        val queue = SerialQueue("test.writer")
+        val writer = TranscriptHistoryWriter(store, queue)
+        val first = record(UUID.randomUUID(), 1, false)
+        val uncaught = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, error -> uncaught += error }
+        try {
+            writer.saveInBackground { throw IllegalStateException("secret conversation words") }
+            writer.waitUntilIdle()
+            assertTrue(uncaught.isEmpty(), "the queue's thread must not die: $uncaught")
+            val reason = assertNotNull(writer.lastFailure)
+            assertFalse(reason.contains("secret"))
+            writer.saveInBackground { first }
+            writer.waitUntilIdle()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+        }
+        assertNull(writer.lastFailure)
+        assertEquals(1, store.load(first.id)?.segments?.size)
+    }
 }

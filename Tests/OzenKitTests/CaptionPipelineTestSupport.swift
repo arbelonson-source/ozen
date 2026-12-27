@@ -30,6 +30,7 @@ final class FakeAudioCapturer: AudioCapturing {
     /// Kept out of `calls` on purpose: tests read `calls.last` to see that
     /// capture was stopped, and handing the session back comes after that.
     private(set) var endSessionCalls = 0
+    private(set) var firstSessionEnd: ContinuousClock.Instant?
     /// The real system refuses to end a session while capture still runs,
     /// and the session would then stay active: such calls are counted.
     private(set) var endSessionWhileCapturing = 0
@@ -86,6 +87,7 @@ final class FakeAudioCapturer: AudioCapturing {
     }
 
     func endSession() {
+        if endSessionCalls == 0 { firstSessionEnd = .now }
         endSessionCalls += 1
         if continuation != nil { endSessionWhileCapturing += 1 }
         isPrepared = false
@@ -199,6 +201,16 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     var reportsDecoding = false
     var reportsDecodeProgress: Bool { reportsDecoding }
     var reportsSpeechPositions = false
+    var intakeProgress: UndecodedSpeechFlag?
+    var intakeSamples: Int? { intakeProgress?.samples }
+    var hasUndecodedSpeech: Bool {
+        get { intakeProgress?.isWaiting ?? lock.withLock { undecoded } }
+        set { lock.withLock { undecoded = newValue } }
+    }
+    private var undecoded = false
+    private var finals = 0
+    var finalsYielded: Int { lock.withLock { finals } }
+    func countFinalWithoutDelivering() { lock.withLock { finals += 1 } }
     private var decodeReport: (@Sendable (Int, Int) -> Void)?
 
     /// Parks `setDecodeProgress` until the test opens it.
@@ -351,7 +363,7 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     }
 
     func stream(languageCode: String, audio: AsyncStream<[Float]>) -> AsyncThrowingStream<TranscriptToken, Error> {
-        lock.withLock { streamsStarted += 1 }
+        lock.withLock { streamsStarted += 1; finals = 0 }
         return AsyncThrowingStream { continuation in
             lock.withLock { tokenContinuation = continuation }
             Task {
@@ -397,7 +409,8 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
         lock.withLock { cellularHistory.append(allowed) }
     }
 
-    func emit(_ token: TranscriptToken) {
+    func emit(_ token: TranscriptToken, counted: Bool = true) {
+        if counted && token.isFinal { lock.withLock { finals += 1 } }
         lock.withLock { tokenContinuation }?.yield(token)
     }
 

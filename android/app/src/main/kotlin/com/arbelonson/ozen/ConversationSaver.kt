@@ -1,11 +1,13 @@
 package com.arbelonson.ozen
 
+import android.util.Log
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.ChunkedList
 import com.arbelonson.ozen.core.ConversationBreak
 import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.HistorySave
 import com.arbelonson.ozen.core.ProblemAudioStore
+import com.arbelonson.ozen.core.SessionJournal
 import com.arbelonson.ozen.core.TranscriptHistoryWriter
 import com.arbelonson.ozen.core.TranscriptSegment
 import com.arbelonson.ozen.core.TranscriptSessionRecord
@@ -17,10 +19,12 @@ import java.io.IOException
 import java.util.TreeMap
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -83,6 +87,14 @@ class ConversationSaver(
      * still shows the saving warning, as it did while the screen waited.
      */
     private val saveDone: () -> Unit = {},
+    /** The diagnostics journal: the caption lines marked problems kept of an expired conversation leave it with the conversation. */
+    private val journal: SessionJournal? = null,
+    /** Runs after the journal lost lines, so a copy of it read earlier is dropped. */
+    private val journalChanged: () -> Unit = {},
+    /** Cached exports, each in its own folder. */
+    private val sharedCopies: java.io.File? = null,
+    /** Told of an autosave that failed; the autosave goes on with the next one. */
+    private val onAutosaveError: (Throwable) -> Unit = { Log.w("ConversationSaver", "an autosave failed (${it.javaClass.name}), the next one will try again") },
 ) {
     private var id = UUID.randomUUID()
     private var startedAt: Double? = null
@@ -121,11 +133,17 @@ class ConversationSaver(
             end = null
             checkForConversationBreak()
             if (startedAt == null) startedAt = currentLines.firstOrNull()?.startTimestamp ?: now()
-            if (autosave == null) {
+            if (autosave?.isActive != true) {
                 autosave = scope.launch {
-                    while (true) {
+                    while (isActive) {
                         delay(AUTOSAVE_MILLIS)
-                        if (!checkForConversationBreak()) saveInBackground()
+                        try {
+                            if (!checkForConversationBreak()) saveInBackground()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            runCatching { onAutosaveError(error) }
+                        }
                     }
                 }
             }
@@ -186,6 +204,7 @@ class ConversationSaver(
     private fun saveInBackground() {
         val record = recording(ended = false, endedAt = null, names = speakerNames()) ?: return
         writer.saveInBackground(record::make)
+        whenWritten()
         deleteExpiredIfDue()
     }
 
@@ -338,15 +357,17 @@ class ConversationSaver(
         else -> HistorySave.Failed
     }
 
+    fun protectedHistoryIDs(): Set<UUID> = closed.keys + reading + id
+
     /** Deletes what the retention setting says has expired, now, after any save in flight. */
     suspend fun deleteExpired(now: Double = this.now()): Int {
         lastRetentionCheck = now
         val retention = settings().historyRetention
-        if (retention == HistoryRetention.Forever) return 0
-        val onScreen = closed.keys + reading + id
+        val onScreen = protectedHistoryIDs()
         return withContext(io) {
             deleteOldClips(retention, now)
-            writer.deleteExpiredNow(retention, now, onScreen)
+            val removalsBefore = journalRemovals()
+            writer.deleteExpiredNow(retention, now, onScreen, journal).also { afterExpiry(it, removalsBefore) }
         }
     }
 
@@ -767,12 +788,21 @@ class ConversationSaver(
         if (at - lastRetentionCheck <= RETENTION_CHECK_SECONDS) return
         lastRetentionCheck = at
         val retention = settings().historyRetention
-        if (retention == HistoryRetention.Forever) return
-        val onScreen = closed.keys + reading + id
+        val onScreen = protectedHistoryIDs()
         scope.launch(io) {
             deleteOldClips(retention, at)
-            writer.deleteExpiredNow(retention, at, onScreen)
+            val removalsBefore = journalRemovals()
+            afterExpiry(writer.deleteExpiredNow(retention, at, onScreen, journal), removalsBefore)
         }
+    }
+
+    private fun journalRemovals() = journal?.removalCount ?: 0
+
+    /** A sweep can finish an earlier journal cleanup without deleting anything itself: a copy read before is stale then too. */
+    private fun afterExpiry(deleted: Int, removalsBefore: Long) {
+        if (deleted > 0 || journalRemovals() != removalsBefore) journalChanged()
+        if (deleted == 0) return
+        sharedCopies?.let(SharedFile::pruneAfterExpiry)
     }
 
     /** A marked problem's sound is her voice: it keeps no longer than her conversations do. */

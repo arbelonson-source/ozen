@@ -1,11 +1,16 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.core.AppSettings
+import com.arbelonson.ozen.core.HomeServerPairing
+import com.arbelonson.ozen.core.SettingsStore
 import com.arbelonson.ozen.core.StartupResources
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.crypto.AEADBadTagException
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -56,6 +61,34 @@ class HomeServerCodeStoreTest {
         assertTrue(store.save(" \n"))
         assertNull(store.read())
         assertFalse(file.exists())
+    }
+
+    @Test
+    fun `a removal that cannot delete the file says so, and the old code can no longer be read from it`() {
+        val store = HomeServerCodeStore(file, ReversingCipher(), delete = { false })
+        store.save("testcode123")
+        assertFalse(store.remove())
+        assertNull(store.read())
+        assertNull(HomeServerCodeStore(file, ReversingCipher()).read())
+        assertFalse(String(file.readBytes(), Charsets.ISO_8859_1).contains("testcode123".reversed()))
+    }
+
+    @Test
+    fun `a removal that deletes the file, or finds none, says it is done`() {
+        val store = HomeServerCodeStore(file, ReversingCipher())
+        assertTrue(store.remove())
+        store.save("testcode123")
+        assertTrue(store.remove())
+        assertFalse(file.exists())
+        assertNull(store.read())
+    }
+
+    @Test
+    fun `saving an empty code over a file that cannot be deleted says the old code was not removed`() {
+        val store = HomeServerCodeStore(file, ReversingCipher(), delete = { false })
+        store.save("testcode123")
+        assertFalse(store.save(" "))
+        assertNull(store.read())
     }
 
     @Test
@@ -136,6 +169,52 @@ class HomeServerCodeStoreTest {
         assertNull(store.read())
         refuses = false
         assertEquals("testcode123", store.read())
+    }
+
+    private val refusing = object : CodeCipher by ReversingCipher() {
+        override fun open(sealed: ByteArray): ByteArray = throw IOException("the key store did not answer")
+    }
+
+    @Test
+    fun `a saved code that would not open is still known to be kept, and it stays saved`() {
+        val target = AppSettings.default
+        assertFalse(HomeServerCodeStore(file, refusing).keptFor(target))
+        HomeServerCodeStore(file, ReversingCipher()).save("testcode123")
+        val store = HomeServerCodeStore(file, refusing)
+        assertNull(store.readFor(target))
+        assertTrue(store.keptFor(target))
+        assertTrue(store.keptFor(target))
+        assertEquals("testcode123", HomeServerCodeStore(file, ReversingCipher()).readFor(target))
+        assertTrue(HomeServerCodeStore(file, ReversingCipher()).keptFor(target))
+    }
+
+    @Test
+    fun `a code sealed with a key the phone no longer has, or one a failed removal emptied, is not kept`() {
+        val target = AppSettings.default
+        HomeServerCodeStore(file, ReversingCipher()).save("testcode123")
+        val keyLost = object : CodeCipher by ReversingCipher() {
+            override fun open(sealed: ByteArray): ByteArray = throw AEADBadTagException("sealed with a key that is gone")
+        }
+        assertFalse(HomeServerCodeStore(file, keyLost).keptFor(target))
+        val stuck = HomeServerCodeStore(file, ReversingCipher(), delete = { false })
+        assertFalse(stuck.remove())
+        assertTrue(file.exists())
+        assertFalse(stuck.keptFor(target))
+        assertFalse(HomeServerCodeStore(file, refusing).keptFor(target))
+    }
+
+    @Test
+    fun `only the pairing in use counts as kept`() {
+        val settings = SettingsHolder(SettingsStore(File(folder, "ozen-settings.json")))
+        val pairing = checkNotNull(HomeServerPairing("wss://home.example.net", "testcode123"))
+        assertTrue(HomeServerCodeStore(file, ReversingCipher(), settings).pair(pairing))
+        val paired = settings.current.value
+        val store = HomeServerCodeStore(file, refusing, settings)
+        assertNull(store.readFor(paired))
+        assertTrue(store.keptFor(paired))
+        assertFalse(store.keptFor(paired.copy().apply { homeServerAddress = "wss://other.example.net" }))
+        assertFalse(store.keptFor(paired.copy().apply { homeServerCodeId = UUID.randomUUID() }))
+        assertEquals("testcode123", HomeServerCodeStore(file, ReversingCipher(), settings).readFor(paired))
     }
 
     @Test

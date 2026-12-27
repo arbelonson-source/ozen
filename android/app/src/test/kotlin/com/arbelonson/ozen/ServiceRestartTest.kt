@@ -25,6 +25,13 @@ class ServiceRestartTest {
     }
 
     @Test
+    fun aRestartByThePhoneLeavesCaptionsPausedByHandStopped() {
+        assertEquals(false, ServiceRestart.shouldListen(systemRestart = true, mayStartCaptions = true, pausedByHand = true))
+        assertEquals(false, ServiceRestart.shouldListen(systemRestart = true, mayStartCaptions = false, soundsOnly = true, pausedByHand = true))
+        assertEquals(true, ServiceRestart.shouldListen(systemRestart = false, mayStartCaptions = true, pausedByHand = true))
+    }
+
+    @Test
     fun aRefusedStartWithTheMicrophoneAllowedIsNotCoveredByTheScreenSoTheNoticeStillComes() {
         assertEquals(false, ServiceRestart.screenSaysCaptionsAreOff(appIsActive = true, restartRefused = true, microphoneGranted = true))
     }

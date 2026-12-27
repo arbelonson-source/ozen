@@ -40,14 +40,20 @@ public struct AlertFlash: Sendable, Equatable {
 }
 
 extension AlertFlash {
-    public static func lightScreenTint(for importance: SoundEvent.Importance) -> BannerPalette.Components {
+    public static func hue(for importance: SoundEvent.Importance) -> BannerPalette.Hue {
         switch importance {
-        case .critical: return BannerPalette.red
-        case .high: return BannerPalette.orange
-        case .medium: return BannerPalette.blue
-        case .low: return BannerPalette.grey
+        case .critical: return .red
+        case .high: return .orange
+        case .medium: return .blue
+        case .low: return .grey
         }
     }
 
-    public static let standInLightScreenTint: BannerPalette.Components = BannerPalette.yellow
+    public static let standInHue: BannerPalette.Hue = .yellow
+
+    public static func lightScreenTint(for importance: SoundEvent.Importance) -> BannerPalette.Components {
+        BannerPalette.components(of: hue(for: importance))
+    }
+
+    public static let standInLightScreenTint: BannerPalette.Components = BannerPalette.components(of: standInHue)
 }

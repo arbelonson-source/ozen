@@ -28,6 +28,12 @@ class SpeakerProfile(
     val id: UUID = UUID.randomUUID(),
     var name: String,
     var embedding: FloatArray,
+    /**
+     * The person asked not to be captioned (they read the captions aloud).
+     * Kept on each print, and written only when on: a file with nobody
+     * hidden is the same as before the choice existed.
+     */
+    var hidden: Boolean = false,
 ) {
     /**
      * A voice print that can be compared and written back to disk: JSON
@@ -47,30 +53,35 @@ class SpeakerProfile(
      */
     internal val withCurrentVoicePrint: SpeakerProfile
         get() = if (embedding.size == voicePrintLength + 1) {
-            SpeakerProfile(id, name, embedding.copyOfRange(1, embedding.size))
+            SpeakerProfile(id, name, embedding.copyOfRange(1, embedding.size), hidden)
         } else {
             this
         }
 
-    fun copy(id: UUID = this.id, name: String = this.name, embedding: FloatArray = this.embedding) =
-        SpeakerProfile(id, name, embedding.copyOf())
+    fun copy(id: UUID = this.id, name: String = this.name, embedding: FloatArray = this.embedding, hidden: Boolean = this.hidden) =
+        SpeakerProfile(id, name, embedding.copyOf(), hidden)
 
     override fun equals(other: Any?): Boolean =
-        other is SpeakerProfile && id == other.id && name == other.name && embedding.contentEquals(other.embedding)
+        other is SpeakerProfile && id == other.id && name == other.name && embedding.contentEquals(other.embedding) && hidden == other.hidden
 
-    override fun hashCode(): Int = (id.hashCode() * 31 + name.hashCode()) * 31 + embedding.contentHashCode()
+    override fun hashCode(): Int = ((id.hashCode() * 31 + name.hashCode()) * 31 + embedding.contentHashCode()) * 31 + hidden.hashCode()
 
-    override fun toString(): String = "SpeakerProfile($id, $name, ${embedding.toList()})"
+    override fun toString(): String = "SpeakerProfile($id, $name, ${embedding.toList()}, hidden=$hidden)"
 
     internal fun toJsonObject(): JsonObject = buildJsonObject {
         put("id", settingsUuidText(id))
         put("name", name)
         put("embedding", JsonArray(embedding.map { settingsFloat(it) }))
+        if (hidden) put("hidden", true)
     }
 
     companion object {
         /** How many numbers a voice print from the MFCC embedder has. */
         const val voicePrintLength = 12
+
+        /** One more print of the person called [name], hidden when they are. */
+        fun another(name: String, embedding: FloatArray, among: List<SpeakerProfile>): SpeakerProfile =
+            SpeakerProfile(name = name, embedding = embedding, hidden = SavedSpeaker.grouping(among).any { it.name == name && it.isHidden })
 
         internal fun fromElement(element: JsonElement): SpeakerProfile? {
             val container = element as? JsonObject ?: return null
@@ -82,7 +93,7 @@ class SpeakerProfile(
             for ((index, number) in numbers.withIndex()) {
                 embedding[index] = number.settingsFloat() ?: return null
             }
-            return SpeakerProfile(id, name, embedding)
+            return SpeakerProfile(id, name, embedding, container.lenientBoolean("hidden") ?: false)
         }
     }
 }
@@ -95,7 +106,15 @@ class SpeakerProfile(
  * covers every print: renaming just one left the other to bring the old
  * name back on the next launch.
  */
-data class SavedSpeaker(val name: String, val profileIDs: List<UUID>) {
+data class SavedSpeaker(
+    val name: String,
+    val profileIDs: List<UUID>,
+    /**
+     * Every print is hidden. One that isn't (a hidden and a shown person
+     * joined into one) shows them: hiding somebody else's words is worse.
+     */
+    val isHidden: Boolean = false,
+) {
     val id: String get() = name
 
     companion object {
@@ -107,7 +126,8 @@ data class SavedSpeaker(val name: String, val profileIDs: List<UUID>) {
                 if (ids[profile.name] == null) order.add(profile.name)
                 ids.getOrPut(profile.name) { mutableListOf() }.add(profile.id)
             }
-            return order.map { SavedSpeaker(it, ids[it] ?: emptyList()) }
+            val shown = profiles.filter { !it.hidden }.mapTo(HashSet()) { it.name }
+            return order.map { SavedSpeaker(it, ids[it] ?: emptyList(), isHidden = it !in shown) }
         }
     }
 }
@@ -168,7 +188,10 @@ data class DisplayPreferences(
          * light/dark setting, so it changes with the room when the phone is
          * set to switch automatically at sunset.
          */
-        MatchPhone("matchPhone");
+        MatchPhone("matchPhone"),
+
+        Ocean("ocean"),
+        Paper("paper");
 
         companion object {
             fun fromRawValue(rawValue: String): Theme? = entries.firstOrNull { it.rawValue == rawValue }
@@ -258,7 +281,7 @@ data class DisplayPreferences(
  * settings object, the way Swift's struct copies on assignment.
  */
 class AppSettings(
-    var engine: TranscriptionEngineKind,
+    engine: TranscriptionEngineKind,
     var languageCode: String,
     var preferredInputUID: String?,
     var speakerProfiles: List<SpeakerProfile>,
@@ -282,12 +305,7 @@ class AppSettings(
      * secret store, never in this file.
      */
     var cloudModel: String = CloudSpeech.ACCURATE_MODEL,
-    /**
-     * Which service cloud captions go to: Soniox, the recommended one,
-     * on a new install. Settings from before there was a choice meant
-     * OpenRouter, whose key they were set up with.
-     */
-    var cloudProvider: CloudProvider = CloudProvider.Soniox,
+    cloudProvider: CloudProvider = CloudProvider.Soniox,
     /**
      * The services the person agreed to send microphone sound and the word
      * lists to. A key is saved for a service only after this; keys saved
@@ -350,11 +368,7 @@ class AppSettings(
      * Off by default: a model is hundreds of megabytes.
      */
     var allowCellularModelDownload: Boolean = false,
-    /**
-     * Saved conversations delete themselves after this long; see
-     * `HistoryRetention`.
-     */
-    var historyRetention: HistoryRetention = HistoryRetention.Forever,
+    historyRetention: HistoryRetention = HistoryRetention.Forever,
     /**
      * A daily window in which only a critical sound still notifies in
      * the background; see `QuietHours`.
@@ -399,7 +413,48 @@ class AppSettings(
      * Ozen is listening away from the screen; see `TorchFlash`. Off by default.
      */
     var flashCameraLight: Boolean = false,
+    /** Selects the encrypted code file committed with this address. Older installations use the original file. */
+    var homeServerCodeId: UUID? = null,
 ) {
+    /**
+     * Text a newer version saved for [engine], [cloudProvider] or
+     * [historyRetention] that this one couldn't read, by key. The app
+     * behaves as the stand-in value meanwhile, but [toJson] writes the
+     * newer version's text back until the person changes that setting:
+     * going back to an older version, or from a test version to the
+     * store's, mustn't quietly turn "delete after a week" into "keep
+     * forever" at the next save of something else. Setting what a
+     * setting already holds is no change and keeps the text.
+     */
+    private val unread = mutableMapOf<String, String>()
+
+    var engine: TranscriptionEngineKind = engine
+        set(value) {
+            if (value != field) unread.remove("engine")
+            field = value
+        }
+
+    /**
+     * Which service cloud captions go to: Soniox, the recommended one,
+     * on a new install. Settings from before there was a choice meant
+     * OpenRouter, whose key they were set up with.
+     */
+    var cloudProvider: CloudProvider = cloudProvider
+        set(value) {
+            if (value != field) unread.remove("cloudProvider")
+            field = value
+        }
+
+    /**
+     * Saved conversations delete themselves after this long; see
+     * `HistoryRetention`.
+     */
+    var historyRetention: HistoryRetention = historyRetention
+        set(value) {
+            if (value != field) unread.remove("historyRetention")
+            field = value
+        }
+
     var homeServerBeam: Int = minOf(maxOf(homeServerBeam, homeServerBeamRange.first), homeServerBeamRange.last)
 
     var vocabulary: List<String> = VocabularyHints.normalized(vocabulary)
@@ -575,11 +630,13 @@ class AppSettings(
             phoneLiveMeasurement = phoneLiveMeasurement,
             modelFitDismissed = modelFitDismissed,
             homeServerCertificatePin = homeServerCertificatePin,
+            homeServerCodeId = homeServerCodeId,
             flashCameraLight = flashCameraLight,
         )
         other.homeServerBeam = homeServerBeam
         other.vocabulary = vocabulary
         other.wordFixes = wordFixes
+        other.unread += unread
         return other
     }
 
@@ -590,7 +647,7 @@ class AppSettings(
         speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage, notifyWhenInBackground,
         allowCellularModelDownload, historyRetention, quietHours, nameAlertOfferDismissed, betterModelOfferDeclines,
         betterModelOfferSnoozedUntil, phoneModelFile, phoneSpeed, phoneLiveMeasurement, modelFitDismissed,
-        homeServerCertificatePin, flashCameraLight, handPickedModelFile,
+        homeServerCertificatePin, homeServerCodeId, flashCameraLight, handPickedModelFile, unread,
     )
 
     override fun equals(other: Any?): Boolean = other is AppSettings && fields() == other.fields()
@@ -605,7 +662,7 @@ class AppSettings(
      * instead of writing a file nothing can read.
      */
     fun toJson(): String = buildJsonObject {
-        put("engine", engine.rawValue)
+        put("engine", unread["engine"] ?: engine.rawValue)
         put("languageCode", languageCode)
         preferredInputUID?.let { put("preferredInputUID", it) }
         put("speakerProfiles", JsonArray(speakerProfiles.map { it.toJsonObject() }))
@@ -613,7 +670,7 @@ class AppSettings(
         put("whisperModelVariant", whisperModelVariant)
         put("allowServerFallbackForAppleSpeech", allowServerFallbackForAppleSpeech)
         put("cloudModel", cloudModel)
-        put("cloudProvider", cloudProvider.rawValue)
+        put("cloudProvider", unread["cloudProvider"] ?: cloudProvider.rawValue)
         put("cloudSoundAcknowledged", JsonArray(CloudProvider.entries.filter { it in cloudSoundAcknowledged }.map { JsonPrimitive(it.rawValue) }))
         put("homeServerAddress", homeServerAddress)
         put("homeServerBeam", homeServerBeam)
@@ -635,7 +692,7 @@ class AppSettings(
         put("appLanguage", appLanguage.rawValue)
         put("notifyWhenInBackground", notifyWhenInBackground)
         put("allowCellularModelDownload", allowCellularModelDownload)
-        put("historyRetention", historyRetention.rawValue)
+        put("historyRetention", unread["historyRetention"] ?: historyRetention.rawValue)
         put("quietHours", Json.parseToJsonElement(quietHours.toJson()))
         put("nameAlertOfferDismissed", nameAlertOfferDismissed)
         put("betterModelOfferDeclines", betterModelOfferDeclines)
@@ -645,6 +702,7 @@ class AppSettings(
         phoneSpeed?.let { put("phoneSpeed", it.toJsonObject()) }
         phoneLiveMeasurement?.let { put("phoneLiveMeasurement", it.toJsonObject()) }
         put("modelFitDismissed", JsonArray(modelFitDismissed.map { JsonPrimitive(it) }))
+        homeServerCodeId?.let { put("homeServerCodeId", it.toString()) }
         homeServerCertificatePin?.let { put("homeServerCertificatePin", it) }
         put("flashCameraLight", flashCameraLight)
     }.toString()
@@ -821,6 +879,7 @@ class AppSettings(
                 phoneSpeed = container.lenientObject("phoneSpeed") { PhoneSpeed.fromJsonObject(it as JsonObject) ?: error("not a usable speed") },
                 phoneLiveMeasurement = container.lenientObject("phoneLiveMeasurement") { LiveMeasurement.fromJsonObject(it as JsonObject) ?: error("not a usable measurement") },
                 modelFitDismissed = container.lenientStrings("modelFitDismissed") ?: emptyList(),
+                homeServerCodeId = container.lenientString("homeServerCodeId")?.takeIf { settingsUuidPattern.matches(it) }?.let(UUID::fromString),
                 homeServerCertificatePin = container.lenientString("homeServerCertificatePin")?.takeIf { CertificatePin.shape.matches(it) },
                 flashCameraLight = container.lenientBoolean("flashCameraLight") ?: defaults.flashCameraLight,
             )
@@ -834,6 +893,14 @@ class AppSettings(
                 threshold = defaults.speakerSimilarityThreshold
             }
             settings.speakerSimilarityThreshold = threshold
+            val known = mapOf(
+                "engine" to TranscriptionEngineKind.entries.map { it.rawValue },
+                "cloudProvider" to CloudProvider.entries.map { it.rawValue },
+                "historyRetention" to HistoryRetention.entries.map { it.rawValue },
+            )
+            for ((key, names) in known) {
+                container.lenientString(key)?.takeIf { it !in names }?.let { settings.unread[key] = it }
+            }
             settings.speechRate = minOf(maxOf(container.lenientFloat("speechRate") ?: defaults.speechRate, 0.2f), 0.7f)
             return settings
         }
@@ -859,8 +926,9 @@ class SettingsStore(private val file: File) {
      * at the last [save] that had to read it first: the settings in use then
      * stand in for it, and the caption screen says so before anything is
      * saved. A missing file (a first run) or a damaged one is not that. It
-     * stays so until a later [save] or [load] finds the file readable. The
-     * iPhone's store says the same.
+     * stays so until a later [save] or [load] finds the file readable.
+     * With [saveTakingUp] the caller still holds defaults until the write
+     * succeeds and it can take up the recovered settings.
      */
     @Volatile
     var isUnreadable: Boolean = false
@@ -964,6 +1032,20 @@ class SettingsStore(private val file: File) {
     @Synchronized
     fun saveTakingUp(settings: AppSettings): AppSettings = write(settings, takingUp = true)
 
+    /** Cleanup must not guess which file to keep from defaults or a stale in-memory copy. */
+    @Synchronized
+    fun confirmsHomeServerCode(id: UUID?): Boolean {
+        if (standIn != null) return false
+        val bytes = (read() as? FileRead.Bytes)?.data ?: return false
+        val json = try {
+            Json.parseToJsonElement(bytes.decodeToString()) as? JsonObject ?: return false
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        val saved = json["homeServerCodeId"] ?: return id == null
+        return id != null && id.toString().equals(saved.settingsString(), ignoreCase = true)
+    }
+
     private fun write(settings: AppSettings, takingUp: Boolean): AppSettings {
         val base = standIn
         if (base == null) {
@@ -974,10 +1056,13 @@ class SettingsStore(private val file: File) {
         }
         val mine = settingsJson(settings)
         val read = read()
-        isUnreadable = read is FileRead.Unreadable
+        if (!takingUp) isUnreadable = read is FileRead.Unreadable
         val written = when (read) {
             FileRead.Missing -> mine
-            is FileRead.Unreadable -> throw SettingsFileUnreadableException(read.error)
+            is FileRead.Unreadable -> {
+                isUnreadable = true
+                throw SettingsFileUnreadableException(read.error)
+            }
             is FileRead.Bytes -> {
                 val saved = decoded(read.data)
                 if (saved == null) {
@@ -990,6 +1075,7 @@ class SettingsStore(private val file: File) {
             }
         }
         PrivateFileWrites.write(file, written.toString().toByteArray(Charsets.UTF_8))
+        isUnreadable = false
         if (written == mine) {
             standIn = null
             return settings

@@ -1,53 +1,47 @@
 # Install Ozen
 
-Three ways to get Ozen on a phone. The first two are what most people want.
-
 ## iPhone and iPad
 
-Free from the [App Store](https://apps.apple.com/app/id6821325968), for iOS or
-iPadOS 17 or newer. [Getting started](getting-started.md) walks through the first launch.
-
-## Android
-
-Each release has `Ozen.apk`, built by `.github/workflows/release.yml` and
-signed with Ozen's own key, for Android 8 or later on a phone with a 64-bit
-processor:
-
-1. On the phone, open the [latest release](https://github.com/arbelonson-source/ozen/releases/latest)
-   and tap `Ozen.apk` to download it.
-2. Open the downloaded file. Android asks whether to allow installing apps
-   from the browser or the Files app; allow it, then tap Install.
-3. Open Ozen. The walkthrough asks which language the people around you
-   speak, then tests how fast the phone is and suggests a speech model.
-   The first time captions start, Ozen downloads that model (574 MB for
-   the recommended one; on a slower phone the walkthrough may suggest
-   Small, about 190 MB, or Base, about 60 MB), over Wi-Fi unless
-   "Download models on cellular data too" is on in Settings, and shows how
-   far it has got; after that it works without the internet.
-
-A newer `Ozen.apk` installs over the old one and keeps the conversations,
-names and settings. The Hebrew model is Ozen's own, the same one the
-iPhone uses, converted for whisper.cpp (a release of
-[ozen-models](https://github.com/arbelonson-source/ozen-models/releases));
-the other languages use whisper.cpp's general Turbo model from Hugging
-Face.
+Install Ozen for free from the [App Store](https://apps.apple.com/app/id6821325968).
+You’ll need iOS 17 or later on iPhone or iPadOS 17 or later on iPad.
+The [setup guide](getting-started.md) walks you through your first
+conversation.
 
 ## iPhone or iPad without a Mac
 
-Most people should get Ozen from the [App Store](https://apps.apple.com/app/id6821325968) instead. This is the
-way to install it yourself.
+To install from Linux, download the unsigned `Ozen.ipa` from the
+[latest release](https://github.com/arbelonson-source/ozen/releases/latest)
+and follow the [sideloading guide](sideloading-from-linux.md).
+On iOS or iPadOS 26 and later, sign with [Impactor](https://github.com/claration/Impactor).
+If you use a free Apple ID, renew the installation every seven days with
+the same account.
 
-`.github/workflows/release.yml` builds an unsigned `Ozen.ipa` on GitHub's
-macOS runners and attaches it to a release. Signing and installing it with
-a free Apple ID from a Linux machine is documented step by step, including
-the three things that were broken along the way, in
-[sideloading-from-linux.md](sideloading-from-linux.md).
+The [troubleshooting guide](troubleshooting.md) explains status
+messages and how to share a diagnostics report.
 
-**On iOS or iPadOS 26 and later, install with
-[Impactor](https://github.com/claration/Impactor), not AltServer.** A build
-signed by AltServer-Linux installs without an error but never opens: the
-system rejects its signature before the app starts (`AMFI: code signature
-validation failed` in the device log), so it looks like the app crashes on
-launch and leaves no crash report. Confirmed on iPadOS 27 on 2026-09-27.
+## Android
 
-When something goes wrong, [troubleshooting.md](troubleshooting.md) says what every status message means and what to do about it, and how to get the diagnostics report sent over.
+Ozen requires 64-bit Android 8 or later.
+
+1. On your phone, open the [latest release](https://github.com/arbelonson-source/ozen/releases/latest)
+   and download `Ozen.apk` under **Assets**.
+2. Open the file. If Android asks, allow your browser or Files app to
+   install apps from this source. Return to the installer and tap **Install**.
+3. Open Ozen and choose the language people around you speak. Ozen suggests
+   a speech model based on your phone’s speed and memory.
+4. Allow microphone access and tap **Start**. Ozen shows the download
+   progress. Once the model is ready, captions work offline.
+
+Use Wi-Fi without a data limit for the first download. To use mobile data,
+turn on **Download models on cellular data too** in Settings.
+
+The multilingual whisper.cpp models on Hugging Face include Turbo (574 MB),
+Small (190 MB) and Base (60 MB). For Hebrew, you can also
+choose [Ozen Turbo Hebrew](https://github.com/arbelonson-source/ozen-models/releases)
+(574 MB) or Turbo Hebrew by ivrit.ai (1.62 GB).
+
+**Updating from GitHub.** Install the newer `Ozen.apk` over the previous
+release to keep your conversations, names and settings. The
+[release workflow](../.github/workflows/release.yml) signs it with Ozen’s key.
+If Android rejects `app-debug.apk`, keep your installed copy and use
+`Ozen.apk` instead. The debug build uses a different signing key.

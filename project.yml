@@ -15,6 +15,7 @@ targets:
     sources:
       - path: App/Ozen
       - path: App/Shared
+      - path: Tests/OzenKitTests/LongLecture.swift
     dependencies:
       - package: OzenKit
         product: OzenKit
@@ -170,6 +171,7 @@ targets:
     # it runs from `.github/workflows/ui-screenshots.yml`, by hand.
     sources:
       - path: App/OzenUITests
+      - path: Tests/Fixtures/logic/long-lecture.json
     dependencies:
       - target: Ozen
     settings:

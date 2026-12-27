@@ -1,17 +1,19 @@
 # Training a model that hears across the room
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/training-dark.svg">
-  <img alt="Shipped 9 October 2026: Ozen's own speech model hears better from across a room and through noise, and the models will keep improving over time. It was trained on 265,000 hand-checked Hebrew clips heard through 60,000 simulated rooms; a new version ships only when it beats the current one on a fixed exam; $1.99 an hour on a rented RTX PRO 6000, paid from donated GPU credit." src="assets/training-light.svg" width="100%">
-</picture>
+Ozen released its first Hebrew model for noisy rooms on 9 October 2026.
+Starting with [ivrit.ai’s Hebrew model](https://huggingface.co/ivrit-ai/whisper-large-v3-turbo),
+Ozen retrained the part that listens to speech, leaving the part that
+writes the words unchanged. [GarageFarm.NET](https://www.garagefarm.net)
+provided the GPU credit for [training](../training/README.md).
 
-Ozen's own version of the speech model, trained to hear better from
-across a room and through household noise, shipped on 9 October 2026 and
-is the recommended model: on 700 test sentences heard across a room, in
-household noise or beside a TV it gets 20.1% of words wrong, against 23.1%
-for ivrit.ai's Turbo it was trained from, and clean speech is level (13.3%
-against 13.1%). The models will keep improving over time. Each new version
-sits the same fixed listening exam and replaces the current one only when
-it does better. Training ran on a rented RTX PRO 6000 at $1.99 an hour,
-paid from free GPU credit GarageFarm gave the project. The scripts are in
-[`training/`](../training/README.md).
+The [listening test](../training/build_exam.py) used 400 KAN broadcast clips
+and 300 FLEURS recordings of people reading in Hebrew. Before conversion
+for phones, the model’s word error rate was **20.1%** with room echoes,
+household noise or a TV voice in the background and **13.3%** on clean audio.
+
+Separate tests on 36 Hebrew sentences checked whether finished captions
+kept quiet words at the ends of sentences. See the [Android emulator
+results from 10 December 2026](android-wer-fleurs.md#quiet-sentence-endings-2026-12-10)
+and [iPhone simulator results from 11 December 2026](iphone-wer-fleurs.md#quiet-sentence-endings-2026-12-11).
+These small tests can catch changes in the app. They cannot predict
+accuracy in your room, and [the reference text can contain errors](hebrew-errors-2026-12.md).
