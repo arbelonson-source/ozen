@@ -16,9 +16,14 @@ struct HiddenReaderAudioTests {
         try await Self.check([.guest, .reader, .guest])
     }
 
+    @Test("Ten readings with pauses leave both guest captions and no reader alerts")
+    func pausedReadbacks() async throws {
+        try await Self.check([.guest] + Array(repeating: .reader, count: 10) + [.guest], pauseSamples: 35_200)
+    }
+
     private enum Voice: Equatable, Sendable { case reader, guest }
 
-    private static func check(_ turns: [Voice]) async throws {
+    private static func check(_ turns: [Voice], pauseSamples: Int = 0) async throws {
         let embedder = try #require(CAMPlusPlusSpeakerEmbedder())
         let fixture = try SpeakerFixtureLoading.load()
         try #require(fixture.sampleRate == 16_000)
@@ -38,12 +43,13 @@ struct HiddenReaderAudioTests {
             return SpeakerProfile(name: "Reader", embedding: voice, hidden: true)
         }
         settings.keywordAlerts = [KeywordAlert(phrase: "Dana")]
-        try await replay(turns, reader: [first, second], guest: guest, embedder: embedder, settings: settings)
+        try await replay(turns, reader: [first, second], guest: guest, embedder: embedder, settings: settings,
+                         pauseSamples: pauseSamples)
     }
 
     @MainActor
     private static func replay(_ turns: [Voice], reader: [[Float]], guest: [Float],
-                               embedder: CAMPlusPlusSpeakerEmbedder, settings: AppSettings) async throws {
+                               embedder: CAMPlusPlusSpeakerEmbedder, settings: AppSettings, pauseSamples: Int) async throws {
         let audio = FakeAudioCapturer()
         let engine = FakeEngine()
         let clock = TestClock()
@@ -89,11 +95,12 @@ struct HiddenReaderAudioTests {
         }
 
         for (turn, voice) in turns.enumerated() {
+            let start = turn * (48_000 + pauseSamples)
             let id = UUID()
             engine.emit(token(id, "Dana is", at: clock.now))
             engine.emit(TranscriptToken(
                 utteranceID: id, text: words, isFinal: true, timestamp: clock.now,
-                speechStartSample: turn * 48_000, speechEndSample: (turn + 1) * 48_000
+                speechStartSample: start, speechEndSample: start + 48_000
             ))
             try #require(await eventually { pipeline.stats.tokensReceived == (turn + 1) * 2 })
             checkGuests()
@@ -102,11 +109,18 @@ struct HiddenReaderAudioTests {
             let windows = voice == .reader ? reader : [guest, guest]
             let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
             for window in windows { audio.push(window) }
+            // A few quiet samples at the start of a recording can leave
+            // the last window just short. Feed the pause before waiting.
+            let quiet = turn + 1 == turns.count ? 4_800 : pauseSamples
+            for start in stride(from: 0, to: quiet, by: 1_600) {
+                audio.push(Array(repeating: 0, count: min(1_600, quiet - start)))
+            }
             try #require(await eventually {
-                pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + windows.count
+                pipeline.stats.audioChunksReceived == audio.chunksPushed &&
+                    pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + windows.count
             })
             checkGuests()
-            clock.advance(3)
+            clock.advance(3 + Double(quiet) / 16_000)
         }
         clock.advance(HiddenVoice.longestWait * 2)
         pipeline.commitStaleSegments()
