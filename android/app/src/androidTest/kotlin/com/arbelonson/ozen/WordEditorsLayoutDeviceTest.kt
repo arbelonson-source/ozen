@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -15,10 +16,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -29,6 +33,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -93,6 +98,40 @@ class WordEditorsLayoutDeviceTest {
         compose.onNodeWithText("Noa").performScrollTo().performClick()
         compose.onNodeWithText("Move up").performClick()
         compose.runOnIdle { assertEquals(listOf("Noa", "Dana", "Amir"), names) }
+    }
+
+    @Test
+    fun movingTheBottomNameDownKeepsItAndItsNeighborVisible() {
+        var names by mutableStateOf((1..20).map { "Name $it" })
+        show(scale = 1f) { WordsScreen(names, emptyList(), { edit -> names = edit(names) }, emptyList(), {}, {}) }
+        val list = compose.onNode(hasScrollToIndexAction()).performScrollTo()
+        compose.onNodeWithText("Name 6").performScrollTo().performClick()
+        compose.onNodeWithText("Move down").performClick()
+        compose.runOnIdle { assertEquals("Name 6", names[6]) }
+        compose.onNodeWithText("Name 7").assertIsDisplayed()
+        val moved = compose.onNodeWithText("Name 6").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val bounds = list.getUnclippedBoundsInRoot()
+        assertTrue("Moved row $moved clipped by list $bounds", moved.bottom <= bounds.bottom + 1.dp)
+    }
+
+    @Test
+    fun movingANameDownRevealsItOnAShortSettingsPage() {
+        var names by mutableStateOf((1..20).map { "Name $it" })
+        show(scale = 1f) {
+            Box(Modifier.height(240.dp)) {
+                WordsScreen(names, emptyList(), { edit -> names = edit(names) }, emptyList(), {}, {})
+            }
+        }
+        val page = compose.onNode(hasScrollAction() and hasAnyDescendant(hasScrollToIndexAction()))
+        val edge = page.getUnclippedBoundsInRoot().bottom
+        val name = compose.onNodeWithText("Name 4")
+        val distance = with(compose.density) { (name.getUnclippedBoundsInRoot().bottom - edge).toPx() }
+        page.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, distance) }
+        assertTrue("Destination already visible", compose.onNodeWithText("Name 5").getUnclippedBoundsInRoot().bottom > edge + 40.dp)
+        name.assertIsDisplayed().performClick()
+        compose.onNodeWithText("Move down").performClick()
+        compose.runOnIdle { assertEquals("Name 4", names[4]) }
+        assertTrue("Name below page", name.assertIsDisplayed().getUnclippedBoundsInRoot().bottom <= edge + 1.dp)
     }
 
     @Test

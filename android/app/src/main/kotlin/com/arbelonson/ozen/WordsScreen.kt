@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -33,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -116,13 +119,31 @@ internal fun WordsScreen(words: List<String>, speakerNames: List<String>, onChan
                 LazyColumn(state = list) {
                     itemsIndexed(words, key = { _, word -> word }) { at, word ->
                         if (at > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        val reveal = remember { BringIntoViewRequester() }
+                        var revealAt by remember { mutableStateOf<Int?>(null) }
+                        if (revealAt == at) {
+                            LaunchedEffect(at) {
+                                withFrameNanos {}
+                                reveal.bringIntoView()
+                                revealAt = null
+                            }
+                        }
                         val move = { step: Int ->
+                            revealAt = at + step
                             onChange { movingWord(word, step, it) }
                             val first = minOf(at, at + step)
-                            if (first <= list.firstVisibleItemIndex) list.requestScrollToItem(first)
+                            val layout = list.layoutInfo
+                            val row = layout.visibleItemsInfo.find { it.key == word }
+                            val next = layout.visibleItemsInfo.find { it.index == at + 1 }
+                            if (step > 0 && row != null && (next == null || next.offset + next.size > layout.viewportEndOffset)) {
+                                list.requestScrollToItem(at + 1, (row.size - layout.viewportEndOffset).coerceAtMost(0))
+                            } else if (first <= list.firstVisibleItemIndex) {
+                                list.requestScrollToItem(first)
+                            }
                         }
                         WordRow(
                             word,
+                            modifier = Modifier.bringIntoViewRequester(reveal),
                             onMoveUp = { move(-1) }.takeIf { at > 0 },
                             onMoveDown = { move(1) }.takeIf { at < words.lastIndex },
                             onDelete = { onChange { it - word } },
@@ -220,14 +241,14 @@ internal fun WordListHeader(title: String, count: Int, limit: Int) {
 }
 
 @Composable
-private fun WordRow(word: String, onMoveUp: (() -> Unit)?, onMoveDown: (() -> Unit)?, onDelete: () -> Unit) {
+private fun WordRow(word: String, modifier: Modifier, onMoveUp: (() -> Unit)?, onMoveDown: (() -> Unit)?, onDelete: () -> Unit) {
     val choices = listOfNotNull(
         onMoveUp?.let { tr("הזזה למעלה", "Move up") to it },
         onMoveDown?.let { tr("הזזה למטה", "Move down") to it },
         tr("מחיקה", "Delete") to onDelete,
     )
     var menu by remember { mutableStateOf(false) }
-    Box {
+    Box(modifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
