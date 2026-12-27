@@ -58,13 +58,19 @@ for dex in "$dexes"/*.dex; do
         missing=1
     fi
 done
-# The app reaches androidx.work at every start, and it makes these by name.
-stripped=$(awk -F "'" '
+# Startup can still request WorkManager after the shrinker removes its class.
+# Older builds without WorkManager have neither the declaration nor the class.
+manifest=$("$aapt2" dump xmltree --file AndroidManifest.xml "$apk")
+declared=0
+if grep -Fq '"androidx.work.WorkManagerInitializer"' <<< "$manifest"; then
+    declared=1
+fi
+stripped=$(awk -F "'" -v used="$declared" '
     /^  Class descriptor/ { class = $2 }
     /^      name .*<init>/ { made[class] = 1 }
     class == "Landroidx/work/WorkManagerInitializer;" { used = 1 }
     END {
-        count = split("WorkDatabase_Impl OverwritingInputMerger ArrayCreatingInputMerger", names, " ")
+        count = split("WorkManagerInitializer WorkDatabase_Impl OverwritingInputMerger ArrayCreatingInputMerger", names, " ")
         for (n = 1; used && n <= count; n++) {
             name = "Landroidx/work/" (names[n] ~ /_Impl$/ ? "impl/" : "") names[n] ";"
             if (!(name in made)) print name
