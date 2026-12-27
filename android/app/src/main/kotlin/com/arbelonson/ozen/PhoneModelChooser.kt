@@ -419,7 +419,10 @@ class PhoneModelChooser(
             if (outcome.isSuccess) {
                 switchState.value = PhoneModelSwitch.Idle
                 synchronized(lock) {
-                    use(model)
+                    // The spoken language can change while a Hebrew-only model
+                    // is on its way. Chosen then, it would count as no choice
+                    // and leave the recommended model, which may not be here.
+                    if (model in PhoneModelCatalog.offered(settings.current.value.spokenLanguage)) use(model)
                     removeReplaced(model)
                     removeStrayParts(model)
                 }

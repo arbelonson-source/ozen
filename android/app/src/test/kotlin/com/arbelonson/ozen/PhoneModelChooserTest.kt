@@ -1316,6 +1316,25 @@ class PhoneModelChooserTest {
     }
 
     @Test
+    fun `a Hebrew-only model that arrives after the language changed leaves the model in use`() {
+        have("ggml-small-q5_1.bin")
+        settings.change {
+            it.spokenLanguage = UILanguage.Hebrew
+            it.phoneModelFile = "ggml-small-q5_1.bin"
+            it.whisperModelVariant = "small"
+        }
+        whenReceived = { if (settings.current.value.spokenLanguage == UILanguage.Hebrew) speak(UILanguage.English) }
+        chooser.choose("ggml-ozen-a3-q5_0.bin", byHand = true)
+        scope.runCurrent()
+        assertEquals(listOf("ggml-ozen-a3-q5_0.bin"), fetched)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertEquals("ggml-small-q5_1.bin", saved().phoneModel.file)
+        assertEquals("small", saved().whisperModelVariant)
+        assertEquals(0, applied)
+        assertTrue("ggml-ozen-a3-q5_0.bin" in chooser.installed.value)
+    }
+
+    @Test
     fun `a model picked by hand and still on its way stays picked when the language changes`() {
         slowEnglishPhoneMovingToBase(byHand = true)
         speak(UILanguage.Arabic)
