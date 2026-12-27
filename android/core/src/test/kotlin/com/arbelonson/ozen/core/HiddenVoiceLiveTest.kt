@@ -88,47 +88,77 @@ class HiddenVoiceLiveTest {
         live.assertNothingPublished()
     }
 
-    @Test
-    fun `an expired reader partial with a marginal middle window stays hidden through its final`() = runTest {
-        fun voice(score: Float, shared: Float, axis: Int) = FloatArray(512).apply {
-            this[0] = score
-            this[1] = shared
-            this[axis] = sqrt(1f - score * score - shared * shared)
-        }
-        val voices = listOf(
-            voice(0.676f, 0.50f, 2), voice(0.345f, 0.45f, 3), voice(0.627f, 0.50f, 5),
-            voice(0f, 0f, 6),
-        ).iterator()
+    private fun voice(score: Float, shared: Float, axis: Int) = FloatArray(512).apply {
+        this[0] = score
+        this[1] = shared
+        this[axis] = sqrt(1f - score * score - shared * shared)
+    }
+
+    private fun marginalTurn(vararg following: FloatArray, test: (Live) -> Unit) = runTest {
+        val voices = listOf(voice(0.676f, 0.50f, 2), voice(0.345f, 0.45f, 3), *following).iterator()
         val live = Live(this, object : SpeakerEmbedding {
             override val embeddingLength = 512
             override fun embed(samples: FloatArray, sampleRate: Double) = voices.next()
         })
         live.start(hidden.copy(embedding = reader.embedding.copyOf(512)))
-        // The first words arrive as the first 1.5 s window closes.
-        live.waitMillis(1_500)
-        live.words("Avi is coming")
-        live.window(0.5f)
-        repeat(2) {
-            live.waitMillis(1_500)
-            live.window(0.5f)
-        }
-        live.waitMillis(1_000)
-        live.assertNothingPublished()
-        live.words("Avi is coming tomorrow", final = true)
-        live.assertNothingPublished()
-        assertTrue(live.pipeline.pendingLineIDs().isEmpty())
-
-        live.words("Ask Avi")
-        live.waitMillis(1_500)
-        live.window(-0.5f)
-        live.words("Ask Avi about the train", final = true)
+        test(live)
         assertTrue(!voices.hasNext())
-        val guest = live.pipeline.segments.single()
-        assertEquals("Ask Avi about the train", guest.text)
-        assertTrue(guest.isSettled)
-        assertEquals(listOf(guest.id), live.shown.map { it.id }.distinct())
-        assertEquals(guest.id, live.alerts.single().id)
     }
+
+    @Test
+    fun `an expired reader partial with a marginal middle window stays hidden through its final`() =
+        marginalTurn(voice(0.627f, 0.50f, 5), voice(0f, 0f, 6)) { live ->
+            // The first words arrive as the first 1.5 s window closes.
+            live.waitMillis(1_500)
+            live.words("Avi is coming")
+            live.window(0.5f)
+            repeat(2) {
+                live.waitMillis(1_500)
+                live.window(0.5f)
+            }
+            live.waitMillis(1_000)
+            live.assertNothingPublished()
+            live.words("Avi is coming tomorrow", final = true)
+            live.assertNothingPublished()
+            assertTrue(live.pipeline.pendingLineIDs().isEmpty())
+
+            live.words("Ask Avi")
+            live.waitMillis(1_500)
+            live.window(-0.5f)
+            live.words("Ask Avi about the train", final = true)
+            val guest = live.pipeline.segments.single()
+            assertEquals("Ask Avi about the train", guest.text)
+            assertTrue(guest.isSettled)
+            assertEquals(listOf(guest.id), live.shown.map { it.id }.distinct())
+            assertEquals(guest.id, live.alerts.single().id)
+        }
+
+    @Test
+    fun `a guest finishing the same marginal turn after four seconds gets one caption and one alert`() =
+        marginalTurn(voice(0.25f, 0.45f, 6)) { live ->
+            val id = UUID.randomUUID()
+            live.words("Avi is coming", utteranceID = id)
+            repeat(2) {
+                live.waitMillis(1_500)
+                live.window(0.5f)
+            }
+            live.waitMillis(1_000)
+            live.assertNothingPublished()
+            assertEquals(setOf(id), live.pipeline.pendingLineIDs())
+
+            live.waitMillis(500)
+            live.window(-0.5f)
+            live.words("Avi is coming tomorrow", final = true, utteranceID = id)
+            live.waitMillis(4_000)
+            val line = live.pipeline.segments.single()
+            assertEquals(id, line.id)
+            assertEquals("Avi is coming tomorrow", line.text)
+            assertTrue(line.isSettled)
+            assertEquals(listOf(id), live.shown.map { it.id }.distinct())
+            assertEquals(1, live.pipeline.committedLineCount)
+            assertEquals(id, live.alerts.single().id)
+            assertEquals(id, live.pipeline.keywordHits.single().segmentID)
+        }
 
     @Test
     fun `a guest still gets a finished caption and a single alert with a reader hidden`() = runTest {

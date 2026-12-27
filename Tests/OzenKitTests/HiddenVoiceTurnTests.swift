@@ -6,10 +6,10 @@ import Testing
 @Suite("A speaker change after a guest's first words are visible")
 @MainActor
 struct HiddenVoiceTurnTests {
-    @Test("A weak reader window cannot publish a partial before the next window confirms it")
-    func weakReaderAtDeadline() async throws {
+    @Test("A weak reader window holds the partial until the next window identifies the speaker", arguments: [true, false])
+    func weakReaderAtDeadline(guest: Bool) async throws {
         struct Reader: SpeakerEmbedding {
-            let scores: [Float] = [0.676, 0.345, 0.627]
+            let scores: [Float]
             var embeddingLength: Int? { 512 }
 
             func embed(samples: [Float], sampleRate: Double) -> [Float]? {
@@ -23,7 +23,8 @@ struct HiddenVoiceTurnTests {
                 return voice
             }
         }
-        let clock = TestClock(), audio = FakeAudioCapturer(), reader = Reader()
+        let clock = TestClock(), audio = FakeAudioCapturer()
+        let reader = Reader(scores: [0.676, 0.345, guest ? 0.25 : 0.627])
         let pipeline = CaptionPipeline(
             audio: audio, engineFactory: { _ in FakeEngine() }, embedder: reader,
             recovery: .disabled, audioWatchdog: .disabled, now: { clock.now }
@@ -34,16 +35,18 @@ struct HiddenVoiceTurnTests {
         settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: profile, hidden: true)]
         settings.keywordAlerts = [KeywordAlert(phrase: "Tomorrow")]
         await pipeline.start(settings: settings)
+        var alerts: [UUID] = []
+        pipeline.onKeywordHits = { _, line in alerts.append(line.id) }
+        let deadline = clock.now + HiddenVoice.longestWait
         withObservationTracking {
             _ = pipeline.segments
             _ = pipeline.keywordHits
         } onChange: {
-            Issue.record("A reader caption or alert escaped")
+            if !guest || clock.now <= deadline { Issue.record("A caption or alert escaped before guest confirmation") }
         }
 
         let id = UUID(), text = "Tomorrow morning at nine"
         pipeline.handle(token: token(id, text, at: clock.now))
-        let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
         // At four seconds only the first two 1.5-second windows have scores.
         audio.push(Array(repeating: reader.scores[0], count: 24_000))
         audio.push(Array(repeating: reader.scores[1], count: 24_000))
@@ -52,15 +55,18 @@ struct HiddenVoiceTurnTests {
         clock.advance(HiddenVoice.longestWait)
         pipeline.commitStaleSegments()
         #expect(pipeline.segments.isEmpty)
+        #expect(alerts.isEmpty)
 
         clock.advance(0.5)
         audio.push(Array(repeating: reader.scores[2], count: 8_000))
-        try #require(await eventually {
-            pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + 3
-        })
+        try #require(await eventually { pipeline.stats.speechChunks == 4 && !pipeline.isReadingVoice })
+        let expected = guest ? [id] : []
+        #expect(pipeline.segments.map(\.id) == expected)
         pipeline.handle(token: token(id, text, final: true, at: clock.now))
-        #expect(pipeline.segments.isEmpty)
-        #expect(pipeline.keywordHits.isEmpty)
+        #expect(pipeline.segments.map(\.id) == expected)
+        #expect(pipeline.committedLineCount == expected.count)
+        #expect(pipeline.keywordHits.map(\.segmentID) == expected)
+        #expect(alerts == expected)
     }
 
     @Test("Only the guest can extend a visible partial on the same utterance", arguments: [true, false])
