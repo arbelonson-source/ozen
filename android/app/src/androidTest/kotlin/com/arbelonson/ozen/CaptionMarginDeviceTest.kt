@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -39,8 +40,14 @@ class CaptionMarginDeviceTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
-    private fun show(display: DisplayPreferences, direction: LayoutDirection, scale: Float = 1f, line: () -> CaptionLine) {
-        val look = CaptionTheme.of(display.theme, systemDark = true, moreContrast = true)
+    private fun show(
+        display: DisplayPreferences,
+        direction: LayoutDirection,
+        scale: Float = 1f,
+        moreContrast: Boolean = true,
+        line: () -> CaptionLine,
+    ) {
+        val look = CaptionTheme.of(display.theme, systemDark = true, moreContrast = moreContrast)
         compose.runOnUiThread {
             compose.activity.setContent {
                 CompositionLocalProvider(
@@ -60,21 +67,30 @@ class CaptionMarginDeviceTest {
         compose.waitForIdle()
     }
 
-    private fun checkMargin(words: String, rtl: Boolean, theme: DisplayPreferences.Theme) {
+    private fun checkMargin(words: String, rtl: Boolean, theme: DisplayPreferences.Theme, scale: Float = 1f, moreContrast: Boolean = true) {
         val speaker = "Reception"
-        val line = mutableStateOf(CaptionLine(UUID.randomUUID(), words, false, speaker = speaker, showsSpeaker = true, rightToLeft = rtl))
-        show(DisplayPreferences(theme = theme), if (rtl) LayoutDirection.Ltr else LayoutDirection.Rtl) { line.value }
+        val line = mutableStateOf(
+            CaptionLine(UUID.randomUUID(), words, false, speaker = speaker, showsSpeaker = true, rightToLeft = rtl, languageCode = if (rtl) "he" else "en"),
+        )
+        show(DisplayPreferences(theme = theme), if (rtl) LayoutDirection.Ltr else LayoutDirection.Rtl, scale, moreContrast) { line.value }
         val page = compose.onNodeWithTag("page")
         val frame = page.fetchSemanticsNode().boundsInRoot
         val caption = compose.onNodeWithText(words, substring = true, useUnmergedTree = true)
-        val before = caption.fetchSemanticsNode().boundsInRoot
+        val node = caption.fetchSemanticsNode()
+        val before = node.boundsInRoot
+        assertEquals("caption clipped vertically", node.size.height.toFloat(), before.height, 1f)
+        assertEquals("caption clipped horizontally", node.size.width.toFloat(), before.width, 1f)
         val name = compose.onNodeWithText(speaker, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         fun markedRows(right: Boolean): Int {
             val pixels = page.captureToImage().toPixelMap()
             val margin = with(compose.density) { 20.dp.roundToPx() }
             val xs = if (right) pixels.width - margin until pixels.width else 0 until margin
             return ((before.top - frame.top).toInt() until (before.bottom - frame.top).toInt()).count { y ->
-                xs.any { x -> pixels[x, y].green > 0.5f }
+                val background = pixels[0, y].luminance() + 0.05f
+                xs.any { x ->
+                    val ink = pixels[x, y].luminance() + 0.05f
+                    maxOf(ink, background) / minOf(ink, background) >= 3f
+                }
             }
         }
         assertTrue("no cue beside the unfinished words", markedRows(rtl) > before.height * 0.6f)
@@ -92,6 +108,27 @@ class CaptionMarginDeviceTest {
     @Test
     fun unfinishedHebrewHasARightMarkerAtFullContrast() =
         checkMargin("ניפגש ליד הכניסה", rtl = true, theme = DisplayPreferences.Theme.HighContrast)
+
+    private fun checkLargeMargin(theme: DisplayPreferences.Theme, rtl: Boolean) {
+        val words = if (rtl) "מפגש 12:30" else "Meet 12:30"
+        checkMargin(words, rtl, theme, scale = 2f, moreContrast = false)
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(words, substring = true, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val text = layouts.single().layoutInput.text
+        val accent = CaptionTheme.of(theme, systemDark = true).numberText
+        for (digit in words.indices.filter { words[it].isDigit() }) {
+            assertTrue("missing time accent in $theme", text.spanStyles.any { digit in it.start until it.end && it.item.color == accent })
+        }
+    }
+
+    @Test fun oceanKeepsTheLargeEnglishMarkerOnTheLeft() = checkLargeMargin(DisplayPreferences.Theme.Ocean, rtl = false)
+
+    @Test fun oceanKeepsTheLargeHebrewMarkerOnTheRight() = checkLargeMargin(DisplayPreferences.Theme.Ocean, rtl = true)
+
+    @Test fun paperKeepsTheLargeEnglishMarkerOnTheLeft() = checkLargeMargin(DisplayPreferences.Theme.Paper, rtl = false)
+
+    @Test fun paperKeepsTheLargeHebrewMarkerOnTheRight() = checkLargeMargin(DisplayPreferences.Theme.Paper, rtl = true)
 
     @Test
     fun addingMarksToANamedSpeakerKeepsTheFullWidthForLargeWords() {
