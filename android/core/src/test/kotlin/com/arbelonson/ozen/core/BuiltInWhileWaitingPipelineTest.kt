@@ -6,6 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
@@ -399,7 +400,7 @@ class BuiltInWhileWaitingPipelineTest {
     }
 
     @Test
-    fun `starting the phone's model while it gets ready behind the built-in waits for it instead of preparing it twice`() = runTest {
+    fun `starting the phone's model again while it gets ready behind the built-in keeps the built-in captioning, and never prepares the model twice at once`() = runTest {
         val network = FakeNetworkMonitor(NetworkConditions.cellular)
         val model = waitingModel()
         val gate = PrepareGate()
@@ -410,8 +411,13 @@ class BuiltInWhileWaitingPipelineTest {
         assertTrue(eventually { model.heldPrepares == 1 })
 
         val restarting = async { pipeline.restart(chosen) }
+        assertTrue(eventually { pipeline.stats.engineRestarts == 1 })
         delay(150.milliseconds)
         assertEquals(1, model.heldPrepares, "the same model was prepared twice at once")
+        assertEquals(1, model.prepareCount, "the model was prepared again while it was getting ready")
+        val captioning = eventually(3.seconds) { pipeline.phase == PipelinePhase.Listening && pipeline.activeEngineKind == TranscriptionEngineKind.AppleSpeech }
+        assertTrue(captioning, "captions went off until the model is ready: ${pipeline.phase}")
+        assertTrue(pipeline.isCoveringForCloud && pipeline.waitingModelGettingReady)
 
         gate.open()
         restarting.await()

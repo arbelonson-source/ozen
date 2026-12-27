@@ -29,6 +29,24 @@ struct DiagnosticsReportTests {
         #expect(dated == tr("הקלטה מ־%1", "Recording from %1", args: ["\(keptAt)"]))
     }
 
+    @Test("Local checks are visible while sharing waits for a report")
+    func localChecksBeforeSharing() {
+        let model = viewModel()
+        var report = DiagnosticsView.ReportState()
+        report.assemble(viewModel: model, journalLines: journal, notificationReach: nil, builtInRecognition: nil)
+        #expect(!report.canShare)
+        report.modelState = .verified
+        report.tokenizerCached = false
+        #expect(!report.canShare)
+        report.assemble(viewModel: model, journalLines: journal, notificationReach: .full, builtInRecognition: "ready")
+        #expect(report.canShare)
+        #expect(report.text.contains("model state: verified tokenizer cached: false vocabulary: "))
+        #expect(report.text.contains("built-in recognition: ready"))
+        #expect(report.text.contains(journal[0]))
+        report.assemble(viewModel: model, journalLines: [], notificationReach: .full, builtInRecognition: "ready")
+        #expect(!report.text.contains(journal[0]))
+    }
+
     @Test("the report both screens send is the one Diagnostics sent: what it was given in its own lines, the journal last")
     func sameReportAsDiagnostics() {
         let lines = DiagnosticsReport(viewModel: viewModel(), journalLines: journal, notificationReach: .full, modelState: .missing, tokenizerCached: false)

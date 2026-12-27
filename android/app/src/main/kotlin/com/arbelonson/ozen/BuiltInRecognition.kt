@@ -29,6 +29,8 @@ object BuiltInRecognition {
 
     fun matches(tag: String, code: String): Boolean = base(tag) == base(code)
 
+    fun streamTag(code: String, prepared: List<String>): String = prepared.lastOrNull { matches(it, code) } ?: code
+
     enum class SessionError { HeardNothing, Race, Refusal }
 
     fun sessionError(error: Int): SessionError = when (error) {

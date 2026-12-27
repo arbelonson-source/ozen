@@ -1030,22 +1030,30 @@ public struct TranscriptHistoryStore: Sendable {
         }
     }
 
-    /// A conversation's prepared search text, split back into its two
-    /// halves. The as-said half stays one string until a result's preview
-    /// needs its lines: every search used to split it for every saved
-    /// conversation, matching or not, as Android stopped doing in 360995cf.
+    /// Walk the three sections together only as far as the preview needs.
+    /// Empty lines, including a final missing language, keep them aligned.
     struct PreparedSearch {
         let words: String
         let saidText: Substring
         let languageText: Substring
 
-        var languages: [String] {
-            languageText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        struct Lines {
+            var remaining: Substring?
+
+            mutating func next() -> Substring? {
+                guard let text = remaining else { return nil }
+                guard let end = text.firstIndex(of: "\n") else {
+                    remaining = nil
+                    return text
+                }
+                remaining = text[text.index(after: end)...]
+                return text[..<end]
+            }
         }
 
-        var said: [String] {
+        var said: Lines {
             Self.splits?.add()
-            return saidText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            return Lines(remaining: saidText)
         }
 
         /// Counts the splits while a test looks; nil otherwise.
@@ -1239,6 +1247,24 @@ public struct TranscriptHistoryStore: Sendable {
         }
     }
 
+    private enum LineMatch { case none, partial, all }
+
+    private static func lineMatch(_ words: [SearchWord], in text: String, allowPartial: Bool) -> LineMatch {
+        var hit = false
+        var miss = false
+        for word in words {
+            if word.found(in: text) {
+                hit = true
+            } else if allowPartial {
+                miss = true
+            } else {
+                return .none
+            }
+            if hit && miss { return .partial }
+        }
+        return hit ? .all : .none
+    }
+
     /// The lines of a conversation that a search for `query` found, in
     /// order, by the words of the line and the name of who said it: those
     /// holding every word, or when no line does, those holding any.
@@ -1258,10 +1284,10 @@ public struct TranscriptHistoryStore: Sendable {
         for (index, segment) in record.segments.enumerated() {
             if index % 64 == 0, isCancelled() { return nil }
             let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
-            if words.allSatisfy({ $0.found(in: text) }) {
-                holdingAll.append(segment.id)
-            } else if holdingAll.isEmpty, words.contains(where: { $0.found(in: text) }) {
-                holdingAny.append(segment.id)
+            switch lineMatch(words, in: text, allowPartial: holdingAll.isEmpty) {
+            case .all: holdingAll.append(segment.id)
+            case .partial: holdingAny.append(segment.id)
+            case .none: break
             }
         }
         return holdingAll.isEmpty ? holdingAny : holdingAll
@@ -1276,8 +1302,11 @@ public struct TranscriptHistoryStore: Sendable {
         var names = NormalizedNames()
         for segment in record.segments {
             let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
-            if words.allSatisfy({ $0.found(in: text) }) { return segment.id }
-            if firstHoldingAny == nil, words.contains(where: { $0.found(in: text) }) { firstHoldingAny = segment.id }
+            switch lineMatch(words, in: text, allowPartial: firstHoldingAny == nil) {
+            case .all: return segment.id
+            case .partial: firstHoldingAny = segment.id
+            case .none: break
+            }
         }
         return firstHoldingAny
     }
@@ -1347,7 +1376,7 @@ public struct TranscriptHistoryStore: Sendable {
                 if let prepared = cachedSearchText(forRecordFile: url).flatMap(Self.preparedSearch) {
                     guard words.allSatisfy({ $0.found(in: prepared.words) }) else { return nil }
                     if var summary = cachedSummary(forRecordFile: url) {
-                        if let snippet = Self.matchingSnippet(for: query, in: prepared) {
+                        if let snippet = Self.matchingSnippet(for: words, in: prepared) {
                             summary.preview = snippet.text
                             summary.languageCode = snippet.languageCode
                         }
@@ -1363,7 +1392,7 @@ public struct TranscriptHistoryStore: Sendable {
                 writeSummary(summary, forRecordFile: url, recordModifiedAt: read)
                 writeSearchText(text, forRecordFile: url, recordModifiedAt: read)
                 guard let prepared = Self.preparedSearch(text), words.allSatisfy({ $0.found(in: prepared.words) }) else { return nil }
-                if let snippet = Self.matchingSnippet(for: query, in: prepared) {
+                if let snippet = Self.matchingSnippet(for: words, in: prepared) {
                     summary.preview = snippet.text
                     summary.languageCode = snippet.languageCode
                 }
@@ -1373,18 +1402,25 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     /// The first line (see `searchableText`) that holds every word of
-    /// `query` — or, when none does, the first that holds any, matching
+    /// the query — or, when none does, the first that holds any, matching
     /// the same fallback `search` itself uses — as it was said, truncated
     /// like a normal preview. Read from the prepared search text, so a
     /// search never reads a conversation back off disk to build it.
-    static func matchingSnippet(for query: String, in prepared: PreparedSearch) -> (text: String, languageCode: String?)? {
-        let words = searchWords(query)
-        guard !words.isEmpty else { return nil }
-        let searchable = prepared.words.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let lines = zip(searchable, zip(prepared.said, prepared.languages)).filter { !$0.0.isEmpty }
-        let line = lines.first(where: { line in words.allSatisfy { $0.found(in: line.0) } })
-            ?? lines.first(where: { line in words.contains { $0.found(in: line.0) } })
-        return line.map { (TranscriptSessionSummary.truncatedForPreview($0.1.0), $0.1.1.isEmpty ? nil : $0.1.1) }
+    private static func matchingSnippet(for words: [SearchWord], in prepared: PreparedSearch) -> (text: String, languageCode: String?)? {
+        var searchable = PreparedSearch.Lines(remaining: prepared.words[...])
+        var said = prepared.said
+        var languages = PreparedSearch.Lines(remaining: prepared.languageText)
+        var selected: (text: Substring, language: Substring)?
+        while let line = searchable.next(), let text = said.next(), let language = languages.next() {
+            guard !line.isEmpty else { continue }
+            let match = lineMatch(words, in: String(line), allowPartial: selected == nil)
+            guard match != .none else { continue }
+            selected = (text, language)
+            if match == .all { break }
+        }
+        return selected.map {
+            (TranscriptSessionSummary.truncatedForPreview(String($0.text)), $0.language.isEmpty ? nil : String($0.language))
+        }
     }
 
     /// Every starred line in saved history, newest conversation first and

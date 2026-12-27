@@ -88,6 +88,7 @@ import com.arbelonson.ozen.core.SpeakerProfile
 import com.arbelonson.ozen.core.SpeakingOutput
 import com.arbelonson.ozen.core.StarredLine
 import com.arbelonson.ozen.core.FileTranscriptKeeper
+import com.arbelonson.ozen.core.NamedLine
 import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptHistoryWriter
 import com.arbelonson.ozen.core.TranscriptSegment
@@ -1461,9 +1462,11 @@ class CaptionSession(
     private fun readBattery(intent: Intent) {
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val pluggedIn = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        CaptionState.onCharger(pluggedIn)
         batteryWatch.reading(
             level = level.takeIf { it >= 0 && scale > 0 }?.let { it.toFloat() / scale },
-            pluggedIn = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0,
+            pluggedIn = pluggedIn,
             listening = microphoneOn,
         )
     }
@@ -1917,13 +1920,19 @@ class CaptionSession(
         val named = SavedPersonMerge.destination(oldName, SavedPersonMerge.submitted(name, savedNames), savedNames)
         val lineOnly = SpeakerNaming.movesOnlyTheLine(oldName, trimmed, savedNames, asked = onlyThisLine)
         val isRespelling = !lineOnly && pipeline.isRespelling(trimmed, line)
-        val print = pipeline.nameSpeaker(line, named, lineOnly)
-            ?: return pipeline.segments.firstOrNull { it.id == lineID }?.let { pipeline.displayName(it) == named } == true
+        val print = when (val done = pipeline.nameLine(line, named, lineOnly)) {
+            is NamedLine.Voice -> done.print
+            NamedLine.MovedWithoutVoice -> {
+                speakerLabelsChanged()
+                return true
+            }
+            NamedLine.NotNamed -> return false
+        }
         when (val naming = SpeakerNaming.of(oldName, trimmed, savedNames, isRespelling)) {
             is SpeakerNaming.Rename -> renamePerson(naming.from, named)
             SpeakerNaming.Unchanged -> Unit
             SpeakerNaming.NewPrint -> {
-                settings.change { it.speakerProfiles = it.speakerProfiles + SpeakerProfile(name = named, embedding = print) }
+                settings.change { it.speakerProfiles = it.speakerProfiles + SpeakerProfile.another(named, print, it.speakerProfiles) }
                 speakerLabelsChanged()
             }
         }
@@ -2006,9 +2015,9 @@ class CaptionSession(
     }
 
     /**
-     * Separate prints per recording, not one average, as on the iPhone: on
-     * the Hebrew speaker bench three separate short prints named the right
-     * person 84% of the time against 71% for the same audio averaged.
+     * Separate prints per recording, not one average, as on the iPhone: a
+     * voice recorded in two places gives two different prints, and their
+     * average matches neither as well as its own.
      */
     override suspend fun addRecordings(recordings: List<Uri>): RecordingImport.Result {
         val added = LinkedHashMap<String, Int>()
@@ -2036,7 +2045,7 @@ class CaptionSession(
         }.getOrNull() ?: recording.lastPathSegment?.substringAfterLast('/') ?: recording.toString()
 
     private fun save(name: String, print: FloatArray) {
-        val profile = SpeakerProfile(name = name, embedding = print)
+        val profile = SpeakerProfile.another(name, print, settings.current.value.speakerProfiles)
         pipeline.enroll(profile)
         settings.change { it.speakerProfiles = it.speakerProfiles + profile }
     }

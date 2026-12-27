@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -124,6 +125,21 @@ class OnboardingDeviceTest {
             it.phoneModelFile = before.phoneModelFile
             it.phoneSpeed = before.phoneSpeed
             it.whisperModelVariant = before.whisperModelVariant
+            it.display = before.display
+        }
+    }
+
+    @Test
+    fun theFirstPageCanSetCaptionSizeWithoutStartingTheMicrophone() {
+        val size = compose.onNodeWithContentDescription("Text size")
+        val target = if (before.display.fontSize == 46.0) 40f else 46f
+        size.performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(target) }
+        compose.waitUntil(5_000) { app.settings.current.value.display.fontSize == target.toDouble() }
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText("How it works").assertExists()
+        compose.runOnIdle {
+            assertEquals(target.toDouble(), app.settings.current.value.display.fontSize, 0.0)
+            assertEquals(PipelinePhase.Idle, app.captions.pipeline.phase)
         }
     }
 
@@ -343,8 +359,8 @@ class OnboardingDeviceTest {
         assertEquals("Dana", app.settings.current.value.vocabulary.first())
         assertFalse("סבתא" in app.settings.current.value.vocabulary)
 
-        compose.onNodeWithText("The button below starts the captions. Good luck, Grandma.").assertExists()
-        compose.onNodeWithText(downloadNote("Ozen Turbo Hebrew")).assertExists()
+        compose.onNode(hasText("Spoken language") and hasText(UILanguage.Hebrew.spokenName)).assertExists()
+        assertDownloadSummary("Ozen Turbo Hebrew")
         compose.onNodeWithText("Skip").assertDoesNotExist()
         compose.onNodeWithText("Start").performClick()
         compose.waitUntil(5_000) { app.settings.current.value.hasCompletedOnboarding }
@@ -582,8 +598,88 @@ class OnboardingDeviceTest {
         compose.onNodeWithText("English").performScrollTo().performClick()
         compose.waitUntil(5_000) { app.settings.current.value.languageCode == "en" }
         repeat(4) { compose.onNodeWithText("Next").performClick() }
-        compose.onNodeWithText("The button below starts the captions. Good luck, Grandma.").assertExists()
-        compose.onNodeWithText(downloadNote("Turbo")).assertExists()
+        compose.onNode(hasText("Spoken language") and hasText("English")).assertExists()
+        assertDownloadSummary("Turbo")
+    }
+
+    // The pager may retain the same permission button on the earlier microphone page.
+    private fun summaryMicrophoneAction(label: String) =
+        compose.onNode(hasTestTag("onboarding-summary-microphone") and hasText(label) and hasClickAction())
+
+    @Test
+    fun doneAfterRefusingTheMicrophoneWaitsForAnExplicitStart() {
+        microphonePageAfterARefusal(systemWouldAskAgain = true)
+        repeat(2) { compose.onNodeWithText("Next").performClick() }
+        summaryMicrophoneAction("Approve the microphone").assertExists()
+        compose.runOnIdle { assertTrue(app.captions.firstAppearancePending()) }
+        compose.onNodeWithText("Done").performClick()
+        compose.waitUntil(5_000) { app.settings.current.value.hasCompletedOnboarding && shown("History") }
+        compose.runOnIdle {
+            assertFalse(app.captions.firstAppearancePending())
+            assertEquals(PipelinePhase.Idle, app.captions.pipeline.phase)
+        }
+        compose.onNodeWithTag(STATUS_BUTTON).assert(hasText("Start captions")).performClick()
+        compose.waitUntil(10_000) { app.captions.pipeline.phase != PipelinePhase.Idle }
+    }
+
+    @Test
+    fun theLastPageAnnouncesASecondMicrophoneRefusalAndApprovalInSettings() {
+        val announced = CopyOnWriteArrayList<String>()
+        val readerBefore = ScreenReader.isOn
+        val announceBefore = ScreenReader.announce
+        val askBefore = compose.activity.canAskMicrophoneAgain
+        try {
+            microphonePageAfterARefusal(systemWouldAskAgain = true)
+            repeat(2) { compose.onNodeWithText("Next").performClick() }
+            summaryMicrophoneAction("Approve the microphone").assertExists()
+            compose.runOnIdle {
+                ScreenReader.isOn = { true }
+                ScreenReader.announce = { _, text -> announced += text }
+                compose.activity.canAskMicrophoneAgain = { false }
+                compose.activity.microphoneAnswer.value = false
+            }
+            summaryMicrophoneAction("Open phone settings").performScrollTo().assertIsDisplayed()
+            val blocked = "Microphone blocked. Without a microphone there are no captions. You can allow microphone access in the phone’s Settings."
+            compose.runOnIdle {
+                assertEquals(listOf(blocked), announced.toList())
+                compose.activity.microphoneAnswer.value = true
+            }
+            compose.onNodeWithText("Start").assertIsDisplayed()
+            compose.runOnIdle { assertEquals(listOf(blocked, "Microphone approved"), announced.toList()) }
+        } finally {
+            ScreenReader.isOn = readerBefore
+            ScreenReader.announce = announceBefore
+            compose.activity.canAskMicrophoneAgain = askBefore
+        }
+    }
+
+    @Test
+    fun deniedMicrophoneOnTheLastPageOffersSettingsAndShowsTheDownloadAfterApproval() {
+        microphonePageAfterARefusal(systemWouldAskAgain = false)
+        repeat(2) { compose.onNodeWithText("Next").performClick() }
+        compose.onNodeWithText("No microphone access").assertExists()
+        summaryMicrophoneAction("Open phone settings").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Ready").assertDoesNotExist()
+        compose.onNodeWithText("Start").assertDoesNotExist()
+        compose.onNodeWithText("Done").assertIsDisplayed()
+        compose.runOnUiThread { compose.activity.microphoneAnswer.value = true }
+        compose.waitUntil(5_000) { shown("Almost ready") }
+        summaryMicrophoneAction("Open phone settings").assertDoesNotExist()
+        compose.onNodeWithTag("onboarding-summary-microphone").assertDoesNotExist()
+        compose.onNodeWithText("Start").assertIsDisplayed()
+        assertDownloadSummary("Ozen Turbo Hebrew")
+    }
+
+    @Test
+    fun anInstalledModelIsNotOfferedForDownloadOnTheLastPage() {
+        val models = FakePhoneModels(app.settings)
+        models.installed.value = setOf(PhoneModelCatalog.OZEN_HEBREW_FILE)
+        showTheWalkthroughWith(models, microphone = true)
+        repeat(6) { compose.onNodeWithText("Next").performClick() }
+        compose.onNodeWithText("Ready").assertExists()
+        compose.onNode(hasText("Ozen Turbo Hebrew") and hasText("Already on the phone")).assertExists()
+        compose.onNodeWithText("Selected · downloads when captions start").assertDoesNotExist()
+        compose.onNodeWithText("Download of", substring = true).assertDoesNotExist()
     }
 
     private fun toTheModelPage() {
@@ -605,7 +701,7 @@ class OnboardingDeviceTest {
         compose.onNodeWithText("Next").performClick()
         compose.onNodeWithText("Next").performClick()
         compose.onNodeWithText("Next").performClick()
-        compose.onNodeWithText(downloadNote("Small", 190_085_487)).assertExists()
+        assertDownloadSummary("Small", 190_085_487)
         assertEquals("small", app.settings.current.value.whisperModelVariant)
     }
 
@@ -630,13 +726,13 @@ class OnboardingDeviceTest {
         compose.onNodeWithTag("phone-model-" + expected.file).performScrollTo().assertIsSelected()
     }
 
-    private fun showTheWalkthroughWith(models: FakePhoneModels, onFinish: () -> Unit = {}) {
+    private fun showTheWalkthroughWith(models: FakePhoneModels, microphone: Boolean? = null, onFinish: () -> Unit = {}) {
         compose.runOnUiThread {
             compose.activity.setContent {
                 val settings by app.settings.current.collectAsState()
                 OnboardingScreen(
                     settings = settings,
-                    microphone = null,
+                    microphone = microphone,
                     notifications = null,
                     microphoneCanAskAgain = false,
                     onApproveMicrophone = {},
@@ -648,6 +744,7 @@ class OnboardingDeviceTest {
                     onAddName = {},
                     onAddAlert = {},
                     onFinish = onFinish,
+                    onFontSize = {},
                 )
             }
         }
@@ -675,6 +772,8 @@ class OnboardingDeviceTest {
         assertEquals(listOf(true), models.checks.toList())
         assertEquals("finished before the phone check", 0, finished.get())
         compose.onNodeWithText("Testing this phone… 0%").assertExists()
+        compose.onNodeWithText("Next").assertIsNotEnabled()
+        compose.onNodeWithText("Skip").assertIsNotEnabled()
         compose.onNodeWithText("Skip").performClick()
         compose.waitForIdle()
         assertEquals("a second tap asked again", listOf(true), models.checks.toList())
@@ -815,7 +914,12 @@ class OnboardingDeviceTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("5 of 7").fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private companion object {
-        fun downloadNote(model: String, bytes: Long = 574_041_195) = "The first time it runs, Ozen will download the language model: $model, ${ByteSize.text(bytes)}. This takes a few minutes and shows on the screen. After that, it starts instantly."
+    private fun assertDownloadSummary(model: String, bytes: Long = 574_041_195) {
+        compose.onNodeWithText("Almost ready").assertExists()
+        compose.onNodeWithText("Ready").assertDoesNotExist()
+        compose.onNode(hasText(model) and hasText("Download of ${ByteSize.text(bytes)}")).assertExists()
+        compose.onNodeWithText("Selected · downloads when captions start").assertExists()
+        compose.onNodeWithText("It can take a few minutes", substring = true).assertExists()
+        compose.onNodeWithText("starts instantly", substring = true).assertDoesNotExist()
     }
 }

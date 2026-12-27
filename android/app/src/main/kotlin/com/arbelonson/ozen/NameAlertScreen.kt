@@ -3,23 +3,16 @@ package com.arbelonson.ozen
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.LineBreak
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.tr
+import com.arbelonson.ozen.ui.OzenSpacing
 
 @Composable
 internal fun NameAlertScreen(settings: AppSettings, onAddName: (String) -> Unit, onAddAlert: (String) -> Unit, onClose: () -> Unit) {
@@ -33,26 +26,17 @@ internal fun NameAlertScreen(settings: AppSettings, onAddName: (String) -> Unit,
         onClose()
     }
     BackHandler(onBack = close)
-    Surface(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
-            ScreenTitle(tr("כשקוראים לכם", "When your name is called")) {
-                TextButton(onClick = close) { Text(tr("סיום", "Done")) }
-            }
+    SettingsPageFrame(tr("כשקוראים לכם", "When your name is called"), onClose = close) {
+        Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Page)) {
             Text(
                 tr("כשמישהו אומר את השם שלכם, הטלפון רוטט והשורה מסומנת, גם כשלא מסתכלים על המסך.", "When someone says your name, the phone vibrates and the line is marked, even when you’re not looking at the screen."),
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Paragraph),
             )
             NameAlertForm(settings, draft, addDraft, onAddAlert)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text(
                 tr("אפשר להוסיף עוד מילים או למחוק מילים בהגדרות ← התראות ← מילים חשובות.", "You can add more words, or delete them, in Settings → Alerts → Important words."),
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Paragraph),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

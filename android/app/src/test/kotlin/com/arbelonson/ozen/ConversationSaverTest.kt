@@ -1,6 +1,7 @@
 package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.AppSettings
+import com.arbelonson.ozen.core.EmbeddingClusterer
 import com.arbelonson.ozen.core.FileTranscriptRecord
 import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.HistorySave
@@ -270,6 +271,71 @@ class ConversationSaverTest {
         val evening = conversations.single { it.preview == "Good evening" }
         assertNull(evening.endedAt)
         assertEquals(1, evening.segmentCount)
+    }
+
+    private fun stranger(index: Int) = FloatArray(300).also { it[index] = 1f }
+
+    private fun saverNamedBy(voices: EmbeddingClusterer) = ConversationSaver(
+        writer = writer, lines = { lines.toList() }, isListening = { listening }, settings = { settings }, transcribing = { settings },
+        speakerName = { voices.displayName(it.speakerClusterID) }, inputName = { null }, startNewConversation = voices::startNewConversation,
+        scope = scope, now = { clock }, io = EmptyCoroutineContext, speakerNames = { voices.displayNames().let { names -> { names(it.speakerClusterID) } } },
+    )
+
+    private fun sayAs(voice: Int, text: String, at: Double = clock) {
+        lines += TranscriptSegment(id = UUID.randomUUID(), text = text, isCommitted = true, speakerClusterID = voice, startTimestamp = at, lastUpdateTimestamp = at)
+    }
+
+    private fun labels(preview: String): List<String?> {
+        val id = saved().single { it.preview == preview }.id
+        return store.load(id)!!.segments.map { it.speakerName }
+    }
+
+    @Test
+    fun `naming somebody after a day of television leaves the labels of the conversation closed before it, and of the day's first lines, as they were`() {
+        val voices = EmbeddingClusterer()
+        val saver = saverNamedBy(voices)
+        listening = true
+        saver.listeningChanged()
+        sayAs(voices.assign(stranger(0)), "Good morning", clock - 30 * 60)
+        sayAs(voices.assign(stranger(1)), "Morning", clock - 30 * 60)
+        assertTrue(saver.checkForConversationBreak())
+        val closed = labels("Good morning")
+        assertEquals(listOf<String?>(EmbeddingClusterer.genericName(1), EmbeddingClusterer.genericName(2)), closed)
+
+        for (index in 2 until 222) sayAs(voices.assign(stranger(index)), "voice $index")
+        voices.nameCluster(lines.last().speakerClusterID!!, "Dana")
+        saver.speakerLabelsChanged()
+
+        assertEquals(closed, labels("Good morning"))
+        val today = labels("voice 2")
+        assertEquals(EmbeddingClusterer.genericName(1), today.first())
+        assertEquals("Dana", today.last())
+        assertFalse(EmbeddingClusterer.unknownSpeakerName in today)
+    }
+
+    @Test
+    fun `a closed conversation keeps every other line's label when one voice in it is named, renamed, joined to another person and deleted`() {
+        val voices = EmbeddingClusterer()
+        val saver = saverNamedBy(voices)
+        listening = true
+        saver.listeningChanged()
+        val first = voices.assign(stranger(0))
+        sayAs(first, "Good morning", clock - 30 * 60)
+        sayAs(voices.assign(stranger(1)), "Morning", clock - 30 * 60)
+        assertTrue(saver.checkForConversationBreak())
+        val second = EmbeddingClusterer.genericName(2)
+
+        fun after(change: () -> Unit): List<String?> {
+            change()
+            saver.speakerLabelsChanged()
+            return labels("Good morning")
+        }
+        assertEquals(listOf<String?>("Dana", second), after { voices.nameCluster(first, "Dana") })
+        assertEquals(listOf<String?>("Daniela", second), after { voices.renameClusters("Dana", "Daniela") })
+        voices.enroll("Rina", stranger(5))
+        assertEquals(listOf<String?>("Rina", second), after { voices.renameClusters("Daniela", "Rina") })
+        assertEquals(second, after { voices.forgetName("Rina") }.last())
+        assertFalse("Rina" in labels("Good morning"))
     }
 
     @Test

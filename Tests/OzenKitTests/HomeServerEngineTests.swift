@@ -711,6 +711,10 @@ struct HomeServerEngineTests {
         while clock.time < .seconds(60) {
             guard await clock.step(until: { await socket.isClosed }, when: { await socket.pings == 1 }) else { break }
         }
+        // An engine that never gave the connection up waits on a clock
+        // nobody moves now: without the end of the audio, which closes the
+        // connection, the wait below held the whole run for good.
+        feed.finish()
         let error = await ended.value
         if error == nil { Issue.record("the connection was kept") }
         #expect((error as? EngineUnavailability)?.kind == .homeServerUnreachable)
@@ -987,6 +991,30 @@ struct HomeServerEngineTests {
         #expect(await silent.isClosed)
         #expect(await engine(nil).checkAvailability(languageCode: "he").unavailability?.kind == .homeServerUnreachable)
         #expect(await engine(ScriptedSocket(helloReply: ready), address: "http://x").checkAvailability(languageCode: "he").unavailability?.kind == .homeServerUnreachable)
+    }
+
+    @Test("a phone that does not know what a slow computer says about dropped speech ignores it and keeps captioning", .timeLimit(.minutes(1)))
+    func slowComputerFramesAreIgnored() async throws {
+        let socket = ScriptedSocket(helloReply: ready)
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        var iterator = engine(socket).stream(languageCode: "he", audio: audio).makeAsyncIterator()
+        await socket.until { !$0.sentTexts.isEmpty }
+        await socket.deliver(text(0, "shalom", final: false))
+        await socket.deliver(#"{"type":"behind","seconds":24}"#)
+        await socket.deliver(#"{"type":"skipped","seconds":95,"end_s":102.0}"#)
+        await socket.deliver(text(0, "shalom", final: true))
+        await socket.deliver(text(1, "ma nishma", final: false))
+        await socket.deliver(#"{"type":"behind","seconds":0}"#)
+        await socket.deliver(text(1, "ma nishma savta", final: true))
+        var tokens: [TranscriptToken] = []
+        while tokens.count < 4, let token = try await iterator.next() { tokens.append(token) }
+        #expect(tokens.map(\.text) == ["shalom", "shalom", "ma nishma", "ma nishma savta"])
+        #expect(tokens.map(\.isFinal) == [false, true, false, true])
+        #expect(tokens.allSatisfy { !$0.isCutOff })
+        #expect(tokens[0].utteranceID == tokens[1].utteranceID && tokens[2].utteranceID == tokens[3].utteranceID)
+        #expect(tokens[1].utteranceID != tokens[2].utteranceID)
+        feed.finish()
+        await socket.close()
     }
 
     @Test("replies become tokens: one id per line, a new id for the next, an empty final keeps the words, the end closes cleanly", .timeLimit(.minutes(1)))

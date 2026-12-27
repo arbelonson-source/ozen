@@ -1,18 +1,14 @@
 package com.arbelonson.ozen
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Air
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ChildCare
-import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.DoorFront
 import androidx.compose.material.icons.rounded.FlashOn
@@ -20,27 +16,13 @@ import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hearing
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.LocalHospital
-import androidx.compose.material.icons.rounded.Microwave
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.PanTool
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Pets
-import androidx.compose.material.icons.rounded.Phone
-import androidx.compose.material.icons.rounded.Plumbing
-import androidx.compose.material.icons.rounded.SentimentSatisfied
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Sick
-import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material.icons.rounded.WaterDrop
-import androidx.compose.material.icons.rounded.Wc
-import androidx.compose.material.icons.rounded.WavingHand
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,13 +33,14 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.arbelonson.ozen.core.AlertVibration
@@ -67,10 +50,12 @@ import com.arbelonson.ozen.core.SoundEvent
 import com.arbelonson.ozen.core.SoundEventCatalog
 import com.arbelonson.ozen.core.SoundNearMisses
 import com.arbelonson.ozen.core.tr
+import com.arbelonson.ozen.ui.Chevron
 import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.SettingRow
 import com.arbelonson.ozen.ui.SettingSwitchRow
 import com.arbelonson.ozen.ui.SettingsGroup
+import com.arbelonson.ozen.ui.SettingsGroupScope
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -107,18 +92,19 @@ internal fun SoundAlertsScreen(
             item {
                 SettingSwitchRow(tr("התראות על צלילים", "Sound alerts"), preferences.isEnabled, { on -> onChange(preferences.copy(isEnabled = on)) }, icon = Icons.Rounded.NotificationsActive)
             }
-        }
-        if (preferences.isEnabled) {
-            SettingsGroup(dividerInset = 56.dp) {
+            if (preferences.isEnabled) {
                 item {
                     SettingRow(
                         tr("התראות על צלילים בלבד, בלי כתוביות", "Sound alerts only, without captions"),
                         modifier = Modifier.testTag("soundsOnlyButton"),
                         icon = Icons.Rounded.Hearing,
                         onClick = onSoundsOnly,
+                        trailing = { Chevron() },
                     )
                 }
             }
+        }
+        if (preferences.isEnabled) {
             Footnote(
                 tr(
                     "ללילה: הכתוביות נעצרות ומודל הדיבור משתחרר מהזיכרון, כך שפחות סביר שהטלפון יסגור את אוזן. ההתראות על צלילים ממשיכות לפעול.",
@@ -136,7 +122,7 @@ internal fun SoundAlertsScreen(
                 }
             }
         }
-        Footnote(SoundAlertsText.safetyNote(Localization.language))
+        SoundNotice(Icons.Rounded.Warning, SoundAlertsText.safetyNote(Localization.language))
         Footnote(
             tr(
                 "הזיהוי נעשה בטלפון בלבד, על אותו קול שמשמש לכתוביות. אותו צליל לא יופיע שוב במשך 20 שניות.",
@@ -146,11 +132,14 @@ internal fun SoundAlertsScreen(
         LetAlarmsThroughDoNotDisturb()
         CameraLightRows(preferences.isEnabled, flashLight, onFlashLight, onTryLight)
 
-        // Each kind of alert buzzes differently, which only helps once
-        // she knows which is which. A sample buzzes with its sound's
-        // importance, as the real alert does: an Emergency one buzzes as an
-        // alarm, which a silenced phone still lets through.
         SectionHeader(tr("הרטט של כל התראה", "How each alert feels"))
+        Footnote(
+            tr(
+                "כשהאפליקציה פתוחה, לכל סוג התראה רטט שונה, כך שאפשר לדעת מה קרה גם בלי להסתכל. הקישו כדי לנסות.",
+                "When the app is open, each kind of alert vibrates differently, so you can tell what happened without looking. Tap to feel it.",
+            ),
+        )
+        // Play each sample at its real importance, including an emergency on a silenced phone.
         val sounds = listOf(
             Triple(tr("חירום: אזעקה, גלאי עשן", "Emergency: alarm, smoke detector"), Icons.Rounded.LocalFireDepartment, SoundEvent.Importance.Critical),
             Triple(tr("חשוב: צלצול בדלת, דפיקה בדלת, בכי של תינוק", "Important: doorbell, knock at the door, baby crying"), Icons.Rounded.DoorFront, SoundEvent.Importance.High),
@@ -170,23 +159,33 @@ internal fun SoundAlertsScreen(
                 item { SettingRow(title, onClickLabel = feelLabel, icon = icon, onClick = { onFeel(vibration, null) }, trailing = feelIcon) }
             }
         }
-        Footnote(
-            tr(
-                "כשהאפליקציה פתוחה, לכל סוג התראה רטט שונה, כך שאפשר לדעת מה קרה גם בלי להסתכל. הקישו כדי לנסות.",
-                "When the app is open, each kind of alert vibrates differently, so you can tell what happened without looking. Tap to feel it.",
-            ),
-        )
 
+        val listed = SoundEventCatalog.listed.groupBy { it.importance }
         for (importance in SoundEvent.Importance.entries.reversed()) {
-            val events = SoundEventCatalog.listed.filter { it.importance == importance }
-            if (events.isEmpty()) continue
+            val events = listed[importance] ?: continue
             SectionHeader(soundGroupName(importance))
             val enabled = preferences.isEnabled && importance >= preferences.minimumImportance
-            if (!enabled) Footnote(SoundAlertsText.silencedGroupNote(preferences.isEnabled, soundFloorName(preferences.minimumImportance)))
+            if (!enabled) {
+                SoundNotice(
+                    Icons.Rounded.NotificationsOff,
+                    SoundAlertsText.silencedGroupNote(preferences.isEnabled, soundFloorName(preferences.minimumImportance)),
+                )
+            }
             SettingsGroup(dividerInset = 56.dp) {
                 for (event in events) soundRows(event, preferences, enabled, misses[event], onChange)
             }
         }
+    }
+}
+
+@Composable
+private fun SoundNotice(icon: ImageVector, message: String) {
+    Row(
+        modifier = Modifier.padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
+    ) {
+        Icon(icon, contentDescription = null, tint = cautionOrange(), modifier = Modifier.size(20.dp))
+        Text(message, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -285,7 +284,7 @@ private fun CameraLightRows(soundsOn: Boolean, on: Boolean, onChange: (Boolean) 
     )
 }
 
-private fun com.arbelonson.ozen.ui.SettingsGroupScope.soundRows(
+private fun SettingsGroupScope.soundRows(
     event: SoundEvent,
     preferences: SoundAlertPreferences,
     enabled: Boolean,
@@ -295,27 +294,28 @@ private fun com.arbelonson.ozen.ui.SettingsGroupScope.soundRows(
     val on = !preferences.isMuted(event.identifier)
     // Offered after a near miss, and kept while it is on: a sound marked
     // sensitive stops being a near miss, and if the lower floor then brings
-    // false alarms she needs the way back without turning the sound off.
+    // false alarms there must be a way back without turning the sound off.
     val sensitive = preferences.isSensitive(event.identifier)
     val offered = on && (nearMiss != null || sensitive)
     item {
         SettingSwitchRow(event.name, on, { onChange(preferences.withMuted(event.identifier, !it)) }, icon = soundIcon(event.systemImage), enabled = enabled)
-    }
-    if (offered) {
-        item {
-            Text(
-                if (nearMiss != null) {
-                    tr("נשמע ב־%1%, קצת חלש מדי", "Heard at %1%, a bit too faint", listOf("${(nearMiss.bestConfidence * 100).roundToInt()}"))
-                } else {
-                    tr("יש התראה גם על צליל חלש. הקישו כדי לבטל.", "Alerts on a faint sound too. Tap to undo.")
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 56.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+        if (offered) {
+            val label = tr("להתריע גם על צליל חלש יותר", "Alert on a fainter sound too")
+            val reason = if (nearMiss != null) {
+                tr("נשמע ב־%1%, קצת חלש מדי", "Heard at %1%, a bit too faint", listOf("${(nearMiss.bestConfidence * 100).roundToInt()}"))
+            } else {
+                tr("יש התראה גם על צליל חלש. הקישו כדי לבטל.", "Alerts on a faint sound too. Tap to undo.")
+            }
+            SettingSwitchRow(
+                label,
+                sensitive,
+                { onChange(preferences.withSensitive(event.identifier, it)) },
+                modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .semantics { contentDescription = "${event.name}, $label. $reason" },
+                icon = Icons.Rounded.GraphicEq,
+                subtitle = reason,
+                enabled = enabled,
             )
-        }
-        item {
-            SettingSwitchRow(tr("להתריע גם על צליל חלש יותר", "Alert on a fainter sound too"), sensitive, { onChange(preferences.withSensitive(event.identifier, it)) }, enabled = enabled)
         }
     }
 }

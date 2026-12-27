@@ -1,12 +1,21 @@
 import SwiftUI
 
-extension View {
-    @ViewBuilder
-    func pageSized() -> some View {
+private struct PageSizedSheet: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    func body(content: Content) -> some View {
+        let page = content
+            .presentationContentInteraction(textSize.isAccessibilitySize ? .resizes : .scrolls)
         if #available(iOS 18.0, *) {
-            presentationSizing(.page)
+            page.presentationSizing(.page)
         } else {
-            self
+            page
         }
+    }
+}
+
+extension View {
+    func pageSized() -> some View {
+        modifier(PageSizedSheet())
     }
 }
