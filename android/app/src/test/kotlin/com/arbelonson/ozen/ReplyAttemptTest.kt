@@ -3,6 +3,7 @@ package com.arbelonson.ozen
 import com.arbelonson.ozen.ReplyAttempt.Failure
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ReplyAttemptTest {
@@ -104,5 +105,24 @@ class ReplyAttemptTest {
         attempt.handedOver(listOf("a", "b"))
         attempt.started("old")
         assertEquals(Failure.Retry, attempt.failed("a"))
+    }
+
+    @Test
+    fun aReplyIsCutOffOnlyAfterTheEngineWasSilentTwiceInARow() {
+        val attempt = ReplyAttempt()
+        attempt.handedOver(listOf("a"))
+        assertFalse(attempt.cutOff(engineSpeaks = false))
+        assertFalse(attempt.cutOff(engineSpeaks = true))
+        assertFalse(attempt.cutOff(engineSpeaks = false))
+        assertTrue(attempt.cutOff(engineSpeaks = false))
+    }
+
+    @Test
+    fun handingTheReplyOverAgainStartsTheLooksAgain() {
+        val attempt = ReplyAttempt()
+        attempt.handedOver(listOf("a"))
+        attempt.cutOff(engineSpeaks = false)
+        attempt.handedOver(listOf("b"))
+        assertFalse(attempt.cutOff(engineSpeaks = false))
     }
 }

@@ -94,6 +94,20 @@ class PhoneVoiceDeviceTest {
         assertEquals(false, events.last())
     }
 
+    @Test
+    fun aReplyCutOffByTheSpeechEngineStoppingEndsByItself() {
+        val voice = connected()
+        var notSpoken = false
+        instrumentation.runOnMainSync {
+            voice.onNotSpoken = { notSpoken = true }
+            voice.speak("Please read this sentence aloud slowly. ".repeat(20).trim(), 0.5f)
+        }
+        assertTrue("never spoke", within(10_000) { voice.isSpeaking })
+        speechEngineStopped()
+        assertWithin(20_000, { "still speaking after the engine stopped" }) { !voice.isBusy && !voice.isSpeaking }
+        assertTrue("nothing said that the reply was cut off", notSpoken)
+    }
+
     // The phone's speech engine runs as an app of its own, tens of megabytes
     // held for as long as Ozen is connected to it: nothing connects it
     // before a reply or a screen that speaks needs it.

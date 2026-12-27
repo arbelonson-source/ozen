@@ -352,7 +352,7 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
         if (said == Said.Taken && made === connection) {
             reply.taken = true
             pending.remove(reply.holding)
-            if (pending.isEmpty()) quiet()
+            if (pending.isEmpty()) quiet() else watch(made, reply, generation)
             onHanded?.invoke(ids)
             return
         }
@@ -363,6 +363,30 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
             unsaid(reply)
             if (said == Said.Refused) onNotSpoken?.invoke()
         }
+    }
+
+    // An engine that is stopped or updated while it talks never says the
+    // reply ended, and captions wait for that word: it is asked now and then
+    // whether it still speaks. Two looks in a row, as it can be between two
+    // pieces of a longer reply at one of them.
+    private fun watch(made: Connection, reply: Reply, generation: Int) {
+        fun over() = reply !== current || reply.attempt.generation != generation || pending.isEmpty()
+        main.postDelayed({
+            if (over()) return@postDelayed
+            engineThread.execute {
+                val speaks = made.engine?.isSpeaking == true
+                main.post {
+                    if (over()) return@post
+                    if (reply.attempt.cutOff(speaks)) {
+                        pending.clear()
+                        quiet()
+                        onNotSpoken?.invoke()
+                    } else {
+                        watch(made, reply, generation)
+                    }
+                }
+            }
+        }, STILL_SPEAKING_MILLIS)
     }
 
     private enum class Said { Taken, Refused, NoVoice }
@@ -443,5 +467,7 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
 
         /** How long the engine stays connected once nothing needs it: a reply soon after is said at once. */
         const val IDLE_MILLIS = 20_000L
+
+        const val STILL_SPEAKING_MILLIS = 3_000L
     }
 }
