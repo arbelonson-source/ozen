@@ -416,9 +416,11 @@ shows the Android preview.
   text on deep blue and **Paper** uses dark text on warm cream. A check
   mark identifies the selection. At large text sizes the choices stack.
 - A light moves across the listening symbol until the first caption
-  appears. For a still symbol, turn on **Reduce Motion** on iPhone or
-  turn off animations on Android. A thin bar beside the unfinished line
-  shows which words can still change.
+  appears. **Yellow on black** stops the moving light. So do **Increase
+  Contrast** or **Reduce Transparency** on iPhone and higher system
+  contrast on Android 14 or later. To stop the transitions too, turn on
+  **Reduce Motion** on iPhone or turn off animations on Android.
+- A thin bar beside an unfinished line shows which words can still change.
 - On iPhone, **Hide keyboard** in **Say** keeps the draft reply and any
   new quick phrase you are editing.
 
