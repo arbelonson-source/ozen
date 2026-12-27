@@ -5051,20 +5051,14 @@ class CaptionPipeline(
         // takes them: a classifier slow for a few seconds is not a
         // microphone that stopped.
         val counted = source.onEach {
-            if (chosen) soundsOnlyChunks += 1
+            soundsOnlyChunks += 1
             soundsOnlySilence.heard(it, systemInterrupted)
         }
         fan = FlowAudioFanOut(
             scope,
             counted,
             count = 1,
-            onFailure = {
-                if (chosen) {
-                    soundsOnlyLost(fan, "the microphone failed")
-                } else if (runID == run) {
-                    stopListeningForSounds()
-                }
-            },
+            onFailure = { soundsOnlyLost(fan, "the microphone failed") },
         )
         fanOut = fan
         isListeningForSoundsOnly = true
@@ -5080,24 +5074,7 @@ class CaptionPipeline(
             if (runID != run || !isActive) return@launch
             statsData.soundDetectionRunning = false
         }
-        if (chosen) watchSoundsOnly(fan) else watchFallbackSilence(fan)
-    }
-
-    /**
-     * Sounds kept for while captions wait have no stall watch (captions try
-     * again and take the microphone over), but a microphone sending only
-     * zeros is told the same way as when sounds alone were chosen.
-     */
-    private fun watchFallbackSilence(fan: FlowAudioFanOut) {
-        soundsOnlySilence.reset()
-        soundsOnlyWatch?.cancel()
-        soundsOnlyWatch = scope.launch {
-            while (isActive) {
-                delay(SOUNDS_ONLY_STALL_CHECK_SECONDS.seconds)
-                if (fanOut !== fan) return@launch
-                soundsOnlyMicrophoneSilent = soundsOnlySilence.isSilent
-            }
-        }
+        watchSoundsOnly(fan)
     }
 
     /**
@@ -5133,11 +5110,11 @@ class CaptionPipeline(
     }
 
     private fun soundsOnlyLost(fan: FlowAudioFanOut, reason: String) {
-        if (fanOut !== fan || !soundsOnlyChosen) return
+        if (fanOut !== fan || !isListeningForSoundsOnly || systemInterrupted) return
         statsData.audioStalls += 1
         logEvent(PipelineEvent.Kind.Note("sounds only: $reason"))
         stopListeningForSounds()
-        retrySoundsOnly()
+        if (soundsOnlyChosen) retrySoundsOnly() else phase.failure?.let { restartMeanwhileSounds(it) }
     }
 
     /** See [SOUNDS_ONLY_RETRY_SECONDS]; a call holds the retries, and its end brings the sounds back. */

@@ -81,7 +81,10 @@ class CaptionPipelineUnexpectedErrorSoundsTest {
             val reason = pipeline.phase.failure
 
             pipeline.unexpectedError(Crash("somewhere else"))
-            testScheduler.advanceTimeBy(1_000_000)
+            repeat(500) {
+                audio.push(FloatArray(1_024) { 0.1f })
+                testScheduler.advanceTimeBy(2_000)
+            }
             testScheduler.runCurrent()
 
             assertEquals(before, audio.calls.toList())

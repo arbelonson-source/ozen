@@ -234,6 +234,57 @@ struct SoundsOnlyTests {
         }
     }
 
+    @Test("a stalled microphone during a caption wait is retried and eventually reported", .timeLimit(.minutes(1)))
+    func automaticSoundRetries() async throws {
+        let audio = FakeAudioCapturer()
+        let pipeline = CaptionPipeline(
+            audio: audio,
+            engineFactory: { FakeEngine(kind: $0.engine, availability: .unavailable(.modelLoadFailed, "test")) },
+            embedder: FakeEmbedder(), soundDetector: FakeSoundDetector(), recovery: .disabled,
+            audioWatchdog: AudioStallWatchdog(stallSeconds: 0.5), now: { 1_000 }
+        )
+        defer { pipeline.stop() }
+        pipeline.soundsOnlyRetryWait = { _ in }
+        let ticks = ManualTicks()
+        pipeline.soundsOnlyWatchSleep = { await ticks.sleep($0) }
+        await pipeline.start(settings: .default)
+        let waiting = pipeline.phase
+        try #require(waiting.failure != nil && pipeline.isListeningForSoundsOnly)
+        let starts = audio.calls.filter { $0 == "startCapture" }.count
+        try await Self.exhaustSoundRetries(pipeline, ticks: ticks)
+        #expect(audio.calls.filter { $0 == "startCapture" }.count == starts + CaptionPipeline.soundsOnlyRetrySeconds.count)
+        #expect(!pipeline.isListeningForSoundsOnly)
+        #expect(!pipeline.soundsOnlyChosen)
+        #expect(pipeline.phase == waiting)
+    }
+
+    @Test("a microphone lost while captions wait comes back without changing the caption failure", .timeLimit(.minutes(1)))
+    func automaticSoundCaptureLost() async throws {
+        let audio = FakeAudioCapturer()
+        let detector = FakeSoundDetector()
+        let pipeline = CaptionPipeline(
+            audio: audio,
+            engineFactory: { FakeEngine(kind: $0.engine, availability: .unavailable(.modelLoadFailed, "test")) },
+            embedder: FakeEmbedder(), soundDetector: detector, recovery: .disabled, audioWatchdog: .disabled
+        )
+        defer { pipeline.stop() }
+        pipeline.soundsOnlyRetryWait = { _ in }
+        await pipeline.start(settings: .default)
+        let waiting = pipeline.phase
+        let lost = try #require(audio.onCaptureLost)
+        let starts = audio.calls.filter { $0 == "startCapture" }.count
+        lost()
+        #expect(!pipeline.isListeningForSoundsOnly)
+        await Self.retriesSettled(pipeline)
+        #expect(audio.calls.filter { $0 == "startCapture" }.count == starts + 1)
+        lost()
+        #expect(!pipeline.soundsOnlyChosen)
+        #expect(pipeline.phase == waiting)
+        #expect(pipeline.isListeningForSoundsOnly)
+        detector.push(SoundObservation(identifier: "smoke_detector", confidence: 0.9, timestamp: 100))
+        #expect(await eventually { pipeline.soundAlerts.count == 1 })
+    }
+
     @Test("captions that stop until somebody acts keep listening for sounds", .timeLimit(.minutes(1)))
     func failuresThatWaitForThePerson() async {
         let cases: [(EngineUnavailability.Kind, TranscriptionEngineKind)] = [
@@ -517,7 +568,10 @@ struct SoundsOnlyTests {
         pipeline.soundsOnlyWatchSleep = { await ticks.sleep($0) }
         await pipeline.start(settings: .default)
         await pipeline.listenForSoundsOnly()
+        try await Self.exhaustSoundRetries(pipeline, ticks: ticks)
+    }
 
+    private static func exhaustSoundRetries(_ pipeline: CaptionPipeline, ticks: ManualTicks) async throws {
         for stall in 1...CaptionPipeline.soundsOnlyRetrySeconds.count + 1 {
             try #require(pipeline.isListeningForSoundsOnly, Comment(rawValue: "before stall \(stall)"))
             while pipeline.stats.audioStalls < stall {

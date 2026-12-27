@@ -518,6 +518,51 @@ class CaptionPipelineSoundsOnlyTest {
     }
 
     @Test
+    fun `a stalled microphone during a caption wait is retried and eventually reported`() = runTest {
+        val engine = FakeEngine(availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelLoadFailed, "test"))
+        val (pipeline, audio, _) = makePipeline(
+            engines = mapOf(TranscriptionEngineKind.WhisperKit to engine), soundDetector = FakeSoundDetector(),
+        )
+        pipeline.start(AppSettings.default)
+        val waiting = pipeline.phase
+        assertTrue(waiting is PipelinePhase.Failed && pipeline.isListeningForSoundsOnly)
+        val starts = audio.captures()
+        delay(11.minutes)
+        assertEquals(starts + CaptionPipeline.SOUNDS_ONLY_RETRY_SECONDS.size, audio.captures())
+        assertTrue(pipeline.soundsOnlyStoppedByItself)
+        assertFalse(pipeline.isListeningForSoundsOnly)
+        assertFalse(pipeline.soundsOnlyChosen)
+        assertEquals(waiting, pipeline.phase)
+        pipeline.stop()
+    }
+
+    @Test
+    fun `a lost microphone returns during a caption wait and a stale loss cannot close it`() = runTest {
+        val engine = FakeEngine(availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelLoadFailed, "test"))
+        val detector = FakeSoundDetector()
+        val (pipeline, audio, _) = makePipeline(
+            engines = mapOf(TranscriptionEngineKind.WhisperKit to engine), soundDetector = detector,
+        )
+        pipeline.start(AppSettings.default)
+        val waiting = pipeline.phase
+        val lost = checkNotNull(audio.onCaptureLost)
+        val starts = audio.captures()
+        lost()
+        assertFalse(pipeline.isListeningForSoundsOnly)
+        delay(2.seconds)
+        assertEquals(starts + 1, audio.captures())
+        lost()
+        assertFalse(pipeline.soundsOnlyChosen)
+        assertEquals(waiting, pipeline.phase)
+        assertTrue(pipeline.isListeningForSoundsOnly)
+        audio.push(chunk())
+        assertTrue(eventually { detector.chunksSeen > 0 })
+        detector.push(SoundObservation("smoke_detector", 0.9, 100.0))
+        assertTrue(eventually { pipeline.soundAlerts.any { it.event.identifier == "smoke_detector" } })
+        pipeline.stop()
+    }
+
+    @Test
     fun `captions that stop until somebody acts keep listening for sounds`() = runTest {
         val cases = listOf(
             EngineUnavailability.Kind.CloudKeyNeeded to TranscriptionEngineKind.Cloud,
