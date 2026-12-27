@@ -47,10 +47,11 @@ internal class CaptionPipelineVisibility {
     fun setSpeakerProfiles(profiles: List<SpeakerProfile>, size: Int? = null, threshold: Float = HiddenVoice.HIDDEN_FROM) {
         // A rename can replace the classifier's samples before a pending
         // final arrives. Never let it erase a match already made.
-        val matched = held.keys.filter { gate.decision(it, false, 0.0) == HiddenVoice.Line.HIDE }
+        fun matched(id: UUID) = gate.decision(id, held[id]?.line?.isSettled == true, 0.0) == HiddenVoice.Line.HIDE
+        val before = held.keys.filter(::matched)
         gate.setSpeakerProfiles(profiles, size, threshold)
-        for (id in matched) {
-            if (gate.decision(id, false, 0.0) != HiddenVoice.Line.HIDE) held[id]?.matchedBeforeEdit = true
+        for (id in before) {
+            if (!matched(id)) held[id]?.matchedBeforeEdit = true
         }
         if (!enabled) {
             voices.clear()
@@ -117,7 +118,7 @@ internal class CaptionPipelineVisibility {
         for (cluster in clusters) {
             if (cluster.name != null) continue
             val score = cosineSimilarity(embedding, cluster.centroid)
-            if (score >= HiddenVoice.SOMEONE_ELSE_BELOW && (other == null || score > other) && gate.isGuest(cluster.centroid)) {
+            if (score >= HiddenVoiceGate.COMPETING_FROM && (other == null || score > other) && gate.isGuest(cluster.centroid)) {
                 other = score
             }
         }

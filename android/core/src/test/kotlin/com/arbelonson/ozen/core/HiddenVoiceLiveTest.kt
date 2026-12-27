@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.core
 
 import java.util.UUID
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -11,10 +12,12 @@ class HiddenVoiceLiveTest {
     private val reader = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f))
     private val hidden = reader.copy(hidden = true)
 
-    private class Live(private val scope: TestScope) {
+    private class Live(private val scope: TestScope, embedder: SpeakerEmbedding = FakeEmbedder()) {
         private val engine = FakeEngine()
         private val audio = FakeAudioCapturer()
-        val pipeline = scope.captionPipeline(audio, { engine }, audioWatchdog = AudioStallWatchdog.disabled)
+        val pipeline = scope.captionPipeline(
+            audio, { engine }, embedder = embedder, audioWatchdog = AudioStallWatchdog.disabled,
+        )
         val shown = mutableListOf<TranscriptSegment>()
         val alerts = mutableListOf<TranscriptSegment>()
         private var id = UUID.randomUUID()
@@ -83,6 +86,48 @@ class HiddenVoiceLiveTest {
         live.words("Avi is coming tomorrow", final = true)
         live.waitMillis(5_000)
         live.assertNothingPublished()
+    }
+
+    @Test
+    fun `an expired reader partial with a marginal middle window stays hidden through its final`() = runTest {
+        fun voice(score: Float, shared: Float, axis: Int) = FloatArray(512).apply {
+            this[0] = score
+            this[1] = shared
+            this[axis] = sqrt(1f - score * score - shared * shared)
+        }
+        val voices = listOf(
+            voice(0.676f, 0.50f, 2), voice(0.345f, 0.45f, 3), voice(0.627f, 0.50f, 5),
+            voice(0f, 0f, 6),
+        ).iterator()
+        val live = Live(this, object : SpeakerEmbedding {
+            override val embeddingLength = 512
+            override fun embed(samples: FloatArray, sampleRate: Double) = voices.next()
+        })
+        live.start(hidden.copy(embedding = reader.embedding.copyOf(512)))
+        // The first words arrive as the first 1.5 s window closes.
+        live.waitMillis(1_500)
+        live.words("Avi is coming")
+        live.window(0.5f)
+        repeat(2) {
+            live.waitMillis(1_500)
+            live.window(0.5f)
+        }
+        live.waitMillis(1_000)
+        live.assertNothingPublished()
+        live.words("Avi is coming tomorrow", final = true)
+        live.assertNothingPublished()
+        assertTrue(live.pipeline.pendingLineIDs().isEmpty())
+
+        live.words("Ask Avi")
+        live.waitMillis(1_500)
+        live.window(-0.5f)
+        live.words("Ask Avi about the train", final = true)
+        assertTrue(!voices.hasNext())
+        val guest = live.pipeline.segments.single()
+        assertEquals("Ask Avi about the train", guest.text)
+        assertTrue(guest.isSettled)
+        assertEquals(listOf(guest.id), live.shown.map { it.id }.distinct())
+        assertEquals(guest.id, live.alerts.single().id)
     }
 
     @Test

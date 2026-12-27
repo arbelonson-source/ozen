@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.core
 
 import java.util.UUID
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -76,6 +77,113 @@ class HiddenVoiceGateTest {
         repeat(2) { gate.heard(line, possible) }
         assertFalse(gate.hasReaderEvidence(line))
         assertEquals(HiddenVoice.Line.UNSURE, gate.decision(line, true, 1.0))
+    }
+
+    @Test
+    fun twoClearWindowsConfirmAMarginalSyllableAndAWeakerEnding() {
+        gate.setSpeakerProfiles(listOf(savedReader))
+        hear(line, first, dip)
+        assertEquals(HiddenVoice.Line.UNSURE, gate.decision(line, false, 4.0))
+        hear(line, second, ending)
+        assertEquals(HiddenVoice.Line.UNSURE, gate.decision(line, false, 6.0))
+        hear(reply, first, dip, second)
+        assertEquals(HiddenVoice.Line.HIDE, gate.decision(line, true, 6.0))
+        assertEquals(HiddenVoice.Line.HIDE, gate.decision(reply, true, 4.5))
+    }
+
+    @Test
+    fun aShortDifferentVoiceIsNotOverruledByTwoClearReaderWindows() {
+        gate.setSpeakerProfiles(listOf(savedReader))
+        hear(line, first, voice(0.25f, 0.45f, 3))
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(line, false, 4.0))
+        hear(line, second)
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(line, true, 4.5))
+    }
+
+    @Test
+    fun aGuestBetweenReaderWindowsOrAChangeAtTheEdgeStillShows() {
+        gate.setSpeakerProfiles(listOf(savedReader))
+        hear(line, first, visitor, second)
+        hear(reply, first, second, dip)
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(line, true, 4.5))
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(reply, true, 4.5))
+    }
+
+    @Test
+    fun aWeakWindowMustFitTheClearWindowsAndTheWholeTurnMustMatch() {
+        gate.setSpeakerProfiles(listOf(savedReader))
+        // The first turn scores 0.711 overall but its dip disagrees with both clear windows.
+        // The second has a consistent ending but scores only 0.647 overall.
+        hear(line, first, voice(0.345f, 0f, 3), second, ending)
+        hear(reply, first, dip, second, voice(0.386f, 0.64f, 4))
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(line, true, 6.0))
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(reply, true, 6.0))
+    }
+
+    @Test
+    fun savedAndUnnamedCompetitorsKeepTheLineVisible() {
+        val visible = SpeakerProfile(name = "Visitor", embedding = voice(0f, 0f, 3))
+        gate.setSpeakerProfiles(listOf(savedReader, visible))
+        hear(line, first, dip, second, ending)
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(line, true, 6.0))
+
+        gate.setSpeakerProfiles(listOf(savedReader))
+        gate.heard(line, first, unnamed = 0.35f)
+        hear(line, dip, second, ending)
+        gate.heard(reply, first)
+        gate.heard(reply, dip, unnamed = 0.20f)
+        hear(reply, second, ending)
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(line, true, 6.0))
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(reply, true, 6.0))
+    }
+
+    @Test
+    fun matchesToDifferentHiddenPrintsCannotOverrideAGuestWindow() {
+        val other = SpeakerProfile(name = "Other", embedding = voice(0f, 0f, 5), hidden = true)
+        gate.setSpeakerProfiles(listOf(savedReader, other))
+        val firstReader = voice(0.85f, 0.45f, 2)
+        val otherReader = voice(0.49f, 0.50f, 5)
+        hear(line, firstReader, dip, otherReader)
+        hear(reply, firstReader, otherReader)
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(line, true, 4.5))
+        assertEquals(HiddenVoice.Line.HIDE, gate.decision(reply, true, 3.0))
+    }
+
+    @Test
+    fun aProfileChangeBreaksTheSequenceUsedToCheckAMarginalWindow() {
+        gate.setSpeakerProfiles(listOf(savedReader))
+        gate.heard(line, first)
+        gate.setSpeakerProfiles(listOf(savedReader, SpeakerProfile(name = "Visitor", embedding = visitor)))
+        hear(line, dip, second, ending)
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(line, true, 6.0))
+    }
+
+    @Test
+    fun neitherHalfOfASplitUsesTheEarlierWholeTurn() {
+        gate.setSpeakerProfiles(listOf(savedReader))
+        hear(line, first, dip, second, ending)
+        hear(reply, first, dip, second)
+        gate.split(line, reply, 1)
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(line, true, 4.5))
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(reply, true, 6.0))
+    }
+
+    // Unit vectors with a known cosine to the saved reader and a shared second component.
+    private fun voice(score: Float, shared: Float, axis: Int) = FloatArray(512).apply {
+        this[0] = score
+        this[1] = shared
+        this[axis] = sqrt(1f - score * score - shared * shared)
+    }
+
+    private val savedReader = profile.copy(embedding = reader.copyOf(512))
+    private val first = voice(0.68f, 0.50f, 2)
+    private val dip = voice(0.345f, 0.45f, 3)
+    private val second = voice(0.68f, 0.50f, 5)
+    private val ending = voice(0.386f, 0.48f, 4)
+    private val visitor = voice(0f, 0f, 6)
+
+    private fun hear(id: UUID, vararg voices: FloatArray) {
+        for (voice in voices) gate.heard(id, voice)
     }
 
     @Test
