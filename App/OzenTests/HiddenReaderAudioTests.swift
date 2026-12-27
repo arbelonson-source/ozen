@@ -8,6 +8,17 @@ import Testing
 struct HiddenReaderAudioTests {
     @Test("Only the guest reaches captions and name alerts for the same words", arguments: [true, false])
     func readerAndGuest(reader: Bool) async throws {
+        try await Self.check([reader ? .reader : .guest])
+    }
+
+    @Test("The guest can repeat the same words after a hidden reader without losing a caption or alert")
+    func returningGuest() async throws {
+        try await Self.check([.guest, .reader, .guest])
+    }
+
+    private enum Voice: Equatable, Sendable { case reader, guest }
+
+    private static func check(_ turns: [Voice]) async throws {
         let embedder = try #require(CAMPlusPlusSpeakerEmbedder())
         let fixture = try SpeakerFixtureLoading.load()
         try #require(fixture.sampleRate == 16_000)
@@ -27,13 +38,12 @@ struct HiddenReaderAudioTests {
             return SpeakerProfile(name: "Reader", embedding: voice, hidden: true)
         }
         settings.keywordAlerts = [KeywordAlert(phrase: "Dana")]
-        let windows = reader ? [first, second] : [guest, guest]
-        try await Self.replay(windows, embedder: embedder, settings: settings, reader: reader)
+        try await replay(turns, reader: [first, second], guest: guest, embedder: embedder, settings: settings)
     }
 
     @MainActor
-    private static func replay(_ windows: [[Float]], embedder: CAMPlusPlusSpeakerEmbedder,
-                               settings: AppSettings, reader: Bool) async throws {
+    private static func replay(_ turns: [Voice], reader: [[Float]], guest: [Float],
+                               embedder: CAMPlusPlusSpeakerEmbedder, settings: AppSettings) async throws {
         let audio = FakeAudioCapturer()
         let engine = FakeEngine()
         let clock = TestClock()
@@ -44,13 +54,23 @@ struct HiddenReaderAudioTests {
         for profile in settings.speakerProfiles { pipeline.enroll(profile: profile) }
         await pipeline.start(settings: settings)
         defer { if pipeline.phase != .idle { pipeline.stop() } }
-        var shown: [String] = []
-        var alerts: [String] = []
+        let words = "Dana is coming tomorrow"
+        var guests: [UUID] = []
+        var shown: [UUID] = []
+        var alerts: [UUID] = []
         pipeline.onCaptionsChanged = { [weak pipeline] in
-            shown.append(contentsOf: pipeline?.segments.map(\.text) ?? [])
+            let lines = pipeline?.segments ?? []
+            let ids = lines.map(\.id)
+            #expect(ids == shown || ids == guests)
+            #expect(lines.allSatisfy { $0.isCommitted && $0.text == words })
+            shown = ids
         }
-        pipeline.onKeywordHits = { _, line in alerts.append(line.text) }
-        if reader {
+        pipeline.onKeywordHits = { hits, line in
+            #expect(hits.map(\.segmentID) == [line.id])
+            #expect(line.text == words)
+            alerts.append(line.id)
+        }
+        if turns == [.reader] {
             withObservationTracking {
                 _ = pipeline.segments
                 _ = pipeline.keywordHits
@@ -59,33 +79,38 @@ struct HiddenReaderAudioTests {
             }
         }
 
-        let id = UUID()
-        let words = "Dana is coming tomorrow"
-        engine.emit(token(id, "Dana is", at: clock.now))
-        engine.emit(TranscriptToken(
-            utteranceID: id, text: words, isFinal: true, timestamp: clock.now,
-            speechStartSample: 0, speechEndSample: 48_000
-        ))
-        try #require(await eventually { pipeline.stats.tokensReceived == 2 })
-        #expect(shown.isEmpty && alerts.isEmpty)
-        #expect(pipeline.segments.isEmpty)
+        @MainActor func checkGuests() {
+            #expect(pipeline.segments.map(\.id) == guests)
+            #expect(pipeline.segments.allSatisfy { $0.isCommitted && $0.text == words })
+            #expect(pipeline.committedLineCount == guests.count)
+            #expect(pipeline.keywordHits.map(\.segmentID) == guests)
+            #expect(shown == guests)
+            #expect(alerts == guests)
+        }
 
-        let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
-        for window in windows { audio.push(window) }
-        try #require(await eventually {
-            pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + windows.count
-        })
-        let expected = reader ? [] : [words]
-        #expect(pipeline.segments.map(\.text) == expected)
-        #expect(pipeline.committedLineCount == expected.count)
+        for (turn, voice) in turns.enumerated() {
+            let id = UUID()
+            engine.emit(token(id, "Dana is", at: clock.now))
+            engine.emit(TranscriptToken(
+                utteranceID: id, text: words, isFinal: true, timestamp: clock.now,
+                speechStartSample: turn * 48_000, speechEndSample: (turn + 1) * 48_000
+            ))
+            try #require(await eventually { pipeline.stats.tokensReceived == (turn + 1) * 2 })
+            checkGuests()
+
+            if voice == .guest { guests.append(id) }
+            let windows = voice == .reader ? reader : [guest, guest]
+            let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
+            for window in windows { audio.push(window) }
+            try #require(await eventually {
+                pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + windows.count
+            })
+            checkGuests()
+            clock.advance(3)
+        }
         clock.advance(HiddenVoice.longestWait * 2)
         pipeline.commitStaleSegments()
         pipeline.stop()
-        #expect(pipeline.segments.map(\.text) == expected)
-        #expect(pipeline.committedLineCount == expected.count)
-        #expect(pipeline.keywordHits.count == expected.count)
-        #expect(shown.allSatisfy { expected.contains($0) })
-        #expect(shown.last == expected.last)
-        #expect(alerts == expected)
+        checkGuests()
     }
 }
