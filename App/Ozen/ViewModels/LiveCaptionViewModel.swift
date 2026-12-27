@@ -935,7 +935,10 @@ public final class LiveCaptionViewModel {
             spokenLanguage: (pipeline.activeSettings ?? settings).spokenLanguage,
             homeServerAddress: (pipeline.activeSettings ?? settings).homeServerAddress
         )
-        if let update = stoppedCaptions.update(for: cause, appIsActive: isAppActive, isEnabled: settings.notifyWhenInBackground, soundAlertsMeantToRun: pipeline.soundAlertsMeantToRun) {
+        if let update = stoppedCaptions.update(
+            for: cause, appIsActive: isAppActive, isEnabled: settings.notifyWhenInBackground,
+            soundAlertsMeantToRun: pipeline.soundAlertsMeantToRun, starting: pipeline.phase.isTransitioning
+        ) {
             apply(update)
         }
         updateListeningRecord(stopped: cause)
