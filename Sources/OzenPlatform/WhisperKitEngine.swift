@@ -737,7 +737,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     avgLogprob: Self.averageLogprob(of: $0, specialTokenBegin: specialTokenBegin) ?? $0.avgLogprob,
                     compressionRatio: $0.compressionRatio,
                     uncertainWords: Self.uncertainWords(in: $0, tokenizer: wordTokenizer),
-                    temperature: $0.temperature
+                    temperature: $0.temperature,
+                    scoredOverTokens: true
                 )
             }
             // A live pass that used all its room was looping on one sound
@@ -760,6 +761,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             // content that never reaches the screen.
             let acceptedSegments = pass.segments
             let text = pass.text
+            if isFinal { DroppedLines.shared.add(pass.dropped) }
             let confidence = CaptionConfidence.whisperConfidence(of: acceptedSegments)
             if InferencePlacementPlan.countsTowardModelFit(loadedPlacement) {
                 tally.recordSegments(seen: summaries.count, accepted: acceptedSegments.count)

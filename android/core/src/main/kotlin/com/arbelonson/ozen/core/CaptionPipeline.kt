@@ -3066,7 +3066,7 @@ class CaptionPipeline(
         // still must not swallow a true final: the words already shown
         // are good, so commit them now instead of leaving the line
         // "still settling" until the stale-commit safety net catches up.
-        if (!silencePhraseGuard.admits(token.copy(text = heardText), now())) {
+        if (!silencePhraseGuard.admits(token.copy(text = heardText), now(), hasPreview = isKnown)) {
             if (token.isFinal) commitWithoutNewWords(token.utteranceID)
             return
         }
@@ -3738,7 +3738,7 @@ class CaptionPipeline(
      * this to be resent, not just the plain vocabulary list changing.
      */
     private fun primedVocabulary(userVocabulary: List<String>): List<String> =
-        VocabularyHints.combining(userVocabulary, keywordMatcher.alerts)
+        VocabularyHints.combining(userVocabulary, keywordMatcher.alerts).also(silencePhraseGuard::setListedWords)
 
     private fun trackDownload(progress: EnginePreparationProgress, time: Double) {
         downloadQuiet?.cancel()

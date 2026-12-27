@@ -487,6 +487,29 @@ class HomeServerEngineTest {
     }
 
     @Test
+    fun countedPreview() = runTest {
+        val dropped = DroppedLines()
+        val socket = socket(READY, afterEnd = listOf(scriptedText(0, "תודה שצפיתם", final = true)))
+        val engine = HomeServerEngine(
+            address = "10.0.0.5",
+            token = { "1234" },
+            connector = ScriptedConnector(socket),
+            droppedLines = dropped,
+        )
+        val feed = AudioFeed()
+        val collected = collecting(engine.stream("he", feed.flow))
+        assertTrue(waitUntil { socket.sentTexts.isNotEmpty() })
+        socket.deliver(scriptedText(0, "שלום", final = false))
+        assertTrue(waitUntil { collected.tokens.size == 1 })
+        feed.finish()
+        collected.job.join()
+        assertNull(collected.error)
+        assertEquals(listOf("שלום", "שלום"), collected.tokens.map { it.text })
+        assertTrue(collected.tokens.last().isFinal)
+        assertEquals(DroppedLines().summary, dropped.summary)
+    }
+
+    @Test
     fun `a phone that does not know what a slow computer says about dropped speech ignores it and keeps captioning`() = runTest {
         val socket = socket(READY)
         val feed = AudioFeed()
@@ -588,6 +611,21 @@ class HomeServerEngineTest {
         collected.job.join()
         assertNull(collected.error)
         assertEquals(listOf("תודה רבה, אבי", "תודה"), collected.tokens.map { it.text })
+    }
+
+    @Test
+    fun `two listed words called in the list's order are a line from the home computer too, unless the model was unsure`() = runTest {
+        val socket = socket(READY)
+        val server = engine(socket)
+        server.setVocabulary(listOf("דנה", "הצילו"))
+        val feed = AudioFeed()
+        val collected = collecting(server.stream("he", feed.flow))
+        waitUntil(2.0) { socket.sentTexts.isNotEmpty() }
+        socket.deliver("""{"type":"text","utterance":0,"text":"דנה, הצילו.","final":true,"segments":[{"text":"דנה, הצילו.","no_speech":0.0,"logprob":-1.1,"compression":1.0}]}""")
+        socket.deliver("""{"type":"text","utterance":1,"text":"דנה, הצילו!","final":true,"segments":[{"text":"דנה, הצילו!","no_speech":0.0,"logprob":-0.2,"compression":1.0}]}""")
+        feed.finish()
+        collected.job.join()
+        assertEquals(listOf("דנה, הצילו!"), collected.tokens.map { it.text })
     }
 
     @Test

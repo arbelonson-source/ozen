@@ -1048,6 +1048,23 @@ struct HomeServerEngineTests {
         #expect(await socket.sentTexts.first?.contains(#""purpose":"captions""#) == true)
     }
 
+    @Test("the home computer keeps a preview without counting a lost line", .timeLimit(.minutes(1)))
+    func countedPreview() async throws {
+        let dropped = DroppedLines()
+        let socket = ScriptedSocket(helloReply: ready, afterEnd: [text(0, "תודה שצפיתם", final: true)])
+        let engine = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), droppedLines: dropped)
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        var iterator = engine.stream(languageCode: "he", audio: audio).makeAsyncIterator()
+        await socket.until { !$0.sentTexts.isEmpty }
+        await socket.deliver(text(0, "שלום", final: false))
+        #expect(try await iterator.next()?.text == "שלום")
+        feed.finish()
+        let kept = try #require(try await iterator.next())
+        #expect(kept.isFinal && kept.text == "שלום")
+        #expect(try await iterator.next() == nil)
+        #expect(dropped.summary == DroppedLines().summary)
+    }
+
     @Test("after a long conversation, a late frame for a line just finished still isn't shown again", .timeLimit(.minutes(1)))
     func lateFrameAfterManyLines() async throws {
         let socket = ScriptedSocket(helloReply: ready)
@@ -1138,6 +1155,21 @@ struct HomeServerEngineTests {
         await socket.deliver(text(4, "תודה", final: true))
         feed.finish()
         #expect(try await iterator.next()?.text == "תודה")
+        #expect(try await iterator.next() == nil)
+    }
+
+    @Test("two listed words called in the list's order are a line from the home computer too, unless the model was unsure", .timeLimit(.minutes(1)))
+    func listedWordsCalled() async throws {
+        let socket = ScriptedSocket(helloReply: ready)
+        let server = engine(socket)
+        await server.setVocabulary(["דנה", "הצילו"])
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        var iterator = server.stream(languageCode: "he", audio: audio).makeAsyncIterator()
+        await socket.until { !$0.sentTexts.isEmpty }
+        await socket.deliver(#"{"type":"text","utterance":0,"text":"דנה, הצילו.","final":true,"segments":[{"text":"דנה, הצילו.","no_speech":0.0,"logprob":-1.1,"compression":1.0}]}"#)
+        await socket.deliver(#"{"type":"text","utterance":1,"text":"דנה, הצילו!","final":true,"segments":[{"text":"דנה, הצילו!","no_speech":0.0,"logprob":-0.2,"compression":1.0}]}"#)
+        #expect(try await iterator.next()?.text == "דנה, הצילו!")
+        feed.finish()
         #expect(try await iterator.next() == nil)
     }
 
