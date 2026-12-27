@@ -26,18 +26,18 @@ struct FixWordSheet: View {
     /// Picking a word moves typing to the replacement, which may be
     /// below the visible part of the form at large text sizes.
     @FocusState private var focus: WordFixField.Kind?
+    @State private var revealedPreview = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var heightClass
 
     /// As on Android: a comma or full stop after a word stays off its tile,
     /// and a name's ending geresh stays on it and in what Save keeps.
     private var words: [String] { WordFixes.wordsOf(text) }
     private var fix: WordFix { WordFix(heard: heard, written: written) }
 
-    var body: some View {
-        let feedback = WordFixFeedback(line: text, fix: fix, fixes: fixes)
-        let keeps = always && feedback.keepNote == nil
-        NavigationStack {
+    private func correctionForm(_ feedback: WordFixFeedback, keeps: Bool) -> some View {
+        ScrollViewReader { proxy in
             Form {
                 Section {
                     FixWordFlow {
@@ -57,6 +57,7 @@ struct FixWordSheet: View {
                 Section {
                     WordFixField(title: tr("או הקלידו את המילה השגויה", "Or type the wrong word"), text: $heard, kind: .heard, focus: $focus)
                     WordFixField(title: tr("איך זה צריך להיכתב", "How it should be written"), text: $written, kind: .written, focus: $focus)
+                        .id(WordFixField.Kind.written)
                     correctionStatus(feedback)
                 }
                 Section {
@@ -74,34 +75,48 @@ struct FixWordSheet: View {
                             .foregroundStyle(.readable(.secondary))
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if refused == nil, let preview = feedback.preview {
-                        WordFixPreview(text: preview, languageCode: languageCode)
-                    }
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(tr("תיקון מילה", "Fix a word"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(tr("שמירה", "Save")) {
-                        let result = onSave(feedback.fix, keeps)
-                        if let note = result.note {
-                            focus = nil
-                            refused = result
-                            Announcement.post(note)
-                        } else {
-                            Announcement.post(tr("השורה תוקנה", "Line fixed"))
-                            dismiss()
-                        }
-                    }
-                    .disabled(!feedback.canSave)
-                    .accessibilityHint(feedback.problem ?? feedback.prompt ?? "")
-                }
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(tr("ביטול", "Cancel")) { dismiss() }
-                }
+            .onChange(of: focus) { _, field in
+                if field != .written { revealedPreview = false }
             }
+            .onChange(of: focus == .written && feedback.preview != nil && refused == nil) { _, ready in
+                guard ready, !revealedPreview else { return }
+                guard heightClass != .compact || !typeSize.isAccessibilitySize else { return }
+                revealedPreview = true
+                proxy.scrollTo(WordFixField.Kind.written, anchor: .top)
+            }
+        }
+    }
+
+    var body: some View {
+        let feedback = WordFixFeedback(line: text, fix: fix, fixes: fixes)
+        let keeps = always && feedback.keepNote == nil
+        NavigationStack {
+            correctionForm(feedback, keeps: keeps)
+                .navigationTitle(tr("תיקון מילה", "Fix a word"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(tr("שמירה", "Save")) {
+                            let result = onSave(feedback.fix, keeps)
+                            if let note = result.note {
+                                focus = nil
+                                refused = result
+                                Announcement.post(note)
+                            } else {
+                                Announcement.post(tr("השורה תוקנה", "Line fixed"))
+                                dismiss()
+                            }
+                        }
+                        .disabled(!feedback.canSave)
+                        .accessibilityHint(feedback.problem ?? feedback.prompt ?? "")
+                    }
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(tr("ביטול", "Cancel")) { dismiss() }
+                    }
+                }
         }
         // Typed text that no longer matches the picked words takes over,
         // so no word still reads as selected while another is fixed.
@@ -121,6 +136,8 @@ struct FixWordSheet: View {
         if let note = refused?.note {
             WordFixWarning(note: note)
                 .accessibilityIdentifier("fixWordNotSaved")
+        } else if let preview = feedback.preview {
+            WordFixPreview(text: preview, languageCode: languageCode)
         } else if let problem = feedback.problem {
             WordFixWarning(note: problem)
         } else if let prompt = feedback.prompt {
