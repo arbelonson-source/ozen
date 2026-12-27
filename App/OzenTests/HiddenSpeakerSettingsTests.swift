@@ -109,6 +109,7 @@ struct HiddenSpeakerSettingsTests {
         let names = switch edit {
         case .visibleGuestTakesName: ["dana 1.m4a"]
         case .unknownNameClaimed: ["dana.wav"]
+        case .renameVisible: ["Dana.wav", "Dana 2.wav", "dana 3.wav"]
         default: ["Dana.wav", "dana 2.wav"]
         }
         let urls = names.map { file.deletingLastPathComponent().appendingPathComponent($0) }
@@ -147,10 +148,10 @@ struct HiddenSpeakerSettingsTests {
             #expect(result.unusable == names)
             #expect(saved.count == 1)
         } else if edit == .renameVisible {
-            #expect(result.added == ["Dana": 1, "dana": 1])
+            #expect(result.added == ["Dana": 2, "dana": 1])
             #expect(result.unusable.isEmpty)
-            #expect(saved.map(\.name) == ["Reader", "Guest", "Dana", "dana"])
-            #expect(saved.map(\.hidden) == [false, false, false, false])
+            #expect(saved.map(\.name) == ["Reader", "Guest", "Dana", "Dana", "dana"])
+            #expect(saved.allSatisfy { !$0.hidden })
         } else if edit == .visibleGuestTakesName {
             #expect(result.added == ["Reader": 1])
             #expect(result.unusable.isEmpty)

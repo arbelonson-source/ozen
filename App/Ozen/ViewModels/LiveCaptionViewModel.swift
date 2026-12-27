@@ -2986,10 +2986,11 @@ public final class LiveCaptionViewModel {
                 result.unusable.append(fileName)
                 continue
             }
-            // A speaker added by the first file can be hidden and renamed
-            // while the next recording of the same person is loading.
-            if original == nil || (original?.name != name && saved.name == name) {
-                speakers += SavedSpeaker.grouping([saved])
+            // A rename can free the file's name while it loads. Later
+            // files should follow the group that received this recording.
+            if saved.name == name {
+                speakers.removeAll { $0.name == name }
+                speakers += recordingSpeakers.filter { $0.name == name }
             }
             imported.insert(saved.id)
             result.added[saved.name, default: 0] += 1
