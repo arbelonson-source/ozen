@@ -90,6 +90,8 @@ internal class HiddenVoiceGate {
         return HiddenVoice.Window.HIDDEN in line && HiddenVoice.Window.SOMEONE_ELSE !in line
     }
 
+    fun mayMatchReader(id: UUID): Boolean = samples[id]?.any { it.window == HiddenVoice.Window.HIDDEN } == true
+
     fun decision(id: UUID, ended: Boolean, waited: Double): HiddenVoice.Line {
         if (!enabled) return HiddenVoice.Line.SHOW
         val votes = windows[id].orEmpty()
@@ -98,7 +100,7 @@ internal class HiddenVoiceGate {
         if (answer == HiddenVoice.Line.HIDE) return answer
         // A marginal syllable can still be followed by a clear reader
         // match or a guest. Don't publish the partial and lose its evidence.
-        if (!ended && waited >= HiddenVoice.LONGEST_WAIT && HiddenVoice.Window.HIDDEN in votes) return HiddenVoice.Line.UNSURE
+        if (!ended && waited >= HiddenVoice.LONGEST_WAIT && mayMatchReader(id)) return HiddenVoice.Line.UNSURE
         if (ended && turn.size >= 3 && confirmsReader(turn)) return HiddenVoice.Line.HIDE
         return answer
     }
