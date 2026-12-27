@@ -12,7 +12,9 @@ For Hebrew the fair score already read number words up to 9999, so the numbers s
 
 ## Result
 
-Today a finished line reads its own length plus 5 s with Ozen Hebrew, Small and Base, and at least 15 s with Turbo and the ivrit.ai file ([after the stale-window fix](#after-the-stale-window-fix-ozen-hebrew-drops-the-minimum), 2026-12-09). The Ozen Hebrew model scores 22.8% fair / 24.7% literal here. Everything else on this page is history: the table and the sections up to D32 describe the app before 2026-12-08, and D32 and D35 describe the 15 s minimum as it was decided then, before whisper.cpp was patched.
+The [nightly baseline](#the-nightly-guard) for Ozen Hebrew is **20.4% fair / 22.4% literal** on these 36 clips. It comes from the emulator run on [quiet sentence endings](#quiet-sentence-endings-2026-12-10) on 2026-12-10. The [2026-12-09 run](#after-the-stale-window-fix-ozen-hebrew-drops-the-minimum) scored 22.8% fair / 24.7% literal. After the patch, the engine used the line's own length plus 5 s for Ozen Hebrew, Small and Base, with a 15 s minimum for Turbo and the ivrit.ai file.
+
+The table below and the sections up to D32 describe the app before 2026-12-08. D32 and D35 describe the 15 s minimum before the whisper.cpp patch.
 
 | pipeline | fair WER | literal WER |
 |---|---|---|
@@ -283,7 +285,7 @@ What this does not show: no real room or phone was recorded. A room above the fl
 
 ## The nightly guard
 
-No change should quietly make Android's captions less accurate. `.github/workflows/android-wer-nightly.yml` runs at 04:17 UTC every night (and by hand from the Actions tab, "Nightly guards"), two hours after the device tests of `android-device-tests.yml`, on its own GitHub-hosted runner and emulator, so the two never compete for one. It builds the app, puts the Ozen Hebrew model and the 36 clips of this page on the emulator, runs `WerBaselineDeviceTest#ozen` (the whole app pipeline with its defaults, as shipped), scores the result with `wer.py` and compares it with `scripts/model-release/wer-baseline.json` through `scripts/model-release/wer_guard.py`. The step fails when:
+The [Nightly guards workflow](../.github/workflows/android-wer-nightly.yml) is scheduled for 04:17 UTC, two hours after the Android device tests. It has its own GitHub-hosted runner and emulator. You can also run it from the Actions tab. It builds the selected revision from source, puts the Ozen Hebrew model and the 36 clips on the emulator, and runs `WerBaselineDeviceTest#ozen` with the on-device engine's default settings. It scores the result with `wer.py` and compares it with [the baseline](../scripts/model-release/wer-baseline.json) through `scripts/model-release/wer_guard.py`. The step fails when
 
 - the fair words-wrong score rose by 2.0 points or more over the baseline (11 more wrong words of 519), or
 - a clip has no result (the run never got to it, or a test crashed), or
@@ -302,26 +304,33 @@ Baseline (`scripts/model-release/wer-baseline.json`, 2026-12-10, `416f98bef`, bu
 
 Only for a change whose effect on the words-wrong score was measured and reviewed: a new Hebrew model file, a change to the engine's windows, filter or pauses, or to the scoring in `wer.py` (which also changes the clip counts the guard checks). A drop of 2.0 points or more is never "updated away" to make a run green: find the change that did it, or measure and review it as a deliberate trade, and say so in the pull request.
 
-1. Run the same step on the change's branch: dispatch "Nightly guards" on it, or on a builder laptop `remote.sh -H builder-48gb -g android/app/build/wer -- /home/shrek/ozen-tools/env env OZEN_WER_CLIPS=<clips> WER_TESTS=com.arbelonson.ozen.whisper.WerBaselineDeviceTest#ozen STALL_MINUTES=100 bash scripts/model-release/android-wer.sh 120` (one emulator per laptop; look first).
-2. Write the new baseline from that run's output:
+1. Run “Nightly guards” on the change's branch and extract the `wer` directory from `android-wer-results` into `android/app/build/`. Alternatively, with `remote.sh` on your path and the 36 clips already on the builder, check that its test emulator is free and run this from the repository root. The runner uninstalls Ozen and its tests from the emulator, removing their data.
+
+       remote.sh -H builder-48gb -g android/app/build/wer -- \
+           /home/shrek/ozen-tools/env env OZEN_WER_CLIPS=/srv/nas/Agents/night-shift/ozen/test-speech/he \
+           WER_TESTS=com.arbelonson.ozen.whisper.WerBaselineDeviceTest#ozen \
+           STALL_MINUTES=100 bash scripts/model-release/android-wer.sh 120
+
+2. Check out the revision that produced the results so that `HEAD` identifies the tested code. Write the new baseline from that run's output.
 
        python3 -I scripts/model-release/wer_guard.py write android/app/build/wer/ggml-ozen-a3-q5_0-pause0.7-app-he/wer.txt android/app/build/wer/hypotheses.jsonl scripts/model-release/wer-baseline.json --commit $(git rev-parse HEAD)
 
-   It refuses unless the run scored exactly the clips of `scripts/model-release/test-speech/he-clips.jsonl`, each with a result. The file holds the model, the clip set, the fair and literal percentages, the date, the commit, every clip's wrong words, and a SHA-256 of its normalised reference words and of its audio (from the clip list),, so a changed reference or clip fails the guard even when its word count did not change, and a later failure can name the clips.
+   It refuses unless the run scored exactly the clips of `scripts/model-release/test-speech/he-clips.jsonl`, each with a result. The file holds the model, the clip set, the fair and literal percentages, the date, the commit, every clip's wrong words, and a SHA-256 of its normalised reference words and of its audio (from the clip list), so a changed reference or clip fails the guard even when its word count did not change, and a later failure can name the clips.
 3. Put both numbers, the run and what changed in the pull request, and add a row to this page. The baseline is reviewed like code: the diff of `wer-baseline.json` is the claim "this is the new normal".
 
 The guard's own tests are `scripts/model-release/test_wer_guard.py` (run in `ci.yml` with the other model-release tests): +2.0 points fails, +1.9 passes, and a missing, extra or changed clip fails loudly.
 
 ## Running it
 
-Put the clips on the device and name the tests:
+To compare three pause lengths, use a builder with the 36 clips and a free test emulator. The runner removes Ozen's data on the emulator. With the remote builder helper `remote.sh` on your path, run this from the repository root.
 
-    OZEN_WER_CLIPS=/srv/nas/Agents/night-shift/ozen/test-speech/he \
-    WER_TESTS=com.arbelonson.ozen.whisper.WerBaselineDeviceTest#ozen,com.arbelonson.ozen.whisper.WerBaselineDeviceTest#ozenPause05,com.arbelonson.ozen.whisper.WerBaselineDeviceTest#ozenPause10 \
-    STALL_MINUTES=150 \
-    remote.sh -H builder-24gb -g android/app/build/wer-table.txt -- /home/shrek/ozen-tools/env env OZEN_WER_CLIPS=... WER_TESTS=... STALL_MINUTES=150 bash scripts/model-release/android-wer.sh 200
+    c=com.arbelonson.ozen.whisper.WerBaselineDeviceTest
+    remote.sh -H builder-24gb -g android/app/build/wer-table.txt -- \
+        /home/shrek/ozen-tools/env env OZEN_WER_CLIPS=/srv/nas/Agents/night-shift/ozen/test-speech/he \
+        WER_TESTS="$c#ozen,$c#ozenPause05,$c#ozenPause10" \
+        STALL_MINUTES=150 bash scripts/model-release/android-wer.sh 200
 
-`run-instrument.sh` pushes `OZEN_WER_CLIPS` (the wav files and its `refs.jsonl`) to the app's `files/wer-clips`, which the test reads in place of the bundled five clips. `ozenWithoutCutoffs` and `ozenWithoutCutoffsOrVoiceCheck` are the two cutoffs-off variants: they turn off the filter's no-speech, confidence and repetition cutoffs, while its lists of phrases the model invents on silence (credits, thank-yous) still apply. The three pause values take about 90 minutes; a longer run than the 20-minute no-output limit needs STALL_MINUTES, since a test method prints nothing until it ends.
+`run-instrument.sh` pushes `OZEN_WER_CLIPS` (the wav files and its `refs.jsonl`) to the app's `files/wer-clips`, which the test reads in place of the bundled five clips. `ozenWithoutCutoffs` and `ozenWithoutCutoffsOrVoiceCheck` turn off the filter's no-speech, confidence and repetition cutoffs, while its lists of phrases the model invents on silence (credits, thank-yous) still apply. The three pause values took about 90 minutes. Each finished clip writes a result to `instrument.txt`. `STALL_MINUTES` sets the longest wait without output (20 minutes by default).
 
 `ozen` sets no window argument, so it runs the app's default for the model (no minimum since 2026-12-09); `ozenFinishedLineMinimum15` and `ozenWithoutFinishedLineMinimum` name the two values outright.
 
