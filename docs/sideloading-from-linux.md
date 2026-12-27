@@ -1,143 +1,142 @@
-# Installing Ozen on an iPhone from a Linux machine (no Mac, free Apple ID)
+<a name="installing-ozen-on-an-iphone-from-a-linux-machine-no-mac-free-apple-id"></a>
 
-This page is for people who install Ozen themselves from a Linux computer.
-Most people should get it from the
-[App Store](https://apps.apple.com/app/id6821325968) instead.
+# Installing Ozen on an iPhone or iPad from Linux
 
-This is the exact path that worked on 2026-09-13 with an iPhone 15 Pro Max on
-iOS 18.7.3 and an Arch Linux desktop. It is written down because three separate
-things were broken along the way, none of them in Ozen itself.
+The easiest way to get Ozen is the free
+[App Store download](https://apps.apple.com/app/id6821325968). It needs no
+computer or weekly renewal.
+
+Use this guide to try a build published on GitHub. You can install it from
+Linux without a Mac. On **iPadOS 26 or later** and **iOS 26 or later**, follow
+the [Impactor steps](#altserver-signed-builds-do-not-open-on-ios-26-and-later--use-impactor).
+With a free Apple ID, plan to [refresh the installation](#refreshing) every
+seven days.
 
 ## What you need
 
-- The unsigned `Ozen.ipa` from the latest GitHub Release (built by
-  `.github/workflows/release.yml`, `gh workflow run release.yml` to make a new one).
-- `usbmuxd` + `libimobiledevice` (`idevice_id -l` must show the phone; if you get
-  `LIBUSB_ERROR_ACCESS`, `sudo systemctl restart usbmuxd` — it races udev on boot).
-- [AltServer-Linux](https://github.com/NyaMisty/AltServer-Linux) (the CLI binary,
-  v0.0.5 was used), and [Provision's `anisette_server`](https://github.com/Dadoum/Provision)
-  running on `127.0.0.1:6969`.
-- A free Apple ID. **Use an app-specific password** from appleid.apple.com rather
-  than the real one; the AltServer CLI takes it on the command line.
+- An iPad running iPadOS 17 or later, or an iPhone running iOS 17 or later.
+- A Linux computer, a USB data cable, `usbmuxd` and `libimobiledevice`.
+- The Linux AppImage from [Impactor](https://github.com/claration/Impactor)
+  and an Apple ID. Impactor is a separate tool that signs the app for your
+  device. Sign in only if you trust that tool.
+- The unsigned `Ozen.ipa` file for the build you want.
 
-## The three gotchas
+## Getting the build
 
-1. **`anisette_server` aborts with "libplist is not available"** on Arch, because
-   it dlopens `libplist.so.3` and Arch ships `libplist-2.0.so.4`. Symlinks fix it:
-   ```
-   mkdir -p ~/.local/share/altlinux/compat-lib
-   ln -s /usr/lib/libplist-2.0.so.4 ~/.local/share/altlinux/compat-lib/libplist.so.3
-   ln -s /usr/lib/libplist-2.0.so.4 ~/.local/share/altlinux/compat-lib/libplist-2.0.so.3
-   LD_LIBRARY_PATH=~/.local/share/altlinux/compat-lib ./anisette_server
-   ```
-2. **Apple returns HTTP 503 during sign-in** (since September 2026) whenever the
-   `X-MMe-Client-Info` header contains `com.apple.dt.Xcode`, which
-   `anisette_server` hardcodes. The fix in AltServer-Linux is an unmerged PR with
-   no binary, so a 50-line local proxy (written for that install; it is not in
-   this repository) rewrites the one substring instead:
-   `anisette_proxy.py` listens on `:6970`, forwards to `:6969`, and replaces
-   `com.apple.dt.Xcode` with `com.apple.akd` in the response body. Point
-   AltServer at the proxy with `ALTSERVER_ANISETTE_SERVER=http://127.0.0.1:6970`.
-3. **"AltServer could not find the device" right after signing succeeded**: the
-   USB connection dropped during the multi-minute signing step. Set the phone's
-   Auto-Lock to Never while installing, `sudo systemctl restart usbmuxd`, and run
-   the same command again — the 2FA code will be asked for again.
+On Linux, open the [latest release](https://github.com/arbelonson-source/ozen/releases/latest)
+and download **`Ozen.ipa`** under **Assets**. The same file works for iPad
+and iPhone. Opening it on the device alone cannot install it. `Ozen.apk` is
+for Android. The ZIP and Windows setup files are for the home server.
+
+If you’re waiting for a particular change, check the release notes first.
+Source code and proposed changes can be ahead of the published build.
+
+The [release workflow](../.github/workflows/release.yml) puts the build
+number at the end of the release tag. For example,
+[Ozen build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
+has the tag `v0.4.129`. In Ozen, **Settings → About → Version** shows
+`0.4.0 (129)` for that build.
+
+## The command
+
+If you prefer the GitHub CLI, run this in an empty folder to download just
+the latest IPA. Skip this step if you already downloaded it in the browser.
+
+```sh
+gh release download --repo arbelonson-source/ozen --pattern Ozen.ipa
+```
 
 ## AltServer-signed builds do not open on iOS 26 and later — use Impactor
 
-**Confirmed 2026-09-27 on an iPad (iPad15,7) on iPadOS 27.0.** Tapping the icon
-does nothing, or the app flashes and closes. The process never starts, so there
-is no crash report and nothing in Ozen's code runs. `idevicesyslog` shows the
-kernel rejecting AltServer-Linux's signature on every tap:
+**Use [Impactor](https://github.com/claration/Impactor) on iPadOS 26 and
+later and on iOS 26 and later.** AltServer-Linux v0.0.5
+can report success even when the device rejects its signature at launch.
 
-```
+1. On Linux, check the [requirements](#what-you-need) and download
+   **`Ozen.ipa`** under **Assets** from the
+   [release](https://github.com/arbelonson-source/ozen/releases) you want.
+   If you already use the App Store copy, keep it installed. A
+   sideloaded copy may open with its own empty history and settings.
+2. Connect the iPad or iPhone by USB, unlock it and trust the computer if
+   prompted. Keep it unlocked during installation. If Impactor cannot find
+   it, check that `idevice_id -l` lists the device and `usbmuxd` is running.
+3. Open Impactor’s Linux AppImage. Drag `Ozen.ipa` onto its window, select
+   the device, follow the sign-in prompts and install. If you’re renewing a
+   sideloaded copy, use the [same Apple ID](#refreshing).
+4. If asked to trust the developer, go to **Settings → General → VPN & Device
+   Management** on the device and select your own developer profile. If
+   Developer Mode is required, go to **Settings → Privacy & Security →
+   Developer Mode** and follow the restart and confirmation prompts.
+5. Open Ozen on the device and check the build in **Settings → About**.
+   Follow the [first launch guide](getting-started.md#the-first-launch)
+   if this is a new installation.
+
+## Refreshing
+
+A free Apple ID usually gives you **seven days** before the sideloaded app
+stops opening. Ozen can remind you, but it cannot renew the installation
+itself. Paid developer profiles can last longer.
+
+1. **Keep the existing app installed**, even if it has already expired.
+   Connect the device to Linux and repeat the
+   [Impactor steps](#altserver-signed-builds-do-not-open-on-ios-26-and-later--use-impactor)
+   with the same IPA or a newer release.
+2. Use the **same Apple ID and app identifier** so the new installation
+   updates the existing copy. An in-place update normally keeps settings,
+   saved voices, conversations and the downloaded speech model. Changing
+   accounts or identifiers can install a separate, empty copy.
+3. Open Ozen again. If it can read the signing profile, **Settings → About
+   → Install valid until** shows the new expiry date and time.
+
+When Ozen knows the expiry date, it warns on the caption screen during
+the last two days. If notifications are allowed and there’s still time,
+it schedules a daytime reminder at least 24 hours before expiry. If the
+date is missing, plan the weekly renewal yourself.
+
+## History: the first report (2026-09-19)
+
+On 2026-09-19 an iPhone 13 mini running iOS 26.5.2 with Developer Mode on
+accepted an AltServer-Linux installation, but Ozen closed immediately or
+appeared to do nothing. The device log showed that the developer profile
+was accepted (`AMFI: profile validated the code signature`), then the
+kernel refused the binary (`TXM [Error]: CodeSignature`). SpringBoard
+reported `Bootstrapping failed ... Launch failed.` The app never started,
+so there was no app crash report. The app and its build settings had not
+changed between working and failing builds.
+
+AltServer also printed `Error parsing entitlements` for the app and widget.
+The later logs pointed to the signature itself. **On 2026-09-27 an iPad
+(iPad15,7) running iPadOS 27.0 rejected the AltServer signature and opened
+a copy signed with Impactor.** The failed launch showed these lines in
+`idevicesyslog`.
+
+```text
 AMFI: '.../Ozen.app/Ozen' cmsBlobVerifyWithAgilityHash failed: component=0x53 error=0x23 unique=8
 AMFI: '.../Ozen.app/Ozen': Unrecoverable CT signature issue, bailing out.
 AMFI: code signature validation failed.
 SpringBoard: Bootstrapping failed ... "Launch failed." NSPOSIXErrorDomain code 85 (Launchd job spawn failed)
 ```
 
-POSIX 85 is `EBADEXEC`. AltServer-Linux (v0.0.5, unmaintained) writes a
-signature whose CMS hash-agility data current iOS no longer accepts. This is
-the cause behind "it crashes as soon as we open it" reports from sideloaded
-installs; do not look for it in the app's launch code.
+POSIX 85 is `EBADEXEC`. To check for this particular failure, run
+`idevicesyslog` locally while opening Ozen and look for `Ozen`, `AMFI`,
+`amfid` and `TXM`. Device logs can contain private information. Avoid
+posting the full log or device identifiers.
 
-**For every install on iOS/iPadOS 26 or later, sign with
-[Impactor](https://github.com/claration/Impactor) instead of AltServer.** Its
-Linux AppImage is at `~/.local/share/altlinux/Impactor-linux-x86_64.appimage`:
-open it, drop `Ozen.ipa` on the window, pick the device, sign in with the same
-Apple ID (app-specific password), install. Keeping the same Apple ID keeps
-settings, saved voices and the downloaded model. After installing, check the
-fix the same way: leave `idevicesyslog` running, open the app, and search the
-output for `AMFI` — no "code signature validation failed" means the signature
-was accepted.
+## The three gotchas
 
-### History: the first report (2026-09-19)
+These were specific to the older installation on 2026-09-13 with an
+iPhone 15 Pro Max on iOS 18.7.3, Arch Linux,
+[AltServer-Linux](https://github.com/NyaMisty/AltServer-Linux) v0.0.5
+and [Provision’s `anisette_server`](https://github.com/Dadoum/Provision).
+The Impactor steps above don’t require that setup.
 
-Kept for the record: the section above replaced it.
+1. `anisette_server` reported `libplist is not available`. It expected
+   `libplist.so.3` while that Arch installation had `libplist-2.0.so.4`.
+2. Sign-in returned HTTP 503 with the Xcode client header. That installation
+   relied on a local proxy that was never included in this repository.
+3. `AltServer could not find the device` appeared after signing because
+   the USB connection dropped during signing.
 
-Seen on 2026-09-19 with an iPhone 13 mini on iOS 26.5.2 (Developer Mode on):
-AltServer signs and installs Ozen without an error, but tapping the icon does
-nothing, or the app closes at once. `idevicesyslog` shows why: the developer
-profile is accepted (`AMFI: profile validated the code signature`) and then the
-kernel's code-signature monitor refuses the binary (`TXM [Error]: CodeSignature`),
-so SpringBoard reports `Bootstrapping failed ... Launch failed.` There is no
-crash report, because the process never starts. Nothing in the app or its build
-settings changed between the builds that opened and the ones that did not.
-
-AltServer also prints `Error parsing entitlements` for the app and the widget
-while signing. That looked like the most likely cause at the time; the real
-one turned out to be AltServer's signature itself (see above).
-
-To see it for yourself, leave `idevicesyslog` running, open the app, and search
-the output for `Ozen`, `amfid` and `TXM`.
-
-What was suggested then, signing and installing with
-[Impactor](https://github.com/claration/Impactor) instead, was confirmed on
-2026-09-27: a copy signed with Impactor opens. Use Impactor, as described
-above.
-
-## Getting the build
-
-Each run of the release workflow attaches `Ozen.ipa` to a GitHub Release named
-"Ozen build N", tagged `v0.3.N` (the app's version series, then the build
-number, which Settings shows in brackets). Download it from the repository's Releases page, or with the GitHub CLI:
-
-```
-gh release download v0.3.N -R arbelonson-source/ozen -p Ozen.ipa --clobber
-```
-
-## The command
-
-```
-ALTSERVER_ANISETTE_SERVER=http://127.0.0.1:6970 \
-./AltServer -u <UDID from idevice_id -l> -a YOUR_APPLE_ID -p YOUR_APP_SPECIFIC_PASSWORD Ozen.ipa
-```
-
-The app carries a widget extension (the lock screen captions and the Control
-Center button), which AltServer signs as a second App ID, `…Ozen.Captions`. A
-free Apple ID allows ten new App IDs a week, so this only matters when
-installing many different apps with it.
-
-Then on the phone:
-
-1. Settings → General → VPN & Device Management → trust the developer
-   certificate.
-2. Settings → Privacy & Security → Developer Mode → on. The phone restarts.
-
-On a free Apple ID the app stops opening after 7 days; see Refreshing below.
-A paid developer account removes the limit.
-
-## Refreshing
-
-Ozen warns on its own caption screen two days before it stops opening, and sends
-a reminder notification the day before; Settings → About (odot) shows the exact moment
-under "Install valid until" (ha-hatkana tkefa ad). Settings shows the installed build as "0.3.0 (N)", N being
-the release's build number.
-
-Refresh with the **same Apple ID** as last time, with Impactor (AltServer only
-on iOS/iPadOS 18 or earlier, see above): it then installs over the existing
-app, and the settings, enrolled voices, saved conversations and the
-downloaded speech model (hundreds of MB) all stay. A different Apple ID
-gives the app a different bundle identifier, so it installs as a second, empty
-copy.
+AltServer signed the bundled widget (`…Ozen.Captions`) as a second App ID.
+The widget provides Lock Screen captions and the Control Center button.
+At the time, a free account could register ten new App IDs per week.

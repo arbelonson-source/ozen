@@ -40,9 +40,10 @@ downloaded a speech model, you can use it offline.
 3. **Try a reply.** Type a sentence to have the phone speak it or turn the
    screen toward the other person to show it in large letters.
 
-Ozen saves conversations on the phone by default. To stop saving new ones,
-open **History** and turn off **Save conversations**. You can still find
-and delete earlier conversations there.
+Ozen saves conversations on the phone by default. On iPhone or iPad, open
+**Settings → Previous conversations**. On Android, tap **History** on the
+caption screen. Turn off **Save conversations** to stop saving new ones.
+You can still find and delete earlier conversations there.
 
 > [!TIP]
 > For a noisy room, try placing the microphone closer to the person speaking.
@@ -53,7 +54,7 @@ and delete earlier conversations there.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg">
-  <img alt="How Ozen works: a microphone (the phone's own, AirPods, a USB-C or wired mic) feeds the phone, which skips sounds with no voice, writes the words with a speech model on the phone and tells voices apart, then shows big, steady captions with who is speaking, a buzz for her name and a flash for the smoke alarm. A home computer (faster and more accurate) and cloud captions (with your own key) are optional. Nothing leaves the phone unless you choose to send it." src="docs/assets/how-it-works-light.svg" width="100%">
+  <img alt="A built-in, wireless or wired microphone feeds speech to the phone. On the phone, Ozen filters out pauses, turns speech into captions and labels speakers. The phone vibrates for a name and flashes for a smoke alarm. You can also choose to send audio to a home computer or a cloud service." src="docs/assets/how-it-works-light.svg" width="100%">
 </picture>
 
 ## Gallery
@@ -80,14 +81,14 @@ turned off on Android.
   </tr>
   <tr>
     <td align="center"><img src="docs/gallery/big-letters.png" width="240" alt="The typed reply filling the screen in very large white letters, with Clear, Flip, Speak and Close buttons"><br><sub>Show it full screen, in letters anyone across the table can read.</sub></td>
-    <td align="center"><img src="docs/gallery/settings.png" width="240" alt="Settings: a text size slider with a live preview sentence, colors, and plain switches such as Show speaker names"><br><sub>Settings in plain words, with a live preview of the text size.</sub></td>
+    <td align="center"><img src="docs/gallery/settings.png" width="240" alt="Settings with a text size slider, a preview sentence, colors and a Show speaker names switch"><br><sub>Text from 20 to 64 points, with a live preview.</sub></td>
     <td align="center"><img src="docs/gallery/history.png" width="240" alt="History: saved conversations listed by time with their first line, a Starred lines entry, and a switch to stop saving"><br><sub>Past conversations are saved on the phone, and can be deleted any time.</sub></td>
   </tr>
 </table>
 
 <sub>The Paper conversation is in Hebrew. The other examples are in English.
-Ozen supports twelve languages. In Settings, you can choose the spoken
-language separately from the app language.</sub>
+Twelve languages are available for captions. In Settings, you can choose
+the spoken language separately from the app language.</sub>
 
 ## Why this exists
 
@@ -122,9 +123,11 @@ describe changes in the source that may be newer than the
   even when nothing is marked.
 - Scroll up to reread without pausing. Tap **To the last line** to catch
   up. As people keep talking, that button shows a count like **3 new
-  lines**. For older lines, open **History** if saving is on.
+  lines**. Ozen normally keeps the newest 300 lines on screen. For older
+  lines, open [History](docs/getting-started.md#history) if saving is on.
 - Turn on **Show speaker names** to see who starts each turn. If you keep
-  the screen awake while listening, normal locking resumes after 15 quiet minutes.
+  the screen awake while listening, it locks as usual after a quarter hour
+  with nothing said.
 - With VoiceOver or TalkBack, Ozen can read each finished line aloud in
   its language. Turn off **VoiceOver reads new lines aloud** or **TalkBack
   reads new lines aloud** in Settings to silence those readings. Alerts
@@ -132,9 +135,9 @@ describe changes in the source that may be newer than the
 
 **Adjust the text**
 
-- Spread two fingers to enlarge captions or pinch to shrink them.
-  In **Settings → Display**, preview **Text size** from 20 to 64 and try
-  **Bold text**. Under **Colors**, choose white or yellow on black,
+- **Text size 20 to 64 points.** Spread two fingers to enlarge captions
+  or pinch to shrink them. In **Settings → Display**, preview the size and
+  try **Bold text**. Under **Colors**, choose white or yellow on black,
   black on white, or **Match the phone (light or dark)**.
 - **Bold numbers** makes times, quantities and phone numbers stand out.
   With **Yellow on black**, white boxes surround numbers in finished lines.
@@ -150,6 +153,9 @@ describe changes in the source that may be newer than the
   **Model** under **Whisper** on iPhone or **Speech model on the phone**
   on Android. Compare download sizes and check whether the model can keep
   up. Phone models often miss words in Amharic and Hindi.
+- The iPhone catalog lists eleven models from 76 MB to 3 GB. The
+  recommended Hebrew model, Ozen Turbo Hebrew, is compressed to 8 bits
+  (819 MB).
 - Ozen Turbo Hebrew builds on
   [ivrit.ai's Hebrew Whisper](https://huggingface.co/ivrit-ai/whisper-large-v3-turbo)
   (Apache-2.0), with further training on speech in noisy rooms.
@@ -193,18 +199,23 @@ official emergency alerts turned on.
 - **Important words.** Add your name under **Settings → Alerts → Important
   words**. Ozen recognizes common Hebrew prefixes, so “ve-le-Ruti” can
   match “Ruti.” Every matching line stays highlighted. With Ozen open,
-  each word triggers a vibration at most once every 15 seconds.
-- **Sounds at home.** Your phone can recognize a doorbell,
-  a baby crying or a smoke alarm. You can mute individual sounds. Alarms
-  take priority over other banners. On iPhone, Reduce Motion replaces
-  flashing screen edges with a steady glow.
+  each word triggers a vibration at most once every 15 seconds. For the
+  grandmother who inspired Ozen, that means three quick taps for her name.
+- **Sounds at home.** Both apps can alert you to a doorbell, a knock,
+  a baby crying or a smoke alarm. The iPhone list also includes
+  a civil-defense siren and about 45 more sounds. You can mute individual
+  sounds. Alarms take priority over other banners. The screen edges flash
+  repeatedly for alarms. They signal the doorbell and a crying baby twice.
+  On iPhone, Reduce Motion replaces the flashes with a steady glow.
 - **Lock screen.** Allow notifications, start the test in
   [Alerts through the night](docs/troubleshooting.md#sound-alerts-at-night)
   and lock your phone. Wait for the sample alert. This tests notification
-  delivery only.
+  delivery only. In the background, Ozen normally limits notifications
+  to one every 30 seconds per sound or word. Critical alerts can repeat sooner.
   Focus, Do Not Disturb and battery restrictions can block alerts. A call
   can interrupt listening.
-- **Battery warnings** appear at 20% and 10% while listening on battery power.
+- **Battery warnings** at 20% and 10% suggest plugging in your phone
+  while Ozen is listening on battery power.
 
 **In development.** Both apps can recognize the repeating four-beep pattern
 of a carbon monoxide alarm. The iPhone app also offers optional camera flashes.
@@ -215,21 +226,22 @@ of a carbon monoxide alarm. The iPhone app also offers optional camera flashes.
 <details>
 <summary><img src="docs/assets/icons/lock.svg" width="24" align="absmiddle" alt=""> <b>Lock screen and coming back</b></summary>
 
-- **Read without unlocking.** Ozen can show the latest two lines and known
-  speaker names in an iPhone Live Activity or an Android notification.
+- **Read without unlocking.** The newest two lines can include speaker
+  names. Ozen uses an iPhone Live Activity or an Android notification,
+  and after a quiet minute it says how long ago the last line was spoken.
+  A line from before five quiet minutes never sits above a new one.
   On supported iPhones, press and hold the Dynamic Island to read more.
-  After a quiet minute, Ozen shows how long ago the last line was spoken.
-- **Hide private captions.** Lock screen captions are on by default.
+- **Hide private captions.** By default, the newest two lines show on the lock screen.
   Anyone looking at the phone can read them. To hide them, turn off
   **Captions on the lock screen too** under **Settings → Display** in Ozen.
-- **Catch up.** Lock your phone or switch apps while captions run. If
-  you’re away for at least 15 seconds and two or more lines appear,
-  tap **What was said meanwhile** to jump back. After five quiet minutes,
-  a timestamp marks when speech resumes. Tap the screen to bring back
-  hidden controls.
+- **Catch up.** After switching apps or locking your phone, tap
+  **What was said meanwhile** to jump to the first line you missed.
+  Being away less than 15 seconds, or missing a single line, won’t add
+  a new marker. After five minutes or more with nothing said, a timestamp
+  marks when speech resumes. Tap the screen to bring back hidden controls.
 - **Reopen a conversation.** If your phone closes Ozen, the empty caption
-  screen offers the latest saved conversation active in the past 20 minutes.
-  Unsaved words may be missing.
+  screen offers the latest saved conversation if it was still going in
+  the last 20 minutes. Unsaved words may be missing.
 
 </details>
 
@@ -249,7 +261,8 @@ of a carbon monoxide alarm. The iPhone app also offers optional camera flashes.
 <details>
 <summary><img src="docs/assets/icons/star.svg" width="24" align="absmiddle" alt=""> <b>History</b> · Saved conversations and starred lines</summary>
 
-Open **Settings → Previous conversations** on iPhone or **History** on Android.
+Open **Settings → Previous conversations** on iPhone or iPad. On Android,
+tap **History** on the caption screen.
 
 - **Find a conversation.** Search for `dentist Tuesday`. Both words must
   appear, in either order, even on different lines. Filter by speaker, open
@@ -260,8 +273,9 @@ Open **Settings → Previous conversations** on iPhone or **History** on Android
   collects your stars across conversations. Shared text keeps stars and any
   warnings about lines Ozen may have misheard.
 - **Choose what stays.** Turn off **Save conversations** to stop saving.
-  Automatic deletion is off by default. If you choose a week, a month,
-  three months or a year, Ozen keeps conversations you named or starred.
+  Automatic deletion is off by default. If you turn it on, conversations
+  can delete themselves after a week, a month, three months or a year.
+  Ozen keeps conversations you named or starred.
   **Delete all** removes those too.
 - **Transcribe a recording.** Share a voice note or video with Ozen, or
   tap **Transcribe a recording** in History. The recording stays on your
@@ -287,9 +301,10 @@ accounts, tracking or analytics. Home and cloud captions are off by default.
 If Hebrew is unavailable locally, Apple’s recognizer can send audio to Apple
 only with **Allow processing on Apple’s servers** turned on.
 
-**History → Save conversations** is on by default. Turning it off leaves
-earlier conversations intact. On iPhone and iPad, iCloud or computer backups can include
-transcripts, settings, names and voice prints. They exclude problem clips,
+**Save conversations** is on by default in [History](docs/getting-started.md#history).
+Turning it off leaves earlier conversations intact. On iPhone and iPad,
+iCloud or computer backups can include transcripts, settings, names and
+voice prints. They exclude problem clips,
 the diagnostics journal and downloaded models. Ozen disables Android cloud
 backup, but phone-to-phone transfers may copy saved conversations and settings.
 
@@ -315,8 +330,9 @@ audio or captions.
 **Cloud captions.** In Settings, enter your own service key. Your provider
 receives audio and can receive names and important words for spelling.
 [Soniox](https://soniox.com), [Speechmatics](https://www.speechmatics.com)
-and [AssemblyAI](https://www.assemblyai.com) receive continuous audio,
-including silence. [Deepgram](https://deepgram.com), [OpenAI](https://openai.com),
+and [AssemblyAI](https://www.assemblyai.com) keep a live connection open
+and can receive silence and background sounds.
+[Deepgram](https://deepgram.com), [OpenAI](https://openai.com),
 [ElevenLabs](https://elevenlabs.io) and [Google Gemini](https://ai.google.dev)
 can receive unfinished sentences repeatedly, increasing data use and cost.
 [OpenRouter](https://openrouter.ai) forwards audio to Gemini.
@@ -330,6 +346,18 @@ Android storage, outside backups.
 covers invalid keys or exhausted credit. Without a model, a paired computer
 can cover a cloud outage. Otherwise captions may pause.
 Prepare in **Settings → Home computer → Download a backup to the phone**.
+
+If your home computer goes offline and you have no backup, captions wait.
+With Ozen on screen, captions normally resume within about 15 seconds of
+it answering. Sound alerts can keep listening while you wait.
+
+On Android and in the iPhone version in development, background checks
+slow down to save battery. With Ozen out of sight or the screen off, the
+phone asks less often after two minutes, up to every five minutes, and
+asks at once when it joins a network or Ozen is back on screen.
+After about ten minutes, Android stops keeping the phone awake just to
+check. With sound alerts off, Android may wait until the phone wakes and
+iOS may wait until you reopen Ozen.
 
 </details>
 
@@ -351,8 +379,9 @@ Prepare in **Settings → Home computer → Download a backup to the phone**.
   **in development** can caption during the first download for some
   languages, excluding Hebrew.
 - **Sideloaded iPhone installs** signed with a free Apple ID stop opening
-  after seven days. Ozen warns two days ahead and can send a daytime
-  reminder. [Refresh the install](docs/sideloading-from-linux.md#refreshing)
+  after seven days. Ozen warns two days ahead and can send
+  a reminder notification the day before, in daytime.
+  [Refresh the install](docs/sideloading-from-linux.md#refreshing)
   before it expires. App Store installs have no weekly deadline.
 
 </details>
@@ -366,7 +395,7 @@ around you speak, explains any model download and asks for microphone access.
 On **When you’re called**, add a name or nickname to get an alert when
 someone says it.
 
-**Languages.** In Settings, choose **App language** and **Spoken language**
+**Twelve interface languages.** In Settings, choose **App language** and **Spoken language**
 separately. You can keep the menus in English while reading Hebrew captions.
 Hebrew and Arabic menus read right to left. Each caption follows its own text.
 
