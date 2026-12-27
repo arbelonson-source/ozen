@@ -1,6 +1,5 @@
 {
  "amharic": {
-  "This device can’t open the link.": "ይህ መሣሪያ አገናኙን መክፈት አይችልም።",
   "Ocean": "ውቅያኖስ",
   "Paper": "ወረቀት",
   "While listening": "በማዳመጥ ላይ እያለ",
@@ -174,6 +173,7 @@
   "Built into iOS. Very fast, but on-device Hebrew isn’t available in every version.": "በiOS ውስጥ ተካትቷል። በጣም ፈጣን፣ ግን በስልክ ላይ ያለ ዕብራይስጥ በሁሉም ስሪት አይገኝም።",
   "Built into iOS. Very fast, but on-device support for your language isn’t available in every version.": "በiOS ውስጥ ተካትቷል። በጣም ፈጣን፣ ግን የቋንቋዎ ድጋፍ በስልክ ላይ በሁሉም ስሪት አይገኝም።",
   "Built-in": "የተካተተ",
+  "This device can’t open the link.": "ይህ መሣሪያ አገናኙን መክፈት አይችልም።",
   "Call %1": "ለ%1 ይደውሉ",
   "Cancel": "ይቅር",
   "Can’t check which sounds this device recognizes; all sounds are shown.": "ይህ መሣሪያ የትኞቹን ድምጾች እንደሚያውቅ ማረጋገጥ አይቻልም፤ ሁሉም ድምጾች ይታያሉ።",
@@ -1286,7 +1286,6 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
-  "This device can’t open the link.": "لا يمكن فتح الرابط على هذا الجهاز.",
   "Ocean": "المحيط",
   "Paper": "ورق",
   "While listening": "أثناء الاستماع",
@@ -1460,6 +1459,7 @@
   "Built into iOS. Very fast, but on-device Hebrew isn’t available in every version.": "مدمج في iOS. سريع جدًا، لكن العبرية على الجهاز غير متاحة في كل إصدار.",
   "Built into iOS. Very fast, but on-device support for your language isn’t available in every version.": "مدمج في iOS. سريع جدًا، لكن دعم لغتكم على الجهاز غير متاح في كل إصدار.",
   "Built-in": "مدمج",
+  "This device can’t open the link.": "لا يمكن فتح الرابط على هذا الجهاز.",
   "Call %1": "الاتصال بـ %1",
   "Cancel": "إلغاء",
   "Can’t check which sounds this device recognizes; all sounds are shown.": "تعذّر التحقق من الأصوات التي يتعرف عليها هذا الجهاز؛ تُعرض كل الأصوات.",
@@ -2572,7 +2572,6 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
-  "This device can’t open the link.": "此设备无法打开该链接。",
   "Ocean": "海洋",
   "Paper": "纸张",
   "While listening": "聆听时",
@@ -2746,6 +2745,7 @@
   "Built into iOS. Very fast, but on-device Hebrew isn’t available in every version.": "内置于 iOS。速度很快，但并非每个版本都提供设备端希伯来语。",
   "Built into iOS. Very fast, but on-device support for your language isn’t available in every version.": "内置于 iOS。速度很快，但并非每个版本都提供你所用语言的设备端支持。",
   "Built-in": "内置",
+  "This device can’t open the link.": "此设备无法打开该链接。",
   "Call %1": "拨打 %1",
   "Cancel": "取消",
   "Can’t check which sounds this device recognizes; all sounds are shown.": "无法检查这台设备能识别哪些声音；因此显示了全部声音。",
@@ -3858,7 +3858,6 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
-  "This device can’t open the link.": "Cet appareil ne peut pas ouvrir le lien.",
   "Ocean": "Océan",
   "Paper": "Papier",
   "While listening": "Pendant l’écoute",
@@ -4032,6 +4031,7 @@
   "Built into iOS. Very fast, but on-device Hebrew isn’t available in every version.": "Intégré à iOS. Très rapide, mais l’hébreu sur l’appareil n’est pas disponible dans toutes les versions.",
   "Built into iOS. Very fast, but on-device support for your language isn’t available in every version.": "Intégré à iOS. Très rapide, mais la prise en charge de votre langue sur l’appareil n’est pas disponible dans toutes les versions.",
   "Built-in": "Intégré",
+  "This device can’t open the link.": "Cet appareil ne peut pas ouvrir le lien.",
   "Call %1": "Appeler %1",
   "Cancel": "Annuler",
   "Can’t check which sounds this device recognizes; all sounds are shown.": "Impossible de vérifier quels sons cet appareil reconnaît ; tous les sons sont affichés.",
@@ -5144,7 +5144,6 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
-  "This device can’t open the link.": "Der Link kann auf diesem Gerät nicht geöffnet werden.",
   "Ocean": "Ozean",
   "Paper": "Papier",
   "While listening": "Beim Zuhören",
@@ -5318,6 +5317,7 @@
   "Built into iOS. Very fast, but on-device Hebrew isn’t available in every version.": "In iOS eingebaut. Sehr schnell, aber Hebräisch auf dem Gerät ist nicht in jeder Version verfügbar.",
   "Built into iOS. Very fast, but on-device support for your language isn’t available in every version.": "In iOS eingebaut. Sehr schnell, aber die Unterstützung Ihrer Sprache auf dem Gerät ist nicht in jeder Version verfügbar.",
   "Built-in": "Eingebaut",
+  "This device can’t open the link.": "Der Link kann auf diesem Gerät nicht geöffnet werden.",
   "Call %1": "%1 anrufen",
   "Cancel": "Abbrechen",
   "Can’t check which sounds this device recognizes; all sounds are shown.": "Es lässt sich nicht prüfen, welche Geräusche dieses Gerät erkennt; alle Geräusche werden angezeigt.",
@@ -6430,7 +6430,6 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
-  "This device can’t open the link.": "यह डिवाइस लिंक नहीं खोल सकता।",
   "Ocean": "महासागर",
   "Paper": "कागज़",
   "While listening": "सुनते समय",
@@ -6604,6 +6603,7 @@
   "Built into iOS. Very fast, but on-device Hebrew isn’t available in every version.": "iOS में पहले से मौजूद। बहुत तेज़, पर डिवाइस पर हिब्रू हर वर्ज़न में उपलब्ध नहीं है।",
   "Built into iOS. Very fast, but on-device support for your language isn’t available in every version.": "iOS में पहले से मौजूद। बहुत तेज़, पर डिवाइस पर आपकी भाषा का समर्थन हर वर्ज़न में उपलब्ध नहीं है।",
   "Built-in": "पहले से मौजूद",
+  "This device can’t open the link.": "यह डिवाइस लिंक नहीं खोल सकता।",
   "Call %1": "%1 को कॉल करें",
   "Cancel": "रद्द करें",
   "Can’t check which sounds this device recognizes; all sounds are shown.": "यह जांचा नहीं जा सकता कि यह डिवाइस कौन-सी आवाज़ें पहचानता है; सभी आवाज़ें दिखाई गई हैं।",
@@ -7716,7 +7716,6 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
-  "This device can’t open the link.": "Não é possível abrir a ligação neste dispositivo.",
   "Ocean": "Oceano",
   "Paper": "Papel",
   "While listening": "Durante a escuta",
@@ -7890,6 +7889,7 @@
   "Built into iOS. Very fast, but on-device Hebrew isn’t available in every version.": "Incorporado no iOS. Muito rápido, mas o hebraico no aparelho não está disponível em todas as versões.",
   "Built into iOS. Very fast, but on-device support for your language isn’t available in every version.": "Incorporado no iOS. Muito rápido, mas o suporte do seu idioma no aparelho não está disponível em todas as versões.",
   "Built-in": "Incorporado",
+  "This device can’t open the link.": "Não é possível abrir a ligação neste dispositivo.",
   "Call %1": "Ligar a %1",
   "Cancel": "Cancelar",
   "Can’t check which sounds this device recognizes; all sounds are shown.": "Não é possível verificar que sons este aparelho reconhece; mostram-se todos os sons.",
@@ -9002,7 +9002,6 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
-  "This device can’t open the link.": "На этом устройстве не удаётся открыть ссылку.",
   "Ocean": "Океан",
   "Paper": "Бумага",
   "While listening": "Во время прослушивания",
@@ -9176,6 +9175,7 @@
   "Built into iOS. Very fast, but on-device Hebrew isn’t available in every version.": "Встроено в iOS. Очень быстро, но иврит на устройстве доступен не в каждой версии.",
   "Built into iOS. Very fast, but on-device support for your language isn’t available in every version.": "Встроено в iOS. Очень быстро, но поддержка вашего языка на устройстве есть не в каждой версии.",
   "Built-in": "Встроенный",
+  "This device can’t open the link.": "На этом устройстве не удаётся открыть ссылку.",
   "Call %1": "Позвонить на номер %1",
   "Cancel": "Отмена",
   "Can’t check which sounds this device recognizes; all sounds are shown.": "Невозможно проверить, какие звуки распознаёт это устройство; показаны все звуки.",
@@ -10288,7 +10288,6 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
-  "This device can’t open the link.": "Este dispositivo no puede abrir el enlace.",
   "Ocean": "Océano",
   "Paper": "Papel",
   "While listening": "Durante la escucha",
@@ -10462,6 +10461,7 @@
   "Built into iOS. Very fast, but on-device Hebrew isn’t available in every version.": "Integrado en iOS. Muy rápido, pero el hebreo en el dispositivo no está disponible en todas las versiones.",
   "Built into iOS. Very fast, but on-device support for your language isn’t available in every version.": "Integrado en iOS. Muy rápido, pero la compatibilidad con tu idioma en el dispositivo no está disponible en todas las versiones.",
   "Built-in": "Integrado",
+  "This device can’t open the link.": "Este dispositivo no puede abrir el enlace.",
   "Call %1": "Llamar a %1",
   "Cancel": "Cancelar",
   "Can’t check which sounds this device recognizes; all sounds are shown.": "No se puede comprobar qué sonidos reconoce este dispositivo; se muestran todos.",
@@ -11574,7 +11574,6 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
-  "This device can’t open the link.": "На цьому пристрої не вдається відкрити посилання.",
   "Ocean": "Океан",
   "Paper": "Папір",
   "While listening": "Під час прослуховування",
@@ -11748,6 +11747,7 @@
   "Built into iOS. Very fast, but on-device Hebrew isn’t available in every version.": "Вбудовано в iOS. Дуже швидко, але іврит на пристрої доступний не в кожній версії.",
   "Built into iOS. Very fast, but on-device support for your language isn’t available in every version.": "Вбудовано в iOS. Дуже швидко, але підтримка вашої мови на пристрої є не в кожній версії.",
   "Built-in": "Вбудований",
+  "This device can’t open the link.": "На цьому пристрої не вдається відкрити посилання.",
   "Call %1": "Подзвонити: %1",
   "Cancel": "Скасувати",
   "Can’t check which sounds this device recognizes; all sounds are shown.": "Неможливо перевірити, які звуки розпізнає цей пристрій; показано всі звуки.",
