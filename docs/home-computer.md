@@ -393,8 +393,11 @@ By default the models remain in `~/.cache/huggingface/hub` in folders
 starting with `models--`. Remove only the models Ozen used and only if
 nothing else uses them.
 
-With either method, remove any firewall rules you added. For example,
-`sudo ufw delete allow from 192.168.1.0/24 to any port 8765 proto tcp`
-undoes the example rule. Use your own network range and repeat for port
-8766 if needed. If you enabled startup before sign-in and no other service
+With either method, remove only the firewall rules you added. Use the
+same network range you chose during setup.
+
+- For the encrypted connection, run `sudo ufw delete allow from 192.168.1.0/24 to any port 8766 proto tcp`.
+- If you also allowed the plain connection, run `sudo ufw delete allow from 192.168.1.0/24 to any port 8765 proto tcp`.
+
+If you enabled startup before sign-in and no other service
 needs it, undo that setting with `sudo loginctl disable-linger "$USER"`.

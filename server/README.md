@@ -90,7 +90,7 @@ server log is `C:\ozen\server.log`.
   takes about a third less of the card, and the log says "the speech models
   run in int8_float16". If even that doesn't fit, `C:\ozen\server.log` says so
   in plain words ("could not load or run the speech models on the graphics
-  card"). The server waits a minute before the launcher restarts it.
+  card"). With the launcher running, the server tries again every minute.
   Close games or other programs using the card, or update the NVIDIA driver.
 
 ### Removing it
@@ -179,8 +179,8 @@ If the full model fails on its own (the card runs short of memory for it),
 the fast model writes the finished lines until it works again, and the log
 says so once.
 
-A voice detector skips a line if it hears speech for under 5% of the line
-and less than a fifth of a second in all. In a test, kitchen clatter and
+A voice detector skips a line with very little speech (under 5% of it,
+and less than a fifth of a second in all). In a test, kitchen clatter and
 TV room hum produced about ten invented lines a minute. The check cut
 that to zero, with no change on real speech. It skipped 210 of 225
 recordings of household sounds and noise. Without it, the
@@ -193,8 +193,9 @@ so, from the top of the list). The names share the model's context with
 the caption itself, and with 60 names 98 of 120 test sentences came back
 cut short.
 
-Live words use beam 1. For finished lines the phone's **Speed or accuracy**
-setting overrides the server default (`--beam 5`). On the 2080 Ti, using
+Finished lines are written with beam 5 (`--beam`), live words with beam 1
+by default. The phone's **Speed or accuracy** setting overrides the
+default for finished lines. On the 2080 Ti, using
 beam 5 cut conversation mistakes from 8.9% to 8.3% for about 0.15 s more
 per finished line.
 
@@ -262,8 +263,9 @@ ExecStart=%h/ozen-server/run.sh --final-model ivrit-ai/whisper-large-v3-ct2
 ```
 
 **Build 129** needs manual service setup. Stop any copy running in a
-terminal. Create `~/.config/systemd/user/` if necessary and save this as
-`ozen-server.service` there. Omit `--final-model` and its value for CPU
+terminal. Create `~/.config/systemd/user/` if necessary.
+Save this as `~/.config/systemd/user/ozen-server.service`.
+Omit `--final-model` and its value for CPU
 use or a card under 8 GB.
 
 ```ini
@@ -397,8 +399,9 @@ with your actual Funnel address.
   `Ozen server` (port 8765) and `Ozen server (encrypted)` (port 8766).
   On Linux with UFW enabled, allow the encrypted connection from your
   home network with `sudo ufw allow from 192.168.1.0/24 to any port 8766 proto tcp`,
-  replacing `192.168.1.0/24` with your network's range. Only allow 8765
-  in the same way if a phone needs the plain connection. Funnel reaches
+  replacing `192.168.1.0/24` with your network's range. Only if a phone
+  still needs the plain connection, use the corresponding rule
+  `sudo ufw allow from 192.168.1.0/24 to any port 8765 proto tcp`. Funnel reaches
   the server from the computer itself.
 - **Encrypted at home.** The QR code for a home address carries the
   fingerprint of a certificate this computer makes for itself. Keep

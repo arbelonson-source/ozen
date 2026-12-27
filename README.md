@@ -519,8 +519,9 @@ model the server downloads on first use.
 possible wordings the computer considers per sentence. The default is 5.
 
 The chart shows processing time for the same 100 Hebrew sentences on
-27 September 2026, using both models at the default setting. The server
-also normally waits for a 0.7-second pause before finishing a sentence.
+27 September 2026, using both models at the default setting. The chart
+excludes the wait for silence. Normally, a sentence counts as finished
+after a 0.7 s pause whatever the card.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/home-speed-dark.svg">
