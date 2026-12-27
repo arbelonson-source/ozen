@@ -35,6 +35,9 @@ struct HiddenVoiceRepeatTests {
         #expect(!HiddenVoice.isReadback(pending, shown: [shown], now: 70.01, hasReaderEvidence: true))
         #expect(!HiddenVoice.isReadback(line("בוקר"), shown: [shown], now: 70, hasReaderEvidence: true))
         #expect(HiddenVoice.isReadback(line("YES"), shown: [line("Yes!")], now: 70, hasReaderEvidence: true))
+        #expect(!HiddenVoice.isPossiblePrefix(line("Ye"), shown: [line("Yes!")], now: 70))
+        #expect(HiddenVoice.isPossiblePrefix(line("Ye"), shown: [line("Yes!")], now: 70, hasReaderEvidence: true))
+        #expect(!HiddenVoice.isPossiblePrefix(line("At 10"), shown: [line("At 10:30")], now: 70, hasReaderEvidence: true))
         #expect(!HiddenVoice.isReadback(line("At 10:35"), shown: [line("At 10:30")], now: 70, hasReaderEvidence: true))
         for text in ["...", "%", "10:30"] {
             #expect(!HiddenVoice.isReadback(line(text), shown: [line(text)], now: 70, hasReaderEvidence: true))

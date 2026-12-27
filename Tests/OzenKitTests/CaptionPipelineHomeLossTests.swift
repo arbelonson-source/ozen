@@ -134,6 +134,73 @@ struct CaptionPipelineHomeLossTests {
         #expect(pipeline.committedLineCount == 1)
     }
 
+    @Test("A guest's repeated prefix cannot identify the next speaker in a merged backup line",
+          arguments: [true, false], [1, 18])
+    func mergedReplayChecksOnlyNewSpeech(reader: Bool, guestWindows: Int) async throws {
+        let clock = TestClock()
+        let home = FakeEngine(kind: .homeServer)
+        let phone = FakeEngine(kind: .whisperKit)
+        phone.reportsSpeechPositions = true
+        let (pipeline, audio, _) = makePipeline(engines: [.homeServer: home, .whisperKit: phone], now: { clock.now })
+        defer { pipeline.stop() }
+        var settings = homeSettings
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        settings.keywordAlerts = [KeywordAlert(phrase: "Avi")]
+        await pipeline.start(settings: settings)
+        let guest = "We can meet at noon tomorrow"
+        let suffix = "Avi is arriving"
+        let id = UUID()
+        let first = [Float](repeating: -0.5, count: 24_000)
+        audio.push(first)
+        try #require(await eventually { pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == 1 })
+        let end = guestWindows * first.count
+        let window = [Float](repeating: reader ? 0.5 : -0.5, count: 24_000)
+        if guestWindows > 1 {
+            // A long line starts before the replay's 20-second cap. Its
+            // final arrives after the next speaker has already spoken.
+            home.emit(TranscriptToken(
+                utteranceID: id, text: "We can meet", isFinal: false, timestamp: clock.now,
+                speechStartSample: 0, speechEndSample: first.count
+            ))
+            try #require(await eventually { pipeline.stats.tokensReceived == 1 })
+            for _ in 1..<guestWindows { audio.push(first) }
+            audio.push(window)
+            audio.push(window)
+            try #require(await eventually { pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == guestWindows + 2 })
+        }
+        home.emit(TranscriptToken(
+            utteranceID: id, text: guest, isFinal: true, timestamp: clock.now,
+            speechStartSample: 0, speechEndSample: end
+        ))
+        try #require(await eventually { pipeline.segments.map(\.text) == [guest] })
+
+        var snapshots: [[String]] = []
+        var alerts: [String] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in snapshots.append(pipeline?.segments.map(\.text) ?? []) }
+        pipeline.onKeywordHits = { _, line in alerts.append(line.text) }
+        if guestWindows == 1 {
+            audio.push(window)
+            audio.push(window)
+            try #require(await eventually { pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == 3 })
+        }
+        await lose(home, pipeline)
+        let replay = min(320_000, end + 48_000)
+        try #require(await eventually { phone.samplesSeen.count == replay })
+        let before = pipeline.stats.tokensReceived
+        phone.emit(TranscriptToken(
+            utteranceID: UUID(), text: "at noon tomorrow " + suffix, isFinal: true, timestamp: clock.now,
+            speechStartSample: 0, speechEndSample: replay
+        ))
+        try #require(await eventually { pipeline.stats.tokensReceived > before })
+        clock.advance(HiddenVoice.longestWait + 0.1)
+        pipeline.commitStaleSegments()
+        let expected = reader ? [guest] : [guest, suffix]
+        #expect(snapshots.allSatisfy { $0 == [guest] || $0 == expected })
+        #expect(pipeline.segments.map(\.text) == expected)
+        #expect(pipeline.committedLineCount == expected.count)
+        #expect(alerts == (reader ? [] : [suffix]))
+    }
+
     @Test("a stretch with no speech in it is not replayed")
     func silenceIsNotReplayed() async {
         let (pipeline, audio, home, phone) = rig()

@@ -7,8 +7,10 @@ extension HiddenVoice {
         matchesReadback(pending, shown: shown, now: now, allowingPrefix: false, hasReaderEvidence: hasReaderEvidence)
     }
 
-    static func isPossiblePrefix(_ pending: TranscriptSegment, shown: [TranscriptSegment], now: TimeInterval) -> Bool {
-        matchesReadback(pending, shown: shown, now: now, allowingPrefix: true, hasReaderEvidence: false)
+    static func isPossiblePrefix(
+        _ pending: TranscriptSegment, shown: [TranscriptSegment], now: TimeInterval, hasReaderEvidence: Bool = false
+    ) -> Bool {
+        matchesReadback(pending, shown: shown, now: now, allowingPrefix: true, hasReaderEvidence: hasReaderEvidence)
     }
 
     private static func matchesReadback(
@@ -22,7 +24,8 @@ extension HiddenVoice {
             guard line.isCommitted, line.id != pending.id, age >= 0, age <= 20 else { return false }
             let words = readbackWords(line.text)
             guard allowingPrefix else { return words == candidate }
-            guard words.count >= candidate.count, words.starts(with: candidate.dropLast()), longEnoughToRepeat(words) else { return false }
+            guard words.count >= candidate.count, words.starts(with: candidate.dropLast()),
+                  longEnoughToRepeat(words, hasReaderEvidence: hasReaderEvidence) else { return false }
             let whole = words[candidate.count - 1]
             return whole == last || (whole.starts(with: last) && whole.unicodeScalars.allSatisfy(isLetter))
         }

@@ -265,11 +265,12 @@ public final class CaptionPipeline {
     private let recentAudio = SharedRecentAudio(seconds: 30, sampleRate: 16_000)
     public var recentAudioSamples: [Float] { recentAudio.samples() }
     private var sessionAudioStart = 0
-    private var lastFinalHeard: (position: Int, text: String, endedAt: Int)?
+    private var lastFinalHeard: (position: Int, text: String, endedAt: Int, speechEnd: Int?)?
     private var cutOffHeard: (position: Int, text: String)?
     private var pendingReplay: [Float] = []
     private var pendingReplayDedupe: [String] = []
     private var replayDedupe: [String] = []
+    private var replayPrefixEnd: Int?
     private var replayUtterance: UUID?
     private var replayGraceCrossedMidUtterance = false
     private var pendingReplayedLines: Set<UUID> = []
@@ -285,6 +286,7 @@ public final class CaptionPipeline {
         let begin: Int
         let dedupe: [String]
         let dedupeEndedAt: Int?
+        let speechEnd: Int?
         let firstHeard: [UUID: Int]
         let heardAt: Int?
         let cutOff: (position: Int, text: String)?
@@ -2707,7 +2709,7 @@ public final class CaptionPipeline {
     /// Engines with sample positions can finish a line well after its
     /// speaker stopped. For the others, fence off the previous utterance
     /// and take only recent audio, never a cached speaker assignment.
-    private func checkVoice(of segment: TranscriptSegment, isNew: Bool, span: AudioSpan?) {
+    private func checkVoice(of segment: TranscriptSegment, isNew: Bool, span: AudioSpan?, afterPrefix: Int? = nil) {
         if let parked = possibleReadbacks.removeValue(forKey: segment.id) {
             voiceChecks.append(parked)
         } else if let boundary = shownThrough[segment.id], !withheldLines.contains(segment.id) {
@@ -2743,6 +2745,11 @@ public final class CaptionPipeline {
         // person has started talking. Keep the parked audio interval.
         guard check.readback == nil else { return }
         if let span {
+            // A backup can merge the previous speaker's last words into
+            // this line. Keep their audio out of later passes too.
+            if let afterPrefix, span.start < afterPrefix, afterPrefix < span.end {
+                check.splitStart = max(check.splitStart ?? span.start, afterPrefix)
+            }
             check.start = max(voiceBoundary, check.splitStart ?? span.start, span.start)
             check.end = span.end
         } else if segment.isSettled {
@@ -2809,8 +2816,12 @@ public final class CaptionPipeline {
             let exactRepeat = answer == .unsure && HiddenVoice.isReadback(
                 line, shown: reference, now: comparedAt, hasReaderEvidence: readerEvidence
             )
-            if answer == .unsure && line.isProvisionalCommit && !ending && !stalled &&
-                (exactRepeat || HiddenVoice.isPossiblePrefix(line, shown: reference, now: comparedAt)) {
+            let cutOff = ending && (!line.isSettled || unfinished.contains(check.id))
+            let possibleRepeat = answer == .unsure && (line.isProvisionalCommit || cutOff) &&
+                (exactRepeat || HiddenVoice.isPossiblePrefix(
+                    line, shown: reference, now: comparedAt, hasReaderEvidence: readerEvidence
+                ))
+            if possibleRepeat && !ending && !stalled {
                 var parked = check
                 // The original caption and its reader's voice window
                 // can both age out before the recognizer finishes.
@@ -2820,9 +2831,7 @@ public final class CaptionPipeline {
                 continue
             }
             let interrupted = (stalled || (ending && (matching || buffered))) && answer == .unsure
-            let cutOff = ending && (!line.isSettled || unfinished.contains(check.id))
-            let repeated = exactRepeat || (answer == .unsure && cutOff &&
-                HiddenVoice.isPossiblePrefix(line, shown: reference, now: comparedAt))
+            let repeated = exactRepeat || (cutOff && possibleRepeat)
             let previous = check.wasVisible ? segments.last { $0.id == check.id } : nil
             guard !interrupted, !repeated, answer == .show || answer == .unsure else {
                 if var prefix = previous, !prefix.isSettled {
@@ -2969,6 +2978,7 @@ public final class CaptionPipeline {
         // mark; kept, it would travel into saved conversations and search.
         var cleaned = HebrewText.removingDirectionMarks(incoming.text)
         guard let trimmed = trimmingReplayedWords(incoming, cleaned: cleaned) else { return }
+        let afterPrefix = trimmed != cleaned ? replayPrefixEnd : nil
         cleaned = trimmed
         if replayDedupe.isEmpty {
             if utteranceFirstHeard.count > 64 { utteranceFirstHeard = [:] }
@@ -2977,7 +2987,14 @@ public final class CaptionPipeline {
             let finished = incoming.isFinal && !incoming.isCutOff
             utteranceFirstHeard[incoming.utteranceID] = finished ? nil : heardAt
             if finished, !cleaned.isEmpty {
-                lastFinalHeard = (heardAt, cleaned, recentAudio.totalAppended)
+                let received = recentAudio.totalAppended
+                var speechEnd: Int?
+                if voiceGate.isEnabled, activeSettings?.engine == .homeServer,
+                   let end = incoming.speechEndSample, end > replayedSamples,
+                   end - replayedSamples <= received - sessionAudioStart {
+                    speechEnd = sessionAudioStart + (end - replayedSamples)
+                }
+                lastFinalHeard = (heardAt, cleaned, received, speechEnd)
             }
             if incoming.isCutOff, !cleaned.isEmpty {
                 cutOffHeard = (heardAt, cleaned)
@@ -3115,7 +3132,7 @@ public final class CaptionPipeline {
         let previously = stabilizer.segment(id: token.utteranceID)
         let segment = stabilizer.ingest(enriched)
         if voiceGate.isEnabled {
-            checkVoice(of: segment, isNew: previously == nil, span: span)
+            checkVoice(of: segment, isNew: previously == nil, span: span, afterPrefix: afterPrefix)
         }
         noteFinished(segment, previously: previously)
         upsert(segment, isNew: previously == nil)
@@ -4133,6 +4150,7 @@ public final class CaptionPipeline {
         pendingReplayedLines = []
         pendingReplayFrom = from
         pendingReplayDedupe = from.dedupe
+        replayPrefixEnd = nil
         let rate = Self.sampleRate
         let begin = from.begin
         let (heardTail, tailEnd) = recentAudio.tailAndEnd(since: begin, maxSamples: Int(Self.replayMaxSeconds * rate))
@@ -4157,6 +4175,11 @@ public final class CaptionPipeline {
         pendingReplay = tail
         pendingReplayOwed = speech.lastIndex(of: true).map { ($0 - skipped + 1) * step }
         let windowStart = tailEnd - tail.count
+        // Replayed voice windows use negative offsets from the first live
+        // sample. A late final's receipt time is not a speech boundary.
+        if let end = from.speechEnd, windowStart < end, end <= tailEnd {
+            replayPrefixEnd = end - tailEnd
+        }
         // A line that ended before a window the cap cut short isn't in the
         // replay: its words at the start of a new line are the new line's own.
         if windowStart > begin, let ended = from.dedupeEndedAt, windowStart >= ended { pendingReplayDedupe = [] }
@@ -4168,6 +4191,7 @@ public final class CaptionPipeline {
             let before = max((cut.position - windowStart) / step, 0)
             if cut.position < windowStart + slack || slack > 0 && Self.firstPause(speech.prefix(before)) == nil {
                 pendingReplayDedupe = Self.comparableWords(cut.text)
+                replayPrefixEnd = nil
                 inside = inside.filter { $0.value != cut.position }
             }
         }
@@ -4190,7 +4214,8 @@ public final class CaptionPipeline {
             dedupe = Self.comparableWords(heard.text)
         }
         return ReplayFrom(
-            begin: begin, dedupe: dedupe, dedupeEndedAt: lastFinalHeard?.endedAt, firstHeard: utteranceFirstHeard,
+            begin: begin, dedupe: dedupe, dedupeEndedAt: lastFinalHeard?.endedAt, speechEnd: lastFinalHeard?.speechEnd,
+            firstHeard: utteranceFirstHeard,
             heardAt: lastFinalHeard?.position, cutOff: cutOffHeard
         )
     }

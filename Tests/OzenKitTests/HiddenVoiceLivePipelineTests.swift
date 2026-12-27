@@ -121,6 +121,44 @@ struct HiddenVoiceLivePipelineTests {
         }
     }
 
+    @Test("A short readback never flashes and a distinct final survives", arguments: ["Yes!", "Yesterday"])
+    func shortReadbackNeverFlashes(finalText: String) async throws {
+        let clock = TestClock()
+        let (pipeline, audio, _) = makePipeline(now: { clock.now })
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        await pipeline.start(settings: settings)
+        let guest = UUID()
+        let reader = UUID()
+        let ids = finalText == "Yes!" ? [guest] : [guest, reader]
+        let words = finalText == "Yes!" ? ["Yes!"] : ["Yes!", finalText]
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            let lines = pipeline?.segments ?? []
+            let guestOnly = lines.map(\.id) == [guest] && lines.map(\.text) == ["Yes!"]
+            #expect(guestOnly || (lines.map(\.id) == ids && lines.map(\.text) == words))
+        }
+        pipeline.handle(token: token(guest, "Yes!", final: true, at: clock.now))
+        clock.advance(5)
+        pipeline.commitStaleSegments()
+        try #require(pipeline.segments.map(\.id) == [guest])
+
+        pipeline.handle(token: token(reader, "Ye", at: clock.now))
+        let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
+        audio.push(Array(repeating: 0.5, count: 24_000))
+        try #require(await eventually { pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + 1 })
+        clock.advance(6)
+        pipeline.commitStaleSegments()
+        #expect(pipeline.segments.map(\.id) == [guest])
+        pipeline.handle(token: token(reader, finalText, final: true, at: clock.now))
+        clock.advance(HiddenVoice.longestWait)
+        pipeline.commitStaleSegments()
+        #expect(pipeline.segments.map(\.id) == ids)
+        #expect(pipeline.segments.map(\.text) == words)
+        #expect(pipeline.segments.last?.isSettled == true)
+        #expect(pipeline.committedLineCount == words.count)
+    }
+
     @Test("Stopping after four more lines never brings back a provisional readback")
     func stopAfterNewerLines() async throws {
         let clock = TestClock()
