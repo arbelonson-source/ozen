@@ -2083,22 +2083,24 @@ public final class LiveCaptionViewModel {
     }
 
     public var backupOfferMegabytes: Int {
-        let size = backupModelOption?.sizeMB ?? 0
-        return BackupModel.sizeToOffer(status: backupModelStatus, modelMegabytes: size) ?? size
+        guard let option = backupModelOption else { return 0 }
+        return modelStore.isInstalled(option.variant) ? BackupTokenizer.downloadMegabytes : option.sizeMB
     }
 
     public var backupModelStatus: BackupModelStatus {
         _ = backupModelChecks
         guard let option = backupModelOption else { return .notNeeded }
         let variant = option.variant
+        let needsOnlyTokenizer = modelStore.isInstalled(variant)
         return BackupModel.status(
             engine: settings.engine,
-            installed: modelStore.isInstalled(variant),
-            sizeMegabytes: option.sizeMB,
+            installed: modelStore.isBackupReady(variant),
+            sizeMegabytes: needsOnlyTokenizer ? BackupTokenizer.downloadMegabytes : option.sizeMB,
             downloading: backupModelVariant == variant ? backupModelProgress : nil,
             failed: backupModelFailedVariant == variant,
             shortfallMegabytes: StorageSpaceGate.shortfallMegabytes(
-                downloadMegabytes: option.remainingInstallMegabytes(onDiskBytes: modelStore.sizeOnDisk(of: variant)),
+                downloadMegabytes: needsOnlyTokenizer ? BackupTokenizer.downloadMegabytes :
+                    option.remainingInstallMegabytes(onDiskBytes: modelStore.sizeOnDisk(of: variant)),
                 availableBytes: DeviceStorage.availableBytes()
             ),
             network: pipeline.networkConditions,
@@ -2126,7 +2128,7 @@ public final class LiveCaptionViewModel {
         let modelStore = modelStore
         Task {
             do {
-                _ = try await modelStore.download(variant: variant, allowCellular: allowCellular) { fraction in
+                try await modelStore.prepareBackup(variant: variant, allowCellular: allowCellular) { fraction in
                     Task { @MainActor [weak self] in
                         guard let self, self.backupModelVariant == variant, let shown = self.backupModelProgress else { return }
                         // Whole percents only, all any row shows: the caption
