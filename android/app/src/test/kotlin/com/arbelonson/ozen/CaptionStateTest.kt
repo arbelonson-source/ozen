@@ -170,6 +170,20 @@ class CaptionStateTest {
     }
 
     @Test
+    fun `a provisional line stays final for editing and settles even when its words do not change`() {
+        val segment = line("Meet me by the entrance", committed = true)
+        show(PipelinePhase.Listening, listOf(segment.copy(isProvisionalCommit = true)))
+        val provisional = CaptionState.screen.value.lines.single()
+        assertTrue(provisional.isFinal)
+        assertFalse(provisional.isSettled)
+
+        show(PipelinePhase.Listening, listOf(segment))
+        val settled = CaptionState.screen.value.lines.single()
+        assertTrue(settled.isSettled)
+        assertEquals(provisional.copy(isProvisionalCommit = false), settled)
+    }
+
+    @Test
     fun `a phone number becomes callable only once the engine has settled its line`() {
         val settled = line("Call the clinic on 050 123 4567", committed = true)
         val provisional = TranscriptSegment(

@@ -1,5 +1,7 @@
 # Measuring the smoke alarm beat detector
 
+These are December 2026 development measurements. Each result applies to the code and clips described in that section. The iPhone three-beep detector and both phones’ four-beep carbon monoxide detectors came after [v0.4.129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129). Replaying audio files cannot establish whether an alert will reach you in a room. Keep your smoke alarms and official emergency alerts active. For setup, see [Sound alerts at night](troubleshooting.md#sound-alerts-at-night).
+
 The three-beep detector (`SmokeAlarmPattern`, Kotlin in `android/core` and Swift in `Sources/OzenKit`) is checked against real, freely licensed recordings mixed with real backgrounds. No audio is stored in git: a script downloads a fixed, checksummed list, and the same mixed clips are streamed through both phones' code.
 
 ## What is measured
@@ -22,25 +24,28 @@ The download is about 400 MB: it reads only the wanted FSD50K clips out of the Z
 
 ## How to re-run
 
-```
-scripts/sound-alerts/fetch-alarm-set.sh [folder]
-python3 -I scripts/sound-alerts/mix-alarm-set.py <folder>/clips scripts/sound-alerts/alarm-set.tsv <mixed>
-scripts/sound-alerts/replay-alarm-set.sh android <mixed> android.tsv
-scripts/sound-alerts/replay-alarm-set.sh iphone <mixed> iphone.tsv
-python3 -I scripts/sound-alerts/report-alarm-set.py <mixed>/index.tsv android=android.tsv iphone=iphone.tsv
+For a beat-only replay, use a builder through `remote.sh`. Run from the repository root with NumPy, ffmpeg, the Android build tools and Swift installed. Set `WORK` to an empty folder on local disk. The mixer writes 16-bit PCM files for 2,301 recorded tests and 333 synthetic tests. The [nightly guard](#nightly-guard) also checks classifier results.
+
+```bash
+tools=scripts/sound-alerts
+"$tools/fetch-alarm-set.sh" "${WORK:?Set WORK to an empty folder}/alarms"
+python3 -I "$tools/mix-alarm-set.py" "$WORK/alarms/clips" "$tools/alarm-set.tsv" "$WORK/mixed"
+"$tools/replay-alarm-set.sh" android "$WORK/mixed" "$WORK/android-beat.tsv"
+"$tools/replay-alarm-set.sh" iphone "$WORK/mixed" "$WORK/iphone-beat.tsv"
+python3 -I "$tools/report-alarm-set.py" "$WORK/mixed/index.tsv" \
+  "android=$WORK/android-beat.tsv" "iphone=$WORK/iphone-beat.tsv"
 ```
 
-- `mix-alarm-set.py` needs numpy and ffmpeg; the builder laptops have them in `/home/shrek/ozen-tools/venv`. The mixed set is about 1.6 GB of 16-bit PCM (2301 clips), so keep it on a local disk. Result and mixed-set paths may be relative: the replay script turns them into absolute paths before it changes folder.
-- The Android run is the Gradle task `:core:replaySmokeAlarm` (`SmokeAlarmReplay.kt` in the test sources). The iPhone run is the small package in `scripts/sound-alerts/replay-swift`, which is not part of the main package, so it builds on Linux once `SmokeAlarmPattern.swift` is on the branch. Run both through `remote.sh` on a builder laptop.
+- The Android replay runs the Gradle task `:core:replaySmokeAlarm` (`SmokeAlarmReplay.kt` in the test sources). The separate [Swift package](../scripts/sound-alerts/replay-swift) runs the iPhone beat detector on Linux. The builder’s Python environment is `/home/shrek/ozen-tools/venv`.
 - `build-alarm-list.py` rebuilds `alarm-set.tsv` from the Zenodo metadata (deterministic: clips are picked by a hash of the file name). Rerun it only to change the selection.
 
 ## Nightly guard
 
-The "Nightly guards" workflow (`.github/workflows/android-wer-nightly.yml`, job "Smoke alarm alert, recorded clips") runs every night, and by hand from the Actions tab. It mixes the set above and runs all 2301 tests through the Android smoke alert as the app decides it (YAMNet scores through `SoundEventPolicy` at its default floor, plus `SmokeAlarmPattern`) and through the iPhone's beat detector. It compares each test with `scripts/sound-alerts/alarm-baseline.tsv` and fails when:
+The [Nightly guards workflow](../.github/workflows/android-wer-nightly.yml) runs on a nightly schedule or manually from the Actions tab. The “Smoke alarm alert, recorded clips” job runs all 2,634 tests through the Android alert policy and the iPhone beat detectors. On Android it combines YAMNet scores at the default threshold with the beat detectors. It compares each result with [the baseline](../scripts/sound-alerts/alarm-baseline.tsv). The job fails if any of these occur.
 
-- a non-alarm test that did not alert in the baseline now does,
-- a real alarm test that alerted in the baseline no longer does,
-- a test has no result or changed between alarm and non-alarm, or the set of tests differs from the baseline's.
+- A new false alert occurs.
+- An alarm detected in the baseline is missed.
+- A result is missing, a test changes kind or the set of tests changes.
 
 A test that got better is listed and does not fail. The guard does not cover the higher-sensitivity floor of 0.4 or the Q3d recordings.
 
@@ -48,7 +53,7 @@ Since 2026-12-19 the mixed set also holds 333 synthetic carbon monoxide tests, b
 
 ### The iPhone's sound classifier
 
-Apple's classifier only runs on a Mac, so the second job, "Smoke alarm alert, iPhone classifier", takes the mixed tests of the first and plays each into the app's own `SoundAnalysisDetector` (classifier and beat detector together, as on the phone) and `SoundEventPolicy` at its default settings, in an iOS Simulator (`Tests/OzenPlatformTests/SoundAlertReplayTests.swift`). Its baseline is `scripts/sound-alerts/alarm-baseline-iphone-classifier.tsv`, one `iphone-app` column. This one fails on any change, a better result too (`NOW HEARD`, `NO LONGER FALSE`), so that the file always says what the phone hears. A newer Xcode or simulator on GitHub's Macs can bring a newer classifier and change it with no change in Ozen.
+The second job, “Smoke alarm alert, iPhone classifier”, runs on a Mac in the iOS Simulator. [SoundAlertReplayTests](../Tests/OzenPlatformTests/SoundAlertReplayTests.swift) plays the same files through the app’s `SoundAnalysisDetector` (classifier and beat detectors together) and `SoundEventPolicy` at default settings. Its [baseline](../scripts/sound-alerts/alarm-baseline-iphone-classifier.tsv) has separate `iphone-app` and `iphone-app-co` columns. Any change fails the comparison, including improvements (`NOW HEARD`, `NO LONGER FALSE`). An Xcode or simulator update can change the classifier even if the app code stays the same.
 
 It cannot be run on the Linux builders. To change its baseline, download the artifact `sound-alert-results-iphone-classifier` of the run that has the new results and, from the repository root:
 
@@ -174,7 +179,7 @@ Synthetic three-beep signals, each alone, in 14 equal-loudness mixes and in 14 m
 | 2.2 kHz, ±5% every 2.7 seconds | 0 → 1 | 0 → 14 | 0 → 13 |
 | 2.1, 2.15, 2.2 and 2.3 kHz wavering faster; 3.1, 3.2 and 3.4 kHz | 1 → 1 | 14 → 14 | 13 → 13 |
 
-False alerts, before and after, on both phones: none on the 590 non-alarm tests (62 kitchen timers, 101 microwaves, 42 other beepers and the rest), on the 66 clips of `sound-alerts-q3d-recordings.md`, or on 1,174 speech recordings in several languages (3.1 hours of the speech test sets).
+Neither phone’s beat detector raised a false alert before or after the change on the 590 non-alarm tests (62 kitchen timers, 101 microwaves, 42 other beepers and the rest), the 66 clips of [the Q3d study](sound-alerts-q3d-recordings.md) or 1,174 speech recordings in several languages (3.1 hours of the speech test sets).
 
 ### Held out, not used to choose settings
 
@@ -199,14 +204,22 @@ No real recording of a 520 Hz alarm is in the set, so the low alarm rests on syn
 
 No recording of a real carbon monoxide alarm has been tested. The alarms below are synthesised by `make-monoxide-set.py` (five pitches from 2.9 to 3.7 kHz, a pure tone and a piezo-like tone with a second and third harmonic, three timings: 0.10 s beeps 0.10 s apart with a 5 s pause, 0.11/0.09/4 s, 0.09/0.09/4.5 s), alone and mixed with the same 14 backgrounds as the smoke alarm set at equal loudness and at 6 dB below. Three look-alike controls (four half-second beeps, the three-beep smoke signal, even short beeps) must stay silent.
 
-```
-python3 -I scripts/sound-alerts/make-monoxide-set.py <folder>/clips scripts/sound-alerts/alarm-set.tsv <monoxide>
-scripts/sound-alerts/replay-alarm-set.sh android <folder> android.tsv monoxide
-scripts/sound-alerts/replay-alarm-set.sh iphone <folder> iphone.tsv monoxide
-python3 -I scripts/sound-alerts/report-monoxide-set.py <monoxide>/index.tsv <mixed>/index.tsv phone=<monoxide result>,<mixed result>,<speech result>
+This experiment used all 14 backgrounds. The nightly check later used five per alarm. To repeat the full experiment, start with the [replay folders](#how-to-re-run) and set `SPEECH` to the folder of 993 speech recordings converted to 16 kHz mono 16-bit PCM. The separate index keeps synthetic alarms out of the 2,301 recorded tests used to count false alerts.
+
+```bash
+tools=scripts/sound-alerts
+awk -F '\t' 'NR == 1 || $2 ~ /^(alarm|other)/' "${WORK:?Set WORK to the replay folder}/mixed/index.tsv" > "$WORK/recorded.tsv"
+python3 -I "$tools/make-monoxide-set.py" "$WORK/alarms/clips" "$tools/alarm-set.tsv" "$WORK/monoxide"
+for phone in android iphone; do
+  "$tools/replay-alarm-set.sh" "$phone" "$WORK/monoxide" "$WORK/$phone-co.tsv" monoxide
+  "$tools/replay-alarm-set.sh" "$phone" "$WORK/mixed" "$WORK/$phone-mixed.tsv" monoxide
+  "$tools/replay-alarm-set.sh" "$phone" "${SPEECH:?Set SPEECH to the speech recordings}" "$WORK/$phone-speech.tsv" monoxide
+  python3 -I "$tools/report-monoxide-set.py" "$WORK/monoxide/index.tsv" "$WORK/recorded.tsv" \
+    "$phone=$WORK/$phone-co.tsv,$WORK/$phone-mixed.tsv,$WORK/$phone-speech.tsv"
+done
 ```
 
-The mixed folder is the smoke alarm set above (2301 tests, 590 of them not alarms), and the speech folder holds 993 speech recordings converted to 16 kHz mono 16-bit PCM. Result with the code of this change, identical on both phones (no file where they disagree):
+The recorded set included 590 non-alarm tests. Both detectors agreed on every file in the 2026-12-17 run.
 
 | carbon monoxide alarm alerted | Android | iPhone |
 |---|---|---|
@@ -316,6 +329,8 @@ Choosing the floor is the owner's call; this section holds the numbers for it.
 
 The iPhone app misses 904 of the 1711 real alarm tests and Android 1092. Only 38 of the iPhone's misses are three-beep alarms (see the section above). This section asks whether one more detector, for a loud tone that lasts or sweeps, would hear the rest without a new false alert. A steady-tone detector would not. A repeated-sweep detector hears 50 to 56 more tests (about 6%) with no false alert, but only on the three wail sirens it was tuned on, so nothing is added to the apps. The prototype is `scripts/sound-alerts/tone-siren-prototype.py` (numpy, with the frame maths a phone detector would use: 1024-sample Hann frames every 512 samples, the loudest bin, searched only between 350 Hz and 4.5 kHz, the sum of the five bins around it over five times the median of that band, and the frame's level in dBFS). It is not a class in `OzenKit`: nothing is proven on enough recordings, so it would be code no phone runs.
 
+For this historical replay, use a separate copy of the mixed folder with the 2,301 recorded rows in `index.tsv` (the `recorded.tsv` above). Otherwise the prototype also counts synthetic carbon monoxide tests as non-alarm sounds.
+
 ```
 python3 -I scripts/sound-alerts/tone-siren-prototype.py <mixed> <speech 16 kHz pcm> iphone.tsv android.tsv <cache folder>
 ```
@@ -385,6 +400,8 @@ Point 2 above asked for recordings the rule was not tuned on. These are 12 real 
 
 They were mixed by the same unchanged `mix-alarm-set.py` (`mix-siren-set.py` only builds its manifest): alone, at equal loudness and 6 dB below, over the same 14 backgrounds, the first 30 s of each recording, repeated to 24 s when shorter. The rule is the unchanged one (4 repeated sweeps, SNR 25 dB, level -35 dB), and the two looser sweep rows of the section above are shown too, not tuned.
 
+For `<non-alarm tests>`, use a separate folder with the 590 matching PCM files and an `index.tsv` containing only the header and rows of kind `other-alone` or `other+bg0`. The replay scores every row in that file.
+
 ```
 python3 -I scripts/sound-alerts/fetch-siren-set.py scripts/sound-alerts/siren-set.tsv <new empty folder>
 python3 -I scripts/sound-alerts/mix-siren-set.py <folder>/clips <alarm set>/clips scripts/sound-alerts/alarm-set.tsv scripts/sound-alerts/siren-set.tsv <mix folder>
@@ -444,7 +461,7 @@ The figures above are for the beat detector. On Android a Critical smoke alert a
 
 At floor 0.4 the classifier alerts on 38, 333 and 274 real alarm tests and falsely on 22 alone and 3 mixed (22 different clips). For the 15 three-beep alarms the beat detector hears 13 alone, 167 of 210 at equal loudness (80%) and 122 of 210 at 6 dB below (58%). The two phones' beat detectors agree on all 2272 tests, with no false alert on any of the 590 non-alarm ones.
 
-The iPhone's classifier is Apple's SoundAnalysis, which does not run on Linux, so nothing here measures it. Only its beat detector is replayed.
+The 2026-12-08 replay ran on Linux, which could only run the iPhone beat detector. A [later replay in the iOS Simulator](#the-iphones-sound-classifier) included Apple’s SoundAnalysis classifier.
 
 ### What raises the false Critical alerts at 0.6
 
@@ -477,11 +494,17 @@ Tried: a rule that discards a classifier window from its own audio and the 4 s b
 
 So the classifier's smoke alert stays as it is. A missed or late fire alarm costs far more than a false one.
 
-What would change this: more recordings of real alarms pitched 1.5 to 2.5 kHz in quiet rooms, recordings of timers through a phone's microphone rather than clean files, and a way to run the iPhone's classifier over the set.
+The remaining gaps include recordings of real alarms pitched 1.5 to 2.5 kHz in quiet rooms and recordings of timers through a phone’s microphone. The [Q3d study](sound-alerts-q3d-recordings.md) tested additional recordings.
 
 ### Replaying the classifier
 
-With `numpy` and `ai-edge-litert` installed, save this as `replay-yamnet.py` and run it as `python3 -I replay-yamnet.py android/app/src/main/assets/yamnet.tflite android/app/src/main/assets/yamnet_labels.txt <mixed> yamnet.tsv`. A test alerts when any of its rows has `smoke` or `fire_alarm` at the floor or above.
+The [replay script](../scripts/sound-alerts/replay-yamnet.py) below is in the repository. With NumPy and `ai-edge-litert` installed, run it from the repository root using the [mixed folder](#how-to-re-run). A test alerts when any of its rows has `smoke` or `fire_alarm` at the floor or above.
+
+```bash
+assets=android/app/src/main/assets
+python3 -I scripts/sound-alerts/replay-yamnet.py "$assets/yamnet.tflite" "$assets/yamnet_labels.txt" \
+  "${WORK:?Set WORK to the replay folder}/mixed" "$WORK/yamnet.tsv"
+```
 
 ```python
 import os

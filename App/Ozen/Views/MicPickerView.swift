@@ -8,15 +8,44 @@ import OzenKit
 struct MicPickerView: View {
     let viewModel: LiveCaptionViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorSchemeContrast) private var contrast
     /// The microphone last tapped; the warning follows whether the phone
     /// is recording from it (see `MicSwitchCheck`).
     @State private var tapped: AudioInputDescriptor?
+    @State private var tapNumber = 0
+    @State private var settleAt = ContinuousClock.now
+    @State private var settled: SwitchCheck?
 
-    private var switchWarning: String? {
-        MicSwitchCheck.warning(tapped: tapped, recording: viewModel.selectedInput)
+    var microphoneActive: Bool {
+        !viewModel.isInterruptedBySystem && (viewModel.isListening || viewModel.isListeningForSoundsOnly)
+    }
+
+    struct SwitchCheck: Equatable {
+        let tapNumber: Int
+        let selectedUID: String?
+        let message: String
+
+        func warning(ifCurrent current: Self?) -> String? {
+            self == current ? message : nil
+        }
+    }
+
+    private var switchCheck: SwitchCheck? {
+        guard let message = Self.warning(tapped: tapped, selected: viewModel.selectedInput, listening: microphoneActive) else { return nil }
+        return SwitchCheck(tapNumber: tapNumber, selectedUID: viewModel.selectedInputUID, message: message)
+    }
+
+    static func warning(tapped: AudioInputDescriptor?, selected: AudioInputDescriptor?, listening: Bool) -> String? {
+        guard let tapped, tapped.uid != selected?.uid else { return nil }
+        guard listening, let selected else {
+            return tr("הטלפון לא עבר ל־״%1״. נסו לחבר אותו מחדש.", "The phone did not switch to “%1”. Try reconnecting it.", args: ["\(tapped.portName)"])
+        }
+        return MicSwitchCheck.warning(tapped: tapped, recording: selected)
     }
 
     var body: some View {
+        let check = switchCheck
         NavigationStack {
             List {
                 Section {
@@ -32,85 +61,57 @@ struct MicPickerView: View {
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("noMicrophonesMessage")
                         Button {
                             viewModel.refreshInputs()
                         } label: {
                             Label(tr("רענון", "Refresh"), systemImage: "arrow.clockwise")
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                         }
                         .accessibilityIdentifier("noMicrophonesRefresh")
                     }
                     ForEach(viewModel.availableInputs) { input in
-                        Button {
-                            let before = switchWarning
-                            tapped = input
-                            viewModel.selectInput(uid: input.uid)
-                            // The same refusal again isn't a change, so
-                            // the announcement below wouldn't repeat it.
-                            if let warning = switchWarning, warning == before {
-                                Announcement.post(warning)
-                            }
-                        } label: {
-                            InputRow(input: input, isSelected: input.uid == viewModel.selectedInputUID)
-                        }
-                        .foregroundStyle(.primary)
+                        choice(input)
                     }
-                    if let switchWarning {
+                    if let switchWarning = settled?.warning(ifCurrent: check) {
                         Label(switchWarning, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.readable(.orange))
-                            .font(.footnote)
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if microphoneActive && viewModel.selectedInput == nil {
+                        LiveInputMeter(viewModel: viewModel)
                     }
                 } header: {
                     Text(tr("מיקרופונים זמינים", "Available microphones"))
                 } footer: {
-                    // With none listed, nothing is marked or recording; the
-                    // message above already says what to connect.
-                    if !viewModel.availableInputs.isEmpty {
-                        Text(tr("המיקרופון המסומן הוא זה שמקליט עכשיו. אוזניות או מיקרופון שיתחברו יופיעו כאן אוטומטית.", "The marked microphone is the one recording now. Headphones or a microphone that connect will appear here automatically."))
-                    }
-                }
-
-                Section(tr("עוצמת קליטה", "Input level")) {
-                    // A fresh identity per input: without it, switching mics
-                    // keeps the peak-hold tick from whichever mic was
-                    // selected before, showing a false-confidence reading
-                    // for the newly selected one until it decays away.
-                    LevelMeter(level: viewModel.inputLevel, isActive: viewModel.captionsAreRunning)
-                        .id(viewModel.selectedInputUID)
-                    if viewModel.captionsAreRunning {
-                        Text(tr("דברו ובדקו שהפס זז. אם הוא לא זז, המיקרופון שנבחר לא קולט כלום.", "Speak and watch the bar move. If it doesn’t move, the selected microphone isn’t hearing anything."))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text(tr("מד העוצמה פועל רק בזמן ההאזנה.", "The meter is only active while listening."))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
+                    meterNote
                 }
 
                 Section(tr("טיפים", "Tips")) {
-                    Label {
-                        Text(tr("מיקרופון USB‑C צריך להיות מסוג ״USB Audio״ (כמו רוב מיקרופוני הדש). אם הוא לא מופיע ברשימה, ה־%1 עצמו לא מזהה אותו, ולא רק האפליקציה.", "A USB‑C microphone needs to be of the “USB Audio” type (like most lapel mics). If it doesn’t appear in the list, the %1 isn’t recognizing it at all, not just the app.", args: ["\(DeviceWord.brand)"]))
-                    } icon: {
-                        Image(systemName: "cable.connector")
-                    }
-                    Label {
-                        Text(tr("AirPods מופיעים כשהם באוזניים ומחוברים. איכות ההקלטה דרכם נמוכה יותר מאשר במיקרופון חוטי.", "AirPods appear when they’re in your ears and connected. Recording quality through them is lower than through a wired microphone."))
-                    } icon: {
-                        Image(systemName: "airpodspro")
-                    }
+                    tip(tr("מיקרופון USB‑C צריך להיות מסוג ״USB Audio״ (כמו רוב מיקרופוני הדש). אם הוא לא מופיע ברשימה, ה־%1 עצמו לא מזהה אותו, ולא רק האפליקציה.", "A USB‑C microphone needs to be of the “USB Audio” type (like most lapel mics). If it doesn’t appear in the list, the %1 isn’t recognizing it at all, not just the app.", args: ["\(DeviceWord.brand)"]), symbol: "cable.connector")
+                    tip(tr("AirPods מופיעים כשהם באוזניים ומחוברים. איכות ההקלטה דרכם נמוכה יותר מאשר במיקרופון חוטי.", "AirPods appear when they’re in your ears and connected. Recording quality through them is lower than through a wired microphone."), symbol: "airpodspro")
                 }
-                .font(.footnote)
+                .font(.subheadline)
             }
             // Opened before captions ever set up the microphone, the list
             // would otherwise be empty until someone found the refresh button.
             .onAppear { viewModel.refreshInputs() }
-            // Refused at the tap, or taken back seconds later: VoiceOver
-            // focus stays on the row, which just doesn't become selected,
-            // and nothing else told a VoiceOver or braille user.
-            .onChange(of: switchWarning) { _, warning in
-                if let warning { Announcement.post(warning) }
+            // Bluetooth can still be connecting. A new tap (even on the
+            // same row), a route change or closing the sheet cancels this.
+            .task(id: check) {
+                settled = nil
+                guard let check else { return }
+                do { try await Task.sleep(until: settleAt, clock: .continuous) } catch { return }
+                guard !Task.isCancelled, check == switchCheck else { return }
+                // The route callback and this timer can arrive together.
+                if microphoneActive { viewModel.refreshInputs() }
+                guard let warning = check.warning(ifCurrent: switchCheck) else { return }
+                settled = check
+                Announcement.post(warning)
             }
             .accessibilityIdentifier("micPickerScreen")
             .navigationTitle(tr("בחירת מיקרופון", "Choose microphone"))
@@ -127,6 +128,62 @@ struct MicPickerView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func choice(_ input: AudioInputDescriptor) -> some View {
+        let isSelected = input.uid == viewModel.selectedInputUID
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                tapNumber += 1
+                settleAt = .now + .seconds(RoutedElsewhere.settleSeconds)
+                tapped = input
+                viewModel.selectInput(uid: input.uid)
+            } label: {
+                InputRow(input: input, isSelected: isSelected)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+            if isSelected && microphoneActive {
+                LiveInputMeter(viewModel: viewModel)
+                    .padding(.bottom, 4)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .listRowBackground(isSelected ? OzenPalette.teal.opacity(contrast == .increased ? 0.18 : 0.09) : nil)
+    }
+
+    private var meterNote: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if microphoneActive {
+                Text(tr("דברו ובדקו שהפס זז. אם הוא לא זז, המיקרופון שנבחר לא קולט כלום.", "Speak and watch the bar move. If it doesn’t move, the selected microphone isn’t hearing anything."))
+            } else if !viewModel.availableInputs.isEmpty {
+                Text(tr("מד העוצמה פועל רק בזמן ההאזנה.", "The meter is only active while listening."))
+            }
+            if viewModel.selectedInput != nil {
+                if microphoneActive {
+                    Text(tr("המיקרופון המסומן הוא זה שמקליט עכשיו. אוזניות או מיקרופון שיתחברו יופיעו כאן אוטומטית.", "The marked microphone is the one recording now. Headphones or a microphone that connect will appear here automatically."))
+                } else if viewModel.settings.preferredInputUID == nil || viewModel.settings.preferredInputUID == viewModel.selectedInputUID {
+                    Text(tr("המיקרופון המסומן הוא זה שהכתוביות ישתמשו בו. אוזניות או מיקרופון שיתחברו יופיעו כאן אוטומטית.", "The marked microphone is the one captions will use. Headphones or a microphone that connect will appear here automatically."))
+                }
+            }
+        }
+        .font(.subheadline)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func tip(_ title: String, symbol: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            if !dynamicTypeSize.isAccessibilitySize {
+                Image(systemName: symbol)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
+            }
+            Text(title)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -168,82 +225,190 @@ struct MicPickerView: View {
 private struct InputRow: View {
     let input: AudioInputDescriptor
     let isSelected: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: MicPickerView.icon(for: input.portType))
-                .accessibilityHidden(true)
-                .font(.title3)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(input.portName)
-                Text(MicPickerView.typeName(for: input.portType))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if isSelected {
-                Image(systemName: "checkmark.circle.fill")
-                    .accessibilityHidden(true)
-                    .foregroundStyle(.readable(.green))
-                    .font(.title3)
-            }
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-/// A plain horizontal level bar with a peak-hold tick, refreshed as fast
-/// as the audio layer publishes (about 20 Hz). It asks the audio layer for
-/// the level only while it is on screen.
-struct LevelMeter: View {
-    let level: Float
-    let isActive: Bool
-    @State private var peak: Float = 0
-    @Environment(\.layoutDirection) private var layoutDirection
-
-    static func peakTickOffset(width: CGFloat, peak: Float, rightToLeft: Bool) -> CGFloat {
-        let distance = width * CGFloat(peak) - 1
-        return rightToLeft ? -distance : distance
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.secondary.opacity(0.2))
-                Capsule()
-                    .fill(isActive ? meterColor : Color.secondary)
-                    .frame(width: geometry.size.width * CGFloat(isActive ? level : 0))
-                    .animation(.linear(duration: 0.05), value: level)
-                if isActive && peak > 0 {
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.7))
-                        .frame(width: 2)
-                        .offset(x: Self.peakTickOffset(width: geometry.size.width, peak: peak, rightToLeft: layoutDirection == .rightToLeft))
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    name
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        type
+                        selection
+                    }
+                }
+            } else {
+                HStack(spacing: 12) {
+                    Image(systemName: MicPickerView.icon(for: input.portType))
+                        .font(.title3)
+                        .frame(width: 28)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        name
+                        type
+                    }
+                    selection
                 }
             }
         }
-        .frame(height: 14)
-        .wantsLiveInputLevel()
-        .onChange(of: level) { _, newLevel in
-            if newLevel >= peak {
-                peak = newLevel
-            } else {
-                peak = max(newLevel, peak - 0.02)
-            }
-        }
-        .accessibilityLabel(tr("עוצמת קליטה", "Input level"))
-        .accessibilityValue(tr("%1 אחוז", "%1 percent", args: ["\(Int(level * 100))"]))
+        .multilineTextAlignment(.leading)
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
-    private var meterColor: Color {
-        switch level {
-        case ..<0.15: return .gray
-        case ..<0.85: return .green
-        default: return .orange
+    private var name: some View {
+        Text(input.portName)
+            .font(.body.weight(isSelected ? .semibold : .regular))
+    }
+
+    private var type: some View {
+        Text(MicPickerView.typeName(for: input.portType))
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var selection: some View {
+        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+            .foregroundStyle(isSelected ? AnyShapeStyle(ReadableColor.readable(.green)) : AnyShapeStyle(.secondary))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
+            .font(.title2)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .fixedSize()
+            .accessibilityHidden(true)
+    }
+}
+
+/// Keep frequent level changes local to the meter in both sheets.
+struct LiveInputMeter: View {
+    let viewModel: LiveCaptionViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(tr("עוצמת קליטה", "Input level"))
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
+            LevelMeter(level: viewModel.inputLevel, isActive: true)
+                .id(viewModel.selectedInputUID)
         }
+    }
+}
+
+struct LevelMeter: View {
+    let level: Float
+    let isActive: Bool
+    @State private var window = PeakWindow()
+    @State private var lastSecond: Float = 0
+    @State private var spokenLevel: String?
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ScaledMetric(relativeTo: .body) private var meterHeight: CGFloat = 16
+    private static let tickWidth: CGFloat = 2
+
+    static func peakTickOffset(width: CGFloat, peak: Float, rightToLeft: Bool) -> CGFloat {
+        let distance = max(0, min(width - tickWidth, width * CGFloat(peak) - tickWidth / 2))
+        return rightToLeft ? -distance : distance
+    }
+
+    struct PeakWindow {
+        private(set) var peak: Float = 0
+        private(set) var latest: Float = 0
+        private(set) var rising = false
+
+        mutating func hear(_ level: Float) {
+            rising = level > latest
+            latest = level
+            peak = max(peak, level)
+        }
+
+        mutating func finishSecond() -> Float {
+            defer { peak = 0 }
+            return max(peak, latest)
+        }
+    }
+
+    var body: some View {
+        let shown = isActive ? (reduceMotion ? lastSecond : window.latest) : 0
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                LevelMarks()
+                    .fill(Color.primary.opacity(contrast == .increased ? 0.65 : 0.32))
+                    .frame(height: geometry.size.height / 4)
+                LevelMarks()
+                    .fill(signalColors)
+                    .mask(alignment: .leading) {
+                        Rectangle().frame(width: geometry.size.width * CGFloat(shown))
+                            .animation(reduceMotion ? nil : .easeOut(duration: window.rising ? 0.055 : 0.16), value: shown)
+                    }
+                if isActive && !reduceMotion && window.peak > shown {
+                    Rectangle()
+                        .fill(Color.primary)
+                        .frame(width: Self.tickWidth)
+                        .offset(x: Self.peakTickOffset(width: geometry.size.width, peak: window.peak, rightToLeft: layoutDirection == .rightToLeft))
+                }
+            }
+        }
+        .frame(height: min(28, max(16, meterHeight)))
+        .wantsLiveInputLevel()
+        .onChange(of: level) { _, value in
+            guard isActive else { return }
+            window.hear(value)
+        }
+        // VoiceOver and Reduce Motion get the loudest sample once a second.
+        // Advance even through repeated zeroes, when onChange stops firing.
+        .task(id: isActive) {
+            // A route change can leave the previous input's value in level.
+            // Start silent until the next change from the audio layer.
+            window = PeakWindow()
+            lastSecond = 0
+            spokenLevel = Self.spoken(0)
+            guard isActive else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                lastSecond = window.finishSecond()
+                spokenLevel = Self.spoken(lastSecond)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tr("עוצמת קליטה", "Input level"))
+        .accessibilityValue(spokenLevel ?? Self.spoken(0))
+    }
+
+    private static func spoken(_ level: Float) -> String {
+        let percent = NumberText.numeral(Int((level * 100).rounded()))
+        return tr("%1 אחוז", "%1 percent", args: ["\(percent)"])
+    }
+
+    private var signalColors: LinearGradient {
+        let teal = colorScheme == .light ? Color(red: 0, green: 0.41, blue: 0.45) : Color.teal
+        let green = Color.green.readable(on: colorScheme)
+        return LinearGradient(stops: [
+            .init(color: teal, location: 0),
+            .init(color: green, location: 0.52),
+            .init(color: green, location: 0.82),
+            .init(color: Color.orange.readable(on: colorScheme), location: 0.88)
+        ], startPoint: .leading, endPoint: .trailing)
+    }
+}
+
+/// Separate marks distinguish sound from the recording's solid time bar.
+private struct LevelMarks: Shape {
+    nonisolated func path(in rect: CGRect) -> Path {
+        let count = max(1, Int(rect.width / 10))
+        let step = rect.width / CGFloat(count)
+        var path = Path()
+        for index in 0..<count {
+            let x = rect.minX + step * (CGFloat(index) + 0.15)
+            let mark = CGRect(x: x, y: rect.minY, width: step * 0.7, height: rect.height)
+            path.addRoundedRect(in: mark, cornerSize: CGSize(width: 2, height: 2))
+        }
+        return path
     }
 }

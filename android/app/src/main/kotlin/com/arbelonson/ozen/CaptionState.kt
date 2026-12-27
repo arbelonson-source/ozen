@@ -62,7 +62,11 @@ data class CaptionLine(
     val rightToLeft: Boolean = true,
     /** The language it was heard in, which it is read and its numbers picked out by; null follows the setting. */
     val languageCode: String? = null,
-)
+    /** A pause can make the line editable while the engine can still revise its words. */
+    val isProvisionalCommit: Boolean = false,
+) {
+    val isSettled: Boolean get() = isFinal && !isProvisionalCommit
+}
 
 /** When the words before a quiet stretch were last heard, and when talk picked up again. */
 data class QuietGap(val lastWordsAt: Double, val resumedAt: Double)
@@ -422,6 +426,7 @@ object CaptionState {
                     id = segment.id,
                     text = shape.text,
                     isFinal = segment.isCommitted,
+                    isProvisionalCommit = segment.isProvisionalCommit,
                     unsure = shape.unsure,
                     doubtfulWords = if (segment.isCommitted) segment.uncertainWords else emptyList(),
                     starred = isStarred,
