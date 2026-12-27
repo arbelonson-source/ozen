@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.core
 
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -159,6 +160,21 @@ class EnergyVoiceDetector(
             noiseFloor = min(noiseFloor, maximumNoiseFloor)
         }
         return speech
+    }
+
+    /** Locate the start inside a chunk already classified as speech.
+     * Scan 10 ms at a time without updating the room's noise estimate. */
+    internal fun speechOffset(samples: FloatArray, frame: Int): Int {
+        val level = threshold
+        var peak = level
+        for (start in samples.indices step frame) {
+            val end = min(start + frame, samples.size)
+            if (rms(samples.copyOfRange(start, end)) > level) {
+                return (start until end).firstOrNull { abs(samples[it]) > peak } ?: start
+            }
+            for (i in start until end) peak = max(peak, abs(samples[i]))
+        }
+        return 0
     }
 
     private fun followQuietestRecentLevel(level: Float, samples: Int) {

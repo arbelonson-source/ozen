@@ -3100,7 +3100,9 @@ class CaptionPipeline(
         var heardSamples = 0L
         var speechFrom: Long? = null
         var speechTo = 0L
+        var leadingQuiet = 0
         val windowSamples = (EMBEDDING_WINDOW_SECONDS * SAMPLE_RATE).toInt()
+        val minimumSpeech = windowSamples * MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING
         try {
             audioStream.collect { captured ->
                 if (runID != run) throw StopLoop()
@@ -3118,6 +3120,7 @@ class CaptionPipeline(
                 // Clear and phone calls can arrive with a partial window
                 // buffered or whole chunks still waiting for the embedder.
                 if (visibility.enabled && (systemInterrupted || heardSamples - buffer.size < visibility.ignoreThrough)) {
+                    leadingQuiet = 0
                     if (buffer.size > 0) {
                         buffer = FloatList()
                         speechSamples = 0
@@ -3129,41 +3132,62 @@ class CaptionPipeline(
                         return@collect
                     }
                 }
-                buffer.append(chunk)
                 val isSpeech = embeddingVoiceDetector.isSpeech(chunk)
                 statsData.inputLevels.add(embeddingVoiceDetector.lastLevel)
                 if (embeddingVoiceDetector.noiseFloor > 0) {
                     statsData.noiseFloorDecibels = (20f * log10(embeddingVoiceDetector.noiseFloor)).toDouble()
                 }
                 statsData.noiseMarginDecibels = (20f * log10(embeddingVoiceDetector.currentNoiseFloorRatio)).toDouble()
+                val onset = if (visibility.enabled && isSpeech && speechSamples == 0 && (leadingQuiet > 0 || heardSamples == 0L)) {
+                    embeddingVoiceDetector.speechOffset(chunk, (SAMPLE_RATE / 100).toInt())
+                } else 0
                 if (isSpeech) {
                     lastSpeechAt = now()
-                    speechSamples += chunk.size
+                    speechSamples += chunk.size - onset
                     statsData.speechChunks += 1
-                    if (speechFrom == null) speechFrom = heardSamples
+                    if (speechFrom == null) speechFrom = heardSamples + onset
                     speechTo = heardSamples + chunk.size
+                    leadingQuiet = minOf(windowSamples, leadingQuiet + onset)
                 }
                 heardSamples += chunk.size
                 if (visibility.enabled) {
                     visibility.received(heardSamples)
-                    if (speechSamples == 0 && visibility.passed(heardSamples)) releaseCaptions()
+                    // Start the reader check on speech. A pause of a different
+                    // length must not change the windows for the same words.
+                    if (speechSamples == 0) {
+                        leadingQuiet = minOf(windowSamples, leadingQuiet + chunk.size)
+                        if (visibility.passed(heardSamples)) releaseCaptions()
+                        return@collect
+                    }
                 }
+                buffer.append(if (onset == 0) chunk else chunk.copyOfRange(onset, chunk.size))
                 if (isSpeech) silentSamples = 0 else silentSamples += chunk.size
-                // Speech that stopped also closes a window, so a reply shorter
-                // than one window still gets its voice before the engine ends it.
+                // Use the full window when it has enough speech. Closing it
+                // early can change a match just because the last chunk moved.
+                // A short reply still gets a check after 0.3 s of quiet.
                 val partialReady = speechSamples >= MINIMUM_PARTIAL_SPEECH_SAMPLES && silentSamples >= PARTIAL_WINDOW_SILENCE_SAMPLES &&
+                    (!visibility.enabled || speechSamples < minimumSpeech) &&
                     speechSamples.toDouble() / buffer.size.toDouble() >= MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING
                 if (buffer.size < windowSamples && !partialReady) {
                     if (visibility.enabled && speechSamples >= MINIMUM_PARTIAL_SPEECH_SAMPLES) {
-                        val remaining = windowSamples - buffer.size
-                        if (speechSamples + remaining >= windowSamples * MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING) {
+                        // A short reply after a long pause may still have
+                        // too little speech for a pending match at Stop.
+                        val remaining = maxOf(0, windowSamples - leadingQuiet - buffer.size)
+                        if (speechSamples + remaining >= minimumSpeech) {
                             visibility.bufferedSpeech(speechFrom ?: heardSamples, speechTo)
                         } else if (visibility.passed(heardSamples)) releaseCaptions()
                     }
                     return@collect
                 }
+                // The model takes one fixed window. Keep speech over its
+                // right edge for the next match, without moving the clock.
+                val extra = if (visibility.enabled && chunk.size <= windowSamples) {
+                    maxOf(0, buffer.size - windowSamples)
+                } else 0
+                val window = buffer.toFloatArray(buffer.size - extra)
                 silentSamples = 0
-                val window = buffer.toFloatArray()
+                val tail = if (isSpeech && extra > 0) chunk.copyOfRange(chunk.size - extra, chunk.size) else null
+                val boundary = heardSamples - extra
                 // The words on the line when this window ended, and when the
                 // one before it did: where a second voice began is read from them.
                 val openLine = stabilizer.lastUnsettledLine?.takeUnless { visibility.enabled && it.isProvisionalCommit }
@@ -3177,13 +3201,16 @@ class CaptionPipeline(
                     lineVoice.boundaryText = comparableWords(incomingText[openLine.id] ?: openLine.text)
                     lineVoice.boundaryWords = wordList(incomingText[openLine.id] ?: openLine.text).size
                 }
-                val speechFraction = speechSamples.toDouble() / window.size.toDouble()
+                val speechFraction = (speechSamples - if (isSpeech) extra else 0).toDouble() / window.size
                 buffer = FloatList()
-                speechSamples = 0
-                val speech = AudioSpan(speechFrom ?: heardSamples, speechTo)
-                speechFrom = null
+                val speech = AudioSpan(speechFrom ?: boundary, minOf(speechTo, boundary))
+                leadingQuiet = 0
+                if (tail != null && EnergyVoiceDetector.rms(tail) > embeddingVoiceDetector.threshold) buffer.append(tail)
+                speechSamples = buffer.size
+                speechFrom = if (speechSamples > 0) boundary else null
+                val checkedThrough = heardSamples - speechSamples
                 if (visibility.enabled && speechFraction < MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING) {
-                    visibility.passed(heardSamples)
+                    visibility.passed(checkedThrough)
                     if (visibility.pending) releaseCaptions()
                 }
                 if (speechFraction < MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING) return@collect
@@ -3209,7 +3236,7 @@ class CaptionPipeline(
                 if (analyzingVoiceRun == run) analyzingVoiceRun = null
                 if (runID != run) throw StopLoop()
                 if (visibility.enabled &&
-                    !visibility.endWindow(voiceBeingRead?.line, speech, computed, heardSamples, now(), clusterer.clusters)
+                    !visibility.endWindow(voiceBeingRead?.line, speech, computed, checkedThrough, now(), clusterer.clusters)
                 ) {
                     voiceBeingRead = null
                     return@collect
@@ -5744,7 +5771,7 @@ class CaptionPipeline(
             size += chunk.size
         }
 
-        fun toFloatArray(): FloatArray = data.copyOf(size)
+        fun toFloatArray(count: Int = size): FloatArray = data.copyOf(count)
     }
 
     /** Where the first quiet as long as the one that ends a line starts, in steps of [speech]. */
