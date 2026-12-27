@@ -13,6 +13,8 @@ struct CaptionCoverTests {
             #expect(closing([cover]) == (cover == .backupQuestion ? [] : [cover]), "\(cover)")
         }
         #expect(closing([]) == [])
+        #expect(closing([.confirmation, .backupQuestion]) == [.confirmation])
+        #expect(closing([.confirmation, .recording], keeps: true) == [])
     }
 
     @Test("a recording being transcribed, or whose text is saved nowhere, keeps its screen and the one under it")

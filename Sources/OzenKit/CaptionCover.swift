@@ -1,6 +1,6 @@
 public enum CaptionCover: CaseIterable, Sendable {
     case microphonePicker, settings, say, bigLetters, nameAlert, problemMarked
-    case savedConversation, namingSpeaker, fixingWord, backupQuestion, recording
+    case savedConversation, namingSpeaker, fixingWord, backupQuestion, recording, confirmation
 
     public static func closingForCaptions(_ open: Set<CaptionCover>, recordingKeepsItsScreen: Bool, bigLettersWritten: Bool) -> Set<CaptionCover> {
         if recordingKeepsItsScreen { return [] }

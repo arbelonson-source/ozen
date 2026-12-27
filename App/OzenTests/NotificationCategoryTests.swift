@@ -7,12 +7,19 @@ import OzenKit
 private final class KeepingNotificationService: NotificationRequests, @unchecked Sendable {
     private let lock = NSLock()
     private var kept: [UNNotificationRequest] = []
+    private var registeredCategories: Set<UNNotificationCategory> = []
 
     var requests: [UNNotificationRequest] { lock.withLock { kept } }
+
+    var categories: Set<UNNotificationCategory> { lock.withLock { registeredCategories } }
 
     func add(_ request: UNNotificationRequest, completion: @escaping @Sendable ((any Error)?) -> Void) {
         lock.withLock { kept.append(request) }
         completion(nil)
+    }
+
+    func register(_ categories: Set<UNNotificationCategory>) {
+        lock.withLock { registeredCategories = categories }
     }
 
     func removePending(identifiers: [String]) {}
@@ -20,18 +27,10 @@ private final class KeepingNotificationService: NotificationRequests, @unchecked
     func deliveredNotifications(_ completion: @escaping @Sendable ([(identifier: String, date: Date)]) -> Void) { completion([]) }
 }
 
-private func registeredKeepingTitle(_ identifier: String) async -> Bool {
-    await withCheckedContinuation { continuation in
-        UNUserNotificationCenter.current().getNotificationCategories { @Sendable categories in
-            continuation.resume(returning: categories.contains { $0.identifier == identifier && $0.options.contains(.hiddenPreviewsShowTitle) })
-        }
-    }
-}
-
 @Suite("What a locked phone that hides previews still shows", .timeLimit(.minutes(1)))
 @MainActor
 struct NotificationCategoryTests {
-    @Test("a smoke alarm's notification belongs to a category that keeps its title on the lock screen and hides its sentence")
+    @Test("a smoke alarm's notification belongs to a registered category that keeps its title and hides its sentence on the lock screen")
     func smokeAlarmKeepsItsTitle() async throws {
         let service = KeepingNotificationService()
         let notifier = AlertNotifier(center: service)
@@ -42,14 +41,12 @@ struct NotificationCategoryTests {
         notifier.post(try #require(content))
         for _ in 0..<100 where service.requests.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
         let request = try #require(service.requests.first)
-        #expect(!request.content.categoryIdentifier.isEmpty)
+        let identifier = request.content.categoryIdentifier
+        #expect(!identifier.isEmpty)
 
-        AlertNotifier.shared.cancelScheduled(identifier: "none")
-        var keepsTitle = false
-        for _ in 0..<100 where !keepsTitle {
-            keepsTitle = await registeredKeepingTitle(request.content.categoryIdentifier)
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        #expect(keepsTitle)
+        let registered = service.categories
+        let match = registered.first { $0.identifier == identifier }
+        #expect(match != nil)
+        #expect(match?.options.contains(.hiddenPreviewsShowTitle) == true)
     }
 }

@@ -1,40 +1,78 @@
 # Publishing a Whisper model as release assets
 
-WhisperKit's model hub only carries OpenAI's own Whisper. A model trained
-elsewhere (ivrit.ai's Hebrew Whisper) is published as the assets of a
-GitHub release of the public `arbelonson-source/ozen-models` repository
-instead, and the app downloads it from there (`ReleaseModelDownloader`).
-It lives apart from the code so the phone downloads without signing in
-even while this repository is private.
+These steps package a Hebrew Whisper checkpoint for WhisperKit on iPhone
+and iPad. Ozen keeps model releases in the public
+[ozen-models repository](https://github.com/arbelonson-source/ozen-models)
+so the app can download them without signing in.
+[ReleaseModelDownloader](../../Sources/OzenKit/ReleaseModel.swift) checks
+file paths, sizes and SHA-256 hashes. The [model store](../../Sources/OzenPlatform/WhisperModelStore.swift)
+compiles the Core ML packages at the end of the download.
 
-1. Convert the checkpoint to WhisperKit's Core ML layout and compress it,
-   on Linux, with Argmax's `whisperkittools` (commit 84f77a8, 2026-02-20):
+For example, Ozen v0.4.129 uses tag `model-ozen-turbo-hebrew-a3-8bit-1`
+for Ozen Turbo Hebrew on iPhone and iPad. [Android's phone catalog](../../android/core/src/main/kotlin/com/arbelonson/ozen/core/PhoneModelCatalog.kt)
+downloads a separate GGML file for the same model.
 
-   ```
-   git clone https://github.com/argmaxinc/whisperkittools
-   uv venv wkt
-   VIRTUAL_ENV=$PWD/wkt uv pip install "torch==2.5.0" --index-url https://download.pytorch.org/whl/cpu
-   VIRTUAL_ENV=$PWD/wkt uv pip install -e ./whisperkittools
-   wkt/bin/python convert_linux.py whisperkittools <hub id or local folder> converted
-   PYTHON=wkt/bin/python ./package.sh converted <folder-name> 8 uniform
-   ```
+## Convert and check locally
 
-   `convert_linux.py` runs whisperkittools' own converters with the two
-   macOS-only steps left out (a Core ML prediction and `xcrun`'s compile),
-   so it leaves `.mlpackage` bundles; the phone compiles them on first
-   use. A local folder is a checkpoint saved by `training/train_encoder.py`.
-   `package.sh` palettizes the decoder's and encoder's weights to 8 bits,
-   copies the mel front end as it is, and does step 2. The folder name is
-   the one the catalog will give as `folderName`.
-2. `manifest.py pack <model-folder> <assets>` flattens the folder into
-   assets and writes `manifest.json` (path, asset, size, SHA-256).
-3. `gh release create <tag> -R arbelonson-source/ozen-models --title ... --notes ... <assets>/*` uploads
-   them. One release per model version; the catalog names the tag.
-4. Run the "Verify model release" workflow with that tag. It rebuilds the
-   folder on a Mac, compiles it, transcribes the five clips in `clips/`
-   with WhisperKit and scores them (`wer.py`).
-5. Add the model to `WhisperModelCatalog` with `source: .ozenRelease(tag:)`
-   and the folder name the release was packed from.
+Start in the repository root on Linux with Python 3 and `uv`. Use Argmax's
+`whisperkittools` at commit `84f77a8` (2026-02-20). Set `checkpoint` to a
+Hugging Face model ID or a local [training checkpoint](../../training/README.md).
+Use a fresh conversion directory for each checkpoint. The converter skips
+components with a `.done` file from an earlier run.
 
-The clips are from Google's FLEURS Hebrew test set (CC BY 4.0), with their
-transcripts in `refs.jsonl`.
+```bash
+cd scripts/model-release
+git clone https://github.com/argmaxinc/whisperkittools
+git -C whisperkittools checkout --detach 84f77a8
+uv venv wkt
+uv pip install --python wkt/bin/python "torch==2.5.0" --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python wkt/bin/python -e ./whisperkittools
+checkpoint=../../training/runs/a1/step-2000
+converted=converted-a1-2000
+wkt/bin/python convert_linux.py whisperkittools "$checkpoint" "$converted"
+```
+
+[convert_linux.py](convert_linux.py) skips the macOS-only prediction and
+`xcrun` compilation steps, leaving `.mlpackage` bundles. Choose the catalog's
+`folderName` before packaging. **[package.sh](package.sh) deletes and
+recreates both `$folder` and `$folder-assets`.** Use fresh paths.
+
+```bash
+folder=ozen_example_8bit
+PYTHON=wkt/bin/python ./package.sh "$converted" "$folder" 8 uniform
+python3 manifest.py unpack "$folder-assets" "$folder-check"
+```
+
+The script compresses eligible encoder and decoder weights to 8 bits,
+copies the mel front end and configuration files unchanged, then runs
+`manifest.py pack`. This flattens the folder into assets and writes each
+file's path, asset name, size and SHA-256 hash to `manifest.json`. The
+`unpack` command rebuilds a local copy and verifies sizes and hashes.
+
+## Publish and verify
+
+Publishing needs an authenticated GitHub CLI with write access to
+`arbelonson-source/ozen-models`. Set `tag` to a new tag for this model
+version and `notes` to the release notes. This command publishes the
+manifest and model files together.
+
+```bash
+gh release create "${tag:?Set a new model tag}" -R arbelonson-source/ozen-models \
+    --title "$tag" --notes "${notes:?Set release notes}" "${folder:?Set the model folder}-assets"/*
+```
+
+Run [Verify model release](../../.github/workflows/verify-model.yml) in
+the Ozen app repository with the same tag. On macOS the workflow downloads
+the assets, verifies the manifest, compiles the packages and checks the
+WhisperKit version against the app's pin. It transcribes [five clips](clips/)
+from Google's FLEURS Hebrew test set (CC BY 4.0) and compares them with
+[their transcripts](clips/refs.jsonl). By default [wer.py](wer.py) fails
+the check when the combined `fair` word error rate exceeds 60%. The workflow
+saves the transcripts in `model-check-report`. This small check is separate
+from the [iPhone caption measurements](../../docs/iphone-wer-fleurs.md).
+
+After verification, add the tag as `source: .ozenRelease(tag: …)` and the
+original `folderName` to [WhisperModelCatalog](../../Sources/OzenKit/WhisperModelCatalog.swift).
+Keep the [Kotlin catalog](../../android/core/src/main/kotlin/com/arbelonson/ozen/core/WhisperModelCatalog.kt)
+and [shared test data](../../Tests/Fixtures/logic/whisper-model-catalog.json)
+in sync.

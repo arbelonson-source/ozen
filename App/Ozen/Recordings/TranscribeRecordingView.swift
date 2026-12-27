@@ -46,7 +46,7 @@ struct TranscribeRecordingView: View {
                     Announcement.post(text)
                 }
             }
-            .onAppear { RecordingOnScreen.shared.appeared(model, closeSheet: onClose) }
+            .onAppear { RecordingOnScreen.shared.appeared(model, leave: leave) }
             .onDisappear {
                 RecordingOnScreen.shared.disappeared(model)
                 Task { await model.close() }

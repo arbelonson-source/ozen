@@ -9,75 +9,60 @@ struct KeywordAlertsView: View {
     /// deleting a conversation or a voice does.
     @State private var pendingDelete: KeywordAlert?
     @FocusState private var isEditing: Bool
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    // The matched phrase has no length limit of its own, so at the largest
-    // accessibility text size it can wrap onto a second line; a plain
-    // HStack then lets the timestamp interleave with that wrapped line
-    // instead of sitting below it (the same overlap shape as the model
-    // manager's rating dots).
-    private var recentHitLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout())
-    }
 
     var body: some View {
         List {
             Section {
-                HStack {
-                    TextField(tr("מילה או שם, למשל: סבתא", "A word or name, e.g., grandma"), text: $newPhrase)
-                        .focused($isEditing)
-                        .submitLabel(.done)
-                        .onSubmit(add)
-                        .announcing(otherLettersNote, whenTurningTrue: HebrewText.isInOtherLetters(newPhrase, captionLanguage: viewModel.settings.languageCode))
-                        .announcing(noLettersNote ?? "", whenTurningTrue: noLettersNote != nil)
-                    Button(action: add) {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.title2)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .disabled(!AlertSuggestions.canBeFound(newPhrase) || typedWordIsOn)
-                    .accessibilityLabel(Text(listed == nil ? tr("הוספה", "Add") : tr("הפעלה", "Turn on")))
-                }
+                AlertPhraseEntry(
+                    title: tr("מילה או שם, למשל: סבתא", "A word or name, e.g., grandma"), text: $newPhrase,
+                    actionTitle: listed?.isEnabled == false ? tr("הפעלה", "Turn on") : tr("הוספה", "Add"),
+                    canAdd: AlertSuggestions.canBeFound(newPhrase) && !typedWordIsOn,
+                    focus: $isEditing, add: add
+                )
+                .announcing(otherLettersNote, whenTurningTrue: HebrewText.isInOtherLetters(newPhrase, captionLanguage: viewModel.settings.languageCode))
+                .announcing(noLettersNote ?? "", whenTurningTrue: noLettersNote != nil)
                 if let listed {
                     Text(listed.isEnabled ? tr("״%1״ כבר ברשימה.", "“%1” is already in the list.", args: ["\(shown(listed.phrase))"]) : tr("״%1״ כבר ברשימה, במצב כבוי. הקישו על הפלוס כדי להפעיל אותה שוב.", "“%1” is already in the list, turned off. Tap the plus to turn it back on.", args: ["\(shown(listed.phrase))"]))
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.readable(.secondary))
                 }
                 if HebrewText.isInOtherLetters(newPhrase, captionLanguage: viewModel.settings.languageCode) {
                     Text(otherLettersNote)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.readable(.secondary))
                 }
                 if let noLettersNote {
                     Text(noLettersNote)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.readable(.secondary))
                 }
             } footer: {
                 Text(tr("כשמילה מהרשימה נאמרת, הטלפון ירטוט והשורה תודגש בצהוב עם פעמון. גם צורות כמו ״לסבתא״ או ״וסבתא״ נחשבות. כדאי לכתוב מילים בלי ה׳ הידיעה: ״רופא״ ולא ״הרופא״, כדי שגם ״לרופא״ ייחשב.", "When a word from the list is said, the phone will vibrate and the line will be highlighted in yellow with a bell. Forms like “to grandma” or “and grandma” count too. It’s best to write words without a leading “the”: “doctor” instead of “the doctor”, so “to the doctor” counts too."))
+                    .foregroundStyle(.readable(.secondary))
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Section(tr("הרשימה", "List")) {
                 if viewModel.keywordAlerts.isEmpty {
                     Text(tr("עדיין אין מילים. הוסיפו את השם שלכם, שמות של הנכדים או מילים כמו ״תרופה״.", "No words yet. Add your name, grandchildren’s names, or words like “medicine”."))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.readable(.secondary))
                 }
                 ForEach(viewModel.keywordAlerts) { alert in
                     Toggle(isOn: Binding(
                         get: { alert.isEnabled },
                         set: { viewModel.setKeywordAlert(id: alert.id, enabled: $0) }
                     )) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 5) {
                             Text(shown(alert.phrase))
-                                .foregroundStyle(alert.isEnabled ? .primary : .secondary)
+                                .fontWeight(alert.isEnabled ? .semibold : .regular)
+                                .foregroundStyle(.readable(alert.isEnabled ? .primary : .secondary))
+                                .fixedSize(horizontal: false, vertical: true)
                             // Added before the screen said so: it has never buzzed.
                             if HebrewText.isInOtherLetters(alert.phrase, captionLanguage: viewModel.settings.languageCode) {
                                 Text(otherLettersNote)
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.readable(.secondary))
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
@@ -91,12 +76,23 @@ struct KeywordAlertsView: View {
                         }
                     }
                 }
-                ForEach(unusedSuggestions, id: \.self) { word in
-                    Button {
-                        viewModel.addKeywordAlert(phrase: word)
-                        Announcement.added(AlertSuggestions.label(for: word, in: viewModel.uiLanguage))
-                    } label: {
-                        Label(tr("הוספה: %1", "Add: %1", args: ["\(AlertSuggestions.label(for: word, in: viewModel.uiLanguage))"]), systemImage: "plus.circle")
+            }
+
+            let suggestions = unusedSuggestions
+            if !suggestions.isEmpty {
+                Section(tr("הוספה", "Add")) {
+                    ForEach(suggestions, id: \.self) { word in
+                        let title = AlertSuggestions.label(for: word, in: viewModel.uiLanguage)
+                        Button {
+                            viewModel.addKeywordAlert(phrase: word)
+                            Announcement.added(title)
+                        } label: {
+                            Label(title, systemImage: "plus.circle")
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(tr("הוספה: %1", "Add: %1", args: ["\(title)"]))
                     }
                 }
             }
@@ -104,21 +100,11 @@ struct KeywordAlertsView: View {
             if !viewModel.keywordHits.isEmpty {
                 Section(tr("נשמעו לאחרונה", "Recently heard")) {
                     ForEach(viewModel.keywordHits.suffix(10).reversed()) { hit in
-                        recentHitLayout {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(AlertSuggestions.said(hit.match, in: viewModel.uiLanguage))
-                                if let name = viewModel.speakerName(for: hit) {
-                                    Text(name)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(Date(timeIntervalSince1970: hit.timestamp).formatted(inAppLanguage: .omitted, time: .shortened))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                        .accessibilityElement(children: .combine)
+                        RecentKeywordRow(
+                            phrase: AlertSuggestions.said(hit.match, in: viewModel.uiLanguage),
+                            speaker: viewModel.speakerName(for: hit),
+                            time: Date(timeIntervalSince1970: hit.timestamp).formatted(inAppLanguage: .omitted, time: .shortened)
+                        )
                     }
                 }
             }
@@ -193,5 +179,46 @@ struct KeywordAlertsView: View {
         // The word lands in the list further down, out of VoiceOver's
         // reach from the text field; say that it went in.
         if !phrase.isEmpty { Announcement.added(shown(phrase)) }
+    }
+}
+
+struct RecentKeywordRow: View {
+    let phrase: String
+    let speaker: String?
+    let time: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                words.fixedSize()
+                Spacer(minLength: 0)
+                timestamp.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                words
+                timestamp
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(phrase).fontWeight(.medium)
+            if let speaker {
+                Text(speaker)
+                    .font(.subheadline)
+                    .foregroundStyle(.readable(.secondary))
+            }
+        }
+    }
+
+    private var timestamp: some View {
+        Text(time)
+            .font(.subheadline)
+            .monospacedDigit()
+            .foregroundStyle(.readable(.secondary))
     }
 }

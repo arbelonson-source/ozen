@@ -6,24 +6,22 @@ import OzenKit
 final class RecordingOnScreen {
     static let shared = RecordingOnScreen()
 
-    private var model: TranscribeRecordingModel?
-    @ObservationIgnored private var closeSheet: (() -> Void)?
+    private var instances: [(model: TranscribeRecordingModel, leave: () -> Void)] = []
 
-    var isOpen: Bool { model != nil }
-    var keepsItsScreen: Bool { model?.state.keepsItsScreen ?? false }
+    var isOpen: Bool { !instances.isEmpty }
+    var keepsItsScreen: Bool { instances.contains { $0.model.state.keepsItsScreen } }
 
-    func appeared(_ model: TranscribeRecordingModel, closeSheet: (() -> Void)?) {
-        self.model = model
-        self.closeSheet = closeSheet
+    func appeared(_ model: TranscribeRecordingModel, leave: @escaping () -> Void) {
+        disappeared(model)
+        instances.append((model, leave))
     }
 
     func disappeared(_ model: TranscribeRecordingModel) {
-        guard self.model === model else { return }
-        self.model = nil
-        closeSheet = nil
+        instances.removeAll { $0.model === model }
     }
 
     func close() {
-        closeSheet?()
+        guard !keepsItsScreen else { return }
+        instances.last?.leave()
     }
 }

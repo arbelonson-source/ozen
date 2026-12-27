@@ -1,0 +1,49 @@
+import XCTest
+
+extension OzenScreenshotUITests {
+    func testEmptyHistorySearchReturnsToAllSpeakersAndConversations() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "english", "-uiTestWalk", "longHistory", "-uiTestPaused"]
+        app.launch()
+        let settings = app.buttons["settingsButton"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let sections = app.descendants(matching: .any)["settingsSections"].firstMatch
+        XCTAssertTrue(sections.waitForExistence(timeout: 10))
+        sections.tap()
+        let item = app.buttons["History"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.tap()
+        let history = app.descendants(matching: .any)["historyRow"].firstMatch
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: history)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed)
+        history.tap()
+
+        let speaker = app.buttons["Dana"].firstMatch
+        XCTAssertTrue(speaker.waitForExistence(timeout: 10))
+        speaker.tap()
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: speaker)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
+        let search = app.searchFields.firstMatch
+        if !search.exists { app.swipeDown() }
+        if !search.exists, app.buttons["Search"].firstMatch.exists { app.buttons["Search"].firstMatch.tap() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("zznomatcheszz")
+
+        let explanation = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Nothing found' AND label CONTAINS[c] 'zznomatcheszz'")).firstMatch
+        XCTAssertTrue(explanation.waitForExistence(timeout: 10))
+        let restore = app.buttons["Show all conversations"].firstMatch
+        XCTAssertTrue(restore.waitForExistence(timeout: 10))
+        XCTAssertTrue(restore.isHittable)
+        XCTAssertLessThanOrEqual(explanation.frame.maxY, restore.frame.minY)
+        XCTAssertGreaterThanOrEqual(restore.frame.height, 44)
+        try app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/ozen-screenshots/history-search-empty.png"))
+        restore.tap()
+        let row = app.descendants(matching: .any)["conversationRow"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(speaker.exists)
+        XCTAssertFalse(speaker.isSelected)
+        XCTAssertFalse(restore.exists)
+    }
+}
