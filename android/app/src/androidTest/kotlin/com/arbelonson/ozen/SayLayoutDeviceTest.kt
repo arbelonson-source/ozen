@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.arbelonson.ozen.core.DisplayPreferences.Theme
 import com.arbelonson.ozen.core.Localization
@@ -49,7 +51,10 @@ class SayLayoutDeviceTest {
         compose.runOnUiThread {
             Localization.language = language
             compose.activity.setContent {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(LocalDensity.current.density, scale),
+                    LocalLayoutDirection provides if (language.isRightToLeft) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                ) {
                     OzenTheme(dark = true) {
                         Box(Modifier.width(320.dp)) {
                             SayScreen(

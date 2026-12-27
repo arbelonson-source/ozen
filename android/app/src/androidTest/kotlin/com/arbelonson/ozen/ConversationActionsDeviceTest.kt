@@ -28,11 +28,12 @@ class ConversationActionsDeviceTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
-    private val labels = listOf(
-        tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"),
-        tr("מתן שם לשיחה", "Name this conversation"),
-        tr("מחיקה", "Delete"),
-    )
+    private val labels: List<String>
+        get() = listOf(
+            tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"),
+            tr("מתן שם לשיחה", "Name this conversation"),
+            tr("מחיקה", "Delete"),
+        )
 
     private fun show(compact: Boolean, invoked: MutableList<Int>) {
         compose.runOnUiThread {

@@ -814,7 +814,8 @@ class CaptionScreenDeviceTest {
 
             compose.runOnUiThread { CaptionState.inputs(emptyList(), null) }
             compose.onNodeWithText("No microphones available").assertExists()
-            compose.onNodeWithText("Refresh").performClick()
+            compose.onNode(hasClickAction() and (hasText("Refresh") or hasContentDescription("Refresh")))
+                .assertIsDisplayed().performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(shown) and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
 
             compose.onNodeWithText("Close").performClick()

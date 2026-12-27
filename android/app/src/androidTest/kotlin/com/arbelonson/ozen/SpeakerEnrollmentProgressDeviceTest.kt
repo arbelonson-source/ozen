@@ -18,6 +18,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.ui.OzenTheme
 import org.junit.After
 import org.junit.Rule
@@ -28,16 +30,22 @@ import org.junit.runner.RunWith
 class SpeakerEnrollmentProgressDeviceTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
+    private var previousLanguage: UILanguage? = null
 
     @After
-    fun clearProgress() {
-        compose.runOnUiThread { SpeakerRecordings.progress.value = null }
+    fun restoreState() {
+        compose.runOnUiThread {
+            SpeakerRecordings.progress.value = null
+            previousLanguage?.let { Localization.language = it }
+        }
     }
 
     @Test
     fun elapsedTimeAndInputLevelStayDistinctUntilSavingAtLargeText() {
         compose.runOnUiThread {
             val speakers = (compose.activity.application as OzenApplication).captions
+            previousLanguage = Localization.language
+            Localization.language = UILanguage.English
             SpeakerRecordings.progress.value = 0.05
             compose.activity.setContent {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
