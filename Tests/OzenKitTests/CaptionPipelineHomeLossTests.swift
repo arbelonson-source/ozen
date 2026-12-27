@@ -65,6 +65,75 @@ struct CaptionPipelineHomeLossTests {
         #expect(heard[live...].allSatisfy { $0 == 0.5 })
     }
 
+    @Test("After a home or cloud dropout the phone uses the replayed voice to hide only the reader",
+          arguments: [TranscriptionEngineKind.homeServer, .cloud], [true, false])
+    func replayWithHiddenReader(source: TranscriptionEngineKind, reader: Bool) async throws {
+        let clock = TestClock()
+        let remote = FakeEngine(kind: source)
+        let phone = FakeEngine(kind: .whisperKit)
+        phone.reportsSpeechPositions = true
+        let (pipeline, audio, _) = makePipeline(engines: [source: remote, .whisperKit: phone], now: { clock.now })
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.engine = source
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        settings.keywordAlerts = [KeywordAlert(phrase: "Avi")]
+        var shown: [String] = []
+        var alerts: [String] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            shown.append(contentsOf: pipeline?.segments.map(\.text) ?? [])
+        }
+        pipeline.onKeywordHits = { _, line in alerts.append(line.text) }
+        await pipeline.start(settings: settings)
+        try #require(pipeline.phase.isListening)
+        if reader {
+            remote.emit(token(UUID(), "Avi is coming", at: clock.now))
+            try #require(await eventually { pipeline.stats.tokensReceived == 1 })
+        }
+        let window = [Float](repeating: reader ? 0.5 : -0.5, count: 24_000)
+        audio.push(window)
+        audio.push(window)
+        try #require(await eventually {
+            pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == 2
+        })
+        let reason: EngineUnavailability.Kind = source == .homeServer ? .homeServerUnreachable : .noInternet
+        remote.endStream(throwing: EngineUnavailability(kind: reason, detail: "gone"))
+        try #require(await eventually { pipeline.isCoveringForCloud && phone.samplesSeen.count == 48_000 })
+        #expect(shown.isEmpty)
+        #expect(alerts.isEmpty)
+
+        let replay = "Avi is coming tomorrow"
+        let beforeReplay = pipeline.stats.tokensReceived
+        phone.emit(TranscriptToken(
+            utteranceID: UUID(), text: replay, isFinal: true, timestamp: clock.now,
+            speechStartSample: 0, speechEndSample: 48_000
+        ))
+        try #require(await eventually { pipeline.stats.tokensReceived > beforeReplay })
+        let expected = reader ? [] : [replay]
+        #expect(pipeline.segments.map(\.text) == expected)
+        clock.advance(HiddenVoice.longestWait + 0.1)
+        pipeline.commitStaleSegments()
+        #expect(pipeline.segments.map(\.text) == expected)
+        #expect(pipeline.committedLineCount == expected.count)
+        #expect(alerts == expected)
+        #expect(pipeline.keywordHits.count == expected.count)
+        guard reader else { return }
+        #expect(shown.isEmpty)
+
+        let guest = "The train is here"
+        audio.push([Float](repeating: -0.5, count: 24_000))
+        try #require(await eventually { phone.samplesSeen.count == 72_000 })
+        phone.emit(TranscriptToken(
+            utteranceID: UUID(), text: guest, isFinal: true, timestamp: clock.now,
+            speechStartSample: 48_000, speechEndSample: 72_000
+        ))
+        try #require(await eventually { pipeline.segments.first?.isSettled == true })
+        #expect(pipeline.segments.map(\.text) == [guest])
+        #expect(!shown.isEmpty && shown.allSatisfy { $0 == guest })
+        #expect(alerts.isEmpty)
+        #expect(pipeline.committedLineCount == 1)
+    }
+
     @Test("a stretch with no speech in it is not replayed")
     func silenceIsNotReplayed() async {
         let (pipeline, audio, home, phone) = rig()

@@ -341,13 +341,15 @@ public final class CaptionPipeline {
         guard let held = retryAfterTranscription else { return }
         retryAfterTranscription = nil
         let stops = stopCount
+        let revision = profileRevision
         Task {
+            let settings = held.settings.map { updatingProfiles(in: $0, since: revision) }
             if held.kind == .start {
-                if phase == .idle || phase.failure != nil, stopCount == stops, let settings = held.settings {
+                if phase == .idle || phase.failure != nil, stopCount == stops, let settings {
                     await start(settings: settings)
                 }
             } else {
-                await retry(settings: held.settings)
+                await retry(settings: settings)
             }
         }
     }
@@ -574,6 +576,34 @@ public final class CaptionPipeline {
     /// spoke last. Engines that don't say where a line's audio was leave it
     /// to `recentSpeechCluster`.
     private var heardVoices = HeardVoices()
+    // The stabilizer remains the source of truth, even for a sentence that
+    // hasn't reached any reader. Keep only IDs and audio boundaries here.
+    private struct VoiceCheck {
+        let id: UUID
+        let began: TimeInterval
+        var start: Int
+        var end: Int?
+        var splitStart: Int?
+        var wasVisible = false
+        var matchedBeforeEdit = false
+        var readback: (at: TimeInterval, shown: [TranscriptSegment], readerEvidence: Bool)?
+    }
+    @ObservationIgnored private var voiceGate = HiddenVoiceGate()
+    @ObservationIgnored private var profileRevision = 0
+    @ObservationIgnored private var editedProfiles: [SpeakerProfile] = []
+    @ObservationIgnored private var voiceChecks: [VoiceCheck] = []
+    @ObservationIgnored private var possibleReadbacks: [UUID: VoiceCheck] = [:]
+    @ObservationIgnored private var shownThrough: [UUID: Int] = [:]
+    @ObservationIgnored private var withheldLines: Set<UUID> = []
+    private typealias VoiceSample = (speech: AudioSpan, embedding: [Float], unnamedScore: Float?)
+    @ObservationIgnored private var voiceSamples: [VoiceSample] = []
+    @ObservationIgnored private var replayVoices: [VoiceSample] = []
+    @ObservationIgnored private var voiceCheckedThrough = 0
+    @ObservationIgnored private var matchingSpeech: AudioSpan?
+    @ObservationIgnored private var bufferedSpeech: AudioSpan?
+    @ObservationIgnored private var voiceBoundary = 0
+    @ObservationIgnored private var nextVoiceStart = 0
+    @ObservationIgnored private var voiceGeneration = 0
     private var lineSpans: [UUID: AudioSpan] = [:]
     private var lineSpanOrder: [UUID] = []
     private static let lineSpanLimit = 64
@@ -684,7 +714,7 @@ public final class CaptionPipeline {
     /// settings it was asked with; it runs when the recording ends.
     private struct HeldRetry {
         enum Kind { case retry, resume, start }
-        let settings: AppSettings?
+        var settings: AppSettings?
         var kind: Kind = .retry
     }
     private var retryAfterRecording: HeldRetry?
@@ -775,6 +805,7 @@ public final class CaptionPipeline {
     }
 
     public func start(settings: AppSettings) async {
+        let revision = profileRevision
         let restartedByCover = coverRestartPending
         coverRestartPending = false
         guard restartedByCover || (!phase.isListening && !phase.isTransitioning) else { return }
@@ -836,6 +867,7 @@ public final class CaptionPipeline {
         soundsOnlyRetryTask = nil
         let run = UUID()
         runID = run
+        resetVoiceChecks()
         sessionAudioStart = recentAudio.totalAppended
         lastFinalHeard = nil
         cutOffHeard = nil
@@ -851,7 +883,22 @@ public final class CaptionPipeline {
         pendingReplayDedupe = []
         pendingReplayedLines = []
         homeSilentUntil = [:]
+        let settings = updatingProfiles(in: settings, since: revision)
         activeSettings = settings
+        configureVoiceGate(settings.speakerProfiles)
+        if voiceGate.isEnabled && !replay.isEmpty {
+            // Only the replacement recognizer hears the replay. The voice
+            // model already heard these samples in the preceding session.
+            voiceBoundary = -replay.count
+            nextVoiceStart = voiceBoundary
+            voiceSamples = replayVoices.compactMap { sample in
+                let speech = AudioSpan(start: sample.speech.start - sessionAudioStart,
+                                       end: sample.speech.end - sessionAudioStart)
+                guard speech.start >= voiceBoundary, speech.end <= 0 else { return nil }
+                return (speech, sample.embedding, sample.unnamedScore)
+            }
+        }
+        replayVoices.removeAll()
         isCoveringForCloud = nextStartCoversCloud
         nextStartCoversCloud = false
         if !isCoveringForCloud {
@@ -1116,9 +1163,15 @@ public final class CaptionPipeline {
             var knownFailure: EngineUnavailability?
             var stopReason: String? = nil
             do {
-                for try await token in tokens {
+                for try await var token in tokens {
                     guard self.runID == run else { break }
                     self.confirmConnection(run: run)
+                    // The home server estimates word timing for voice
+                    // filtering only. Keep its usual untimed path otherwise.
+                    if self.activeSettings?.engine == .homeServer && !self.voiceGate.isEnabled {
+                        token.speechStartSample = nil
+                        token.speechEndSample = nil
+                    }
                     if let crossing, crossing.beginsAfterGrace(token.speechStartSample) { self.endReplayOverlap(run: run) }
                     self.handle(token: token)
                     if token.isFinal { self.finalsHandled += 1 }
@@ -1155,7 +1208,7 @@ public final class CaptionPipeline {
             var carriedSeconds = 0.0
             while !Task.isCancelled {
                 guard let self, self.runID == run else { return }
-                let idle = !self.stabilizer.hasOpenLine
+                let idle = !self.stabilizer.hasOpenLine && self.voiceChecks.isEmpty
                 let planned = idle ? Self.idleCheckSeconds : AudioStallWatchdog.tickSeconds
                 let started = self.now()
                 let nap = Task { await sleep(planned) }
@@ -1231,6 +1284,7 @@ public final class CaptionPipeline {
     }
 
     public func stop() {
+        replayVoices.removeAll()
         stopCount += 1
         soundsOnlyRequestPending = false
         forgetCloudWaitRestart()
@@ -1340,10 +1394,11 @@ public final class CaptionPipeline {
         // say so) carries on, rather than trying it again with nothing
         // buffered and then reloading the model. The recheck brings it
         // back once it answers.
+        let revision = profileRevision
         let instead = await insteadOfARefusingBuiltIn()
         guard phase == .paused else { return }
         guard !isRecordingVoice else {
-            retryAfterRecording = HeldRetry(settings: settings, kind: .resume)
+            retryAfterRecording = HeldRetry(settings: settings.map { updatingProfiles(in: $0, since: revision) }, kind: .resume)
             return
         }
         if let instead {
@@ -1352,7 +1407,7 @@ public final class CaptionPipeline {
             keepCovering(&effective)
         }
         phase = .idle
-        await start(settings: effective)
+        await start(settings: updatingProfiles(in: effective, since: revision))
     }
 
     /// Asked again before the built-in recognition starts anew (a resume,
@@ -1454,8 +1509,10 @@ public final class CaptionPipeline {
         }
         guard var effective = settings ?? activeSettings else { return }
         let failedAs = phase
+        let revision = profileRevision
         let instead = await insteadOfARefusingBuiltIn()
         guard phase == failedAs else { return }
+        let settings = settings.map { updatingProfiles(in: $0, since: revision) }
         // A voice sample holds the microphone. Tearing the session down cut
         // it short, and `start` then refused to run, so captions stayed
         // stopped with no retry left to bring them back.
@@ -1477,7 +1534,7 @@ public final class CaptionPipeline {
         // Straight from the failure to starting, never through .idle, which
         // means stopped on purpose (the "captions came back" announcement
         // forgets the failure there).
-        await start(settings: effective)
+        await start(settings: updatingProfiles(in: effective, since: revision))
     }
 
     /// The Retry button. A person asked, so automatic recovery starts over
@@ -1493,6 +1550,12 @@ public final class CaptionPipeline {
     }
 
     public func clearTranscript() {
+        let stillChanging = stabilizer.stillChangingIDs
+        replayVoices.removeAll()
+        // The same engine can finish a suppressed line after Clear. Keep
+        // its decision, but never count its audio against the next line.
+        withheldLines.formIntersection(stillChanging)
+        resetVoiceChecks(at: voiceGate.isEnabled ? liveSamples : 0)
         segments = []
         defer { onCaptionsChanged?() }
         // The engine keeps sending the sentence being said, each time with
@@ -1502,7 +1565,6 @@ public final class CaptionPipeline {
         // remembered so only what is said after the tap shows (see
         // `handle(token:)`); a second clear in the same sentence remembers
         // the whole sentence again, which already holds the first one's.
-        let stillChanging = stabilizer.stillChangingIDs
         for segment in stabilizer.segments where stillChanging.contains(segment.id) {
             let sent = Self.comparableWords(incomingText[segment.id] ?? segment.text)
             guard let before = clearedUtterances[segment.id] else {
@@ -1709,6 +1771,7 @@ public final class CaptionPipeline {
     }
 
     private func scanForKeywords(in segment: TranscriptSegment) {
+        guard !withheldLines.contains(segment.id) else { return }
         let matches = segment.isCommitted
             ? keywordReader.matches(in: segment.text, with: keywordMatcher)
             : keywordReader.matches(inLiveText: segment.text, with: keywordMatcher)
@@ -2515,6 +2578,7 @@ public final class CaptionPipeline {
     /// paused or only sounds are listened for, where no restart reaches.
     /// Captions start again only by the caller's restart, while they run.
     public func settingsTakenUp(_ settings: AppSettings, replacing before: AppSettings) {
+        setSpeakerProfiles(settings.speakerProfiles)
         for profile in settings.speakerProfiles where !before.speakerProfiles.contains(where: { $0.id == profile.id }) {
             enroll(profile: profile)
         }
@@ -2547,6 +2611,239 @@ public final class CaptionPipeline {
 
     // MARK: - Tokens
 
+    /// Starting an engine can wait for another load or a permission check.
+    /// An edit made during that wait wins over its older settings snapshot.
+    private func updatingProfiles(in settings: AppSettings, since revision: Int) -> AppSettings {
+        guard revision != profileRevision else { return settings }
+        var updated = settings
+        updated.speakerProfiles = editedProfiles
+        return updated
+    }
+
+    /// The selection belongs to the saved person, independent of a live
+    /// cluster whose name can outlast a change of voice.
+    public func setSpeakerProfiles(_ profiles: [SpeakerProfile]) {
+        profileRevision &+= 1
+        editedProfiles = profiles
+        let changed = activeSettings?.speakerProfiles != profiles
+        activeSettings?.speakerProfiles = profiles
+        coveredSettings?.speakerProfiles = profiles
+        restartAfterRecording?.speakerProfiles = profiles
+        retryAfterRecording?.settings?.speakerProfiles = profiles
+        retryAfterTranscription?.settings?.speakerProfiles = profiles
+        let previousGate = voiceGate
+        let wasEnabled = previousGate.isEnabled
+        configureVoiceGate(profiles)
+        if wasEnabled && !voiceGate.isEnabled {
+            replayVoices.removeAll()
+            reconsiderReadbacks()
+        }
+        if wasEnabled && (changed || !voiceGate.isEnabled) { preserveReaderMatches(from: previousGate) }
+        if voiceGate.isEnabled && (!wasEnabled || changed) {
+            // A switch can be turned on in the middle of a sentence.
+            // Keep its public prefix, but gate every word still to come.
+            let boundary = liveSamples
+            if !wasEnabled { nextVoiceStart = boundary }
+            let changing = stabilizer.stillChangingIDs
+            for line in segments where changing.contains(line.id) && !withheldLines.contains(line.id) {
+                let start = shownThrough.removeValue(forKey: line.id) ?? boundary
+                withheldLines.insert(line.id)
+                voiceChecks.append(VoiceCheck(id: line.id, began: now(), start: start,
+                                              splitStart: start, wasVisible: true))
+            }
+        }
+        if !voiceChecks.isEmpty { releaseVoiceChecks(at: now()) }
+        if !voiceGate.isEnabled && wasEnabled { resetVoiceChecks() }
+    }
+
+    private func configureVoiceGate(_ profiles: [SpeakerProfile]) {
+        voiceGate.configure(profiles, embeddingLength: embedder.embeddingLength,
+                            minimumSimilarity: embedder.recommendedSimilarityThreshold)
+    }
+
+    /// A switch can erase a confirmed match before the recognizer sends
+    /// its final. Keep that decision for this ID only, through the final.
+    private func preserveReaderMatches(from previous: HiddenVoiceGate) {
+        var previous = previous
+        for index in voiceChecks.indices where !voiceChecks[index].matchedBeforeEdit {
+            let check = voiceChecks[index]
+            let span = AudioSpan(start: check.start, end: check.end ?? liveSamples)
+            for sample in voiceSamples where span.holds(sample.speech) {
+                previous.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore)
+                voiceGate.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore)
+            }
+            if previous.decision(for: check.id, ended: false, waited: 0) == .hide &&
+                voiceGate.decision(for: check.id, ended: false, waited: 0) != .hide {
+                voiceChecks[index].matchedBeforeEdit = true
+            }
+            previous.forget(check.id)
+            voiceGate.forget(check.id)
+        }
+    }
+
+    private var liveSamples: Int { fanOut?.engineSamples.value ?? voiceCheckedThrough }
+
+    private func reconsiderReadbacks() {
+        guard !possibleReadbacks.isEmpty else { return }
+        voiceChecks.append(contentsOf: possibleReadbacks.values)
+        voiceChecks.sort { $0.began < $1.began }
+        possibleReadbacks.removeAll()
+    }
+
+    private func resetVoiceChecks(at boundary: Int = 0) {
+        voiceGeneration &+= 1
+        voiceChecks.removeAll()
+        shownThrough.removeAll()
+        possibleReadbacks.removeAll()
+        voiceSamples.removeAll()
+        voiceGate.reset()
+        voiceBoundary = boundary
+        voiceCheckedThrough = boundary
+        matchingSpeech = nil
+        bufferedSpeech = nil
+        nextVoiceStart = boundary
+    }
+
+    /// Engines with sample positions can finish a line well after its
+    /// speaker stopped. For the others, fence off the previous utterance
+    /// and take only recent audio, never a cached speaker assignment.
+    private func checkVoice(of segment: TranscriptSegment, isNew: Bool, span: AudioSpan?) {
+        if let parked = possibleReadbacks.removeValue(forKey: segment.id) {
+            voiceChecks.append(parked)
+        } else if let boundary = shownThrough[segment.id], !withheldLines.contains(segment.id) {
+            // A guest's words can be on screen before the recognizer
+            // notices a change of speaker within the same sentence.
+            if segments.last(where: { $0.id == segment.id })?.text != segment.text {
+                shownThrough[segment.id] = nil
+                withheldLines.insert(segment.id)
+                voiceChecks.append(VoiceCheck(id: segment.id, began: now(), start: boundary,
+                                              splitStart: boundary, wasVisible: true))
+                staleCommitNap?.cancel()
+            } else if segment.isSettled {
+                shownThrough[segment.id] = nil
+            }
+        } else if isNew && !withheldLines.contains(segment.id) {
+            if let previous = voiceChecks.indices.last, voiceChecks[previous].end == nil {
+                let boundary = span?.start ?? liveSamples
+                voiceChecks[previous].end = boundary
+                nextVoiceStart = max(nextVoiceStart, boundary)
+            }
+            let latestSpeech = bufferedSpeech?.end ?? matchingSpeech?.end ?? voiceSamples.last?.speech.end ?? liveSamples
+            let start = max(nextVoiceStart, latestSpeech - Int(HiddenVoice.longestWait * Self.sampleRate))
+            withheldLines.insert(segment.id)
+            voiceChecks.append(VoiceCheck(id: segment.id, began: now(), start: start))
+            staleCommitNap?.cancel()
+        }
+        guard let index = voiceChecks.lastIndex(where: { $0.id == segment.id }) else {
+            if segment.isSettled { nextVoiceStart = max(nextVoiceStart, span?.end ?? liveSamples) }
+            return
+        }
+        var check = voiceChecks[index]
+        // The final can correct these words long after a different
+        // person has started talking. Keep the parked audio interval.
+        guard check.readback == nil else { return }
+        if let span {
+            check.start = max(voiceBoundary, check.splitStart ?? span.start, span.start)
+            check.end = span.end
+        } else if segment.isSettled {
+            check.end = max(check.end ?? 0, liveSamples)
+        }
+        voiceChecks[index] = check
+        if segment.isSettled {
+            nextVoiceStart = max(nextVoiceStart, check.end ?? liveSamples)
+        }
+    }
+
+    /// A split can happen after several embeddings came in. Move the
+    /// actual windows with the second person's words, rather than taking
+    /// the same evidence for both halves of the sentence.
+    private func splitVoiceCheck(line: UUID, rest: TranscriptSegment, count: Int) {
+        let index = voiceChecks.lastIndex { $0.id == line }
+        let start = index.map { voiceChecks[$0].start } ?? nextVoiceStart
+        let tail = voiceSamples.filter { $0.speech.start >= start }.suffix(max(1, count))
+        let cut = tail.first?.speech.start ?? liveSamples
+        if let index {
+            voiceChecks[index].end = cut
+        }
+        nextVoiceStart = cut
+        checkVoice(of: rest, isNew: true, span: nil)
+        voiceChecks[voiceChecks.count - 1].splitStart = cut
+        voiceChecks[voiceChecks.count - 1].start = cut
+    }
+
+    /// Drain in speaking order. A finished text can precede the voice
+    /// model by several seconds. Neither a callback nor a keyword alert
+    /// may get that text before the decision.
+    private func releaseVoiceChecks(at time: TimeInterval, ending: Bool = false, unfinished: Set<UUID> = []) {
+        while let check = voiceChecks.first, var line = stabilizer.segment(id: check.id) {
+            let waited = time - check.began
+            let expired = waited >= HiddenVoice.longestWait || waited < 0
+            let end = check.end ?? liveSamples
+            let span = AudioSpan(start: check.start, end: end)
+            let complete = end > check.start && voiceCheckedThrough >= end
+            if voiceGate.isEnabled && !ending && !expired && (!line.isSettled || !complete) { break }
+            // A slow first model load can still return the deciding voice.
+            // Give work on this line one more interval, never another
+            // line's speech. If it stalls, don't flash unverified words.
+            let queued = end > max(check.start, voiceCheckedThrough) && (fanOut?.delivered ?? 0) > voiceChunksRead
+            let matching = queued || matchingSpeech.map { span.holds($0) } == true
+            let buffered = bufferedSpeech.map { span.holds($0) } == true
+            let stalled = matching && waited >= HiddenVoice.longestWait * 2
+            if voiceGate.isEnabled && matching && !ending && !stalled { break }
+            for sample in voiceSamples where span.holds(sample.speech) {
+                voiceGate.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore)
+            }
+            let answer = check.matchedBeforeEdit ? .hide : voiceGate.decision(for: check.id, ended: true, waited: waited)
+            let readerEvidence = answer == .unsure &&
+                (voiceGate.hasReaderEvidence(check.id) || check.readback?.readerEvidence == true)
+            voiceGate.forget(check.id)
+            // An incomplete readback can't yet match the earlier caption.
+            // The stale commit timer also finishes an abandoned partial.
+            if answer == .unsure && !line.isCommitted && !ending && !stalled { break }
+            voiceChecks.removeFirst()
+            nextVoiceStart = max(nextVoiceStart, end)
+            // A guessed final may still grow into the full readback or
+            // change to an original reply. Let later lines pass it.
+            let reference = check.readback?.shown ?? segments
+            let comparedAt = check.readback?.at ?? time
+            let exactRepeat = answer == .unsure && HiddenVoice.isReadback(
+                line, shown: reference, now: comparedAt, hasReaderEvidence: readerEvidence
+            )
+            if answer == .unsure && line.isProvisionalCommit && !ending && !stalled &&
+                (exactRepeat || HiddenVoice.isPossiblePrefix(line, shown: reference, now: comparedAt)) {
+                var parked = check
+                // The original caption and its reader's voice window
+                // can both age out before the recognizer finishes.
+                parked.end = end
+                parked.readback = (comparedAt, Array(reference.suffix(4)), readerEvidence)
+                possibleReadbacks[check.id] = parked
+                continue
+            }
+            let interrupted = (stalled || (ending && (matching || buffered))) && answer == .unsure
+            let cutOff = ending && (!line.isSettled || unfinished.contains(check.id))
+            let repeated = exactRepeat || (answer == .unsure && cutOff &&
+                HiddenVoice.isPossiblePrefix(line, shown: reference, now: comparedAt))
+            let previous = check.wasVisible ? segments.last { $0.id == check.id } : nil
+            guard !interrupted, !repeated, answer == .show || answer == .unsure else {
+                if var prefix = previous, !prefix.isSettled {
+                    prefix.isCommitted = true
+                    prefix.isProvisionalCommit = false
+                    withheldLines.remove(check.id)
+                    noteFinished(prefix, previously: previous)
+                    upsert(prefix)
+                    withheldLines.insert(check.id)
+                }
+                continue
+            }
+            withheldLines.remove(check.id)
+            if !line.isSettled { shownThrough[check.id] = end }
+            line.speakerClusterID = utteranceClusterAssignments[check.id] ?? line.speakerClusterID
+            noteFinished(line, previously: previous)
+            upsert(line, isNew: !check.wasVisible)
+            scanForKeywords(in: withHandFixes(line))
+        }
+    }
+
     /// Commits segments the engine never marked final once they've been
     /// quiet long enough. Called on a timer while listening; exposed so
     /// tests can drive it with a controlled clock.
@@ -2560,6 +2857,7 @@ public final class CaptionPipeline {
         if !committed.isEmpty {
             stats.hasOpenLine = stabilizer.hasOpenLine
         }
+        if !voiceChecks.isEmpty { releaseVoiceChecks(at: override ?? now()) }
     }
 
     private static func comparableWords(_ text: String) -> [String] {
@@ -2651,6 +2949,7 @@ public final class CaptionPipeline {
     /// Commits the line already shown for `id`, if any, as it stands.
     private func commitWithoutNewWords(_ id: UUID) {
         guard let segment = stabilizer.commit(id: id) else { return }
+        if let parked = possibleReadbacks.removeValue(forKey: id) { voiceChecks.append(parked) }
         let previously = segments.last { $0.id == segment.id }
         upsert(segment)
         noteFinished(segment, previously: previously)
@@ -2658,7 +2957,10 @@ public final class CaptionPipeline {
     }
 
     func handle(token incoming: TranscriptToken) {
-        defer { finishCrossedOverlap() }
+        defer {
+            if !voiceChecks.isEmpty { releaseVoiceChecks(at: now()) }
+            finishCrossedOverlap()
+        }
         stats.tokensReceived += 1
         if incoming.isFinal, let owed = replayOwedUntil, let end = incoming.speechEndSample, end >= owed - Int(Self.sampleRate) / 2 {
             replayOwedUntil = nil
@@ -2812,6 +3114,9 @@ public final class CaptionPipeline {
         enriched.languageCode = activeSettings?.languageCode
         let previously = stabilizer.segment(id: token.utteranceID)
         let segment = stabilizer.ingest(enriched)
+        if voiceGate.isEnabled {
+            checkVoice(of: segment, isNew: previously == nil, span: span)
+        }
         noteFinished(segment, previously: previously)
         upsert(segment, isNew: previously == nil)
         stats.hasOpenLine = stabilizer.hasOpenLine
@@ -2878,12 +3183,26 @@ public final class CaptionPipeline {
     /// The earliest line still without a speaker whose own audio holds `speech`.
     private func lineAwaiting(_ speech: AudioSpan) -> TranscriptSegment? {
         for id in lineSpanOrder where lineSpans[id]?.holds(speech) == true {
-            if let line = segments.last(where: { $0.id == id }), line.speakerClusterID == nil,
+            let candidate = withheldLines.contains(id) ? stabilizer.segment(id: id) : segments.last { $0.id == id }
+            if let line = candidate, line.speakerClusterID == nil,
                utteranceClusterAssignments[id] == nil, !correctedUtterances.contains(id) {
                 return line
             }
         }
         return nil
+    }
+
+    /// Compare before assignment moves the centroids. An unnamed voice
+    /// can be the reader too, so only count clearly distinct guests.
+    private func competingGuestScore(for embedding: [Float]) -> Float? {
+        var best: Float?
+        for cluster in clusterer.clusters where cluster.name == nil && cluster.centroid.count == embedding.count {
+            let score = cosineSimilarity(embedding, cluster.centroid)
+            guard score >= HiddenVoice.hiddenFrom - HiddenVoice.lead, score > (best ?? -1),
+                  voiceGate.isGuest(cluster.centroid) else { continue }
+            best = score
+        }
+        return best
     }
 
     private func consumeEmbeddings(_ audioStream: AsyncStream<[Float]>, run: UUID) async {
@@ -2893,13 +3212,32 @@ public final class CaptionPipeline {
         var heardSamples = 0
         var speechFrom: Int?
         var speechTo = 0
+        var bufferGeneration = voiceGeneration
         let windowSamples = Int(Self.embeddingWindowSeconds * Self.sampleRate)
+        let minimumSpeech = Int((Double(windowSamples) * Self.minimumSpeechFractionForEmbedding).rounded(.up))
         for await chunk in audioStream {
             guard runID == run else { return }
             stats.audioChunksReceived += 1
             stats.audioSecondsReceived += Double(chunk.count) / Self.sampleRate
             stats.lastAudioAt = now()
 
+            // Capture can be several windows ahead of the voice model.
+            // Clear and interruptions cut through both a partly collected
+            // window and complete chunks still waiting in the stream.
+            voiceChunksRead = max(voiceChunksRead + 1, (fanOut?.delivered ?? 0) - AudioFanOut.defaultBufferLimit + 1)
+            if voiceGate.isEnabled {
+                if bufferGeneration != voiceGeneration {
+                    bufferGeneration = voiceGeneration
+                    buffer.removeAll(keepingCapacity: true)
+                    speechSamples = 0
+                    silentSamples = 0
+                    speechFrom = nil
+                }
+                if heardSamples < voiceBoundary || systemInterrupted {
+                    heardSamples += chunk.count
+                    continue
+                }
+            }
             buffer.append(contentsOf: chunk)
             let isSpeech = embeddingVoiceDetector.isSpeech(chunk)
             stats.inputLevels.add(rms: embeddingVoiceDetector.lastLevel)
@@ -2915,9 +3253,13 @@ public final class CaptionPipeline {
                 speechTo = heardSamples + chunk.count
             }
             heardSamples += chunk.count
-            // A reader far behind has lost the oldest chunks: no more than
-            // the buffer holds can still be waiting.
-            voiceChunksRead = max(voiceChunksRead + 1, (fanOut?.delivered ?? 0) - AudioFanOut.defaultBufferLimit + 1)
+            if voiceGate.isEnabled, let speechFrom {
+                // Silence already in the buffer can leave too little
+                // space for a second voice match, even if speech resumes.
+                let eligible = speechSamples >= Self.partialWindowSpeechSamples &&
+                    speechSamples + (windowSamples - buffer.count) >= minimumSpeech
+                bufferedSpeech = eligible ? AudioSpan(start: speechFrom, end: speechTo) : nil
+            }
             if isSpeech { silentSamples = 0 } else { silentSamples += chunk.count }
             let partialReady = speechSamples >= Self.partialWindowSpeechSamples && silentSamples >= Self.partialWindowSilenceSamples
             guard buffer.count >= windowSamples || partialReady else { continue }
@@ -2937,6 +3279,14 @@ public final class CaptionPipeline {
             silentSamples = 0
             let speech = AudioSpan(start: speechFrom ?? heardSamples, end: speechTo)
             speechFrom = nil
+            if voiceGate.isEnabled { bufferedSpeech = nil }
+            let generation = voiceGeneration
+            defer {
+                if voiceGate.isEnabled && voiceGeneration == generation && runID == run && !systemInterrupted {
+                    voiceCheckedThrough = heardSamples
+                    if !voiceChecks.isEmpty { releaseVoiceChecks(at: now()) }
+                }
+            }
             guard speechFraction >= Self.minimumSpeechFractionForEmbedding else { continue }
 
             // A few hundred spectrum frames per window: real work, done off
@@ -2953,15 +3303,23 @@ public final class CaptionPipeline {
             // it began after this audio was heard.
             let lastBefore = stabilizer.segments.last?.id
             analyzingVoiceRun = run
+            if voiceGate.isEnabled { matchingSpeech = speech }
             voiceBeingRead = heardDuring.map { ($0, WordPlace(wordsBefore: wordsBefore, prefixBefore: prefixBefore)) }
             let computed = await Task.detached(priority: .userInitiated) {
                 embedder.embed(samples: window, sampleRate: sampleRate)
             }.value
             if analyzingVoiceRun == run { analyzingVoiceRun = nil }
             guard runID == run else { return }
+            matchingSpeech = nil
+            if voiceGate.isEnabled && (generation != voiceGeneration || systemInterrupted) { continue }
             // A glitched buffer can make NaNs; one NaN centroid would never
             // match anything again and open a new "speaker" every window.
             guard let embedding = computed, embedding.allSatisfy(\.isFinite) else { continue }
+            if voiceGate.isEnabled {
+                let unnamedScore = competingGuestScore(for: embedding)
+                voiceSamples.append((speech, embedding, unnamedScore))
+                if voiceSamples.count > 128 { voiceSamples.removeFirst() }
+            }
             let clusterID = clusterer.assign(embedding: embedding)
             let opened = clusterer.lastWindowOpened
             if opened {
@@ -3199,13 +3557,21 @@ public final class CaptionPipeline {
         if splitSuccessors.count > 32 { splitSuccessors = [:] }
         splitSuccessors[line] = newID
         incomingText[newID] = engineText.map { _ in engineWords.dropFirst(cut).joined(separator: " ") }
+        if voiceGate.isEnabled {
+            // Opening a cluster by a pair confirms both windows even
+            // though only the second was assigned the new cluster ID.
+            let windows = voice.confirmed == nil ? voice.suspectWindows : max(Self.windowsToConfirmSpeakerChange, voice.suspectWindows)
+            splitVoiceCheck(line: line, rest: rest, count: windows)
+        }
         let previously = segments.last { $0.id == line }
         if let shown = previously?.speakerClusterID { kept.speakerClusterID = shown }
         upsert(kept)
         noteFinished(kept, previously: previously)
         upsert(rest, isNew: true)
         stats.hasOpenLine = stabilizer.hasOpenLine
-        moveKeywordHighlights(from: line, kept: kept, rest: rest, newID: newID, cut: shownCut)
+        if !withheldLines.contains(line), !withheldLines.contains(newID) {
+            moveKeywordHighlights(from: line, kept: kept, rest: rest, newID: newID, cut: shownCut)
+        }
         lineVoices[line] = nil
         var next = LineVoice()
         next.windows[cluster] = max(1, voice.suspectWindows)
@@ -3279,12 +3645,13 @@ public final class CaptionPipeline {
     /// list (a replay dropped it), nothing is claimed: the voice then waits
     /// for the line about to start, as before.
     private func lineOpenedAfter(_ lastBefore: UUID?) -> TranscriptSegment? {
+        let lines = voiceChecks.isEmpty ? segments : stabilizer.segments
         var start = 0
         if let lastBefore {
-            guard let index = segments.lastIndex(where: { $0.id == lastBefore }) else { return nil }
+            guard let index = lines.lastIndex(where: { $0.id == lastBefore }) else { return nil }
             start = index + 1
         }
-        return segments[start...].first {
+        return lines[start...].first {
             $0.speakerClusterID == nil && utteranceClusterAssignments[$0.id] == nil && !correctedUtterances.contains($0.id)
                 && lineSpans[$0.id] == nil
         }
@@ -3333,7 +3700,7 @@ public final class CaptionPipeline {
     /// them out, so `committedLineCount` moves for `CaptionAnnouncer` to
     /// look at it again. That used to wait for the next line to finish.
     private func noteFinished(_ segment: TranscriptSegment, previously: TranscriptSegment?) {
-        guard segment.isCommitted else { return }
+        guard segment.isCommitted, !withheldLines.contains(segment.id) else { return }
         if let previously, previously.isCommitted, previously.isSettled || !segment.isSettled { return }
         if let previously, previously.isCommitted || previously.isProvisionalCommit {
             committedLineCount += 1
@@ -3356,6 +3723,7 @@ public final class CaptionPipeline {
     /// sends), so such a line isn't on screen and is added without being
     /// looked for through every line said.
     private func upsert(_ shown: TranscriptSegment, isNew: Bool = false) {
+        guard !withheldLines.contains(shown.id) else { return }
         let segment = withHandFixes(shown)
         if !isNew, let index = segments.lastIndex(where: { $0.id == segment.id }) {
             // The voice analysis and the user name the speaker on the shown
@@ -3587,6 +3955,15 @@ public final class CaptionPipeline {
         failure.silentInput = silentInput
         if kind == .microphonePermissionDenied, soundsOnlyChosen {
             failure.soundsOnlyRetry = phase == .paused ? .paused : .idle
+        }
+        if voiceGate.isEnabled && (activeSettings?.engine == .cloud || activeSettings?.engine == .homeServer) {
+            let oldest = recentAudio.totalAppended - Int(Self.replayMaxSeconds * Self.sampleRate)
+            replayVoices = voiceSamples.compactMap { sample in
+                let speech = AudioSpan(start: sessionAudioStart + sample.speech.start,
+                                       end: sessionAudioStart + sample.speech.end)
+                guard speech.start >= oldest else { return nil }
+                return (speech, sample.embedding, sample.unnamedScore)
+            }
         }
         tearDownSession()
         let onPhone = activeSettings.flatMap { CloudCover.phoneSettings(replacing: $0, after: failure) }
@@ -4295,6 +4672,7 @@ public final class CaptionPipeline {
         guard isWaitingForWiFi, let waiting = phase.failure, !isRecordingVoice, !isTranscribingRecording,
               let chosen = settings ?? activeSettings, chosen.engine == .whisperKit
         else { return }
+        let revision = profileRevision
         let builtInSettings = BuiltInWhileWaiting.captionSettings(for: chosen)
         let answer = await probeEngine(for: builtInSettings).checkAvailability(languageCode: builtInSettings.languageCode)
         guard phase == .failed(waiting) else { return }
@@ -4305,8 +4683,8 @@ public final class CaptionPipeline {
         logEvent(.note("the built-in recognition captions while the model waits for Wi-Fi"))
         nextStartCoversCloud = true
         coverReason = .waitingForWiFi
-        coveredSettings = chosen
-        await start(settings: builtInSettings)
+        coveredSettings = updatingProfiles(in: chosen, since: revision)
+        await start(settings: updatingProfiles(in: builtInSettings, since: revision))
         getWaitingModelReadyIfAllowed()
     }
 
@@ -4614,6 +4992,15 @@ public final class CaptionPipeline {
         }
         systemInterrupted = active
         if active {
+            if voiceGate.isEnabled {
+                if !voiceChecks.isEmpty { releaseVoiceChecks(at: now(), ending: true) }
+                let boundary = liveSamples
+                // A recognizer may continue the same sentence after a
+                // call. Only the words already verified stay public.
+                let visible = shownThrough.mapValues { _ in boundary }
+                resetVoiceChecks(at: boundary)
+                shownThrough = visible
+            }
             cancelScheduledRetry(keepAttempt: phase.failure?.silentInput == .builtIn)
             stopListeningForSounds()
         } else if (soundsOnlyChosen || soundsOnlyAskedDuringCall), !isListeningForSoundsOnly {
@@ -5175,6 +5562,15 @@ public final class CaptionPipeline {
     }
 
     private func tearDownSession() {
+        reconsiderReadbacks()
+        if !voiceChecks.isEmpty {
+            // commitAll settles unfinished lines too. Only those can be
+            // interrupted halfway through a readback of an earlier line.
+            let unfinished = stabilizer.stillChangingIDs
+            finishOpenLines()
+            releaseVoiceChecks(at: now(), ending: true, unfinished: unfinished)
+        }
+        resetVoiceChecks()
         homeSilentUntil = [:]
         runID = UUID()
         stats.soundDetectionRunning = false

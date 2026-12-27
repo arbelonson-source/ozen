@@ -1,0 +1,185 @@
+import Foundation
+import Testing
+@testable import OzenKit
+
+@Suite("Live captions with a saved reader")
+@MainActor
+struct HiddenVoiceLivePipelineTests {
+    private let partial = "Meet me"
+    private let finalText = "Meet me at the station"
+
+    private func hearTwoWindows(_ sample: Float, audio: FakeAudioCapturer, pipeline: CaptionPipeline) async throws {
+        let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
+        audio.push(Array(repeating: sample, count: 24_000))
+        audio.push(Array(repeating: sample, count: 24_000))
+        try #require(await eventually {
+            pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + 2
+        })
+    }
+
+    private func timedFinal(_ id: UUID) -> TranscriptToken {
+        TranscriptToken(
+            utteranceID: id, text: finalText, isFinal: true, timestamp: 1_000,
+            speechStartSample: 0, speechEndSample: 48_000
+        )
+    }
+
+    @Test("A hidden reader never appears, whether the final arrives before or after identification", arguments: [true, false])
+    func hiddenReader(finalFirst: Bool) async throws {
+        let engine = FakeEngine()
+        let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        await pipeline.start(settings: settings)
+        var shown: [[String]] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            shown.append(pipeline?.segments.map(\.text) ?? [])
+        }
+
+        let id = UUID()
+        engine.emit(token(id, partial))
+        try #require(await eventually { pipeline.stats.tokensReceived == 1 })
+        #expect(pipeline.segments.isEmpty)
+        if finalFirst {
+            engine.emit(timedFinal(id))
+            try #require(await eventually { pipeline.stats.tokensReceived == 2 })
+            #expect(pipeline.segments.isEmpty)
+        }
+        try await hearTwoWindows(0.5, audio: audio, pipeline: pipeline)
+        if !finalFirst {
+            engine.emit(token(id, finalText, final: true))
+            try #require(await eventually { pipeline.stats.tokensReceived == 2 })
+        }
+        pipeline.commitStaleSegments(now: 1_010)
+        #expect(shown.allSatisfy { $0.isEmpty })
+        #expect(pipeline.segments.isEmpty)
+        #expect(pipeline.committedLineCount == 0)
+    }
+
+    @Test("A guest saying the same words is shown once their voice is heard")
+    func guest() async throws {
+        let engine = FakeEngine()
+        let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        await pipeline.start(settings: settings)
+        var shown: [[String]] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            shown.append(pipeline?.segments.map(\.text) ?? [])
+        }
+        let id = UUID()
+        engine.emit(token(id, partial))
+        engine.emit(timedFinal(id))
+        try #require(await eventually { pipeline.stats.tokensReceived == 2 })
+        #expect(shown.allSatisfy { $0.isEmpty })
+        #expect(pipeline.segments.isEmpty)
+        try await hearTwoWindows(-0.5, audio: audio, pipeline: pipeline)
+        #expect(shown.allSatisfy { $0.isEmpty || $0 == [partial] || $0 == [finalText] })
+        #expect(shown.last == [finalText])
+        #expect(pipeline.segments.map(\.text) == [finalText])
+        #expect(pipeline.segments.first?.isCommitted == true)
+    }
+
+    @Test("A stale readback waits for the final words and keeps a corrected time", arguments: [true, false])
+    func staleReadback(corrected: Bool) async throws {
+        let clock = TestClock()
+        let (pipeline, _, _) = makePipeline(now: { clock.now })
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        await pipeline.start(settings: settings)
+        let guest = "Avi is coming tomorrow at 10:30"
+        let changed = "Avi is coming tomorrow at 10:35"
+        pipeline.handle(token: token(UUID(), guest, final: true, at: clock.now))
+        clock.advance(5)
+        pipeline.commitStaleSegments()
+        try #require(pipeline.segments.map(\.text) == [guest])
+
+        var snapshots: [[String]] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            snapshots.append(pipeline?.segments.map(\.text) ?? [])
+        }
+        let id = UUID()
+        pipeline.handle(token: token(id, corrected ? guest : "Avi is coming", at: clock.now))
+        clock.advance(6)
+        pipeline.commitStaleSegments()
+        #expect(pipeline.segments.map(\.text) == [guest])
+        #expect(pipeline.committedLineCount == 1)
+        clock.advance(1)
+        pipeline.handle(token: token(id, corrected ? changed : guest, final: true, at: clock.now))
+        clock.advance(HiddenVoice.longestWait)
+        pipeline.commitStaleSegments()
+        let expected = corrected ? [guest, changed] : [guest]
+        #expect(snapshots.allSatisfy { $0 == [guest] || $0 == expected })
+        #expect(pipeline.segments.map(\.text) == expected)
+        #expect(pipeline.committedLineCount == expected.count)
+        if corrected {
+            #expect(pipeline.segments.last?.id == id)
+            #expect(pipeline.segments.last?.isSettled == true)
+        }
+    }
+
+    @Test("Stopping after four more lines never brings back a provisional readback")
+    func stopAfterNewerLines() async throws {
+        let clock = TestClock()
+        let (pipeline, _, _) = makePipeline(now: { clock.now })
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        await pipeline.start(settings: settings)
+        let first = "Avi is coming tomorrow at 10:30"
+        let later = ["What about lunch?", "We can eat here", "Good idea", "See you then"]
+        let repeatID = UUID()
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            #expect(pipeline?.segments.contains(where: { $0.id == repeatID }) == false)
+        }
+        pipeline.handle(token: token(UUID(), first, final: true, at: clock.now))
+        clock.advance(5)
+        pipeline.commitStaleSegments()
+        try #require(pipeline.segments.map(\.text) == [first])
+        pipeline.handle(token: token(repeatID, first, at: clock.now))
+        clock.advance(6)
+        pipeline.commitStaleSegments()
+        for words in later {
+            pipeline.handle(token: token(UUID(), words, final: true, at: clock.now))
+        }
+        clock.advance(5)
+        pipeline.commitStaleSegments()
+        try #require(pipeline.segments.map(\.text) == [first] + later)
+        pipeline.stop()
+        #expect(pipeline.segments.map(\.text) == [first] + later)
+        #expect(pipeline.committedLineCount == 5)
+    }
+
+    @Test("An enrolled voice is visible by default, even before a voice window is ready")
+    func visibleByDefault() async throws {
+        let engine = FakeEngine()
+        let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        let reader = SpeakerProfile(name: "Reader", embedding: [1, 0, 0])
+        #expect(!reader.hidden)
+        settings.speakerProfiles = [reader]
+        await pipeline.start(settings: settings)
+        var shown: [[String]] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            shown.append(pipeline?.segments.map(\.text) ?? [])
+        }
+        let id = UUID()
+        engine.emit(token(id, partial))
+        try #require(await eventually { pipeline.stats.tokensReceived == 1 })
+        #expect(pipeline.segments.map(\.text) == [partial])
+        #expect(pipeline.segments.first?.isCommitted == false)
+        engine.emit(timedFinal(id))
+        try #require(await eventually { pipeline.stats.tokensReceived == 2 })
+        #expect(pipeline.segments.map(\.text) == [finalText])
+        #expect(pipeline.segments.first?.isCommitted == true)
+        try await hearTwoWindows(0.5, audio: audio, pipeline: pipeline)
+        #expect(shown.first == [partial])
+        #expect(shown.last == [finalText])
+        #expect(shown.allSatisfy { $0 == [partial] || $0 == [finalText] })
+        #expect(pipeline.segments.map(\.text) == [finalText])
+    }
+}
