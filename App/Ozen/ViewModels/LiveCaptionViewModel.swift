@@ -84,15 +84,17 @@ public final class LiveCaptionViewModel {
     #endif
     /// Where the lines said while the screen was away begin.
     var awayCatchUp = AwayCatchUp()
-    /// The sound heard while the screen was away, shown when she is back.
+    /// The sounds heard while the screen was away, each shown when the
+    /// person is back.
     private var awaySound = AwaySound()
-    /// Where that sound is kept meanwhile: the system may end the app
-    /// before she is back, and coming back takes its notification away.
+    /// Where those sounds are kept meanwhile: the system may end the app
+    /// before the person is back, and coming back takes their
+    /// notifications away.
     @ObservationIgnored private let awaySoundStore: (any AwaySoundRecordStore)?
-    public var awaySoundShown: AwaySound.Heard? { awaySound.shown }
+    public var awaySoundsShown: [AwaySound.Heard] { awaySound.shownSounds }
 
-    public func closeAwaySound() {
-        awaySound.close()
+    public func closeAwaySound(id: UUID) {
+        awaySound.close(id: id)
     }
 
     private func keepAwaySound() {
@@ -935,7 +937,10 @@ public final class LiveCaptionViewModel {
             spokenLanguage: (pipeline.activeSettings ?? settings).spokenLanguage,
             homeServerAddress: (pipeline.activeSettings ?? settings).homeServerAddress
         )
-        if let update = stoppedCaptions.update(for: cause, appIsActive: isAppActive, isEnabled: settings.notifyWhenInBackground, soundAlertsMeantToRun: pipeline.soundAlertsMeantToRun) {
+        if let update = stoppedCaptions.update(
+            for: cause, appIsActive: isAppActive, isEnabled: settings.notifyWhenInBackground,
+            soundAlertsMeantToRun: pipeline.soundAlertsMeantToRun, starting: pipeline.phase.isTransitioning
+        ) {
             apply(update)
         }
         updateListeningRecord(stopped: cause)
@@ -2933,9 +2938,9 @@ public final class LiveCaptionViewModel {
 
     /// Voice memos opened from Files: each recording becomes one more voice
     /// print for the person its file is named after ("Savta 2.m4a" goes to
-    /// Savta). Separate prints per recording, not one average: on the Hebrew
-    /// speaker bench, three separate short prints named the right person 84%
-    /// of the time against 71% for the same audio averaged into one.
+    /// Savta). Separate prints per recording, not one average: a voice
+    /// recorded in two places gives two different prints, and their average
+    /// matches neither as well as its own.
     public func enroll(
         recordings urls: [URL],
         load: @escaping @Sendable (URL) -> [Float]? = { AudioFileSamples.load($0) }

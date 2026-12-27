@@ -124,9 +124,10 @@ describe changes in the source that may be newer than the
   up. As people keep talking, that button shows a count like **3 new
   lines**. Ozen normally keeps the newest 300 lines on screen. For older
   lines, open [History](docs/getting-started.md#history) if saving is on.
-- Turn on **Show speaker names** to see who starts each turn. If you keep
-  the screen awake while listening, it locks as usual after a quarter hour
-  with nothing said.
+- Turn on **Show speaker names** to see who starts each turn.
+- Turn on **Screen doesn’t turn off while listening** to keep the screen
+  awake. On battery the phone locks as usual after a quarter hour with
+  nothing said, but on a charger it stays on.
 - With VoiceOver or TalkBack, Ozen can read each finished line aloud in
   its language. Turn off **VoiceOver reads new lines aloud** or **TalkBack
   reads new lines aloud** in Settings to silence those readings. Alerts
@@ -177,7 +178,9 @@ A Bluetooth headset or hearing aid picks up sound near your ear. Ozen prefers a 
 
 **Name a speaker.** Ozen numbers unfamiliar voices from 1 in each conversation. It can mistake one person for several, especially across a room. Press and hold a finished caption and choose **Who is speaking?** to give a voice a name.
 
-Under **Settings → Saved speakers**, tap **Add speaker** to record 30 seconds. Try three or four samples under the same name in different rooms. Ozen keeps a numeric voiceprint on the phone and discards the sample audio. Renaming a speaker updates saved conversations too.
+Under **Settings → Saved speakers**, tap **Add speaker** to record 30 seconds. Try three or four samples under the same name in different rooms. Ozen keeps a separate voiceprint on the phone for each recording and discards the sample audio. It uses the closest matching voice, so a similar voice can still get the wrong name. Renaming a speaker updates saved conversations too.
+
+In [three recorded English meetings](https://github.com/arbelonson-source/ozen/pull/1184) from the AMI corpus, the Android app assigned 93.7% of the 1.5-second speech samples to the right person. It showed five to seven voices in each meeting of four people. Results can differ with other speakers, languages and microphones.
 
 **Does someone read the captions aloud?** A [switch for individual speakers](docs/getting-started.md#when-someone-reads-the-captions-aloud) is in development to help stop their words coming back as another caption. Build 129 doesn’t include it.
 

@@ -38,6 +38,14 @@ be-shartei apel) in Settings lets it send audio to Apple when the device
 cannot recognize the chosen language locally. If local recognition is
 available, Ozen still uses it.
 
+### Speaking a reply on Android
+
+When you ask Ozen to say a reply aloud, Android’s text-to-speech service
+receives the text. Ozen checks for an installed voice that the service
+reports can work offline. If it cannot select one for your language, the
+reply stays on screen. The installed speech service controls how it
+processes text. Use **Full screen, big letters** to show a reply without speaking it.
+
 ### What someone can see on a locked phone
 
 In Settings, **Captions on the lock screen too** and **Alert on phone
@@ -53,7 +61,7 @@ both options to keep those details off the lock screen.
 | Saved conversations | Ozen's storage, including copies for search and previews | Until you delete them or automatic deletion runs |
 | Settings, saved speakers' voice prints, names and alert words, word fixes | One settings file in Ozen's storage | Until you change or delete them |
 | Cloud keys and the home computer's pairing code | Apple Keychain or encrypted Android storage outside backups | Until you delete them |
-| A sound heard while you were away | Sound type and time in Ozen's storage | Up to 12 hours or until you return to the app |
+| Up to three sounds heard while you were away | Sound type, time and an internal number in Ozen's storage | Up to 12 hours or until you return to the app |
 | Sound from a marked problem | Short clips in Ozen's storage | The newest 5, subject to automatic deletion |
 | The journal | One log file | About 500 lines, with older entries dropped first |
 | Speech models | Ozen's storage | Until you delete the model |
@@ -142,12 +150,14 @@ pressed if it was older. With saving off, marking a problem adds technical
 details without new caption lines or a clip. Earlier marks can still appear
 in a [diagnostics report](#the-diagnostics-report).
 
-### The last sound heard while you were away
+### Sounds heard while you were away
 
-While Ozen is off screen, it remembers the most important sound alert,
-choosing the newest if several are equally important. The record contains
-the kind of sound (a doorbell, for example), the time and an internal number.
-It contains no audio and expires after 12 hours or when you return to Ozen.
+While Ozen is off screen, it keeps up to three different sound alerts.
+It keeps the latest alert of each kind and gives priority to more important
+sounds, then to newer ones. Each record contains the kind of sound, the time
+and an internal number. It contains no audio. Ozen clears these records when
+you return and ignores records older than 12 hours. On screen, a new doorbell
+can replace an earlier doorbell without clearing a missed smoke alarm.
 
 ### Cloud keys and the pairing code
 

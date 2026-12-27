@@ -317,8 +317,8 @@ struct BuiltInWhileWaitingPipelineTests {
         #expect(!pipeline.isCoveringForCloud)
     }
 
-    @Test("starting the phone's model while it gets ready behind the built-in waits for it instead of preparing it twice", .timeLimit(.minutes(1)))
-    func restartWaitsForTheBackgroundPreparation() async throws {
+    @Test("starting the phone's model again while it gets ready behind the built-in keeps the built-in captioning, and never prepares the model twice at once", .timeLimit(.minutes(1)))
+    func restartKeepsTheBuiltInDuringTheBackgroundPreparation() async throws {
         let network = FakeNetworkMonitor(.cellular)
         let model = waitingModel()
         let gate = PrepareGate()
@@ -329,8 +329,13 @@ struct BuiltInWhileWaitingPipelineTests {
         #expect(await eventually { model.heldPrepares == 1 })
 
         let restarting = Task { await pipeline.restart(settings: chosen) }
+        #expect(await eventually { pipeline.stats.engineRestarts == 1 })
         try await Task.sleep(for: .milliseconds(150))
         #expect(model.heldPrepares == 1, "the same model was prepared twice at once")
+        #expect(model.prepareCount == 1, "the model was prepared again while it was getting ready")
+        let captioning = await eventually(within: .seconds(3)) { pipeline.phase == .listening && pipeline.activeEngineKind == .appleSpeech }
+        #expect(captioning, "captions went off until the model is ready: \(pipeline.phase)")
+        #expect(pipeline.isCoveringForCloud && pipeline.waitingModelGettingReady)
 
         await gate.open()
         await restarting.value

@@ -5,10 +5,10 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.SpeechSynthesizing
 import com.arbelonson.ozen.core.UILanguage
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -122,7 +122,7 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
         engineThread.execute {
             val engine = made.engine
             onLookup?.invoke()
-            val found = if (ready && engine != null && voicesListed(engine)) languagesOn(engine) else null
+            val found = if (ready && engine != null && voicesListed(engine)) engine.voices?.map { it.replyVoice() }?.let(::languagesIn) else null
             main.post { looked(made, found) }
         }
     }
@@ -260,20 +260,48 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
     private fun answered(made: Connection, ok: Boolean) {
         if (made !== connection) return
         made.ready = ok
-        if (ok) {
-            looking++
-            engineThread.execute {
-                onLookup?.invoke()
-                val found = made.engine?.let(::languagesOn).orEmpty()
-                main.post { looked(made, found) }
-            }
-        } else {
-            installed.value = emptySet()
+        if (!ok) {
+            finishConnection(made, emptySet())
+            return
         }
+        looking++
+        firstVoices(made, android.os.SystemClock.uptimeMillis() + 7_000)
+    }
+
+    // Right after a restart the engine can mark every voice as still
+    // downloading. Leave a waiting reply cancellable while it recovers.
+    private fun firstVoices(made: Connection, deadline: Long) {
+        if (made !== connection) {
+            looking--
+            idleLater()
+            return
+        }
+        engineThread.execute {
+            onLookup?.invoke()
+            val voices = made.engine?.voices?.map { it.replyVoice() }.orEmpty()
+            val found = languagesIn(voices)
+            main.post {
+                if (made === connection && found.isEmpty() && voices.any { !it.network && it.needsDownload }
+                    && android.os.SystemClock.uptimeMillis() < deadline) {
+                    main.postDelayed({ firstVoices(made, deadline) }, 500)
+                } else {
+                    looking--
+                    finishConnection(made, found)
+                }
+            }
+        }
+    }
+
+    private fun finishConnection(made: Connection, found: Set<UILanguage>) {
+        if (made !== connection) {
+            idleLater()
+            return
+        }
+        installed.value = found
         made.answered = true
         waiting?.let { reply ->
             waiting = null
-            if (ok) hand(made, reply, retry = false) else unsaid(reply)
+            if (made.ready) hand(made, reply, retry = false) else unsaid(reply)
         }
         idleLater()
     }
@@ -303,8 +331,13 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
         idleLater()
     }
 
-    private fun languagesOn(engine: TextToSpeech): Set<UILanguage> =
-        UILanguage.entries.filterTo(HashSet()) { engine.isLanguageAvailable(Locale.forLanguageTag(it.speechVoiceCode)) >= TextToSpeech.LANG_AVAILABLE }
+    private fun Voice.replyVoice() = ReplyVoice(
+        name, locale, quality, network = isNetworkConnectionRequired,
+        needsDownload = features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true,
+    )
+
+    private fun languagesIn(voices: List<ReplyVoice>): Set<UILanguage> =
+        UILanguage.entries.filterTo(HashSet()) { language -> voices.any { it.canRead(language) } }
 
     private fun sayWhenConnected(reply: Reply, refused: Connection?) {
         val now = connection
@@ -400,8 +433,12 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
     // is found here, rather than the reply being said in the last
     // language's voice; an engine that let go of the app answers no voices.
     private fun say(engine: TextToSpeech, language: UILanguage, rate: Float, pieces: List<String>, ids: List<String>): Said {
-        if (engine.setLanguage(Locale.forLanguageTag(language.speechVoiceCode)) < TextToSpeech.LANG_AVAILABLE) {
-            if (engine.voices == null) return Said.Refused
+        val voices = engine.voices ?: return Said.Refused
+        val chosen = ReplyVoice.choose(voices.map { it.replyVoice() }, language, engine.voice?.name)
+        val voice = chosen?.let { candidate -> voices.firstOrNull { it.replyVoice() == candidate } }
+        // Recheck the selected voice before handing any text to the engine.
+        if (voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS || engine.voice?.replyVoice()?.canRead(language) != true) {
+            if (voice != null && engine.voices == null) return Said.Refused
             // Not said, and the reply it replaces is not said either: it
             // would go on over the captions that come back.
             engine.stop()

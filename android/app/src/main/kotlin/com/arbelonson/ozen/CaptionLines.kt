@@ -64,7 +64,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -377,7 +376,7 @@ private fun CaptionLineRow(
     val problem = tr("הכתוביות לא טובות? לסמן בעיה", "Captions not good? Mark a problem")
     val context = LocalContext.current
     val copyLine = { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(copy, line.copied)) }
-    val uris = LocalUriHandler.current
+    val openExternal = rememberOpenExternal()
     var menu by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxWidth().onHold { menu = true }) {
         CaptionLineContent(
@@ -398,7 +397,7 @@ private fun CaptionLineRow(
                 add(CustomAccessibilityAction(problem) { onMarkProblem(); true })
                 for (phone in line.phones) {
                     val call = tr("להתקשר ל־%1", "Call %1", listOf(PhoneNumbers.spokenForm(phone, line.spoken)))
-                    add(CustomAccessibilityAction(call) { uris.openUri(phone.url); true })
+                    add(CustomAccessibilityAction(call) { openExternal(phone.url) })
                 }
             },
         )
@@ -479,14 +478,14 @@ private fun CaptionLineWords(
     val languageCode = line.languageCode ?: LocalSpokenLanguage.current
     val decimalComma = line.languageCode?.let { usesDecimalComma(it) } ?: LocalDecimalComma.current
     val numberColor = if (line.isFinal) look.numberText else null
-    val links = line.phones.isNotEmpty()
-    val text = remember(line.text, display.emphasizeNumbers, numberColor, doubtful, links, decimalComma, languageCode, look.boxesNumbers) {
+    val openPhone = if (line.phones.isNotEmpty()) rememberOpenExternal() else null
+    val text = remember(line.text, display.emphasizeNumbers, numberColor, doubtful, openPhone, decimalComma, languageCode, look.boxesNumbers) {
         captionText(
             line.text,
             display.emphasizeNumbers,
             numberColor = numberColor,
             doubtfulWords = doubtful,
-            linkingPhoneNumbers = links,
+            openPhone = openPhone,
             decimalComma = decimalComma,
             languageCode = languageCode,
             boxNumbers = look.boxesNumbers,
