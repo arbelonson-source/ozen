@@ -631,25 +631,25 @@ object HebrewText {
         "טל" to setOf("בטל"),
         "חן" to setOf("לחן"),
         "גל" to setOf("הגל"),
-        "ים" to setOf("הים", "לים", "בים"),
+        "ים" to setOf("הים", "לים", "בים", "מים", "ומים", "שמים", "שים", "ושים"),
         "גיל" to setOf("בגיל", "הגיל", "לגיל"),
         // Common names of her generation, and the words they hide in:
         // a job, kosher and the minister; a camp; the uncle; Sharon.
         "שרה" to setOf("משרה", "ומשרה", "כשרה", "השרה", "והשרה", "שהשרה"),
         "חנה" to setOf("מחנה", "ומחנה"),
         "דוד" to setOf("הדוד", "והדוד", "שהדוד", "כשהדוד"),
-        "רון" to setOf("שרון", "ושרון"),
+        "רון" to setOf("שרון", "ושרון", "כשרון", "וכשרון"),
         // Found in real speech the home computer wrote: "pains of" (as in
         // headaches), "full", "buildings of"; and a name never takes "the".
         "אבי" to setOf("כאבי", "וכאבי"),
         "לאה" to setOf("מלאה", "ומלאה", "שמלאה", "הלאה", "והלאה"),
         "בר" to setOf("כבר", "וכבר", "שבר", "ושבר", "הבר"),
-        "אלה" to setOf("כאלה", "וכאלה", "האלה", "והאלה"),
-        "שי" to setOf("ששי", "וששי"),
+        "אלה" to setOf("כאלה", "וכאלה", "האלה", "והאלה", "שאלה", "ושאלה"),
+        "שי" to setOf("ששי", "וששי", "משי", "ומשי"),
         "נתן" to setOf("שנתן", "כשנתן", "ושנתן"),
         "בני" to setOf("מבני", "ומבני"),
         "מרים" to setOf("המרים", "והמרים", "שהמרים"),
-        "אור" to setOf("האור", "באור", "לאור"),
+        "אור" to setOf("האור", "באור", "לאור", "מאור"),
         "שיר" to setOf("השיר", "לשיר", "בשיר"),
         "אביב" to setOf("באביב", "האביב"),
         "אדם" to setOf("האדם", "והאדם", "לאדם", "באדם"),
@@ -659,16 +659,102 @@ object HebrewText {
         // A doctor's abbreviated title after the article spells the name
         // Hadar, which is said far more often than "the Dr.".
         "דר" to setOf("הדר", "והדר", "שהדר", "להדר", "בהדר", "מהדר", "כשהדר", "וכשהדר", "ושהדר", "שמהדר"),
+        // Common names and the everyday words they hide in, from a list of
+        // names crossed with how often each word is used: "about" and
+        // "when" (Gabi, Asher), "state" (Dina), "my husband" (Ali),
+        // "sixth" (Yishai), "orange" (Tom). Words the reader may well mean
+        // by the name ("to Yaron") stay out.
+        "גבי" to setOf("לגבי", "ולגבי", "שלגבי"),
+        "דינה" to setOf("מדינה", "ומדינה", "שמדינה"),
+        "אשר" to setOf("כאשר", "וכאשר", "מאשר", "ומאשר", "שמאשר", "באשר", "ובאשר"),
+        "חיים" to setOf("החיים", "והחיים", "שהחיים", "כשהחיים", "בחיים", "ובחיים", "שבחיים", "לחיים", "ולחיים", "מהחיים"),
+        "מיכה" to setOf("שמיכה", "ושמיכה"),
+        "גדי" to setOf("בגדי", "ובגדי", "שבגדי"),
+        "עדה" to setOf("ועדה", "העדה", "והעדה"),
+        "צבי" to setOf("מצבי", "ומצבי"),
+        "שמחה" to setOf("בשמחה", "ובשמחה", "השמחה", "והשמחה"),
+        "ורד" to setOf("הורד", "והורד", "מורד", "שורד"),
+        "רז" to setOf("ברז", "וברז"),
+        "מור" to setOf("שמור", "ושמור"),
+        "תום" to setOf("בתום", "ובתום", "כתום", "וכתום"),
+        "רוני" to setOf("כרוני", "וכרוני"),
+        "רונית" to setOf("כרונית", "וכרונית"),
+        "רינה" to setOf("מרינה", "ומרינה"),
+        "רות" to setOf("שרות", "ושרות", "כשרות", "וכשרות"),
+        "רותי" to setOf("שרותי", "ושרותי"),
+        "נעה" to setOf("הנעה", "מנעה"),
+        "ליאת" to setOf("מליאת"),
+        "אפרת" to setOf("מאפרת"),
+        "גיא" to setOf("שגיא", "ושגיא", "הגיא"),
+        "גילה" to setOf("מגילה", "ומגילה"),
+        "דליה" to setOf("מדליה", "ומדליה"),
+        "חיה" to setOf("שחיה", "ושחיה", "החיה", "והחיה"),
+        "טובה" to setOf("הטובה", "והטובה", "לטובה", "ולטובה"),
+        "יהודית" to setOf("היהודית", "והיהודית"),
+        "יפה" to setOf("היפה", "והיפה"),
+        "ירדן" to setOf("הירדן", "והירדן"),
+        "ישי" to setOf("שישי", "ושישי", "שלישי"),
+        "מתן" to setOf("במתן"),
+        "נתי" to setOf("שנתי", "ושנתי"),
+        "סתיו" to setOf("הסתיו", "והסתיו", "בסתיו"),
+        "עומר" to setOf("העומר", "בעומר"),
+        "פרי" to setOf("כפרי", "וכפרי"),
+        "ציון" to setOf("לציון", "הציון", "והציון"),
+        "צילה" to setOf("הצילה", "והצילה", "מצילה"),
+        "קרן" to setOf("שקרן", "ושקרן", "הקרן", "והקרן"),
+        "רן" to setOf("מרן", "שמרן"),
+        "רם" to setOf("כרם", "וכרם", "ברם"),
+        "רפי" to setOf("מרפי"),
+        "רענן" to setOf("לרענן", "מרענן", "ומרענן"),
+        "שרון" to setOf("השרון", "כשרון", "וכשרון"),
+        "תמי" to setOf("כתמי", "וכתמי"),
+        "ברכה" to setOf("הברכה", "והברכה", "בברכה", "ובברכה"),
+        "לילי" to setOf("שלילי", "ושלילי"),
+        "ליה" to setOf("כליה", "וכליה"),
+        "מאי" to setOf("במאי", "ובמאי", "שמאי", "ושמאי"),
+        "נויה" to setOf("בנויה", "ובנויה", "שנויה"),
+        "נוי" to setOf("בנוי", "ובנוי", "מנוי", "ומנוי", "שנוי"),
+        "נורה" to setOf("מנורה", "ומנורה"),
+        "עוז" to setOf("מעוז"),
+        "עידו" to setOf("העידו", "והעידו"),
+        "עידן" to setOf("העידן", "בעידן"),
+        "צור" to setOf("מצור", "ומצור"),
+        "קים" to setOf("הקים", "והקים", "שהקים", "להקים", "מקים", "ומקים", "שקים"),
+        "מלכה" to setOf("ממלכה", "וממלכה", "המלכה", "והמלכה"),
+        "אורה" to setOf("ולכאורה"),
+        "אמיתי" to setOf("האמיתי", "והאמיתי"),
+        "בלה" to setOf("מבלה", "ומבלה"),
+        "דור" to setOf("כדור", "וכדור", "הדור", "והדור"),
+        "דורי" to setOf("כדורי", "וכדורי"),
+        "הגר" to setOf("מהגר", "ומהגר"),
+        "הלן" to setOf("להלן", "ולהלן", "שלהלן"),
+        "ורדה" to setOf("הורדה", "והורדה", "להורדה"),
+        "יערה" to setOf("שיערה", "ושיערה"),
+        "לב" to setOf("כלב", "וכלב", "שלב", "ושלב"),
+        "סופי" to setOf("הסופי", "והסופי", "בסופי"),
+        "שאול" to setOf("לשאול", "ולשאול"),
+        "שון" to setOf("לשון", "ולשון", "ששון", "שמשון"),
+        "רני" to setOf("שמרני"),
+        "תרצה" to setOf("שתרצה", "ושתרצה"),
+        "עלי" to setOf("בעלי", "ובעלי", "שבעלי"),
+        "חסן" to setOf("מחסן", "ומחסן"),
+        "קרין" to setOf("להקרין", "מקרין"),
         // Arabic names hiding in everyday words: "actual" (so Ali), "at the
         // age of" (with Omar), "with hope", "in good (faith)"; and names that
         // start with the article's letters: "to despair" (Elias), "for the
         // important" (Ilham).
         "علي" to setOf("فعلي"),
         "عمر" to setOf("بعمر"),
-        "امل" to setOf("بامل"),
+        "امل" to setOf("بامل", "كامل", "وكامل"),
         "حسن" to setOf("بحسن"),
         "الياس" to setOf("للياس"),
         "الهام" to setOf("للهام"),
+        // "Generous" (so Reem), "we have" (Dina), India (Hind), "her
+        // mouth" (Maha).
+        "ريم" to setOf("كريم", "وكريم"),
+        "دينا" to setOf("لدينا", "ولدينا", "فلدينا"),
+        "هند" to setOf("الهند", "والهند", "بالهند", "للهند"),
+        "مها" to setOf("فمها"),
         // Russian and Ukrainian names whose case forms spell a common word:
         // "hello" on the phone (Alla), "when" (Kolya), "ago" and "that's why"
         // (Toma), "cute" and "dear" (Mila), "on the left" (Lev).
@@ -677,6 +763,21 @@ object HebrewText {
         "тома" to setOf("тому"),
         "мила" to setOf("мило", "милой"),
         "лев" to setOf("левом"),
+        // "Need" (Nadya), "any" (Lyuba), "bones" (Kostya), "that's why"
+        // (Tom), "data" (Dana), "people" (Lyuda), "has" (Maya).
+        "надя" to setOf("надо"),
+        "люба" to setOf("любой"),
+        "костя" to setOf("костей"),
+        "том" to setOf("тому"),
+        "дана" to setOf("дано", "дані"),
+        "женя" to setOf("жена", "жены", "жену", "женой"),
+        "люда" to setOf("люди", "людей"),
+        "леся" to setOf("леса", "лесу"),
+        "нина" to setOf("нині"),
+        "мая" to setOf("має", "маю"),
+        "рада" to setOf("ради"),
+        "ната" to setOf("нато"),
+        "аня" to setOf("ані"),
     )
 
     /**
@@ -709,6 +810,8 @@ object HebrewText {
         val markerIndex = (1 until scalars.size).firstOrNull { scalars[it] in diminutiveMarkers } ?: return emptyList()
         val core = normalize(String(scalars, 0, markerIndex))
         val ending = normalize(String(scalars, markerIndex + 1, scalars.size - markerIndex - 1))
+        // "Don't" is no Don and "can't" no Can: that ending is never a nickname's.
+        if (ending == "t" && core.endsWith("n")) return emptyList()
         val coreGraphemes = graphemesOf(core)
         if (ending != "ה" || coreGraphemes.size <= 2 || coreGraphemes.last() != "ל") return listOf(core)
         return listOf(core, normalize(coreGraphemes.dropLast(1).joinToString("")))
@@ -835,6 +938,7 @@ object HebrewText {
      */
     internal val wordsThatNeverEndAName: Set<String> = setOf(
         "לי", "לו", "לה", "לך", "לנו", "לכם", "להם", "של", "את", "עם", "על", "אל", "כי", "גם", "זה", "זו", "לא",
+        "מה", "מי", "כל",
     )
 
     /**
@@ -956,6 +1060,7 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
     private inner class CaptionWord(val raw: String) {
         val normalized = HebrewText.normalizeCaptionWord(raw)
         val trimmed = trimmingEdgePunctuation(raw)
+        val endsSentence = raw.isNotEmpty() && raw.last() in ".!?\u2026"
         private val readings = HashMap<String, Reading>(2)
 
         fun readFor(phrase: String, plan: Plan): Reading = readings.getOrPut(phrase) { Reading(this, plan) }
@@ -1154,7 +1259,7 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
                     if (word.normalized.isEmpty() || next.normalized.isEmpty()) continue
                     if (word.normalized in HebrewText.wordsThatTakeNoName) continue
                     if (next.normalized in HebrewText.wordsThatNeverEndAName) continue
-                    if (!word.gluesWith(next)) continue
+                    if (caption[index].endsSentence || !word.gluesWith(next)) continue
                     val matchedText = caption[index].trimmed + " " + caption[index + 1].trimmed
                     unordered.add(KeywordMatch(alert.id, phrase, matchedText, index) to sequence)
                     sequence += 1

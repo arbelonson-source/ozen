@@ -452,25 +452,25 @@ public enum HebrewText {
         "טל": ["בטל"],
         "חן": ["לחן"],
         "גל": ["הגל"],
-        "ים": ["הים", "לים", "בים"],
+        "ים": ["הים", "לים", "בים", "מים", "ומים", "שמים", "שים", "ושים"],
         "גיל": ["בגיל", "הגיל", "לגיל"],
         // Common names of her generation, and the words they hide in:
         // a job, kosher and the minister; a camp; the uncle; Sharon.
         "שרה": ["משרה", "ומשרה", "כשרה", "השרה", "והשרה", "שהשרה"],
         "חנה": ["מחנה", "ומחנה"],
         "דוד": ["הדוד", "והדוד", "שהדוד", "כשהדוד"],
-        "רון": ["שרון", "ושרון"],
+        "רון": ["שרון", "ושרון", "כשרון", "וכשרון"],
         // Found in real speech the home computer wrote: "pains of" (as in
         // headaches), "full", "buildings of"; and a name never takes "the".
         "אבי": ["כאבי", "וכאבי"],
         "לאה": ["מלאה", "ומלאה", "שמלאה", "הלאה", "והלאה"],
         "בר": ["כבר", "וכבר", "שבר", "ושבר", "הבר"],
-        "אלה": ["כאלה", "וכאלה", "האלה", "והאלה"],
-        "שי": ["ששי", "וששי"],
+        "אלה": ["כאלה", "וכאלה", "האלה", "והאלה", "שאלה", "ושאלה"],
+        "שי": ["ששי", "וששי", "משי", "ומשי"],
         "נתן": ["שנתן", "כשנתן", "ושנתן"],
         "בני": ["מבני", "ומבני"],
         "מרים": ["המרים", "והמרים", "שהמרים"],
-        "אור": ["האור", "באור", "לאור"],
+        "אור": ["האור", "באור", "לאור", "מאור"],
         "שיר": ["השיר", "לשיר", "בשיר"],
         "אביב": ["באביב", "האביב"],
         "אדם": ["האדם", "והאדם", "לאדם", "באדם"],
@@ -480,16 +480,102 @@ public enum HebrewText {
         // A doctor's abbreviated title ("ד״ר") after the article spells the
         // name Hadar, which is said far more often than "the Dr.".
         "דר": ["הדר", "והדר", "שהדר", "להדר", "בהדר", "מהדר", "כשהדר", "וכשהדר", "ושהדר", "שמהדר"],
+        // Common names and the everyday words they hide in, from a list of
+        // names crossed with how often each word is used: "about" and
+        // "when" (Gabi, Asher), "state" (Dina), "my husband" (Ali),
+        // "sixth" (Yishai), "orange" (Tom). Words the reader may well mean
+        // by the name ("to Yaron") stay out.
+        "גבי": ["לגבי", "ולגבי", "שלגבי"],
+        "דינה": ["מדינה", "ומדינה", "שמדינה"],
+        "אשר": ["כאשר", "וכאשר", "מאשר", "ומאשר", "שמאשר", "באשר", "ובאשר"],
+        "חיים": ["החיים", "והחיים", "שהחיים", "כשהחיים", "בחיים", "ובחיים", "שבחיים", "לחיים", "ולחיים", "מהחיים"],
+        "מיכה": ["שמיכה", "ושמיכה"],
+        "גדי": ["בגדי", "ובגדי", "שבגדי"],
+        "עדה": ["ועדה", "העדה", "והעדה"],
+        "צבי": ["מצבי", "ומצבי"],
+        "שמחה": ["בשמחה", "ובשמחה", "השמחה", "והשמחה"],
+        "ורד": ["הורד", "והורד", "מורד", "שורד"],
+        "רז": ["ברז", "וברז"],
+        "מור": ["שמור", "ושמור"],
+        "תום": ["בתום", "ובתום", "כתום", "וכתום"],
+        "רוני": ["כרוני", "וכרוני"],
+        "רונית": ["כרונית", "וכרונית"],
+        "רינה": ["מרינה", "ומרינה"],
+        "רות": ["שרות", "ושרות", "כשרות", "וכשרות"],
+        "רותי": ["שרותי", "ושרותי"],
+        "נעה": ["הנעה", "מנעה"],
+        "ליאת": ["מליאת"],
+        "אפרת": ["מאפרת"],
+        "גיא": ["שגיא", "ושגיא", "הגיא"],
+        "גילה": ["מגילה", "ומגילה"],
+        "דליה": ["מדליה", "ומדליה"],
+        "חיה": ["שחיה", "ושחיה", "החיה", "והחיה"],
+        "טובה": ["הטובה", "והטובה", "לטובה", "ולטובה"],
+        "יהודית": ["היהודית", "והיהודית"],
+        "יפה": ["היפה", "והיפה"],
+        "ירדן": ["הירדן", "והירדן"],
+        "ישי": ["שישי", "ושישי", "שלישי"],
+        "מתן": ["במתן"],
+        "נתי": ["שנתי", "ושנתי"],
+        "סתיו": ["הסתיו", "והסתיו", "בסתיו"],
+        "עומר": ["העומר", "בעומר"],
+        "פרי": ["כפרי", "וכפרי"],
+        "ציון": ["לציון", "הציון", "והציון"],
+        "צילה": ["הצילה", "והצילה", "מצילה"],
+        "קרן": ["שקרן", "ושקרן", "הקרן", "והקרן"],
+        "רן": ["מרן", "שמרן"],
+        "רם": ["כרם", "וכרם", "ברם"],
+        "רפי": ["מרפי"],
+        "רענן": ["לרענן", "מרענן", "ומרענן"],
+        "שרון": ["השרון", "כשרון", "וכשרון"],
+        "תמי": ["כתמי", "וכתמי"],
+        "ברכה": ["הברכה", "והברכה", "בברכה", "ובברכה"],
+        "לילי": ["שלילי", "ושלילי"],
+        "ליה": ["כליה", "וכליה"],
+        "מאי": ["במאי", "ובמאי", "שמאי", "ושמאי"],
+        "נויה": ["בנויה", "ובנויה", "שנויה"],
+        "נוי": ["בנוי", "ובנוי", "מנוי", "ומנוי", "שנוי"],
+        "נורה": ["מנורה", "ומנורה"],
+        "עוז": ["מעוז"],
+        "עידו": ["העידו", "והעידו"],
+        "עידן": ["העידן", "בעידן"],
+        "צור": ["מצור", "ומצור"],
+        "קים": ["הקים", "והקים", "שהקים", "להקים", "מקים", "ומקים", "שקים"],
+        "מלכה": ["ממלכה", "וממלכה", "המלכה", "והמלכה"],
+        "אורה": ["ולכאורה"],
+        "אמיתי": ["האמיתי", "והאמיתי"],
+        "בלה": ["מבלה", "ומבלה"],
+        "דור": ["כדור", "וכדור", "הדור", "והדור"],
+        "דורי": ["כדורי", "וכדורי"],
+        "הגר": ["מהגר", "ומהגר"],
+        "הלן": ["להלן", "ולהלן", "שלהלן"],
+        "ורדה": ["הורדה", "והורדה", "להורדה"],
+        "יערה": ["שיערה", "ושיערה"],
+        "לב": ["כלב", "וכלב", "שלב", "ושלב"],
+        "סופי": ["הסופי", "והסופי", "בסופי"],
+        "שאול": ["לשאול", "ולשאול"],
+        "שון": ["לשון", "ולשון", "ששון", "שמשון"],
+        "רני": ["שמרני"],
+        "תרצה": ["שתרצה", "ושתרצה"],
+        "עלי": ["בעלי", "ובעלי", "שבעלי"],
+        "חסן": ["מחסן", "ומחסן"],
+        "קרין": ["להקרין", "מקרין"],
         // Arabic names hiding in everyday words: "actual" (so Ali), "at the
         // age of" (with Omar), "with hope", "in good (faith)"; and names that
         // start with the article's letters: "to despair" (Elias), "for the
         // important" (Ilham).
         "علي": ["فعلي"],
         "عمر": ["بعمر"],
-        "امل": ["بامل"],
+        "امل": ["بامل", "كامل", "وكامل"],
         "حسن": ["بحسن"],
         "الياس": ["للياس"],
         "الهام": ["للهام"],
+        // "Generous" (so Reem), "we have" (Dina), India (Hind), "her
+        // mouth" (Maha).
+        "ريم": ["كريم", "وكريم"],
+        "دينا": ["لدينا", "ولدينا", "فلدينا"],
+        "هند": ["الهند", "والهند", "بالهند", "للهند"],
+        "مها": ["فمها"],
         // Russian and Ukrainian names whose case forms spell a common word:
         // "hello" on the phone (Alla), "when" (Kolya), "ago" and "that's
         // why" (Toma), "cute" and "dear" (Mila), "on the left" (Lev).
@@ -498,6 +584,21 @@ public enum HebrewText {
         "тома": ["тому"],
         "мила": ["мило", "милой"],
         "лев": ["левом"],
+        // "Need" (Nadya), "any" (Lyuba), "bones" (Kostya), "that's why"
+        // (Tom), "data" (Dana), "people" (Lyuda), "has" (Maya).
+        "надя": ["надо"],
+        "люба": ["любой"],
+        "костя": ["костей"],
+        "том": ["тому"],
+        "дана": ["дано", "дані"],
+        "женя": ["жена", "жены", "жену", "женой"],
+        "люда": ["люди", "людей"],
+        "леся": ["леса", "лесу"],
+        "нина": ["нині"],
+        "мая": ["має", "маю"],
+        "рада": ["ради"],
+        "ната": ["нато"],
+        "аня": ["ані"],
     ]
 
     /// The Hebrew geresh, and the plain and typographic apostrophes a
@@ -528,6 +629,8 @@ public enum HebrewText {
         }
         let core = normalize(String(String.UnicodeScalarView(scalars[..<markerIndex])))
         let ending = normalize(String(String.UnicodeScalarView(scalars[scalars.index(after: markerIndex)...])))
+        // "Don't" is no Don and "can't" no Can: that ending is never a nickname's.
+        if ending == "t", core.hasSuffix("n") { return [] }
         guard ending == "ה", core.count > 2, core.hasSuffix("ל") else { return [core] }
         return [core, normalize(String(core.dropLast()))]
     }
@@ -634,6 +737,7 @@ public enum HebrewText {
     /// name: "שיר לי" ("a song for me") must not read as "שירלי".
     static let wordsThatNeverEndAName: Set<String> = [
         "לי", "לו", "לה", "לך", "לנו", "לכם", "להם", "של", "את", "עם", "על", "אל", "כי", "גם", "זה", "זו", "לא",
+        "מה", "מי", "כל",
     ]
 
     /// A word with each final letter written as its ordinary form, the
@@ -767,6 +871,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
         let raw: String
         let normalized: String
         let trimmed: String
+        let endsSentence: Bool
         /// Read with `HebrewText.normalize`, as `droppingCutOffWord` reads
         /// the words after a cut-off one.
         private(set) lazy var isBlank: Bool = HebrewText.normalize(raw).isEmpty
@@ -776,6 +881,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
             self.raw = raw
             normalized = HebrewText.normalizeCaptionWord(raw)
             trimmed = KeywordAlertMatcher.trimmingEdgePunctuation(raw)
+            endsSentence = raw.last.map { ".!?\u{2026}".contains($0) } ?? false
         }
 
         func reading(for phrase: String, _ plan: Plan, language: String) -> Reading {
@@ -928,6 +1034,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
                     guard !word.normalized.isEmpty, !next.normalized.isEmpty,
                           !HebrewText.wordsThatTakeNoName.contains(word.normalized),
                           !HebrewText.wordsThatNeverEndAName.contains(next.normalized),
+                          !caption[index].endsSentence,
                           word.gluesWith(next) else { continue }
                     let matchedText = caption[index].trimmed + " " + caption[index + 1].trimmed
                     let match = KeywordMatch(alertID: alert.id, phrase: alert.phrase, matchedText: matchedText, wordIndex: index)
