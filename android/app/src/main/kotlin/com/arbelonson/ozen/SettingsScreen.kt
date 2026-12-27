@@ -145,20 +145,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -474,6 +480,7 @@ private enum class SettingsPage { Main, Words, Diagnostics, Guide, Support, Soun
 private class SettingsSections {
     val headings = mutableStateMapOf<String, LayoutCoordinates>()
     var viewport: LayoutCoordinates? = null
+    var keyboardDestination by mutableStateOf<String?>(null)
 }
 
 private val LocalSettingsSections = staticCompositionLocalOf<SettingsSections?> { null }
@@ -482,9 +489,23 @@ private val LocalSettingsSections = staticCompositionLocalOf<SettingsSections?> 
 private fun Modifier.settingsAnchor(title: String): Modifier {
     val sections = LocalSettingsSections.current ?: return this
     DisposableEffect(sections, title) {
-        onDispose { sections.headings.remove(title) }
+        onDispose {
+            sections.headings.remove(title)
+            if (sections.keyboardDestination == title) sections.keyboardDestination = null
+        }
     }
-    return onPlaced { sections.headings[title] = it }
+    val anchor = onPlaced { sections.headings[title] = it }
+    if (sections.keyboardDestination != title || !LocalWindowInfo.current.isWindowFocused) return anchor
+
+    // Once the popup gives focus back, start Tab traversal here and immediately
+    // advance to the first control. Headings never stay in the regular Tab order.
+    val start = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(start) {
+        if (start.requestFocus(FocusDirection.Enter)) focus.moveFocus(FocusDirection.Next)
+        sections.keyboardDestination = null
+    }
+    return anchor.focusRequester(start).focusTarget()
 }
 
 @Composable
@@ -532,6 +553,7 @@ private fun SettingsSectionMenu(sections: SettingsSections, scroll: ScrollState)
             Icon(Icons.Rounded.ExpandLess, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            val input = LocalInputModeManager.current
             val destinations = sections.headings.filterValues { it.isAttached }.toList().sortedBy { it.second.positionInRoot().y }
             val top = sections.viewport?.takeIf { it.isAttached }?.positionInRoot()?.y ?: 0f
             val current = when {
@@ -552,6 +574,7 @@ private fun SettingsSectionMenu(sections: SettingsSections, scroll: ScrollState)
                     current = index == current,
                     modifier = if (index == current) Modifier.bringIntoViewRequester(marker) else Modifier,
                 ) {
+                    val keyboard = input.inputMode == InputMode.Keyboard
                     open = false
                     scope.launch {
                         val viewport = sections.viewport ?: return@launch
@@ -559,6 +582,7 @@ private fun SettingsSectionMenu(sections: SettingsSections, scroll: ScrollState)
                         val distance = viewport.localPositionOf(target, Offset.Zero).y.roundToInt()
                         scroll.scrollTo(if (index == 0) 0 else scroll.value + distance)
                         bottomChoice = title.takeUnless { scroll.canScrollForward }
+                        if (keyboard) sections.keyboardDestination = title
                     }
                 }
             }

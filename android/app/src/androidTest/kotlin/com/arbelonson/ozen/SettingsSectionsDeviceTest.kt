@@ -7,14 +7,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -51,6 +60,7 @@ class SettingsSectionsDeviceTest {
         compose.onNodeWithText("Diagnostics").assertIsNotDisplayed()
         jumpTo("Maintenance")
         compose.onNodeWithText("Diagnostics").assertIsDisplayed()
+        compose.onNode(hasText("Diagnostics") and isFocused()).assertDoesNotExist()
         compose.onNodeWithText("Close").assertIsNotDisplayed()
         jumpTo("Display")
         compose.onNodeWithText("Close").assertIsDisplayed()
@@ -58,9 +68,47 @@ class SettingsSectionsDeviceTest {
 
     @Test
     fun largeTextInRtlKeepsTheSectionMenuAndTheFirstSettingInReach() {
+        showNarrowSettings()
+        jumpTo("Alerts")
+        compose.onNodeWithText("Important words").assertIsDisplayed()
+        jumpTo("Maintenance")
+        compose.onNodeWithText("Diagnostics").assertIsDisplayed()
+    }
+
+    @Test
+    fun keyboardJumpStartsAtTheFirstControlWithoutAddingAHeadingToTabOrder() {
+        lateinit var input: InputModeManager
+        lateinit var focus: FocusManager
+        showNarrowSettings { mode, manager ->
+            input = mode
+            focus = manager
+        }
+        val previous = compose.runOnIdle { input.inputMode }
+        try {
+            compose.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
+            val menu = compose.onNodeWithText("Settings sections")
+            menu.performSemanticsAction(SemanticsActions.RequestFocus)
+            menu.assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+            val item = compose.onNode(hasText("Maintenance") and hasClickAction())
+            item.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+            item.assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+            val first = compose.onNodeWithText("Diagnostics")
+            first.assertIsDisplayed().assertIsFocused()
+            compose.runOnIdle { focus.moveFocus(FocusDirection.Previous) }
+            compose.onNode(hasText("Maintenance") and isHeading() and isFocused()).assertDoesNotExist()
+            first.assertIsNotFocused()
+            compose.runOnIdle { focus.moveFocus(FocusDirection.Next) }
+            first.assertIsFocused()
+        } finally {
+            compose.runOnIdle { input.requestInputMode(previous) }
+        }
+    }
+
+    private fun showNarrowSettings(onReady: (InputModeManager, FocusManager) -> Unit = { _, _ -> }) {
         compose.runOnUiThread {
             val app = compose.activity.application as OzenApplication
             compose.activity.setContent {
+                onReady(LocalInputModeManager.current, LocalFocusManager.current)
                 CompositionLocalProvider(
                     LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f),
                     LocalLayoutDirection provides LayoutDirection.Rtl,
@@ -77,10 +125,7 @@ class SettingsSectionsDeviceTest {
                 }
             }
         }
-        jumpTo("Alerts")
-        compose.onNodeWithText("Important words").assertIsDisplayed()
-        jumpTo("Maintenance")
-        compose.onNodeWithText("Diagnostics").assertIsDisplayed()
+        compose.waitForIdle()
     }
 
     @Test
