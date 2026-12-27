@@ -89,6 +89,7 @@ internal fun BigTextScreen(
     BackHandler(onBack = onClose)
     var flipped by rememberSaveable { mutableStateOf(false) }
     var cleared by rememberSaveable { mutableStateOf<String?>(null) }
+    var hadSpeakWhenCleared by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val empty = text.isBlank()
     // Never smaller than the chosen caption size.
@@ -167,6 +168,7 @@ internal fun BigTextScreen(
         // As on the iPhone, a screen reader hears what flipping is for.
         val flipHint = tr("היפוך הטקסט כדי שמי שיושב מולכם יוכל לקרוא אותו", "Flip the text so the person sitting across from you can read it")
         val clear = {
+            hadSpeakWhenCleared = canSpeak
             cleared = BigTextClear.cleared(text, cleared)
             onText("")
             flipped = false
@@ -174,7 +176,10 @@ internal fun BigTextScreen(
                 ScreenReader.announce(context, tr("הטקסט נוקה. אפשר לשחזר אותו", "Text cleared. It can be restored"))
             }
         }
-        val previous = cleared
+        val previous = cleared?.takeIf { BigTextClear.restorable(text, it) }
+        // An empty draft falls back to the interface language, which may have
+        // a different voice available. Keep the same controls until the next edit.
+        val showSpeak = if (previous != null) hadSpeakWhenCleared else canSpeak
         val clearTitle = tr("ניקוי", "Clear")
         val restoreTitle = tr("שחזור", "Restore")
         val backTitle = tr("חזרה", "Back")
@@ -182,7 +187,7 @@ internal fun BigTextScreen(
         val buttons = buildList<BigAction> {
             // Clear is disabled once the text is gone, so Restore takes its
             // place, as on the iPhone: one more button would squeeze the rest.
-            if (previous != null && BigTextClear.restorable(text, previous)) {
+            if (previous != null) {
                 add(BigAction(Icons.AutoMirrored.Rounded.Undo, restoreTitle, null, { onText(previous); cleared = null }, clearTitle, primary = true))
             } else {
                 add(BigAction(Icons.Rounded.Delete, clearTitle, null, clear.takeUnless { empty }, restoreTitle))
@@ -197,10 +202,10 @@ internal fun BigTextScreen(
                     primary = true,
                 ),
             )
-            if (canSpeak) add(BigAction(Icons.AutoMirrored.Rounded.VolumeUp, tr("השמעה", "Speak"), null, onSpeak.takeUnless { empty }))
+            if (showSpeak) add(BigAction(Icons.AutoMirrored.Rounded.VolumeUp, tr("השמעה", "Speak"), null, onSpeak.takeUnless { empty }))
             add(BigAction(Icons.Rounded.Close, tr("סגירה", "Close"), null, onClose))
         }
-        if (notSpoken || canSpeak) {
+        if (notSpoken || showSpeak) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.fillMaxWidth().heightIn(max = maxHeight / 3)
@@ -209,7 +214,7 @@ internal fun BigTextScreen(
                         .padding(horizontal = OzenSpacing.Page),
                 ) {
                     if (notSpoken) NotSpokenNotice(look.text, onTryAgain)
-                    if (canSpeak) MediaVolumeNotice()
+                    if (showSpeak) MediaVolumeNotice()
                 }
             }
         }

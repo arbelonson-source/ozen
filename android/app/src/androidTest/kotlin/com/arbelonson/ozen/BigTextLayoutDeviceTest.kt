@@ -2,6 +2,10 @@ package com.arbelonson.ozen
 
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -10,12 +14,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -67,6 +74,59 @@ class BigTextLayoutDeviceTest {
         compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
         return results.single()
+    }
+
+    private fun showWithOnlyVoice(installed: UILanguage) {
+        val draft = mutableStateOf(message)
+        compose.runOnUiThread {
+            Localization.language = UILanguage.English
+            compose.activity.setContent {
+                val voice = UILanguage.forSpeaking(draft.value, otherwise = UILanguage.English)
+                CompositionLocalProvider(
+                    LocalDensity provides Density(LocalDensity.current.density, 1f),
+                    LocalLayoutDirection provides LayoutDirection.Ltr,
+                ) {
+                    OzenTheme(dark = true) {
+                        Box(Modifier.size(320.dp, 260.dp).consumeWindowInsets(WindowInsets.safeDrawing)) {
+                            BigTextScreen(
+                                draft.value, { draft.value = it }, CaptionTheme.of(Theme.Dark, true), 52.0,
+                                canSpeak = voice == installed, onSpeak = {}, onClose = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun restoreStaysInPlaceWhenOnlyTheEmptyDraftHasAVoice() {
+        showWithOnlyVoice(UILanguage.English)
+        compose.onNodeWithText("Speak").assertDoesNotExist()
+        val clear = compose.onNodeWithText("Clear")
+        val bounds = clear.getUnclippedBoundsInRoot()
+        clear.performClick()
+        assertEquals(bounds, compose.onNodeWithText("Restore").getUnclippedBoundsInRoot())
+        compose.onNodeWithText("Speak").assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).performTextInput("Hi")
+        compose.onNodeWithText("Restore").assertDoesNotExist()
+        compose.onNodeWithText("Speak").assertIsEnabled()
+    }
+
+    @Test
+    fun restoreKeepsTheDisabledSpeakButtonWhenTheEmptyDraftHasNoVoice() {
+        showWithOnlyVoice(UILanguage.Hebrew)
+        compose.onNodeWithText("Speak").assertIsEnabled()
+        val clear = compose.onNodeWithText("Clear")
+        val bounds = clear.getUnclippedBoundsInRoot()
+        clear.performClick()
+        val restore = compose.onNodeWithText("Restore")
+        assertEquals(bounds, restore.getUnclippedBoundsInRoot())
+        compose.onNodeWithText("Speak").assertIsNotEnabled()
+        restore.performClick()
+        compose.onNodeWithText(message).assertIsDisplayed()
+        compose.onNodeWithText("Speak").assertIsEnabled()
     }
 
     @Test
