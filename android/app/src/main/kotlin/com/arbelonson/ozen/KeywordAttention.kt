@@ -1,7 +1,9 @@
 package com.arbelonson.ozen
 
+import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.os.Build
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
@@ -58,6 +60,28 @@ object Buzz {
 
     fun usageFor(importance: SoundEvent.Importance?): Usage =
         if (importance == SoundEvent.Importance.Critical) Usage.Alarm else Usage.Notification
+
+    /**
+     * Whether the emergency notification just posted stays still, so its buzz
+     * has to be played as an alarm's. Android drops a notification's buzz
+     * while the ringer is silent, even one let through Do Not Disturb, and a
+     * phone on silent is what a deaf person carries. Buzzing turned off for
+     * Emergency alerts, or a Do Not Disturb they don't get through, is the
+     * person's own choice and stays.
+     */
+    fun emergencyNeedsItsOwn(ringerSilent: Boolean, channelVibrates: Boolean, passesDoNotDisturb: Boolean, interruptionFilter: Int): Boolean =
+        ringerSilent && channelVibrates && !AlertNotifier.buzzMuted(passesDoNotDisturb, interruptionFilter, ringerSilent = false)
+
+    var emergencyIsStill: (Context) -> Boolean = { context ->
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val channel = manager.getNotificationChannel(AlertNotifier.ALARM_CHANNEL_ID)
+        emergencyNeedsItsOwn(
+            ringerSilent = context.getSystemService(AudioManager::class.java)?.ringerMode == AudioManager.RINGER_MODE_SILENT,
+            channelVibrates = channel?.shouldVibrate() == true,
+            passesDoNotDisturb = channel?.canBypassDnd() == true,
+            interruptionFilter = manager.currentInterruptionFilter,
+        )
+    }
 
     var play: (Context, AlertVibration, SoundEvent.Importance?) -> Unit = { context, vibration, importance ->
         val vibrator = phoneVibrator(context)
