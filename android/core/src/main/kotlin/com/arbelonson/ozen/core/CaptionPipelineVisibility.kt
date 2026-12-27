@@ -40,6 +40,7 @@ internal class CaptionPipelineVisibility {
 
     val enabled: Boolean get() = gate.enabled
     fun withheld(id: UUID): Boolean = id in withheld
+    fun pendingLineIDs(): Set<UUID> = held.keys.toSet()
     val pending: Boolean get() = held.isNotEmpty()
     val deadline: Double? get() = held.values.firstOrNull { it.updated }?.deadline
 
@@ -267,6 +268,8 @@ internal class CaptionPipelineVisibility {
         }
     }
 
+    // A handover resets the live checks but still needs the old voice
+    // windows. Only Clear or Stop should discard the replay as well.
     fun clear() {
         held.clear()
         gate.clear()

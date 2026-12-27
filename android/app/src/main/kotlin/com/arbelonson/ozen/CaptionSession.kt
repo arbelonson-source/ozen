@@ -691,13 +691,17 @@ class CaptionSession(
     private val conversations = ConversationSaver(
         writer = historyWriter,
         lines = { pipeline.segments },
+        pendingLineIDs = pipeline::pendingLineIDs,
         isListening = { pipeline.phase.isListening },
         settings = { settings.current.value },
         transcribing = { pipeline.activeSettings.takeIf { pipeline.isCoveringForCloud } ?: chosenSettings() },
         speakerName = pipeline::displayName,
         inputName = { audio.availableInputs.firstOrNull { it.uid == audio.selectedInputUID }?.portName },
         startNewConversation = pipeline::startNewConversation,
-        saveHistoryInTurn = { on -> settings.changeInTurn { it.saveHistory = on }.let { write -> { write() } } },
+        saveHistoryInTurn = { on ->
+            if (on) pipeline.historySavingResumed()
+            settings.changeInTurn { it.saveHistory = on }.let { write -> { write() } }
+        },
         scope = scope,
         problemAudio = problemAudio,
         spokenLanguage = { (pipeline.activeSettings ?: chosenSettings()).languageCode },
@@ -898,6 +902,8 @@ class CaptionSession(
         }
         pipeline.onPreparationProgress = phaseChanges::preparationProgressed
         pipeline.onCaptionsChanged = ::publish
+        pipeline.onLineSplit = conversations::lineSplit
+        pipeline.onPrivateReplayLine = conversations::privateReplayLine
         pipeline.onInputsChanged = ::publishInputs
         pipeline.onNetworkChanged = ::publish
         pipeline.onKeywordHits = ::wordsHeard

@@ -108,6 +108,7 @@ class HiddenVoiceLiveTest {
         val live = Live(this)
         live.start(reader)
         live.words("Avi is")
+        assertTrue(live.pipeline.pendingLineIDs().isEmpty())
         assertEquals("Avi is", live.pipeline.segments.single().text)
         assertTrue(live.shown.any { !it.isCommitted && it.text == "Avi is" })
         assertEquals("Avi is", live.alerts.single().text)
@@ -116,6 +117,46 @@ class HiddenVoiceLiveTest {
         live.words("Avi is coming tomorrow", final = true)
         assertTrue(live.pipeline.segments.single().isCommitted)
         assertEquals(1, live.alerts.size)
+    }
+
+    @Test
+    fun `history learns the split ID before the guest reply leaves the pending queue`() = historySplit(hidden)
+
+    @Test
+    fun `history learns the split before either half is published with hiding off`() = historySplit(reader)
+
+    private fun historySplit(profile: SpeakerProfile) = runTest {
+        val live = Live(this)
+        live.start(profile)
+        val original = UUID.randomUUID()
+        val splits = mutableListOf<Pair<UUID, UUID>>()
+        live.pipeline.onLineSplit = { head, tail ->
+            assertTrue(live.shown.none { it.isSettled || it.id == tail })
+            splits.add(head to tail)
+        }
+        val question = "are you coming tonight"
+        live.words(question, utteranceID = original)
+        repeat(2) { live.window(0.5f) }
+        val before = live.pipeline.pendingLineIDs()
+        live.words("$question yes I will", utteranceID = original)
+        live.window(-0.5f)
+        live.words("$question yes I will be there", utteranceID = original)
+        live.window(-0.5f)
+
+        val (head, tail) = splits.single()
+        assertEquals(original, head)
+        assertTrue(head != tail)
+        assertEquals(if (profile.hidden) setOf(head) else emptySet(), before)
+        assertEquals(if (profile.hidden) setOf(tail) else emptySet(), live.pipeline.pendingLineIDs())
+        val reply = "yes I will be there at eight"
+        live.words("$question $reply", final = true, utteranceID = original)
+        live.waitMillis(4_000)
+        assertEquals(listOf(original to tail), splits)
+        if (profile.hidden) assertTrue(live.shown.all { it.id == tail })
+        assertEquals(if (profile.hidden) listOf(tail) else listOf(head, tail), live.pipeline.segments.map { it.id })
+        assertEquals(reply, live.pipeline.segments.last().text)
+        assertTrue(live.pipeline.segments.all { it.isSettled })
+        assertTrue(live.pipeline.pendingLineIDs().isEmpty())
     }
 
     @Test
@@ -238,13 +279,16 @@ class HiddenVoiceLiveTest {
         live.pipeline.onCaptionsChanged = { updates.add(live.pipeline.segments.toList()) }
         val id = UUID.randomUUID()
         live.words("Ye", utteranceID = id)
+        assertEquals(setOf(id), live.pipeline.pendingLineIDs())
         live.window(0.5f)
         live.waitMillis(6_000)
         live.pipeline.commitStaleSegments()
+        assertEquals(setOf(id), live.pipeline.pendingLineIDs())
         assertEquals(listOf(guest), live.pipeline.segments)
         updates.forEach { assertEquals(listOf(guest), it) }
         live.words(correction ?: guest.text, final = true, utteranceID = id)
         live.waitMillis(4_000)
+        assertTrue(live.pipeline.pendingLineIDs().isEmpty())
         val expected = if (correction == null) listOf(guest) else {
             val released = live.pipeline.segments.last()
             assertEquals(id, released.id)

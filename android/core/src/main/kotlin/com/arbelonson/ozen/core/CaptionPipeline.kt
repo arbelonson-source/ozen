@@ -439,6 +439,8 @@ class CaptionPipeline(
      * does not move the replay start past speech it never captioned.
      */
     private var sessionAudioStart = 0L
+    private var replayFloor = 0L
+    private var historyResumedAt = 0L
     private var lastFinalHeard: HeardLine? = null
     private var cutOffHeard: HeardLine? = null
     private val utteranceFirstHeard = HashMap<UUID, Long>()
@@ -547,6 +549,19 @@ class CaptionPipeline(
      * lock screen).
      */
     var onCaptionsChanged: (() -> Unit)? = null
+
+    /** History follows a line's privacy choice before either part reaches the screen. */
+    var onLineSplit: ((UUID, UUID) -> Unit)? = null
+
+    /** The backup engine can give earlier speech a new line ID. */
+    var onPrivateReplayLine: ((UUID) -> Unit)? = null
+
+    fun historySavingResumed() {
+        historyResumedAt = recentAudio.totalAppended
+    }
+
+    /** Includes provisional readbacks waiting for the engine's final words. */
+    fun pendingLineIDs(): Set<UUID> = visibility.pendingLineIDs()
 
     /**
      * The microphones, the one in use, or [microphoneDrop] changed: a
@@ -1079,7 +1094,7 @@ class CaptionPipeline(
         lastFinalHeard = null
         cutOffHeard = null
         utteranceFirstHeard.clear()
-        val replay = pendingReplay
+        val selectedReplay = pendingReplay
         // Voice windows use zero for the first live sample. A cut-off line
         // can replace the prefix, in which case its timing is unknown.
         replayVoiceStart = pendingReplayFrom?.takeIf { it.dedupe == pendingReplayDedupe }
@@ -1090,7 +1105,7 @@ class CaptionPipeline(
         replayDedupe = pendingReplayDedupe
         replayUtterance = null
         replayGraceCrossedMidUtterance = false
-        replayedLines = if (replay.isEmpty()) emptySet() else pendingReplayedLines
+        replayedLines = if (selectedReplay.isEmpty()) emptySet() else pendingReplayedLines
         pendingReplay = FloatArray(0)
         pendingReplayDedupe = emptyList()
         pendingReplayedLines = emptySet()
@@ -1317,39 +1332,24 @@ class CaptionPipeline(
         // run before it returns; the dead fan-out must not start listening.
         if (runID != run) return abandon(fan)
         fanOut = fan
-        unheardReplayFrom = null
+        earlyCaptureRun = run
         var crossing: ReplayCrossing? = null
-        val engineAudio: Flow<FloatArray>
-        if (replay.isEmpty()) {
-            engineAudio = fan.outputs[0]
-            engine.setDecodeProgress(null)
-        } else {
-            val byDecoding = engine.reportsDecodeProgress
+        if (unheardReplayFrom != null && selectedReplay.isNotEmpty() && engine.reportsDecodeProgress) {
             val counter = ReplayCrossing()
-            engineAudio = replaying(replay, fan.outputs[0], run, if (byDecoding) null else counter)
-            if (byDecoding) {
-                crossing = counter
-                val grace = (REPLAY_WORDS_GRACE_SECONDS * SAMPLE_RATE).toLong()
-                val replayCount = replay.size
-                counter.setGraceEnd(replayCount + grace)
-                engine.setDecodeProgress { position, tokens ->
-                    if (counter.decodedLive(position - replayCount, grace, tokens)) {
-                        scope.launch { if (counter.crossingDue()) endReplayOverlap(run) }
-                    }
+            crossing = counter
+            val grace = (REPLAY_WORDS_GRACE_SECONDS * SAMPLE_RATE).toLong()
+            val replayCount = selectedReplay.size
+            counter.setGraceEnd(replayCount + grace)
+            engine.setDecodeProgress { position, tokens ->
+                if (counter.decodedLive(position - replayCount, grace, tokens)) {
+                    scope.launch { if (counter.crossingDue()) endReplayOverlap(run) }
                 }
-            } else {
-                engine.setDecodeProgress(null)
             }
+        } else {
+            engine.setDecodeProgress(null)
         }
         // The engine call above can suspend; a stop meanwhile must not start a stale stream.
         if (runID != run) return abandon(fan)
-        replayedSamples = replay.size.toLong()
-        replayOwedUntil = pendingReplayOwed.takeIf { replay.isNotEmpty() && engine.reportsSpeechPositions }
-        heardVoices.clear()
-        resetVisibility()
-        visibility.startRun(sessionAudioStart, replayedSamples, now)
-        lineSpans.clear()
-        awaitedVoices = null
         val awaitsConnection = cloudWaitRestarted && engine.reportsConnection
         if (awaitsConnection) {
             connectionPendingRun = run
@@ -1359,6 +1359,24 @@ class CaptionPipeline(
             engine.setConnectionReport(null)
         }
         if (runID != run) return abandon(fan)
+        // Clear can invalidate the selected replay during either call above.
+        earlyCaptureRun = null
+        val replay = if (unheardReplayFrom == null) FloatArray(0) else selectedReplay
+        unheardReplayFrom = null
+        sessionAudioStart = maxOf(sessionAudioStart, replayFloor)
+        val engineAudio = if (replay.isEmpty()) {
+            crossing = null
+            fan.outputs[0]
+        } else {
+            replaying(replay, fan.outputs[0], run, if (crossing == null) ReplayCrossing() else null)
+        }
+        replayedSamples = replay.size.toLong()
+        replayOwedUntil = pendingReplayOwed.takeIf { replay.isNotEmpty() && engine.reportsSpeechPositions }
+        heardVoices.clear()
+        resetVisibility()
+        visibility.startRun(sessionAudioStart, replayedSamples, now)
+        lineSpans.clear()
+        awaitedVoices = null
         finalsHandled = 0
         (engine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled
         val tokens = engine.stream(settings.languageCode, engineAudio)
@@ -1461,13 +1479,7 @@ class CaptionPipeline(
         starterCover = false
         endWaitingModel()
         recentAudio.clear()
-        visibility.discardReplay()
-        pendingReplay = FloatArray(0)
-        pendingReplayDedupe = emptyList()
-        pendingReplayedLines = emptySet()
-        pendingReplayFrom = null
-        unheardReplayFrom = null
-        replayedLines = emptySet()
+        discardReplay()
         homeServerRecheck?.cancel()
         homeServerRecheck = null
         cloudRecheck?.cancel()
@@ -1801,6 +1813,8 @@ class CaptionPipeline(
 
     fun clearTranscript() {
         shownLines = ChunkedList.empty()
+        discardReplay()
+        if (earlyCaptureRun == runID) fanOut?.discardBeforeListening()
         try {
             // The engine keeps sending the sentence being said, each time with
             // all of its words so far; to a fresh stabilizer it looked new, and
@@ -3024,6 +3038,7 @@ class CaptionPipeline(
             replayedLines = emptySet()
             replayDedupe = emptyList()
         }
+        preserveReplayPrivacy(token)
         dropLinesTheReplayRewrites()
         val span = noteSpan(token)
         var enriched = token
@@ -3514,6 +3529,7 @@ class CaptionPipeline(
             shownWords.drop(shownCut).joinToString(" "),
             allowFinished = true,
         ) ?: return false
+        onLineSplit?.invoke(line, tailID)
         // The engine's final may have come while the second voice was still being
         // measured: both parts are then finished and nothing more is routed.
         val alreadyFinished = shown.isSettled
@@ -5734,8 +5750,30 @@ class CaptionPipeline(
         (first until first + REPLAY_PAUSE_STEPS).none { speech[it] }
     }
 
+    // Clear leaves the live sample clock running. A later handover must
+    // neither replay earlier speech nor trim a new line against old words.
+    private fun discardReplay() {
+        replayFloor = recentAudio.totalAppended
+        historyResumedAt = 0L
+        visibility.discardReplay()
+        lastFinalHeard = null
+        cutOffHeard = null
+        utteranceFirstHeard.clear()
+        pendingReplay = FloatArray(0)
+        pendingReplayDedupe = emptyList()
+        pendingReplayedLines = emptySet()
+        pendingReplayFrom = null
+        unheardReplayFrom = null
+        replayedLines = emptySet()
+        replayDedupe = emptyList()
+        replayVoiceStart = null
+        replayVoiceLine = null
+        replayUtterance = null
+        replayOwedUntil = null
+    }
+
     private fun replayFromNow(): ReplayFrom {
-        var begin = sessionAudioStart
+        var begin = maxOf(sessionAudioStart, replayFloor)
         var dedupe = emptyList<String>()
         lastFinalHeard?.let { heard ->
             begin = maxOf(begin, heard.position - (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong())
@@ -5797,6 +5835,23 @@ class CaptionPipeline(
             }
         }
         pendingReplayedLines = segments.filter { it.isCommitted && it.id in inside.keys }.map { it.id }.toSet()
+    }
+
+    private fun preserveReplayPrivacy(token: TranscriptToken) {
+        if (replayedSamples == 0L || historyResumedAt <= sessionAudioStart - replayedSamples) return
+        val start = token.speechStartSample
+        if (start == null) {
+            // Without timing, inherit only from lines this token actually replaces.
+            for (line in replayedLines) onLineSplit?.invoke(line, token.utteranceID)
+            return
+        }
+        if (start >= replayedSamples) return
+        // Zero is the first live sample. A repeated prefix may already have been trimmed.
+        val first = start - replayedSamples
+        val floor = if (token.utteranceID == replayVoiceLine) replayVoiceStart else null
+        if (sessionAudioStart + maxOf(first, floor ?: first) < historyResumedAt) {
+            onPrivateReplayLine?.invoke(token.utteranceID)
+        }
     }
 
     /**
