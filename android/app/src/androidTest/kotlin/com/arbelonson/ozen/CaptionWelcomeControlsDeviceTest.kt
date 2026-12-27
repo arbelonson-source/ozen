@@ -10,7 +10,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -19,13 +23,16 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -81,6 +88,40 @@ class CaptionWelcomeControlsDeviceTest {
         button.performClick()
         val resume = button.assert(hasText("Continue captions")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals(pause, resume)
+    }
+
+    @Test
+    fun pauseAndContinueKeepFocusAtDoubleTextSizeWithoutMotion() {
+        val listening = mutableStateOf(true)
+        val motion = ReducedMotion.isOn
+        lateinit var input: InputModeManager
+        var previousMode: InputMode? = null
+        try {
+            ReducedMotion.isOn = { true }
+            show(280.dp, 2f) {
+                input = LocalInputModeManager.current
+                val phase = if (listening.value) PipelinePhase.Listening else PipelinePhase.Paused
+                StatusLine(PhasePresentation(phase, null, false), look, listening.value) { listening.value = !listening.value }
+            }
+            previousMode = compose.runOnIdle { input.inputMode }
+            compose.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
+            val button = compose.onNodeWithTag(STATUS_BUTTON)
+            button.performSemanticsAction(SemanticsActions.RequestFocus)
+            fun target(action: String, state: String) = button.assertIsDisplayed().assertIsFocused()
+                .assert(hasText(action))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state))
+                .fetchSemanticsNode().boundsInRoot
+
+            val pause = target("Pause captions", "Listening")
+            button.performSemanticsAction(SemanticsActions.OnClick)
+            val resume = target("Continue captions", "Paused")
+            assertTrue(resume.contains(pause.center))
+            button.performKeyInput { pressKey(Key.Enter) }
+            assertEquals(pause, target("Pause captions", "Listening"))
+        } finally {
+            ReducedMotion.isOn = motion
+            previousMode?.let { mode -> compose.runOnIdle { input.requestInputMode(mode) } }
+        }
     }
 
     @Test

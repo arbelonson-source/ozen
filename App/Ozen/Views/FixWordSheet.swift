@@ -1,6 +1,15 @@
 import SwiftUI
 import OzenKit
 
+// Leave the caption above the sheet when both fields and the switch fit.
+// On a short phone, offer only the full-height sheet.
+private nonisolated struct WordFixDetent: CustomPresentationDetent {
+    static func height(in context: Context) -> CGFloat? {
+        let height = context.maxDetentValue * 0.7
+        return height >= 560 ? height : nil
+    }
+}
+
 struct FixWordSheet: View {
     let text: String
     let languageCode: String
@@ -126,9 +135,7 @@ struct FixWordSheet: View {
         .onChange(of: fix) { refused = nil }
         .announcingEachChange(of: feedback.problem ?? feedback.prompt)
         .announcingEachChange(of: feedback.keepNote)
-        // Half the screen left Fix it every time below the edge of an
-        // iPhone SE; seven tenths still shows the caption above the sheet.
-        .presentationDetents(typeSize >= .xxLarge ? [.large] : [.fraction(0.7), .large])
+        .presentationDetents(typeSize >= .xxLarge ? [.large] : [.custom(WordFixDetent.self), .large])
     }
 
     @ViewBuilder

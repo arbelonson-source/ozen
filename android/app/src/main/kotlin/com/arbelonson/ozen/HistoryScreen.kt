@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -90,6 +91,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -296,7 +298,17 @@ fun HistoryScreen(
         travel.asState()
     } else null
     var exportSkipped by rememberSaveable { mutableIntStateOf(0) }
-    val place = rememberLazyListState()
+    val shortWindow = shortHistoryWindow()
+    // Search occupies item zero only on a short screen. Keep the same
+    // result at the top if the phone turns or the text size changes.
+    val header = if (shortWindow) 1 else 0
+    val place = rememberSaveable(saver = listSaver<LazyListState, Int>(
+        save = { listOf(it.firstVisibleItemIndex, it.firstVisibleItemScrollOffset, header) },
+        restore = { (index, offset, savedHeader) ->
+            if (index == 0 && savedHeader != header) LazyListState()
+            else LazyListState(index + header - savedHeader, offset)
+        },
+    )) { LazyListState() }
     val open = openID
     if (open != null) {
         ConversationScreen(conversations, UUID.fromString(open), search.query, marksUncertain, emphasizeNumbers, captionSize, onClose = { openID = null }, languageCode = languageCode)
@@ -383,7 +395,6 @@ fun HistoryScreen(
                 HistoryDays.grouped(search.results(shown.summaries), now = shown.now, utcOffsetSeconds = ::localOffset)
             }
             val names = remember(shown, chosen, search.isCurrent) { search.speakers(shown.summaries) }
-            val shortWindow = shortHistoryWindow()
             val compactList = shortWindow && shown.summaries.isNotEmpty()
             val stars = remember(shown, search.showsAll) { if (search.showsAll) shown.summaries.sumOf { it.starredCount } else 0 }
             val keyboard = LocalSoftwareKeyboardController.current
@@ -890,12 +901,14 @@ internal fun ConversationScreen(
         conversations.opened(id)
         onDispose { conversations.doneWith(id) }
     }
-    var loaded by remember { mutableStateOf<OpenConversation?>(null) }
+    var loaded by remember(id, query) { mutableStateOf<OpenConversation?>(null) }
     val list = rememberLazyListState()
-    var current by remember { mutableIntStateOf(0) }
-    var starAt by remember { mutableIntStateOf(0) }
-    var jumpedToStar by remember { mutableStateOf(false) }
-    var arrived by remember { mutableStateOf<UUID?>(null) }
+    // The list restores the reading position. Jumping to the original
+    // target again on rotation would also announce it a second time.
+    var initialJumpDone by rememberSaveable(id, query, line) { mutableStateOf(false) }
+    var selectedLine by rememberSaveable(id, query, line) { mutableStateOf<UUID?>(null) }
+    var announceArrival by rememberSaveable(id, query, line) { mutableStateOf(false) }
+    var arrived by remember(id, query, line) { mutableStateOf<UUID?>(null) }
     val marking = rememberCoroutineScope()
     // A new mark ends the one before it, which would otherwise take the new
     // one away early.
@@ -925,10 +938,7 @@ internal fun ConversationScreen(
     // still one of them; otherwise its next tap starts from the first.
     fun show(now: OpenConversation) {
         val before = loaded
-        current = SearchMatches.position(current, before?.matches ?: emptyList(), now.matches) ?: 0
-        val star = SearchMatches.position(starAt, before?.starred ?: emptyList(), now.starred)
-        starAt = star ?: 0
-        if (star == null) jumpedToStar = false
+        if (now.matchesAreAll && selectedLine != null && selectedLine !in now.matches && selectedLine !in now.starred) selectedLine = null
         // Read again before the first reading's summary was ready.
         val extras = now.extras
         if (before?.record != null && before.extras == null && extras != null) makeRoom(now, extras)
@@ -969,8 +979,7 @@ internal fun ConversationScreen(
     var cantRead by remember { mutableStateOf(false) }
     var readTries by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
-    LaunchedEffect(id, marksUncertain, readTries) {
-        var jumped = false
+    LaunchedEffect(id, query, line, marksUncertain, readTries) {
         while (true) {
             // Read again and not read just now, the screen keeps what it
             // shows. It went back to what it showed as the reading began,
@@ -991,31 +1000,35 @@ internal fun ConversationScreen(
             if (now != null) {
                 cantRead = false
                 show(now)
-                if (!jumped && now.matches.isNotEmpty()) {
-                    jumped = true
+                val firstMatch = now.matches.firstOrNull()
+                if (!initialJumpDone && firstMatch != null) {
                     withFrameNanos {}
-                    list.scrollToItem(now.headerItems + now.indexOfLine(now.matches.first()).coerceAtLeast(0))
+                    list.scrollToItem(now.headerItems + now.indexOfLine(firstMatch).coerceAtLeast(0))
+                    initialJumpDone = true
+                    selectedLine = firstMatch
                 }
                 val held = now.indexOfLine(line)
-                if (!jumped && held >= 0) {
-                    jumped = true
-                    // As on the iPhone: "next starred" goes on from the line she
-                    // came for, which is marked for a moment so she sees it.
-                    now.starred.indexOf(line).takeIf { it >= 0 }?.let {
-                        starAt = it
-                        jumpedToStar = true
-                    }
+                if (!initialJumpDone && held >= 0) {
                     withFrameNanos {}
                     list.scrollToItem(now.headerItems + held)
+                    initialJumpDone = true
+                    selectedLine = line?.takeIf { it in now.starred }
+                    announceArrival = true
                     arrival?.cancel()
                     arrival = marking.launch {
                         arrived = line
                         delay(2_000)
                         arrived = null
                     }
-                    // A screen reader hears which line it was, as after a jump:
-                    // the mark alone told a blind or deaf-blind person nothing.
-                    AnnouncementHold.waitOut { ScreenReader.saidLine(context, now.lines[held]) }
+                }
+                // A turn while a safety alert is speaking can interrupt the
+                // wait. Finish the announcement without scrolling again.
+                if (announceArrival && held >= 0) {
+                    AnnouncementHold.waitOut {
+                        if (!announceArrival) return@waitOut null
+                        announceArrival = false
+                        ScreenReader.saidLine(context, now.lines[held])
+                    }
                 }
             }
             if (!conversations.isCurrent(id)) break
@@ -1055,6 +1068,7 @@ internal fun ConversationScreen(
     fun jumpTo(shown: OpenConversation, target: UUID) {
         val index = shown.indexOfLine(target)
         if (index < 0) return
+        announceArrival = false
         touched = true
         scope.launch {
             list.scrollToItem(shown.headerItems + index)
@@ -1190,24 +1204,29 @@ internal fun ConversationScreen(
                         ) {
                             // Navigation comes first so that it stays in reach when the action rows scroll.
                             if (shown.matches.size > 1) {
+                                val current = shown.matches.indexOf(selectedLine).takeIf { it >= 0 }
                                 ConversationJumps(
                                     Icons.Rounded.KeyboardArrowDown,
-                                    SearchMatches.nextTitle(current, shown.matches.size),
+                                    SearchMatches.nextTitle(current ?: 0, shown.matches.size),
                                     tr("התוצאה הקודמת", "Previous match"),
                                 ) { backwards ->
-                                    current = SearchMatches.step(current, shown.matches.size, backwards)
-                                    jumpTo(shown, shown.matches[current])
+                                    val next = SearchMatches.step(current, shown.matches.size, backwards)
+                                    val target = shown.matches[next]
+                                    selectedLine = target
+                                    jumpTo(shown, target)
                                 }
                             }
                             if (shown.starred.isNotEmpty()) {
+                                val starAt = shown.starred.indexOf(selectedLine).takeIf { it >= 0 }
                                 ConversationJumps(
                                     Icons.Rounded.Star,
-                                    SearchMatches.starredTitle(starAt, shown.starred.size, jumpedToStar),
+                                    SearchMatches.starredTitle(starAt ?: 0, shown.starred.size, starAt != null),
                                     if (shown.starred.size > 1) tr("השורה המסומנת הקודמת", "Previous starred line") else null,
                                 ) { backwards ->
-                                    starAt = SearchMatches.step(starAt.takeIf { jumpedToStar }, shown.starred.size, backwards)
-                                    jumpedToStar = true
-                                    jumpTo(shown, shown.starred[starAt])
+                                    val next = SearchMatches.step(starAt, shown.starred.size, backwards)
+                                    val target = shown.starred[next]
+                                    selectedLine = target
+                                    jumpTo(shown, target)
                                 }
                             }
                             ActionChip(Icons.Rounded.Share, tr("שיתוף", "Share"), onClick = { scope.launch { shareOrSayFull(context) { shareSheet(context, shown.record, marksUncertain, languageCode) } } })

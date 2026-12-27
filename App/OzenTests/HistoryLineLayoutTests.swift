@@ -31,6 +31,20 @@ struct HistoryLineLayoutTests {
         #expect(labels == [true, searching, true, false, true, true])
     }
 
+    @Test("After a correction removes the selected result, Next visits the first result left")
+    func removedSearchResult() {
+        let lines = [line("Gate one"), line("Gate two"), line("Gate three")]
+        let all = lines.map(\.id)
+        let left = Array(all.prefix(2))
+        let index = HistoryDetailIndex(segments: lines, matches: left, isSearch: true)
+        let selection = HistoryDetailView.position(of: 2, from: all, in: left)
+        #expect(selection == nil)
+        #expect(HistoryDetailView.position(of: selection, from: left, in: left) == nil)
+        #expect(index.destination(from: selection, backwards: false) == 0)
+        #expect(index.destination(from: selection, backwards: true) == 1)
+        #expect(index.destination(from: 0, backwards: false) == 1)
+    }
+
     @Test("A jump to a numbered star moves the counter and the next jump wraps from there")
     func numberJumpContinuesFromItsStar() {
         let numbers = [line("8:00", starred: true), line("9:00"), line("10:00", starred: true), line("11:00", starred: true)]
