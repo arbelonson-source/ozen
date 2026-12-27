@@ -362,14 +362,31 @@ private fun SummaryPage(
         OnboardingReadiness.Pending -> Icons.Rounded.Forum
         OnboardingReadiness.Ready -> Icons.Rounded.CheckCircle
     }
+    // A second refusal replaces Approve with Settings without changing the page title.
+    val shown = microphone?.let { MicrophoneAsk.next(granted = it, canAskAgain = canAskAgain) }
+    if (LocalPageActive.current) {
+        val context = LocalContext.current
+        var heard by remember { mutableStateOf(shown) }
+        LaunchedEffect(shown) {
+            val before = heard
+            heard = shown
+            if (before == shown || !ScreenReader.isOn(context)) return@LaunchedEffect
+            if (shown == MicrophoneAsk.Granted) {
+                ScreenReader.announce(context, WalkthroughAnswers.microphoneApproved())
+            } else {
+                WalkthroughAnswers.said(before to null, shown to null).forEach { ScreenReader.announce(context, it) }
+            }
+        }
+    }
     Page(symbol, summaryTitle(readiness)) {
-        if (microphone != true) {
-            if (microphone == false && !canAskAgain) {
+        if (shown != MicrophoneAsk.Granted) {
+            val action = Modifier.fillMaxWidth().testTag("onboarding-summary-microphone")
+            if (shown == MicrophoneAsk.OpenSettings) {
                 Body(WalkthroughAnswers.blockedDetail())
-                TonalButton(tr("פתיחת הגדרות הטלפון", "Open phone settings"), onOpenPhoneSettings, Modifier.fillMaxWidth(), icon = Icons.Rounded.Settings)
+                TonalButton(tr("פתיחת הגדרות הטלפון", "Open phone settings"), onOpenPhoneSettings, action, icon = Icons.Rounded.Settings)
             } else {
                 Body(tr("כדי להציג כתוביות לשיחה, אוזן צריכה להאזין דרך המיקרופון.", "To caption the conversation, Ozen needs to listen through the microphone."))
-                TonalButton(tr("לאשר את המיקרופון", "Approve the microphone"), onApproveMicrophone, Modifier.fillMaxWidth(), icon = Icons.Rounded.Mic)
+                TonalButton(tr("לאשר את המיקרופון", "Approve the microphone"), onApproveMicrophone, action, icon = Icons.Rounded.Mic)
             }
         }
         SettingsGroup(dividerInset = 60.dp) {
@@ -436,11 +453,12 @@ private fun MicrophonePage(
     // is "no" again, but the page turns to blocked with a Settings button.
     val context = LocalContext.current
     val shown = microphone?.let { MicrophoneAsk.next(granted = it, canAskAgain = canAskAgain) }
+    val active = LocalPageActive.current
     var heard by remember { mutableStateOf(shown to notifications) }
-    LaunchedEffect(shown, notifications) {
+    LaunchedEffect(shown, notifications, active) {
         val before = heard
         heard = shown to notifications
-        if (ScreenReader.isOn(context)) {
+        if (active && ScreenReader.isOn(context)) {
             WalkthroughAnswers.said(before, shown to notifications).forEach { ScreenReader.announce(context, it) }
         }
     }

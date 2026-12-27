@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -601,11 +602,15 @@ class OnboardingDeviceTest {
         assertDownloadSummary("Turbo")
     }
 
+    // The pager may retain the same permission button on the earlier microphone page.
+    private fun summaryMicrophoneAction(label: String) =
+        compose.onNode(hasTestTag("onboarding-summary-microphone") and hasText(label) and hasClickAction())
+
     @Test
     fun doneAfterRefusingTheMicrophoneWaitsForAnExplicitStart() {
         microphonePageAfterARefusal(systemWouldAskAgain = true)
         repeat(2) { compose.onNodeWithText("Next").performClick() }
-        compose.onNodeWithText("Approve the microphone").assertExists()
+        summaryMicrophoneAction("Approve the microphone").assertExists()
         compose.runOnIdle { assertTrue(app.captions.firstAppearancePending()) }
         compose.onNodeWithText("Done").performClick()
         compose.waitUntil(5_000) { app.settings.current.value.hasCompletedOnboarding && shown("History") }
@@ -618,17 +623,49 @@ class OnboardingDeviceTest {
     }
 
     @Test
+    fun theLastPageAnnouncesASecondMicrophoneRefusalAndApprovalInSettings() {
+        val announced = CopyOnWriteArrayList<String>()
+        val readerBefore = ScreenReader.isOn
+        val announceBefore = ScreenReader.announce
+        val askBefore = compose.activity.canAskMicrophoneAgain
+        try {
+            microphonePageAfterARefusal(systemWouldAskAgain = true)
+            repeat(2) { compose.onNodeWithText("Next").performClick() }
+            summaryMicrophoneAction("Approve the microphone").assertExists()
+            compose.runOnIdle {
+                ScreenReader.isOn = { true }
+                ScreenReader.announce = { _, text -> announced += text }
+                compose.activity.canAskMicrophoneAgain = { false }
+                compose.activity.microphoneAnswer.value = false
+            }
+            summaryMicrophoneAction("Open phone settings").performScrollTo().assertIsDisplayed()
+            val blocked = "Microphone blocked. Without a microphone there are no captions. You can allow microphone access in the phone’s Settings."
+            compose.runOnIdle {
+                assertEquals(listOf(blocked), announced.toList())
+                compose.activity.microphoneAnswer.value = true
+            }
+            compose.onNodeWithText("Start").assertIsDisplayed()
+            compose.runOnIdle { assertEquals(listOf(blocked, "Microphone approved"), announced.toList()) }
+        } finally {
+            ScreenReader.isOn = readerBefore
+            ScreenReader.announce = announceBefore
+            compose.activity.canAskMicrophoneAgain = askBefore
+        }
+    }
+
+    @Test
     fun deniedMicrophoneOnTheLastPageOffersSettingsAndShowsTheDownloadAfterApproval() {
         microphonePageAfterARefusal(systemWouldAskAgain = false)
         repeat(2) { compose.onNodeWithText("Next").performClick() }
         compose.onNodeWithText("No microphone access").assertExists()
-        compose.onNodeWithText("Open phone settings").performScrollTo().assertIsDisplayed()
+        summaryMicrophoneAction("Open phone settings").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Ready").assertDoesNotExist()
         compose.onNodeWithText("Start").assertDoesNotExist()
         compose.onNodeWithText("Done").assertIsDisplayed()
         compose.runOnUiThread { compose.activity.microphoneAnswer.value = true }
         compose.waitUntil(5_000) { shown("Almost ready") }
-        compose.onNodeWithText("Open phone settings").assertDoesNotExist()
+        summaryMicrophoneAction("Open phone settings").assertDoesNotExist()
+        compose.onNodeWithTag("onboarding-summary-microphone").assertDoesNotExist()
         compose.onNodeWithText("Start").assertIsDisplayed()
         assertDownloadSummary("Ozen Turbo Hebrew")
     }
