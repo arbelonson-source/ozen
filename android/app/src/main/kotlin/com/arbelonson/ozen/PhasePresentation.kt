@@ -162,6 +162,7 @@ class PhasePresentation private constructor(
         get() {
             val detail = detail ?: return null
             if (action == Action.None) return detail
+            if (action == Action.StopSpeaking) return detail.substringBefore(" · ")
             val hints = listOf(
                 tr("הקישו כדי להשהות", "Tap to pause"),
                 tr("הקישו כדי להמשיך", "Tap to continue"),
