@@ -499,9 +499,10 @@ public final class CaptionPipeline {
     @ObservationIgnored private var soundsOnlyWatchdog = AudioStallWatchdog.disabled
     @ObservationIgnored private(set) var soundsOnlyChunksArrived = 0
     private var utteranceClusterAssignments: [UUID: Int] = [:]
-    /// The newest voice print heard for each recent line, so a line the
-    /// user says belongs to someone else can seed that person's cluster.
-    private var utteranceEmbeddings: [UUID: [Float]] = [:]
+    /// The voice print heard for each recent line, so a line the user says
+    /// belongs to someone else can seed that person's cluster (see
+    /// `keepPrint`).
+    private var utteranceEmbeddings: [UUID: VoicePrint] = [:]
     private var utteranceEmbeddingOrder: [UUID] = []
     private static let utteranceEmbeddingLimit = 64
     /// What the voice analysis has heard over each line being written, to
@@ -517,6 +518,8 @@ public final class CaptionPipeline {
         var suspectWindows = 0
         var confirmed: (cluster: Int, startWords: Int)?
         var suspectEmbedding: [Float]?
+        /// The newest clear window of each voice heard on the line.
+        var clearPrints: [Int: [Float]] = [:]
         var suspectKnown = false
         var claimedLate = false
         /// Windows of other voices that were held, then moved here by a
@@ -559,7 +562,9 @@ public final class CaptionPipeline {
     /// was open. A short reply ("ken" — "yes") is often over before its
     /// caption line exists, so a new line with no speaker yet takes this one
     /// if it is recent.
-    private var recentSpeechCluster: (id: Int, at: TimeInterval)?
+    /// `print` is nil when the window may be the end of that person's own
+    /// line: the reply after it can be anybody's.
+    private var recentSpeechCluster: (id: Int, at: TimeInterval, print: VoicePrint?)?
     private static let minimumSpeechFractionForEmbedding = 0.4
     private static let recentSpeechClusterSeconds: TimeInterval = 4
     /// Every voice window of this run with where its speech was, and where
@@ -953,7 +958,7 @@ public final class CaptionPipeline {
                 return
             }
             if starterCoversFirstDownload, !starterGivenUp, !isCoveringForCloud, settings.engine == .whisperKit,
-               await coverDownloadWithStarter(settings, chosenNeedsMegabytes: neededMegabytes, run: run) {
+               await coverDownloadWithStarter(settings, chosenLeftMegabytes: megabytes, chosenNeedsMegabytes: neededMegabytes, run: run) {
                 return
             }
             // Neither the built-in recognition nor the starter took the first
@@ -1230,6 +1235,8 @@ public final class CaptionPipeline {
         soundsOnlyRequestPending = false
         forgetCloudWaitRestart()
         starterGivenUp = false
+        starterCutOff = false
+        connectionBackDuringStarter = false
         if starterCover, waitingModelTask == nil, let starting = preparing?.engine { Task { await starting.cancelDownload() } }
         starterCover = false
         recentAudio.clear()
@@ -1484,6 +1491,7 @@ public final class CaptionPipeline {
         forgetCloudWaitRestart()
         recovery.reset()
         resetMicrophoneChangeRetries()
+        letCutOffStarterBack()
         await retry(settings: settings)
     }
 
@@ -1514,6 +1522,7 @@ public final class CaptionPipeline {
         incomingText = incomingText.filter { stillChanging.contains($0.key) }
         stabilizer = CaptionStabilizer(silenceCommitThreshold: stabilizer.silenceCommitThreshold)
         startNewConversation()
+        clusterer.linesCleared()
         keywordHits = []
         keywordHitSegmentIDs = []
         handFixes = [:]
@@ -2252,26 +2261,36 @@ public final class CaptionPipeline {
     /// spelling fix: the person said it was someone else (Noa and Noam).
     @discardableResult
     public func nameSpeaker(of segment: TranscriptSegment, name: String, onlyThisLine: Bool = false) -> [Float]? {
-        guard let clusterID = segment.speakerClusterID else { return nil }
+        guard case .voice(let print) = nameLine(segment, name: name, onlyThisLine: onlyThisLine) else { return nil }
+        return print
+    }
+
+    /// `nameSpeaker`, telling a line moved to a person the phone already
+    /// knows, with no voice print of its own to save, from one that couldn't
+    /// be named at all.
+    public func nameLine(_ segment: TranscriptSegment, name: String, onlyThisLine: Bool = false) -> NamedLine {
+        guard let clusterID = segment.speakerClusterID else { return .notNamed }
         let cluster = clusterer.clusters.first(where: { $0.id == clusterID })
-        if let cluster, onlyThisLine || !isRespelling(name, ofLine: segment) {
-            return moveLine(segment, to: name, from: cluster)
+        if cluster != nil, onlyThisLine || !isRespelling(name, ofLine: segment) {
+            return moveLine(segment, to: name)
         }
         clusterer.nameCluster(id: clusterID, name: name)
         speakerClusters = clusterer.clusters
-        return clusterer.clusters.first(where: { $0.id == clusterID })?.centroid
+        return clusterer.clusters.first(where: { $0.id == clusterID }).map { .voice($0.centroid) } ?? .notNamed
     }
 
-    private func moveLine(_ segment: TranscriptSegment, to name: String, from cluster: SpeakerCluster) -> [Float]? {
-        let heard = utteranceEmbeddings[segment.id]
-        let ownVoice = heard ?? (utteranceClusterAssignments[segment.id] == cluster.id ? cluster.centroid : nil)
+    /// Gives back the line's own voice only, never the average of the person
+    /// it was taken for. Saved under the new name, that average had the wrong
+    /// person called by it from then on, after a restart too.
+    private func moveLine(_ segment: TranscriptSegment, to name: String) -> NamedLine {
+        let ownVoice = utteranceEmbeddings[segment.id]?.embedding
         let target: Int
         if let existing = clusterer.clusters.first(where: { $0.name == name }) {
             target = existing.id
         } else if let ownVoice {
             target = clusterer.enrollWithoutMerging(name: name, embedding: ownVoice)
         } else {
-            return nil
+            return .notNamed
         }
         utteranceClusterAssignments[segment.id] = target
         correctedUtterances.insert(segment.id)
@@ -2280,7 +2299,7 @@ public final class CaptionPipeline {
             onCaptionsChanged?()
         }
         speakerClusters = clusterer.clusters
-        return ownVoice
+        return ownVoice.map { .voice($0) } ?? .movedWithoutVoice
     }
 
     /// Whether `name`, typed on this line, fixes the spelling of the name
@@ -2777,17 +2796,18 @@ public final class CaptionPipeline {
             if let assigned = utteranceClusterAssignments[token.utteranceID] {
                 enriched.speakerClusterID = assigned
             } else if !token.startsNewSpeakerTurn {
-                let voice: Int? = if let span {
+                let voice: (cluster: Int, print: VoicePrint?)? = if let span {
                     stabilizer.segment(id: token.utteranceID)?.speakerClusterID == nil && !correctedUtterances.contains(token.utteranceID)
-                        ? heardVoices.voice(during: span) : nil
+                        ? heardVoices.voice(during: span).map { ($0.cluster, $0.print) } : nil
                 } else if !isKnown {
-                    recentSpeechCluster.flatMap { now() - $0.at <= Self.recentSpeechClusterSeconds ? $0.id : nil }
+                    recentSpeechCluster.flatMap { now() - $0.at <= Self.recentSpeechClusterSeconds ? ($0.id, $0.print) : nil }
                 } else {
                     nil
                 }
                 if let voice {
-                    enriched.speakerClusterID = voice
-                    utteranceClusterAssignments[token.utteranceID] = voice
+                    enriched.speakerClusterID = voice.cluster
+                    if let print = voice.print { keepPrint(print, ofLine: token.utteranceID) }
+                    utteranceClusterAssignments[token.utteranceID] = voice.cluster
                 }
             }
         }
@@ -2951,7 +2971,8 @@ public final class CaptionPipeline {
                 stats.speakerClustersOpened += 1
             }
             speakerClusters = clusterer.clusters
-            heardVoices.add(clusterID, speech: speech)
+            let print = VoicePrint(embedding: embedding, isClear: !clusterer.lastWindowDoubtful)
+            heardVoices.add(clusterID, speech: speech, print: print)
 
             let read = voiceBeingRead
             voiceBeingRead = nil
@@ -2985,7 +3006,8 @@ public final class CaptionPipeline {
                     lineVoices[openedLine.id]?.claimedLate = true
                     recentSpeechCluster = nil
                 } else {
-                    recentSpeechCluster = (clusterID, now())
+                    let lineBefore = lastBefore.flatMap { id in segments.last { $0.id == id } }
+                    recentSpeechCluster = (clusterID, now(), lineBefore?.speakerClusterID == clusterID ? nil : print)
                 }
                 continue
             }
@@ -3005,14 +3027,14 @@ public final class CaptionPipeline {
     /// final reaches the line. A voice never heard before still needs two.
     private func splitOnEndOfLine(engineID: UUID) {
         let line = splitRoutes[engineID]?.target ?? engineID
-        if let voice = lineVoices[line], voice.confirmed != nil, let embedding = voice.suspectEmbedding,
+        if let voice = lineVoices[line], let confirmed = voice.confirmed, let embedding = voice.suspectEmbedding,
            !correctedUtterances.contains(line) {
             retryConfirmedSplit(line: line)
             let votes = votes(of: voice, on: line)
             if lineVoices[line] != nil, let top = votes.max(by: { $0.value < $1.value }),
                top.key != voice.speaker, top.value > votes[voice.speaker ?? -1, default: 0] {
                 lineVoices[line]?.speaker = top.key
-                give(embedding, clusterID: top.key, toLine: line)
+                give(voice.clearPrints[top.key] ?? (top.key == confirmed.cluster ? embedding : nil), clusterID: top.key, toLine: line)
             }
             return
         }
@@ -3063,13 +3085,14 @@ public final class CaptionPipeline {
             }
         }
         voice.windows[c, default: 0] += 1
+        if !doubtful { voice.clearPrints[c] = embedding }
         if wordless, c != voice.speaker {
             voice.wordless[c, default: 0] += 1
             voice.wordlessFrom = wordsBefore
         }
         if correctedUtterances.contains(line) {
             lineVoices[line] = voice
-            give(embedding, clusterID: c, toLine: line)
+            give(embedding, clusterID: c, toLine: line, isClear: !doubtful)
             return
         }
         guard let speaker = voice.speaker, speaker != c else {
@@ -3091,7 +3114,7 @@ public final class CaptionPipeline {
             }
             voice.speaker = voice.speaker ?? c
             lineVoices[line] = voice
-            give(embedding, clusterID: c, toLine: line)
+            give(embedding, clusterID: c, toLine: line, isClear: !doubtful)
             return
         }
         if let confirmed = voice.confirmed, c != confirmed.cluster {
@@ -3189,6 +3212,7 @@ public final class CaptionPipeline {
         lineVoices[line] = nil
         var next = LineVoice()
         next.windows[cluster] = max(1, voice.suspectWindows)
+        next.clearPrints[cluster] = embedding
         next.speaker = cluster
         next.boundaryWords = engineWords.count - cut
         next.boundaryText = Self.comparableWords(engineWords.dropFirst(cut).joined(separator: " "))
@@ -3269,14 +3293,28 @@ public final class CaptionPipeline {
         }
     }
 
-    private func give(_ embedding: [Float], clusterID: Int, toLine currentUtteranceID: UUID) {
-        if utteranceEmbeddings.updateValue(embedding, forKey: currentUtteranceID) == nil {
-            utteranceEmbeddingOrder.append(currentUtteranceID)
+    /// Keeps the newest voice print of a line. A doubtful window never
+    /// replaces a clear one: it can be the next person starting to talk. Nor
+    /// does any window once the user said whose line it is.
+    private func keepPrint(_ print: VoicePrint, ofLine line: UUID) {
+        if utteranceEmbeddings[line]?.isClear == true, !print.isClear || correctedUtterances.contains(line) { return }
+        if utteranceEmbeddings.updateValue(print, forKey: line) == nil {
+            utteranceEmbeddingOrder.append(line)
             if utteranceEmbeddingOrder.count > Self.utteranceEmbeddingLimit {
                 let evicted = utteranceEmbeddingOrder.removeFirst()
                 utteranceEmbeddings[evicted] = nil
                 utteranceClusterAssignments[evicted] = nil
             }
+        }
+    }
+
+    /// `embedding` is nil when none of `clusterID`'s own windows was clear:
+    /// the print of the voice the line had before is not theirs either.
+    private func give(_ embedding: [Float]?, clusterID: Int, toLine currentUtteranceID: UUID, isClear: Bool = true) {
+        if let embedding {
+            keepPrint(VoicePrint(embedding: embedding, isClear: isClear), ofLine: currentUtteranceID)
+        } else if utteranceEmbeddings.removeValue(forKey: currentUtteranceID) != nil {
+            utteranceEmbeddingOrder.removeAll { $0 == currentUtteranceID }
         }
         // A line the user moved to another person stays there.
         if correctedUtterances.contains(currentUtteranceID) { return }
@@ -3323,12 +3361,11 @@ public final class CaptionPipeline {
     private func upsert(_ shown: TranscriptSegment, isNew: Bool = false) {
         let segment = withHandFixes(shown)
         if !isNew, let index = segments.lastIndex(where: { $0.id == segment.id }) {
-            // The voice analysis names the speaker on the shown line only;
-            // the stabilizer's copy, committed after a pause, doesn't carry it.
+            // The voice analysis and the user name the speaker on the shown
+            // line only; the stabilizer's copy, committed after a pause,
+            // has none or the one from before, and put that one back.
             var segment = segment
-            if segment.speakerClusterID == nil {
-                segment.speakerClusterID = segments[index].speakerClusterID
-            }
+            segment.speakerClusterID = utteranceClusterAssignments[segment.id] ?? segments[index].speakerClusterID ?? segment.speakerClusterID
             segments[index] = segment
         } else {
             segments.append(segment)
@@ -4135,6 +4172,18 @@ public final class CaptionPipeline {
 
     private var starterCover = false
     private var starterGivenUp = false
+    // The starter was given up only because its download was cut off. It is
+    // tried again once the connection returns or the person taps Retry, not
+    // at every timed retry: each try that fails uses up one of those.
+    private var starterCutOff = false
+    // The connection came back while a starter start was still running, so
+    // the report could not bring the starter back yet: a cut-off that start
+    // ends with uses it, once.
+    private var connectionBackDuringStarter = false
+
+    private func letCutOffStarterBack() {
+        if starterCutOff { starterGivenUp = false }
+    }
     // Counts the starter starts running: a connection report then must not begin the
     // chosen model's download beside them, which a starter start would overwrite.
     // A counter, so an obsolete start finishing can't clear a newer one's hold.
@@ -4173,7 +4222,7 @@ public final class CaptionPipeline {
             fail(
                 .engineUnavailable,
                 detail: "\(megabytes) MB to download, no internet connection",
-                engineUnavailability: EngineUnavailability(kind: .modelDownloadFailed, detail: "offline", downloadMegabytes: megabytes)
+                engineUnavailability: EngineUnavailability(kind: .modelDownloadFailed, detail: "offline", downloadMegabytes: megabytes, connectionLost: true)
             )
         }
         return true
@@ -4209,9 +4258,20 @@ public final class CaptionPipeline {
     }
 
     /// Where the built-in recognition can't caption, the small Base model downloads first and writes the first captions through the same cover; the chosen model downloads behind it and takes over at a pause. A Base that can't get ready leaves the chosen model's own download first, as before. False where there is no starter.
-    private func coverDownloadWithStarter(_ settings: AppSettings, chosenNeedsMegabytes: Int, run: UUID) async -> Bool {
+    private func coverDownloadWithStarter(_ settings: AppSettings, chosenLeftMegabytes: Int, chosenNeedsMegabytes: Int, run: UUID) async -> Bool {
         guard let probed = StarterModel.settingsFor(activeSettings ?? settings) else { return false }
-        let starterNeeds = await probeEngine(for: probed).pendingInstallMegabytes() ?? 0
+        let probe = probeEngine(for: probed)
+        // Back after a cut-off: the chosen model went on downloading in the
+        // starter's place meanwhile, and may now be the nearer of the two.
+        if starterCutOff {
+            let starterLeft = await probe.pendingDownloadMegabytes()
+            guard runID == run else { return true }
+            if StarterModel.chosenIsFurtherAlong(chosenLeftMegabytes: chosenLeftMegabytes, starterLeftMegabytes: starterLeft) {
+                logEvent(.note("the chosen model has no more left to download than the starter, the chosen model downloads first"))
+                return false
+            }
+        }
+        let starterNeeds = await probe.pendingInstallMegabytes() ?? 0
         guard runID == run else { return true }
         // Read again after the probe: a switch changed meanwhile reached
         // `activeSettings`, not the copy this start was handed.
@@ -4236,15 +4296,27 @@ public final class CaptionPipeline {
             logEvent(.note("the Base starter model didn't get ready, the chosen model downloads first: \(why.detail)"))
             cancelScheduledRetry()
             let fallback = coveredSettings ?? latest
-            let turnedAway = why.engineUnavailability?.kind == .waitingForWiFi ||
-                ModelDownloadGate.decide(network: network?.current, allowCellular: fallback.allowCellularModelDownload || cellularDownloadApproved) != .proceed
-            if !turnedAway { starterGivenUp = true }
+            let canDownload = ModelDownloadGate.decide(network: network?.current, allowCellular: fallback.allowCellularModelDownload || cellularDownloadApproved) == .proceed
+            let connectionBack = connectionBackDuringStarter
+            connectionBackDuringStarter = false
+            // Only a download refused or stopped for want of a connection
+            // waits for one; any other failure gives the starter up. A
+            // cut-off is kept while it waits too, so the two downloads'
+            // remaining sizes are compared when the connection returns.
+            let cutOff = StarterModel.wasOnlyCutOff(why.engineUnavailability)
+            if StarterModel.waitsForConnection(why.engineUnavailability, canDownloadNow: canDownload) {
+                if cutOff { starterCutOff = true }
+            } else {
+                starterCutOff = cutOff
+                starterGivenUp = !(cutOff && connectionBack)
+            }
             starterCover = false
             tearDownSession()
             phase = .idle
             await start(settings: fallback)
             return true
         }
+        connectionBackDuringStarter = false
         getWaitingModelReadyIfAllowed()
         return true
     }
@@ -4492,6 +4564,11 @@ public final class CaptionPipeline {
         let allowCellular = allowsCellularDownload
         let previous = lastNetwork
         lastNetwork = conditions
+        let couldDownload = previous.map { ModelDownloadGate.canRetryDownload(on: $0, allowCellular: allowCellular) } ?? false
+        if !couldDownload, ModelDownloadGate.canRetryDownload(on: conditions, allowCellular: allowCellular) {
+            if starterStarting > 0 { connectionBackDuringStarter = true }
+            letCutOffStarterBack()
+        }
         if previous != conditions, !allowCellular, isPreparingEngine {
             Task { [weak self] in await self?.stopDownloadOnMobileData(conditions, because: "the connection went to mobile data") }
         }
@@ -5235,6 +5312,17 @@ public final class CaptionPipeline {
         }
         stats.hasOpenLine = false
     }
+}
+
+/// What naming the speaker of a line did.
+public enum NamedLine: Sendable, Equatable {
+    /// The line shows the name, and this is the voice print to save for it.
+    case voice([Float])
+    /// The line now belongs to a person already known; its own voice wasn't
+    /// kept, so there is nothing to save but the line.
+    case movedWithoutVoice
+    /// Nothing changed: the phone has neither the voice nor the person.
+    case notNamed
 }
 
 /// One keyword spotted in one caption line, as shown in the alert strip.

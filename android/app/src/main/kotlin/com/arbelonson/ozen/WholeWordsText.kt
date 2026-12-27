@@ -8,7 +8,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -16,8 +17,8 @@ import androidx.compose.ui.unit.isSpecified
 
 @Composable
 internal fun WholeWordsText(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier, textAlign: TextAlign? = null) {
-    val width = LocalConfiguration.current.screenWidthDp
-    var step by remember(text, style.fontSize, width) { mutableIntStateOf(0) }
+    val width = LocalWindowInfo.current.containerSize.width
+    var step by remember(text, style.fontSize, width, LocalDensity.current) { mutableIntStateOf(0) }
     val shrunk = if (step > 0 && style.fontSize.isSpecified) {
         val factor = Math.pow(STEP.toDouble(), step.toDouble()).toFloat()
         style.copy(

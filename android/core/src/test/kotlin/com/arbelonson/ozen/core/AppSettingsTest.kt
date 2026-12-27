@@ -596,6 +596,16 @@ class AppSettingsThresholdDecodingTest {
 
 class DisplayPreferencesSettingTest {
     @Test
+    fun `ocean and paper load from shared settings and survive saving with the other display choices`() {
+        for ((key, theme) in listOf("ocean" to DisplayPreferences.Theme.Ocean, "paper" to DisplayPreferences.Theme.Paper)) {
+            val settings = decode("""{"display":{"fontSize":48,"theme":"$key","boldText":true}}""")
+            val expected = DisplayPreferences.default.copy(theme = theme, fontSize = 48.0, boldText = true)
+            assertEquals(expected, settings.display)
+            assertEquals(expected, roundTripped(settings).display)
+        }
+    }
+
+    @Test
     fun `the numbers setting is on by default, survives older settings files, and can be turned off`() {
         assertTrue(DisplayPreferences.default.emphasizeNumbers)
         assertTrue(DisplayPreferences.fromJson("""{"fontSize":30}""").emphasizeNumbers)
