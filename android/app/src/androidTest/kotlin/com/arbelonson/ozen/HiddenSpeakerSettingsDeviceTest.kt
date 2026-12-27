@@ -292,6 +292,25 @@ class HiddenSpeakerSettingsDeviceTest {
     }
 
     @Test
+    fun filesWithTheSameNameStayTogetherWhenAVisiblePersonIsRenamed() {
+        save(profile("Dana", 0))
+        val files = listOf("Dana.wav", "Dana 2.wav", "dana 3.wav").map { recording(it, "speakerA_clip1.wav") }
+        withSpeakers { session, _ ->
+            val result = runBlocking(Dispatchers.Main) {
+                val importing = async(start = CoroutineStart.UNDISPATCHED) { session.addRecordings(files) }
+                assertTrue(importing.isActive)
+                session.renameSpeaker("Dana", "Reader")
+                importing.await()
+            }
+            assertEquals(mapOf("Dana" to 2, "dana" to 1), result.added)
+            assertTrue(result.unusable.isEmpty())
+        }
+        val saved = settings().current.value.speakerProfiles
+        assertEquals(listOf("Reader", "Dana", "Dana", "dana"), saved.map { it.name })
+        assertTrue(saved.none { it.hidden })
+    }
+
+    @Test
     fun aPendingImportFollowsTheVisibleSpeakerWhenAHiddenGuestTakesTheirName() {
         checkPendingImportFollowsReader("Dana 2.wav", hiddenGuest = true)
     }

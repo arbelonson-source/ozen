@@ -2095,9 +2095,11 @@ class CaptionSession(
         pipeline.enroll(profile)
         settings.change { it.speakerProfiles = it.speakerProfiles + profile }
         pipeline.setSpeakerProfiles(settings.current.value.speakerProfiles)
-        // Later files can belong to a person first added by this batch.
-        if (original == null || (original.name != name && savedName == name)) {
-            targets += SavedSpeaker(savedName, listOf(profile.id), profile.hidden)
+        // A rename can free the file's name while it loads. Later
+        // files should follow the group that received this recording.
+        if (savedName == name) {
+            targets.removeAll { it.name == name }
+            targets += recordingTargets().filter { it.name == name }
         }
         return savedName
     }
