@@ -85,6 +85,7 @@ struct LiveCaptionView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// With Reduce Motion on, new lines jump into view instead of sliding.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverRunning
     /// On an iPad, keeps caption lines and the control bar from stretching
     /// edge to edge, which otherwise makes lines too long to track by eye
@@ -1242,30 +1243,19 @@ struct LiveCaptionView: View {
         return fits ? option : nil
     }
 
-    /// While a first model downloads (minutes), the microphone hint read as
-    /// "ready, nobody talking yet" while the status below said otherwise.
-    private var emptyStateHint: String {
-        if viewModel.captionsAreRunning {
-            return tr("כשמישהו ידבר, המילים יופיעו כאן בזמן אמת. לחיצה ארוכה על שורה מאפשרת לסמן אותה כחשובה או לתת שם לדובר, וצביטה בשתי אצבעות מגדילה או מקטינה את הטקסט.", "When someone talks, the words will appear here in real time. Press and hold a line to mark it as important or name the speaker, and pinch with two fingers to make the text bigger or smaller.")
-        }
-        // The home computer and the cloud only check support; no model on the phone.
-        if case .preparingEngine(let progress) = viewModel.phase, progress.stage != .checkingSupport, progress.stage != .requestingPermission {
-            return tr("מודל הדיבור בהכנה. ההתקדמות מופיעה למטה, והכתוביות יתחילו מעצמן.", "The speech model is getting ready. The progress is shown below, and captions start on their own.")
-        }
-        return tr("אפשר לבחור מיקרופון בכפתור המיקרופון שבתחתית המסך, ולהחליף את מנוע התמלול בהגדרות.", "You can choose a microphone with the microphone button at the bottom, and change the transcription engine in Settings.")
-    }
-
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Not while a call holds the microphone: the phase stays on
-            // listening, but nothing is being heard.
-            Text(viewModel.captionsAreRunning ? tr("מאזינה.", "Listening.") : tr("הכתוביות יופיעו כאן.", "Captions will appear here."))
-                .font(.system(size: liveDisplay.fontSize, weight: .medium))
-                .foregroundStyle(theme.text)
-            Text(emptyStateHint)
-                .font(.system(size: max(17, liveDisplay.fontSize * 0.6)))
-                .foregroundStyle(theme.pendingText)
-                .fixedSize(horizontal: false, vertical: true)
+        // The empty transcript has room for tips only when nothing needs attention.
+        // A call can leave the phase on listening while the microphone is unavailable.
+        let mode = CaptionWelcome(
+            phase: viewModel.phase,
+            interrupted: viewModel.isInterruptedBySystem,
+            heldForSpeech: viewModel.captionsHeldForSpeech,
+            heldForRecording: viewModel.captionsHeldForRecording,
+            soundsOnly: viewModel.isListeningForSoundsOnly
+        )
+        return VStack(alignment: .leading, spacing: 12) {
+            // A still symbol, separate from the progress indicator in the controls.
+            CaptionWelcomeHeader(mode: mode, statusSymbol: presentation.systemImage, theme: theme, captionSize: liveDisplay.fontSize)
             // Set up weeks ago, or by a helper, Amharic is otherwise never warned about.
             if let note = SpokenLanguageNote.text(for: viewModel.settings.spokenLanguage) {
                 Text(note)
@@ -1297,7 +1287,7 @@ struct LiveCaptionView: View {
                 recentConversationCard(recent)
                     .padding(.top, 8)
                     .announcing(tr("השיחה מ%1 נשמרה", "The conversation from %1 was saved", args: ["\(Self.minutesAgoText(RecentConversation.minutesAgo(recent, now: Date().timeIntervalSince1970)))"]), whenTurningTrue: true, alsoWhenFirstShown: true)
-            } else if better == nil, fitOffer == nil, viewModel.settings.offersNameAlert {
+            } else if mode.allowsNameOffer, crashOffer == nil, better == nil, fitOffer == nil, viewModel.listeningCut == nil, viewModel.settings.offersNameAlert {
                 nameAlertOfferCard
                     .padding(.top, 8)
                     .announcing(tr("שהטלפון ירטוט כשקוראים לכם?", "Have the phone buzz when someone calls your name?"), whenTurningTrue: true, alsoWhenFirstShown: true)
@@ -1816,7 +1806,7 @@ struct LiveCaptionView: View {
         // Captions scroll on under the bar: glass alone let their words
         // show through, blurred, behind the buttons' names. The theme's own
         // colour over it, as on the jump-to-latest pill, keeps them back.
-        .ozenGlassBar(tint: theme.background.opacity(0.7))
+        .ozenGlassBar(tint: theme.background, solid: reduceTransparency || contrast == .increased || theme.boxesNumbers)
         .foregroundStyle(theme.chrome)
     }
 
@@ -1882,7 +1872,9 @@ struct LiveCaptionView: View {
     /// without first reopening the sheet and finding its own Stop button,
     /// gets real conversation moving again as soon as possible.
     private func typeToSpeakButton(maxWidth: CGFloat?) -> some View {
-        Button {
+        let say = tr("להגיד", "Say")
+        let stop = tr("עצירה", "Stop")
+        return Button {
             if viewModel.isSpeaking {
                 viewModel.stopSpeaking()
             } else {
@@ -1890,12 +1882,24 @@ struct LiveCaptionView: View {
             }
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: viewModel.isSpeaking ? "speaker.wave.3.fill" : "keyboard")
-                    .font(.title2)
-                Text(tr("להגיד", "Say"))
-                    .font(.caption)
-                    .lineLimit(1)
-                    .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
+                // Reserve both icon and label sizes. Clear must never move
+                // under a finger when the phone starts or finishes speaking.
+                ZStack {
+                    Image(systemName: viewModel.isSpeaking ? "keyboard" : "stop.fill")
+                        .hidden()
+                    Image(systemName: viewModel.isSpeaking ? "stop.fill" : "keyboard")
+                }
+                .font(.title2)
+                .accessibilityHidden(true)
+                ZStack {
+                    Text(viewModel.isSpeaking ? say : stop)
+                        .hidden()
+                        .accessibilityHidden(true)
+                    Text(viewModel.isSpeaking ? stop : say)
+                }
+                .font(.caption)
+                .lineLimit(1)
+                .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
             }
             .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
@@ -1969,6 +1973,7 @@ struct LiveCaptionView: View {
                 statusButtonLabel(current, color: current.tint.readable(on: theme.colorScheme))
                     .frame(maxWidth: .infinity, minHeight: Self.statusButtonHeight)
                     .accessibilityElement(children: .combine)
+                    .accessibilityLabel(current.title)
                     .accessibilityHint(current.stateDetail ?? "")
             } else {
                 Button {
@@ -1989,7 +1994,8 @@ struct LiveCaptionView: View {
             if let progress = current.progress {
                 ProgressView(value: progress)
                     .tint(current.tint.readable(on: theme.colorScheme))
-                    .frame(maxWidth: 160)
+                    .frame(maxWidth: 260)
+                    .accessibilityHidden(true)
             }
         }
         // Without its own container, the sort priority given where this
@@ -2018,16 +2024,19 @@ struct LiveCaptionView: View {
     @ViewBuilder
     private func statusButtonLabel(_ current: PhasePresentation, color: Color) -> some View {
         HStack(spacing: 8) {
-            if current.isBusy {
+            if current.isBusy && current.progress == nil && !reduceMotion {
                 ProgressView()
                     .controlSize(.small)
                     .tint(color)
+                    .accessibilityHidden(true)
+            } else if reduceMotion || current.isBusy {
+                Image(systemName: current.actionImage)
+                    .contentTransition(.identity)
+                    .accessibilityHidden(true)
             } else {
-                // Starting, pausing or a fault: the icon changes shape in
-                // place and gives one hop, so the change is seen.
                 Image(systemName: current.actionImage)
                     .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: reduceMotion ? "" : current.actionImage)
+                    .symbolEffect(.bounce, value: current.actionImage)
             }
             Text(current.actionLabel ?? current.title)
                 .lineLimit(usesAccessibilityStatusText ? nil : 2)

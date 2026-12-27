@@ -62,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -77,6 +78,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.QuickPhraseUndo
@@ -197,8 +199,7 @@ internal fun SayScreen(
                         keyboardActions = KeyboardActions(onSend = { speakTyped() }),
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ReplyButtons {
                         // Stop is always there, dimmed until the phone talks: it used to appear
                         // where Play had been, so a second tap on Play, by someone who can't hear
                         // that the sentence had started, cut it off.
@@ -207,9 +208,8 @@ internal fun SayScreen(
                             onClick = speakTyped,
                             icon = Icons.AutoMirrored.Rounded.VolumeUp,
                             enabled = draft.isNotBlank() && canSay(draft),
-                            modifier = Modifier.weight(1f),
                         )
-                        TonalButton(tr("עצירה", "Stop"), onClick = onStop, icon = Icons.Rounded.Stop, enabled = speaking, modifier = Modifier.weight(1f))
+                        TonalButton(tr("עצירה", "Stop"), onClick = onStop, icon = Icons.Rounded.Stop, enabled = speaking)
                     }
                     lastTyped?.let { phrase ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -242,26 +242,27 @@ internal fun SayScreen(
                     VoiceNotices(voiceNotices)
                     MediaVolumeNotice()
                     SpeakingRouteNotice()
-                    Row(modifier = Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(tr("משפטים מוכנים", "Quick phrases"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f).padding(start = 16.dp).semantics { heading() })
-                        TextButton(
-                            onClick = {
-                                editing = !editing
-                                // The keyboard covered the editor that just opened.
-                                if (editing) focusManager.clearFocus()
-                            },
-                        ) {
-                            if (!editing) {
-                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
+                    LabelAndValue(
+                        modifier = Modifier.padding(top = 8.dp, start = 16.dp),
+                        label = {
+                            Text(tr("משפטים מוכנים", "Quick phrases"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
+                        },
+                        value = {
+                            TextButton(
+                                onClick = {
+                                    editing = !editing
+                                    if (editing) focusManager.clearFocus()
+                                },
+                            ) {
+                                if (!editing) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text(if (editing) tr("סיום", "Done") else tr("עריכה", "Edit"))
                             }
-                            Text(if (editing) tr("סיום", "Done") else tr("עריכה", "Edit"))
-                        }
-                    }
+                        },
+                    )
                     if (editing) {
-                        // Instead of the phrases to tap, not beside them as on the
-                        // iPhone: the same phrase twice on one screen, once to say
-                        // and once to delete, is one too many.
                         Text(tr("לחיצה על משפט מאפשרת להזיז אותו או למחוק אותו.", "Tap a phrase to move it or delete it."), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
@@ -346,6 +347,36 @@ internal fun SayScreen(
             },
             dismissButton = { TextButton(onClick = { confirmingRestore = false }) { Text(tr("ביטול", "Cancel")) } },
         )
+    }
+}
+
+@Composable
+private fun ReplyButtons(content: @Composable () -> Unit) {
+    Layout(content = content, modifier = Modifier.fillMaxWidth()) { (play, stop), constraints ->
+        val width = constraints.maxWidth
+        val gap = 8.dp.roundToPx()
+        val available = width - gap
+        val playMinimum = play.maxIntrinsicWidth(Constraints.Infinity)
+        val stopMinimum = stop.maxIntrinsicWidth(Constraints.Infinity)
+        // Keep both controls near the keyboard, giving a longer translation
+        // the extra room it needs before moving Stop to a second row.
+        if (playMinimum + stopMinimum <= available) {
+            val playWidth = (available / 2).coerceIn(playMinimum, available - stopMinimum)
+            val first = play.measure(Constraints.fixedWidth(playWidth))
+            val second = stop.measure(Constraints.fixedWidth(available - playWidth))
+            val height = maxOf(first.height, second.height)
+            layout(width, height) {
+                first.placeRelative(0, (height - first.height) / 2)
+                second.placeRelative(playWidth + gap, (height - second.height) / 2)
+            }
+        } else {
+            val first = play.measure(Constraints.fixedWidth(width))
+            val second = stop.measure(Constraints.fixedWidth(width))
+            layout(width, first.height + gap + second.height) {
+                first.placeRelative(0, 0)
+                second.placeRelative(0, first.height + gap)
+            }
+        }
     }
 }
 

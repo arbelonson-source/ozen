@@ -2,9 +2,7 @@ package com.arbelonson.ozen
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +33,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
@@ -108,6 +107,7 @@ import com.arbelonson.ozen.core.OnboardingModelNote
 import com.arbelonson.ozen.core.OnboardingNotificationAdvice
 import com.arbelonson.ozen.core.OnboardingPage
 import com.arbelonson.ozen.core.OnboardingPlan
+import com.arbelonson.ozen.core.OnboardingReadiness
 import com.arbelonson.ozen.core.PhoneCheckState
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelLanguage
@@ -161,6 +161,7 @@ internal fun OnboardingScreen(
     onAddName: (String) -> Unit,
     onAddAlert: (String) -> Unit,
     onFinish: () -> Unit,
+    onFontSize: (Double) -> Unit,
 ) {
     val pages = OnboardingPlan.pages(settings.engine)
     val languagePage = pages.indexOf(OnboardingPage.Language)
@@ -168,10 +169,21 @@ internal fun OnboardingScreen(
     val pager = rememberPagerState(pageCount = { pages.size })
     val turning = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val still = ReducedMotion.isOn()
+    var finishing by remember { mutableStateOf(false) }
+    // Let go of the name field before moving: a focused field can
+    // pull the pager back to itself as the keyboard closes.
+    fun turnTo(target: Int) {
+        if (finishing || target !in pages.indices) return
+        focusManager.clearFocus()
+        turning.launch {
+            if (still) pager.scrollToPage(target) else pager.animateScrollToPage(target)
+        }
+    }
     // The iPhone's pages swipe back to the one before; Back does the same
     // here, and only on the first page leaves the app.
-    BackHandler(enabled = pager.currentPage > 0) {
-        turning.launch { pager.animateScrollToPage(pager.currentPage - 1) }
+    BackHandler(enabled = pager.currentPage > 0 || finishing) {
+        turnTo(pager.currentPage - 1)
     }
     val nameDraft = rememberSaveable { mutableStateOf("") }
     val addName by rememberUpdatedState(onAddName)
@@ -186,13 +198,16 @@ internal fun OnboardingScreen(
     // seconds, shown and said above the buttons; taps meanwhile do nothing.
     // A check made on another phone, whose settings came over with a move to
     // this one, does not count.
-    var finishing by remember { mutableStateOf(false) }
     val phoneCheck by phoneModels.check.collectAsStateWithLifecycle()
+    val installed by phoneModels.installed.collectAsStateWithLifecycle()
+    val needsDownload = OnboardingPlan.showsDownloadNote(settings.engine, settings.phoneModel.file, installed)
+    val readiness = OnboardingPlan.readiness(microphone, needsDownload, checking = phoneCheck is PhoneCheckState.Running && OnboardingPlan.runsPhoneTest(settings.engine))
     val latestSettings by rememberUpdatedState(settings)
     val finishNow by rememberUpdatedState(onFinish)
     val finish = {
         if (!finishing) {
             finishing = true
+            focusManager.clearFocus()
             addDraft()
             turning.launch {
                 if (OnboardingPlan.runsPhoneTest(latestSettings.engine) && latestSettings.phoneSpeedOn(Build.MODEL.orEmpty()) == null) {
@@ -211,25 +226,35 @@ internal fun OnboardingScreen(
     // As on the iPhone, a screen reader hears which page a turn landed on:
     // the focus stays on Next, so nothing else says the page changed.
     val context = LocalContext.current
-    LaunchedEffect(pager) {
+    val lastPageTitle by rememberUpdatedState(summaryTitle(readiness))
+    LaunchedEffect(pager, pages) {
         snapshotFlow { pager.settledPage }.drop(1).collect { page ->
-            if (ScreenReader.isOn(context)) {
-                ScreenReader.announce(context, tr("עמוד %1 מתוך %2: %3", "Page %1 of %2: %3", listOf("${page + 1}", "${pages.size}", pageTitle(pages[page]))))
+            if (ScreenReader.isOn(context) && page in pages.indices) {
+                val title = if (pages[page] == OnboardingPage.Ready) lastPageTitle else pageTitle(pages[page])
+                ScreenReader.announce(context, tr("עמוד %1 מתוך %2: %3", "Page %1 of %2: %3", listOf("${page + 1}", "${pages.size}", title)))
             }
         }
     }
     Surface(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
+        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), horizontalAlignment = Alignment.CenterHorizontally) {
+            HorizontalPager(state = pager, userScrollEnabled = !finishing, modifier = Modifier.weight(1f)) { page ->
                 when (pages[page]) {
                     OnboardingPage.Welcome -> Page(Icons.Rounded.Hearing, pageTitle(OnboardingPage.Welcome)) {
-                        Body(tr("כתוביות בזמן אמת לכל שיחה.", "Live captions for conversation."))
+                        Text(
+                            tr("כתוביות בזמן אמת לכל שיחה.", "Live captions for conversation."),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                         Body(tr("מה שאומרים לידכם מופיע על המסך באותיות גדולות, תוך כדי הדיבור.", "What’s said near you appears on the screen, in large letters, as it’s spoken."))
                         if (settings.engine == TranscriptionEngineKind.HomeServer) {
                             Body(tr("הקול נשלח רק למחשב של המשפחה בבית, ורק בזמן שהכתוביות פועלות.", "The audio goes only to the family’s computer at home, and only while captions are on."))
                         } else if (!settings.audioLeavesPhone) {
                             Body(tr("כברירת מחדל, הכול קורה בתוך הטלפון.", "By default it all happens on the phone."))
                         }
+                        CaptionSizeControl(settings.display, onFontSize)
                     }
                     OnboardingPage.HowItWorks -> Page(Icons.Rounded.Forum, pageTitle(OnboardingPage.HowItWorks)) {
                         SettingsGroup(dividerInset = 72.dp) {
@@ -240,29 +265,16 @@ internal fun OnboardingScreen(
                         }
                     }
                     OnboardingPage.Language -> LanguagePage(settings.spokenLanguage, onSpokenLanguage)
-                    OnboardingPage.Model -> ModelPage(settings, phoneModels) {
-                        focusManager.clearFocus()
-                        turning.launch { pager.animateScrollToPage(pager.currentPage + 1) }
-                    }
+                    OnboardingPage.Model -> ModelPage(settings, phoneModels) { turnTo(page + 1) }
                     OnboardingPage.Microphone -> MicrophonePage(settings, microphone, notifications, microphoneCanAskAgain, onApproveMicrophone, onApproveNotifications, onOpenPhoneSettings, onOpenNotificationSettings)
                     OnboardingPage.Name -> NamePage(settings, nameDraft, addDraft, onAddAlert)
-                    OnboardingPage.Ready -> Page(Icons.Rounded.CheckCircle, pageTitle(OnboardingPage.Ready)) {
-                        val model = settings.phoneModel
-                        val installedFiles by phoneModels.installed.collectAsStateWithLifecycle()
-                        if (OnboardingPlan.showsDownloadNote(settings.engine, model.file, installedFiles)) {
-                            Body(tr("בהפעלה הראשונה אוזן תוריד את מודל הדיבור: %1, %2. זה לוקח כמה דקות, וההתקדמות מוצגת על המסך. בפעמים הבאות הכתוביות יתחילו מיד.", "The first time it runs, Ozen will download the language model: %1, %2. This takes a few minutes and shows on the screen. After that, it starts instantly.", listOf(model.displayName, ByteSize.text(model.bytes))))
-                        }
-                        if (settings.engine.firstRunNote == FirstRunNote.HomeComputer) {
-                            Body(tr("התחברתם בעזרת הקוד שסרקתם. הכתוביות מגיעות מהמחשב בבית.", "Connected with the code you scanned. Captions come from the computer at home."))
-                        }
-                        Body(tr("הכפתור למטה מפעיל את הכתוביות. בהצלחה, סבתא.", "The button below starts the captions. Good luck, Grandma."))
-                    }
+                    OnboardingPage.Ready -> SummaryPage(settings, readiness, needsDownload, microphone, microphoneCanAskAgain, onApproveMicrophone, onOpenPhoneSettings)
                 }
             }
             (phoneCheck as? PhoneCheckState.Running)?.takeIf { finishing }?.let { running ->
                 Column(
                     verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = OzenSpacing.Page),
+                    modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(horizontal = OzenSpacing.Page),
                 ) {
                     LinearProgressIndicator(progress = { running.fraction }, modifier = Modifier.fillMaxWidth())
                     Text(
@@ -276,6 +288,9 @@ internal fun OnboardingScreen(
             Footer(
                 pager,
                 pages.size,
+                enabled = !finishing,
+                microphoneDenied = microphone == false,
+                onNext = { turnTo(pager.currentPage + 1) },
                 // On a phone in another language, Skip before the language
                 // page goes to it: the spoken language starts as Hebrew, and
                 // someone who skipped from the first page got their English
@@ -283,14 +298,90 @@ internal fun OnboardingScreen(
                 // Hebrew model downloaded. From that page on, Skip finishes.
                 onSkip = {
                     if (pager.currentPage < languagePage && Localization.language != settings.spokenLanguage) {
-                        focusManager.clearFocus()
-                        turning.launch { pager.animateScrollToPage(languagePage) }
+                        turnTo(languagePage)
                     } else {
                         finish()
                     }
                 },
                 onFinish = { finish() },
             )
+        }
+    }
+}
+
+private fun summaryTitle(readiness: OnboardingReadiness): String = when (readiness) {
+    OnboardingReadiness.MicrophoneDenied -> tr("אין גישה למיקרופון", "No microphone access")
+    OnboardingReadiness.Pending -> tr("כמעט מוכנים", "Almost ready")
+    OnboardingReadiness.Ready -> pageTitle(OnboardingPage.Ready)
+}
+
+@Composable
+private fun SummaryPage(
+    settings: AppSettings,
+    readiness: OnboardingReadiness,
+    needsDownload: Boolean,
+    microphone: Boolean?,
+    canAskAgain: Boolean,
+    onApproveMicrophone: () -> Unit,
+    onOpenPhoneSettings: () -> Unit,
+) {
+    val symbol = when (readiness) {
+        OnboardingReadiness.MicrophoneDenied -> Icons.Rounded.MicOff
+        OnboardingReadiness.Pending -> Icons.Rounded.Forum
+        OnboardingReadiness.Ready -> Icons.Rounded.CheckCircle
+    }
+    Page(symbol, summaryTitle(readiness)) {
+        if (microphone != true) {
+            if (microphone == false && !canAskAgain) {
+                Body(WalkthroughAnswers.blockedDetail())
+                TonalButton(tr("פתיחת הגדרות הטלפון", "Open phone settings"), onOpenPhoneSettings, Modifier.fillMaxWidth(), icon = Icons.Rounded.Settings)
+            } else {
+                Body(tr("כדי להציג כתוביות לשיחה, אוזן צריכה להאזין דרך המיקרופון.", "To caption the conversation, Ozen needs to listen through the microphone."))
+                TonalButton(tr("לאשר את המיקרופון", "Approve the microphone"), onApproveMicrophone, Modifier.fillMaxWidth(), icon = Icons.Rounded.Mic)
+            }
+        }
+        SettingsGroup(dividerInset = 60.dp) {
+            item { SummaryRow(Icons.Rounded.Translate, tr("שפת הדיבור", "Spoken language"), settings.spokenLanguage.spokenName) }
+            if (settings.engine.firstRunNote == FirstRunNote.ModelDownload) {
+                item {
+                    val model = settings.phoneModel
+                    SummaryRow(
+                        Icons.Rounded.Speed,
+                        tr("מודל הדיבור", "The speech model"),
+                        model.displayName,
+                        if (needsDownload) tr("הורדה של %1", "Download of %1", listOf(ByteSize.text(model.bytes))) else tr("כבר בטלפון", "Already on the phone"),
+                        downloadOnStart = needsDownload,
+                    )
+                }
+            }
+            if (microphone == true) {
+                item { SummaryRow(Icons.Rounded.Mic, tr("מיקרופון", "Microphone"), WalkthroughAnswers.microphoneApproved()) }
+            }
+        }
+        if (needsDownload) {
+            Body(tr("זה עשוי לקחת כמה דקות", "It can take a few minutes") + " · " + tr("השאירו את האפליקציה פתוחה", "Leave the app open"))
+            if (!settings.allowCellularModelDownload) {
+                Body(tr("ההורדה דורשת Wi‑Fi. אפשר לאשר הורדה גם בחבילת הגלישה בהגדרות.", "The download needs Wi‑Fi. Downloads on mobile data can be allowed in Settings."))
+            }
+        } else if (settings.engine.firstRunNote == FirstRunNote.HomeComputer) {
+            Body(tr("התחברתם בעזרת הקוד שסרקתם. הכתוביות מגיעות מהמחשב בבית.", "Connected with the code you scanned. Captions come from the computer at home."))
+        }
+    }
+}
+
+@Composable
+private fun SummaryRow(icon: ImageVector, label: String, value: String, detail: String? = null, downloadOnStart: Boolean = false) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleMedium)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (downloadOnStart) Text(tr("נבחר · יירד כשהכתוביות יופעלו", "Selected · downloads when captions start"), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -611,20 +702,17 @@ private fun Page(icon: ImageVector, title: String, scrollsDownOn: String? = null
         verticalArrangement = Arrangement.spacedBy(if (roomy) 16.dp else 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // The page's picture springs into place as the page arrives, unless
-        // the phone asks for less motion.
-        var arrived by remember { mutableStateOf(ReducedMotion.isOn()) }
+        var arrived by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { arrived = true }
-        val pop by animateFloatAsState(if (arrived) 1f else 0.5f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow), label = "page symbol")
+        val pop by animateFloatAsState(if (arrived || still) 1f else 0.9f, if (still) snap() else tween(180), label = "page symbol")
         IconBadge(
             icon,
-            size = if (roomy) 96.dp else 72.dp,
+            size = if (roomy) 88.dp else 52.dp,
             modifier = Modifier
                 .padding(top = if (roomy) 16.dp else 0.dp)
                 .graphicsLayer {
                     scaleX = pop
                     scaleY = pop
-                    alpha = ((pop - 0.5f) * 2f).coerceIn(0f, 1f)
                 },
         )
         Text(
@@ -632,7 +720,7 @@ private fun Page(icon: ImageVector, title: String, scrollsDownOn: String? = null
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).semantics { heading() },
+            modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(bottom = if (roomy) 8.dp else 0.dp).semantics { heading() },
         )
         Column(modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) { content() }
     }
@@ -688,12 +776,10 @@ private fun Dots(pager: PagerState, count: Int) {
 }
 
 @Composable
-private fun Footer(pager: PagerState, count: Int, onSkip: () -> Unit, onFinish: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val focusManager = LocalFocusManager.current
+private fun Footer(pager: PagerState, count: Int, enabled: Boolean, microphoneDenied: Boolean, onNext: () -> Unit, onSkip: () -> Unit, onFinish: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = OzenSpacing.Page, vertical = 16.dp),
+        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit),
     ) {
         if (pager.currentPage < count - 1) {
             SideBySideOrStacked(
@@ -701,25 +787,27 @@ private fun Footer(pager: PagerState, count: Int, onSkip: () -> Unit, onFinish: 
                 start = {
                     // Bare text is too small a target beside Next, and a
                     // slip ends the walkthrough.
-                    TextButton(onClick = onSkip, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(tr("דילוג", "Skip"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = onSkip, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(tr("דילוג", "Skip"), style = MaterialTheme.typography.labelLarge, color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else androidx.compose.material3.LocalContentColor.current)
                     }
                 },
                 end = {
                     PrimaryButton(
                         tr("הבא", "Next"),
-                        onClick = {
-                            // Let go of the name field first: focused, it
-                            // pulled the pages back to itself mid-slide.
-                            focusManager.clearFocus()
-                            scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
-                        },
+                        onClick = onNext,
+                        enabled = enabled,
                         modifier = Modifier.widthIn(min = 120.dp),
                     )
                 },
             )
         } else {
-            PrimaryButton(tr("התחלה", "Start"), onFinish, Modifier.fillMaxWidth(), icon = Icons.Rounded.PlayArrow)
+            PrimaryButton(
+                if (microphoneDenied) tr("סיום", "Done") else tr("התחלה", "Start"),
+                onFinish,
+                Modifier.fillMaxWidth(),
+                icon = if (microphoneDenied) Icons.Rounded.Check else Icons.Rounded.PlayArrow,
+                enabled = enabled,
+            )
         }
     }
 }

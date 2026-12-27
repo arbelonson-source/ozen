@@ -23,12 +23,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -48,12 +48,17 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ConversationStats
@@ -72,7 +77,6 @@ import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.OzenScreen
 import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.PrimaryButton
-import com.arbelonson.ozen.ui.ProgressCard
 import com.arbelonson.ozen.ui.TonalButton
 import kotlinx.coroutines.launch
 
@@ -117,8 +121,8 @@ internal fun TranscribeScreen(transcriber: FileTranscriber, state: FileTranscrip
         is FileTranscription.Working -> WorkingPage(state, transcriber.busyNotice, captionSize, onCancel = { confirmingStop = true })
         is FileTranscription.Done -> DonePage(state, captionSize, close)
         is FileTranscription.Failed -> OzenScreen(tr("המרת הקלטה לטקסט", "Transcribe a recording"), onClose = close, closeLabel = tr("סגירה", "Close")) {
-            Text(state.name, style = MaterialTheme.typography.titleMedium)
-            Text(state.problem.message, modifier = Modifier.testTag("transcribe-problem"))
+            Text(state.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            Text(state.problem.message, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("transcribe-problem"))
             if (state.textKept) Text(tr("הטקסט שנכתב עד כה נשמר בהיסטוריה.", "The text written so far is saved in History."), modifier = Modifier.testTag("transcribe-kept"))
             Text(PRIVACY_LINE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (state.problem.canTryAgain) {
@@ -260,14 +264,12 @@ private fun ReadyPage(transcriber: FileTranscriber, ready: FileTranscription.Rea
 
 @Composable
 private fun ChoiceRow(label: String, value: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 12.dp).testTag(tag),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge)
-        Text(value, style = MaterialTheme.typography.bodyLarge, color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    LabelAndValue(
+        label = { Text(label, style = MaterialTheme.typography.bodyLarge) },
+        value = { Text(value, style = MaterialTheme.typography.titleMedium, color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) },
+        modifier = Modifier.fillMaxWidth().testTag(tag).heightIn(min = OzenSpacing.MinTouch)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 12.dp),
+    )
 }
 
 @Composable
@@ -296,25 +298,16 @@ private fun WorkingPage(working: FileTranscription.Working, busyNotice: BusyNoti
     val refusals by busyNotice.refusals.collectAsStateWithLifecycle()
     val context = LocalContext.current
     LaunchedEffect(refusals) { if (busyNotice.announcementDue()) ScreenReader.said(context, BUSY_LINE) }
-    val percent = working.fraction?.let(TranscriptionProgress::percent)
-    val title = working.stage.title
-    val left = working.timeLeftSeconds?.let(TranscriptionProgress::timeLeftText)
-    val detail = listOfNotNull(working.model.displayName, left).joinToString(" · ")
     val header: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-            ProgressCard(
-                Icons.Rounded.GraphicEq,
-                title,
-                modifier = Modifier.testTag("transcribe-progress"),
-                percent = percent,
-                detail = detail,
-            ) {
-                TonalButton(tr("ביטול", "Cancel"), onClick = onCancel, modifier = Modifier.testTag(TRANSCRIBE_CANCEL))
-            }
+            RecordingProgress(working)
+            TonalButton(tr("ביטול", "Cancel"), onClick = onCancel, modifier = Modifier.fillMaxWidth().testTag(TRANSCRIBE_CANCEL))
+            Text(working.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             Text(PRIVACY_LINE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    OzenScreen(working.name, closeLabel = "", scrolls = false) {
+    // A long file name must scroll with the details, or it can fill the fixed bar by itself.
+    OzenScreen(working.stage.title, closeLabel = "", scrolls = false) {
         // Outside the caption list, so it stays composed (and announced) while the lines scroll.
         if (another) {
             Text(
@@ -330,7 +323,11 @@ private fun WorkingPage(working: FileTranscription.Working, busyNotice: BusyNoti
             // the whole page scrolls as one list instead.
             val room = constraints.maxHeight
             val words = savedLineStyle(captionSize)
-            val twoLines = with(LocalDensity.current) { 2 * (words.lineHeight.toPx() + 10.dp.toPx()) }
+            val time = MaterialTheme.typography.labelLarge
+            val twoLines = with(LocalDensity.current) {
+                val extra = if (stackTime(maxWidth, words.fontSize)) time.lineHeight.toPx() else 0f
+                2 * (words.lineHeight.toPx() + extra + 10.dp.toPx())
+            }
             var oneList by remember(room) { mutableStateOf(false) }
             if (oneList) {
                 LinesList(working.lines, working.language.languageCode, captionSize, follow = false, lead = header)
@@ -341,6 +338,31 @@ private fun WorkingPage(working: FileTranscription.Working, busyNotice: BusyNoti
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RecordingProgress(working: FileTranscription.Working) {
+    val percent = working.fraction?.let(TranscriptionProgress::percent)
+    val bar = Modifier.fillMaxWidth().clearAndSetSemantics {}
+    Column(
+        Modifier.fillMaxWidth().testTag("transcribe-progress").semantics(mergeDescendants = true) {
+            progressBarRangeInfo = percent?.let { ProgressBarRangeInfo(it / 100f, 0f..1f) } ?: ProgressBarRangeInfo.Indeterminate
+        },
+        verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
+    ) {
+        val model = working.model.displayName
+        if (percent != null) {
+            LabelAndValue(
+                label = { Text(model, style = MaterialTheme.typography.bodyLarge) },
+                value = { Text("$percent%", style = MaterialTheme.typography.titleMedium, modifier = Modifier.clearAndSetSemantics {}) },
+            )
+            LinearProgressIndicator(progress = { percent / 100f }, modifier = bar)
+        } else {
+            Text(model, style = MaterialTheme.typography.bodyLarge)
+            if (!ReducedMotion.isOn()) LinearProgressIndicator(modifier = bar)
+        }
+        working.timeLeftSeconds?.let { Text(TranscriptionProgress.timeLeftText(it), style = MaterialTheme.typography.bodyMedium) }
     }
 }
 
@@ -357,26 +379,27 @@ private fun DonePage(done: FileTranscription.Done, captionSize: Double, close: (
                 onClick = { scope.launch { shareOrSayFull(context) { transcriptShareSheet(context, done.name, done.lines, done.language.languageCode, done.endMissing) } } },
                 label = { Text(tr("שיתוף כטקסט", "Share as text")) },
                 leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
-                modifier = Modifier.testTag(TRANSCRIBE_SHARE),
+                modifier = Modifier.heightIn(min = OzenSpacing.MinTouch).testTag(TRANSCRIBE_SHARE),
             )
             AssistChip(
                 onClick = { scope.launch { shareOrSayFull(context) { subtitleShareSheet(context, done.name, done.lines, done.language.languageCode, SubtitleFormat.Srt) } } },
                 label = { Text(tr("כתוביות (SRT)", "Subtitles (SRT)")) },
                 leadingIcon = { Icon(Icons.Rounded.Subtitles, contentDescription = null) },
-                modifier = Modifier.testTag(TRANSCRIBE_SUBTITLES),
+                modifier = Modifier.heightIn(min = OzenSpacing.MinTouch).testTag(TRANSCRIBE_SUBTITLES),
             )
         }
         val notSaved = done.history !is HistorySave.Saved
         Text(
             done.history.message,
-            style = if (notSaved) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+            style = if (notSaved) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
             color = if (notSaved) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("transcribe-saved"),
         )
         if (done.endMissing) {
             Text(
                 endMissingMessage,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.testTag("transcribe-end-missing"),
             )
         }
@@ -407,6 +430,10 @@ private fun HeaderAndLines(lines: @Composable ColumnScope.() -> Unit, header: @C
     }
 }
 
+// With less than thirteen em across the page, a clock beside the words
+// would leave only a few short words per line.
+private fun Density.stackTime(width: Dp, fontSize: TextUnit) = width < fontSize.toDp() * 13
+
 @Composable
 private fun LinesList(
     lines: List<TranscribedLine>,
@@ -418,22 +445,41 @@ private fun LinesList(
 ) {
     val list = rememberLazyListState()
     val before = if (lead != null) 1 else 0
-    LaunchedEffect(lines.size) { if (follow && lines.isNotEmpty()) list.animateScrollToItem(before + lines.size - 1) }
+    LaunchedEffect(lines.size) {
+        if (follow && lines.isNotEmpty()) {
+            val last = before + lines.lastIndex
+            if (ReducedMotion.isOn()) list.scrollToItem(last) else list.animateScrollToItem(last)
+        }
+    }
     // Sized as a saved line in History: captions turned up for weak eyes
     // were read back here at the body size, a quarter of a 64-point caption.
     val words = savedLineStyle(captionSize).copy(textDirection = TextDirection.Content)
-    LazyColumn(modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (lead != null) item { lead() }
-        items(lines) { line ->
-            // One stop for a screen reader, the time with its words, as on the iPhone.
-            val spoken = TranscriptFormats.spokenLine(line)
-            Row(Modifier.fillMaxWidth().testTag(TRANSCRIBE_LINE).clearAndSetSemantics { CaptionSpeechText.speak(this, spoken, line.text, languageCode) }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(TranscriptFormats.clock(line.startSeconds), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
-                Text(
-                    captionText(CaptionLayout.directed(line.text, languageCode), emphasizeNumbers = true, numberColor = null, languageCode = languageCode),
-                    style = words,
-                    modifier = Modifier.weight(1f),
-                )
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val stacked = with(LocalDensity.current) { stackTime(maxWidth, words.fontSize) }
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (lead != null) item { lead() }
+            items(lines) { line ->
+                val spoken = TranscriptFormats.spokenLine(line)
+                val stop = Modifier.fillMaxWidth().testTag(TRANSCRIBE_LINE).clearAndSetSemantics {
+                    CaptionSpeechText.speak(this, spoken, line.text, languageCode)
+                }
+                LineDirection(CaptionLayout.readsRightToLeft(line.text, languageCode)) {
+                    val content: @Composable () -> Unit = {
+                        Text(
+                            TranscriptFormats.clock(line.startSeconds),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = if (stacked) Modifier else Modifier.padding(top = 4.dp),
+                        )
+                        Text(
+                            captionText(CaptionLayout.directed(line.text, languageCode), emphasizeNumbers = true, numberColor = null, languageCode = languageCode),
+                            style = words,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (stacked) Column(stop) { content() }
+                    else Row(stop, horizontalArrangement = Arrangement.spacedBy(12.dp)) { content() }
+                }
             }
         }
     }

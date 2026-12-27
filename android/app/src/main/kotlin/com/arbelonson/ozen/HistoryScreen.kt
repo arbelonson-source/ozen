@@ -36,14 +36,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -56,10 +60,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -96,20 +102,27 @@ import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -258,11 +271,12 @@ fun HistoryScreen(
     // Kept while a conversation or the starred lines are open, so Back finds
     // the list as she left it, as on the iPhone, not reloading from the top.
     var loaded by remember { mutableStateOf<HistoryList?>(null) }
+    val search = HistorySearch(query, speakerFilter, loaded?.query)
     var exportSkipped by rememberSaveable { mutableIntStateOf(0) }
     val place = rememberLazyListState()
     val open = openID
     if (open != null) {
-        ConversationScreen(conversations, UUID.fromString(open), query, marksUncertain, emphasizeNumbers, captionSize, onClose = { openID = null }, languageCode = languageCode)
+        ConversationScreen(conversations, UUID.fromString(open), search.query, marksUncertain, emphasizeNumbers, captionSize, onClose = { openID = null }, languageCode = languageCode)
         return
     }
     var showingStarred by rememberSaveable { mutableStateOf(false) }
@@ -273,20 +287,21 @@ fun HistoryScreen(
     BackHandler(onBack = onClose)
     val pickRecording = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked -> picked?.let { onTranscribe?.invoke(it) } }
     var reloads by remember { mutableIntStateOf(0) }
-    val searching = query.isNotBlank()
+    val searching = search.query.isNotEmpty()
     // Every search reads every saved conversation, so it waits for a pause
     // in typing and runs off the main thread; a newer search cancels this one.
-    LaunchedEffect(reloads, query) {
+    LaunchedEffect(reloads, search.query) {
         if (searching) delay(250)
-        val (summaries, damagedDates, unreadable) = conversations.historyForDisplay(query)
+        val (summaries, damagedDates, unreadable) = conversations.historyForDisplay(search.query)
         val list = withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis() / 1_000.0
             HistoryList(
+                query = search.query,
                 summaries = summaries,
                 unreadable = unreadable,
                 damagedDates = damagedDates,
                 now = now,
-                size = ByteSize.text(conversations.sizeOnDisk()),
+                size = if (searching) "" else ByteSize.text(conversations.sizeOnDisk()),
                 onThisDate = if (searching) emptyList() else OnThisDay.matches(summaries, now, ::localOffset).take(3),
             )
         }
@@ -322,8 +337,9 @@ fun HistoryScreen(
         close = tr("סגירה", "Close"),
         onClose = onClose,
         actions = {
-            TextButton(onClick = { confirmingDeleteAll = true }, enabled = loaded?.summaries?.isNotEmpty() == true && !deletes.busy) {
-                Text(tr("מחיקת הכול", "Delete all"), color = if (loaded?.summaries?.isNotEmpty() == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            val canDeleteAll = search.showsAll && loaded?.summaries?.isNotEmpty() == true && !deletes.busy
+            TextButton(onClick = { confirmingDeleteAll = true }, enabled = canDeleteAll) {
+                Text(tr("מחיקת הכול", "Delete all"), color = if (canDeleteAll) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
     ) {
@@ -340,14 +356,13 @@ fun HistoryScreen(
             LoadingNote()
         } else {
             val chosen = speakerFilter
-            val days = remember(shown, chosen) {
-                val withChosen = if (chosen == null) shown.summaries else shown.summaries.filter { chosen in it.speakerNames }
-                HistoryDays.grouped(withChosen, now = shown.now, utcOffsetSeconds = ::localOffset)
+            val days = remember(shown, chosen, search.isCurrent) {
+                HistoryDays.grouped(search.results(shown.summaries), now = shown.now, utcOffsetSeconds = ::localOffset)
             }
-            val names = remember(shown, chosen) {
-                val top = TranscriptSessionSummary.topSpeakerNames(shown.summaries)
-                if (chosen == null || chosen in top) top else listOf(chosen) + top
-            }
+            val names = remember(shown, chosen, search.isCurrent) { search.speakers(shown.summaries) }
+            val compactList = shortHistoryWindow() && shown.summaries.isNotEmpty()
+            val stars = remember(shown, search.showsAll) { if (search.showsAll) shown.summaries.sumOf { it.starredCount } else 0 }
+            val keyboard = LocalSoftwareKeyboardController.current
             LazyColumn(
                 modifier = Modifier.fillMaxSize().imePadding(),
                 state = place,
@@ -357,37 +372,65 @@ fun HistoryScreen(
                 item(key = "search") {
                     SearchField(query, onChange = { query = it })
                 }
-                val allUnreadable = !searching && shown.summaries.isEmpty() && shown.unreadable > 0
+                if (saving && conversations.lastSaveFailure != null) item(key = "save-failure") {
+                    Text(
+                        tr(
+                            "השמירה האחרונה של שיחה נכשלה, כנראה כי נגמר המקום בטלפון. ייתכן שמה שנאמר מאז לא נשמר.",
+                            "The last conversation save failed, probably because the phone is out of space. What was said since then may not have been saved.",
+                        ),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                // Keep the field mounted while typing, without allowing a tap on a stale match.
+                if (!search.isCurrent) {
+                    item(key = "waiting") {
+                        val waiting = tr("רק רגע", "Just a moment")
+                        if (ReducedMotion.isOn()) {
+                            Text(waiting, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().semantics { contentDescription = waiting })
+                        }
+                    }
+                    return@LazyColumn
+                }
+                if (names.isNotEmpty()) item(key = "speakers") {
+                    SpeakerFilterChips(names, chosen) { name ->
+                        keyboard?.hide()
+                        speakerFilter = if (name == chosen) null else name
+                    }
+                }
+                val allUnreadable = search.showsAll && shown.summaries.isEmpty() && shown.unreadable > 0
                 if (allUnreadable) item(key = "unreadable") {
                     TranscriptHistoryStore.exportAllSkippedNotice(shown.unreadable)?.let { notice ->
                         Text(notice, modifier = Modifier.padding(horizontal = 16.dp))
                     }
                 }
-                if (onTranscribe != null && !searching) item(key = "transcribe") {
-                    SettingsGroup(dividerInset = 56.dp, modifier = Modifier.padding(horizontal = 16.dp)) {
-                        item {
+                if (search.showsAll && (stars > 0 || onTranscribe != null)) item(key = "shortcuts") {
+                    SettingsGroup(dividerInset = 56.dp) {
+                        if (stars > 0) item {
+                            StarredLinesRow(stars, onOpen = { showingStarred = true })
+                        }
+                        if (onTranscribe != null) item {
                             SettingRow(
                                 tr("המרת הקלטה לטקסט", "Transcribe a recording"),
                                 icon = Icons.Rounded.UploadFile,
-                                subtitle = tr("הודעה קולית, הרצאה או סרטון. ההקלטה נשארת בטלפון.", "A voice note, lecture or video. The recording stays on this phone."),
+                                subtitle = if (compactList) null else tr("הודעה קולית, הרצאה או סרטון. ההקלטה נשארת בטלפון.", "A voice note, lecture or video. The recording stays on this phone."),
                                 onClick = { pickRecording.launch(arrayOf("audio/*", "video/*")) },
                                 modifier = Modifier.testTag("history-transcribe"),
                             )
                         }
                     }
                 }
-                // A chosen name keeps filtering while she searches, so its
-                // chip stays too: hidden, it would drop every other
-                // conversation from the results with no way to clear it.
-                if ((!searching || chosen != null) && names.isNotEmpty()) item(key = "speakers") {
-                    SpeakerFilterChips(names, chosen, onChoose = { name -> speakerFilter = if (name == chosen) null else name })
-                }
-                if (!searching) item(key = "saving") {
-                    SavingSection(
+                if (search.showsAll) item(key = "saving") {
+                    var open by rememberSaveable { mutableStateOf(!saving) }
+                    if (compactList && saving) {
+                        HistoryDisclosure(tr("שמירת שיחות", "Saving conversations"), open) { open = !open }
+                    }
+                    if (!compactList || !saving || open) SavingSection(
                         saving = saving,
                         retention = retention,
                         size = shown.size,
-                        failure = conversations.lastSaveFailure,
                         onSaving = conversations::switchSaving,
                         onRetention = shown.damagedDates?.let { dates ->
                             { choice ->
@@ -408,11 +451,7 @@ fun HistoryScreen(
                         },
                     )
                 }
-                val stars = shown.summaries.sumOf { it.starredCount }
-                if (!searching && stars > 0) item(key = "starred") {
-                    StarredLinesRow(stars, onOpen = { showingStarred = true })
-                }
-                if (shown.onThisDate.isNotEmpty()) item(key = "on-this-date") {
+                if (search.showsAll && shown.onThisDate.isNotEmpty()) item(key = "on-this-date") {
                     Column(modifier = Modifier.testTag(ON_THIS_DATE), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionHeader(tr("בתאריך הזה בשנים קודמות", "On this date in earlier years"))
                         for (session in shown.onThisDate) {
@@ -425,7 +464,7 @@ fun HistoryScreen(
                         EmptyState(
                             icon = if (searching) Icons.Rounded.SearchOff else Icons.Rounded.History,
                             title = tr("שיחות", "Conversations"),
-                            body = HistoryTexts.emptyMessage(query, saving, chosen),
+                            body = HistoryTexts.emptyMessage(search.query, saving, chosen),
                         )
                     }
                 }
@@ -433,8 +472,8 @@ fun HistoryScreen(
                     item(key = "day-${day.id}") { SectionHeader(day.title) }
                     items(day.sessions, key = { it.id.toString() }) { session ->
                         // A deleted conversation fades and the rest close up over it.
-                        Box(Modifier.animateItem()) {
-                            ConversationRowView(ConversationRow.of(session, languageCode = languageCode), onOpen = { openID = session.id.toString() }, onDelete = { pendingDeletionID = session.id.toString() })
+                        Box(if (search.showsAll && !ReducedMotion.isOn()) Modifier.animateItem() else Modifier) {
+                            ConversationRowView(ConversationRow.of(session, languageCode = languageCode), onOpen = { openID = session.id.toString() }, onDelete = { pendingDeletionID = session.id.toString() }, isSearchResult = searching)
                         }
                     }
                 }
@@ -502,6 +541,7 @@ fun HistoryScreen(
 }
 
 private class HistoryList(
+    val query: String,
     val summaries: List<TranscriptSessionSummary>,
     val unreadable: Int,
     val damagedDates: List<Double>?,
@@ -513,11 +553,13 @@ private class HistoryList(
 /** The people most often in these conversations; a tap shows only the conversations with that person, a second tap everyone again. */
 @Composable
 private fun SpeakerFilterChips(names: List<String>, chosen: String?, onChoose: (String) -> Unit) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(chosen) { if (chosen != null) scroll.scrollTo(0) }
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(scroll),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        for (name in names) {
+        for (name in names) key(name) {
             FilterChip(
                 selected = name == chosen,
                 onClick = { onChoose(name) },
@@ -542,17 +584,24 @@ internal const val SPEAKER_SHARE = "speakerShare:"
 
 @Composable
 private fun SearchField(query: String, onChange: (String) -> Unit) {
+    val keyboard = LocalSoftwareKeyboardController.current
     TextField(
         value = query,
         onValueChange = onChange,
-        placeholder = { Text(tr("חיפוש במה שנאמר", "Search what was said")) },
+        label = { Text(tr("חיפוש במה שנאמר", "Search what was said")) },
         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
         trailingIcon = if (query.isNotEmpty()) {
-            { TextButton(onClick = { onChange("") }) { Text(tr("ניקוי", "Clear")) } }
+            {
+                IconButton(onClick = { onChange("") }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = tr("ניקוי", "Clear"))
+                }
+            }
         } else {
             null
         },
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
         shape = MaterialTheme.shapes.extraLarge,
         colors = TextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -570,22 +619,11 @@ private fun SavingSection(
     saving: Boolean,
     retention: HistoryRetention,
     size: String,
-    failure: String?,
     onSaving: (Boolean) -> Unit,
     onRetention: ((HistoryRetention) -> Unit)?,
     onShareAll: (() -> Unit)?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (saving && failure != null) {
-            Text(
-                tr(
-                    "השמירה האחרונה של שיחה נכשלה, כנראה כי נגמר המקום בטלפון. ייתכן שמה שנאמר מאז לא נשמר.",
-                    "The last conversation save failed, probably because the phone is out of space. What was said since then may not have been saved.",
-                ),
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-        }
         var choosing by remember { mutableStateOf(false) }
         SettingsGroup {
             item { SettingSwitchRow(tr("שמירת שיחות", "Save conversations"), checked = saving, onCheckedChange = onSaving) }
@@ -620,19 +658,20 @@ private fun SavingSection(
 }
 
 @Composable
-private fun ConversationRowView(row: ConversationRow, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun ConversationRowView(row: ConversationRow, onOpen: () -> Unit, onDelete: () -> Unit, isSearchResult: Boolean = false) {
     val delete = tr("מחיקה", "Delete")
     var menu by remember { mutableStateOf(false) }
     Box {
-        ConversationRowContent(row, onOpen, onHold = { menu = true }, actions = listOf(CustomAccessibilityAction(delete) { onDelete(); true }))
+        ConversationRowContent(row, isSearchResult, onOpen, onHold = { menu = true }, actions = listOf(CustomAccessibilityAction(delete) { onDelete(); true }))
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text(delete) }, onClick = { menu = false; onDelete() })
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConversationRowContent(row: ConversationRow, onOpen: () -> Unit, onHold: () -> Unit, actions: List<CustomAccessibilityAction>) {
+private fun ConversationRowContent(row: ConversationRow, isSearchResult: Boolean, onOpen: () -> Unit, onHold: () -> Unit, actions: List<CustomAccessibilityAction>) {
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -644,28 +683,38 @@ private fun ConversationRowContent(row: ConversationRow, onOpen: () -> Unit, onH
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             row.title?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface) }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     row.time,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = if (row.title == null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                    color = if (row.title == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = if (row.title == null) FontWeight.SemiBold else FontWeight.Normal,
-                    modifier = Modifier.weight(1f),
                 )
-                row.duration?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                row.duration?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             row.speakers?.let { names ->
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(names, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(names, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Text(row.preview, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface)
+            LineDirection(row.previewRightToLeft) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (isSearchResult) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.padding(top = 3.dp).size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    Text(
+                        CaptionSpeechText.line(row.preview, row.preview, row.previewLanguage),
+                        maxLines = if (isSearchResult || LocalDensity.current.fontScale >= 1.3f) Int.MAX_VALUE else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            }
             // As on the iPhone, the starred lines' count beside the line count,
             // heard as words rather than a star symbol and a number.
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(row.lines, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 row.starredSpoken?.let { spoken ->
                     Row(
@@ -994,43 +1043,53 @@ internal fun ConversationScreen(
             shown.record == null -> Text(tr("השיחה לא נמצאה", "Conversation not found"), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
             else -> {
                 val matched = shown.matches.toSet()
-                // At the largest text on a small phone the chips wrapped into rows
-                // that left the lines a strip: they keep at most a third of the
-                // room and scroll inside it.
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val room = maxHeight
+                    val largeText = LocalDensity.current.fontScale >= 1.3f
+                    val shortWindow = shortHistoryWindow()
+                    val compact = shortWindow || room < 480.dp || maxWidth < 300.dp
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                         // Held above the lines, unlike the name: opened at a line far
                         // down, the conversation can still be shared, named or deleted,
                         // and each jump goes on from where the last one left the list.
-                        // At the largest text four buttons need half the room, or the
-                        // second one is cut through.
-                        FlowRow(modifier = Modifier.fillMaxWidth().heightIn(max = if (LocalDensity.current.fontScale >= 1.5f) room / 2 else room / 3).verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ActionChip(Icons.Rounded.Share, tr("שיתוף", "Share"), onClick = { scope.launch { shareOrSayFull(context) { shareSheet(context, shown.record, marksUncertain, languageCode) } } })
-                            ActionChip(Icons.Rounded.Subtitles, tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"), onClick = { scope.launch { shareOrSayFull(context) { subtitlesShareSheet(context, shown.record, languageCode) } } })
-                            ActionChip(Icons.Rounded.Edit, tr("מתן שם לשיחה", "Name this conversation"), onClick = { naming = shown.record.title ?: "" })
-                            ActionChip(Icons.Rounded.Delete, tr("מחיקה", "Delete"), onClick = { confirmingDelete = true }, colour = MaterialTheme.colorScheme.error)
+                        // Keep jumps and sharing in view. Long translations can
+                        // still wrap, without pushing the transcript offscreen.
+                        val actionsScroll = rememberScrollState()
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = if (largeText) room / 2 else room / 3)
+                                .fadeWhenMoreBelow(actionsScroll).verticalScroll(actionsScroll),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            // Navigation comes first so that it stays in reach when the action rows scroll.
                             if (shown.matches.size > 1) {
-                                ActionChip(
+                                ConversationJumps(
                                     Icons.Rounded.KeyboardArrowDown,
                                     SearchMatches.nextTitle(current, shown.matches.size),
-                                    onClick = {
-                                        current = (current + 1) % shown.matches.size
-                                        jumpTo(shown, shown.matches[current])
-                                    },
-                                )
+                                    tr("התוצאה הקודמת", "Previous match"),
+                                ) { backwards ->
+                                    current = SearchMatches.step(current, shown.matches.size, backwards)
+                                    jumpTo(shown, shown.matches[current])
+                                }
                             }
                             if (shown.starred.isNotEmpty()) {
-                                ActionChip(
+                                ConversationJumps(
                                     Icons.Rounded.Star,
                                     SearchMatches.starredTitle(starAt, shown.starred.size, jumpedToStar),
-                                    onClick = {
-                                        starAt = if (jumpedToStar) (starAt + 1) % shown.starred.size else 0
-                                        jumpedToStar = true
-                                        jumpTo(shown, shown.starred[starAt])
-                                    },
-                                )
+                                    if (shown.starred.size > 1) tr("השורה המסומנת הקודמת", "Previous starred line") else null,
+                                ) { backwards ->
+                                    starAt = SearchMatches.step(starAt.takeIf { jumpedToStar }, shown.starred.size, backwards)
+                                    jumpedToStar = true
+                                    jumpTo(shown, shown.starred[starAt])
+                                }
                             }
+                            ActionChip(Icons.Rounded.Share, tr("שיתוף", "Share"), onClick = { scope.launch { shareOrSayFull(context) { shareSheet(context, shown.record, marksUncertain, languageCode) } } })
+                            ConversationActions(
+                                compact = compact,
+                                onSubtitles = { scope.launch { shareOrSayFull(context) { subtitlesShareSheet(context, shown.record, languageCode) } } },
+                                onName = { naming = shown.record.title ?: "" },
+                                onDelete = { confirmingDelete = true },
+                            )
                         }
                         LazyColumn(
                             state = list,
@@ -1065,12 +1124,10 @@ internal fun ConversationScreen(
                                     }
                                 }
                             }
-                            // A saved line looks like plain text and a tap does nothing, so
-                            // the hold that opens its menu is said here, once, under the date.
                             item(key = "when") {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     SectionHeader(conversationHeading(shown.record.startedAt, now = System.currentTimeMillis() / 1_000.0, utcOffsetSeconds = shown.record.utcOffsetSeconds))
-                                    Footnote(tr("לחיצה ארוכה על שורה מאפשרת לסמן אותה כחשובה, להעתיק אותה או לתקן מילה.", "Press and hold a line to mark it as important, copy it or fix a word."))
+                                    if (!shortWindow) SavedLineTip()
                                 }
                             }
                             if (shown.record.cutShort) {
@@ -1103,6 +1160,7 @@ internal fun ConversationScreen(
                                 }
                             }
                             item(key = "source") {
+                                if (shortWindow) SavedLineTip()
                                 Text(shown.record.sourceLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
                             }
                         }
@@ -1199,12 +1257,71 @@ private fun DeletionFailed(onClose: () -> Unit) {
 }
 
 @Composable
-private fun ActionChip(icon: ImageVector, label: String, onClick: () -> Unit, colour: Color = MaterialTheme.colorScheme.onSurface) {
+private fun ConversationJumps(icon: ImageVector, next: String, previous: String?, step: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (previous != null) {
+            IconButton(onClick = { step(true) }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = previous)
+            }
+        }
+        ActionChip(icon, next, prominent = true, onClick = { step(false) })
+    }
+}
+
+@Composable
+internal fun ConversationActions(compact: Boolean, onSubtitles: () -> Unit, onName: () -> Unit, onDelete: () -> Unit) {
+    val subtitles = tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)")
+    val name = tr("מתן שם לשיחה", "Name this conversation")
+    val delete = tr("מחיקה", "Delete")
+    val error = MaterialTheme.colorScheme.error
+    if (!compact) {
+        ActionChip(Icons.Rounded.Subtitles, subtitles, onClick = onSubtitles)
+        ActionChip(Icons.Rounded.Edit, name, onClick = onName)
+        ActionChip(Icons.Rounded.Delete, delete, onClick = onDelete, colour = error)
+        return
+    }
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        ActionChip(Icons.Rounded.MoreHoriz, tr("עוד", "More"), onClick = { expanded = true })
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(subtitles) },
+                leadingIcon = { Icon(Icons.Rounded.Subtitles, contentDescription = null) },
+                onClick = { expanded = false; onSubtitles() },
+            )
+            DropdownMenuItem(
+                text = { Text(name) },
+                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                onClick = { expanded = false; onName() },
+            )
+            DropdownMenuItem(
+                text = { Text(delete, color = error) },
+                leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = error) },
+                onClick = { expanded = false; onDelete() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActionChip(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    prominent: Boolean = false,
+    colour: Color = if (prominent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+) {
     AssistChip(
         onClick = onClick,
-        label = { Text(label) },
+        label = {
+            Text(label, style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading), textAlign = TextAlign.Center)
+        },
         leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
-        colors = AssistChipDefaults.assistChipColors(labelColor = colour, leadingIconContentColor = colour),
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = if (prominent) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+            labelColor = colour,
+            leadingIconContentColor = colour,
+        ),
         modifier = Modifier.heightIn(min = 48.dp),
     )
 }
@@ -1215,11 +1332,45 @@ internal fun LoadingNote(icon: ImageVector = Icons.Rounded.History) {
 }
 
 @Composable
+private fun shortHistoryWindow(): Boolean = with(LocalDensity.current) {
+    fontScale >= 1.3f || LocalWindowInfo.current.containerSize.height.toDp() < 680.dp
+}
+
+@Composable
+private fun SavedLineTip() {
+    Footnote(tr("לחיצה ארוכה על שורה מאפשרת לסמן אותה כחשובה, להעתיק אותה או לתקן מילה.", "Press and hold a line to mark it as important, copy it or fix a word."))
+}
+
+@Composable
+private fun HistoryDisclosure(title: String, open: Boolean, toggle: () -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = toggle)
+                .semantics {
+                    heading()
+                    if (open) collapse { toggle(); true } else expand { toggle(); true }
+                }
+                .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Icon(if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, contentDescription = null)
+        }
+    }
+}
+
+@Composable
 private fun GroupCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val compact = shortHistoryWindow()
+    var open by rememberSaveable { mutableStateOf(false) }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { heading() })
-            content()
+        Column {
+            if (compact) HistoryDisclosure(title, open) { open = !open }
+            if (!compact || open) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!compact) Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { heading() })
+                content()
+            }
         }
     }
 }
@@ -1296,6 +1447,7 @@ private fun NumbersSection(numbers: NumbersMentioned, languageOf: (SavedSegment)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .testTag("history-number-shortcut")
                     .clickable(onClickLabel = jump, role = Role.Button) { onJump(said) }
                     .onHold { menu = true }
                     .semantics {

@@ -1895,7 +1895,9 @@ final class OzenScreenshotUITests: XCTestCase {
         if !backFromConversation.waitForExistence(timeout: 3), conversationRow.exists { conversationRow.tap() }
         XCTAssertTrue(backFromConversation.waitForExistence(timeout: 10), "secondary screens: the conversation never opened")
         capture(app, name: "conversation-accessibility-text")
-        // At this size the summary's rows start at the bottom edge.
+        let summary = app.descendants(matching: .any)["historySummaryDisclosure"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 10))
+        summary.tap()
         app.swipeUp()
         capture(app, name: "conversation-accessibility-text-summary")
         backFromConversation.tap()
@@ -2467,6 +2469,9 @@ extension OzenScreenshotUITests {
         if !back.waitForExistence(timeout: 3), conversationRow.exists { conversationRow.tap() }
         XCTAssertTrue(back.waitForExistence(timeout: 10), "\(prefix): the conversation never opened")
         checkLargestTextLayout(app, "\(prefix) conversation, top", picture: "\(prefix)-largest-text-conversation-top")
+        let summary = app.descendants(matching: .any)["historySummaryDisclosure"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 10) && summary.isHittable)
+        summary.tap()
         app.swipeUp()
         checkLargestTextLayout(app, "\(prefix) conversation, summary", picture: "\(prefix)-largest-text-conversation-summary")
         XCTAssertTrue(back.exists, "\(prefix): the way back from the conversation is gone")

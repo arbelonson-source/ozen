@@ -1361,6 +1361,17 @@ struct LiveCaptionViewModelOnboardingTests {
         #expect(viewModel.takeFirstAppearance() == false)
     }
 
+    @Test("Done after denying the microphone opens captions without auto-starting")
+    func deniedWalkthroughWaitsForStart() {
+        let (viewModel, _) = makeViewModel()
+        viewModel.completeOnboarding(microphoneDenied: true)
+        #expect(viewModel.hasCompletedOnboarding)
+        #expect(!viewModel.takeFirstAppearance())
+        viewModel.showOnboardingAgain()
+        viewModel.completeOnboarding()
+        #expect(viewModel.takeFirstAppearance())
+    }
+
     @Test("a Siri start / stop drives the pipeline like the buttons do")
     func appActions() async {
         let (viewModel, _) = makeViewModel()

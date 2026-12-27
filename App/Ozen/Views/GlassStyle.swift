@@ -12,17 +12,6 @@ extension View {
     }
 
     @ViewBuilder
-    func ozenGlassBar(tint: Color = .clear) -> some View {
-        if #available(iOS 26.0, *) {
-            background(tint, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
-                .padding(.horizontal, 10)
-        } else {
-            background(.ultraThinMaterial)
-        }
-    }
-
-    @ViewBuilder
     func ozenGlassButton(prominent: Bool = false) -> some View {
         if #available(iOS 26.0, *) {
             if prominent {
@@ -43,10 +32,6 @@ extension View {
         background(fallback, in: shape)
     }
 
-    func ozenGlassBar(tint: Color = .clear) -> some View {
-        background(.ultraThinMaterial)
-    }
-
     @ViewBuilder
     func ozenGlassButton(prominent: Bool = false) -> some View {
         if prominent {
@@ -57,6 +42,30 @@ extension View {
     }
 }
 #endif
+
+extension View {
+    @ViewBuilder
+    func ozenGlassBar(tint: Color, solid: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 32, style: .continuous)
+        if solid {
+            background(tint, in: shape)
+                .overlay(shape.strokeBorder(.primary).allowsHitTesting(false))
+                .padding(.horizontal, 10)
+        } else {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                background(tint.opacity(0.7), in: shape)
+                    .glassEffect(.regular, in: shape)
+                    .padding(.horizontal, 10)
+            } else {
+                background(tint.opacity(0.7)).background(.ultraThinMaterial)
+            }
+            #else
+            background(tint.opacity(0.7)).background(.ultraThinMaterial)
+            #endif
+        }
+    }
+}
 
 struct OzenGlassGroup<Content: View>: View {
     var spacing: CGFloat? = nil

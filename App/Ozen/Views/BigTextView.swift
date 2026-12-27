@@ -17,9 +17,12 @@ struct BigTextView: View {
     @State private var clearedText: String?
     /// Speak uses the media volume, as the Say screen does.
     @State private var mediaVolume: Float?
+    @State private var noticeHeight: CGFloat = 120
     private var silentNotice: String? { canSpeak ? mediaVolume.flatMap { SpeakingVolume.notice(outputVolume: $0) } : nil }
     @FocusState private var isTyping: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     static let fontSize: CGFloat = 52
     /// Never smaller than her own captions, which can be set larger.
@@ -29,14 +32,25 @@ struct BigTextView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     private var theme: CaptionTheme { CaptionTheme(display.theme, system: systemScheme, contrast: contrast) }
     private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var compactHeight: Bool { verticalSizeClass == .compact }
+    private var readingLayout: AnyLayout {
+        compactHeight ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            words
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            if let silentNotice {
-                MediaVolumeNotice(notice: silentNotice)
-                    .padding([.horizontal, .top], 16)
+            readingLayout {
+                words
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                if let silentNotice {
+                    ScrollView {
+                        MediaVolumeNotice(notice: silentNotice)
+                            .padding(.horizontal, 16)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noticeHeight = $0 }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxWidth: compactHeight ? 260 : .infinity, maxHeight: compactHeight ? .infinity : min(noticeHeight, 120))
+                }
             }
             controls
         }
@@ -68,9 +82,11 @@ struct BigTextView: View {
                     Text(text)
                         .font(.system(size: fontSize, weight: .bold))
                         .foregroundStyle(theme.text)
-                        .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .center)
+                        .multilineTextAlignment(.center)
                         .padding(24)
+                        .frame(maxWidth: .infinity, minHeight: geometry.size.height)
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
             .rotationEffect(.degrees(180))
             // One element with the text as its label: otherwise VoiceOver
@@ -85,8 +101,10 @@ struct BigTextView: View {
                     Text(tr("כתבו כאן…", "Type here…"))
                         .font(.system(size: fontSize, weight: .bold))
                         .foregroundStyle(theme.pendingText)
-                        .padding(.horizontal, 29)
-                        .padding(.vertical, 32)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 8)
                         .accessibilityHidden(true)
                 }
                 TextEditor(text: $text)
@@ -94,17 +112,15 @@ struct BigTextView: View {
                     .foregroundStyle(theme.text)
                     .scrollContentBackground(.hidden)
                     .focused($isTyping)
-                    .padding(24)
                     .accessibilityLabel(tr("טקסט גדול", "Big text"))
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
     }
 
-    private var controls: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            // Clear is disabled once the text is gone, so Restore takes its
-            // place: a third button would add a grid row, and with the
-            // keyboard up that row comes out of the editor.
+    private var editingControls: some View {
+        HStack(spacing: 12) {
             if let previous = clearedText, text.isEmpty {
                 Button {
                     text = previous
@@ -112,7 +128,6 @@ struct BigTextView: View {
                     isTyping = true
                 } label: {
                     Label(tr("שחזור", "Restore"), systemImage: "arrow.uturn.backward")
-                        .frame(maxWidth: .infinity)
                 }
                 .accessibilityIdentifier("bigTextRestore")
                 .accessibilityShowsLargeContentViewer()
@@ -127,7 +142,6 @@ struct BigTextView: View {
                     }
                 } label: {
                     Label(tr("ניקוי", "Clear"), systemImage: "eraser")
-                        .frame(maxWidth: .infinity)
                 }
                 .accessibilityIdentifier("bigTextClear")
                 .accessibilityShowsLargeContentViewer()
@@ -139,18 +153,20 @@ struct BigTextView: View {
                 isTyping = !isFlipped
             } label: {
                 Label(isFlipped ? tr("חזרה", "Back") : tr("היפוך", "Flip"), systemImage: "arrow.up.arrow.down")
-                    .frame(maxWidth: .infinity)
             }
             .accessibilityShowsLargeContentViewer()
             .disabled(isEmpty)
-            .accessibilityHint(tr("הופך את הטקסט כדי שמי שיושב מולכם יוכל לקרוא אותו", "Flips the text so the person sitting across from you can read it"))
+            .accessibilityHint(isFlipped ? "" : tr("הופך את הטקסט כדי שמי שיושב מולכם יוכל לקרוא אותו", "Flips the text so the person sitting across from you can read it"))
+        }
+    }
 
+    private var speakingAndCloseControls: some View {
+        HStack(spacing: 12) {
             if canSpeak {
                 Button {
                     onSpeak(text)
                 } label: {
                     Label(tr("השמעה", "Speak"), systemImage: "speaker.wave.3.fill")
-                        .frame(maxWidth: .infinity)
                 }
                 .accessibilityShowsLargeContentViewer()
                 .disabled(isEmpty)
@@ -160,18 +176,20 @@ struct BigTextView: View {
                 dismiss()
             } label: {
                 Label(tr("סגירה", "Close"), systemImage: "xmark")
-                    .frame(maxWidth: .infinity)
             }
             .accessibilityShowsLargeContentViewer()
         }
-        .labelStyle(.titleAndIcon)
+    }
+
+    private var controls: some View {
+        let singleRow = compactHeight || horizontalSizeClass == .regular
+        let layout = singleRow ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 12))
+        return layout {
+            editingControls
+            speakingAndCloseControls
+        }
+        .labelStyle(BigTextActionLabel())
         .font(.headline)
-        // Each name is one word in every language. On a 375-point phone
-        // at the largest sizes the Hebrew "Speak" broke before its last
-        // letter beside its icon; a word shrinks a little instead, as on
-        // the caption bar.
-        .lineLimit(1)
-        .minimumScaleFactor(0.6)
         .buttonStyle(.bordered)
         .controlSize(.large)
         .tint(theme.chrome)
@@ -182,6 +200,24 @@ struct BigTextView: View {
         // a long press shows a button's name in large type. The words
         // themselves are already larger than any text size.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, singleRow ? 8 : 16)
+    }
+}
+
+private struct BigTextActionLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                configuration.icon
+                configuration.title
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            configuration.title
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity)
     }
 }

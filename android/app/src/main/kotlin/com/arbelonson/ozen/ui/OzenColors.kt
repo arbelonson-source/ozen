@@ -135,10 +135,10 @@ object OzenColors {
     internal val DarkHighContrast = Dark.copy(
         primary = Color(0xFFD3E2FF),
         onPrimary = Color(0xFF000000),
-        primaryContainer = Color(0xFF2B5BB5),
+        primaryContainer = Color(0xFF234F9F),
         onPrimaryContainer = Color(0xFFFFFFFF),
         secondary = Color(0xFFDCE4F3),
-        secondaryContainer = Color(0xFF4A5670),
+        secondaryContainer = Color(0xFF414F68),
         onSecondaryContainer = Color(0xFFFFFFFF),
         background = Color(0xFF000000),
         onBackground = Color(0xFFFFFFFF),

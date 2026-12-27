@@ -1215,7 +1215,8 @@ public final class LiveCaptionViewModel {
         await setWhisperModel(fitted)
     }
 
-    public func completeOnboarding() {
+    public func completeOnboarding(microphoneDenied: Bool = false) {
+        if microphoneDenied { hasHandledLaunch = true }
         settings.hasCompletedOnboarding = true
         persist()
     }

@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,13 +22,16 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -84,15 +89,23 @@ internal fun MicPickerScreen(
     var refused by rememberSaveable { mutableStateOf<String?>(null) }
     var refusedUid by rememberSaveable { mutableStateOf<String?>(null) }
     val phoneSound = PhoneSound.isPhoneSound(selected?.uid)
+    val largeText = LocalDensity.current.fontScale > LARGEST_ORDINARY_FONT_SCALE
     LaunchedEffect(Unit) { onRefresh() }
     SettingsPageFrame(
         tr("בחירת מיקרופון", "Choose microphone"),
         onClose = onClose,
         closeLabel = tr("סגירה", "Close"),
         actions = {
-            TextButton(onClick = onRefresh) {
-                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
-                Text(tr("רענון", "Refresh"))
+            val refresh = tr("רענון", "Refresh")
+            if (largeText) {
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = refresh)
+                }
+            } else {
+                TextButton(onClick = onRefresh) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
+                    Text(refresh)
+                }
             }
         },
     ) {
@@ -104,33 +117,64 @@ internal fun MicPickerScreen(
             )
         } else {
             SectionHeader(tr("מיקרופונים זמינים", "Available microphones"))
-            SettingsGroup(modifier = Modifier.selectableGroup(), dividerInset = 56.dp) {
-                for (input in MicPickerText.rows(inputs, selected)) {
+            val rows = MicPickerText.rows(inputs, selected)
+            val marked = rows.firstOrNull { it.uid == selected?.uid }
+            SettingsGroup(modifier = Modifier.selectableGroup(), dividerInset = if (largeText) 16.dp else 56.dp) {
+                for (input in rows) {
                     item {
                         val title = MicPickerText.title(input)
-                        ChoiceRow(title, inputSummary(input), selected = input.uid == selected?.uid, icon = inputIcon(input)) {
+                        ChoiceRow(
+                            title,
+                            inputSummary(input),
+                            selected = input.uid == marked?.uid,
+                            icon = if (largeText) null else inputIcon(input),
+                        ) {
                             refused = if (onChoose(input)) null else title
                             refusedUid = input.uid
                         }
                     }
                 }
             }
-            for (notice in MicPickerText.notices(MicPickerText.refusal(refused, refusedUid, selected), phoneSoundStopped, routedElsewhere)) {
-                Text(
-                    notice,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                )
+            val failure = MicPickerText.refusal(refused, refusedUid, marked)
+            val notices = if (failure != null && marked == null) {
+                listOf(tr("הטלפון לא עבר ל־״%1״. נסו לחבר אותו מחדש.", "The phone did not switch to “%1”. Try reconnecting it.", listOf(failure))) +
+                    MicPickerText.notices(null, phoneSoundStopped, routedElsewhere)
+            } else {
+                MicPickerText.notices(failure, phoneSoundStopped, routedElsewhere)
             }
-            Footnote(MicPickerText.listNote(listening, phoneSound))
+            if (notices.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (notice in notices) {
+                            Text(
+                                notice,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
+                    }
+                }
+            }
+            if (marked != null) Footnote(MicPickerText.listNote(listening, phoneSound))
         }
 
         SectionHeader(tr("עוצמת קליטה", "Input level"))
         SettingsGroup {
-            item { Row(modifier = Modifier.fillMaxWidth().padding(16.dp)) { LevelMeter(level, listening) } }
+            item {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (listening) {
+                        key(selected?.uid) { LevelMeter(level, active = true) }
+                    }
+                    Text(
+                        MicPickerText.meterNote(listening, phoneSound),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
-        Footnote(MicPickerText.meterNote(listening, phoneSound))
 
         SectionHeader(tr("טיפים", "Tips"))
         SettingsGroup {
@@ -157,7 +201,9 @@ private fun Tip(icon: ImageVector, text: String) {
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        if (LocalDensity.current.fontScale <= LARGEST_ORDINARY_FONT_SCALE) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        }
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
     }
 }

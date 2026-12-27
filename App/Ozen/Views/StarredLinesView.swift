@@ -1,6 +1,62 @@
+import CoreTransferable
 import SwiftUI
 import UIKit
 import OzenKit
+
+nonisolated struct StarredLinesContent: Sendable {
+    struct Section: Identifiable, Sendable {
+        var group: StarredConversation
+        let slots: SpeakerColorSlots
+        var id: UUID { group.id }
+    }
+
+    private(set) var sections: [Section]
+
+    init(_ lines: [StarredLine]) {
+        sections = StarredConversation.grouping(lines).map { group in
+            let slots = SpeakerColorSlots(group.lines.map { (clusterID: $0.segment.speakerClusterID, name: $0.segment.speakerName) })
+            return Section(group: group, slots: slots)
+        }
+    }
+
+    mutating func remove(_ line: StarredLine) {
+        guard let index = sections.firstIndex(where: { $0.id == line.sessionID }) else { return }
+        sections[index].group.lines.removeAll { $0.id == line.id }
+        if sections[index].group.lines.isEmpty { sections.remove(at: index) }
+    }
+
+    static func caption(_ line: StarredLine) -> SavedSegment {
+        var segment = line.segment
+        segment.isStarred = false
+        if let name = segment.speakerName,
+           name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || TranscriptSessionSummary.isGenericLabel(name) {
+            segment.speakerName = nil
+        }
+        return segment
+    }
+
+    func exportedText(marksUncertain: Bool) -> String {
+        TranscriptHistoryStore.exportStarredText(
+            sections.flatMap { $0.group.lines },
+            utcOffsetAt: { TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: $0)) },
+            marksUncertain: marksUncertain
+        )
+    }
+}
+
+// Only format the full transcript once the share sheet asks for the text.
+private struct StarredLinesExport: Transferable, Sendable {
+    let content: StarredLinesContent
+    let marksUncertain: Bool
+
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(exporting: { (export: StarredLinesExport) in
+            await Task.detached(priority: .userInitiated) {
+                export.content.exportedText(marksUncertain: export.marksUncertain)
+            }.value
+        })
+    }
+}
 
 /// Every starred line from every saved conversation, newest first: the
 /// quick way back to "what did the doctor say about the pills".
@@ -9,7 +65,7 @@ struct StarredLinesView: View {
     let viewModel: LiveCaptionViewModel
     /// Something in saved history changed here (a deletion, a new name).
     let onHistoryChanged: () -> Void
-    @State private var lines: [StarredLine] = []
+    @State private var content = StarredLinesContent([])
     @State private var hasLoaded = false
     @State private var starRefused = false
     /// Reads can finish out of order: only the newest is shown, or an older
@@ -22,15 +78,14 @@ struct StarredLinesView: View {
     var body: some View {
         Group {
             if !hasLoaded {
-                ProgressView()
-            } else if lines.isEmpty {
+                ProgressView(tr("רק רגע", "Just a moment"))
+            } else if content.sections.isEmpty {
                 ContentUnavailableView(tr("אין שורות מסומנות", "No starred lines"), systemImage: "star", description: Text(tr("לחיצה ארוכה על שורה בזמן השיחה מסמנת אותה כחשובה.", "Press and hold a line during the conversation to mark it as important.")))
             } else {
                 List {
-                    ForEach(StarredConversation.grouping(lines)) { group in
+                    ForEach(content.sections) { section in
                         Section {
-                            let slots = SpeakerColorSlots(group.lines.map { (clusterID: $0.segment.speakerClusterID, name: $0.segment.speakerName) })
-                            ForEach(group.lines) { line in
+                            ForEach(section.group.lines) { line in
                                 NavigationLink {
                                     HistoryDetailView(viewModel: viewModel, sessionID: line.sessionID, initialLineID: line.id) {
                                         // Deleted from inside: both lists drop it.
@@ -38,46 +93,9 @@ struct StarredLinesView: View {
                                         onHistoryChanged()
                                     }
                                 } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 6) {
-                                            Text(Date(timeIntervalSince1970: line.segment.startTimestamp).formatted(inAppLanguage: .omitted, time: .shortened, utcOffsetSeconds: line.utcOffsetSeconds(at: line.segment.startTimestamp)))
-                                                .font(.caption2.monospacedDigit())
-                                                .foregroundStyle(.secondary)
-                                            if let name = line.segment.speakerName, !TranscriptSessionSummary.isGenericLabel(name) {
-                                                Text(name)
-                                                    .font(.caption.weight(.semibold))
-                                                    .foregroundStyle(SpeakerColor.color(forClusterID: line.segment.speakerClusterID, speakerName: name, slots: slots, on: colorScheme))
-                                            }
-                                        }
-                                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                            if viewModel.display.markUncertainLines && line.isUncertain {
-                                                Image(systemName: "questionmark.circle")
-                                                    .foregroundStyle(.secondary)
-                                                    .accessibilityLabel(tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. "))
-                                            }
-                                            Text(
-                                                caption: CaptionLayout.displayText(line.segment.text, languageCode: line.languageCode(orCurrent: viewModel.settings.languageCode)),
-                                                emphasizingNumbers: viewModel.display.emphasizeNumbers,
-                                                languageCode: line.languageCode(orCurrent: viewModel.settings.languageCode),
-                                                size: lineSize,
-                                                numberColor: nil
-                                            )
-                                                .font(.system(size: lineSize))
-                                        }
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(line.segment.text, languageCode: line.languageCode(orCurrent: viewModel.settings.languageCode)) ? .rightToLeft : .leftToRight)
-                                    .accessibilityElement(children: .ignore)
-                                    .accessibilityLabel(Text(CaptionSpeechText.label(
-                                        whole: SavedLineSpeech.label(
-                                            for: line.segment,
-                                            time: Date(timeIntervalSince1970: line.segment.startTimestamp).formatted(inAppLanguage: .omitted, time: .shortened, utcOffsetSeconds: line.utcOffsetSeconds(at: line.segment.startTimestamp)),
-                                            uncertain: viewModel.display.markUncertainLines && line.isUncertain
-                                        ),
-                                        endingWith: line.segment.text,
-                                        languageCode: line.languageCode(orCurrent: viewModel.settings.languageCode)
-                                    )))
+                                    caption(line, slots: section.slots)
                                 }
+                                .accessibilityHint(tr("מעבר לשורה בשיחה", "Jump to this line in the conversation"))
                                 .contextMenu {
                                     copyButton(line.segment.text)
                                     unstarButton(line)
@@ -88,7 +106,7 @@ struct StarredLinesView: View {
                                 }
                             }
                         } header: {
-                            heading(group)
+                            heading(section.group)
                         }
                     }
                 }
@@ -98,15 +116,13 @@ struct StarredLinesView: View {
         .navigationTitle(tr("שורות מסומנות", "Starred lines"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !lines.isEmpty {
+            if !content.sections.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
+                    let subject = tr("שורות מסומנות מתוך אוזן", "Starred lines from Ozen")
                     ShareLink(
-                        item: TranscriptHistoryStore.exportStarredText(
-                            lines,
-                            utcOffsetAt: { TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: $0)) },
-                            marksUncertain: viewModel.display.markUncertainLines
-                        ),
-                        subject: Text(tr("שורות מסומנות מתוך אוזן", "Starred lines from Ozen"))
+                        item: StarredLinesExport(content: content, marksUncertain: viewModel.display.markUncertainLines),
+                        subject: Text(subject),
+                        preview: SharePreview(subject)
                     ) {
                         Label(tr("שיתוף", "Share"), systemImage: "square.and.arrow.up")
                     }
@@ -115,6 +131,63 @@ struct StarredLinesView: View {
         }
         .task { await load() }
         .starNotChangedAlert(isPresented: $starRefused)
+    }
+
+    private func caption(_ line: StarredLine, slots: SpeakerColorSlots) -> some View {
+        let segment = StarredLinesContent.caption(line)
+        let language = line.languageCode(orCurrent: viewModel.settings.languageCode)
+        let uncertain = viewModel.display.markUncertainLines && line.isUncertain
+        let time = Date(timeIntervalSince1970: segment.startTimestamp).formatted(
+            inAppLanguage: .omitted, time: .shortened, utcOffsetSeconds: line.utcOffsetSeconds(at: segment.startTimestamp)
+        )
+        return VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    metadata(time, segment: segment, slots: slots)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    metadata(time, segment: segment, slots: slots)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if uncertain {
+                    Image(systemName: "questionmark.circle")
+                        .foregroundStyle(.secondary)
+                }
+                Text(
+                    caption: CaptionLayout.displayText(segment.text, languageCode: language),
+                    emphasizingNumbers: viewModel.display.emphasizeNumbers,
+                    languageCode: language,
+                    size: lineSize,
+                    numberColor: nil
+                )
+                .font(.system(size: lineSize))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.vertical, 4)
+        .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(segment.text, languageCode: language) ? .rightToLeft : .leftToRight)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(CaptionSpeechText.label(
+            whole: SavedLineSpeech.label(for: segment, time: time, uncertain: uncertain),
+            endingWith: segment.text,
+            languageCode: language
+        )))
+    }
+
+    @ViewBuilder
+    private func metadata(_ time: String, segment: SavedSegment, slots: SpeakerColorSlots) -> some View {
+        Text(time)
+            .font(.subheadline.monospacedDigit())
+            .foregroundStyle(.secondary)
+        if let name = segment.speakerName {
+            Text(name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: name, slots: slots, on: colorScheme))
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func copyButton(_ text: String) -> some View {
@@ -127,19 +200,22 @@ struct StarredLinesView: View {
 
     /// A named conversation's heading says its name over its day and time,
     /// read as one heading.
-    @ViewBuilder
     private func heading(_ group: StarredConversation) -> some View {
-        if let title = group.title {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .fontWeight(.semibold)
-                Text(HistoryDays.heading(startedAt: group.startedAt, utcOffsetSeconds: group.lines.first?.utcOffsetSeconds))
+        let day = HistoryDays.heading(startedAt: group.startedAt, utcOffsetSeconds: group.lines.first?.utcOffsetSeconds)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(group.title ?? day)
+                .font(.headline)
+                .foregroundStyle(.primary)
+            if group.title != nil {
+                Text(day)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-        } else {
-            Text(HistoryDays.heading(startedAt: group.startedAt, utcOffsetSeconds: group.lines.first?.utcOffsetSeconds))
         }
+        .textCase(nil)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     /// The star can come off from here too: only Copy was offered, and
@@ -148,7 +224,7 @@ struct StarredLinesView: View {
         Button {
             // Off the list at once, so it can't be asked again (which would put
             // the star back); the read after brings it back if the star stayed.
-            lines.removeAll { $0.id == line.id }
+            content.remove(line)
             if viewModel.toggleStarInHistory(sessionID: line.sessionID, segmentID: line.id, to: false) {
                 Announcement.post(tr("הסימון הוסר", "Star removed"))
             } else {
@@ -165,9 +241,9 @@ struct StarredLinesView: View {
         reads += 1
         let read = reads
         let store = viewModel.historyStore
-        let found = await Task.detached(priority: .userInitiated) { store.starredLines() }.value
+        let found = await Task.detached(priority: .userInitiated) { StarredLinesContent(store.starredLines()) }.value
         guard read == reads else { return }
-        lines = found
+        content = found
         hasLoaded = true
     }
 }
