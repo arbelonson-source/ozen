@@ -39,6 +39,7 @@ struct LiveCaptionView: View {
     /// hid mid-walk took the focus with it.
     @State private var hardwareKeyboardConnected = HardwareKeyboard.isConnected
     @State private var controlBarHeight: CGFloat = 96
+    @Namespace private var barGlass
     @State private var barWidth: CGFloat = 0
     /// Where the captions and the buttons sit while the phone is half
     /// folded, so no line runs across the fold (see `FoldSplit`).
@@ -202,14 +203,35 @@ struct LiveCaptionView: View {
     /// keyword highlight or a colored number scrolling through here fades
     /// to true transparency instead of washing out toward the background's
     /// own color.
-    private var topScrollFadeMask: some View {
+    ///
+    /// On iOS 26 the lines fade out under the control bar too, as the
+    /// system's own bars do there: the bar covers them, but around its
+    /// rounded ends and under it whole words still stood at the edge of the
+    /// screen. The newest line rests above the bar and never fades.
+    private func scrollFadeMask(top: Bool) -> some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: verticalSizeClass == .compact ? 16 : 90)
+                .frame(height: top ? (verticalSizeClass == .compact ? 16 : 90) : 0)
             Color.black
+            if fadesUnderBar {
+                let reserved = reservedBottomSpace
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: min(Self.underBarFade, reserved))
+                Color.clear
+                    .frame(height: max(0, reserved - Self.underBarFade))
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(edges: .top)
+    }
+
+    private static let underBarFade: CGFloat = 40
+
+    /// Not where the bar is drawn solid: Increase Contrast and Reduce
+    /// Transparency ask for a plain edge.
+    private var fadesUnderBar: Bool {
+        guard #available(iOS 26.0, *) else { return false }
+        return !solidControls && foldSplit == nil
     }
 
     /// The banners' strip on a screen `screen` points tall (see `BannerStrip`).
@@ -275,7 +297,7 @@ struct LiveCaptionView: View {
                     transcript
                         .simultaneousGesture(pinchToResize)
                         .mask {
-                            if strip > 0 || viewModel.segments.isEmpty { Color.black } else { topScrollFadeMask }
+                            if viewModel.segments.isEmpty { Color.black } else { scrollFadeMask(top: strip <= 0) }
                         }
                 }
             }
@@ -2000,6 +2022,7 @@ struct LiveCaptionView: View {
                 }
                 .ozenGlassButton(prominent: true)
                 .tint(statusButtonFill(current))
+                .ozenGlassFlows("status", in: barGlass)
                 .accessibilityLabel(current.actionLabel ?? current.title)
                 .accessibilityValue(current.actionLabel == nil ? failureReason(current) : current.title)
                 .accessibilityHint(failureReason(current).isEmpty ? current.stateDetail ?? "" : "")
@@ -2019,6 +2042,8 @@ struct LiveCaptionView: View {
         // frame (the tap point of a standard tap) took in the explanation.
         .accessibilityElement(children: .contain)
         .frame(maxWidth: .infinity)
+        // Only when the button comes or goes. Its words change at once.
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: current.action == .none)
     }
 
     private func failureReason(_ current: PhasePresentation) -> String {

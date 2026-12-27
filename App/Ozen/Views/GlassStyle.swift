@@ -137,6 +137,25 @@ private struct OzenGlassButton: ViewModifier {
     }
 }
 
+private struct OzenGlassFlow: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID
+    var preference = GlassPreference()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), !reduceMotion, !preference.needsSolidBackground {
+            content.glassEffectID(id, in: namespace)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 extension View {
     func ozenGlass(in shape: some Shape, interactive: Bool = false, fallback: Material = .ultraThinMaterial) -> some View {
         modifier(OzenGlassSurface(shape: shape, interactive: interactive, fallback: fallback))
@@ -144,6 +163,12 @@ extension View {
 
     func ozenGlassButton(prominent: Bool = false) -> some View {
         modifier(OzenGlassButton(prominent: prominent))
+    }
+
+    /// On iOS 26, glass that comes and goes inside an `OzenGlassGroup` flows
+    /// out of the glass around it and back into it, rather than popping.
+    func ozenGlassFlows(_ id: String, in namespace: Namespace.ID) -> some View {
+        modifier(OzenGlassFlow(id: id, namespace: namespace))
     }
 
     @ViewBuilder
