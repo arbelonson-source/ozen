@@ -13,6 +13,7 @@ struct OnboardingView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .body) private var phoneBodySize: Double = 17
 
     private enum Step: CaseIterable {
         case welcome, howItWorks, language, engine, model, microphone, name, ready
@@ -94,6 +95,9 @@ struct OnboardingView: View {
         }
         .disabled(finishing)
         .background(Color(.systemBackground))
+        .onChange(of: phoneBodySize, initial: true) { _, size in
+            viewModel.phoneBodySize = size
+        }
         .task(id: storageRequest) { await checkModelStorage() }
         // Only the caption screen carries out Siri and Shortcut requests.
         // One made during these pages would otherwise wait and happen when
