@@ -86,6 +86,23 @@ class CaptionPipelineUnexpectedErrorTest {
     }
 
     @Test
+    fun `an error while the speech model loads does not leave the next start waiting for that load`() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, guarded) = guardedPipeline(engine)
+        engine.duringPrepare = { throw OutOfMemoryError("the model did not fit") }
+        guarded.launch { pipeline.start(AppSettings.default) }
+        assertTrue(eventually { engine.prepareCount == 1 })
+        advanceUntilIdle()
+
+        engine.duringPrepare = null
+        guarded.launch {
+            pipeline.stop()
+            pipeline.start(AppSettings.default)
+        }
+        assertTrue(eventually { pipeline.phase == PipelinePhase.Listening })
+    }
+
+    @Test
     fun `sound alerts listening alone are retried by the sound retries`() = runTest {
         val detector = FakeSoundDetector()
         val audio = FakeAudioCapturer().apply { requiresPreparedSession = true }

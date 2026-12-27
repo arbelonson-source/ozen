@@ -1224,26 +1224,29 @@ class CaptionPipeline(
         // download that began on Wi-Fi went on over the phone plan when
         // Wi-Fi dropped between two of the model's files.
         engine.setCellularDownloadAllowed(allowCellular)
-        val availability = engine.prepare(settings.languageCode) { progress ->
-            scope.launch {
-                // Abandoned, with a later start waiting for it to finish.
-                if (runID != run && showToWaitingStart(progress)) return@launch
-                val current = phase
-                if (runID != run || current !is PipelinePhase.PreparingEngine) return@launch
-                val time = now()
-                if (!progress.isNews(current.progress, progressShownAt, time)) return@launch
-                progressShownAt = time
-                phase = PipelinePhase.PreparingEngine(progress)
-                trackDownload(progress, time)
+        val availability = try {
+            engine.prepare(settings.languageCode) { progress ->
+                scope.launch {
+                    // Abandoned, with a later start waiting for it to finish.
+                    if (runID != run && showToWaitingStart(progress)) return@launch
+                    val current = phase
+                    if (runID != run || current !is PipelinePhase.PreparingEngine) return@launch
+                    val time = now()
+                    if (!progress.isNews(current.progress, progressShownAt, time)) return@launch
+                    progressShownAt = time
+                    phase = PipelinePhase.PreparingEngine(progress)
+                    trackDownload(progress, time)
+                }
             }
-        }
-        slowLoad?.cancel()
-        if (loadsModelOnPhone) {
-            isPreparingEngine = false
-            preparing = null
-            val waiting = preparationWaiters.toList()
-            preparationWaiters.clear()
-            waiting.forEach { it.complete(Unit) }
+        } finally {
+            slowLoad?.cancel()
+            if (loadsModelOnPhone) {
+                isPreparingEngine = false
+                preparing = null
+                val waiting = preparationWaiters.toList()
+                preparationWaiters.clear()
+                waiting.forEach { it.complete(Unit) }
+            }
         }
         if (runID != run) return abandon(earlyFan)
         if (availability is EngineAvailability.Unavailable) {
