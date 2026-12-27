@@ -1469,9 +1469,11 @@ class CaptionSession(
     private fun readBattery(intent: Intent) {
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val pluggedIn = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        CaptionState.onCharger(pluggedIn)
         batteryWatch.reading(
             level = level.takeIf { it >= 0 && scale > 0 }?.let { it.toFloat() / scale },
-            pluggedIn = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0,
+            pluggedIn = pluggedIn,
             listening = microphoneOn,
         )
     }
@@ -2029,9 +2031,9 @@ class CaptionSession(
     }
 
     /**
-     * Separate prints per recording, not one average, as on the iPhone: on
-     * the Hebrew speaker bench three separate short prints named the right
-     * person 84% of the time against 71% for the same audio averaged.
+     * Separate prints per recording, not one average, as on the iPhone: a
+     * voice recorded in two places gives two different prints, and their
+     * average matches neither as well as its own.
      */
     override suspend fun addRecordings(recordings: List<Uri>): RecordingImport.Result {
         val targets = recordingTargets()

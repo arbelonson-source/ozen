@@ -3,6 +3,8 @@ import Testing
 @testable import OzenKit
 import OzenPlatform
 import Foundation
+import SwiftUI
+import UIKit
 
 // Runs only via `xcodebuild test` on a macOS CI runner (needs the real app
 // target). The fakes (FakeAudioCapturer, FakeEngine, FakeEmbedder) come
@@ -854,7 +856,7 @@ struct LiveCaptionViewModelAlertTests {
     }
 
     @Test("keyword alerts round-trip through settings and reach the pipeline without a restart; adding a listed word switches it back on")
-    func keywordAlertsCRUD() async {
+    func keywordAlertsCRUD() async throws {
         let store = SettingsStore(fileURL: temporaryURL("vm").appendingPathExtension("json"))
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder())
@@ -863,7 +865,7 @@ struct LiveCaptionViewModelAlertTests {
 
         viewModel.addKeywordAlert(phrase: " סבתא ")
         viewModel.addKeywordAlert(phrase: "סבתא")   // duplicate, ignored
-        #expect(viewModel.keywordAlerts.count == 1)
+        try #require(viewModel.keywordAlerts.count == 1)
         #expect(store.load().keywordAlerts.first?.phrase == "סבתא")
         #expect(viewModel.stats.engineRestarts == 0)
 
@@ -1287,6 +1289,33 @@ struct LiveCaptionViewModelOnboardingTests {
         return (LiveCaptionViewModel(settingsStore: SettingsStore(fileURL: file), pipeline: pipeline), file)
     }
 
+    @Test("The walkthrough follows text size changes before the caption screen opens")
+    func walkthroughTracksDynamicType() async throws {
+        let (viewModel, _) = makeViewModel()
+        viewModel.phoneBodySize = 53
+        let walkthrough = OnboardingView(viewModel: viewModel)
+        let host = UIHostingController(rootView: walkthrough.environment(\.dynamicTypeSize, .large))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
+        let wasAwake = UIApplication.shared.isIdleTimerDisabled
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            UIApplication.shared.isIdleTimerDisabled = wasAwake
+        }
+        window.rootViewController = host
+        window.isHidden = false
+        try #require(await eventually { viewModel.display.fontSize == DisplayPreferences.usualFontSize })
+
+        host.rootView = walkthrough.environment(\.dynamicTypeSize, .accessibility5)
+        try #require(await eventually { viewModel.display.fontSize == DisplayPreferences.maximumFontSize })
+        #expect(!viewModel.display.fontSizeChosen)
+
+        viewModel.display.fontSize = 40
+        host.rootView = walkthrough.environment(\.dynamicTypeSize, .large)
+        try #require(await eventually { viewModel.phoneBodySize == 17 })
+        #expect(viewModel.display.fontSize == 40)
+    }
+
     @Test("a fresh install shows onboarding; finishing it is remembered on disk")
     func onboardingPersists() {
         let (viewModel, file) = makeViewModel()
@@ -1359,6 +1388,17 @@ struct LiveCaptionViewModelOnboardingTests {
         viewModel.completeOnboarding()
         #expect(viewModel.takeFirstAppearance())
         #expect(viewModel.takeFirstAppearance() == false)
+    }
+
+    @Test("Done after denying the microphone opens captions without auto-starting")
+    func deniedWalkthroughWaitsForStart() {
+        let (viewModel, _) = makeViewModel()
+        viewModel.completeOnboarding(microphoneDenied: true)
+        #expect(viewModel.hasCompletedOnboarding)
+        #expect(!viewModel.takeFirstAppearance())
+        viewModel.showOnboardingAgain()
+        viewModel.completeOnboarding()
+        #expect(viewModel.takeFirstAppearance())
     }
 
     @Test("a Siri start / stop drives the pipeline like the buttons do")

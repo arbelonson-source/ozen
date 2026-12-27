@@ -10,6 +10,7 @@ object CaptionColours {
         val pendingAlpha: Double,
         val numberText: Rgb,
         val chrome: Rgb,
+        val isLight: Boolean = false,
     )
 
     fun hex(value: Int): Rgb = Rgb(((value shr 16) and 0xFF) / 255.0, ((value shr 8) and 0xFF) / 255.0, (value and 0xFF) / 255.0)
@@ -18,14 +19,20 @@ object CaptionColours {
     val black = Rgb(0.0, 0.0, 0.0)
     val yellow = Rgb(1.0, 0.88, 0.2)
     val deepBlue = Rgb(0.0, 0.25, 0.7)
+    private val mist = hex(0xECFAFF)
+    private val ink = hex(0x30271E)
 
     val darkLook = Look(black, white, white, 0.78, yellow, white)
     val highContrastLook = Look(black, yellow, yellow, 0.85, white, yellow)
-    val lightLook = Look(white, black, black, 0.7, deepBlue, black)
+    val lightLook = Look(white, black, black, 0.7, deepBlue, black, isLight = true)
+    val oceanLook = Look(hex(0x071C2C), mist, mist, 0.78, hex(0x5EEAD4), mist)
+    val paperLook = Look(hex(0xFFF8EB), ink, ink, 0.80, hex(0x893909), ink, isLight = true)
 
     fun look(theme: DisplayPreferences.Theme): Look = when (theme) {
         DisplayPreferences.Theme.HighContrast -> highContrastLook
         DisplayPreferences.Theme.Light -> lightLook
+        DisplayPreferences.Theme.Ocean -> oceanLook
+        DisplayPreferences.Theme.Paper -> paperLook
         DisplayPreferences.Theme.Dark, DisplayPreferences.Theme.MatchPhone -> darkLook
     }
 

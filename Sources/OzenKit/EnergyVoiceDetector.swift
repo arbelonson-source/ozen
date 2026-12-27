@@ -170,10 +170,26 @@ public struct EnergyVoiceDetector: Sendable {
         return speech
     }
 
+    /// Before the floor settles, a steady room may look like speech.
+    /// Reconsider the lead-in only on a sharp rise above its loudest part.
+    func roomBeforeRise(samples: Int) -> Float? {
+        var left = samples
+        var sum: Float = 0
+        var high: Float = 0
+        for previous in recentLevels.dropLast().reversed() {
+            high = max(high, previous.level)
+            guard high <= maximumNoiseFloor, lastLevel >= high * noiseFloorRatio * noiseFloorRatio else { return nil }
+            sum += previous.level * Float(min(left, previous.samples))
+            left -= previous.samples
+            if left <= 0 { return high <= sum / Float(samples) * noiseFloorRatio ? high * noiseFloorRatio : nil }
+        }
+        return nil
+    }
+
     /// Locate the start inside a chunk already classified as speech.
     /// Scan 10 ms at a time without updating the room's noise estimate.
-    func speechOffset(in samples: [Float], frame: Int) -> Int {
-        let level = threshold
+    func speechOffset(in samples: [Float], frame: Int, above room: Float? = nil) -> Int {
+        let level = room ?? threshold
         var peak = level
         for start in stride(from: 0, to: samples.count, by: frame) {
             let part = samples[start..<min(start + frame, samples.count)]

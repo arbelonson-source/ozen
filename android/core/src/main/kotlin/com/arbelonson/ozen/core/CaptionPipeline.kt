@@ -974,6 +974,16 @@ class CaptionPipeline(
      */
     private var waitingShown: EnginePreparationProgress? = null
     private var stopCount = 0
+
+    /**
+     * Counts [restart] calls and what else replaces one (the model taking
+     * over, settings changed while paused): a restart still asking what
+     * covers for the model gives way to the newer one.
+     */
+    private var restartCount = 0
+
+    /** Counts [pause] calls: one asked while a restart was still asking what covers for the model wins, also over a voice sample after it. */
+    private var pauseCount = 0
     private var recovery: AutoRecoveryPolicy = recovery.copy()
 
     /** Notices capture that died while the screen still says "listening". */
@@ -1232,7 +1242,7 @@ class CaptionPipeline(
                 if (refuseDownload(megabytes, allowCellular)) return
             }
             if (starterCoversFirstDownload && !starterGivenUp && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit) {
-                if (coverDownloadWithStarter(settings, neededMegabytes, run)) return
+                if (coverDownloadWithStarter(settings, megabytes, neededMegabytes, run)) return
                 allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
                 if (refuseDownload(megabytes, allowCellular)) return
             }
@@ -1479,6 +1489,8 @@ class CaptionPipeline(
         forgetCloudWaitRestart()
         soundsOnlyAskedDuringCall = false
         starterGivenUp = false
+        starterCutOff = false
+        connectionBackDuringStarter = false
         if (starterCover && waitingModelJob == null) preparing?.engine?.let { starting -> scope.launch { starting.cancelDownload() } }
         starterCover = false
         endWaitingModel()
@@ -1645,6 +1657,7 @@ class CaptionPipeline(
 
     fun pause() {
         if (!phase.isListening) return
+        pauseCount += 1
         listeningSince = null
         saveFitMeasurements()
         tearDownSession()
@@ -1730,10 +1743,15 @@ class CaptionPipeline(
      * address or code, the engine, a model). The phone's model covering
      * for the computer or the cloud is let go, so resuming tries what she
      * chose now: kept, the cover carried on and its recheck kept trying
-     * the address from before the change, never switching over.
+     * the address from before the change, never switching over. A restart
+     * held for a voice sample's end predates the change and is let go too:
+     * kept, the recording's end started captions in the old language.
      */
     fun settingsChangedWhilePaused() {
-        if (phase != PipelinePhase.Paused || !isCoveringForCloud) return
+        if (phase != PipelinePhase.Paused) return
+        restartCount += 1
+        restartAfterRecording = null
+        if (!isCoveringForCloud) return
         isCoveringForCloud = false
         nextStartCoversCloud = false
         coverReason = null
@@ -1752,6 +1770,8 @@ class CaptionPipeline(
      * shouldn't wipe what was already read.
      */
     suspend fun restart(settings: AppSettings) {
+        restartCount += 1
+        val mine = restartCount
         forgetCloudWaitRestart()
         // A voice sample holds the microphone: tearing the session down cut
         // it short, and `start` then refused to run, leaving captions idle
@@ -1762,10 +1782,78 @@ class CaptionPipeline(
         }
         cancelScheduledRetry()
         recovery.reset()
+        val stops = stopCount
+        val pauses = pauseCount
+        val pausedBefore = phase == PipelinePhase.Paused
+        // The request is what the cover covers for from now on: the model
+        // getting ready while the cover is asked takes over in the new
+        // language, and a switch changed meanwhile (sound alerts, mobile
+        // data downloads) lands in it instead of being undone afterwards.
+        val asks = coversSameModel(settings)
+        var covers = false
+        if (asks) {
+            coveredSettings = settings.copy()
+            covers = coverThroughRestart(settings)
+        }
+        // What happened while the cover was asked wins: a stop, a newer
+        // restart (the model taking over and settings changed while paused
+        // among them), a pause (the notification's Stop, also when a voice
+        // sample follows it), or a voice sample that took the microphone,
+        // which runs this restart once it ends.
+        if (stopCount != stops || restartCount != mine) return
+        val requested = if (asks) coveredSettings?.copy() ?: settings else settings
+        if (phase == PipelinePhase.Paused && pauseCount != pauses) return
+        if (isRecordingVoice) {
+            restartAfterRecording = requested.copy()
+            return
+        }
+        if (phase == PipelinePhase.Paused && !pausedBefore) return
         tearDownSession()
         phase = PipelinePhase.Idle
         statsData.engineRestarts += 1
-        start(settings)
+        val cover = if (covers && coversSameModel(requested)) {
+            if (starterCover) StarterModel.settingsFor(requested) else BuiltInWhileWaiting.captionSettings(requested)
+        } else {
+            null
+        }
+        if (cover == null) {
+            start(requested)
+            return
+        }
+        logEvent(PipelineEvent.Kind.Note("captions start again on what covers for the model while it gets ready"))
+        coveredSettings = requested.copy()
+        nextStartCoversCloud = true
+        // The starter loading again counts as a model getting ready: a
+        // retry of the chosen model meanwhile would load both at once.
+        val startsStarter = starterCover
+        if (startsStarter) starterStarting += 1
+        try {
+            start(cover)
+        } finally {
+            if (startsStarter) starterStarting -= 1
+        }
+        getWaitingModelReadyIfAllowed()
+    }
+
+    /**
+     * A restart on the same model while it gets ready behind the built-in
+     * recognition or the starter (the spoken language changed, say) goes
+     * on with that cover in the new settings: waiting for the model's
+     * preparation instead turned captions off until the download ended,
+     * minutes on a slow connection. False where the cover can't caption
+     * the new settings; the start then waits for the model, as before.
+     */
+    private suspend fun coverThroughRestart(settings: AppSettings): Boolean {
+        if (starterCover) return StarterModel.settingsFor(settings) != null
+        val builtIn = BuiltInWhileWaiting.captionSettings(settings)
+        val answer = probeEngine(builtIn).checkAvailability(builtIn.languageCode)
+        return answer.unavailability == null
+    }
+
+    private fun coversSameModel(settings: AppSettings): Boolean {
+        val covered = coveredSettings ?: return false
+        if (!isCoveringForCloud || coverReason != EngineUnavailability.Kind.WaitingForWiFi || waitingModelReady) return false
+        return settings.engine == TranscriptionEngineKind.WhisperKit && engineCacheKey(covered) == engineCacheKey(settings)
     }
 
     /**
@@ -1812,6 +1900,7 @@ class CaptionPipeline(
         forgetCloudWaitRestart()
         recovery.reset()
         outageWaited = 0.0
+        letCutOffStarterBack()
         retry(settings)
     }
 
@@ -3103,6 +3192,7 @@ class CaptionPipeline(
         var speechFrom: Long? = null
         var speechTo = 0L
         var leadingQuiet = 0
+        var followsSpeech = false
         val windowSamples = (EMBEDDING_WINDOW_SECONDS * SAMPLE_RATE).toInt()
         val minimumSpeech = windowSamples * MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING
         try {
@@ -3123,6 +3213,7 @@ class CaptionPipeline(
                 // buffered or whole chunks still waiting for the embedder.
                 if (visibility.enabled && (systemInterrupted || heardSamples - buffer.size < visibility.ignoreThrough)) {
                     leadingQuiet = 0
+                    followsSpeech = false
                     if (buffer.size > 0) {
                         buffer = FloatList()
                         speechSamples = 0
@@ -3140,8 +3231,18 @@ class CaptionPipeline(
                     statsData.noiseFloorDecibels = (20f * log10(embeddingVoiceDetector.noiseFloor)).toDouble()
                 }
                 statsData.noiseMarginDecibels = (20f * log10(embeddingVoiceDetector.currentNoiseFloorRatio)).toDouble()
+                val room = if (visibility.enabled && isSpeech && buffer.size >= MINIMUM_PARTIAL_SPEECH_SAMPLES &&
+                    (leadingQuiet > 0 || heardSamples == buffer.size.toLong())
+                ) embeddingVoiceDetector.roomBeforeRise(buffer.size) else null
+                if (room != null) {
+                    leadingQuiet = minOf(windowSamples, leadingQuiet + buffer.size)
+                    buffer = FloatList()
+                    speechSamples = 0
+                    speechFrom = null
+                    visibility.passed(heardSamples)
+                }
                 val onset = if (visibility.enabled && isSpeech && speechSamples == 0 && (leadingQuiet > 0 || heardSamples == 0L)) {
-                    embeddingVoiceDetector.speechOffset(chunk, (SAMPLE_RATE / 100).toInt())
+                    embeddingVoiceDetector.speechOffset(chunk, (SAMPLE_RATE / 100).toInt(), room ?: embeddingVoiceDetector.threshold)
                 } else 0
                 if (isSpeech) {
                     lastSpeechAt = now()
@@ -3170,7 +3271,12 @@ class CaptionPipeline(
                 val partialReady = speechSamples >= MINIMUM_PARTIAL_SPEECH_SAMPLES && silentSamples >= PARTIAL_WINDOW_SILENCE_SAMPLES &&
                     (!visibility.enabled || speechSamples < minimumSpeech) &&
                     speechSamples.toDouble() / buffer.size.toDouble() >= MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING
-                if (buffer.size < windowSamples && !partialReady) {
+                // A brief pause inside a turn should not push the last
+                // syllable into a window of its own. Keep the original
+                // timing without feeding the pause to the voice model.
+                val afterPause = followsSpeech && leadingQuiet > 0 && leadingQuiet <= minimumSpeech &&
+                    speechSamples >= minimumSpeech && buffer.size + leadingQuiet >= windowSamples
+                if (buffer.size < windowSamples && !partialReady && !afterPause) {
                     if (visibility.enabled && speechSamples >= MINIMUM_PARTIAL_SPEECH_SAMPLES) {
                         // A short reply after a long pause may still have
                         // too little speech for a pending match at Stop.
@@ -3210,6 +3316,8 @@ class CaptionPipeline(
                 if (tail != null && EnergyVoiceDetector.rms(tail) > embeddingVoiceDetector.threshold) buffer.append(tail)
                 speechSamples = buffer.size
                 speechFrom = if (speechSamples > 0) boundary else null
+                followsSpeech = visibility.enabled && speechFraction >= MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING &&
+                    boundary - speechTo < PARTIAL_WINDOW_SILENCE_SAMPLES
                 val checkedThrough = heardSamples - speechSamples
                 if (visibility.enabled && speechFraction < MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING) {
                     visibility.passed(checkedThrough)
@@ -4281,6 +4389,19 @@ class CaptionPipeline(
     private fun refusedOnceOpened(waitingFor: EngineUnavailability?, answer: EngineAvailability): Boolean =
         HomeServer.codeNotOpened(waitingFor) && answer.unavailability?.kind == EngineUnavailability.Kind.HomeServerRejected
 
+    /**
+     * The refusal a wait's check just brought, shown as captions failing with it, the same way
+     * as a refusal when captions start. Not by trying again: the engine remembers only an
+     * approval, so the new try asks the computer once more, and a connection lost on that
+     * try showed "can't reach the computer" and waited on, hiding the refusal. Not while a
+     * recording is transcribed, either: a phone model taking over would load beside its copy,
+     * so the wait asks again once the recording is done.
+     */
+    private fun showRefusal(answer: EngineAvailability) {
+        val why = answer.unavailability ?: return
+        fail(PipelineFailure.Kind.EngineUnavailable, why.detail, why)
+    }
+
     private fun isHurryingHome(fellBack: TimeMark): Boolean =
         homeServerFlaps == 0 && fellBack.elapsedNow() < homeServerReturnSeconds.seconds
 
@@ -4440,6 +4561,19 @@ class CaptionPipeline(
     private var starterCover = false
     private var finalsHandled = 0
     private var starterGivenUp = false
+    // Base was given up only because its download was cut off. It is tried
+    // again once the connection returns or the person taps Retry, not at
+    // every timed retry: each try that fails uses up one of those.
+    private var starterCutOff = false
+
+    // The connection came back while a Base start was still running, so the
+    // report could not bring Base back yet: a cut-off that start ends with
+    // uses it, once.
+    private var connectionBackDuringStarter = false
+
+    private fun letCutOffStarterBack() {
+        if (starterCutOff) starterGivenUp = false
+    }
     // Counts the Base starts running: a network change then must not begin the
     // chosen model's download beside them, which a Base start would overwrite.
     // A counter, so an obsolete start finishing can't clear a newer one's hold.
@@ -4492,7 +4626,7 @@ class CaptionPipeline(
             ModelDownloadGate.Decision.Offline -> fail(
                 PipelineFailure.Kind.EngineUnavailable,
                 "$megabytes MB to download, no internet connection",
-                EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "offline", megabytes),
+                EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "offline", megabytes, connectionLost = true),
             )
         }
         return true
@@ -4530,9 +4664,20 @@ class CaptionPipeline(
      * takes over at a pause. Base that can't get ready leaves the chosen
      * model's own download first, as before. False where there is no starter.
      */
-    private suspend fun coverDownloadWithStarter(settings: AppSettings, chosenNeedsMegabytes: Int, run: UUID): Boolean {
+    private suspend fun coverDownloadWithStarter(settings: AppSettings, chosenLeftMegabytes: Int, chosenNeedsMegabytes: Int, run: UUID): Boolean {
         val probed = StarterModel.settingsFor(settingsInUse ?: settings) ?: return false
-        val starterNeeds = probeEngine(probed).pendingInstallMegabytes() ?: 0
+        val probe = probeEngine(probed)
+        // Back after a cut-off: the chosen model went on downloading in
+        // Base's place meanwhile, and may now be the nearer of the two.
+        if (starterCutOff) {
+            val starterLeft = probe.pendingDownloadMegabytes()
+            if (runID != run) return true
+            if (StarterModel.chosenIsFurtherAlong(chosenLeftMegabytes, starterLeft)) {
+                logEvent(PipelineEvent.Kind.Note("the chosen model has no more left to download than Base, the chosen model downloads first"))
+                return false
+            }
+        }
+        val starterNeeds = probe.pendingInstallMegabytes() ?: 0
         if (runID != run) return true
         val noRoomForBoth = storageShortfall(starterNeeds + chosenNeedsMegabytes) != null
         if (runID != run) return true
@@ -4562,15 +4707,27 @@ class CaptionPipeline(
         if (failure != null) {
             logEvent(PipelineEvent.Kind.Note("the Base starter model didn't get ready, the chosen model downloads first: ${failure.reason.detail}"))
             cancelScheduledRetry()
-            val turnedAway = failure.reason.engineUnavailability?.kind == EngineUnavailability.Kind.WaitingForWiFi ||
-                ModelDownloadGate.decide(network?.current, latest.allowCellularModelDownload || cellularDownloadApproved) != ModelDownloadGate.Decision.Proceed
-            if (!turnedAway) starterGivenUp = true
+            val canDownload = ModelDownloadGate.decide(network?.current, latest.allowCellularModelDownload || cellularDownloadApproved) == ModelDownloadGate.Decision.Proceed
+            val connectionBack = connectionBackDuringStarter
+            connectionBackDuringStarter = false
+            // Only a download refused or stopped for want of a connection
+            // waits for one; any other failure gives Base up. A cut-off is
+            // kept while it waits too, so the two downloads' remaining sizes
+            // are compared when the connection returns.
+            val cutOff = StarterModel.wasOnlyCutOff(failure.reason.engineUnavailability)
+            if (StarterModel.waitsForConnection(failure.reason.engineUnavailability, canDownload)) {
+                if (cutOff) starterCutOff = true
+            } else {
+                starterCutOff = cutOff
+                starterGivenUp = !(cutOff && connectionBack)
+            }
             starterCover = false
             tearDownSession()
             phase = PipelinePhase.Idle
             start(latest)
             return true
         }
+        connectionBackDuringStarter = false
         getWaitingModelReadyIfAllowed()
         return true
     }
@@ -4761,6 +4918,7 @@ class CaptionPipeline(
             if (moment && currentCoroutineContext().isActive && isCoveringForCloud && latest != null && engineCacheKey(latest) == key) {
                 waitingModelJob = null
                 logEvent(PipelineEvent.Kind.Note("the model is ready, captions go over to it from the built-in recognition"))
+                restartCount += 1
                 switchBack(latest.copy())
                 if (phase.isListening && activeEngineKind == latest.engine) builtInHandOvers += 1
                 return
@@ -4879,6 +5037,11 @@ class CaptionPipeline(
         val allowCellular = allowsCellularDownload
         val previous = lastNetwork
         lastNetwork = conditions
+        val couldDownload = previous?.let { ModelDownloadGate.canRetryDownload(it, allowCellular) } ?: false
+        if (!couldDownload && ModelDownloadGate.canRetryDownload(conditions, allowCellular)) {
+            if (starterStarting > 0) connectionBackDuringStarter = true
+            letCutOffStarterBack()
+        }
         onNetworkChanged?.invoke()
         getWaitingModelReadyIfAllowed(conditions)
         if (settingsInUse?.engine == TranscriptionEngineKind.Cloud) {
@@ -5553,13 +5716,13 @@ class CaptionPipeline(
                     val answer = server.checkAvailability(chosen.languageCode)
                     val still = phase
                     if (refusedOnceOpened(failure.engineUnavailability, answer) && isActive && !systemInterrupted && !isRecordingVoice &&
-                        still is PipelinePhase.Failed && still.reason == failure
+                        !isTranscribingRecording && still is PipelinePhase.Failed && still.reason == failure
                     ) {
                         // The code opens now and the computer refuses it: only a person can
-                        // fix that, so a try shows the refusal, not the advice to restart the phone.
+                        // fix that, so the refusal is shown, not the advice to restart the phone.
                         logEvent(PipelineEvent.Kind.Note("the saved pairing code opens again and the home computer refuses it, showing it"))
                         homeServerRecheck = null
-                        retry()
+                        showRefusal(answer)
                         return@launch
                     }
                     if (answer != EngineAvailability.Available || !isActive || systemInterrupted || isRecordingVoice ||

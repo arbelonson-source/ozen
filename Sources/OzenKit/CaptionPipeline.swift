@@ -677,6 +677,13 @@ public final class CaptionPipeline {
     /// at first, then that preparation's own progress (see `start`).
     private var waitingShown: EnginePreparationProgress?
     private var stopCount = 0
+    /// Counts `restart` calls and what else replaces one (the model taking
+    /// over, settings changed while paused): a restart still asking what
+    /// covers for the model gives way to the newer one.
+    private var restartCount = 0
+    /// Counts `pause` calls: one asked while a restart was still asking
+    /// what covers for the model wins, also over a voice sample after it.
+    private var pauseCount = 0
     private var recovery: AutoRecoveryPolicy
     /// Notices capture that died while the screen still says "listening".
     private var audioWatchdog: AudioStallWatchdog
@@ -1012,7 +1019,7 @@ public final class CaptionPipeline {
                 return
             }
             if starterCoversFirstDownload, !starterGivenUp, !isCoveringForCloud, settings.engine == .whisperKit,
-               await coverDownloadWithStarter(settings, chosenNeedsMegabytes: neededMegabytes, run: run) {
+               await coverDownloadWithStarter(settings, chosenLeftMegabytes: megabytes, chosenNeedsMegabytes: neededMegabytes, run: run) {
                 return
             }
             // Neither the built-in recognition nor the starter took the first
@@ -1308,6 +1315,8 @@ public final class CaptionPipeline {
         soundsOnlyRequestPending = false
         forgetCloudWaitRestart()
         starterGivenUp = false
+        starterCutOff = false
+        connectionBackDuringStarter = false
         if starterCover, waitingModelTask == nil, let starting = preparing?.engine { Task { await starting.cancelDownload() } }
         starterCover = false
         recentAudio.clear()
@@ -1381,6 +1390,7 @@ public final class CaptionPipeline {
     /// take the speaker.
     public func pause(releasingAudio: Bool = false) {
         guard phase.isListening else { return }
+        pauseCount += 1
         listeningSince = nil
         tearDownSession()
         phase = .paused
@@ -1468,9 +1478,14 @@ public final class CaptionPipeline {
     /// address or code, the engine, a model). The phone's model covering
     /// for the computer or the cloud is let go, so resuming tries what she
     /// chose now: kept, the cover carried on and its recheck kept trying
-    /// the address from before the change, never switching over.
+    /// the address from before the change, never switching over. A restart
+    /// held for a voice sample's end predates the change and is let go too:
+    /// kept, the recording's end started captions in the old language.
     public func settingsChangedWhilePaused() {
-        guard phase == .paused, isCoveringForCloud else { return }
+        guard phase == .paused else { return }
+        restartCount += 1
+        restartAfterRecording = nil
+        guard isCoveringForCloud else { return }
         isCoveringForCloud = false
         nextStartCoversCloud = false
         coverReason = nil
@@ -1490,6 +1505,8 @@ public final class CaptionPipeline {
         // A refused sounds-only start runs no captions to restart, and its
         // retry must not become captions; it reads the settings when tapped.
         if phase.failure?.soundsOnlyRetry != nil { return }
+        restartCount += 1
+        let mine = restartCount
         forgetCloudWaitRestart()
         // A voice sample holds the microphone: tearing the session down cut
         // it short, and `start` then refused to run, leaving captions idle
@@ -1500,10 +1517,71 @@ public final class CaptionPipeline {
         }
         cancelScheduledRetry()
         recovery.reset()
+        let stops = stopCount
+        let pauses = pauseCount
+        let pausedBefore = phase == .paused
+        // The request is what the cover covers for from now on: the model
+        // getting ready while the cover is asked takes over in the new
+        // language, and a switch changed meanwhile (sound alerts, mobile
+        // data downloads) lands in it instead of being undone afterwards.
+        let asks = coversSameModel(as: settings)
+        var covers = false
+        if asks {
+            coveredSettings = settings
+            covers = await coverThroughRestart(settings)
+        }
+        // What happened while the cover was asked wins: a stop, a newer
+        // restart (the model taking over and settings changed while paused
+        // among them), a pause (the notification's Stop, also when a voice
+        // sample follows it), or a voice sample that took the microphone,
+        // which runs this restart once it ends.
+        guard stopCount == stops, restartCount == mine else { return }
+        let requested = asks ? coveredSettings ?? settings : settings
+        if phase == .paused, pauseCount != pauses { return }
+        guard !isRecordingVoice else {
+            restartAfterRecording = requested
+            return
+        }
+        if phase == .paused, !pausedBefore { return }
         tearDownSession()
         phase = .idle
         stats.engineRestarts += 1
-        await start(settings: settings)
+        guard covers, coversSameModel(as: requested),
+              let cover = starterCover ? StarterModel.settingsFor(requested) : BuiltInWhileWaiting.captionSettings(for: requested)
+        else {
+            await start(settings: requested)
+            return
+        }
+        logEvent(.note("captions start again on what covers for the model while it gets ready"))
+        coveredSettings = requested
+        nextStartCoversCloud = true
+        // The starter loading again counts as a model getting ready: a
+        // retry of the chosen model meanwhile would load both at once.
+        let startsStarter = starterCover
+        if startsStarter { starterStarting += 1 }
+        await start(settings: cover)
+        if startsStarter { starterStarting -= 1 }
+        getWaitingModelReadyIfAllowed()
+    }
+
+    /// A restart on the same model while it gets ready behind the built-in
+    /// recognition or the starter (the spoken language changed, say) goes
+    /// on with that cover in the new settings: waiting for the model's
+    /// preparation instead turned captions off until the download ended,
+    /// minutes on a slow connection. False where the cover can't caption
+    /// the new settings; the start then waits for the model, as before.
+    private func coverThroughRestart(_ settings: AppSettings) async -> Bool {
+        if starterCover { return StarterModel.settingsFor(settings) != nil }
+        let builtIn = BuiltInWhileWaiting.captionSettings(for: settings)
+        let answer = await probeEngine(for: builtIn).checkAvailability(languageCode: builtIn.languageCode)
+        return answer.unavailability == nil
+    }
+
+    private func coversSameModel(as settings: AppSettings) -> Bool {
+        guard isCoveringForCloud, coverReason == .waitingForWiFi, !waitingModelReady, settings.engine == .whisperKit,
+              let covered = coveredSettings
+        else { return false }
+        return engineCacheKey(covered) == engineCacheKey(settings)
     }
 
     /// For the retry button after a failure.
@@ -1560,6 +1638,7 @@ public final class CaptionPipeline {
         forgetCloudWaitRestart()
         recovery.reset()
         resetMicrophoneChangeRetries()
+        letCutOffStarterBack()
         await retry(settings: settings)
     }
 
@@ -3302,6 +3381,7 @@ public final class CaptionPipeline {
         var speechTo = 0
         var bufferGeneration = voiceGeneration
         var leadingQuiet = 0
+        var followsSpeech = false
         let windowSamples = Int(Self.embeddingWindowSeconds * Self.sampleRate)
         let minimumSpeech = Int((Double(windowSamples) * Self.minimumSpeechFractionForEmbedding).rounded(.up))
         for await chunk in audioStream {
@@ -3318,6 +3398,7 @@ public final class CaptionPipeline {
                 if bufferGeneration != voiceGeneration {
                     bufferGeneration = voiceGeneration
                     leadingQuiet = 0
+                    followsSpeech = false
                     buffer.removeAll(keepingCapacity: true)
                     speechSamples = 0
                     silentSamples = 0
@@ -3334,8 +3415,21 @@ public final class CaptionPipeline {
                 stats.noiseFloorDecibels = Double(20 * log10(embeddingVoiceDetector.noiseFloor))
             }
             stats.noiseMarginDecibels = Double(20 * log10(embeddingVoiceDetector.currentNoiseFloorRatio))
+            var room: Float?
+            if voiceGate.isEnabled, isSpeech, buffer.count >= Self.partialWindowSpeechSamples,
+               leadingQuiet > 0 || heardSamples == buffer.count {
+                room = embeddingVoiceDetector.roomBeforeRise(samples: buffer.count)
+                if room != nil {
+                    leadingQuiet = min(windowSamples, leadingQuiet + buffer.count)
+                    buffer.removeAll(keepingCapacity: true)
+                    speechSamples = 0
+                    speechFrom = nil
+                    bufferedSpeech = nil
+                    voiceCheckedThrough = heardSamples
+                }
+            }
             let startsSpeech = voiceGate.isEnabled && isSpeech && speechSamples == 0 && (leadingQuiet > 0 || heardSamples == 0)
-            let onset = startsSpeech ? embeddingVoiceDetector.speechOffset(in: chunk, frame: Int(Self.sampleRate / 100)) : 0
+            let onset = startsSpeech ? embeddingVoiceDetector.speechOffset(in: chunk, frame: Int(Self.sampleRate / 100), above: room) : 0
             if isSpeech {
                 lastSpeechAt = now()
                 speechSamples += chunk.count - onset
@@ -3368,7 +3462,12 @@ public final class CaptionPipeline {
             // A short reply still gets a check after 0.3 s of quiet.
             let partialReady = speechSamples >= Self.partialWindowSpeechSamples &&
                 silentSamples >= Self.partialWindowSilenceSamples && (!voiceGate.isEnabled || speechSamples < minimumSpeech)
-            guard buffer.count >= windowSamples || partialReady else { continue }
+            // A brief pause inside a turn should not push the last
+            // syllable into a window of its own. Keep the original
+            // timing without feeding the pause to the voice model.
+            let afterPause = followsSpeech && leadingQuiet > 0 && leadingQuiet <= minimumSpeech &&
+                speechSamples >= minimumSpeech && buffer.count + leadingQuiet >= windowSamples
+            guard buffer.count >= windowSamples || partialReady || afterPause else { continue }
             // The model takes one fixed window. Keep speech over its
             // right edge for the next match, without moving the clock.
             let extra = voiceGate.isEnabled && chunk.count <= windowSamples
@@ -3395,6 +3494,8 @@ public final class CaptionPipeline {
             }
             speechSamples = buffer.count
             speechFrom = speechSamples > 0 ? boundary : nil
+            followsSpeech = voiceGate.isEnabled && speechFraction >= Self.minimumSpeechFractionForEmbedding &&
+                boundary - speechTo < Self.partialWindowSilenceSamples
             let checkedThrough = heardSamples - speechSamples
             if voiceGate.isEnabled { bufferedSpeech = nil }
             let generation = voiceGeneration
@@ -4695,6 +4796,18 @@ public final class CaptionPipeline {
 
     private var starterCover = false
     private var starterGivenUp = false
+    // The starter was given up only because its download was cut off. It is
+    // tried again once the connection returns or the person taps Retry, not
+    // at every timed retry: each try that fails uses up one of those.
+    private var starterCutOff = false
+    // The connection came back while a starter start was still running, so
+    // the report could not bring the starter back yet: a cut-off that start
+    // ends with uses it, once.
+    private var connectionBackDuringStarter = false
+
+    private func letCutOffStarterBack() {
+        if starterCutOff { starterGivenUp = false }
+    }
     // Counts the starter starts running: a connection report then must not begin the
     // chosen model's download beside them, which a starter start would overwrite.
     // A counter, so an obsolete start finishing can't clear a newer one's hold.
@@ -4733,7 +4846,7 @@ public final class CaptionPipeline {
             fail(
                 .engineUnavailable,
                 detail: "\(megabytes) MB to download, no internet connection",
-                engineUnavailability: EngineUnavailability(kind: .modelDownloadFailed, detail: "offline", downloadMegabytes: megabytes)
+                engineUnavailability: EngineUnavailability(kind: .modelDownloadFailed, detail: "offline", downloadMegabytes: megabytes, connectionLost: true)
             )
         }
         return true
@@ -4769,9 +4882,20 @@ public final class CaptionPipeline {
     }
 
     /// Where the built-in recognition can't caption, the small Base model downloads first and writes the first captions through the same cover; the chosen model downloads behind it and takes over at a pause. A Base that can't get ready leaves the chosen model's own download first, as before. False where there is no starter.
-    private func coverDownloadWithStarter(_ settings: AppSettings, chosenNeedsMegabytes: Int, run: UUID) async -> Bool {
+    private func coverDownloadWithStarter(_ settings: AppSettings, chosenLeftMegabytes: Int, chosenNeedsMegabytes: Int, run: UUID) async -> Bool {
         guard let probed = StarterModel.settingsFor(activeSettings ?? settings) else { return false }
-        let starterNeeds = await probeEngine(for: probed).pendingInstallMegabytes() ?? 0
+        let probe = probeEngine(for: probed)
+        // Back after a cut-off: the chosen model went on downloading in the
+        // starter's place meanwhile, and may now be the nearer of the two.
+        if starterCutOff {
+            let starterLeft = await probe.pendingDownloadMegabytes()
+            guard runID == run else { return true }
+            if StarterModel.chosenIsFurtherAlong(chosenLeftMegabytes: chosenLeftMegabytes, starterLeftMegabytes: starterLeft) {
+                logEvent(.note("the chosen model has no more left to download than the starter, the chosen model downloads first"))
+                return false
+            }
+        }
+        let starterNeeds = await probe.pendingInstallMegabytes() ?? 0
         guard runID == run else { return true }
         // Read again after the probe: a switch changed meanwhile reached
         // `activeSettings`, not the copy this start was handed.
@@ -4796,15 +4920,27 @@ public final class CaptionPipeline {
             logEvent(.note("the Base starter model didn't get ready, the chosen model downloads first: \(why.detail)"))
             cancelScheduledRetry()
             let fallback = coveredSettings ?? latest
-            let turnedAway = why.engineUnavailability?.kind == .waitingForWiFi ||
-                ModelDownloadGate.decide(network: network?.current, allowCellular: fallback.allowCellularModelDownload || cellularDownloadApproved) != .proceed
-            if !turnedAway { starterGivenUp = true }
+            let canDownload = ModelDownloadGate.decide(network: network?.current, allowCellular: fallback.allowCellularModelDownload || cellularDownloadApproved) == .proceed
+            let connectionBack = connectionBackDuringStarter
+            connectionBackDuringStarter = false
+            // Only a download refused or stopped for want of a connection
+            // waits for one; any other failure gives the starter up. A
+            // cut-off is kept while it waits too, so the two downloads'
+            // remaining sizes are compared when the connection returns.
+            let cutOff = StarterModel.wasOnlyCutOff(why.engineUnavailability)
+            if StarterModel.waitsForConnection(why.engineUnavailability, canDownloadNow: canDownload) {
+                if cutOff { starterCutOff = true }
+            } else {
+                starterCutOff = cutOff
+                starterGivenUp = !(cutOff && connectionBack)
+            }
             starterCover = false
             tearDownSession()
             phase = .idle
             await start(settings: fallback)
             return true
         }
+        connectionBackDuringStarter = false
         getWaitingModelReadyIfAllowed()
         return true
     }
@@ -4957,6 +5093,7 @@ public final class CaptionPipeline {
             if moment, !Task.isCancelled, isCoveringForCloud, let latest = coveredSettings, engineCacheKey(latest) == key {
                 waitingModelTask = nil
                 logEvent(.note("the model is ready, captions go over to it from the built-in recognition"))
+                restartCount += 1
                 await switchBack(to: latest)
                 if phase.isListening, activeEngineKind == latest.engine { builtInHandOvers += 1 }
                 return
@@ -5053,6 +5190,11 @@ public final class CaptionPipeline {
         let allowCellular = allowsCellularDownload
         let previous = lastNetwork
         lastNetwork = conditions
+        let couldDownload = previous.map { ModelDownloadGate.canRetryDownload(on: $0, allowCellular: allowCellular) } ?? false
+        if !couldDownload, ModelDownloadGate.canRetryDownload(on: conditions, allowCellular: allowCellular) {
+            if starterStarting > 0 { connectionBackDuringStarter = true }
+            letCutOffStarterBack()
+        }
         if previous != conditions, !allowCellular, isPreparingEngine {
             Task { [weak self] in await self?.stopDownloadOnMobileData(conditions, because: "the connection went to mobile data") }
         }

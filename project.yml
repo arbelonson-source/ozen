@@ -146,6 +146,8 @@ targets:
     # them on macOS (AVAudioSession, Accelerate specifics, etc.).
     sources:
       - path: App/OzenTests
+      - path: scripts/model-release/clips/00.wav
+      - path: scripts/model-release/clips/01.wav
       - path: Tests/OzenKitTests
       - path: Tests/OzenPlatformTests
     dependencies:

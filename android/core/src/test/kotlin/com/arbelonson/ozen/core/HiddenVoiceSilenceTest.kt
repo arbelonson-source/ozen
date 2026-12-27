@@ -29,6 +29,16 @@ class HiddenVoiceSilenceTest {
     }
 
     @Test
+    fun `a small rise or a changing voice before a loud word cannot be trimmed as room noise`() {
+        val detector = EnergyVoiceDetector()
+        repeat(6) { detector.isSpeech(FloatArray(1_600) { 0.0035f }) }
+        detector.isSpeech(FloatArray(1_600) { 0.016f })
+        assertEquals(null, detector.roomBeforeRise(9_600))
+        detector.isSpeech(FloatArray(1_600) { 0.25f })
+        assertEquals(null, detector.roomBeforeRise(11_200))
+    }
+
+    @Test
     fun `quiet between readings keeps the same voice windows and only the guest appears`() = runTest {
         val audio = FakeAudioCapturer()
         val engine = FakeEngine()
@@ -76,6 +86,7 @@ class HiddenVoiceSilenceTest {
             words(text, true)
         }
 
+        repeat(6) { feed(FloatArray(1_600) { 0.0035f }) }
         turn("Meet at noon", 0.5f)
         repeat(22) { feed(FloatArray(1_600)) }
         // Speech begins 50 ms into the next capture buffer.

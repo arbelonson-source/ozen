@@ -6,7 +6,7 @@ import Testing
 @Suite("Voice matching after a quiet stretch")
 struct HiddenVoiceSilenceTests {
     @Test("Two reader windows stay intact when speech starts within a microphone buffer",
-          arguments: [0, 35_200, 35_201, 36_000, 36_400])
+          arguments: [0, 9_600, 35_200, 35_201, 36_000, 36_400])
     func readerAfterSilence(quietSamples: Int) async throws {
         let clock = TestClock()
         let (pipeline, audio, _) = makePipeline(now: { clock.now })
@@ -23,8 +23,9 @@ struct HiddenVoiceSilenceTests {
             shown.append(contentsOf: pipeline?.segments.map(\.id) ?? [])
         }
 
+        let background: Float = quietSamples == 9_600 ? 0.0035 : 0
         for _ in 0..<(quietSamples / 1_600) {
-            audio.push(Array(repeating: 0, count: 1_600))
+            audio.push(Array(repeating: background, count: 1_600))
         }
         clock.advance(Double(quietSamples) / 16_000)
         let words = "We can meet tomorrow"
@@ -59,6 +60,16 @@ struct HiddenVoiceSilenceTests {
         })
         #expect(pipeline.segments.map(\.id) == [guest])
         #expect(shown.last == guest)
+    }
+
+    @Test("A small rise or a changing voice before a loud word cannot be trimmed as room noise")
+    func quietVoice() {
+        var detector = EnergyVoiceDetector()
+        for _ in 0..<6 { detector.isSpeech(Array(repeating: 0.0035, count: 1_600)) }
+        detector.isSpeech(Array(repeating: 0.016, count: 1_600))
+        #expect(detector.roomBeforeRise(samples: 9_600) == nil)
+        detector.isSpeech(Array(repeating: 0.25, count: 1_600))
+        #expect(detector.roomBeforeRise(samples: 11_200) == nil)
     }
 
     @Test("Only replies too short for a full voice window use the early check", arguments: [4, 9])

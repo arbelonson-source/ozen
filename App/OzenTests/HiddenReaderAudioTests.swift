@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import OzenKit
+@testable import OzenKit
 import OzenPlatform
 import Testing
 
@@ -19,6 +19,58 @@ struct HiddenReaderAudioTests {
     @Test("Ten readings with pauses leave both guest captions and no reader alerts")
     func pausedReadbacks() async throws {
         try await Self.check([.guest] + Array(repeating: .reader, count: 10) + [.guest], pauseSamples: 35_200)
+    }
+
+    @Test("Hebrew readbacks with a quiet room before the first word or a short pause stay hidden",
+          arguments: ["00.wav", "01.wav"])
+    @MainActor
+    func hebrewReadback(_ filename: String) async throws {
+        let audio = FakeAudioCapturer()
+        let clock = TestClock()
+        let embedder = try #require(CAMPlusPlusSpeakerEmbedder())
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { _ in FakeEngine() }, embedder: embedder,
+            recovery: .disabled, audioWatchdog: .disabled, now: { clock.now }
+        )
+        let clip = try SpeakerFixtureLoading.readSamples(named: filename)
+        let peak = try #require(clip.map { abs($0) }.max())
+        try #require(peak > 0)
+        let speech = clip.map { $0 * (0.5 / peak) }
+        let voice = try #require(pipeline.embedding(forEnrollmentSamples: speech))
+        var settings = AppSettings.default
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: voice, hidden: true)]
+        settings.keywordAlerts = [KeywordAlert(phrase: "Dana")]
+        await pipeline.start(settings: settings)
+        defer { if pipeline.phase != .idle { pipeline.stop() } }
+        try #require(pipeline.phase.isListening)
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            #expect(pipeline?.segments.isEmpty == true)
+        }
+        pipeline.onKeywordHits = { _, _ in Issue.record("A hidden reading triggered a name alert") }
+
+        // Replay the two line boundaries measured on the first clip and
+        // the single line on the second. Only the recognizer is simulated.
+        let spans = filename == "00.wav" ? [0..<64_656, 70_864..<speech.count] : [0..<speech.count]
+        for span in spans {
+            pipeline.handle(token: TranscriptToken(
+                utteranceID: UUID(), text: "Dana is coming tomorrow", isFinal: true, timestamp: clock.now,
+                speechStartSample: span.lowerBound, speechEndSample: span.upperBound
+            ))
+        }
+        let samples = speech + Array(repeating: Float(0.0004), count: 32_000)
+        for start in stride(from: 0, to: samples.count, by: 1_600) {
+            audio.push(Array(samples[start..<min(start + 1_600, samples.count)]))
+        }
+        try #require(await eventually {
+            pipeline.stats.audioChunksReceived == audio.chunksPushed && !pipeline.isReadingVoice
+        })
+        try #require(!pipeline.speakerClusters.isEmpty)
+        clock.advance(HiddenVoice.longestWait + 1)
+        pipeline.commitStaleSegments()
+        pipeline.stop()
+        #expect(pipeline.segments.isEmpty)
+        #expect(pipeline.committedLineCount == 0)
+        #expect(pipeline.keywordHits.isEmpty)
     }
 
     private enum Voice: Equatable, Sendable { case reader, guest }

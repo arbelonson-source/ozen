@@ -162,10 +162,26 @@ class EnergyVoiceDetector(
         return speech
     }
 
+    /** Before the floor settles, a steady room may look like speech.
+     * Reconsider the lead-in only on a sharp rise above its loudest part. */
+    internal fun roomBeforeRise(samples: Int): Float? {
+        var left = samples
+        var sum = 0f
+        var high = 0f
+        for (i in recentLevels.size - 2 downTo 0) {
+            val previous = recentLevels[i]
+            high = max(high, previous.level)
+            if (high > maximumNoiseFloor || lastLevel < high * noiseFloorRatio * noiseFloorRatio) return null
+            sum += previous.level * min(left, previous.samples)
+            left -= previous.samples
+            if (left <= 0) return if (high <= sum / samples * noiseFloorRatio) high * noiseFloorRatio else null
+        }
+        return null
+    }
+
     /** Locate the start inside a chunk already classified as speech.
      * Scan 10 ms at a time without updating the room's noise estimate. */
-    internal fun speechOffset(samples: FloatArray, frame: Int): Int {
-        val level = threshold
+    internal fun speechOffset(samples: FloatArray, frame: Int, level: Float = threshold): Int {
         var peak = level
         for (start in samples.indices step frame) {
             val end = min(start + frame, samples.size)

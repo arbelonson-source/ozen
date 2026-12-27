@@ -96,6 +96,10 @@ public struct DisplayPreferences: Codable, Sendable, Equatable {
         /// light/dark setting, so it changes with the room when the phone is
         /// set to switch automatically at sunset.
         case matchPhone
+        /// Cool white on navy, with turquoise numbers.
+        case ocean
+        /// Dark ink on warm ivory, with rust numbers.
+        case paper
     }
 
     public var fontSize: Double

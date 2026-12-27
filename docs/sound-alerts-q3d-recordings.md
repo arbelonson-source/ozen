@@ -1,6 +1,6 @@
 # More alarm and household-beep recordings (Q3d)
 
-Collected 2026-12-09 to test a kitchen-timer veto on the smoke alert more honestly (see "No safe veto" in `sound-alerts-measurement.md`). No audio is in git. `scripts/sound-alerts/q3d-sources.jsonl` lists every clip (file, sha256, source_url, mirror_url, author, licence, kind, notes); the clips are on the builders' shared drive at `/srv/nas/Agents/night-shift/ozen/test-sounds/q3d/`. None of them is in the earlier 58 + 295 set.
+Collected on 2026-12-09 to check whether filtering out kitchen timers would also suppress smoke alarms. See [No safe veto](sound-alerts-measurement.md#no-safe-veto). The [clip manifest](../scripts/sound-alerts/q3d-sources.jsonl) lists files, checksums, sources, authors, licences and notes. The audio is outside Git on the builders’ shared drive at `/srv/nas/Agents/night-shift/ozen/test-sounds/q3d/`. None of these clips was in the earlier set of 58 alarms and 295 other sounds.
 
 ## What was found
 
@@ -28,4 +28,15 @@ The classifier is `yamnet.tflite` with the replay in `scripts/sound-alerts/repla
 
 The beat detector alerted on none of the 66 clips. At 0.6 the alarms that alert are the Commons smoke alarm (0.996) and a close-miked alarm bell (0.80); the household clip is a mechanical alarm clock (`fsd50k_329895`, 0.67). At 0.4 a door chime (0.50) and a phone recording of a microwave (`realdesed_004928`, 0.50) join. Most of these alarms are not smoke detectors, so a low alert rate on them says little about smoke alarms. Per-clip scores: `results/report.txt` next to the clips.
 
-Run, from `scripts/sound-alerts/`: `python3 prepare-q3d.py <q3d folder> <pcm folder>`, `python3 replay-yamnet.py ...`, `bash replay-alarm-set.sh android <pcm folder> beat.tsv`, `python3 report-q3d.py yamnet.tsv beat.tsv <q3d folder>/manifest.jsonl` (it fails and names any clip of the manifest missing from either result, so the totals always cover every clip) (on a builder through `remote.sh`; `replay-yamnet.py` needs `numpy` and `ai-edge-litert`).
+To repeat the replay, use a builder through `remote.sh` with ffmpeg, the Android build tools and the [Python dependencies](../scripts/sound-alerts/requirements-guard.txt). Start at the repository root. Set `Q3D` to the folder containing the original `alarms/` and `household/` recordings and `WORK` to an empty output folder.
+
+```bash
+tools=scripts/sound-alerts
+assets=android/app/src/main/assets
+python3 -I "$tools/prepare-q3d.py" "${Q3D:?Set Q3D to the recording folder}" "${WORK:?Set WORK to an empty folder}/pcm"
+python3 -I "$tools/replay-yamnet.py" "$assets/yamnet.tflite" "$assets/yamnet_labels.txt" "$WORK/pcm" "$WORK/yamnet.tsv"
+bash "$tools/replay-alarm-set.sh" android "$WORK/pcm" "$WORK/beat.tsv"
+python3 -I "$tools/report-q3d.py" "$WORK/yamnet.tsv" "$WORK/beat.tsv" "$tools/q3d-sources.jsonl"
+```
+
+The report names any clip missing from either result or absent from the manifest and exits with an error.

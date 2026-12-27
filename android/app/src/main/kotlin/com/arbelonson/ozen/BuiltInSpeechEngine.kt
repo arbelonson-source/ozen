@@ -35,6 +35,24 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal class BuiltInLines {
+    private var line = UUID.randomUUID()
+    var heardInSession = false
+        private set
+
+    fun startSession() {
+        line = UUID.randomUUID()
+        heardInSession = false
+    }
+
+    fun token(text: String, isFinal: Boolean, timestamp: Double, confidence: Float? = null): TranscriptToken {
+        heardInSession = true
+        val token = TranscriptToken(line, text, isFinal, timestamp, confidence = confidence)
+        if (isFinal) line = UUID.randomUUID()
+        return token
+    }
+}
+
 /**
  * The phone's own speech recognizer, on the phone only: what captions
  * while the chosen model waits for Wi-Fi, as Apple's recognizer does on
@@ -52,8 +70,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 class BuiltInSpeechEngine(private val context: Context, private val refusal: BuiltInRefusal = BuiltInRefusal()) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.AppleSpeech
 
-    /** The recognizer's own name for the spoken language, from those installed on the phone; set by [prepare]. */
-    private var languageTag: String? = null
+    /** The recognizer's own names for the spoken languages [prepare] found installed on the phone, the latest last. */
+    @Volatile
+    private var languageTags: List<String> = emptyList()
 
     override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit): EngineAvailability {
         progress(EnginePreparationProgress(EnginePreparationProgress.Stage.CheckingSupport))
@@ -64,20 +83,19 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
             ?: return EngineAvailability.unavailable(EngineUnavailability.Kind.LanguageNotSupportedOnDevice, "no recognition on the phone alone")
         val tag = installed.firstOrNull { BuiltInRecognition.matches(it, languageCode) }
             ?: return EngineAvailability.unavailable(EngineUnavailability.Kind.LanguageNotSupportedOnDevice, "$languageCode is not installed for recognition on the phone")
-        languageTag = tag
+        languageTags = languageTags.filterNot { BuiltInRecognition.matches(it, tag) } + tag
         return EngineAvailability.Available
     }
 
     override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> = callbackFlow {
-        val tag = languageTag ?: languageCode
+        val tag = BuiltInRecognition.streamTag(languageCode, languageTags)
         val writing = AtomicReference<OutputStream?>(null)
         val audioEnded = AtomicBoolean(false)
         var reading: ParcelFileDescriptor? = null
-        var line = UUID.randomUUID()
+        val lines = BuiltInLines()
         var session = 0
         var sessionEnded = 0
         var sessionStartedAt = 0L
-        var heardInSession = false
         var quickEnds = 0
         var reconnects = 0
         lateinit var recognizer: SpeechRecognizer
@@ -103,7 +121,7 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
             writing.getAndSet(ParcelFileDescriptor.AutoCloseOutputStream(writeEnd))?.let { runCatching { it.close() } }
             session += 1
             sessionStartedAt = SystemClock.elapsedRealtime()
-            heardInSession = false
+            lines.startSession()
             recognizer.startListening(intent(tag, readEnd))
         }
 
@@ -122,7 +140,7 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
                 close()
                 return
             }
-            val quick = !heardInSession && SystemClock.elapsedRealtime() - sessionStartedAt < QUICK_END_MILLIS
+            val quick = !lines.heardInSession && SystemClock.elapsedRealtime() - sessionStartedAt < QUICK_END_MILLIS
             quickEnds = if (quick) quickEnds + 1 else 0
             if (quickEnds >= MAX_QUICK_ENDS) {
                 refused("the built-in recognition $why, $quickEnds times in a row at once")
@@ -166,8 +184,7 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
         listener = object : RecognitionListener {
             override fun onPartialResults(partialResults: Bundle) {
                 val text = said(partialResults) ?: return
-                heardInSession = true
-                trySend(TranscriptToken(line, text, isFinal = false, timestamp = now()))
+                trySend(lines.token(text, isFinal = false, timestamp = now()))
             }
 
             override fun onSegmentResults(segmentResults: Bundle) = finished(segmentResults)
@@ -189,9 +206,7 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
 
             private fun finished(results: Bundle) {
                 val text = said(results) ?: return
-                heardInSession = true
-                trySend(TranscriptToken(line, text, isFinal = true, timestamp = now(), confidence = confidence(results)))
-                line = UUID.randomUUID()
+                trySend(lines.token(text, isFinal = true, timestamp = now(), confidence = confidence(results)))
             }
 
             override fun onReadyForSpeech(params: Bundle?) {

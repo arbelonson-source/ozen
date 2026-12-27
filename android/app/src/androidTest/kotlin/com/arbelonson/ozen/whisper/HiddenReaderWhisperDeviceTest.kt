@@ -21,7 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -32,7 +32,6 @@ import org.junit.runner.RunWith
 class HiddenReaderWhisperDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val model = File(context.filesDir, "ggml-base-q5_1.bin")
-    private val keyword = "country"
 
     @Test
     fun aNewPassageFromTheReaderStaysOffScreenFromTheFirstWord() = runBlocking {
@@ -54,6 +53,27 @@ class HiddenReaderWhisperDeviceTest {
     @Test
     fun tenReadingsStartingInsideMicrophoneBuffersStayHidden() = runBlocking {
         repeatedReadings(listOf(475, 1_375, 2_110, 1_830, 3_200, 1_640, 2_250, 2_810, 1_210, 2_050))
+    }
+
+    @Test
+    fun repeatedHebrewWithRoomNoiseAndPausesStaysOffScreen() = runBlocking {
+        assumeTrue("Put ${model.name} in ${context.filesDir.path}", model.isFile)
+        for (file in listOf("00.wav", "01.wav")) {
+            val clip = DeviceClips.asset(file)
+            val gain = 0.5f / clip.maxOf { kotlin.math.abs(it) }
+            for (i in clip.indices) clip[i] *= gain
+            if (file == "01.wav") {
+                val other = DeviceClips.asset("speakerB_clip1.wav").copyOf(24_000)
+                listen(other + other + other + other, clip, hidden = true, language = UILanguage.Hebrew, expectShown = true)
+            }
+            val noise = Random(ClipAudio.ROOM_SEED)
+            val gap = FloatArray(35_200) { (noise.nextFloat() * 2 - 1) * ClipAudio.ROOM_PEAK }
+            val readings = List(3) {
+                val start = it * (clip.size + gap.size)
+                start until start + clip.size
+            }
+            listen(clip, clip + gap + clip + gap + clip, hidden = true, readings = readings, language = UILanguage.Hebrew)
+        }
     }
 
     private suspend fun repeatedReadings(pausesMillis: List<Int>) {
@@ -80,7 +100,10 @@ class HiddenReaderWhisperDeviceTest {
         speech: FloatArray,
         hidden: Boolean,
         readings: List<IntRange> = listOf(speech.indices),
+        language: UILanguage = UILanguage.English,
+        expectShown: Boolean = !hidden,
     ) = coroutineScope {
+        val keyword = if (language == UILanguage.Hebrew) "של" else "country"
         val scorer = checkNotNull(SileroVoiceScorer.fromAssets(context))
         val whisper = OnDeviceWhisperEngine(
             modelName = model.name,
@@ -94,7 +117,9 @@ class HiddenReaderWhisperDeviceTest {
             override fun stream(languageCode: String, audio: Flow<FloatArray>) = whisper.stream(languageCode, audio).onEach {
                 if (!it.isFinal) return@onEach
                 finals++
-                if (it.text.contains(keyword, ignoreCase = true)) {
+                // The Hebrew recognizer can split the same reading into different words.
+                val recognizedWords = if (language == UILanguage.Hebrew) it.text.isNotBlank() else it.text.contains(keyword, ignoreCase = true)
+                if (recognizedWords) {
                     // A split line cannot stand in for a missed reading.
                     val middle = (checkNotNull(it.speechStartSample) + checkNotNull(it.speechEndSample)) / 2
                     recognized += readings.indexOfFirst { range -> middle in range }
@@ -112,10 +137,10 @@ class HiddenReaderWhisperDeviceTest {
             val reader = SpeakerProfile(name = "Reader", embedding = print, hidden = hidden)
             pipeline.enroll(reader)
             val playbackMillis = speech.size * 1_000L / 16_000
-            withTimeout(120_000L + 2 * playbackMillis) {
+            val completed = withTimeoutOrNull(120_000L + 2 * playbackMillis) {
                 pipeline.start(AppSettings.default.apply {
                     engine = TranscriptionEngineKind.WhisperKit
-                    spokenLanguage = UILanguage.English
+                    spokenLanguage = language
                     phoneModelFile = model.name
                     speakerProfiles = listOf(reader)
                     keywordAlerts = listOf(KeywordAlert(phrase = keyword))
@@ -126,13 +151,18 @@ class HiddenReaderWhisperDeviceTest {
                     check(pipeline.phase.isListening)
                     delay(50)
                 }
+                true
+            }
+            check(completed == true) {
+                "Audio sent=${audio.fedAll}, received=${whisper.intakeSamples}, decoding=${whisper.hasUndecodedSpeech}, " +
+                    "finals=$finals/${whisper.finalsYielded}, readings=$recognized, pending=${pipeline.pendingLineIDs().size}"
             }
             assertEquals("Whisper must recognize each reading before filtering", readings.indices.toSet(), recognized)
             assertTrue(pipeline.stats.tokensReceived >= readings.size)
             pipeline.stop()
-            assertEquals("Caption in a live update", !hidden, shown)
-            assertEquals("Saved line", !hidden, pipeline.committedLineCount > 0)
-            assertEquals("Keyword match", !hidden, matched)
+            assertEquals("Caption in a live update", expectShown, shown)
+            assertEquals("Saved line", expectShown, pipeline.committedLineCount > 0)
+            assertEquals("Keyword match", expectShown, matched)
         } finally {
             pipeline.close()
             scorer.close()
