@@ -112,8 +112,10 @@ struct HiddenReaderAudioTests {
             // A few quiet samples at the start of a recording can leave
             // the last window just short. Feed the pause before waiting.
             let quiet = turn + 1 == turns.count ? 4_800 : pauseSamples
+            // The detector ignores all-zero buffers as microphone dropouts.
+            // Give it a quiet room level between readings so it can follow the noise floor.
             for start in stride(from: 0, to: quiet, by: 1_600) {
-                audio.push(Array(repeating: 0, count: min(1_600, quiet - start)))
+                audio.push(Array(repeating: 0.0002, count: min(1_600, quiet - start)))
             }
             try #require(await eventually {
                 pipeline.stats.audioChunksReceived == audio.chunksPushed &&
