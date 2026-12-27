@@ -19,7 +19,12 @@ class HiddenVoiceHomeDelayTest {
         delayedFinals(readerFirst = true)
     }
 
-    private suspend fun TestScope.delayedFinals(readerFirst: Boolean) {
+    @Test
+    fun `a delayed private sentence stays out of history when no reader is hidden`() = runTest {
+        delayedFinals(readerFirst = true, resumeSaving = true)
+    }
+
+    private suspend fun TestScope.delayedFinals(readerFirst: Boolean, resumeSaving: Boolean = false) {
         lateinit var socket: ScriptedSocket
         val computer = object : HomeServerConnecting {
             override suspend fun open(url: URI): HomeServerSocket = ScriptedSocket(SCRIPTED_READY).also { socket = it }
@@ -31,7 +36,7 @@ class HiddenVoiceHomeDelayTest {
             embedder = FakeEmbedder(),
             recovery = AutoRecoveryPolicy.disabled(),
         )
-        val reader = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+        val reader = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = !resumeSaving)
         val settings = AppSettings.default
         settings.engine = TranscriptionEngineKind.HomeServer
         settings.homeServerAddress = "10.0.0.5"
@@ -39,6 +44,8 @@ class HiddenVoiceHomeDelayTest {
         settings.keywordAlerts = listOf(KeywordAlert(phrase = "Avi"))
         val shown = mutableListOf<List<String>>()
         val alerts = mutableListOf<String>()
+        val privateLines = mutableSetOf<java.util.UUID>()
+        pipeline.onPrivateLine = { privateLines.add(it) }
         pipeline.onCaptionsChanged = { shown.add(pipeline.segments.map { it.text }) }
         pipeline.onKeywordHits = { _, line -> alerts.add(line.text) }
         pipeline.enroll(reader)
@@ -46,6 +53,7 @@ class HiddenVoiceHomeDelayTest {
         try {
             val first = if (readerFirst) 0.5f else -0.5f
             repeat(80) { tick ->
+                if (resumeSaving && tick == 33) pipeline.historySavingResumed()
                 val level = when (tick) {
                     in 0..29 -> first
                     in 40..74 -> -first
@@ -64,6 +72,11 @@ class HiddenVoiceHomeDelayTest {
                 assertTrue(eventually { pipeline.stats.tokensReceived == index + 1 })
             }
             delay(4_100)
+            if (resumeSaving) {
+                assertEquals(lines, pipeline.segments.map { it.text })
+                assertEquals(setOf(pipeline.segments.first().id), privateLines)
+                return
+            }
             assertEquals(listOf(guest), pipeline.segments.map { it.text })
             assertTrue(pipeline.segments.single().isSettled)
             assertEquals(1, pipeline.committedLineCount)

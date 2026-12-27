@@ -559,6 +559,8 @@ class CaptionPipeline(
 
     fun historySavingResumed() {
         historyResumedAt = recentAudio.totalAppended
+        // The next reply can belong to audio sent before saving resumed.
+        (currentEngine as? HomeServerEngine)?.includeSpeechBounds = true
     }
 
     /** Includes provisional readbacks waiting for the engine's final words. */
@@ -1380,7 +1382,7 @@ class CaptionPipeline(
         lineSpans.clear()
         awaitedVoices = null
         finalsHandled = 0
-        (engine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled
+        (engine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.taggedOutputs[1]
         val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
@@ -2788,7 +2790,7 @@ class CaptionPipeline(
         } else {
             visibility.setSpeakerProfiles(profiles)
         }
-        (currentEngine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled
+        (currentEngine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0
         if (!wasEnabled && visibility.enabled) {
             val samples = recentAudio.totalAppended - sessionAudioStart
             visibility.startAt(samples)

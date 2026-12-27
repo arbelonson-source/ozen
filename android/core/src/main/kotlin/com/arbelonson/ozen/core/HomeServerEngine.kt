@@ -64,7 +64,7 @@ class HomeServerEngine(
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.HomeServer
 
-    /** Only the hidden voice check opts into server timing, including a change mid-stream. */
+    /** Voice checks and resumed history need the time of the speech, even for late replies. */
     @Volatile
     internal var includeSpeechBounds = false
 
