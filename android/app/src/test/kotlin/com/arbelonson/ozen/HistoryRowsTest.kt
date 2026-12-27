@@ -392,6 +392,10 @@ class HistoryRowsTest {
         val recorded = SavedLine.of(record(true), jerusalem, languageCode = "en").single()
         assertEquals("1:02", recorded.time)
         assertEquals("1 minute, 2 seconds. Hello", recorded.spoken)
+        val star = StarredLine(UUID.randomUUID(), morning, line("Hello", morning + 62), fromRecording = true)
+        val starred = SavedLine.of(star, jerusalem, languageCode = "en")
+        assertEquals(recorded.time, starred.time)
+        assertEquals(recorded.spoken, starred.spoken)
         val live = SavedLine.of(record(false), jerusalem, languageCode = "en").single()
         assertEquals("${live.time}. Hello", live.spoken)
     }

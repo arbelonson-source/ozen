@@ -350,6 +350,8 @@ public struct StarredLine: Sendable, Equatable, Identifiable {
     public let utcOffsetSeconds: Int?
     /// See `TranscriptSessionRecord.timeZoneIdentifier`.
     public let timeZoneIdentifier: String?
+    public let fromRecording: Bool
+    public var recordingPosition: TimeInterval? { fromRecording ? segment.startTimestamp - sessionStartedAt : nil }
     public var id: UUID { segment.id }
 
     /// See `TranscriptSessionRecord.utcOffsetSeconds(at:)`.
@@ -368,8 +370,9 @@ public struct StarredLine: Sendable, Equatable, Identifiable {
         CaptionConfidence.isUncertain(segment, engine: engine, model: model)
     }
 
-    public init(sessionID: UUID, sessionStartedAt: TimeInterval, segment: SavedSegment, sessionTitle: String? = nil, engine: TranscriptionEngineKind = .whisperKit, model: String? = nil, languageCode: String? = nil, utcOffsetSeconds: Int? = nil, timeZoneIdentifier: String? = nil) {
+    public init(sessionID: UUID, sessionStartedAt: TimeInterval, segment: SavedSegment, sessionTitle: String? = nil, engine: TranscriptionEngineKind = .whisperKit, model: String? = nil, languageCode: String? = nil, utcOffsetSeconds: Int? = nil, timeZoneIdentifier: String? = nil, fromRecording: Bool = false) {
         self.sessionID = sessionID
+        self.fromRecording = fromRecording
         self.sessionStartedAt = sessionStartedAt
         self.segment = segment
         self.sessionTitle = sessionTitle
@@ -1433,7 +1436,7 @@ public struct TranscriptHistoryStore: Sendable {
             .flatMap { record in
                 record.segments
                     .filter(\.isStarred)
-                    .map { StarredLine(sessionID: record.id, sessionStartedAt: record.startedAt, segment: $0, sessionTitle: record.title, engine: record.engine, model: record.modelVariant, languageCode: record.languageCode, utcOffsetSeconds: record.utcOffsetSeconds, timeZoneIdentifier: record.timeZoneIdentifier) }
+                    .map { StarredLine(sessionID: record.id, sessionStartedAt: record.startedAt, segment: $0, sessionTitle: record.title, engine: record.engine, model: record.modelVariant, languageCode: record.languageCode, utcOffsetSeconds: record.utcOffsetSeconds, timeZoneIdentifier: record.timeZoneIdentifier, fromRecording: record.fromRecording) }
             }
     }
 
@@ -1993,7 +1996,8 @@ public struct TranscriptHistoryStore: Sendable {
                 block = [namedHeading(title: line.sessionTitle, date: date) ?? date]
                 currentSession = line.sessionID
             }
-            let time = formattedClockTime(line.segment.startTimestamp, utcOffsetSeconds: line.utcOffsetSeconds(at: line.segment.startTimestamp) ?? offset(line.segment.startTimestamp))
+            let time = line.recordingPosition.map(TranscriptFormats.clock)
+                ?? formattedClockTime(line.segment.startTimestamp, utcOffsetSeconds: line.utcOffsetSeconds(at: line.segment.startTimestamp) ?? offset(line.segment.startTimestamp))
             let said = CaptionLayout.isolatingNumbers(line.segment.text)
             let warning = marksUncertain && line.isUncertain ? tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") : ""
             let name = line.segment.speakerName.flatMap { TranscriptSessionSummary.isGenericLabel($0) ? nil : $0 }

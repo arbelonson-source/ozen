@@ -139,9 +139,11 @@ struct StarredLinesView: View {
         let segment = StarredLinesContent.caption(line)
         let language = line.languageCode(orCurrent: viewModel.settings.languageCode)
         let uncertain = viewModel.display.markUncertainLines && line.isUncertain
-        let time = Date(timeIntervalSince1970: segment.startTimestamp).formatted(
-            inAppLanguage: .omitted, time: .shortened, utcOffsetSeconds: line.utcOffsetSeconds(at: segment.startTimestamp)
-        )
+        let time = line.recordingPosition.map(TranscriptFormats.clock)
+            ?? Date(timeIntervalSince1970: segment.startTimestamp).formatted(
+                inAppLanguage: .omitted, time: .shortened, utcOffsetSeconds: line.utcOffsetSeconds(at: segment.startTimestamp)
+            )
+        let spokenTime = line.recordingPosition.map(ConversationStats.spokenDuration) ?? time
         return SavedLineContent(
             segment: segment, slots: slots, time: time, showsSpeaker: true,
             isUncertain: uncertain, languageCode: language, lineSize: lineSize,
@@ -149,7 +151,7 @@ struct StarredLinesView: View {
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(CaptionSpeechText.label(
-            whole: SavedLineSpeech.label(for: segment, time: time, uncertain: uncertain),
+            whole: SavedLineSpeech.label(for: segment, time: spokenTime, uncertain: uncertain),
             endingWith: segment.text,
             languageCode: language
         )))
