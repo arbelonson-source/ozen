@@ -3100,6 +3100,104 @@ struct LiveCaptionViewModelDeleteConversationTests {
         #expect(history.load(id: earlier.id)?.segments.first?.speakerName == "Dr. Cohen")
     }
 
+    private func savedPeople(_ people: [SpeakerProfile]) throws -> (LiveCaptionViewModel, FakeEngine, FakeAudioCapturer, TranscriptHistoryStore, SettingsStore) {
+        let engine = FakeEngine()
+        let audio = FakeAudioCapturer()
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-people-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let history = TranscriptHistoryStore(directoryURL: directory.appendingPathComponent("history", isDirectory: true))
+        let store = SettingsStore(fileURL: directory.appendingPathComponent("settings.json"))
+        var settings = AppSettings.default
+        settings.speakerProfiles = people
+        try store.save(settings)
+        return (LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, historyStore: history), engine, audio, history, store)
+    }
+
+    @Test("an old line moved to another saved person says it saved, saves no voice print, and its closed conversation follows")
+    func oldLineMovedToASavedPerson() async throws {
+        let (viewModel, engine, audio, history, _) = try savedPeople([
+            SpeakerProfile(name: "Dana", embedding: [1, 0, 0]), SpeakerProfile(name: "Yossi", embedding: [0, 1, 0]),
+        ])
+        await viewModel.start()
+        let heard = viewModel.pipeline.stats.audioChunksReceived
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        audio.push([0])
+        #expect(await eventually { viewModel.pipeline.stats.audioChunksReceived == heard + 2 })
+        await say("the doctor said one pill", at: Date().timeIntervalSince1970 - 30 * 60, into: engine, until: viewModel, count: 1)
+        #expect(viewModel.displayName(for: viewModel.segments[0]) == "Dana")
+        #expect(viewModel.checkForConversationBreak())
+        let earlier = try #require(history.listSummaries().first)
+
+        #expect(viewModel.nameSpeaker(of: viewModel.segments[0], name: "Yossi"))
+        viewModel.waitForHistorySaves()
+
+        #expect(viewModel.displayName(for: viewModel.segments[0]) == "Yossi")
+        #expect(history.load(id: earlier.id)?.segments.map(\.speakerName) == ["Yossi"])
+        #expect(viewModel.settings.speakerProfiles.map(\.name) == ["Dana", "Yossi"])
+
+        #expect(!viewModel.nameSpeaker(of: viewModel.segments[0], name: "Moshe Cohen"))
+        viewModel.waitForHistorySaves()
+        #expect(history.load(id: earlier.id)?.segments.map(\.speakerName) == ["Yossi"])
+        #expect(viewModel.settings.speakerProfiles.map(\.name) == ["Dana", "Yossi"])
+    }
+
+    @Test("a closed conversation keeps every other line's label when one voice in it is named, renamed, joined to another person and deleted")
+    func closedConversationKeepsTheOtherLabels() async throws {
+        let (viewModel, engine, audio, history, _) = try savedPeople([])
+        await viewModel.start()
+        let start = Date().timeIntervalSince1970 - 30 * 60
+        for (index, level) in [Float(0.5), -0.5].enumerated() {
+            let heard = viewModel.pipeline.stats.audioChunksReceived
+            audio.push([Float](repeating: level, count: 24_000))
+            audio.push([0])
+            #expect(await eventually { viewModel.pipeline.stats.audioChunksReceived == heard + 2 })
+            await say("line \(index)", at: start, into: engine, until: viewModel, count: index + 1)
+        }
+        #expect(viewModel.checkForConversationBreak())
+        let earlier = try #require(history.listSummaries().first)
+        func labels() -> [String?]? {
+            viewModel.waitForHistorySaves()
+            return history.load(id: earlier.id)?.segments.map(\.speakerName)
+        }
+        let second = EmbeddingClusterer.genericName(number: 2)
+        #expect(labels() == [EmbeddingClusterer.genericName(number: 1), second])
+
+        #expect(viewModel.nameSpeaker(of: viewModel.segments[0], name: "Dana"))
+        #expect(labels() == ["Dana", second])
+        viewModel.renameProfile(id: viewModel.settings.speakerProfiles[0].id, to: "Daniela")
+        #expect(labels() == ["Daniela", second])
+        #expect(viewModel.enroll(name: "Rina", samples: [Float](repeating: 0.25, count: 96_000)))
+        viewModel.renameProfile(id: viewModel.settings.speakerProfiles[0].id, to: "Rina")
+        #expect(labels() == ["Rina", second])
+        viewModel.removeSpeaker(named: "Rina")
+        #expect(labels()?.last == second)
+        #expect(labels()?.contains("Rina") == false)
+    }
+
+    @Test("another recording of a person who isn't captioned, and a line named after them, stay hidden; a new person is shown")
+    func newPrintsOfAHiddenPersonAreHidden() async throws {
+        let (viewModel, engine, audio, _, store) = try savedPeople([SpeakerProfile(name: "Mom", embedding: [0, 0, 1], hidden: true)])
+        #expect(viewModel.enroll(name: "Mom", samples: [Float](repeating: 0.25, count: 96_000)))
+        await viewModel.start()
+        let heard = viewModel.pipeline.stats.audioChunksReceived
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        audio.push([0])
+        #expect(await eventually { viewModel.pipeline.stats.audioChunksReceived == heard + 2 })
+        await say("good morning", at: Date().timeIntervalSince1970, into: engine, until: viewModel, count: 1)
+        #expect(viewModel.nameSpeaker(of: viewModel.segments[0], name: "Mom"))
+        #expect(viewModel.enroll(name: "Dana", samples: [Float](repeating: -0.5, count: 96_000)))
+
+        let saved = store.load().speakerProfiles
+        #expect(saved.map(\.name) == ["Mom", "Mom", "Mom", "Dana"])
+        #expect(saved.map(\.hidden) == [true, true, true, false])
+
+        viewModel.renameProfile(id: saved[0].id, to: "Mother")
+        #expect(SavedSpeaker.grouping(store.load().speakerProfiles).map(\.isHidden) == [true, false])
+        viewModel.renameProfile(id: saved[0].id, to: "Dana")
+        #expect(SavedSpeaker.grouping(store.load().speakerProfiles).map(\.isHidden) == [false])
+    }
+
     @Test("renaming an already-named speaker updates its saved profile instead of adding a duplicate")
     func renamingSpeakerDoesNotDuplicateProfile() async throws {
         let engine = FakeEngine()
