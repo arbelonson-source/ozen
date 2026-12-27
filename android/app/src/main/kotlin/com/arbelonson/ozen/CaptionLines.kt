@@ -473,14 +473,14 @@ private fun CaptionLineWords(
     val languageCode = line.languageCode ?: LocalSpokenLanguage.current
     val decimalComma = line.languageCode?.let { usesDecimalComma(it) } ?: LocalDecimalComma.current
     val numberColor = if (line.isFinal) look.numberText else null
-    val links = line.phones.isNotEmpty()
-    val text = remember(line.text, display.emphasizeNumbers, numberColor, doubtful, links, decimalComma, languageCode, look.boxesNumbers) {
+    val openPhone = if (line.phones.isNotEmpty()) rememberOpenExternal() else null
+    val text = remember(line.text, display.emphasizeNumbers, numberColor, doubtful, openPhone, decimalComma, languageCode, look.boxesNumbers) {
         captionText(
             line.text,
             display.emphasizeNumbers,
             numberColor = numberColor,
             doubtfulWords = doubtful,
-            linkingPhoneNumbers = links,
+            openPhone = openPhone,
             decimalComma = decimalComma,
             languageCode = languageCode,
             boxNumbers = look.boxesNumbers,
