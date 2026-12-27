@@ -179,6 +179,8 @@ A Bluetooth headset or hearing aid picks up sound near your ear. Ozen prefers a 
 
 Under **Settings → Saved speakers**, tap **Add speaker** to record 30 seconds. Try three or four samples under the same name in different rooms. Ozen keeps a numeric voiceprint on the phone and discards the sample audio. Renaming a speaker updates saved conversations too.
 
+**Does someone read the captions aloud?** A [switch for individual speakers](docs/getting-started.md#when-someone-reads-the-captions-aloud) is in development to help stop their words coming back as another caption. Build 129 doesn’t include it.
+
 **Help with spelling.** Add names, places or medicines under **Settings → Names and special words**. Put important entries first. On the phone, Whisper can use only the beginning of a long list. To correct a finished caption, press and hold it, choose **Fix a word** and enter the correction. Turn on **Fix it every time** to reuse it. Ozen can remember up to 100 corrections.
 
 **If captions lag**, Ozen may offer a lighter model when you stop captioning. Choose **Switch** or **Not now**.

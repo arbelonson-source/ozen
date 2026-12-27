@@ -374,17 +374,25 @@ not include it.
 
 If Ozen keeps captioning what someone reads back, open **Settings** and
 find **Saved speakers**. Choose **Add speaker** if the reader isn’t
-listed. Under the reader’s name, turn on **Don't caption this person**.
-If the switch is unavailable, record the voice again under the same name.
-The switch starts off for each person. Ozen remembers the choice.
+listed. A nickname is enough. Under the reader’s name, turn on
+**Don't caption this person**. If Ozen asks for a new recording, use
+the same name. The switch starts off for each person. Ozen remembers
+the choice for all the recordings under that name.
+
+Try a short sentence with one other person. Wait for the words to
+appear, then have the reader say them aloud once. The first caption
+should stay on screen without a second copy. Tap **Pause captions**
+if the words start to loop. If the buttons are hidden, tap the screen
+first.
 
 Live captions may take a few seconds longer while Ozen checks the voice.
 It skips lines it recognizes as the reader’s. If the voice is unclear,
 it may also skip a repeat of a recent caption. Ozen can still mistake
 one voice for another and show the reader’s words or miss a reply.
 
-The microphone stays on. With cloud captions or a home computer, the
-reader’s audio can still [reach that service or computer](privacy.md).
+Voice matching happens on the phone. With cloud captions or a home
+computer, the reader’s audio can still [reach that service or computer](privacy.md).
+To show the reader’s words again, turn off the switch under their name.
 
 ### Phone redesign preview
 

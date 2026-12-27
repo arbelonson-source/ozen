@@ -300,6 +300,10 @@ actual doorbell separately to check recognition.
   the screen restarts the numbering. Earlier lines keep their labels.
   When there are more than twelve unnamed voices, Ozen stops tracking
   the one heard longest ago. It may get a new number next time.
+- **Ozen keeps captioning what someone reads aloud.** Tap the screen
+  to reveal the buttons, then tap **Pause captions** to break the loop.
+  The [individual speaker switch](getting-started.md#when-someone-reads-the-captions-aloud)
+  is in development. Hiding speaker names only removes the labels.
 - **A familiar person has a number instead of a name.** Check
   **Settings → Display → Show speaker names**. Press and hold a live
   caption and choose **Who is speaking?** (mi medaber?) to name the voice.
@@ -310,7 +314,9 @@ actual doorbell separately to check recognition.
   voiceprint and discards the sample audio.
 - **A rename asks to merge speakers.** That name already belongs to a
   saved speaker. Confirm only if both names describe the same person.
-  Renaming updates earlier saved conversations as well.
+  Renaming updates earlier saved conversations as well. In the preview,
+  merging a hidden speaker with a visible one turns caption hiding off.
+  Check the switch under the combined name.
 - **Catching up.** "Said while the app wasn’t on the screen · 12 lines"
   (ne’emar k’she-ha-aplikatzia lo hayta al ha-masach) marks the first
   unseen line. It appears if you were away for 15 seconds or more and

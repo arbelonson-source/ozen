@@ -68,6 +68,13 @@ after a restart until the first unlock.
 on or off. Switching it off stops new lines from being saved. It leaves
 earlier conversations, problem clips and journal entries in place.
 
+The [speaker switch in development](getting-started.md#when-someone-reads-the-captions-aloud)
+filters live captions. Ozen compares voices on the phone and leaves
+out lines it recognizes as the hidden speaker. A mistake can still put
+their words on screen and in History. Earlier conversations stay as
+they were. Recordings and problem clips can contain the voice. If you
+use a home computer or cloud service, it still receives the audio.
+
 **Automatic deletion** (mechika otomatit) in History defaults to **Never**.
 You can choose a week, a month, 3 months or a year. Ozen keeps conversations
 with starred lines or titles and protects open conversations. The same age
