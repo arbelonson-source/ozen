@@ -4072,9 +4072,20 @@ public final class CaptionPipeline {
                 // Answers this close together would come from the engine's
                 // memory of the last one, not from the computer.
                 await server.forgetApproval()
-                guard await server.checkAvailability(languageCode: chosen.languageCode) == .available,
-                      !Task.isCancelled, self.isCoveringForCloud, self.coverCanBeReplaced
-                else {
+                let answer = await server.checkAvailability(languageCode: chosen.languageCode)
+                let waitingFor = self.coverReason.map { EngineUnavailability(kind: $0, detail: self.coverDetail ?? "") }
+                if Self.refusedAfterWaiting(waitingFor, answer: answer), !Task.isCancelled, self.isCoveringForCloud,
+                   let covered = self.coveredSettings, self.engineCacheKey(covered) == self.engineCacheKey(chosen) {
+                    // As when the computer refuses the pairing from the start: the phone's model
+                    // carries on, the screen says the pairing was refused, and nothing asks again.
+                    self.logEvent(.note("the home computer answers again but refuses the pairing, the phone's model carries on"))
+                    self.coverReason = .homeServerRejected
+                    self.coverDetail = answer.unavailability?.detail
+                    self.homeServerRecheck = nil
+                    self.onCaptionsChanged?()
+                    return
+                }
+                guard answer == .available, !Task.isCancelled, self.isCoveringForCloud, self.coverCanBeReplaced else {
                     answered = 0
                     continue
                 }
@@ -4095,6 +4106,13 @@ public final class CaptionPipeline {
                 return
             }
         }
+    }
+
+    /// Captions waited, stopped or on the phone's model, for a home computer that did not
+    /// answer, and a later check found it refusing the pairing (the code, or a changed
+    /// certificate): from then on only a person can help, as with a pairing refused from the start.
+    private static func refusedAfterWaiting(_ waitingFor: EngineUnavailability?, answer: EngineAvailability) -> Bool {
+        waitingFor?.kind == .homeServerUnreachable && answer.unavailability?.kind == .homeServerRejected
     }
 
     private func isHurryingHome(_ sinceFallBack: Duration) -> Bool {
@@ -5146,6 +5164,7 @@ public final class CaptionPipeline {
         homeServerRecheck = Task { [weak self] in
             guard var pace = self?.waitingPace(from: self?.homeServerWaitSeconds) else { return }
             var seen = nudgedAtFailure
+            var heldRefusal: (key: String, answer: EngineAvailability)?
             while !Task.isCancelled {
                 guard let sleep = self?.sleepBeforeNextCheck(&pace, since: seen) else { return }
                 await withTaskCancellationHandler { await sleep.value } onCancel: { sleep.cancel() }
@@ -5162,9 +5181,30 @@ public final class CaptionPipeline {
                 // would stop its capture and then not start, and this wait
                 // would be over. It waits for the recording instead.
                 guard !self.systemInterrupted, !self.isRecordingVoice else { continue }
-                let server = self.cachedEngine(for: chosen)
-                guard await server.checkAvailability(languageCode: chosen.languageCode) == .available,
-                      !Task.isCancelled, !self.systemInterrupted, !self.isRecordingVoice,
+                let key = self.engineCacheKey(chosen)
+                let answer: EngineAvailability
+                if let heldRefusal, heldRefusal.key == key {
+                    answer = heldRefusal.answer
+                } else {
+                    heldRefusal = nil
+                    answer = await self.cachedEngine(for: chosen).checkAvailability(languageCode: chosen.languageCode)
+                }
+                if Self.refusedAfterWaiting(failure.engineUnavailability, answer: answer), let refusal = answer.unavailability,
+                   !Task.isCancelled, !self.systemInterrupted, !self.isRecordingVoice,
+                   case .failed(let still) = self.phase, still == failure {
+                    guard let latest = self.activeSettings, self.engineCacheKey(latest) == key else { continue }
+                    // Let the recording release its model before the backup starts.
+                    // Reconnecting could lose the refusal if the computer goes offline.
+                    if self.isTranscribingRecording {
+                        heldRefusal = (key, answer)
+                        continue
+                    }
+                    self.logEvent(.note("the home computer answers again but refuses the pairing, showing it"))
+                    self.homeServerRecheck = nil
+                    self.fail(.engineUnavailable, detail: refusal.detail, engineUnavailability: refusal)
+                    return
+                }
+                guard answer == .available, !Task.isCancelled, !self.systemInterrupted, !self.isRecordingVoice,
                       case .failed(let still) = self.phase, still == failure
                 else {
                     if await self.coverWithReadyBackup(after: failure) { return }
