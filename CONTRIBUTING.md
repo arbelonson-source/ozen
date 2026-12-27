@@ -60,6 +60,25 @@ Nightly runs and manual runs with a nonempty selection prepare the Base,
 Small and Hebrew models and a [Hebrew reading](scripts/device-test-reading/).
 If the recording is unavailable, the tests that need it are skipped.
 
+### Capture the Android tablet layout
+
+Use a dedicated emulator with no personal data. The screen tour changes
+the display size and density and resets both when it finishes. Selecting
+the class alone skips the tour. From the repository root, run it with the
+Hebrew tablet layout and copy the screenshots and `overlaps.txt` to your
+computer.
+
+```bash
+cd android
+./gradlew :app:installDebug :app:installDebugAndroidTest
+adb shell am instrument -w -e tour 1 -e configs he-tablet \
+  -e class com.arbelonson.ozen.tour.ScreenTourDeviceTest \
+  com.arbelonson.ozen.test/com.arbelonson.ozen.OzenTestRunner
+adb pull /sdcard/Android/data/com.arbelonson.ozen/files/tour ./tablet-tour
+```
+
+For other layouts, see the [screen tour configurations](android/app/src/androidTest/kotlin/com/arbelonson/ozen/tour/ScreenTourDeviceTest.kt).
+
 ### What runs on GitHub
 
 - [Main CI](.github/workflows/ci.yml) runs on branch pushes in this repository.
