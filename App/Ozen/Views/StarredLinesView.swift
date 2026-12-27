@@ -26,13 +26,7 @@ nonisolated struct StarredLinesContent: Sendable {
     }
 
     static func caption(_ line: StarredLine) -> SavedSegment {
-        var segment = line.segment
-        segment.isStarred = false
-        if let name = segment.speakerName,
-           name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || TranscriptSessionSummary.isGenericLabel(name) {
-            segment.speakerName = nil
-        }
-        return segment
+        SavedLineContent.preview(of: line.segment)
     }
 
     func exportedText(marksUncertain: Bool) -> String {
@@ -61,7 +55,7 @@ private struct StarredLinesExport: Transferable, Sendable {
 /// Every starred line from every saved conversation, newest first: the
 /// quick way back to "what did the doctor say about the pills".
 struct StarredLinesView: View {
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let viewModel: LiveCaptionViewModel
     /// Something in saved history changed here (a deletion, a new name).
     let onHistoryChanged: () -> Void
@@ -78,7 +72,15 @@ struct StarredLinesView: View {
     var body: some View {
         Group {
             if !hasLoaded {
-                ProgressView(tr("רק רגע", "Just a moment"))
+                let waiting = tr("רק רגע", "Just a moment")
+                if reduceMotion {
+                    Text(waiting)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding()
+                } else {
+                    ProgressView(waiting)
+                }
             } else if content.sections.isEmpty {
                 ContentUnavailableView(tr("אין שורות מסומנות", "No starred lines"), systemImage: "star", description: Text(tr("לחיצה ארוכה על שורה בזמן השיחה מסמנת אותה כחשובה.", "Press and hold a line during the conversation to mark it as important.")))
             } else {
@@ -140,54 +142,17 @@ struct StarredLinesView: View {
         let time = Date(timeIntervalSince1970: segment.startTimestamp).formatted(
             inAppLanguage: .omitted, time: .shortened, utcOffsetSeconds: line.utcOffsetSeconds(at: segment.startTimestamp)
         )
-        return VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    metadata(time, segment: segment, slots: slots)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    metadata(time, segment: segment, slots: slots)
-                }
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if uncertain {
-                    Image(systemName: "questionmark.circle")
-                        .foregroundStyle(.secondary)
-                }
-                Text(
-                    caption: CaptionLayout.displayText(segment.text, languageCode: language),
-                    emphasizingNumbers: viewModel.display.emphasizeNumbers,
-                    languageCode: language,
-                    size: lineSize,
-                    numberColor: nil
-                )
-                .font(.system(size: lineSize))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .padding(.vertical, 4)
-        .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(segment.text, languageCode: language) ? .rightToLeft : .leftToRight)
+        return SavedLineContent(
+            segment: segment, slots: slots, time: time, showsSpeaker: true,
+            isUncertain: uncertain, languageCode: language, lineSize: lineSize,
+            emphasizeNumbers: viewModel.display.emphasizeNumbers
+        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(CaptionSpeechText.label(
             whole: SavedLineSpeech.label(for: segment, time: time, uncertain: uncertain),
             endingWith: segment.text,
             languageCode: language
         )))
-    }
-
-    @ViewBuilder
-    private func metadata(_ time: String, segment: SavedSegment, slots: SpeakerColorSlots) -> some View {
-        Text(time)
-            .font(.subheadline.monospacedDigit())
-            .foregroundStyle(.secondary)
-        if let name = segment.speakerName {
-            Text(name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: name, slots: slots, on: colorScheme))
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 
     private func copyButton(_ text: String) -> some View {
@@ -213,6 +178,7 @@ struct StarredLinesView: View {
             }
         }
         .textCase(nil)
+        .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -224,7 +190,9 @@ struct StarredLinesView: View {
         Button {
             // Off the list at once, so it can't be asked again (which would put
             // the star back); the read after brings it back if the star stayed.
-            content.remove(line)
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.06)) {
+                content.remove(line)
+            }
             if viewModel.toggleStarInHistory(sessionID: line.sessionID, segmentID: line.id, to: false) {
                 Announcement.post(tr("הסימון הוסר", "Star removed"))
             } else {

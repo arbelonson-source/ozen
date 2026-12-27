@@ -7,6 +7,7 @@ import OzenPlatform
 /// screen's status control, so leaving this screen doesn't hide it.
 struct ModelManagerView: View {
     @Bindable var viewModel: LiveCaptionViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var installed: Set<String> = []
     /// Downloads that were cut off: files on disk, not yet a model.
     @State private var partial: Set<String> = []
@@ -30,25 +31,7 @@ struct ModelManagerView: View {
     var body: some View {
         List {
             phoneSection
-            Section {
-                if let note = PhoneModelLanguage.everyModelNote(for: viewModel.settings.spokenLanguage) {
-                    Text(note)
-                        .accessibilityIdentifier("modelLanguageNote")
-                }
-                if totalOnDisk == nil {
-                    ProgressView().accessibilityLabel(tr("מודלים", "Models"))
-                } else {
-                    ForEach(DeviceModelAdvisor.ordered(for: viewModel.settings.spokenLanguage, on: viewModel.settings.deviceModelCheck)) { option in
-                        row(for: option)
-                    }
-                }
-            } header: {
-                Text(tr("מודלים", "Models"))
-            } footer: {
-                if let totalOnDisk {
-                    Text(tr("המודלים יורדים פעם אחת ונשמרים בטלפון (הם לא מגובים ב־iCloud). המקום שהם תופסים: %1.", "Downloaded once and saved on the phone (not backed up to iCloud). Total space: %1.", args: ["\(Self.format(bytes: totalOnDisk))"]) + (freeBytes.map { " " + tr("פנוי בטלפון: %1.", "Free on the phone: %1.", args: ["\(Self.format(bytes: $0))"]) } ?? ""))
-                }
-            }
+            modelSection
         }
         .accessibilityIdentifier("modelManagerScreen")
         .navigationTitle(tr("מודל הדיבור בטלפון", "Speech model on the phone"))
@@ -85,12 +68,42 @@ struct ModelManagerView: View {
         }
     }
 
+    private var modelSection: some View {
+        Section {
+            if let note = PhoneModelLanguage.everyModelNote(for: viewModel.settings.spokenLanguage) {
+                Text(note)
+                    .accessibilityIdentifier("modelLanguageNote")
+            }
+            if totalOnDisk == nil {
+                activityIcon("hourglass").accessibilityLabel(tr("מודלים", "Models"))
+            } else {
+                if let freeBytes {
+                    Label(tr("פנוי בטלפון: %1.", "Free on the phone: %1.", args: ["\(Self.format(bytes: freeBytes))"]), systemImage: "internaldrive")
+                        .font(.subheadline.weight(.medium))
+                        .monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(DeviceModelAdvisor.ordered(for: viewModel.settings.spokenLanguage, on: viewModel.settings.deviceModelCheck)) { option in
+                    row(for: option)
+                }
+            }
+        } header: {
+            Text(tr("מודלים", "Models"))
+        } footer: {
+            if let totalOnDisk {
+                Text(tr("המודלים יורדים פעם אחת ונשמרים בטלפון (הם לא מגובים ב־iCloud). המקום שהם תופסים: %1.", "Downloaded once and saved on the phone (not backed up to iCloud). Total space: %1.", args: ["\(Self.format(bytes: totalOnDisk))"]))
+            }
+        }
+    }
+
     private var phoneSection: some View {
         Section {
             Button {
                 Task { await viewModel.testThisPhone() }
             } label: {
                 Label(tr("בדיקת הטלפון הזה", "Test this phone"), systemImage: "speedometer")
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -109,18 +122,7 @@ struct ModelManagerView: View {
                    let chosen = WhisperModelCatalog.option(for: viewModel.settings.whisperModelVariant),
                    DeviceModelAdvisor.warns(about: DeviceModelAdvisor.fit(of: chosen, on: check)),
                    let option = WhisperModelCatalog.option(for: recommended) {
-                    Button {
-                        Task {
-                            if await viewModel.acceptBetterModelOffer() { pendingSwitch = option }
-                        }
-                    } label: {
-                        Label(tr("המודל הזה לא עומד בקצב הדיבור בטלפון הזה. הקישו כדי לעבור למודל ״\u{2068}%1\u{2069}״, %2", "This model falls behind the speech on this phone. Tap to switch to %1, %2", args: ["\(option.displayName)", "\(option.sizeLabel)"]), systemImage: "arrow.triangle.swap")
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityIdentifier("modelManagerSwitchToLighter")
+                    switchButton(for: option)
                 }
             }
         } header: {
@@ -130,25 +132,48 @@ struct ModelManagerView: View {
         }
     }
 
-    @ViewBuilder
-    private func ratings(for option: WhisperModelOption) -> some View {
-        let speed = RatingDots(label: tr("מהירות", "Speed"), value: option.speed)
-        if viewModel.settings.spokenLanguage == .hebrew {
-            let hebrew = RatingDots(label: tr("עברית", "Hebrew"), value: option.hebrewQuality)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 16) {
-                    hebrew
-                    speed
-                }
-                .fixedSize()
-                VStack(alignment: .leading, spacing: 6) {
-                    hebrew
-                    speed
-                }
+    private func rowStorage(for option: WhisperModelOption) -> FailedModelDownloads.RowStorage {
+        viewModel.failedModelDownloads.rowStorage(
+            option, installed: installed.contains(option.variant),
+            selected: option.variant == viewModel.settings.whisperModelVariant,
+            partial: partial.contains(option.variant),
+            onDiskBytes: sizesOnDisk[option.variant] ?? 0, availableBytes: freeBytes
+        )
+    }
+
+    private func switchButton(for option: WhisperModelOption) -> some View {
+        let storage = totalOnDisk == nil ? nil : rowStorage(for: option)
+        let offer = Self.switchOffer(
+            for: option, storage: storage, onDiskBytes: sizesOnDisk[option.variant] ?? 0, availableBytes: freeBytes
+        )
+        return Button {
+            Task {
+                guard totalOnDisk != nil, option.variant == viewModel.settings.recommendedWhisperVariant,
+                      rowStorage(for: option) != .block else { return }
+                if await viewModel.acceptBetterModelOffer() { pendingSwitch = option }
             }
-        } else {
-            speed
+        } label: {
+            Label(offer.text, systemImage: storage == .block ? "externaldrive.badge.exclamationmark" : "arrow.triangle.swap")
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
         }
+        .disabled(!offer.enabled)
+        .accessibilityIdentifier("modelManagerSwitchToLighter")
+    }
+
+    static func switchOffer(
+        for option: WhisperModelOption, storage: FailedModelDownloads.RowStorage?,
+        onDiskBytes: Int64, availableBytes: Int64?
+    ) -> (text: String, enabled: Bool) {
+        guard let storage else { return (option.displayName, false) }
+        if storage == .block {
+            let warning = storageWarning(for: option, onDiskBytes: onDiskBytes, availableBytes: availableBytes)
+            return ("\(option.displayName) · \(warning)", false)
+        }
+        let prompt = tr("המודל הזה לא עומד בקצב הדיבור בטלפון הזה. הקישו כדי לעבור למודל ״\u{2068}%1\u{2069}״, %2", "This model falls behind the speech on this phone. Tap to switch to %1, %2", args: ["\(option.displayName)", "\(option.sizeLabel)"])
+        return (prompt, true)
     }
 
     private func row(for option: WhisperModelOption) -> some View {
@@ -162,43 +187,44 @@ struct ModelManagerView: View {
         )
         // Picking it would stop captions that work for a download with no
         // room to land; the row says why instead.
-        let storage = viewModel.failedModelDownloads.rowStorage(
-            option, installed: isInstalled, selected: isSelected, partial: isPartial,
-            onDiskBytes: sizesOnDisk[option.variant] ?? 0, availableBytes: freeBytes
-        )
+        let storage = rowStorage(for: option)
         let offLimits = WhisperModelCatalog.isOffLimits(option, for: viewModel.settings.spokenLanguage, isSelected: isSelected)
-        let disabled = storage == .block || offLimits
+        let inUse = isSelected && (viewModel.isListening || viewModel.phase == .paused || viewModel.phase.isTransitioning)
+        let canDelete = (isInstalled || isPartial) && transfer == .idle && !inUse
 
-        return Button {
-            Task {
-                if await viewModel.modelRowTapped(option.variant, isInstalled: isInstalled) { pendingSwitch = option }
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                ModelRowHeading(option: option, settings: viewModel.settings)
-
-                status(for: option, transfer: transfer, storage: storage, offLimits: offLimits)
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if !offLimits {
-                    if let check = viewModel.settings.deviceModelCheck {
-                        FitLabel(fit: DeviceModelAdvisor.fit(of: option, on: check))
-                    }
-                    ratings(for: option)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                Task {
+                    if await viewModel.modelRowTapped(option.variant, isInstalled: isInstalled) { pendingSwitch = option }
                 }
-
-                ModelRowNotes(option: option, language: viewModel.settings.spokenLanguage, offLimits: offLimits)
+            } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    ModelRowHeading(option: option, settings: viewModel.settings, offLimits: offLimits)
+                    status(for: option, transfer: transfer, storage: storage, offLimits: offLimits)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !offLimits {
+                        ModelRatings(option: option, language: viewModel.settings.spokenLanguage)
+                    }
+                    ModelRowNotes(option: option, language: viewModel.settings.spokenLanguage, offLimits: offLimits)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
             }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .disabled(storage == .block || offLimits)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityIdentifier("modelManagerChoice-\(option.variant)")
+            if canDelete {
+                deleteButton(for: option)
+            }
         }
-        .foregroundStyle(.primary)
-        .disabled(disabled)
+        .listRowBackground(ModelSelectionBackground(selected: isSelected))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if (isInstalled || isPartial) && transfer == .idle && !(isSelected && (viewModel.isListening || viewModel.phase == .paused || viewModel.phase.isTransitioning)) {
+            if canDelete {
                 Button(role: .destructive) {
                     pendingDelete = option
                 } label: {
@@ -206,8 +232,22 @@ struct ModelManagerView: View {
                 }
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func deleteButton(for option: WhisperModelOption) -> some View {
+        Button(role: .destructive) {
+            pendingDelete = option
+        } label: {
+            Label(tr("מחיקה", "Delete"), systemImage: "trash")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.readable(.red))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityLabel(tr("מחיקת המודל ״\u{2068}%1\u{2069}״", "Delete model “%1”", args: ["\(option.displayName)"]))
     }
 
     @ViewBuilder
@@ -217,55 +257,70 @@ struct ModelManagerView: View {
     ) -> some View {
         switch transfer {
         case .checking:
-            busy(tr("בודקים את הקובץ…", "Checking the file…"))
-        case .downloading(nil):
-            busy(tr("מורידים את המודל", "Downloading the model"))
-        case .downloading(let fraction?):
             VStack(alignment: .leading, spacing: 6) {
-                let percent = Int((fraction * 100).rounded())
-                Text(tr("מורידים… %1%", "Downloading… %1%", args: ["\(percent)"]))
-                    .fontWeight(.semibold)
-                    .monospacedDigit()
-                ProgressView(value: fraction)
-                    .progressViewStyle(.linear)
-                    .accessibilityHidden(true)
-                if viewModel.phase.preparationProgress?.detail == option.variant,
-                   let seconds = viewModel.pipeline.downloadSecondsRemaining {
-                    Text(PhasePresentation.remainingText(seconds: seconds))
-                        .foregroundStyle(.secondary)
-                }
+                busy(tr("בודקים את הקובץ…", "Checking the file…"), symbol: "doc.text.magnifyingglass")
+                ModelTransferBar(fraction: 1)
             }
+        case .downloading(nil):
+            busy(tr("מורידים את המודל", "Downloading the model"), symbol: "arrow.down.circle")
+        case .downloading(let fraction?):
+            let current = viewModel.phase.preparationProgress
+            let foreground = current?.stage == .downloadingModel && current?.detail == option.variant
+            ModelDownloadMeter(fraction: fraction, secondsRemaining: foreground ? viewModel.pipeline.downloadSecondsRemaining : nil)
         case .idle:
-            let size = sizesOnDisk[option.variant].map { Self.format(bytes: $0) }
-            if installed.contains(option.variant) {
-                let actual = size.map { " " + tr("· %1 בפועל", "· %1 actual", args: ["\($0)"]) } ?? ""
-                statusLabel(tr("מותקן", "Installed") + actual, symbol: "internaldrive")
-                    .foregroundStyle(.readable(.green))
-            } else if offLimits {
-                if partial.contains(option.variant), let size {
-                    statusLabel(tr("הורדה שלא הושלמה, %1 בטלפון", "Unfinished download, %1 on the phone", args: ["\(size)"]), symbol: "exclamationmark.arrow.circlepath")
-                }
-            } else if storage != .available {
-                statusLabel(tr("אין מספיק מקום בטלפון", "Not enough room on the phone"), symbol: "externaldrive.badge.exclamationmark")
-                    .foregroundStyle(.readable(.red))
-            } else if viewModel.failedModelDownloads.showsRetry(option.variant, disabled: offLimits) {
-                statusLabel(CaptionProblemText.modelDownloadFailed(modelWasRemoved: false) + " · " + tr("הקישו כדי לנסות שוב", "Tap to try again"), symbol: "exclamationmark.triangle")
-                    .foregroundStyle(.readable(.red))
-            } else if partial.contains(option.variant) {
-                let downloaded = size.map { " " + tr("· %1 כבר הורדו", "· %1 already downloaded", args: ["\($0)"]) } ?? ""
-                statusLabel(tr("ההורדה נקטעה · תמשיך מהמקום שבו נעצרה כשהמודל ייבחר", "Download interrupted · will resume from where it stopped when selected") + downloaded, symbol: "exclamationmark.arrow.circlepath")
-                    .foregroundStyle(.readable(.orange))
-            } else if option.variant == viewModel.settings.whisperModelVariant {
-                statusLabel(tr("נבחר · יירד כשהכתוביות יופעלו", "Selected · downloads when captions start"), symbol: "clock")
-            } else {
-                statusLabel(tr("יורד כשבוחרים בו", "Downloads when selected"), symbol: "icloud.and.arrow.down")
-            }
+            idleStatus(for: option, storage: storage, offLimits: offLimits)
         }
     }
 
-    private func busy(_ text: String) -> some View {
+    @ViewBuilder
+    private func idleStatus(for option: WhisperModelOption, storage: FailedModelDownloads.RowStorage, offLimits: Bool) -> some View {
+        let size = sizesOnDisk[option.variant].map { Self.format(bytes: $0) }
+        if installed.contains(option.variant) {
+            let actual = size.map { " " + tr("· %1 בפועל", "· %1 actual", args: ["\($0)"]) } ?? ""
+            statusLabel(tr("מותקן", "Installed") + actual, symbol: "internaldrive")
+                .foregroundStyle(.readable(.green))
+        } else if offLimits {
+            if partial.contains(option.variant), let size {
+                statusLabel(tr("הורדה שלא הושלמה, %1 בטלפון", "Unfinished download, %1 on the phone", args: ["\(size)"]), symbol: "exclamationmark.arrow.circlepath")
+            }
+        } else if storage != .available {
+            let warning = Self.storageWarning(for: option, onDiskBytes: sizesOnDisk[option.variant] ?? 0, availableBytes: freeBytes)
+            statusLabel(warning, symbol: "externaldrive.badge.exclamationmark")
+                .foregroundStyle(.readable(.red))
+        } else if viewModel.failedModelDownloads.showsRetry(option.variant, disabled: offLimits) {
+            statusLabel(CaptionProblemText.modelDownloadFailed(modelWasRemoved: false) + " · " + tr("הקישו כדי לנסות שוב", "Tap to try again"), symbol: "exclamationmark.triangle")
+                .foregroundStyle(.readable(.red))
+        } else if partial.contains(option.variant) {
+            let downloaded = size.map { " " + tr("· %1 כבר הורדו", "· %1 already downloaded", args: ["\($0)"]) } ?? ""
+            statusLabel(tr("ההורדה נקטעה · תמשיך מהמקום שבו נעצרה כשהמודל ייבחר", "Download interrupted · will resume from where it stopped when selected") + downloaded, symbol: "exclamationmark.arrow.circlepath")
+                .foregroundStyle(.readable(.orange))
+        } else if option.variant == viewModel.settings.whisperModelVariant {
+            statusLabel(tr("נבחר · יירד כשהכתוביות יופעלו", "Selected · downloads when captions start"), symbol: "clock")
+        } else {
+            statusLabel(tr("יורד כשבוחרים בו", "Downloads when selected"), symbol: "icloud.and.arrow.down")
+        }
+    }
+
+    static func storageWarning(for option: WhisperModelOption, onDiskBytes: Int64, availableBytes: Int64?) -> String {
+        guard let missing = StorageSpaceGate.shortfallMegabytes(
+            downloadMegabytes: option.remainingInstallMegabytes(onDiskBytes: onDiskBytes),
+            availableBytes: availableBytes
+        ) else { return tr("אין מספיק מקום בטלפון", "Not enough room on the phone") }
+        return tr("צריך לפנות עוד %1", "Need to free up %1 more", args: ["\(PhasePresentation.sizeText(megabytes: missing))"])
+    }
+
+    @ViewBuilder
+    private func activityIcon(_ symbol: String) -> some View {
+        if reduceMotion {
+            Image(systemName: symbol).foregroundStyle(OzenPalette.sky)
+        } else {
+            ProgressView().tint(OzenPalette.sky)
+        }
+    }
+
+    private func busy(_ text: String, symbol: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            ProgressView().accessibilityHidden(true)
+            activityIcon(symbol).accessibilityHidden(true)
             Text(text).fontWeight(.semibold)
         }
     }
@@ -365,6 +420,131 @@ enum ModelTransferStatus: Equatable {
     }
 }
 
+private struct ModelSelectionBackground: View {
+    let selected: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            OzenPalette.teal.opacity(contrast == .increased ? 0.16 : 0.08)
+            Capsule()
+                .fill(OzenPalette.teal)
+                .frame(width: contrast == .increased ? 4 : 3)
+                .padding(.vertical, 12)
+                .padding(.leading, 6)
+                .scaleEffect(x: 1, y: selected ? 1 : 0.2)
+        }
+        .opacity(selected ? 1 : 0)
+        .animation(reduceMotion || !selected ? nil : .easeOut(duration: 0.2), value: selected)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .accessibilityHidden(true)
+    }
+}
+
+struct ModelDownloadMeter: View {
+    let fraction: Double
+    let secondsRemaining: Double?
+
+    private var percent: Int { Int((fraction * 100).rounded()) }
+
+    private var progress: some View {
+        Label {
+            Text(tr("מורידים… %1%", "Downloading… %1%", args: ["\(percent)"]))
+                .fontWeight(.semibold)
+                .monospacedDigit()
+        } icon: {
+            Image(systemName: "arrow.down.circle.fill")
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(OzenPalette.sky)
+                .accessibilityHidden(true)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let secondsRemaining, secondsRemaining.isFinite, secondsRemaining > 0, percent < 100 {
+                let time = Text(PhasePresentation.remainingText(seconds: secondsRemaining))
+                    .foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        progress.fixedSize()
+                        Spacer(minLength: 0)
+                        time.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        progress
+                        time
+                    }
+                }
+            } else {
+                progress
+            }
+            ModelTransferBar(fraction: fraction)
+        }
+        .font(.subheadline)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct ModelTransferBar: View {
+    let fraction: Double
+    @State private var fill: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    init(fraction: Double) {
+        self.fraction = fraction
+        _fill = State(initialValue: fraction)
+    }
+
+    static func shouldAnimate(from old: Double, to new: Double, reduceMotion: Bool) -> Bool {
+        !reduceMotion && new > old && new - old <= 0.01 + Double.ulpOfOne
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(contrast == .increased ? 0.24 : 0.12))
+                Capsule()
+                    .fill(OzenPalette.sky)
+                    .frame(width: proxy.size.width * CGFloat(reduceMotion ? fraction : fill))
+            }
+        }
+        .frame(height: contrast == .increased ? 8 : 6)
+        .accessibilityHidden(true)
+        .onChange(of: fraction) { old, new in
+            let animate = Self.shouldAnimate(from: old, to: new, reduceMotion: reduceMotion)
+            withAnimation(animate ? .easeOut(duration: 0.15) : nil) { fill = new }
+        }
+    }
+}
+
+struct ModelRatings: View {
+    let option: WhisperModelOption
+    let language: UILanguage
+
+    var body: some View {
+        let speed = RatingDots(label: tr("מהירות", "Speed"), value: option.speed)
+        if language == .hebrew {
+            let hebrew = RatingDots(label: tr("עברית", "Hebrew"), value: option.hebrewQuality)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) {
+                    hebrew
+                    speed
+                }
+                .fixedSize()
+                VStack(alignment: .leading, spacing: 6) {
+                    hebrew
+                    speed
+                }
+            }
+        } else {
+            speed
+        }
+    }
+}
+
 private struct RatingDots: View {
     let label: String
     let value: Int
@@ -389,7 +569,7 @@ private struct RatingDots: View {
                 ForEach(1...5, id: \.self) { index in
                     Group {
                         if index <= value {
-                            Circle().fill(Color.accentColor)
+                            Circle().fill(OzenPalette.teal)
                         } else {
                             Circle().strokeBorder(Color.secondary, lineWidth: 1)
                         }

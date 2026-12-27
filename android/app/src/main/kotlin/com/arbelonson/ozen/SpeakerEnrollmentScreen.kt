@@ -9,6 +9,10 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,17 +45,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.arbelonson.ozen.core.ConversationStats
 import com.arbelonson.ozen.core.NumberText
@@ -129,6 +143,7 @@ fun SpeakerEnrollmentScreen(speakers: SpeakerBook, onClose: () -> Unit) {
     val recording = progress != null
     val context = LocalContext.current
     val focus = LocalFocusManager.current
+    val largeText = LocalDensity.current.fontScale > LARGEST_ORDINARY_FONT_SCALE
     AnnounceWhenShown(recording, tr("מקליטים, אפשר לדבר עכשיו", "Recording, speak now"))
     val mine = outcome?.takeIf { it.screen == screen }
     LaunchedEffect(mine) {
@@ -182,15 +197,23 @@ fun SpeakerEnrollmentScreen(speakers: SpeakerBook, onClose: () -> Unit) {
             singleLine = true,
             enabled = !recording && !askingMicrophone,
             shape = MaterialTheme.shapes.medium,
+            colors = OutlinedTextFieldDefaults.colors(
+                disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
             modifier = Modifier.fillMaxWidth().padding(top = OzenSpacing.Unit),
         )
-        Text(
-            tr("הקלטה", "Recording"),
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(top = OzenSpacing.Unit).semantics { heading() },
-        )
+        if (recording) {
+            RecordingControls(progress ?: 0.0, speakers, stop)
+        } else {
+            Text(
+                tr("הקלטה", "Recording"),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = OzenSpacing.Unit).semantics { heading() },
+            )
+        }
         // Read before Record is pressed, not after: the half minute is
         // running by then, and a screen reader reading it out goes into the
         // recording.
@@ -198,19 +221,22 @@ fun SpeakerEnrollmentScreen(speakers: SpeakerBook, onClose: () -> Unit) {
             tr("בקשו מהאדם לדבר בטבעיות, במרחק רגיל מהמיקרופון שנבחר. אם הפס לא זז כשמדברים, המיקרופון לא קולט כלום. הכתוביות מושהות בזמן ההקלטה.", "Ask the person to speak naturally, at a normal distance from the selected microphone. If the bar doesn’t move while the person speaks, the microphone isn’t hearing anything. Captions are paused during recording."),
             style = MaterialTheme.typography.bodyLarge,
         )
-        if (recording) {
-            RecordingControls(progress ?: 0.0, speakers, stop)
-        } else {
+        if (!recording) {
             PrimaryButton(
                 tr("הקלטה ושמירה (%1 שניות)", "Record and save (%1 seconds)", listOf(NumberText.numeral(RECORDING_SECONDS))),
                 record,
                 Modifier.fillMaxWidth().padding(vertical = OzenSpacing.Unit),
-                icon = Icons.Rounded.Mic,
+                icon = if (largeText) null else Icons.Rounded.Mic,
                 enabled = name.isNotBlank() && !askingMicrophone,
             )
         }
-        GroupFootnote(tr("כדי לשפר את הזיהוי, הקליטו כל אדם 3–4 פעמים תחת אותו שם, בימים שונים ובמקומות שונים: בחדר שקט, כשהטלוויזיה פועלת ברקע ומהצד השני של החדר.", "For better recognition, record each person 3–4 times under the same name, on different days and in different places: a quiet room, with the TV on, from across the room."))
-        GroupFootnote(tr("ההקלטה עצמה לא נשמרת — רק ״טביעת קול״ מספרית קצרה שממנה אי אפשר לשחזר את הדיבור.", "The recording itself isn’t saved — only a short numeric “voiceprint” that the speech can’t be reconstructed from."))
+        GroupFootnote(
+            tr("ההקלטה עצמה לא נשמרת — רק ״טביעת קול״ מספרית קצרה שממנה אי אפשר לשחזר את הדיבור.", "The recording itself isn’t saved — only a short numeric “voiceprint” that the speech can’t be reconstructed from."),
+        )
+        GroupFootnote(
+            tr("כדי לשפר את הזיהוי, הקליטו כל אדם 3–4 פעמים תחת אותו שם, בימים שונים ובמקומות שונים: בחדר שקט, כשהטלוויזיה פועלת ברקע ומהצד השני של החדר.", "For better recognition, record each person 3–4 times under the same name, on different days and in different places: a quiet room, with the TV on, from across the room."),
+            modifier = Modifier.padding(bottom = OzenSpacing.Section),
+        )
     }
     if (noMicrophone) {
         AlertDialog(
@@ -241,7 +267,8 @@ fun SpeakerEnrollmentScreen(speakers: SpeakerBook, onClose: () -> Unit) {
 @Composable
 private fun RecordingControls(fraction: Double, speakers: SpeakerBook, stop: () -> Unit) {
     val controls = remember { BringIntoViewRequester() }
-    LaunchedEffect(Unit) {
+    val saving = fraction >= 1.0
+    LaunchedEffect(saving) {
         withFrameNanos {}
         controls.bringIntoView()
     }
@@ -249,27 +276,55 @@ private fun RecordingControls(fraction: Double, speakers: SpeakerBook, stop: () 
         modifier = Modifier.fillMaxWidth().bringIntoViewRequester(controls).padding(vertical = OzenSpacing.Unit),
         verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
     ) {
-        if (fraction >= 1.0) {
-            Text(tr("שומרים את טביעת הקול…", "Saving the voiceprint…"), style = MaterialTheme.typography.titleLarge)
-            if (!ReducedMotion.isOn()) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clearAndSetSemantics {})
+        if (saving) {
+            Text(
+                tr("שומרים את טביעת הקול…", "Saving the voiceprint…"),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
+            if (!ReducedMotion.isOn()) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(8.dp).clearAndSetSemantics {})
         } else {
             RecordingTime((fraction * RECORDING_SECONDS).toInt())
-            LinearProgressIndicator(
-                progress = { fraction.toFloat() },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clearAndSetSemantics {},
-            )
-            Text(
-                tr("עוצמת קליטה", "Input level"),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = OzenSpacing.Unit).clearAndSetSemantics {},
-            )
-            LevelMeter(level = { speakers.inputLevel }, active = true)
+            RecordingProgress(fraction)
+            LevelMeter(level = { speakers.inputLevel }, active = true, modifier = Modifier.padding(top = OzenSpacing.Unit))
             TonalButton(
                 tr("עצירה בלי לשמור", "Stop without saving"),
                 stop,
                 Modifier.fillMaxWidth().padding(top = OzenSpacing.Unit),
-                icon = Icons.Rounded.Stop,
+                icon = if (LocalDensity.current.fontScale > LARGEST_ORDINARY_FONT_SCALE) null else Icons.Rounded.Stop,
             )
+        }
+    }
+}
+
+@Composable
+private fun RecordingProgress(fraction: Double) {
+    val reducedMotion = ReducedMotion.isOn()
+    val recorded = if (reducedMotion) (fraction * RECORDING_SECONDS).toInt() / RECORDING_SECONDS.toFloat() else fraction.toFloat()
+    val fill = if (reducedMotion) null else animateFloatAsState(
+        targetValue = recorded,
+        animationSpec = tween(80, easing = LinearEasing),
+        label = "Voice recording",
+    )
+    val colors = MaterialTheme.colorScheme
+    Canvas(Modifier.fillMaxWidth().height(10.dp).clearAndSetSemantics {}) {
+        // Only ease the last tenth of a second. Never advance ahead of received audio.
+        val progress = fill?.value?.coerceIn(recorded - 0.1f / RECORDING_SECONDS, recorded) ?: recorded
+        val ends = CornerRadius(size.height / 2)
+        drawRoundRect(colors.surfaceContainerHighest, cornerRadius = ends)
+        scale(scaleX = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, scaleY = 1f) {
+            drawRoundRect(colors.primary, size = Size(size.width * progress, size.height), cornerRadius = ends)
+            for (second in 5 until RECORDING_SECONDS step 5) {
+                val mark = second.toFloat() / RECORDING_SECONDS
+                drawCircle(
+                    color = if (mark <= progress) colors.onPrimary else colors.outline,
+                    radius = 1.5.dp.toPx(),
+                    center = Offset(size.width * mark, size.height / 2),
+                )
+            }
         }
     }
 }
@@ -281,7 +336,10 @@ private fun RecordingTime(seconds: Int) {
     Text(
         tr("מקליטים… %1/%2 שניות", "Recording… %1/%2 seconds", listOf(NumberText.numeral(seconds), NumberText.numeral(RECORDING_SECONDS))),
         style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.semantics {
+            heading()
             contentDescription = label
             stateDescription = spoken
             progressBarRangeInfo = ProgressBarRangeInfo(seconds.toFloat(), 0f..RECORDING_SECONDS.toFloat())

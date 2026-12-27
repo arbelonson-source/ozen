@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -21,12 +23,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -52,6 +55,8 @@ import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.WordFixes
 import com.arbelonson.ozen.core.tr
+import com.arbelonson.ozen.ui.BesideOrUnder
+import com.arbelonson.ozen.ui.OzenSpacing
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -80,9 +85,21 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
         title = { Text(tr("תיקון מילה", "Fix a word"), modifier = Modifier.semantics { heading() }) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text(tr("הקישו על המילים שנכתבו לא נכון", "Tap the words that came out wrong"), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    tr("הקישו על המילים שנכתבו לא נכון", "Tap the words that came out wrong"),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 CompositionLocalProvider(LocalLayoutDirection provides direction) {
-                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Three rows and a glimpse of the next at the default size. A long line
+                    // can be browsed without scrolling the correction fields out of reach.
+                    val wordScroll = rememberScrollState()
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 184.dp)
+                            .fadeWhenMoreBelow(wordScroll).verticalScroll(wordScroll),
+                        horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
+                        verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
+                    ) {
                         words.forEachIndexed { index, word ->
                             CorrectionWord(word, languageCode, pick != null && index in pick) {
                                 typed = ""
@@ -104,16 +121,8 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
                     imeAction = ImeAction.Next,
                     invalid = note == FixWordForm.Note.NotInLine,
                 )
-                note?.let {
-                    Text(
-                        when (it) {
-                            FixWordForm.Note.NotInLine -> tr("המילה הזו לא מופיעה בשורה", "This word is not in the line")
-                            FixWordForm.Note.NowWrite -> tr("עכשיו כתבו איך זה צריך להיכתב", "Now type how it should be written")
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (it == FixWordForm.Note.NotInLine) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    )
+                if (note == FixWordForm.Note.NotInLine) {
+                    CorrectionNote(tr("המילה הזו לא מופיעה בשורה", "This word is not in the line"), error = true)
                 }
                 WordFixField(
                     label = tr("איך זה צריך להיכתב", "How it should be written"),
@@ -121,9 +130,12 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
                     onValueChange = { written = it },
                     imeAction = ImeAction.Done,
                 )
+                if (note == FixWordForm.Note.NowWrite) {
+                    CorrectionNote(tr("עכשיו כתבו איך זה צריך להיכתב", "Now type how it should be written"))
+                }
                 if (tooLong) {
                     WordFixes.refusalNote(WordFixes.Refusal.TooLong)?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        CorrectionNote(it, error = true)
                     }
                 }
                 // The same note on the caption screen and in History, as on
@@ -133,12 +145,22 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
                 // and History said to try again when that could not help.
                 // Trying again helps only when History couldn't read the
                 // conversation just now, and that note says so.
-                refusal?.note?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                refusal?.note?.let { message ->
+                    val notice = remember { BringIntoViewRequester() }
+                    LaunchedEffect(message) {
+                        withFrameNanos {}
+                        notice.bringIntoView()
+                    }
+                    CorrectionNote(message, error = true, modifier = Modifier.bringIntoViewRequester(notice))
+                }
+                BesideOrUnder(
+                    start = { Text(everyTimeLabel, style = MaterialTheme.typography.bodyLarge) },
+                    end = { Switch(checked = keeps, onCheckedChange = null, enabled = keepNote == null) },
+                    underAtEnd = true,
+                    gap = 12.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = OzenSpacing.MinTouch)
                         .clickable(enabled = keepNote == null, role = Role.Switch) { everyTime = !everyTime }
                         .clearAndSetSemantics {
                             contentDescription = everyTimeLabel
@@ -146,15 +168,22 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
                             toggleableState = if (keeps) ToggleableState.On else ToggleableState.Off
                             if (keepNote != null) disabled()
                         },
-                ) {
-                    Text(everyTimeLabel, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(end = 12.dp))
-                    Switch(checked = keeps, onCheckedChange = null, enabled = keepNote == null)
-                }
-                keepNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+                )
+                keepNote?.let { CorrectionNote(it) }
             }
         },
         confirmButton = { TextButton(onClick = { onSave(heard, written.trim(), keeps) }, enabled = ready) { Text(tr("שמירה", "Save")) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(tr("ביטול", "Cancel")) } },
+    )
+}
+
+@Composable
+private fun CorrectionNote(text: String, modifier: Modifier = Modifier, error: Boolean = false) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
     )
 }
 
@@ -166,12 +195,12 @@ private fun CorrectionWord(word: String, languageCode: String, chosen: Boolean, 
         word,
         style = MaterialTheme.typography.bodyLarge,
         textAlign = TextAlign.Center,
-        color = if (chosen) colors.onPrimaryContainer else colors.onSurface,
+        color = if (chosen) colors.onPrimary else colors.onSurface,
         modifier = Modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .defaultMinSize(minWidth = OzenSpacing.MinTouch, minHeight = OzenSpacing.MinTouch)
             .clip(shape)
-            .background(if (chosen) colors.primaryContainer else colors.surfaceContainerHighest)
-            .then(if (chosen) Modifier.border(2.dp, colors.onPrimaryContainer, shape) else Modifier)
+            .background(if (chosen) colors.primary else colors.surface)
+            .then(if (chosen) Modifier else Modifier.border(1.dp, colors.outline, shape))
             .clickable(role = Role.Checkbox, onClick = onClick)
             .padding(12.dp)
             .clearAndSetSemantics {
@@ -197,7 +226,7 @@ internal fun WordFixField(label: String, value: String, onValueChange: (String) 
     )
 }
 
-/** What Save and the note under the first box go by, apart from the drawing. */
+/** What Save and the hints under the fields go by, apart from the drawing. */
 internal object FixWordForm {
     enum class Note { NotInLine, NowWrite }
 
@@ -228,7 +257,7 @@ internal object FixWordForm {
         if (changes(shown, heard, written)) WordFixes.refusal(WordFix(heard, written.trim()), fixes) else null
 
     /**
-     * The line under the first box: a typed word the line does not have,
+     * The hint under the relevant box: a typed word the line does not have,
      * often the right word typed in the wrong box, or, once the wrong word
      * is known, where the right one goes.
      */

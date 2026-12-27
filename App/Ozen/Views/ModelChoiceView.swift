@@ -8,6 +8,7 @@ struct ModelChoiceView: View {
     private var settings: AppSettings { viewModel.settings }
 
     var body: some View {
+        let warning = slowPickWarning
         VStack(alignment: .leading, spacing: 12) {
             if let note = PhoneModelLanguage.everyModelNote(for: settings.spokenLanguage) {
                 Text(note)
@@ -17,14 +18,18 @@ struct ModelChoiceView: View {
             }
             ForEach(DeviceModelAdvisor.ordered(for: settings.spokenLanguage, on: settings.deviceModelCheck)) { option in
                 row(for: option)
+                if option.variant == settings.whisperModelVariant, let warning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.readable(.orange))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("modelChoiceSlowWarning")
+                }
             }
-            if let warning = slowPickWarning {
-                Label(warning, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(.readable(.orange))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("modelChoiceSlowWarning")
-            }
+        }
+        .onChange(of: settings.whisperModelVariant) { _, selected in
+            guard settings.handPickedWhisperVariant == selected, let warning else { return }
+            Announcement.post(warning)
         }
     }
 
@@ -44,9 +49,9 @@ struct ModelChoiceView: View {
             onPick(option.variant)
         } label: {
             VStack(alignment: .leading, spacing: 8) {
-                ModelRowHeading(option: option, settings: settings)
-                if !offLimits, let check = settings.deviceModelCheck {
-                    FitLabel(fit: DeviceModelAdvisor.fit(of: option, on: check))
+                ModelRowHeading(option: option, settings: settings, offLimits: offLimits)
+                if !offLimits {
+                    ModelRatings(option: option, language: settings.spokenLanguage)
                 }
                 ModelRowNotes(option: option, language: settings.spokenLanguage, offLimits: offLimits)
             }
@@ -54,7 +59,7 @@ struct ModelChoiceView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .background(Color(.secondarySystemBackground), in: shape)
-            .overlay(shape.strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 2))
+            .overlay(shape.strokeBorder(isSelected ? OzenPalette.teal : .clear, lineWidth: 2))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -68,35 +73,61 @@ struct ModelChoiceView: View {
 struct ModelRowHeading: View {
     let option: WhisperModelOption
     let settings: AppSettings
+    let offLimits: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var selected: Bool { option.variant == settings.whisperModelVariant }
 
     var body: some View {
+        let handPicked = settings.handPickedWhisperVariant == option.variant
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 10) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        name
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    name.fixedSize()
+                    Spacer(minLength: 0)
+                    size.fixedSize()
+                    selection
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    name
+                    HStack(spacing: 8) {
                         size
-                    }
-                    .fixedSize()
-                    VStack(alignment: .leading, spacing: 4) {
-                        name
-                        size
+                        Spacer(minLength: 0)
+                        selection
                     }
                 }
-                Spacer(minLength: 0)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 23))
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                    .accessibilityHidden(true)
             }
-            if option.variant == settings.recommendedWhisperVariant,
-               PhoneModelLanguage.writes(option.variant, language: settings.spokenLanguage) {
-                RecommendedBadge(forThisPhone: settings.deviceModelCheck != nil, language: settings.spokenLanguage)
+            if !offLimits {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { guidance }.fixedSize()
+                    VStack(alignment: .leading, spacing: 6) { guidance }
+                }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .sensoryFeedback(.selection, trigger: selected) { _, picked in picked && handPicked }
+    }
+
+    @ViewBuilder
+    private var guidance: some View {
+        if option.variant == settings.recommendedWhisperVariant,
+           PhoneModelLanguage.writes(option.variant, language: settings.spokenLanguage) {
+            RecommendedBadge(forThisPhone: settings.deviceModelCheck != nil, language: settings.spokenLanguage)
+        }
+        if let check = settings.deviceModelCheck {
+            FitLabel(fit: DeviceModelAdvisor.fit(of: option, on: check))
+        }
+    }
+
+    private var selection: some View {
+        Image(systemName: selected ? "checkmark.circle.fill" : isEnabled ? "circle" : "lock.fill")
+            .font(.title2)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .foregroundStyle(selected ? OzenPalette.teal : Color.secondary)
+            .contentTransition(reduceMotion || !selected ? .identity : .symbolEffect(.replace))
+            .animation(reduceMotion || !selected ? nil : .easeOut(duration: 0.16), value: selected)
+            .accessibilityHidden(true)
     }
 
     private var name: some View {
@@ -143,7 +174,7 @@ struct RecommendedBadge: View {
             .font(.footnote.weight(.semibold))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(OzenPalette.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .fixedSize(horizontal: false, vertical: true)
     }
 
