@@ -47,7 +47,7 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
      "segments": [{"text": "...", "no_speech": 0.02, "logprob": -0.3, "compression": 1.4}]}
     {"type": "skipped", "seconds": 95, "end_s": 102.0}
       This computer transcribes slower than people talk, and that much
-      speech nobody read was dropped to catch up, ending at `end_s`. A line
+      unread speech (by the energy detector) was skipped by `end_s`. A line
       still changing on the phone gets its final right after this, with the
       words it showed, and the next words come under a new number.
     {"type": "behind", "seconds": 24}
@@ -862,6 +862,9 @@ class Session:
         # the audio that piled up past the pause while the GPU was busy.
         self.final_lag_seconds = []
         self.skipped_samples = 0
+        # Absolute ends of detected blocks still in buf, so a skip can
+        # count speech without running the detector over the backlog again.
+        self.speech_blocks = []
         # The last frame of a line still changing on the phone's screen, and
         # where in buf the pass behind it ended.
         self.live_frame = None
@@ -896,6 +899,7 @@ class Session:
                     self.pauses.append(self.last_speech_end)
                 self.last_speech_end = start + i + DETECTOR_BLOCK
                 self.detector_speech_end = self.offset + self.last_speech_end
+                self.speech_blocks.append(self.detector_speech_end)
         self.unread = self.unread[whole:].copy()
         self.changed.set()
 
@@ -924,10 +928,14 @@ class Session:
         its screen: carried on under the same number, its words were
         replaced with words from two minutes later. In that order, so a
         phone can mark the line as cut before its final settles it."""
-        read = min(self.live_read, dropped)
-        await self.ws.send(json.dumps({"type": "skipped", "seconds": round((dropped - read) / RATE),
+        unread = self.offset - dropped + min(self.live_read, dropped)
+        speech = sum(max(0, min(end, self.offset) - max(end - DETECTOR_BLOCK, unread))
+                     for end in self.speech_blocks)
+        self.speech_blocks = [end for end in self.speech_blocks if end > self.offset]
+        await self.ws.send(json.dumps({"type": "skipped", "seconds": round(speech / RATE),
                                        "end_s": round(self.offset / RATE, 3)}))
         if self.live_frame is not None:
+            self.remember(self.live_frame["text"])
             await self.ws.send(json.dumps({**self.live_frame, "final": True}, ensure_ascii=False))
             self.utterance += 1
             self.live_frame = None
@@ -954,6 +962,10 @@ class Session:
 
     def hotwords(self):
         return ", ".join(self.names()) or None
+
+    def remember(self, text):
+        if text:
+            self.previous_text = (self.previous_text + " " + text).strip()[-400:]
 
     def prompt(self):
         parts = []
@@ -1085,19 +1097,19 @@ class Session:
                 self.live_frame = None if final else frame
             self.live_read = 0 if final else len(window)
             if final:
-                if text:
-                    self.previous_text = (self.previous_text + " " + text).strip()[-400:]
+                self.remember(text)
                 used = len(window)
                 self.buf = self.buf[used:]
                 self.offset += used
+                self.speech_blocks = [end for end in self.speech_blocks if end > self.offset]
                 if self.last_speech_end is not None:
                     self.last_speech_end = self.last_speech_end - used if self.last_speech_end > used else None
                 self.pauses = [at - used for at in self.pauses if at > used]
                 self.utterance += 1
                 self.samples_at_last_pass = 0
                 self.speech_end_at_last_pass = None
-                if self.finished and len(self.buf) == 0:
-                    return
+                # Let the next look report that we caught up, even after
+                # the last pass of a finished session.
 
     def summary(self):
         minutes = (self.offset + len(self.buf)) / RATE / 60

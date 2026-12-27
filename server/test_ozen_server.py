@@ -4200,6 +4200,32 @@ class Backlog(unittest.TestCase):
         frames = self.after_a_live_line(*[3] * 12)
         self.assertEqual({frame["type"] for frame in frames}, {"text"})
 
+    def test_a_cut_line_stays_in_the_context_for_the_next_pass(self):
+        gpu = SlowGPU(0.05)
+        gpu.context = True
+        session = self.session(gpu)
+        session.previous_text = "before"
+        session.live_frame = {"type": "text", "utterance": 0, "text": "the train", "final": False}
+        asyncio.run(session.end_skipped_line(self.seconds(100)))
+        self.assertEqual(session.prompt(), "before the train")
+
+    def test_the_last_pass_tells_the_phone_it_caught_up(self):
+        session = self.session()
+        session.add_audio(pcm(24, 0.3))
+        session.finished = True
+        asyncio.run(asyncio.wait_for(session.run(), 10))
+        frames = [json.loads(text) for text in session.ws.sent]
+        self.assertEqual(frames[0], {"type": "behind", "seconds": 24})
+        self.assertEqual(frames[-1], {"type": "behind", "seconds": 0})
+
+    def test_a_skip_counts_neither_the_live_words_nor_the_pauses_as_lost_speech(self):
+        session = self.session()
+        session.add_audio(pcm(7, 0.3) + pcm(60, 0) + pcm(65, 0.3))
+        session.live_read = self.seconds(7)
+        with self.assertLogs(S.log, "WARNING"):
+            asyncio.run(session.end_skipped_line(session.skip_backlog()))
+        self.assertEqual(json.loads(session.ws.sent[0]), {"type": "skipped", "seconds": 35, "end_s": 102.0})
+
 
 class Goodbye(unittest.TestCase):
     class Phone:
