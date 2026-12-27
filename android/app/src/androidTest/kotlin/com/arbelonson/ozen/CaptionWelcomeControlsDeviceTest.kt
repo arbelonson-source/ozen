@@ -131,6 +131,10 @@ class CaptionWelcomeControlsDeviceTest {
                 }
             }
             val idle = waveRows("Captions will appear here.")
+            compose.runOnIdle {
+                phase.value = PipelinePhase.PreparingEngine(EnginePreparationProgress(EnginePreparationProgress.Stage.LoadingModel))
+            }
+            assertEquals("Preparing should keep the idle dots", idle, waveRows("Preparing captions"))
             compose.runOnIdle { phase.value = PipelinePhase.Listening }
             val listening = waveRows("Listening.")
             assertTrue("No idle dots were visible", idle > 0)
