@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import OzenKit
 @testable import Ozen
@@ -5,6 +6,32 @@ import OzenKit
 @Suite("Microphone meter and switch feedback")
 @MainActor
 struct MicPickerMeterTests {
+    @Test func soundsOnlyKeepsTheMeterAndSwitchFeedbackLiveUntilACall() async {
+        let audio = FakeAudioCapturer()
+        let pipeline = CaptionPipeline(
+            audio: audio,
+            engineFactory: { FakeEngine(kind: $0.engine) },
+            embedder: FakeEmbedder(),
+            soundDetector: FakeSoundDetector()
+        )
+        defer { pipeline.stop() }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-mic-\(UUID()).json")
+        let model = LiveCaptionViewModel(settingsStore: SettingsStore(fileURL: file), pipeline: pipeline)
+        let picker = MicPickerView(viewModel: model)
+        #expect(!picker.microphoneActive)
+
+        await pipeline.start(settings: model.settings)
+        #expect(picker.microphoneActive)
+        await pipeline.listenForSoundsOnly()
+        #expect(model.phase == .paused)
+        #expect(audio.isCapturing)
+        #expect(picker.microphoneActive)
+
+        model.systemInterruptionChanged(began: true)
+        #expect(!audio.isCapturing)
+        #expect(!picker.microphoneActive)
+    }
+
     @Test func aRefusalOnlyNamesARecordingSourceWhileListeningWithOneSelected() {
         let lapel = AudioInputDescriptor(uid: "lapel", portName: "Lapel", portType: .usb)
         let phone = AudioInputDescriptor(uid: "phone", portName: "Phone", portType: .builtInMic)
