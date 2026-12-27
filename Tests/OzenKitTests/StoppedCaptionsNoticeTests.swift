@@ -30,6 +30,52 @@ struct StoppedCaptionsNoticeTests {
         )
     }
 
+    @Test("a retry with the microphone off leaves a notice with the system until listening resumes")
+    func microphoneRetryWhileAway() throws {
+        for kind in [PipelineFailure.Kind.audioSessionFailed, .noAudioInputs] {
+            let failure = PipelineFailure(kind: kind, detail: "no input")
+            let stopped = try #require(cause(.failed(failure), retryScheduled: true))
+            var notice = StoppedCaptionsNotice()
+            let update = notice.update(for: stopped, appIsActive: false, isEnabled: true)
+            guard case .schedule(let content, let delay) = update else {
+                Issue.record("no delayed microphone warning")
+                return
+            }
+            #expect(content == StoppedCaptionsNotice.content(for: .failed(failure)))
+            #expect(delay == StoppedCaptionsNotice.otherAppDelay)
+            #expect(notice.update(for: stopped, appIsActive: false, isEnabled: true) == nil)
+            let resumed = notice.update(for: cause(.listening), appIsActive: false, isEnabled: true)
+            #expect(resumed == .cancelScheduled(identifier: content.identifier))
+        }
+    }
+
+    @Test("another attempt keeps the original timer and opting out cancels it")
+    func retryTimerSurvivesStarting() throws {
+        let failed = PipelineFailure(kind: .noAudioInputs, detail: "missing")
+        let busy = PipelineFailure(kind: .audioSessionFailed, detail: "busy")
+        let first = try #require(cause(.failed(failed), retryScheduled: true))
+        let second = try #require(cause(.failed(busy), retryScheduled: true))
+        var notice = StoppedCaptionsNotice()
+        _ = notice.update(for: first, appIsActive: false, isEnabled: true)
+        #expect(notice.update(for: nil, appIsActive: false, isEnabled: true, starting: true) == nil)
+        #expect(notice.update(for: second, appIsActive: false, isEnabled: true) == nil)
+        let optedOut = notice.update(for: second, appIsActive: false, isEnabled: false)
+        #expect(optedOut == .cancelScheduled(identifier: StoppedCaptionsNotice.identifier))
+    }
+
+    @Test("a final microphone failure replaces a scheduled retry notice immediately")
+    func microphoneRetriesEnded() throws {
+        let failure = PipelineFailure(kind: .audioSessionFailed, detail: "no input")
+        let retry = try #require(cause(.failed(failure), retryScheduled: true))
+        var notice = StoppedCaptionsNotice()
+        #expect(notice.update(for: retry, appIsActive: true, isEnabled: true) == nil)
+        #expect(notice.update(for: retry, appIsActive: false, isEnabled: false) == nil)
+        _ = notice.update(for: retry, appIsActive: false, isEnabled: true)
+        let final = notice.update(for: cause(.failed(failure)), appIsActive: false, isEnabled: true)
+        let content = StoppedCaptionsNotice.content(for: .failed(failure))
+        #expect(final == .replace(old: .cancelScheduled(identifier: content.identifier), new: .post(content)))
+    }
+
     @Test("a failure nothing will retry is a stop; one with a retry lined up is not")
     func failureWithoutRetry() {
         #expect(cause(.failed(glitch)) == .failed(glitch))
