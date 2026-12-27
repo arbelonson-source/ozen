@@ -22,8 +22,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +51,7 @@ internal fun WordFixesSection(fixes: List<WordFix>, onChange: ((List<WordFix>) -
     var heard by rememberSaveable { mutableStateOf("") }
     var written by rememberSaveable { mutableStateOf("") }
     val list = rememberLazyListState()
+    var reveal by remember { mutableStateOf<WordFix?>(null) }
     val refusal = WordFixes.refusal(WordFix(heard, written), fixes)
     WordListHeader(tr("תיקוני מילים", "Word fixes"), fixes.size, WordFixes.MAXIMUM_FIXES)
     GroupFootnote(tr("מילה שזוהתה לא נכון תיכתב תמיד כפי שתכתבו כאן.", "A word heard wrongly is always written the way you set here."))
@@ -59,13 +62,20 @@ internal fun WordFixesSection(fixes: List<WordFix>, onChange: ((List<WordFix>) -
         val watched = WatchedEdit<WordFix>(refusedWhen = { WordFixes.refusal(fix, it) == WordFixes.Refusal.Full }) { WordFixes.addingIfRoom(fix, it) }
         onChange(watched::apply)
         if (watched.accepted != false) {
+            reveal = WordFixes.normalized(listOf(fix)).firstOrNull()
             heard = ""
             written = ""
-            list.requestScrollToItem(0)
         }
     }, modifier = Modifier.fillMaxWidth(), enabled = refusal == null)
     WordFixes.refusalNote(refusal)?.let { WordEntryNote(it, error = true) }
     if (fixes.isNotEmpty()) {
+        // An immediate scroll can land on the old first row, which the keyed list then keeps in view.
+        if (fixes.first() == reveal) {
+            LaunchedEffect(reveal) {
+                list.scrollToItem(0)
+                reveal = null
+            }
+        }
         Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
             LazyColumn(Modifier.heightIn(max = 240.dp), state = list) {
                 itemsIndexed(fixes, key = { _, fix -> fix.heard }) { at, fix ->
