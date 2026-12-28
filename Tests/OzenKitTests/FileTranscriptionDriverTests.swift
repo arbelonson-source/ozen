@@ -158,9 +158,7 @@ struct FileTranscriptionDriverTests {
             if engine.streamsOpened >= 1 { box.cancel(); return nil }
             return FileRunAudio.score(chunk)
         })
-        let task = Task { await run.run(source: fileRunSource(samples), report: { _ in }) }
-        box.set(task)
-        let outcome = await task.value
+        let outcome = await box.run(run, samples: samples)
         #expect(outcome.result == .failed(.modelFailed))
     }
 
@@ -173,9 +171,7 @@ struct FileTranscriptionDriverTests {
             return [FileRunEngine.final("line \(number)")]
         }
         let run = driver(engine)
-        let task = Task { await run.run(source: fileRunSource(samples), report: { _ in }) }
-        box.set(task)
-        let outcome = await task.value
+        let outcome = await box.run(run, samples: samples)
         #expect(outcome.result == .cancelled)
         #expect(engine.streamsOpened == 2)
     }
@@ -189,9 +185,7 @@ struct FileTranscriptionDriverTests {
             return [FileRunEngine.final("cut off")]
         }
         let run = driver(engine)
-        let task = Task { await run.run(source: fileRunSource(samples), report: { _ in }) }
-        box.set(task)
-        let outcome = await task.value
+        let outcome = await box.run(run, samples: samples)
         #expect(outcome.result == .cancelled)
         #expect(engine.streamsOpened == 1)
     }
