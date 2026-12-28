@@ -25,14 +25,12 @@ has measurements for other cards.
 
 ## Which version are you using?
 
-[Build 129 (v0.4.129)](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
-includes the Windows installer and its server ZIP. For Linux use the
-`server` folder from the source code, since the server ZIP omits
-`setup.sh`. Steps marked **current source** use newer files in this
-repository. To install those changes on Windows, run `setup-windows.ps1`
-directly. The `.cmd` file in the source tree downloads the latest release.
+[Build 130 (v0.4.130)](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
+includes the changes marked **current source** in this guide. On Windows,
+use the installer from that release. On Linux, download its source code
+and open the `server` folder. The Windows server ZIP omits `setup.sh`.
 
-The current source shows the server version at the bottom of the pairing
+Build 130 shows the server version at the bottom of the pairing
 page and sends it to the phone on connection. Linux setup uses the Git
 description when available. A copy without version information shows
 `dev`. Build 129 has no version line on the pairing page.

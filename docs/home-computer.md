@@ -3,16 +3,17 @@
 The phone can write captions on its own. If it gets warm or falls behind,
 you can ask a computer you own to write the captions instead.
 
-This guide covers [release v0.4.129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129).
-Steps marked **In source** use newer code. In particular, the released
-Linux installer has no automatic startup or uninstall options.
+This guide covers [GitHub release v0.4.130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130).
+If you use [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129),
+see [Keeping it updated](#keeping-it-updated) before running setup again.
 
 ## What the home computer does
 
 While captions run, the phone sends microphone audio to your computer
-and gets words back. It also sends the pairing code and a list of names
-and special words to help with spelling. At home this can all stay on
-your network. A [cloud service](cloud-services.md) is a separate choice
+and gets words back. Even if you hide someone's words from live captions,
+the computer still receives their voice. The phone sends the pairing code
+and a list of names and special words to help with spelling. At home
+this can all stay on your network. A [cloud service](cloud-services.md) is a separate choice
 that needs internet access and a service key.
 
 The server logs connection details and counts. It doesn't record audio
@@ -62,16 +63,16 @@ you use other spoken languages. See
 4. **[Scan the QR code](#connecting-the-phone)** on the page that opens.
    To show it again, choose **Ozen - pair a phone** from the Start menu.
 
-On first start, allow about 10 more minutes for the speech models to
-download. Setup saves the secret in `C:\ozen\pairing-code` and adds two
+Setup downloads the speech models and waits for the server to answer
+before showing the pairing page. It saves the secret in
+`C:\ozen\pairing-code` and adds two
 private-network firewall rules, `Ozen server` on port 8765 and
 `Ozen server (encrypted)` on port 8766. Windows starts the server at boot
 and restarts it if it stops. If Windows refuses startup before sign-in,
 setup tells you someone must sign in after a restart. The log is
 `C:\ozen\server.log`.
 
-**In source**, setup downloads the models during installation and waits
-for the server to answer. The setup log normally goes to
+The setup log normally goes to
 `%USERPROFILE%\Ozen\setup.log`.
 
 ## Setting it up on Linux
@@ -81,47 +82,31 @@ home Wi-Fi. Under WSL, the QR code may point to an internal address
 your phone can't reach.
 
 On Linux, use the **Source code** archive from the
-[release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129).
+[release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130).
 The separate `ozen-home-server.zip` is for Windows and lacks `setup.sh`.
 Extract the source and open a terminal in its `server` folder. You'll need
 Python 3 with `venv` (on Ubuntu, `sudo apt install python3-venv`).
 
-```sh
-bash setup.sh
-~/ozen-server/run.sh
-```
+Choose one command to run [setup.sh](../server/setup.sh).
 
-Setup installs into `~/ozen-server`, prints a pairing code and creates
-`~/ozen-server/pairing.html`. Open that page on the computer and
-[scan the QR code](#connecting-the-phone). Keep the terminal running.
-On first start the server downloads the model.
+- For a graphics card, run `bash setup.sh`.
+- To try the processor instead, run `bash setup.sh --cpu`. It may be too
+  slow for live captions.
 
-- With at least 8 GB of graphics memory, you can use
-  `~/ozen-server/run.sh --final-model ivrit-ai/whisper-large-v3-ct2`
-  in place of the second command for a separate pass on finished Hebrew lines.
-- To try the server without an NVIDIA card, replace the first command with
-  `bash setup.sh --cpu`. The processor may be too slow for live captions.
-- For automatic startup on a Linux system with systemd, stop the terminal
-  server first. Create `~/.config/systemd/user/` if needed. Save the
-  [build 129 service file](../server/README.md#starting-with-the-computer)
-  there as `ozen-server.service`. Omit `--final-model` and its value for
-  CPU use or a card under 8 GB. Then run these commands.
-  The last command lets your account's services start before sign-in.
+For automatic startup with systemd, add `--service` to the command.
+Setup replaces an existing `ozen-server.service` file. Keep custom model
+options in a [service override](../server/README.md#starting-with-the-computer).
 
-```sh
-systemctl --user daemon-reload
-systemctl --user enable --now ozen-server
-sudo loginctl enable-linger "$USER"
-```
+Setup installs in `~/ozen-server` by default. It downloads the model,
+starts the server in the background and waits up to five minutes for
+an answer before printing the pairing code.
+Open `~/ozen-server/pairing.html` on the computer and
+[scan the QR code](#connecting-the-phone). If setup fails, check
+`~/ozen-server/setup.log`.
 
-**In source**, [setup.sh](../server/setup.sh) checks hardware and disk
-space, downloads Turbo and starts the server itself. Skip the separate
-`run.sh` command. For automatic startup, use `bash setup.sh --service`
-instead of `bash setup.sh`. This writes a systemd user service, enables
-startup before sign-in and restarts the service. It replaces an existing
-`ozen-server.service` file. Keep custom model options in a
-[service override](../server/README.md#starting-with-the-computer).
-See `~/ozen-server/setup.log` if setup fails.
+Start only one copy. After rebooting without a service, run
+`~/ozen-server/run.sh`. With at least 8 GB of graphics memory, you can
+use a [second model for finished Hebrew lines](../server/README.md#models-and-caption-settings).
 
 ## How the phone finds the computer
 
@@ -148,8 +133,7 @@ on Linux.
 
 Scan the QR code on **your own computer's pairing page** with the Camera
 on iPhone or iPad, or the camera or QR scanner on Android. Tap the Ozen
-link. Both apps recognize `ozen://` links, even though the Android
-guide in v0.4.129 describes typing the details.
+link. Both apps recognize `ozen://` links.
 
 When Ozen asks **Connect to the home computer?** (lehitchaber la-machshev
 ba-bayit?), check that the computer name or address matches the page.
@@ -157,8 +141,8 @@ Tap **Connect** (lehitchaber) only if you recognize it. The phone saves
 the address and code and selects **Home computer** (ha-machshev ba-bayit)
 under **Transcription engine** (manoa timlul).
 
-If the link came through incomplete, scan again up close. **In source**,
-the phone also refuses pairing links that lack a secure connection. If
+If the link came through incomplete, scan again up close. The phone
+refuses pairing links that lack a secure connection. If
 you see **Ozen didn’t use this link**, update the computer and scan the
 new QR code.
 
@@ -204,7 +188,7 @@ details can restart live captions.
 For a plain address outside the home network, tap the warning on the
 caption screen to open Settings. Ozen waits for an encrypted address.
 
-**In source**, a busy message means all sessions are in use. Ozen retries
+A busy message means all sessions are in use. Ozen retries
 automatically. If Android says it couldn't open the saved pairing code,
 try again and restart the phone if it keeps happening.
 
@@ -230,8 +214,7 @@ then depends on whether the phone has a usable backup model.
   backup. A backup that finishes downloading during the wait can take
   over by itself.
 
-**Background retries** follow this schedule on Android in the release
-and on both platforms in source. With Ozen out of sight or the
+**Background retries** slow down on both phones. With Ozen out of sight or the
 screen off, the phone asks less often after two minutes, up to every
 five minutes, and asks at once when it joins a network or Ozen is back
 on screen. On Android, after about ten minutes of that it no longer stays
@@ -277,7 +260,7 @@ Tap the message to pick another **Transcription engine** (manoa timlul)
 or check **Spoken language**.
 
 - **Amharic.** Consider a [cloud service that supports Amharic](cloud-services.md#languages)
-  and check important words with the speaker. **In source**, Ozen skips
+  and check important words with the speaker. Ozen skips
   automatic fallback to the phone for Amharic because its models are
   unreliable in that language.
 - **Hindi.** On the phone, Tiny, Base and Small struggle with Hindi, and
@@ -306,26 +289,25 @@ Setup replaces these files and can start the server immediately. If you
 added `--host 127.0.0.1` there, the server can start listening on the home
 network again. Reapply your options and restart the server after setup.
 
-In the current Linux source, `--service` also replaces `ozen-server.service`. To keep your
+On Linux, `--service` also replaces `ozen-server.service`. To keep your
 options through updates, move them into a
 [service override](../server/README.md#starting-with-the-computer)
 before running setup.
 
 - **Windows.** Download a fresh `Ozen-Home-Setup.cmd` and double-click it.
-  The v0.4.129 launcher fetches the latest server ZIP. The newer release
-  process in source ties each installer to its own release.
+  The installer downloads the server ZIP for its own release.
 - **Linux.** Get the updated source files first. In the new `server`
   folder, repeat the [Linux setup](#setting-it-up-on-linux) with the
-  same options and install folder. For v0.4.129, restart the manual
-  server or run `systemctl --user restart ozen-server` for the service.
-  In source, repeat `--service` to update an automatic installation.
+  same options and install folder. Stop any server you started by hand
+  first. Repeat `--service` to update an automatic installation.
 
-**In source**, a “Your home computer’s Ozen is out of date” warning appears
+A “Your home computer’s Ozen is out of date” warning appears
 on the caption screen and in **Settings → Home computer** when the server
 reports an old version or gives no version. **The v0.4.129 server gives
 no version**, so reinstalling that release won't clear the message.
-Captions can still work. Newer source also shows the server version at
-the bottom of its pairing page, or `dev` if unknown.
+Captions can still work. Check the bottom of the pairing page for the
+server version. A Linux source archive can show `dev` when the version
+is unknown. In that case the phone cannot tell if an update is due.
 
 The server reuses cached models. To fetch a fresh copy on the next start,
 remove only that model's `models--...` folder if no other program needs it.
@@ -354,7 +336,7 @@ in the current source's `server` folder and run the following, replacing
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Uninstall -Dir C:\ozen
 ```
 
-If you installed from current source, you can instead run the copy in
+If you installed this release, you can instead run the copy in
 your install folder, which detects the folder automatically.
 
 ```powershell
@@ -387,7 +369,7 @@ size. Add `--remove-models` only if nothing else needs these files.
 If you changed `HF_HOME`, `HF_HUB_CACHE` or `HUGGINGFACE_HUB_CACHE`,
 repeat the setting used at setup.
 
-**To remove the released server by hand**, stop it in the terminal.
+**To remove the build 129 server by hand**, stop it in the terminal.
 If you installed the systemd service, remove it too.
 
 ```sh

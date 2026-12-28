@@ -2,9 +2,9 @@
 
 This page covers the audio, captions and settings Ozen uses, how long it
 keeps them and [how to delete them](#how-to-delete-each-thing). It describes
-[build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
-on iPhone, iPad and Android. Changes in the source since that release are
-marked separately.
+the [GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
+of Ozen 0.4.1 (130) for iPhone and iPad and 0.4.130 for Android.
+Store versions may differ.
 
 ## The short version
 
@@ -40,14 +40,12 @@ available, Ozen still uses it.
 
 ### Speaking a reply on Android
 
-When you ask Ozen to say a reply aloud, **builds 128 and 129** give the
-text to Android’s text-to-speech service without checking whether the
-voice needs an internet connection. An online voice may send the text
-off your phone.
+Android builds 128 and 129 can use an online voice to read a reply
+aloud. The speech service may send your text off the phone.
 
-**In the current source**, Ozen checks for an installed voice that the
-service says can work offline. If Ozen can’t select one for the reply’s
-language, it keeps the text on screen without passing it to the service.
+In build 130, Ozen checks for an installed voice that the speech
+service says can work offline. If Ozen can’t select one for your language,
+the reply stays on screen and the speech service doesn’t receive the text.
 The service controls how it processes any text it receives.
 
 Use **Full screen, big letters** to show a reply without speaking it.
@@ -82,23 +80,28 @@ after a restart until the first unlock.
 on or off. Switching it off stops new lines from being saved. It leaves
 earlier conversations, problem clips and journal entries in place.
 
-The [speaker switch in development](getting-started.md#when-someone-reads-the-captions-aloud)
-filters live captions. Ozen compares voices on the phone and leaves
-out lines it recognizes as the hidden speaker. A mistake can still put
-their words on screen and in History. Earlier conversations stay as
-they were. Recordings and problem clips can contain the voice. If you
-use a home computer or cloud service, it still receives the audio.
+In **Settings → Saved speakers**, [**Don't caption this person**](getting-started.md#when-someone-reads-the-captions-aloud)
+is off by default. It filters live captions only. Ozen compares voices
+on the phone and skips lines it matches to that person, including replies.
+This can delay captions. A mistake can put their words on screen and in
+History or hide someone else’s words.
+
+The switch doesn’t mute the microphone. If you use a cloud service or a
+home computer for captions, it still receives audio that can include this
+person’s voice. Problem clips can include it too. Earlier conversations
+stay unchanged. If you transcribe a recording, the person’s words can
+appear in History and in text or subtitles you share.
 
 **Automatic deletion** (mechika otomatit) in History defaults to **Never**.
 You can choose a week, a month, 3 months or a year. Ozen keeps conversations
-with starred lines or titles and protects open conversations. The same age
-limit applies separately to problem clips. **Delete all** removes even
-named, starred and current saved conversations, marked clips and caption
-lines in the journal. Already visible captions can remain on screen.
+with starred lines or titles you give them and protects open conversations.
+The same age limit applies separately to problem clips. **Delete all**
+removes even named, starred and current saved conversations, marked clips
+and caption lines in the journal. Already visible captions can remain
+on screen.
 
-**In the current source**, a title generated from a recording's file name
-no longer protects it from automatic deletion. Give it your own title or
-star a line to keep it.
+A title taken from a recording’s file name does not prevent automatic
+deletion. Give the transcript your own title or star a line to keep it.
 
 **iPhone and iPad.** If you back up to iCloud or a computer, the backup can
 include conversations and settings, including names and voice prints.
@@ -107,10 +110,14 @@ after restoring.
 
 **Android.** Ozen disables Android cloud backup. Phone-to-phone transfer
 during setup may copy conversations, settings, voice prints, names, alert
-words and downloaded models. Ozen excludes the journal, clips, keys and
-pairing code. Enter your keys and pair again on the new phone. Transfer
-behavior varies by phone maker, so check before erasing the old phone.
-**In the current source**, transfer rules also exclude model downloads.
+words and word fixes. Ozen’s transfer rules exclude downloaded models,
+the journal, clips, keys and pairing code. Download your models, enter
+your keys and pair again on the new phone. Transfer behavior varies by
+phone maker, so check before erasing the old phone.
+
+If Android [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
+closes at startup, update over your existing copy. Don’t uninstall Ozen or
+clear its data. You could lose conversations, saved voices and settings.
 
 Before sharing, check the text and file name. On Android, a long conversation
 shared as a text file can include the title and the phone's date and time in
@@ -206,11 +213,10 @@ The service can also receive spelling hints from **Names and special words**
 and enabled alerts in **Important words**. An alert phrase can be sent even
 if nobody has said it.
 
-- In build 129, Soniox, Speechmatics and AssemblyAI receive a continuous
-  stream while captioning, including quiet periods.
-- **In the current source**, these three services receive less audio during
-  long quiet periods. They can still receive background noise, sound before
-  and after speech, and occasional quiet samples to keep the connection open.
+- Soniox, Speechmatics and AssemblyAI receive less audio during long quiet
+  periods than in build 129, which streamed continuously. They can still
+  receive background noise, sound before and after speech, and occasional
+  quiet samples to keep the connection open.
 - Other services receive clips when Ozen detects speech. Clips can include
   surrounding sounds. Some services receive an unfinished sentence several
   times as it grows.
@@ -281,9 +287,9 @@ or lock-screen captions.
 
 Microphone names and the home computer's address can reveal personal
 names. A report can also show when a sound was heard, even if the match
-was too weak for an alert. **In the current source**, reports can include
-up to 10 recent app exits recorded by Android or up to 20 crash and
-performance entries Ozen stores locally on Apple devices.
+was too weak for an alert. Reports can include up to 10 recent app exits
+recorded by Android or up to 20 crash and performance entries Ozen stores
+locally on Apple devices.
 
 The report omits audio, full conversation files, voice prints, saved name
 and alert lists, service keys and the pairing code. It can say whether a
