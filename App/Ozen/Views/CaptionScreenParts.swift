@@ -19,6 +19,8 @@ struct CaptionRow: View {
     let languageCode: String
     @Environment(\.openURL) private var openURL
     @ScaledMetric(relativeTo: .subheadline) private var nameSize: Double = 16
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var starPulse = false
 
     // The scroll view gives each side 20 points. Keep the speaker dot
     // and pending stroke on the same axis inside the leading margin.
@@ -41,6 +43,7 @@ struct CaptionRow: View {
         if isStarred {
             Image(systemName: "star.fill")
                 .foregroundStyle(Color.yellow.readable(on: theme.colorScheme))
+                .symbolEffect(.bounce, value: starPulse)
         }
         if isKeywordHit {
             Image(systemName: "bell.fill")
@@ -129,6 +132,9 @@ struct CaptionRow: View {
         .padding(.leading, -Self.margin)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
+        .onChange(of: isStarred) { _, starred in
+            if starred && !reduceMotion { starPulse.toggle() }
+        }
         // Each line reads the way its own words do, whatever language the
         // buttons around it are in: Hebrew from the right, English from
         // the left.

@@ -1556,7 +1556,7 @@ private fun CaptionScreen(
         var askingToClear by rememberSaveable { mutableStateOf(false) }
         var clearTries by remember { mutableIntStateOf(0) }
         val toolbar: @Composable () -> Unit = {
-            CaptionControlsVisibility(hidden, onReveal = { lastTouchAt = secondsNow() }) {
+            val controls: @Composable () -> Unit = {
                 onScreenPartComposed?.invoke("toolbar")
                 // Extra rows fit on a tall screen. Keep room for the newest
                 // words when the controls wrap on a short one.
@@ -1605,6 +1605,9 @@ private fun CaptionScreen(
                         }
                     }
                 }
+            }
+            CaptionControlTheme(display.theme, look) {
+                CaptionControlsVisibility(hidden, onReveal = { lastTouchAt = secondsNow() }, controls = controls)
             }
         }
         val foldSlot = placement?.slot
