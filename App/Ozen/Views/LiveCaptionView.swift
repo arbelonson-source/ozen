@@ -1282,16 +1282,19 @@ struct LiveCaptionView: View {
         return fits ? option : nil
     }
 
-    private var emptyState: some View {
-        // The empty transcript has room for tips only when nothing needs attention.
+    private var welcomeMode: CaptionWelcome {
         // A call can leave the phase on listening while the microphone is unavailable.
-        let mode = CaptionWelcome(
+        CaptionWelcome(
             phase: viewModel.phase,
             interrupted: viewModel.isInterruptedBySystem,
             heldForSpeech: viewModel.captionsHeldForSpeech,
             heldForRecording: viewModel.captionsHeldForRecording,
             soundsOnly: viewModel.isListeningForSoundsOnly
         )
+    }
+
+    private var emptyState: some View {
+        let mode = welcomeMode
         let room = max(0, transcriptViewportHeight - reservedBottomSpace - Self.sentinelHeight)
         return VStack(alignment: .leading, spacing: 12) {
             // Model download progress stays on the status control.
@@ -1862,7 +1865,7 @@ struct LiveCaptionView: View {
         // Captions scroll on under the bar: glass alone let their words
         // show through, blurred, behind the buttons' names. The theme's own
         // colour over it, as on the jump-to-latest pill, keeps them back.
-        .ozenGlassBar(tint: theme.background, solid: solidControls)
+        .ozenGlassBar(tint: theme.background, solid: solidControls, sheen: theme.controlSheen)
         .foregroundStyle(theme.chrome)
     }
 
@@ -2021,6 +2024,7 @@ struct LiveCaptionView: View {
     /// only in small type that dropped off at large text (#275).
     private var statusControl: some View {
         let current = presentation
+        let colors = theme.controlColors(for: welcomeMode, solid: solidControls)
         return VStack(spacing: 4) {
             if current.action == .none {
                 // Starting the microphone or loading the model: nothing to
@@ -2035,17 +2039,17 @@ struct LiveCaptionView: View {
                 Button {
                     perform(current.action)
                 } label: {
-                    statusButtonLabel(current, color: .white)
+                    statusButtonLabel(current, color: colors?.label ?? .white)
                         .frame(maxWidth: .infinity, minHeight: Self.statusButtonHeight - 14)
                 }
                 .ozenGlassButton(prominent: true)
-                .tint(statusButtonFill(current))
+                .tint(colors?.fill ?? statusButtonFill(current))
                 .accessibilityLabel(current.actionLabel ?? current.title)
                 .accessibilityValue(current.actionLabel == nil ? failureReason(current) : current.title)
                 .accessibilityHint(failureReason(current).isEmpty ? current.stateDetail ?? "" : "")
                 .accessibilityShowsLargeContentViewer()
             }
-            statusStateLine(current)
+            statusStateLine(current, color: colors?.accent ?? current.tint.readable(on: theme.colorScheme))
                 .accessibilityHidden(true)
             if let progress = current.progress {
                 ProgressView(value: progress)
@@ -2107,16 +2111,16 @@ struct LiveCaptionView: View {
     /// colour; under a retry or a setting the title is on the button and
     /// this holds only the detail.
     @ViewBuilder
-    private func statusStateLine(_ current: PhasePresentation) -> some View {
+    private func statusStateLine(_ current: PhasePresentation, color: Color) -> some View {
         let detail = current.stateDetail
         if current.actionLabel != nil || detail != nil {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if current.actionLabel != nil {
                     Circle()
-                        .fill(current.tint.readable(on: theme.colorScheme))
+                        .fill(color)
                         .frame(width: 8, height: 8)
                 }
-                statusStateText(current, detail: detail)
+                statusStateText(current, detail: detail, color: color)
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2125,10 +2129,10 @@ struct LiveCaptionView: View {
         }
     }
 
-    private func statusStateText(_ current: PhasePresentation, detail: String?) -> Text {
+    private func statusStateText(_ current: PhasePresentation, detail: String?, color: Color) -> Text {
         let dim = Text(detail ?? "").foregroundStyle(theme.pendingText)
         guard current.actionLabel != nil else { return dim }
-        let state = Text(current.title).fontWeight(.semibold).foregroundStyle(current.tint.readable(on: theme.colorScheme))
+        let state = Text(current.title).fontWeight(.semibold).foregroundStyle(color)
         return detail == nil ? state : state + Text(" · ").foregroundStyle(theme.pendingText) + dim
     }
 
@@ -2365,7 +2369,7 @@ struct CaptionToolSurface: ViewModifier {
         } else {
             content
                 .background(theme.background.opacity(Self.backingOpacity), in: Capsule())
-                .ozenGlass(in: Capsule(), interactive: interactive, fallback: .thinMaterial)
+                .ozenGlass(in: Capsule(), interactive: interactive, fallback: .thinMaterial, sheen: theme.controlSheen)
         }
     }
 }
