@@ -72,6 +72,7 @@ struct StarterRetryTests {
             case "starter": pipeline.phase == .listening && pipeline.coversWithStarter && model.heldPrepares == 1
             case "chosenDownload": isDownloading(pipeline.phase) && !pipeline.isCoveringForCloud && model.heldPrepares == 1
             case "downloadFailed": pipeline.phase.failure?.engineUnavailability?.kind == .modelDownloadFailed
+            case "waitingForWiFi": pipeline.phase.failure?.engineUnavailability?.kind == .waitingForWiFi
             default: false
             }
         }

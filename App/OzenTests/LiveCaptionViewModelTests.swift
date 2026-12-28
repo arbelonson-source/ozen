@@ -26,6 +26,44 @@ struct LiveCaptionViewModelTests {
         )
     }
 
+    @Test("backup readiness follows the offered model's tokenizer even after relaunch")
+    func backupNeedsMatchingTokenizer() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-backup-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = WhisperModelStore(downloadBase: base)
+        let settings = SettingsStore(fileURL: base.appendingPathComponent("settings.json"))
+        var saved = AppSettings.default
+        saved.engine = .homeServer
+        saved.whisperModelVariant = "base"
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        try settings.save(saved)
+        let viewModel = LiveCaptionViewModel(settingsStore: settings, pipeline: fakePipeline(), modelStore: store)
+        let variant = try #require(viewModel.backupModelOption?.variant)
+        for name in ModelFolderInspector.requiredBundles {
+            let bundle = store.folder(for: variant).appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+            try Data([1]).write(to: bundle.appendingPathComponent("coremldata.bin"))
+        }
+        store.markComplete(variant: variant)
+        #expect(store.isInstalled(variant))
+        #expect(viewModel.backupOfferMegabytes == 3)
+        #expect(viewModel.backupModelStatus != .ready)
+        if case .missing(let size) = viewModel.backupModelStatus { #expect(size == 3) }
+        let tokenizer = try #require(BackupTokenizer(variant: variant, cache: base, model: store.folder(for: variant)))
+        let folder = base.appendingPathComponent("models/openai/whisper-\(tokenizer.family)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["tokenizer.json", "tokenizer_config.json"] {
+            try Data("{}".utf8).write(to: folder.appendingPathComponent(name))
+        }
+        #expect(viewModel.backupModelStatus != .ready)
+        try tokenizer.markPrepared()
+        let reopened = LiveCaptionViewModel(settingsStore: settings, pipeline: fakePipeline(), modelStore: store)
+        #expect(reopened.backupModelStatus == .ready)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("tokenizer_config.json"))
+        #expect(reopened.backupModelStatus != .ready)
+        #expect(reopened.backupOfferMegabytes == 3)
+    }
+
     @Test("on a device that can't vibrate, the buzz for her name or for talk resuming becomes a flash every screen shows; a sound flashes by itself, and a device that buzzes gets none")
     func flashInsteadOfBuzz() throws {
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
@@ -1404,11 +1442,16 @@ struct LiveCaptionViewModelOnboardingTests {
     @Test("a Siri start / stop drives the pipeline like the buttons do")
     func appActions() async {
         let (viewModel, _) = makeViewModel()
+        #expect(!viewModel.captionsAskedToFront)
         await viewModel.perform(.startCaptions)
         #expect(viewModel.phase.isListening)
-        // Starting again while listening is a no-op, not a restart.
+        #expect(viewModel.captionsAskedToFront)
+        viewModel.captionsAskedToFront = false
+        // Starting again while listening is a no-op, not a restart, but
+        // still brings the captions to the front.
         await viewModel.perform(.startCaptions)
         #expect(viewModel.phase.isListening)
+        #expect(viewModel.captionsAskedToFront)
         await viewModel.perform(.stopCaptions)
         #expect(viewModel.phase == .idle)
         // Without a synthesizer wired in, "say" is harmless.

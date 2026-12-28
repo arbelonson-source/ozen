@@ -19,7 +19,8 @@ Thank you for helping. A few things keep it working for the people who rely on i
 Start in the repository root. For the portable checks on Linux, follow the
 [build guide](README.md#building) for Swift and Android. The CI jobs use
 Swift 6.1.3, JDK 21 and Python 3.12. Install the Android SDK, NDK and CMake
-versions in the guide, plus `patch` and `unzip`.
+versions in the guide, plus `patch`, `unzip` and `jq`. On Ubuntu, run
+`sudo apt install patch unzip jq` to install those three tools.
 
 In Bash, create a Python environment for the checks. The server tests
 simulate the speech engine, so you can leave out `faster-whisper`.

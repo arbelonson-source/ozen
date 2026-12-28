@@ -447,6 +447,7 @@ class CaptionPipeline(
     private val utteranceFirstHeard = HashMap<UUID, Long>()
     private var pendingReplay = FloatArray(0)
     private var pendingReplayDedupe: List<String> = emptyList()
+    private var replayDedupeHidden = false
     private var replayDedupe: List<String> = emptyList()
     private var replayUtterance: UUID? = null
     private var replayVoiceStart: Long? = null
@@ -455,7 +456,7 @@ class CaptionPipeline(
     private var pendingReplayedLines: Set<UUID> = emptySet()
     private var replayedLines: Set<UUID> = emptySet()
 
-    private class HeardLine(val position: Long, val text: String, val endedAt: Long, val timedEnd: Long? = null)
+    private class HeardLine(val id: UUID, val position: Long, val text: String, val endedAt: Long, val timedEnd: Long? = null)
 
     /**
      * Where a replay begins in [recentAudio], the last line's words it
@@ -469,6 +470,7 @@ class CaptionPipeline(
         val begin: Long,
         val dedupe: List<String>,
         val dedupeEndedAt: Long?,
+        val dedupeID: UUID?,
         val firstHeard: Map<UUID, Long>,
         val heardAt: Long?,
         val cutOff: HeardLine?,
@@ -1031,6 +1033,19 @@ class CaptionPipeline(
 
     private var retryAfterRecording: HeldRetry? = null
 
+    /** Read the live choice when the microphone comes back, including a move away from cloud captions. */
+    var settingsAfterVoiceSample: (() -> AppSettings)? = null
+
+    val startsAfterVoiceSample: Boolean get() = retryAfterRecording != null || restartAfterRecording != null
+
+    private fun holdStartForVoiceSample(settings: AppSettings?): Boolean {
+        if (!isRecordingVoice) return false
+        if (phase == PipelinePhase.Idle || phase == PipelinePhase.Paused || phase is PipelinePhase.Failed) {
+            retryAfterRecording = HeldRetry(settings?.copy())
+        }
+        return true
+    }
+
     /**
      * A recording is being turned into text with its own copy of a speech
      * model. Captions that come back by themselves meanwhile (Wi-Fi for a
@@ -1041,6 +1056,7 @@ class CaptionPipeline(
     var isTranscribingRecording = false
         private set
     private var retryAfterTranscription: HeldRetry? = null
+    private var startAfterTranscription: AppSettings? = null
     private var restartAfterRecording: AppSettings? = null
 
     /** The person said this session's model may download over cellular. */
@@ -1075,8 +1091,14 @@ class CaptionPipeline(
     suspend fun start(settings: AppSettings) {
         val restartedByCover = coverRestartPending
         coverRestartPending = false
-        if (isRecordingVoice || (!restartedByCover && (phase.isListening || phase.isTransitioning))) return
+        if (!restartedByCover && (phase.isListening || phase.isTransitioning)) return
+        if (holdStartForVoiceSample(settings)) return
         soundsOnlyAskedDuringCall = false
+        if (isTranscribingRecording) {
+            startAfterTranscription = settings.copy()
+            return
+        }
+        startAfterTranscription = null
         // Only a second model loading on the phone is worth waiting for: the
         // home computer, the cloud and Apple's recognizer load nothing here,
         // and waiting kept captions on "loading model" after the home
@@ -1332,6 +1354,7 @@ class CaptionPipeline(
                         EngineUnavailability.Kind.WaitingForWiFi,
                         "cellular or Low Data Mode after: ${why.detail}",
                         pending,
+                        connectionLost = why.connectionLost,
                     )
                 }
             }
@@ -1395,6 +1418,9 @@ class CaptionPipeline(
         // Clear can invalidate the selected replay during either call above.
         earlyCaptureRun = null
         val replay = if (unheardReplayFrom == null) FloatArray(0) else selectedReplay
+        // Hiding can be switched off during preparation. The decoder
+        // already knows the replay length, so keep the guest's offsets.
+        visibility.hiddenReplay.mute(replay, sessionAudioStart)
         unheardReplayFrom = null
         sessionAudioStart = maxOf(sessionAudioStart, replayFloor)
         val engineAudio = if (replay.isEmpty()) {
@@ -1526,6 +1552,7 @@ class CaptionPipeline(
         retryAfterRecording = null
         restartAfterRecording = null
         retryAfterTranscription = null
+        startAfterTranscription = null
         recovery.reset()
         outageWaited = 0.0
         listeningSince = null
@@ -1541,7 +1568,7 @@ class CaptionPipeline(
     }
 
     /** Nothing to stop: captions are off and no sounds are listened for alone. */
-    val isOff: Boolean get() = phase == PipelinePhase.Idle && !soundsOnlyChosen
+    val isOff: Boolean get() = phase == PipelinePhase.Idle && !soundsOnlyChosen && !startsAfterVoiceSample
 
     /**
      * For a pipeline that is being thrown away: [stop] keeps the engine
@@ -1590,13 +1617,23 @@ class CaptionPipeline(
         releaseModels()
     }
 
-    /** The recording is done or was cancelled: a retry that came due meanwhile runs now. */
+    /** The recording is done or was cancelled: a held start or retry can use the model now. */
     fun endRecordingTranscription() {
         isTranscribingRecording = false
         getWaitingModelReadyIfAllowed()
-        val held = retryAfterTranscription ?: return
+        val held = retryAfterTranscription
         retryAfterTranscription = null
-        scope.launch { retry(held.settings) }
+        if (held != null) {
+            startAfterTranscription = null
+            scope.launch { retry(held.settings) }
+            return
+        }
+        val requested = startAfterTranscription ?: return
+        scope.launch {
+            if (startAfterTranscription !== requested) return@launch
+            startAfterTranscription = null
+            if (!phase.isListening && !phase.isTransitioning) start(requested)
+        }
     }
 
     /**
@@ -1668,14 +1705,16 @@ class CaptionPipeline(
      * the retry timer running after the notification was gone.
      */
     fun stopFromNotification() {
+        startAfterTranscription = null
         when (phase) {
-            PipelinePhase.Idle, PipelinePhase.Paused -> if (soundsOnlyChosen) stop()
+            PipelinePhase.Idle, PipelinePhase.Paused -> if (soundsOnlyChosen || isRecordingVoice) stop()
             PipelinePhase.Listening -> pause()
             else -> stop()
         }
     }
 
     fun pause() {
+        startAfterTranscription = null
         if (!phase.isListening) return
         pauseCount += 1
         listeningSince = null
@@ -1698,7 +1737,7 @@ class CaptionPipeline(
      * whatever was in effect before the pause.
      */
     suspend fun resume(settings: AppSettings? = null) {
-        if (phase != PipelinePhase.Paused || isRecordingVoice) return
+        if (phase != PipelinePhase.Paused || holdStartForVoiceSample(settings)) return
         soundsOnlyAskedDuringCall = false
         // A pause is not a new start: the phone's model that was covering
         // for the cloud or the home computer (the caller's settings still
@@ -1706,7 +1745,7 @@ class CaptionPipeline(
         // buffered and then reloading the model. The recheck brings it
         // back once it answers.
         val instead = insteadOfARefusingBuiltIn()
-        if (phase != PipelinePhase.Paused || isRecordingVoice) return
+        if (phase != PipelinePhase.Paused || holdStartForVoiceSample(settings)) return
         val effective = instead ?: keepCovering((settings ?: settingsInUse)?.copy() ?: return)
         phase = PipelinePhase.Idle
         start(effective)
@@ -1771,6 +1810,7 @@ class CaptionPipeline(
         if (phase != PipelinePhase.Paused) return
         restartCount += 1
         restartAfterRecording = null
+        if (settingsAfterVoiceSample == null) retryAfterRecording = null
         if (!isCoveringForCloud) return
         isCoveringForCloud = false
         nextStartCoversCloud = false
@@ -2582,6 +2622,7 @@ class CaptionPipeline(
         if (wasRunning) {
             saveFitMeasurements()
             tearDownSession()
+            retryAfterRecording = HeldRetry(null)
             phase = PipelinePhase.Paused
         }
 
@@ -2627,6 +2668,8 @@ class CaptionPipeline(
                 deadline.cancel()
                 audio.stopCapture()
             }
+        } catch (error: CancellationException) {
+            wasCancelled = true
         } finally {
             isRecordingVoice = false
         }
@@ -2634,15 +2677,20 @@ class CaptionPipeline(
         val afterwards: suspend () -> Unit = {
             val restartSettings = restartAfterRecording
             val held = retryAfterRecording
+            restartAfterRecording = null
+            retryAfterRecording = null
             if (restartSettings != null) {
-                restartAfterRecording = null
-                retryAfterRecording = null
-                restart(restartSettings)
+                restart(settingsAfterVoiceSample?.invoke() ?: restartSettings)
+            } else if (held != null) {
+                val requested = settingsAfterVoiceSample?.invoke() ?: held.settings
+                when (phase) {
+                    PipelinePhase.Idle -> if (requested != null) start(requested)
+                    PipelinePhase.Paused -> resume(requested)
+                    is PipelinePhase.Failed -> retry(requested)
+                    else -> Unit
+                }
             } else if (wasRunning) {
                 resume()
-            } else if (held != null) {
-                retryAfterRecording = null
-                retry(held.settings)
             } else if (soundsOnlyChosen) {
                 resumeSoundsOnly()
             } else {
@@ -2665,8 +2713,9 @@ class CaptionPipeline(
      * nothing and blaming a quiet room.
      */
     private suspend fun enrollmentCapture(): Flow<FloatArray>? {
+        val stops = stopCount
         startCaptureOrNull()?.let { return it }
-        if (audio.requestPermission() != AudioPermission.Granted) return null
+        if (audio.requestPermission() != AudioPermission.Granted || stopCount != stops) return null
         val preferredInput = settingsInUse?.preferredInputUID ?: audio.selectedInputUID
         try {
             audio.prepareSession(preferredInput)
@@ -2675,7 +2724,7 @@ class CaptionPipeline(
         } catch (error: Exception) {
             return null
         }
-        return startCaptureOrNull()
+        return if (stopCount == stops) startCaptureOrNull() else null
     }
 
     private fun audioFanOut(source: Flow<CapturedChunk>, run: UUID) = FlowAudioFanOut(
@@ -2909,6 +2958,9 @@ class CaptionPipeline(
             }
         }
         if (visibility.pending) releaseCaptions()
+        if (wasEnabled && !visibility.enabled) {
+            visibility.hiddenReplay.protect(recentAudio.totalAppended)
+        }
     }
 
     fun setSoundAlertPreferences(preferences: SoundAlertPreferences) {
@@ -3018,6 +3070,12 @@ class CaptionPipeline(
         val owed = replayOwedUntil
         val end = arrived.speechEndSample
         if (arrived.isFinal && owed != null && end != null && end >= owed - (SAMPLE_RATE / 2).toInt()) replayOwedUntil = null
+        // The switch can change after the replacement has heard the replay.
+        val start = arrived.speechStartSample
+        if (start != null && end != null && start < replayedSamples && start < end) {
+            val origin = sessionAudioStart - replayedSamples
+            if (visibility.hiddenReplay.covers(origin + start, origin + end)) return
+        }
         // ivrit.ai's model starts some lines with an invisible direction
         // mark; kept, it would travel into saved conversations and search.
         val fixes = settingsInUse?.wordFixes.orEmpty()
@@ -3050,9 +3108,11 @@ class CaptionPipeline(
                 // A delayed first result can arrive after the next person
                 // has finished. Replay from the earlier audio boundary.
                 val endedAt = timedEnd ?: captured
-                lastFinalHeard = HeardLine(minOf(heardAt, endedAt), cleaned, endedAt, timedEnd)
+                lastFinalHeard = HeardLine(incoming.utteranceID, minOf(heardAt, endedAt), cleaned, endedAt, timedEnd)
             }
-            if (incoming.isCutOff && cleaned.isNotEmpty()) cutOffHeard = HeardLine(heardAt, cleaned, recentAudio.totalAppended) else if (finished) cutOffHeard = null
+            if (incoming.isCutOff && cleaned.isNotEmpty()) {
+                cutOffHeard = HeardLine(incoming.utteranceID, heardAt, cleaned, recentAudio.totalAppended)
+            } else if (finished) cutOffHeard = null
         }
         if (incoming.isFinal) incomingText.remove(incoming.utteranceID) else incomingText[incoming.utteranceID] = cleaned
         // A line a second speaker split keeps arriving from the engine as
@@ -3183,7 +3243,7 @@ class CaptionPipeline(
         )
         val previously = stabilizer.line(token.utteranceID)
         val segment = stabilizer.ingest(enriched)
-        acceptLine(segment, previously, countFirst = true, timedFinal = token.isFinal && span != null)
+        acceptLine(segment, previously, countFirst = true, timedFinal = token.isFinal && span != null, cutOff = incoming.isCutOff)
         statsData.hasOpenLine = stabilizer.hasOpenLine
         if (statsData.hasOpenLine && staleLoopIdle) staleWake.trySend(Unit)
         if (!token.isFinal) retryConfirmedSplit(token.utteranceID)
@@ -3824,6 +3884,7 @@ class CaptionPipeline(
         previous: TranscriptSegment? = segments.lastOrNull { it.id == line.id },
         countFirst: Boolean = false,
         timedFinal: Boolean = false,
+        cutOff: Boolean = false,
     ) {
         if (visibility.withheld(line.id)) return
         if (visibility.enabled) {
@@ -3834,7 +3895,7 @@ class CaptionPipeline(
             val speech = if (line.id == replayVoiceLine && span != null && floor != null) {
                 AudioSpan(maxOf(span.start, floor), span.end)
             } else span
-            visibility.offer(line, speech, recentAudio.totalAppended - sessionAudioStart, now(), timedFinal = timedFinal)
+            visibility.offer(line, speech, recentAudio.totalAppended - sessionAudioStart, now(), timedFinal = timedFinal, cutOff = cutOff)
             return
         }
         if (countFirst) noteFinished(line, previous)
@@ -4370,12 +4431,12 @@ class CaptionPipeline(
                 (server as? HomeServerEngine)?.forgetVerified()
                 val answer = server.checkAvailability(chosen.languageCode)
                 val covered = coveredSettings
-                if (refusedOnceOpened(coverReason?.let { EngineUnavailability(it, coverDetail.orEmpty()) }, answer) &&
+                if (refusedAfterWaiting(coverReason?.let { EngineUnavailability(it, coverDetail.orEmpty()) }, answer) &&
                     isActive && isCoveringForCloud && covered != null && engineCacheKey(covered) == engineCacheKey(chosen)
                 ) {
-                    // As when the computer refuses the code from the start: the phone's model
-                    // carries on, the screen says the code was refused, and nothing asks again.
-                    logEvent(PipelineEvent.Kind.Note("the saved pairing code opens again and the home computer refuses it, the phone's model carries on"))
+                    // As when the computer refuses the pairing from the start: the phone's model
+                    // carries on, the screen says the pairing was refused, and nothing asks again.
+                    logEvent(PipelineEvent.Kind.Note("the home computer answers again but refuses the pairing, the phone's model carries on"))
                     coverReason = EngineUnavailability.Kind.HomeServerRejected
                     coverDetail = answer.unavailability?.detail
                     homeServerRecheck = null
@@ -4409,20 +4470,21 @@ class CaptionPipeline(
     }
 
     /**
-     * Captions waited, stopped or on the phone's model, for a saved code that would not open,
-     * and a later check found it opens but the computer refuses it: from then on only a
-     * person can help, as with a code refused from the start.
+     * Captions waited, stopped or on the phone's model, for a home computer that did not
+     * answer or a saved code that would not open, and a later check found the computer
+     * refusing the pairing (the code, or a changed certificate): from then on only a
+     * person can help, as with a pairing refused from the start.
      */
-    private fun refusedOnceOpened(waitingFor: EngineUnavailability?, answer: EngineAvailability): Boolean =
-        HomeServer.codeNotOpened(waitingFor) && answer.unavailability?.kind == EngineUnavailability.Kind.HomeServerRejected
+    private fun refusedAfterWaiting(waitingFor: EngineUnavailability?, answer: EngineAvailability): Boolean =
+        waitingFor?.kind == EngineUnavailability.Kind.HomeServerUnreachable &&
+            answer.unavailability?.kind == EngineUnavailability.Kind.HomeServerRejected
 
     /**
      * The refusal a wait's check just brought, shown as captions failing with it, the same way
      * as a refusal when captions start. Not by trying again: the engine remembers only an
      * approval, so the new try asks the computer once more, and a connection lost on that
-     * try showed "can't reach the computer" and waited on, hiding the refusal. Not while a
-     * recording is transcribed, either: a phone model taking over would load beside its copy,
-     * so the wait asks again once the recording is done.
+     * try showed "can't reach the computer" and waited on, hiding the refusal. Keep the
+     * answer in this wait until the recording releases its model and a backup can start.
      */
     private fun showRefusal(answer: EngineAvailability) {
         val why = answer.unavailability ?: return
@@ -5384,6 +5446,7 @@ class CaptionPipeline(
      * ([soundsOnlyStoppedByItself]) instead of leaving nothing chosen.
      */
     suspend fun listenForSoundsOnly(settings: AppSettings? = null, broughtBack: Boolean = false) {
+        startAfterTranscription = null
         if (runID in soundsOnlyOpening) return
         if (settings != null) {
             settingsInUse = settings.copy()
@@ -5731,6 +5794,7 @@ class CaptionPipeline(
             retryWait.whileDue {
                 val pace = WaitingPace(homeServerWaitSeconds, alreadyWaited = outageWaited)
                 var seen = nudgedAtFailure
+                var heldRefusal: Pair<String, EngineAvailability>? = null
                 while (isActive) {
                     nextCheckWait(pace, seen, "the home computer")
                     seen = retryWait.nudged
@@ -5747,15 +5811,19 @@ class CaptionPipeline(
                     // would stop its capture and then not start, and this wait
                     // would be over. It waits for the recording instead.
                     if (systemInterrupted || isRecordingVoice) continue
-                    val server = cachedEngine(chosen)
-                    val answer = server.checkAvailability(chosen.languageCode)
+                    val key = engineCacheKey(chosen)
+                    if (heldRefusal?.first != key) heldRefusal = null
+                    val answer = heldRefusal?.second ?: cachedEngine(chosen).checkAvailability(chosen.languageCode)
                     val still = phase
-                    if (refusedOnceOpened(failure.engineUnavailability, answer) && isActive && !systemInterrupted && !isRecordingVoice &&
-                        !isTranscribingRecording && still is PipelinePhase.Failed && still.reason == failure
+                    if (refusedAfterWaiting(failure.engineUnavailability, answer) && isActive &&
+                        !systemInterrupted && !isRecordingVoice && still is PipelinePhase.Failed && still.reason == failure
                     ) {
-                        // The code opens now and the computer refuses it: only a person can
-                        // fix that, so the refusal is shown, not the advice to restart the phone.
-                        logEvent(PipelineEvent.Kind.Note("the saved pairing code opens again and the home computer refuses it, showing it"))
+                        if (settingsInUse?.let { engineCacheKey(it) } != key) continue
+                        if (isTranscribingRecording) {
+                            heldRefusal = key to answer
+                            continue
+                        }
+                        logEvent(PipelineEvent.Kind.Note("the home computer answers again but refuses the pairing, showing it"))
                         homeServerRecheck = null
                         showRefusal(answer)
                         return@launch
@@ -6010,7 +6078,7 @@ class CaptionPipeline(
             dedupe = comparableWords(heard.text)
         }
         return ReplayFrom(
-            begin, dedupe, lastFinalHeard?.endedAt, HashMap(utteranceFirstHeard),
+            begin, dedupe, lastFinalHeard?.endedAt, lastFinalHeard?.id, HashMap(utteranceFirstHeard),
             lastFinalHeard?.position, cutOffHeard, lastFinalHeard?.timedEnd,
         )
     }
@@ -6026,8 +6094,9 @@ class CaptionPipeline(
         pendingReplay = FloatArray(0)
         pendingReplayedLines = emptySet()
         pendingReplayFrom = from
-        val begin = from.begin
+        val begin = visibility.hiddenReplay.skip(maxOf(from.begin, replayFloor))
         pendingReplayDedupe = from.dedupe
+        replayDedupeHidden = from.dedupeID?.let(visibility::withheld) == true
         val tailEnd = recentAudio.totalAppended
         var tail = recentAudio.tail(begin, (REPLAY_MAX_SECONDS * SAMPLE_RATE).toInt())
         val slack = if (tailEnd - tail.size > begin) (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong() else 0L
@@ -6061,6 +6130,7 @@ class CaptionPipeline(
             val before = ((cut.position - windowStart) / step).toInt()
             if (cut.position < windowStart + slack || slack > 0L && firstPause(speech.take(maxOf(before, 0))) == null) {
                 pendingReplayDedupe = comparableWords(cut.text)
+                replayDedupeHidden = visibility.withheld(cut.id)
                 inside = inside.filterValues { it != cut.position }
             }
         }
@@ -6157,6 +6227,13 @@ class CaptionPipeline(
      */
     private fun trimmingReplayedWords(token: TranscriptToken, cleaned: String): String? {
         if (replayDedupe.isEmpty()) return cleaned
+        // A disconnect can finish a hidden preview long after the next
+        // speaker started. The guest can repeat its words verbatim.
+        if (replayDedupeHidden && !visibility.enabled) {
+            replayDedupe = emptyList()
+            replayVoiceStart = null
+            return cleaned
+        }
         val raw = splitWords(cleaned)
         val words = raw.map { trimmingPunctuation(it).lowercase() }
         if (words.isEmpty()) return cleaned

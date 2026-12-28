@@ -38,6 +38,14 @@ be-shartei apel) in Settings lets it send audio to Apple when the device
 cannot recognize the chosen language locally. If local recognition is
 available, Ozen still uses it.
 
+### Speaking a reply on Android
+
+When you ask Ozen to say a reply aloud, Android’s text-to-speech service
+receives the text. Ozen checks for an installed voice that the service
+reports can work offline. If it cannot select one for your language, the
+reply stays on screen. The installed speech service controls how it
+processes text. Use **Full screen, big letters** to show a reply without speaking it.
+
 ### What someone can see on a locked phone
 
 In Settings, **Captions on the lock screen too** and **Alert on phone
@@ -244,7 +252,9 @@ Ozen never sends a report automatically. In **Settings** (hagdarot) →
 
 - **Send report** (shlichat ha-doch) opens the phone's share sheet. You pick
   where it goes, such as a messaging app.
-- **Copy report** (ha'atakat ha-doch) puts the text on the clipboard.
+- **Copy report** (ha'atakat ha-doch) puts the text on the clipboard. On an
+  iPhone or iPad it stays on that device, and the clipboard drops it after ten
+  minutes.
 - **Send the report to the home computer** (shlichat ha-doch la-machshev
   ba-bayit) shows only when a home computer is set up. The computer saves it
   in its reports folder and keeps the newest 50.

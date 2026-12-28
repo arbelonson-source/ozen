@@ -266,8 +266,15 @@ public final class CaptionPipeline {
     public var recentAudioSamples: [Float] { recentAudio.samples() }
     private var sessionAudioStart = 0
     private var replayFloor = 0
-    private var lastFinalHeard: (position: Int, text: String, endedAt: Int, speechEnd: Int?)?
-    private var cutOffHeard: (position: Int, text: String)?
+    @ObservationIgnored private var matchedReaderAudio = IndexSet()
+    @ObservationIgnored private var excludedReaderAudio = IndexSet()
+    @ObservationIgnored private weak var activeReplayReader: ReplayReader?
+    @ObservationIgnored private var replaySpeech = IndexSet()
+    @ObservationIgnored private var replayDedupeID: UUID?
+    @ObservationIgnored private var replayWindow = 0..<0
+    private var replayOrigin: Int { replayWindow.lowerBound }
+    private var lastFinalHeard: (id: UUID, position: Int, text: String, endedAt: Int, speechEnd: Int?)?
+    private var cutOffHeard: (id: UUID, position: Int, text: String)?
     private var pendingReplay: [Float] = []
     private var pendingReplayDedupe: [String] = []
     private var replayDedupe: [String] = []
@@ -287,10 +294,11 @@ public final class CaptionPipeline {
         let begin: Int
         let dedupe: [String]
         let dedupeEndedAt: Int?
+        let dedupeID: UUID?
         let speechEnd: Int?
         let firstHeard: [UUID: Int]
         let heardAt: Int?
-        let cutOff: (position: Int, text: String)?
+        let cutOff: (id: UUID, position: Int, text: String)?
     }
     private var pendingReplayFrom: ReplayFrom?
     private var unheardReplayFrom: ReplayFrom?
@@ -589,6 +597,7 @@ public final class CaptionPipeline {
         var splitStart: Int?
         var wasVisible = false
         var matchedBeforeEdit = false
+        var cutOff = false
         var matchedPrefix: AudioSpan?
         var readback: (at: TimeInterval, shown: [TranscriptSegment], readerEvidence: Bool)?
     }
@@ -889,6 +898,7 @@ public final class CaptionPipeline {
         cutOffHeard = nil
         utteranceFirstHeard = [:]
         let selectedReplay = pendingReplay
+        if selectedReplay.isEmpty { replayWindow = 0..<0 }
         unheardReplayFrom = pendingReplayFrom
         pendingReplayFrom = nil
         replayDedupe = pendingReplayDedupe
@@ -1090,7 +1100,8 @@ public final class CaptionPipeline {
                 guard runID == run else { return abandon(earlyFan) }
                 let allowCellularNow = (activeSettings?.allowCellularModelDownload ?? allowCellular) || cellularDownloadApproved
                 if let megabytes, ModelDownloadGate.decide(network: network?.current, allowCellular: allowCellularNow) == .waitForWiFi {
-                    why = EngineUnavailability(kind: .waitingForWiFi, detail: "cellular or Low Data Mode after: \(why.detail)", downloadMegabytes: megabytes, modelWasRemoved: why.modelWasRemoved)
+                    why = EngineUnavailability(kind: .waitingForWiFi, detail: "cellular or Low Data Mode after: \(why.detail)", downloadMegabytes: megabytes,
+                                              modelWasRemoved: why.modelWasRemoved, connectionLost: why.connectionLost)
                 }
             }
             fail(.engineUnavailable, detail: why.detail, engineUnavailability: why)
@@ -1118,14 +1129,15 @@ public final class CaptionPipeline {
         earlyCaptureRun = run
         voiceChunksRead = 0
         var prepared: AsyncStream<[Float]>?
-        var crossing: ReplayReader?
+        var replayReader: ReplayReader?
+        let reportsDecoding = engine.reportsDecodeProgress
         if unheardReplayFrom == nil || selectedReplay.isEmpty {
             await engine.setDecodeProgress(nil)
             guard runID == run else { return }
         } else {
-            let replayed = replaying(selectedReplay, then: fan.outputs[0], engineSamples: fan.engineSamples, byDecoding: engine.reportsDecodeProgress)
+            let replayed = replaying(selectedReplay, then: fan.outputs[0], engineSamples: fan.engineSamples, byDecoding: reportsDecoding)
             prepared = replayed.audio
-            crossing = replayed.report == nil ? nil : replayed.reader
+            replayReader = replayed.reader
             await engine.setDecodeProgress(replayed.report)
             guard runID == run else { return }
         }
@@ -1149,8 +1161,10 @@ public final class CaptionPipeline {
         earlyCaptureRun = nil
         if unheardReplayFrom == nil {
             prepared = nil
-            crossing = nil
+            replayReader = nil
         }
+        activeReplayReader = replayReader
+        let crossing = reportsDecoding ? replayReader : nil
         // If the phone model fails to load, the home computer can still
         // hear the same replay. Keep its voice matches until an engine starts.
         replayVoices.removeAll()
@@ -1159,6 +1173,7 @@ public final class CaptionPipeline {
         replayedSamples = prepared == nil ? 0 : selectedReplay.count
         untimedReplayOpen = replayedSamples > 0
         replayOwedUntil = replayedSamples == 0 || !engine.reportsSpeechPositions ? nil : pendingReplayOwed
+        excludeReaderFromReplay()
         forgetHeardVoices()
         let engineAudio = prepared ?? fan.outputs[0]
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
@@ -2772,9 +2787,8 @@ public final class CaptionPipeline {
         let previousGate = voiceGate
         let wasEnabled = previousGate.isEnabled
         configureVoiceGate(profiles)
-        if wasEnabled && !voiceGate.isEnabled { replayVoices.removeAll() }
         if wasEnabled && (changed || !voiceGate.isEnabled) {
-            reconsiderReadbacks()
+            reconsiderReadbacks(using: previousGate)
             preserveReaderMatches(from: previousGate)
         }
         if voiceGate.isEnabled && (!wasEnabled || changed) {
@@ -2791,7 +2805,52 @@ public final class CaptionPipeline {
             }
         }
         if !voiceChecks.isEmpty { releaseVoiceChecks(at: now()) }
-        if !voiceGate.isEnabled && wasEnabled { resetVoiceChecks() }
+        if !voiceGate.isEnabled && wasEnabled {
+            // A backup gives replayed words a new ID. Once it cannot check
+            // the reader's voice, keep that audio out of its input.
+            excludedReaderAudio.formUnion(matchedReaderAudio)
+            matchedReaderAudio.removeAll()
+            pruneReaderAudio()
+            excludeReaderFromReplay()
+            replayVoices.removeAll()
+            resetVoiceChecks()
+        }
+    }
+
+    // Ranges are on the microphone clock. A guest can speak before,
+    // between or after confirmed readers while the connection is down.
+    private func pruneReaderAudio() {
+        let oldest = max(0, recentAudio.totalAppended - Int(Self.replayMaxSeconds * Self.sampleRate))
+        // Live audio advances the rolling window while the backup can
+        // still return its first replayed words under a new ID.
+        var expired = IndexSet(integersIn: 0..<oldest)
+        expired.remove(integersIn: replayWindow)
+        matchedReaderAudio.subtract(expired)
+        excludedReaderAudio.subtract(expired)
+    }
+
+    private func rememberReaderAudio(_ span: AudioSpan) {
+        let through = min(span.end, recentAudio.totalAppended - sessionAudioStart)
+        guard span.start < through else { return }
+        let start = max(replayFloor, sessionAudioStart + span.start)
+        let end = sessionAudioStart + through
+        if start < end { matchedReaderAudio.insert(integersIn: start..<end) }
+        pruneReaderAudio()
+    }
+
+    // A recognizer may move a preview to a different speaker before the
+    // deadline, or extend an already private preview with more reader audio.
+    private func rememberReaderIfConfirmed(
+        _ span: AudioSpan, id: UUID, after prefix: Int? = nil, using priorGate: HiddenVoiceGate? = nil
+    ) {
+        var gate = priorGate ?? voiceGate
+        var latest = span.start
+        for sample in voiceSamples where span.holds(sample.speech) {
+            gate.observe(sample.embedding, for: id, unnamedScore: sample.unnamedScore)
+            latest = max(latest, sample.speech.end)
+        }
+        guard latest > (prefix ?? span.start), gate.decision(for: id, ended: false, waited: 0) == .hide else { return }
+        rememberReaderAudio(AudioSpan(start: span.start, end: min(span.end, latest)))
     }
 
     private func configureVoiceGate(_ profiles: [SpeakerProfile]) {
@@ -2822,8 +2881,15 @@ public final class CaptionPipeline {
 
     private var liveSamples: Int { fanOut?.engineSamples.value ?? voiceCheckedThrough }
 
-    private func reconsiderReadbacks() {
+    private func reconsiderReadbacks(using priorGate: HiddenVoiceGate? = nil) {
         guard !possibleReadbacks.isEmpty else { return }
+        // The extension's voice window can arrive after its words.
+        for check in possibleReadbacks.values {
+            if let prefix = check.matchedPrefix, let span = lineSpans[check.id],
+               span.start == prefix.start, span.end > prefix.end {
+                rememberReaderIfConfirmed(span, id: check.id, after: prefix.end, using: priorGate)
+            }
+        }
         voiceChecks.append(contentsOf: possibleReadbacks.values)
         voiceChecks.sort { $0.began < $1.began }
         possibleReadbacks.removeAll()
@@ -2846,7 +2912,7 @@ public final class CaptionPipeline {
     /// Engines with sample positions can finish a line well after its
     /// speaker stopped. For the others, fence off the previous utterance
     /// and take only recent audio, never a cached speaker assignment.
-    private func checkVoice(of segment: TranscriptSegment, isNew: Bool, span: AudioSpan?, afterPrefix: Int? = nil) {
+    private func checkVoice(of segment: TranscriptSegment, isNew: Bool, span: AudioSpan?, afterPrefix: Int? = nil, cutOff: Bool = false) {
         if let parked = possibleReadbacks.removeValue(forKey: segment.id) {
             voiceChecks.append(parked)
         } else if let boundary = shownThrough[segment.id], !withheldLines.contains(segment.id) {
@@ -2877,10 +2943,20 @@ public final class CaptionPipeline {
             if segment.isSettled { nextVoiceStart = max(nextVoiceStart, span?.end ?? liveSamples) }
             return
         }
+        if cutOff { voiceChecks[index].cutOff = true }
         var check = voiceChecks[index]
         // The final can correct these words long after a different
         // person has started talking. Keep the parked audio interval.
         guard check.readback == nil else { return }
+        if let span, let priorEnd = check.end, !check.matchedBeforeEdit {
+            let previous = AudioSpan(start: check.start, end: priorEnd)
+            if check.matchedPrefix == nil && span != previous {
+                rememberReaderIfConfirmed(previous, id: check.id)
+            } else if let prefix = check.matchedPrefix, !segment.isSettled,
+                      span.start == prefix.start, span.end > prefix.end {
+                rememberReaderIfConfirmed(span, id: check.id, after: prefix.end)
+            }
+        }
         if let span, check.matchedPrefix == nil || segment.isSettled {
             // A backup can merge the previous speaker's last words into
             // this line. Keep their audio out of later passes too.
@@ -2942,6 +3018,9 @@ public final class CaptionPipeline {
             let answer = check.matchedBeforeEdit || check.matchedPrefix == span ? .hide : voiceGate.decision(
                 for: check.id, ended: ending || line.isCommitted || waited < 0, waited: waited
             )
+            if answer == .hide {
+                rememberReaderAudio(check.matchedBeforeEdit ? (check.matchedPrefix ?? span) : span)
+            }
             let readerEvidence = answer == .unsure &&
                 (voiceGate.hasReaderEvidence(check.id) || check.readback?.readerEvidence == true)
             // A guessed end can precede the next voice window. Keep a
@@ -2961,12 +3040,12 @@ public final class CaptionPipeline {
             let exactRepeat = answer == .unsure && HiddenVoice.isReadback(
                 line, shown: reference, now: comparedAt, hasReaderEvidence: readerEvidence
             )
-            let cutOff = ending && (!line.isSettled || unfinished.contains(check.id))
+            let cutOff = check.cutOff || (ending && (!line.isSettled || unfinished.contains(check.id)))
             let possibleRepeat = answer == .unsure && (line.isProvisionalCommit || cutOff) &&
                 (exactRepeat || HiddenVoice.isPossiblePrefix(
                     line, shown: reference, now: comparedAt, hasReaderEvidence: readerEvidence
                 ))
-            if possibleRepeat && !ending && !stalled {
+            if possibleRepeat && !cutOff && !ending && !stalled {
                 var parked = check
                 // The original caption and its reader's voice window
                 // can both age out before the recognizer finishes.
@@ -3127,6 +3206,14 @@ public final class CaptionPipeline {
         if incoming.isFinal, let owed = replayOwedUntil, let end = incoming.speechEndSample, end >= owed - Int(Self.sampleRate) / 2 {
             replayOwedUntil = nil
         }
+        // The backup can have read the audio before hiding was turned
+        // off. Only a result wholly inside an excluded interval is private.
+        if replayedSamples > 0, !excludedReaderAudio.isEmpty,
+           let start = incoming.speechStartSample, let end = incoming.speechEndSample,
+           start >= 0, start < end, end <= replayedSamples,
+           excludedReaderAudio.contains(integersIn: (replayOrigin + start)..<(replayOrigin + end)) {
+            return
+        }
         // ivrit.ai's model starts some lines with an invisible direction
         // mark; kept, it would travel into saved conversations and search.
         var cleaned = HebrewText.removingDirectionMarks(incoming.text)
@@ -3151,15 +3238,16 @@ public final class CaptionPipeline {
                 // The next person may finish speaking while the first
                 // result is in transit. Keep that speech for the backup.
                 let endedAt = speechEnd ?? received
-                lastFinalHeard = (min(heardAt, endedAt), cleaned, endedAt, speechEnd)
+                lastFinalHeard = (incoming.utteranceID, min(heardAt, endedAt), cleaned, endedAt, speechEnd)
             }
             if incoming.isCutOff, !cleaned.isEmpty {
-                cutOffHeard = (heardAt, cleaned)
+                cutOffHeard = (incoming.utteranceID, heardAt, cleaned)
             } else if finished {
                 cutOffHeard = nil
             }
         }
         incomingText[incoming.utteranceID] = incoming.isFinal ? nil : cleaned
+        let cutOff = incoming.isCutOff
         var incoming = incoming
         hearAwaitedVoices(with: incoming)
         if incoming.isFinal {
@@ -3289,7 +3377,7 @@ public final class CaptionPipeline {
         let previously = stabilizer.segment(id: token.utteranceID)
         let segment = stabilizer.ingest(enriched)
         if voiceGate.isEnabled {
-            checkVoice(of: segment, isNew: previously == nil, span: span, afterPrefix: afterPrefix)
+            checkVoice(of: segment, isNew: previously == nil, span: span, afterPrefix: afterPrefix, cutOff: cutOff)
         }
         noteFinished(segment, previously: previously)
         upsert(segment, isNew: previously == nil)
@@ -4370,9 +4458,14 @@ public final class CaptionPipeline {
         pendingReplayDedupe = from.dedupe
         replayPrefixEnd = nil
         let rate = Self.sampleRate
-        let begin = from.begin
-        let (heardTail, tailEnd) = recentAudio.tailAndEnd(since: begin, maxSamples: Int(Self.replayMaxSeconds * rate))
-        let slack = tailEnd - heardTail.count > begin ? Int(Self.replayMarginSeconds * rate) : 0
+        let begin = max(from.begin, replayFloor)
+        let (raw, tailEnd) = recentAudio.tailAndEnd(since: begin, maxSamples: Int(Self.replayMaxSeconds * rate))
+        let first = tailEnd - raw.count
+        let slack = first > begin ? Int(Self.replayMarginSeconds * rate) : 0
+        // A hidden prefix can be skipped before the recognizer starts.
+        // Interior matches need silence so the two guests stay separate.
+        let prefix = excludedReaderAudio.rangeView.first { $0.contains(first) }
+        let heardTail = prefix.map { Array(raw.dropFirst($0.upperBound - first)) } ?? raw
         var detector = EnergyVoiceDetector()
         let step = Int(rate / 10)
         let speech = stride(from: 0, to: heardTail.count, by: step).map {
@@ -4393,6 +4486,13 @@ public final class CaptionPipeline {
         pendingReplay = tail
         pendingReplayOwed = speech.lastIndex(of: true).map { ($0 - skipped + 1) * step }
         let windowStart = tailEnd - tail.count
+        replayWindow = windowStart..<tailEnd
+        replayDedupeID = from.dedupeID
+        replaySpeech.removeAll()
+        for i in speech.indices where i >= skipped && speech[i] {
+            let start = windowStart + (i - skipped) * step
+            replaySpeech.insert(integersIn: start..<min(start + step, tailEnd))
+        }
         // Replayed voice windows use negative offsets from the first live
         // sample. A late final's receipt time is not a speech boundary.
         if let end = from.speechEnd, windowStart < end, end <= tailEnd {
@@ -4409,6 +4509,7 @@ public final class CaptionPipeline {
             let before = max((cut.position - windowStart) / step, 0)
             if cut.position < windowStart + slack || slack > 0 && Self.firstPause(speech.prefix(before)) == nil {
                 pendingReplayDedupe = Self.comparableWords(cut.text)
+                replayDedupeID = cut.id
                 replayPrefixEnd = nil
                 inside = inside.filter { $0.value != cut.position }
             }
@@ -4429,6 +4530,12 @@ public final class CaptionPipeline {
     private func discardReplay() {
         replayVoices.removeAll()
         replayFloor = recentAudio.totalAppended
+        matchedReaderAudio.removeAll()
+        excludedReaderAudio.removeAll()
+        replayWindow = 0..<0
+        activeReplayReader = nil
+        replaySpeech.removeAll()
+        replayDedupeID = nil
         historyAudioBoundary = 0
         untimedReplayOpen = false
         lastFinalHeard = nil
@@ -4446,6 +4553,23 @@ public final class CaptionPipeline {
         replayOwedUntil = nil
     }
 
+    // The replacement can be loading or waiting to pull its first
+    // chunk when hiding is switched off. Update any unconsumed replay.
+    private func excludeReaderFromReplay() {
+        guard let reader = activeReplayReader, !excludedReaderAudio.isEmpty else { return }
+        reader.silence(excludedReaderAudio)
+        // A cut-off can arrive after the next guest has started, so its
+        // receipt time cannot say which words are safe to trim.
+        if let id = replayDedupeID, withheldLines.contains(id) {
+            replayDedupe = []
+            replayPrefixEnd = nil
+        }
+        if replayOwedUntil != nil {
+            let audible = replaySpeech.subtracting(excludedReaderAudio)
+            replayOwedUntil = audible.last.map { $0 + 1 - replayOrigin }
+        }
+    }
+
     private func replayFromNow() -> ReplayFrom {
         var begin = max(sessionAudioStart, replayFloor)
         var dedupe: [String] = []
@@ -4454,7 +4578,8 @@ public final class CaptionPipeline {
             dedupe = Self.comparableWords(heard.text)
         }
         return ReplayFrom(
-            begin: begin, dedupe: dedupe, dedupeEndedAt: lastFinalHeard?.endedAt, speechEnd: lastFinalHeard?.speechEnd,
+            begin: begin, dedupe: dedupe, dedupeEndedAt: lastFinalHeard?.endedAt,
+            dedupeID: lastFinalHeard?.id, speechEnd: lastFinalHeard?.speechEnd,
             firstHeard: utteranceFirstHeard,
             heardAt: lastFinalHeard?.position, cutOff: cutOffHeard
         )
@@ -4498,12 +4623,12 @@ public final class CaptionPipeline {
             var index = 0
             while index < replay.count, !Task.isCancelled {
                 let end = min(index + step, replay.count)
-                continuation.yield(ReplayChunk(samples: Array(replay[index..<end]), isLive: false))
+                continuation.yield(ReplayChunk(samples: Array(replay[index..<end]), offset: index))
                 index = end
             }
             for await chunk in live {
                 if Task.isCancelled { break }
-                if case .dropped(let lost) = continuation.yield(ReplayChunk(samples: chunk, isLive: true)) {
+                if case .dropped(let lost) = continuation.yield(ReplayChunk(samples: chunk, offset: nil)) {
                     engineSamples.increment(by: -lost.samples.count)
                 }
             }
@@ -4512,12 +4637,16 @@ public final class CaptionPipeline {
         replayTask = task
         continuation.onTermination = { _ in task.cancel() }
         let reader = ReplayReader(queue.makeAsyncIterator())
+        let origin = replayOrigin
         let run = runID
         let grace = Int(Self.replayWordsGraceSeconds * Self.sampleRate)
         reader.setGraceEnd(replay.count + grace)
         let audio = AsyncStream<[Float]>(unfolding: { [weak self] in
             guard let chunk = await reader.next() else { return nil }
-            if !byDecoding, chunk.isLive, reader.takeLive(chunk.samples.count, grace: grace) {
+            if let offset = chunk.offset {
+                return reader.filtered(chunk.samples, at: origin + offset)
+            }
+            if !byDecoding, reader.takeLive(chunk.samples.count, grace: grace) {
                 await self?.endReplayOverlap(run: run)
             }
             return chunk.samples
@@ -4634,9 +4763,20 @@ public final class CaptionPipeline {
                 // Answers this close together would come from the engine's
                 // memory of the last one, not from the computer.
                 await server.forgetApproval()
-                guard await server.checkAvailability(languageCode: chosen.languageCode) == .available,
-                      !Task.isCancelled, self.isCoveringForCloud, self.coverCanBeReplaced
-                else {
+                let answer = await server.checkAvailability(languageCode: chosen.languageCode)
+                let waitingFor = self.coverReason.map { EngineUnavailability(kind: $0, detail: self.coverDetail ?? "") }
+                if Self.refusedAfterWaiting(waitingFor, answer: answer), !Task.isCancelled, self.isCoveringForCloud,
+                   let covered = self.coveredSettings, self.engineCacheKey(covered) == self.engineCacheKey(chosen) {
+                    // As when the computer refuses the pairing from the start: the phone's model
+                    // carries on, the screen says the pairing was refused, and nothing asks again.
+                    self.logEvent(.note("the home computer answers again but refuses the pairing, the phone's model carries on"))
+                    self.coverReason = .homeServerRejected
+                    self.coverDetail = answer.unavailability?.detail
+                    self.homeServerRecheck = nil
+                    self.onCaptionsChanged?()
+                    return
+                }
+                guard answer == .available, !Task.isCancelled, self.isCoveringForCloud, self.coverCanBeReplaced else {
                     answered = 0
                     continue
                 }
@@ -4657,6 +4797,13 @@ public final class CaptionPipeline {
                 return
             }
         }
+    }
+
+    /// Captions waited, stopped or on the phone's model, for a home computer that did not
+    /// answer, and a later check found it refusing the pairing (the code, or a changed
+    /// certificate): from then on only a person can help, as with a pairing refused from the start.
+    private static func refusedAfterWaiting(_ waitingFor: EngineUnavailability?, answer: EngineAvailability) -> Bool {
+        waitingFor?.kind == .homeServerUnreachable && answer.unavailability?.kind == .homeServerRejected
     }
 
     private func isHurryingHome(_ sinceFallBack: Duration) -> Bool {
@@ -5486,12 +5633,13 @@ public final class CaptionPipeline {
     /// chosen. `settings` are the live ones, for a pipeline that never
     /// started in this run: without them the sounds went by the app's
     /// default sound settings and microphone, not the person's.
-    public func listenForSoundsOnly(settings: AppSettings? = nil, broughtBack: Bool = false) async {
+    /// `forRecording`: nobody asked for it on a screen that should now close.
+    public func listenForSoundsOnly(settings: AppSettings? = nil, broughtBack: Bool = false, forRecording: Bool = false) async {
         if activeSettings == nil, let settings {
             activeSettings = settings
             soundPolicy.preferences = settings.soundAlerts
         }
-        await openSoundsOnly(answering: !broughtBack, retrying: broughtBack)
+        await openSoundsOnly(answering: !broughtBack && !forRecording, retrying: broughtBack)
     }
 
     private func openSoundsOnly(answering: Bool, retrying: Bool = false) async {
@@ -5718,6 +5866,7 @@ public final class CaptionPipeline {
         homeServerRecheck = Task { [weak self] in
             guard var pace = self?.waitingPace(from: self?.homeServerWaitSeconds) else { return }
             var seen = nudgedAtFailure
+            var heldRefusal: (key: String, answer: EngineAvailability)?
             while !Task.isCancelled {
                 guard let sleep = self?.sleepBeforeNextCheck(&pace, since: seen) else { return }
                 await withTaskCancellationHandler { await sleep.value } onCancel: { sleep.cancel() }
@@ -5734,9 +5883,30 @@ public final class CaptionPipeline {
                 // would stop its capture and then not start, and this wait
                 // would be over. It waits for the recording instead.
                 guard !self.systemInterrupted, !self.isRecordingVoice else { continue }
-                let server = self.cachedEngine(for: chosen)
-                guard await server.checkAvailability(languageCode: chosen.languageCode) == .available,
-                      !Task.isCancelled, !self.systemInterrupted, !self.isRecordingVoice,
+                let key = self.engineCacheKey(chosen)
+                let answer: EngineAvailability
+                if let heldRefusal, heldRefusal.key == key {
+                    answer = heldRefusal.answer
+                } else {
+                    heldRefusal = nil
+                    answer = await self.cachedEngine(for: chosen).checkAvailability(languageCode: chosen.languageCode)
+                }
+                if Self.refusedAfterWaiting(failure.engineUnavailability, answer: answer), let refusal = answer.unavailability,
+                   !Task.isCancelled, !self.systemInterrupted, !self.isRecordingVoice,
+                   case .failed(let still) = self.phase, still == failure {
+                    guard let latest = self.activeSettings, self.engineCacheKey(latest) == key else { continue }
+                    // Let the recording release its model before the backup starts.
+                    // Reconnecting could lose the refusal if the computer goes offline.
+                    if self.isTranscribingRecording {
+                        heldRefusal = (key, answer)
+                        continue
+                    }
+                    self.logEvent(.note("the home computer answers again but refuses the pairing, showing it"))
+                    self.homeServerRecheck = nil
+                    self.fail(.engineUnavailable, detail: refusal.detail, engineUnavailability: refusal)
+                    return
+                }
+                guard answer == .available, !Task.isCancelled, !self.systemInterrupted, !self.isRecordingVoice,
                       case .failed(let still) = self.phase, still == failure
                 else {
                     if await self.coverWithReadyBackup(after: failure) { return }
@@ -6009,13 +6179,14 @@ final class ArrivalCounter: @unchecked Sendable {
 
 private struct ReplayChunk: Sendable {
     let samples: [Float]
-    let isLive: Bool
+    let offset: Int?
 }
 
 /// Holds the one iterator the engine's pulls go through. The engine reads
 /// the stream from a single task, one chunk at a time, so nothing races.
 private final class ReplayReader: @unchecked Sendable {
     private var iterator: AsyncStream<ReplayChunk>.Iterator
+    private var muted = IndexSet()
     private var liveTaken = 0
 
     init(_ iterator: AsyncStream<ReplayChunk>.Iterator) { self.iterator = iterator }
@@ -6036,6 +6207,22 @@ private final class ReplayReader: @unchecked Sendable {
     private var crossingAfter: Int?
     private var graceEnd = Int.max
     private var crossed = false
+
+    func silence(_ ranges: IndexSet) {
+        decodeLock.withLock { muted.formUnion(ranges) }
+    }
+
+    func filtered(_ samples: [Float], at start: Int) -> [Float] {
+        let ranges = decodeLock.withLock { muted }
+        let chunk = start..<(start + samples.count)
+        var result = samples
+        for range in ranges.rangeView where range.overlaps(chunk) {
+            let covered = range.clamped(to: chunk)
+            let lower = covered.lowerBound - start
+            result.replaceSubrange(lower..<(lower + covered.count), with: repeatElement(0, count: covered.count))
+        }
+        return result
+    }
 
     func setGraceEnd(_ position: Int) { decodeLock.withLock { graceEnd = position } }
 

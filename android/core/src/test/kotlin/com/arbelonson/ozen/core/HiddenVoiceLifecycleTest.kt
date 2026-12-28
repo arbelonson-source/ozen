@@ -34,8 +34,12 @@ class HiddenVoiceLifecycleTest {
         }
 
         fun words(id: UUID, text: String, final: Boolean = false) {
+            emit(TranscriptToken(id, text, final, scope.virtualNow()))
+        }
+
+        fun emit(token: TranscriptToken) {
             val expected = pipeline.stats.tokensReceived + 1
-            engine.emit(TranscriptToken(id, text, final, scope.virtualNow()))
+            engine.emit(token)
             scope.testScheduler.runCurrent()
             assertEquals(expected, pipeline.stats.tokensReceived)
         }
@@ -134,7 +138,11 @@ class HiddenVoiceLifecycleTest {
 
     @Test fun pauseKeepsTheSameUnfinishedWordsFromAClearGuest() = pauseDuringPrefix(-0.5f, visible = true)
 
-    private fun pauseDuringPrefix(sample: Float, visible: Boolean) = listening {
+    @Test fun cloudDisconnectHidesAnUnfinishedReadback() = pauseDuringPrefix(0.5f, visible = false, disconnect = true)
+
+    @Test fun cloudDisconnectKeepsTheSameWordsFromAGuest() = pauseDuringPrefix(-0.5f, visible = true, disconnect = true)
+
+    private fun pauseDuringPrefix(sample: Float, visible: Boolean, disconnect: Boolean = false) = listening {
         val guest = UUID.randomUUID()
         val prefix = "Avi is coming tomorrow"
         val original = "$prefix at 10:30"
@@ -144,9 +152,15 @@ class HiddenVoiceLifecycleTest {
         words(guest, original, final = true)
         assertTrue(pipeline.segments.single().isSettled)
 
-        words(UUID.randomUUID(), prefix)
+        val cloud = CloudStreamLines()
+        if (disconnect) {
+            emit(cloud.take(listOf(CloudStreamToken(prefix, isFinal = false)), scope.virtualNow()).single())
+        } else {
+            words(UUID.randomUUID(), prefix)
+        }
         queue(sample)
         finishVoices()
+        if (disconnect) emit(checkNotNull(cloud.cutOff(scope.virtualNow())))
         pipeline.pause()
 
         val expected = if (visible) listOf(original, CaptionStabilizer.markingCutOff(prefix)) else listOf(original)

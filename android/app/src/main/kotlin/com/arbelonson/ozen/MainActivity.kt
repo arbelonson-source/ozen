@@ -99,7 +99,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -1447,10 +1446,10 @@ private fun CaptionScreen(
                     }
                     ArrivingBanner(Unit.takeIf { state.savingTrouble }) { SavingTroubleBanner(state.savingTroubleUnreadable, state.savingTroubleOnlyUnreadable, onDismissSavingTrouble) }
                     ArrivingBanner(homeComputer?.takeIf { state.homeUpdate.showsBanner(TranscriptionEngineKind.HomeServer, it) }) { address ->
-                        val uris = LocalUriHandler.current
+                        val openExternal = rememberOpenExternal()
                         HomeComputerOutOfDateBanner(
                             address,
-                            onHelp = { runCatching { uris.openUri(HomeServerUpdateNotice.HELP_URL) } },
+                            onHelp = { openExternal(HomeServerUpdateNotice.HELP_URL) },
                             onDismiss = { CaptionState.dismissHomeComputerUpdate(address) },
                         )
                     }
@@ -1564,7 +1563,7 @@ private fun CaptionScreen(
         var askingToClear by rememberSaveable { mutableStateOf(false) }
         var clearTries by remember { mutableIntStateOf(0) }
         val toolbar: @Composable () -> Unit = {
-            CaptionControlsVisibility(hidden, onReveal = { lastTouchAt = secondsNow() }) {
+            val controls: @Composable () -> Unit = {
                 onScreenPartComposed?.invoke("toolbar")
                 // Extra rows fit on a tall screen. Keep room for the newest
                 // words when the controls wrap on a short one.
@@ -1613,6 +1612,9 @@ private fun CaptionScreen(
                         }
                     }
                 }
+            }
+            CaptionControlTheme(display.theme, look) {
+                CaptionControlsVisibility(hidden, onReveal = { lastTouchAt = secondsNow() }, controls = controls)
             }
         }
         val foldSlot = placement?.slot

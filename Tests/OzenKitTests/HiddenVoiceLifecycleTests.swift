@@ -110,8 +110,8 @@ struct HiddenVoiceLifecycleTests {
         #expect(pipeline.keywordHits.isEmpty)
     }
 
-    @Test("Pausing during a readback hides a cut-off prefix but keeps the same words from a guest", arguments: [true, false])
-    func pauseDuringReadback(reader: Bool) async throws {
+    @Test("Pausing or losing a cloud stream hides a cut-off readback but keeps the same words from a guest", arguments: [true, false], [true, false])
+    func pauseDuringReadback(reader: Bool, disconnect: Bool) async throws {
         let (pipeline, audio, _) = makePipeline()
         defer { pipeline.stop() }
         await pipeline.start(settings: settings)
@@ -126,10 +126,20 @@ struct HiddenVoiceLifecycleTests {
         pipeline.onCaptionsChanged = { [weak pipeline] in
             snapshots.append(pipeline?.segments.map(\.text) ?? [])
         }
-        pipeline.handle(token: token(UUID(), prefix))
+        var cloud = CloudStreamLines()
+        if disconnect {
+            let preview = cloud.take([CloudStreamToken(text: prefix, isFinal: false)], at: 1_000)
+            pipeline.handle(token: try #require(preview.first))
+        } else {
+            pipeline.handle(token: token(UUID(), prefix))
+        }
         audio.push(Array(repeating: reader ? 0.5 : -0.5, count: 24_000))
         try #require(await eventually { pipeline.stats.speechChunks == 2 && !pipeline.isReadingVoice })
         #expect(pipeline.segments.map(\.text) == [full])
+        if disconnect {
+            let cut = cloud.cutOff(at: 1_001)
+            pipeline.handle(token: try #require(cut))
+        }
         pipeline.pause()
         let expected = reader ? [full] : [full, CaptionStabilizer.markingCutOff(prefix)]
         #expect(snapshots.allSatisfy { $0 == [full] || $0 == expected })

@@ -17,6 +17,7 @@ internal class CaptionPipelineVisibility {
     private var readerLine: UUID? = null
     private var through = 0L
     private var samplesRead = 0L
+    val hiddenReplay = HiddenVoiceReplay()
     var ignoreThrough = 0L
         private set
     private var recentAt = Double.NEGATIVE_INFINITY
@@ -66,9 +67,14 @@ internal class CaptionPipelineVisibility {
     fun offer(
         line: TranscriptSegment, span: AudioSpan?, samples: Long, now: Double,
         wasVisible: Boolean = false, timedFinal: Boolean = line.isSettled && span != null,
+        cutOff: Boolean = false,
     ) {
         if (line.id in withheld) return
         val previous = held[line.id]
+        // The actual final can move to a guest before the first display deadline.
+        if (previous?.span != null && previous.span != span && previous.matchedPrefix == null &&
+            gate.decision(line.id, previous.line.isSettled, 0.0) == HiddenVoice.Line.HIDE
+        ) rememberReader(previous)
         val first = previous == null || (previous.line.isProvisionalCommit && !previous.cutOff)
         val item = held.getOrPut(line.id) { Held(line, now, unclaimedFrom) }
         if (item.wasVisible && !item.updated) {
@@ -76,6 +82,7 @@ internal class CaptionPipelineVisibility {
             item.deadline = now + HiddenVoice.LONGEST_WAIT
         }
         if (wasVisible) item.wasVisible = true
+        if (cutOff) item.cutOff = true
         item.line = line
         item.updated = true
         // A timeout or Stop can reuse cached preview bounds. Only a
@@ -150,12 +157,28 @@ internal class CaptionPipelineVisibility {
         return true
     }
 
-    fun discardReplay() = replay.clear()
+    private fun rememberReader(item: Held) {
+        val span = item.span
+        val start = when {
+            span == null -> item.from
+            item.wasVisible -> maxOf(span.start, item.from)
+            else -> span.start
+        }
+        hiddenReplay.confirm(origin + start, origin + minOf(span?.end ?: through, through))
+    }
+
+    fun discardReplay() {
+        replay.clear()
+        hiddenReplay.clear()
+    }
 
     fun startRun(start: Long, replayed: Long, now: () -> Double) {
         // Tokens from the previous stream are fenced by runID.
         withheld.clear()
         origin = start
+        // Keep only the active handover alongside the moving microphone
+        // window. A late final can arrive after its first samples age out.
+        hiddenReplay.startRun(start, replayed)
         if (!enabled) return
         if (replayed == 0L) {
             replay.clear()
@@ -172,6 +195,7 @@ internal class CaptionPipelineVisibility {
 
     fun received(end: Long) {
         samplesRead = maxOf(samplesRead, end)
+        hiddenReplay.advance(origin + samplesRead)
     }
 
     fun startAt(samples: Long) {
@@ -195,7 +219,7 @@ internal class CaptionPipelineVisibility {
     }
 
     fun finishing() {
-        for (item in held.values) item.cutOff = !item.line.isSettled
+        for (item in held.values) if (!item.line.isSettled) item.cutOff = true
     }
 
     /** Keep display order even when a later line's voice is ready first. */
@@ -214,7 +238,8 @@ internal class CaptionPipelineVisibility {
             val unmeasured = buffered?.let { speech ->
                 item.span?.holds(speech) ?: (speech.end > item.from && (!line.isSettled || speech.start < item.until))
             } == true
-            val inFlight = enabled && (unmeasured || readerLine == id || reading?.let { item.span?.holds(it) } == true || item.queuedThrough > samplesRead)
+            val matching = readerLine == id || reading?.let { item.span?.holds(it) } == true || item.queuedThrough > samplesRead
+            val inFlight = enabled && (unmeasured || matching)
             val missing = !item.wasVisible && item.span == null && item.until <= item.from
             val pending = enabled && (inFlight || item.until > through || missing)
             val expired = waited >= HiddenVoice.LONGEST_WAIT
@@ -226,6 +251,10 @@ internal class CaptionPipelineVisibility {
             val decision = if (item.matchedPrefix != null && item.matchedPrefix == item.span) {
                 HiddenVoice.Line.HIDE
             } else gate.decision(id, ending || line.isCommitted, waited)
+            // A later confirmed final can extend the reader's interval.
+            if ((item.matchedPrefix == null || item.matchedPrefix != item.span) &&
+                (decision == HiddenVoice.Line.HIDE || item.matchedBeforeEdit)
+            ) rememberReader(item)
             // A guessed end may be a prefix of an earlier caption. Leave
             // the real final free to correct it without delaying other IDs.
             val unsure = decision == HiddenVoice.Line.UNSURE
@@ -237,19 +266,20 @@ internal class CaptionPipelineVisibility {
             val exact = unsure && (ending || line.isCommitted) && HiddenVoiceRepeat.matches(
                 line, reference, comparedAt, allowShort,
             )
-            val possibleRepeat = unsure && unfinished && (ending || line.isProvisionalCommit) &&
+            val possibleRepeat = unsure && unfinished && (item.cutOff || ending || line.isProvisionalCommit) &&
                 (exact || HiddenVoiceRepeat.isPossiblePrefix(line, reference, comparedAt, allowShort))
             // A guessed end can precede the next voice window. Keep a
             // timed reader prefix private until the actual final arrives.
             val readerPrefix = unfinished && (ending || line.isProvisionalCommit) &&
                 item.span != null && gate.mayMatchReader(id)
             val timedMatch = item.span != null && !line.isSettled && decision == HiddenVoice.Line.HIDE
-            if ((readerPrefix || timedMatch) && !ending && !possibleRepeat) {
+            val canWaitForFinal = enabled && !ending && !(matching && waited >= MAX_MATCH_TIME)
+            if ((readerPrefix || timedMatch) && canWaitForFinal && !possibleRepeat) {
                 if (timedMatch && item.matchedPrefix == null) item.matchedPrefix = item.span
                 item.updated = false
                 continue
             }
-            if (possibleRepeat && !ending) {
+            if (possibleRepeat && !item.cutOff && canWaitForFinal) {
                 // Editing another saved person can clear the measurements
                 // before the real final arrives. Keep the original evidence.
                 item.repeat = Readback(reference.takeLast(HiddenVoiceRepeat.RECENT_LINES), comparedAt, allowShort)

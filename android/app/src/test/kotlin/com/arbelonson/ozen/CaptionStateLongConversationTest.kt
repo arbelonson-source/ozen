@@ -141,6 +141,27 @@ class CaptionStateLongConversationTest {
     }
 
     @Test
+    fun `saved conversations follow primitive line numbers even when the text stays unchanged`() {
+        val method = LineConversation::class.java.getMethod("at", Int::class.javaPrimitiveType!!)
+        assertTrue(method.returnType == UUID::class.java)
+        val segments = ChunkedList.of(List(400) { said(it) })
+        val saved = List(400) { id(10_000 + it) }
+        for (saving in listOf(true, false)) {
+            val conversation = LineConversation { if (saving) saved[it] else null }
+            CaptionState.show(
+                PipelinePhase.Listening, engine = null, interruptedBySystem = false, scheduledRetry = null,
+                segments = segments, conversation = conversation,
+            )
+            val screen = CaptionState.screen.value
+            assertEquals(200, screen.lines.size)
+            screen.lines.forEachIndexed { index, line ->
+                assertEquals(if (saving) saved[200 + index] else null, line.conversation)
+            }
+            assertEquals(EarlierLines(if (saving) saved[199] else null, segments[199].id), screen.earlier)
+        }
+    }
+
+    @Test
     fun `asking which saved conversation each drawn line is in makes nothing new, however far into the conversation`() {
         assertTrue(threadMemory.isThreadAllocatedMemorySupported && threadMemory.isThreadAllocatedMemoryEnabled)
         bytesPerWord(10_000)
@@ -149,7 +170,7 @@ class CaptionStateLongConversationTest {
         assertTrue(
             long - short < LINE_NUMBER_BYTES_ALLOWED,
             "each word at 10,000 lines allocated $long bytes, against $short at 10 lines: ${long - short} more, " +
-                "so each drawn line's number is still wrapped in an object to ask for its saved conversation",
+                "above the budget for the full caption and lock screen update including each saved conversation lookup",
         )
     }
 

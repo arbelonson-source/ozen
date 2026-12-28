@@ -14,6 +14,51 @@ class HiddenVoiceSilenceTest {
     }
 
     @Test
+    fun disablingTheLastHiddenSpeakerKeepsTheTimedPreviewPrivateThroughStaleAndRealFinals() = runTest {
+        val audio = FakeAudioCapturer()
+        val engine = FakeEngine()
+        val voice = floatArrayOf(1f, 0f)
+        val embedder = object : SpeakerEmbedding {
+            override val embeddingLength = 2
+            override fun embed(samples: FloatArray, sampleRate: Double) = voice.copyOf()
+        }
+        val pipeline = captionPipeline(audio, { engine }, embedder, audioWatchdog = AudioStallWatchdog.disabled)
+        val alerts = mutableListOf<UUID>()
+        pipeline.onKeywordHits = { _, line -> alerts.add(line.id) }
+        val reader = SpeakerProfile(name = "Reader", embedding = voice, hidden = true)
+        pipeline.start(AppSettings.default.apply {
+            speakerProfiles = listOf(reader)
+            keywordAlerts = listOf(KeywordAlert(phrase = "Tomorrow"))
+        })
+        testScheduler.runCurrent()
+        val id = UUID.randomUUID()
+        engine.emit(TranscriptToken(id, "Tomorrow", false, virtualNow(), speechStartSample = 0, speechEndSample = 48_000))
+        testScheduler.runCurrent()
+        repeat(30) { audio.push(FloatArray(1_600) { 0.5f }) }
+        testScheduler.runCurrent()
+        testScheduler.advanceTimeBy(4_000)
+        testScheduler.runCurrent()
+        assertEquals(setOf(id), pipeline.pendingLineIDs())
+        assertTrue(pipeline.segments.isEmpty())
+        pipeline.setSpeakerProfiles(listOf(reader.copy(hidden = false)))
+        testScheduler.advanceTimeBy(2_100)
+        testScheduler.runCurrent()
+        pipeline.commitStaleSegments()
+        assertTrue(pipeline.segments.isEmpty())
+        engine.emit(TranscriptToken(id, "Tomorrow at noon", true, virtualNow()))
+        testScheduler.runCurrent()
+        assertTrue(pipeline.segments.isEmpty())
+        assertTrue(alerts.isEmpty())
+        assertTrue(pipeline.pendingLineIDs().isEmpty())
+        val next = UUID.randomUUID()
+        engine.emit(TranscriptToken(next, "Tomorrow", true, virtualNow()))
+        testScheduler.runCurrent()
+        assertEquals(listOf(next), pipeline.segments.map { it.id })
+        assertEquals(listOf(next), alerts)
+        pipeline.stop()
+    }
+
+    @Test
     fun guestAfterQuietReaderTail() {
         for (ending in Ending.entries) checkFinal(ending)
     }

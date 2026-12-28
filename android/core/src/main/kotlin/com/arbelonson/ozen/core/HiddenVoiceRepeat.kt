@@ -67,9 +67,12 @@ object HiddenVoiceRepeat {
         return false
     }
 
+    private val enclosedAmount = Regex("""\(\p{Zs}*(\p{Sc}\p{Zs}*\p{Nd}+(?:[.,\u066B]\p{Nd}+)*)\p{Zs}*\)""")
+
     private fun tokens(text: String): List<String> {
         val plain = HebrewText.stripNiqqud(HebrewText.removingDirectionMarks(text))
-        val points = Normalizer.normalize(plain.lowercase(), Normalizer.Form.NFC).codePoints().toArray()
+        val signed = if ('(' in plain) enclosedAmount.replace(plain, " -\$1 ") else plain
+        val points = Normalizer.normalize(signed.lowercase(), Normalizer.Form.NFC).codePoints().toArray()
         val tokens = mutableListOf<String>()
         val current = StringBuilder()
         fun finish() {
@@ -91,6 +94,10 @@ object HiddenVoiceRepeat {
     private fun numericMark(points: IntArray, index: Int): Boolean {
         val mark = points[index]
         if (mark == '%'.code || mark == 0x066A || mark == 0x2030) return true
+        if (mark == '*'.code || mark == '#'.code) {
+            return (index > 0 && Character.isDigit(points[index - 1])) ||
+                (index < points.lastIndex && Character.isDigit(points[index + 1]))
+        }
         var next = index + 1
         if (mark == '-'.code) {
             while (next < points.size && isSpace(points[next])) next++

@@ -31,8 +31,17 @@ extension HiddenVoice {
         }
     }
 
+    private static let enclosedAmount = try? NSRegularExpression(
+        pattern: #"\(\p{Zs}*(\p{Sc}\p{Zs}*\p{Nd}+(?:[.,\u066B]\p{Nd}+)*)\p{Zs}*\)"#
+    )
+
     private static func readbackWords(_ text: String) -> [Substring] {
-        let plain = HebrewText.stripNiqqud(HebrewText.removingDirectionMarks(text))
+        var plain = HebrewText.stripNiqqud(HebrewText.removingDirectionMarks(text))
+        if plain.contains("("), let enclosedAmount {
+            plain = enclosedAmount.stringByReplacingMatches(
+                in: plain, range: NSRange(plain.startIndex..., in: plain), withTemplate: " -$1 "
+            )
+        }
         let scalars = Array(plain.lowercased().precomposedStringWithCanonicalMapping.unicodeScalars)
         let decimal: Set<Unicode.Scalar> = [".", ",", "\u{066B}"]
         func digit(_ index: Int) -> Bool {
@@ -41,6 +50,7 @@ extension HiddenVoice {
         func keep(_ index: Int, _ scalar: Unicode.Scalar) -> Bool {
             if !CharacterSet.punctuationCharacters.contains(scalar) { return true }
             if scalar == "%" || scalar == "\u{066A}" || scalar == "\u{2030}" { return true }
+            if scalar == "*" || scalar == "#" { return digit(index - 1) || digit(index + 1) }
             if digit(index + 1), digit(index - 1) || decimal.contains(scalar) { return true }
             guard scalar == "-" else { return false }
             var next = index + 1

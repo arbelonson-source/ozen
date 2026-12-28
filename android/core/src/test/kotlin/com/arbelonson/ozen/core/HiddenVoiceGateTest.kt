@@ -16,6 +16,30 @@ class HiddenVoiceGateTest {
     private val reply = UUID.randomUUID()
 
     @Test
+    fun disablingTheLastHiddenSpeakerRetiresATimedReaderMatchPrivately() {
+        val visibility = CaptionPipelineVisibility()
+        val shown = mutableListOf<TranscriptSegment>()
+        val partial = TranscriptSegment(line, "Tomorrow", false, startTimestamp = 0.0, lastUpdateTimestamp = 0.0)
+        visibility.setSpeakerProfiles(listOf(profile))
+        visibility.offer(partial, AudioSpan(0L, 48_000L), 0L, 0.0)
+        for (end in listOf(24_000L, 48_000L)) {
+            val span = AudioSpan(end - 24_000, end)
+            visibility.received(end)
+            visibility.beginWindow(line, span)
+            assertTrue(visibility.endWindow(line, span, reader, end, end / 16_000.0))
+        }
+        visibility.release(4.0, false, { shown }) { shown.add(it) }
+        assertTrue(visibility.pending)
+        assertFalse(visibility.withheld(line))
+        visibility.setSpeakerProfiles(listOf(profile.copy(hidden = false)))
+        visibility.release(4.5, false, { shown }) { shown.add(it) }
+        assertFalse(visibility.enabled)
+        assertTrue(visibility.withheld(line))
+        assertFalse(visibility.pending)
+        assertTrue(shown.isEmpty())
+    }
+
+    @Test
     fun disabledAndJoinedVisiblePeopleNeverDelayWords() {
         assertFalse(gate.enabled)
         assertEquals(HiddenVoice.Line.SHOW, gate.decision(line, false, 0.0))

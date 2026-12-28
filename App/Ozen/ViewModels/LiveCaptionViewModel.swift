@@ -30,6 +30,9 @@ public final class LiveCaptionViewModel {
     /// A Shortcut or the Action button asked for the big-letters pad (see
     /// `BigTextView`). The caption screen opens it and clears this.
     public var isShowingBigText = false
+    /// "Start captions" came from outside the app: the caption screen closes
+    /// what covers the captions (see `CaptionCover`) and clears this.
+    public var captionsAskedToFront = false
     /// Why the last settings save failed, for the diagnostics screen; nil
     /// when the last save worked.
     public private(set) var settingsSaveError: String?
@@ -1355,6 +1358,7 @@ public final class LiveCaptionViewModel {
     public func perform(_ action: AppAction) async {
         switch action {
         case .startCaptions:
+            captionsAskedToFront = true
             captionsHeldForRecording = false
             modelLoadCrash = nil
             forgetHandPause()
@@ -1547,7 +1551,7 @@ public final class LiveCaptionViewModel {
         }
         speechPause.userTookControl()
         if pipeline.phase.isListening { await saveFitMeasurementIfReady() }
-        await pipeline.listenForSoundsOnly(settings: settings, broughtBack: broughtBack)
+        await pipeline.listenForSoundsOnly(settings: settings, broughtBack: broughtBack, forRecording: forRecording)
         keepOpeningChoice()
         historySessionDidChangePhase()
         checkCaptionsStillRunning()
@@ -2083,22 +2087,24 @@ public final class LiveCaptionViewModel {
     }
 
     public var backupOfferMegabytes: Int {
-        let size = backupModelOption?.sizeMB ?? 0
-        return BackupModel.sizeToOffer(status: backupModelStatus, modelMegabytes: size) ?? size
+        guard let option = backupModelOption else { return 0 }
+        return modelStore.isInstalled(option.variant) ? BackupTokenizer.downloadMegabytes : option.sizeMB
     }
 
     public var backupModelStatus: BackupModelStatus {
         _ = backupModelChecks
         guard let option = backupModelOption else { return .notNeeded }
         let variant = option.variant
+        let needsOnlyTokenizer = modelStore.isInstalled(variant)
         return BackupModel.status(
             engine: settings.engine,
-            installed: modelStore.isInstalled(variant),
-            sizeMegabytes: option.sizeMB,
+            installed: modelStore.isBackupReady(variant),
+            sizeMegabytes: needsOnlyTokenizer ? BackupTokenizer.downloadMegabytes : option.sizeMB,
             downloading: backupModelVariant == variant ? backupModelProgress : nil,
             failed: backupModelFailedVariant == variant,
             shortfallMegabytes: StorageSpaceGate.shortfallMegabytes(
-                downloadMegabytes: option.remainingInstallMegabytes(onDiskBytes: modelStore.sizeOnDisk(of: variant)),
+                downloadMegabytes: needsOnlyTokenizer ? BackupTokenizer.downloadMegabytes :
+                    option.remainingInstallMegabytes(onDiskBytes: modelStore.sizeOnDisk(of: variant)),
                 availableBytes: DeviceStorage.availableBytes()
             ),
             network: pipeline.networkConditions,
@@ -2126,7 +2132,7 @@ public final class LiveCaptionViewModel {
         let modelStore = modelStore
         Task {
             do {
-                _ = try await modelStore.download(variant: variant, allowCellular: allowCellular) { fraction in
+                try await modelStore.prepareBackup(variant: variant, allowCellular: allowCellular) { fraction in
                     Task { @MainActor [weak self] in
                         guard let self, self.backupModelVariant == variant, let shown = self.backupModelProgress else { return }
                         // Whole percents only, all any row shows: the caption
