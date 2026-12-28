@@ -237,6 +237,7 @@ class CaptionSession(
     init {
         pipeline.builtInCoversFirstDownload = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         pipeline.starterCoversFirstDownload = true
+        pipeline.settingsAfterVoiceSample = ::chosenSettings
     }
 
     // Made on the main thread as the app starts: the leftovers of a save cut
@@ -1049,6 +1050,10 @@ class CaptionSession(
             return
         }
         choices += 1
+        if (pipeline.isTranscribingRecording && recordingHandover.holdStart(pipeline.phase)) {
+            publish()
+            return
+        }
         val asked = choices
         scope.launch {
             // "Try again" takes the card away while its model may still be
