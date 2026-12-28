@@ -52,11 +52,11 @@ fun captionText(
     numberColor: Color?,
     doubtfulWords: List<String> = emptyList(),
     openPhone: ((String) -> Boolean)? = null,
-    decimalComma: Boolean = false,
+    decimalComma: Boolean? = null,
     languageCode: String,
     boxNumbers: Boolean = false,
 ): AnnotatedString {
-    val ranges = if (emphasizeNumbers) NumberEmphasis.ranges(shown, languageCode, decimalComma) else emptyList()
+    val ranges = if (emphasizeNumbers) NumberEmphasis.ranges(shown, languageCode, decimalComma ?: usesDecimalComma(languageCode)) else emptyList()
     val doubted = if (doubtfulWords.isEmpty()) emptyList() else UncertainWords.ranges(shown, doubtfulWords)
     val phones = if (openPhone != null) PhoneNumbers.matches(shown) else emptyList()
     if (ranges.isEmpty() && doubted.isEmpty() && phones.isEmpty()) return AnnotatedString(shown)

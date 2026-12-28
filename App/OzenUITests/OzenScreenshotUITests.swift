@@ -1699,6 +1699,43 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(heightAfter, heightBefore - 20, "restore room: Restore took \(heightBefore - heightAfter) pt from the editor (\(heightBefore) pt before Clear, \(heightAfter) pt after)")
     }
 
+    func testOpeningTheHomeComputerGuideLeavesTheCodeAsADraft() throws {
+        let app = XCUIApplication()
+        continueAfterFailure = false
+        app.launchArguments = ["-uiTestScreenshots", "homeServer", "-uiTestUILanguage", "english", "-uiTestPaused", "-uiTestFirstPairingWriteFails"]
+        app.launch()
+        defer { app.terminate() }
+        let settings = app.buttons["settingsButton"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        tapBarButtonWhenReachable(app, settings, "home computer guide", opens: "settingsScreen")
+        let form = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        XCTAssertTrue(form.waitForExistence(timeout: 10), "The Settings button did not open Settings")
+        let guide = app.descendants(matching: .any)["homeServerGuideRow"].firstMatch
+        try jumpToSettingsSection("Home computer", in: app, row: guide, picture: "before-code")
+        let field = scrollDownUntilVisible(app, identifier: "homeServerCodeField")
+        XCTAssertTrue(field.exists)
+        bringOffBottomEdge(app, field)
+        field.tap()
+        field.typeText("123")
+        let save = app.buttons["Save code"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        if !guide.isHittable {
+            try jumpToSettingsSection("Home computer", in: app, row: guide, picture: "before-guide")
+        }
+        guide.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["homeServerGuideScreen"].waitForExistence(timeout: 10))
+        barControl(app, named: "Settings").tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 5), "Looking up the code must leave the unfinished entry unsaved")
+        barControl(app, named: "Close").tap()
+        let failure = app.alerts.staticTexts["The code wasn’t saved. Try again."]
+        XCTAssertTrue(failure.waitForExistence(timeout: 5), "Close must be the first write and report its failure")
+        let retry = app.alerts.buttons["Try again"]
+        XCTAssertTrue(retry.exists)
+        retry.tap()
+        XCTAssertTrue(form.waitForNonExistence(timeout: 10), "Settings should close after a successful retry")
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "Retry should return to captions")
+    }
+
     /// The home computer setup guide, reached from Settings, at the
     /// largest text size: four steps of long Hebrew text and a share
     /// button, never screenshotted before.

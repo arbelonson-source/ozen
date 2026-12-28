@@ -105,7 +105,7 @@ struct HiddenVoiceSilenceTests {
     }
 
     @Test("Two reader windows stay intact when speech starts within a microphone buffer",
-          arguments: [0, 9_600, 35_200, 35_201, 36_000, 36_400])
+          arguments: [0, 9_600, 10_880, 11_040, 23_520, 23_680, 23_840, 35_200, 35_201, 36_000, 36_400])
     func readerAfterSilence(quietSamples: Int) async throws {
         let clock = TestClock()
         let (pipeline, audio, _) = makePipeline(now: { clock.now })
@@ -122,7 +122,7 @@ struct HiddenVoiceSilenceTests {
             shown.append(contentsOf: pipeline?.segments.map(\.id) ?? [])
         }
 
-        let background: Float = quietSamples == 9_600 ? 0.0035 : 0
+        let background: Float = [10_880, 11_040, 23_520, 23_680, 23_840].contains(quietSamples) ? 0.019 : (quietSamples == 9_600 ? 0.0035 : 0)
         for _ in 0..<(quietSamples / 1_600) {
             audio.push(Array(repeating: background, count: 1_600))
         }
@@ -133,7 +133,7 @@ struct HiddenVoiceSilenceTests {
             utteranceID: UUID(), text: words, isFinal: true, timestamp: clock.now,
             speechStartSample: quietSamples, speechEndSample: end
         ))
-        let room: Float = quietSamples == 36_400 ? 0.0005 : 0
+        let room: Float = quietSamples == 36_400 ? 0.0005 : background
         let speech = [Float](repeating: room, count: quietSamples % 1_600) + [Float](repeating: 0.25, count: 48_000)
         for start in stride(from: 0, to: speech.count, by: 1_600) {
             audio.push(Array(speech[start..<min(speech.count, start + 1_600)]))
@@ -285,10 +285,29 @@ struct HiddenVoiceSilenceTests {
     func quietVoice() {
         var detector = EnergyVoiceDetector()
         for _ in 0..<6 { detector.isSpeech(Array(repeating: 0.0035, count: 1_600)) }
-        detector.isSpeech(Array(repeating: 0.016, count: 1_600))
-        #expect(detector.roomBeforeRise(samples: 9_600) == nil)
-        detector.isSpeech(Array(repeating: 0.25, count: 1_600))
-        #expect(detector.roomBeforeRise(samples: 11_200) == nil)
+        let soft = [Float](repeating: 0.016, count: 1_600)
+        let loud = [Float](repeating: 0.25, count: 1_600)
+        detector.isSpeech(soft)
+        #expect(detector.roomBeforeRise(samples: 9_600, chunk: soft, frame: 160) == nil)
+        detector.isSpeech(loud)
+        #expect(detector.roomBeforeRise(samples: 11_200, chunk: loud, frame: 160) == nil)
+    }
+
+    @Test("A single loud frame or a voice already underway does not erase quiet speech")
+    func falseRise() {
+        let click = [Float](repeating: 0.0035, count: 1_440) + [Float](repeating: 0.045, count: 160)
+        let voice = [Float](repeating: 0.010, count: 1_280) + [Float](repeating: 0.030, count: 320)
+        for chunk in [click, voice] {
+            var detector = EnergyVoiceDetector()
+            for _ in 0..<6 { detector.isSpeech(Array(repeating: 0.0035, count: 1_600)) }
+            let heard = detector.isSpeech(chunk)
+            #expect(heard)
+            let rise = detector.roomBeforeRise(samples: 9_600, chunk: chunk, frame: 160)
+            #expect(rise?.pending != false)
+            let quiet = [Float](repeating: 0.0035, count: 1_600)
+            detector.isSpeech(quiet)
+            #expect(detector.roomBeforeRise(samples: 11_200, chunk: quiet, frame: 160, edge: rise) == nil)
+        }
     }
 
     @Test("Only replies too short for a full voice window use the early check", arguments: [4, 9])

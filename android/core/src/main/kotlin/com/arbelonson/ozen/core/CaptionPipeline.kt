@@ -2158,6 +2158,7 @@ class CaptionPipeline(
     }
 
     private fun scanForKeywords(segment: TranscriptSegment) {
+        if (visibility.withheld(segment.id)) return
         val matches = if (segment.isCommitted) keywordMatcher.matches(segment.text) else keywordMatcher.matchesInLiveText(segment.text)
         if (matches.isEmpty()) {
             // The finished text can take back a word a live guess had: the
@@ -3272,6 +3273,7 @@ class CaptionPipeline(
         var speechFrom: Long? = null
         var speechTo = 0L
         var leadingQuiet = 0
+        var edge: EnergyVoiceDetector.Rise? = null
         var followsSpeech = false
         val windowSamples = (EMBEDDING_WINDOW_SECONDS * SAMPLE_RATE).toInt()
         val minimumSpeech = windowSamples * MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING
@@ -3293,6 +3295,7 @@ class CaptionPipeline(
                 // buffered or whole chunks still waiting for the embedder.
                 if (visibility.enabled && (systemInterrupted || heardSamples - buffer.size < visibility.ignoreThrough)) {
                     leadingQuiet = 0
+                    edge = null
                     followsSpeech = false
                     if (buffer.size > 0) {
                         buffer = FloatList()
@@ -3311,18 +3314,20 @@ class CaptionPipeline(
                     statsData.noiseFloorDecibels = (20f * log10(embeddingVoiceDetector.noiseFloor)).toDouble()
                 }
                 statsData.noiseMarginDecibels = (20f * log10(embeddingVoiceDetector.currentNoiseFloorRatio)).toDouble()
-                val room = if (visibility.enabled && isSpeech && buffer.size >= MINIMUM_PARTIAL_SPEECH_SAMPLES &&
+                val onsetFrame = (SAMPLE_RATE / 100).toInt()
+                val rise = if (visibility.enabled && isSpeech && buffer.size >= MINIMUM_PARTIAL_SPEECH_SAMPLES &&
                     (leadingQuiet > 0 || heardSamples == buffer.size.toLong())
-                ) embeddingVoiceDetector.roomBeforeRise(buffer.size) else null
-                if (room != null) {
-                    leadingQuiet = minOf(windowSamples, leadingQuiet + buffer.size)
-                    buffer = FloatList()
-                    speechSamples = 0
-                    speechFrom = null
-                    visibility.passed(heardSamples)
+                ) embeddingVoiceDetector.roomBeforeRise(buffer.size, chunk, onsetFrame, edge) else null
+                edge = rise?.takeIf { it.pending }
+                if (rise != null && !rise.pending) {
+                    leadingQuiet = minOf(windowSamples, leadingQuiet + buffer.size - rise.keep)
+                    buffer.keepLast(rise.keep)
+                    speechSamples = rise.keep
+                    speechFrom = if (rise.keep > 0) heardSamples - rise.keep else null
+                    visibility.passed(heardSamples - rise.keep)
                 }
                 val onset = if (visibility.enabled && isSpeech && speechSamples == 0 && (leadingQuiet > 0 || heardSamples == 0L)) {
-                    embeddingVoiceDetector.speechOffset(chunk, (SAMPLE_RATE / 100).toInt(), room ?: embeddingVoiceDetector.threshold)
+                    embeddingVoiceDetector.speechOffset(chunk, onsetFrame, rise?.room ?: embeddingVoiceDetector.threshold)
                 } else 0
                 if (isSpeech) {
                     lastSpeechAt = now()
@@ -3356,7 +3361,10 @@ class CaptionPipeline(
                 // timing without feeding the pause to the voice model.
                 val afterPause = followsSpeech && leadingQuiet > 0 && leadingQuiet <= minimumSpeech &&
                     speechSamples >= minimumSpeech && buffer.size + leadingQuiet >= windowSamples
-                if (buffer.size < windowSamples && !partialReady && !afterPause) {
+                // The last 10 ms may be the first sound of the reader. At an
+                // exact cut the next buffer can confirm it without losing a tail.
+                val waitForRise = edge != null && buffer.size == windowSamples
+                if (waitForRise || (buffer.size < windowSamples && !partialReady && !afterPause)) {
                     if (visibility.enabled && speechSamples >= MINIMUM_PARTIAL_SPEECH_SAMPLES) {
                         // A short reply after a long pause may still have
                         // too little speech for a pending match at Stop.
@@ -3372,6 +3380,7 @@ class CaptionPipeline(
                 val extra = if (visibility.enabled && chunk.size <= windowSamples) {
                     maxOf(0, buffer.size - windowSamples)
                 } else 0
+                edge = null
                 val window = buffer.toFloatArray(buffer.size - extra)
                 silentSamples = 0
                 val tail = if (isSpeech && extra > 0) chunk.copyOfRange(chunk.size - extra, chunk.size) else null
@@ -6018,6 +6027,11 @@ class CaptionPipeline(
             if (size + chunk.size > data.size) data = data.copyOf(maxOf(data.size * 2, size + chunk.size))
             System.arraycopy(chunk, 0, data, size, chunk.size)
             size += chunk.size
+        }
+
+        fun keepLast(count: Int) {
+            System.arraycopy(data, size - count, data, 0, count)
+            size = count
         }
 
         fun toFloatArray(count: Int = size): FloatArray = data.copyOf(count)

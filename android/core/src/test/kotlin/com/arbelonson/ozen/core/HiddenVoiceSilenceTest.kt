@@ -212,10 +212,58 @@ class HiddenVoiceSilenceTest {
     fun `a small rise or a changing voice before a loud word cannot be trimmed as room noise`() {
         val detector = EnergyVoiceDetector()
         repeat(6) { detector.isSpeech(FloatArray(1_600) { 0.0035f }) }
-        detector.isSpeech(FloatArray(1_600) { 0.016f })
-        assertEquals(null, detector.roomBeforeRise(9_600))
-        detector.isSpeech(FloatArray(1_600) { 0.25f })
-        assertEquals(null, detector.roomBeforeRise(11_200))
+        val soft = FloatArray(1_600) { 0.016f }
+        val loud = FloatArray(1_600) { 0.25f }
+        detector.isSpeech(soft)
+        assertEquals(null, detector.roomBeforeRise(9_600, soft, 160))
+        detector.isSpeech(loud)
+        assertEquals(null, detector.roomBeforeRise(11_200, loud, 160))
+    }
+
+    @Test
+    fun `a single loud frame or a voice already underway does not erase quiet speech`() {
+        val click = FloatArray(1_440) { 0.0035f } + FloatArray(160) { 0.045f }
+        val voice = FloatArray(1_280) { 0.010f } + FloatArray(320) { 0.030f }
+        for (chunk in listOf(click, voice)) {
+            val detector = EnergyVoiceDetector()
+            repeat(6) { detector.isSpeech(FloatArray(1_600) { 0.0035f }) }
+            assertTrue(detector.isSpeech(chunk))
+            val rise = detector.roomBeforeRise(9_600, chunk, 160)
+            assertTrue(rise == null || rise.pending)
+            val quiet = FloatArray(1_600) { 0.0035f }
+            detector.isSpeech(quiet)
+            assertEquals(null, detector.roomBeforeRise(11_200, quiet, 160, rise))
+        }
+    }
+
+    @Test
+    fun `a late rise keeps the first syllable and leaves the room out of the reader window`() = runTest {
+        for (quiet in listOf(10_880, 10_720, 23_520, 23_680)) {
+            val audio = FakeAudioCapturer()
+            val windows = mutableListOf<FloatArray>()
+            val voices = FakeEmbedder()
+            val embedder = object : SpeakerEmbedding by voices {
+                override val embeddingLength = 3
+                override fun embed(samples: FloatArray, sampleRate: Double): FloatArray? {
+                    windows.add(samples.copyOf())
+                    return voices.embed(samples, sampleRate)
+                }
+            }
+            val pipeline = captionPipeline(audio, { FakeEngine() }, embedder, audioWatchdog = AudioStallWatchdog.disabled)
+            val reader = SpeakerProfile(name = "Reader", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+            pipeline.enroll(reader)
+            pipeline.start(AppSettings.default.apply { speakerProfiles = listOf(reader) })
+            testScheduler.runCurrent()
+            val speech = FloatArray(160) { 0.0158f } + FloatArray(160) { 0.0308f } +
+                FloatArray(160) { 0.0443f } + FloatArray(23_520) { 0.25f }
+            val input = FloatArray(quiet) { 0.0032f } + speech
+            for (at in input.indices step 1_600) {
+                audio.push(input.copyOfRange(at, minOf(input.size, at + 1_600)))
+                testScheduler.runCurrent()
+            }
+            assertContentEquals(speech, windows.single())
+            pipeline.stop()
+        }
     }
 
     @Test

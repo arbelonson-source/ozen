@@ -21,6 +21,108 @@ struct HiddenReaderAudioTests {
         try await Self.check([.guest] + Array(repeating: .reader, count: 10) + [.guest], pauseSamples: 35_200)
     }
 
+    private static func hebrewClip(_ filename: String) throws -> [Float] {
+        let clip = try SpeakerFixtureLoading.readSamples(named: filename)
+        let peak = try #require(clip.map { abs($0) }.max())
+        try #require(peak > 0)
+        return clip.map { $0 * (0.5 / peak) }
+    }
+
+    @Test("A reading starting 35 ms into a microphone buffer stays private between two real guest turns")
+    @MainActor
+    func guestAroundOffsetReader() async throws {
+        let audio = FakeAudioCapturer()
+        let engine = FakeEngine()
+        let clock = TestClock()
+        let embedder = try #require(CAMPlusPlusSpeakerEmbedder())
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { _ in engine }, embedder: embedder,
+            recovery: .disabled, audioWatchdog: .disabled, now: { clock.now }
+        )
+        let reader = try Self.hebrewClip("01.wav")
+        let guest = try Self.hebrewClip("02.wav")
+        let voice = try #require(pipeline.embedding(forEnrollmentSamples: reader))
+        let profile = SpeakerProfile(name: "Reader", embedding: voice, hidden: true)
+        pipeline.enroll(profile: profile)
+        var settings = AppSettings.default
+        settings.speakerProfiles = [profile]
+        settings.keywordAlerts = [KeywordAlert(phrase: "Dana")]
+        await pipeline.start(settings: settings)
+        defer { if pipeline.phase != .idle { pipeline.stop() } }
+        try #require(pipeline.phase.isListening)
+
+        // Match ClipAudio's seeded room noise and keep chunk boundaries
+        // continuous across the pauses. Only the recognizer is scripted.
+        var seed = UInt64(20_261_209) ^ 0x5DEECE66D
+        var input: [Float] = []
+        func room(_ milliseconds: Int) {
+            for _ in 0..<(milliseconds * 16) {
+                seed = (seed &* 0x5DEECE66D &+ 11) & 0xFFFFFFFFFFFF
+                input.append((Float(seed >> 24) / 8_388_608 - 1) * 0.0014)
+            }
+        }
+        room(475)
+        let firstStart = input.count
+        input += guest
+        room(1_440)
+        let readerStart = input.count
+        try #require(readerStart % 1_600 == 560)
+        input += reader
+        room(2_075)
+        let lastStart = input.count
+        input += guest
+        room(2_000)
+
+        let first = UUID(), middle = UUID(), last = UUID()
+        var shown = Set<UUID>()
+        var alerts: [UUID] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            shown.formUnion(pipeline?.segments.map(\.id) ?? [])
+        }
+        pipeline.onKeywordHits = { hits, _ in alerts += hits.map(\.segmentID) }
+
+        var cursor = 0
+        @MainActor func play(through end: Int) async throws {
+            let from = cursor
+            for start in stride(from: from, to: end, by: 1_600) {
+                cursor = min(start + 1_600, input.count)
+                audio.push(Array(input[start..<cursor]))
+            }
+            try #require(await eventually {
+                pipeline.stats.audioChunksReceived == audio.chunksPushed &&
+                    !pipeline.isReadingVoice && engine.samplesSeen.count == cursor
+            })
+            clock.advance(Double(cursor - from) / 16_000)
+        }
+        @MainActor func say(_ id: UUID, _ words: String, _ start: Int, _ end: Int, final: Bool = true) {
+            pipeline.handle(token: TranscriptToken(
+                utteranceID: id, text: words, isFinal: final, timestamp: clock.now,
+                speechStartSample: start, speechEndSample: end
+            ))
+        }
+        let reply = "Dana is waiting outside"
+        try await play(through: firstStart + guest.count + 12_800)
+        say(first, reply, firstStart, firstStart + guest.count)
+        // The preview and final use the measured speech bounds at this offset.
+        try await play(through: readerStart + 114_640)
+        #expect(pipeline.segments.map(\.id) == [first])
+        say(middle, "Please call Dana", readerStart + 128, readerStart + 114_640, final: false)
+        try await play(through: readerStart + reader.count + 12_800)
+        say(middle, "Please call Dana tomorrow", readerStart + 128, readerStart + 135_648)
+        try await play(through: lastStart + guest.count + 12_800)
+        say(last, reply, lastStart, lastStart + guest.count)
+        try await play(through: input.count)
+        clock.advance(HiddenVoice.longestWait * 2)
+        pipeline.commitStaleSegments()
+        pipeline.stop()
+        #expect(shown == Set([first, last]))
+        #expect(alerts == [first, last])
+        #expect(pipeline.segments.map(\.id) == [first, last])
+        #expect(pipeline.segments.map(\.text) == [reply, reply])
+        #expect(pipeline.committedLineCount == 2)
+        #expect(pipeline.keywordHits.map(\.segmentID) == [first, last])
+    }
+
     @Test("Hebrew readbacks with a quiet room before the first word or a short pause stay hidden",
           arguments: ["00.wav", "01.wav"])
     @MainActor
@@ -32,10 +134,7 @@ struct HiddenReaderAudioTests {
             audio: audio, engineFactory: { _ in FakeEngine() }, embedder: embedder,
             recovery: .disabled, audioWatchdog: .disabled, now: { clock.now }
         )
-        let clip = try SpeakerFixtureLoading.readSamples(named: filename)
-        let peak = try #require(clip.map { abs($0) }.max())
-        try #require(peak > 0)
-        let speech = clip.map { $0 * (0.5 / peak) }
+        let speech = try Self.hebrewClip(filename)
         let voice = try #require(pipeline.embedding(forEnrollmentSamples: speech))
         var settings = AppSettings.default
         settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: voice, hidden: true)]

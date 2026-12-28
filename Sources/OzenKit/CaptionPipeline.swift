@@ -3484,6 +3484,7 @@ public final class CaptionPipeline {
         var speechTo = 0
         var bufferGeneration = voiceGeneration
         var leadingQuiet = 0
+        var edge: EnergyVoiceDetector.Rise?
         var followsSpeech = false
         let windowSamples = Int(Self.embeddingWindowSeconds * Self.sampleRate)
         let minimumSpeech = Int((Double(windowSamples) * Self.minimumSpeechFractionForEmbedding).rounded(.up))
@@ -3501,6 +3502,7 @@ public final class CaptionPipeline {
                 if bufferGeneration != voiceGeneration {
                     bufferGeneration = voiceGeneration
                     leadingQuiet = 0
+                    edge = nil
                     followsSpeech = false
                     buffer.removeAll(keepingCapacity: true)
                     speechSamples = 0
@@ -3518,21 +3520,23 @@ public final class CaptionPipeline {
                 stats.noiseFloorDecibels = Double(20 * log10(embeddingVoiceDetector.noiseFloor))
             }
             stats.noiseMarginDecibels = Double(20 * log10(embeddingVoiceDetector.currentNoiseFloorRatio))
-            var room: Float?
+            let onsetFrame = Int(Self.sampleRate / 100)
+            var rise: EnergyVoiceDetector.Rise?
             if voiceGate.isEnabled, isSpeech, buffer.count >= Self.partialWindowSpeechSamples,
                leadingQuiet > 0 || heardSamples == buffer.count {
-                room = embeddingVoiceDetector.roomBeforeRise(samples: buffer.count)
-                if room != nil {
-                    leadingQuiet = min(windowSamples, leadingQuiet + buffer.count)
-                    buffer.removeAll(keepingCapacity: true)
-                    speechSamples = 0
-                    speechFrom = nil
-                    bufferedSpeech = nil
-                    voiceCheckedThrough = heardSamples
-                }
+                rise = embeddingVoiceDetector.roomBeforeRise(samples: buffer.count, chunk: chunk, frame: onsetFrame, edge: edge)
+            }
+            edge = rise?.pending == true ? rise : nil
+            if let rise, !rise.pending {
+                leadingQuiet = min(windowSamples, leadingQuiet + buffer.count - rise.keep)
+                buffer.removeFirst(buffer.count - rise.keep)
+                speechSamples = rise.keep
+                speechFrom = rise.keep > 0 ? heardSamples - rise.keep : nil
+                bufferedSpeech = nil
+                voiceCheckedThrough = heardSamples - rise.keep
             }
             let startsSpeech = voiceGate.isEnabled && isSpeech && speechSamples == 0 && (leadingQuiet > 0 || heardSamples == 0)
-            let onset = startsSpeech ? embeddingVoiceDetector.speechOffset(in: chunk, frame: Int(Self.sampleRate / 100), above: room) : 0
+            let onset = startsSpeech ? embeddingVoiceDetector.speechOffset(in: chunk, frame: onsetFrame, above: rise?.room) : 0
             if isSpeech {
                 lastSpeechAt = now()
                 speechSamples += chunk.count - onset
@@ -3570,9 +3574,13 @@ public final class CaptionPipeline {
             // timing without feeding the pause to the voice model.
             let afterPause = followsSpeech && leadingQuiet > 0 && leadingQuiet <= minimumSpeech &&
                 speechSamples >= minimumSpeech && buffer.count + leadingQuiet >= windowSamples
+            // The last 10 ms may be the first sound of the reader. At an
+            // exact cut the next buffer can confirm it without losing a tail.
+            if edge != nil && buffer.count == windowSamples { continue }
             guard buffer.count >= windowSamples || partialReady || afterPause else { continue }
             // The model takes one fixed window. Keep speech over its
             // right edge for the next match, without moving the clock.
+            edge = nil
             let extra = voiceGate.isEnabled && chunk.count <= windowSamples
                 ? max(0, buffer.count - windowSamples) : 0
             let window = extra == 0 ? buffer : Array(buffer.dropLast(extra))

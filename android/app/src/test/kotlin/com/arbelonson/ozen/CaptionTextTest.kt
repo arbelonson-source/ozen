@@ -101,6 +101,17 @@ class CaptionTextTest {
     }
 
     @Test
+    fun `recording captions use their spoken language when no decimal setting was supplied`() {
+        val line = "2,5 mg"
+        fun spans(code: String) = captionText(line, emphasizeNumbers = true, numberColor = null, languageCode = code)
+            .spanStyles.map { line.substring(it.start, it.end) }
+        assertEquals(listOf(line), spans("de"))
+        assertEquals(listOf(line), spans("pt-BR"))
+        assertEquals(listOf("2", "5 mg"), spans("en"))
+        assertEquals(2, captionText(line, true, null, decimalComma = false, languageCode = "de").spanStyles.size)
+    }
+
+    @Test
     fun `only the languages that write a decimal comma ask for it`() {
         val commaLanguages = setOf(
             UILanguage.French, UILanguage.Spanish, UILanguage.German,

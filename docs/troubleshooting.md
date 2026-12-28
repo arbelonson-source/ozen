@@ -13,7 +13,7 @@ phone’s settings. For a new installation, see [the first launch](getting-start
 
 - **Android closes as soon as you open it.** This is a known problem in
   build 129. Keep the app installed and leave its storage intact. See
-  [how to update without losing your conversations](install.md#android).
+  [how to protect your conversations when updating](install.md#android).
 - **Wrong language.** In Settings, **App language** changes the menus.
   **Spoken language** is the language people are speaking. You can read the
   menus in English while captioning Hebrew.

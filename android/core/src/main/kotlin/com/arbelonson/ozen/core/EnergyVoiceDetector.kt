@@ -162,21 +162,35 @@ class EnergyVoiceDetector(
         return speech
     }
 
-    /** Before the floor settles, a steady room may look like speech.
-     * Reconsider the lead-in only on a sharp rise above its loudest part. */
-    internal fun roomBeforeRise(samples: Int): Float? {
+    internal class Rise(val room: Float, val keep: Int = 0, val pending: Boolean = false)
+
+    /** A quiet lead-in can pass for speech until the first loud word.
+     * Confirm a rise right at the edge with the next 10 ms of sound. */
+    internal fun roomBeforeRise(samples: Int, chunk: FloatArray, frame: Int, edge: Rise? = null): Rise? {
+        if (edge != null && edge.keep <= samples && chunk.size >= frame &&
+            rms(chunk.copyOfRange(0, frame)) >= edge.room * noiseFloorRatio
+        ) return Rise(edge.room, edge.keep)
         var left = samples
         var sum = 0f
         var high = 0f
         for (i in recentLevels.size - 2 downTo 0) {
             val previous = recentLevels[i]
             high = max(high, previous.level)
-            if (high > maximumNoiseFloor || lastLevel < high * noiseFloorRatio * noiseFloorRatio) return null
+            if (high > maximumNoiseFloor || lastLevel <= high * noiseFloorRatio) return null
             sum += previous.level * min(left, previous.samples)
             left -= previous.samples
-            if (left <= 0) return if (high <= sum / samples * noiseFloorRatio) high * noiseFloorRatio else null
+            if (left <= 0) break
         }
-        return null
+        if (left > 0 || high > sum / samples * noiseFloorRatio) return null
+        val room = high * noiseFloorRatio
+        val rise = room * noiseFloorRatio
+        if (lastLevel >= rise) return Rise(room)
+        val end = chunk.size
+        if (frame <= 0 || end < 4 * frame || rms(chunk.copyOfRange(end - frame, end)) < rise) return null
+        val keep = end - speechOffset(chunk, frame, room)
+        if (keep > 3 * frame) return null
+        return if (rms(chunk.copyOfRange(end - 2 * frame, end - frame)) >= rise) Rise(room)
+        else Rise(room, keep, pending = true)
     }
 
     /** Locate the start inside a chunk already classified as speech.

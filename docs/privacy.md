@@ -40,11 +40,17 @@ available, Ozen still uses it.
 
 ### Speaking a reply on Android
 
-When you ask Ozen to say a reply aloud, Android’s text-to-speech service
-receives the text. Ozen checks for an installed voice that the service
-reports can work offline. If it cannot select one for your language, the
-reply stays on screen. The installed speech service controls how it
-processes text. Use **Full screen, big letters** to show a reply without speaking it.
+When you ask Ozen to say a reply aloud, **builds 128 and 129** give the
+text to Android’s text-to-speech service without checking whether the
+voice needs an internet connection. An online voice may send the text
+off your phone.
+
+**In the current source**, Ozen checks for an installed voice that the
+service says can work offline. If Ozen can’t select one for the reply’s
+language, it keeps the text on screen without passing it to the service.
+The service controls how it processes any text it receives.
+
+Use **Full screen, big letters** to show a reply without speaking it.
 
 ### What someone can see on a locked phone
 

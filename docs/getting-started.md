@@ -237,8 +237,9 @@ Settings → Accessibility → Spoken Content → Voices. On Android the screen
 shows the note (for example "No voice for … is installed on this phone, so
 these phrases can't be read aloud.") with an **Open phone settings** button,
 which opens the phone's text-to-speech settings where it can.
-Choose a voice for the language and download its offline data. Ozen
-skips voices that the [speech service](privacy.md#speaking-a-reply-on-android)
+Choose a voice for the language and download its offline data. Android
+builds 128 and 129 can still use an [online voice](privacy.md#speaking-a-reply-on-android).
+**In the current source**, Ozen skips voices that the speech service
 says require a network connection.
 
 **Full screen, big letters** (masach male be-otiyot gdolot) opens a pad that

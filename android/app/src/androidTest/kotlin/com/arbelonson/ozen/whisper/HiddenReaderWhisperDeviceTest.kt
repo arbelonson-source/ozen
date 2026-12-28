@@ -16,6 +16,7 @@ import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
 import java.io.File
 import java.util.Random
+import java.util.UUID
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -76,6 +77,38 @@ class HiddenReaderWhisperDeviceTest {
         }
     }
 
+    @Test
+    fun aHebrewGuestBeforeAndAfterTheReaderKeepsBothCaptions() = runBlocking {
+        assumeTrue("Put ${model.name} in ${context.filesDir.path}", model.isFile)
+        fun clip(name: String): FloatArray {
+            val audio = DeviceClips.asset(name)
+            val gain = 0.5f / audio.maxOf { kotlin.math.abs(it) }
+            for (i in audio.indices) audio[i] *= gain
+            return audio
+        }
+        val guest = clip("02.wav")
+        val reader = clip("01.wav")
+        // Keep turns 0, 10 and 11. Removing 22 lots of 4.3 s preserves both
+        // 1,600-sample microphone and 688-sample speech detector boundaries.
+        val gaps = listOf(475, 1_440, 2_075)
+        val turns = listOf(guest, reader, guest)
+        val input = FloatArray(turns.sumOf { it.size } + gaps.sum() * 16)
+        val room = Random(ClipAudio.ROOM_SEED)
+        var cursor = 0
+        val readings = turns.mapIndexed { index, samples ->
+            // Advance over the 18.46 s of room noise cut with nine readings.
+            if (index == 1) repeat(18_460 * 16) { room.nextFloat() }
+            repeat(gaps[index] * 16) { input[cursor++] = (room.nextFloat() * 2 - 1) * ClipAudio.ROOM_PEAK }
+            val start = cursor
+            samples.copyInto(input, cursor)
+            cursor += samples.size
+            start until cursor
+        }
+        assertEquals(560, readings[1].first % ClipAudio.CHUNK)
+        listen(reader, input, hidden = true, readings = readings, language = UILanguage.Hebrew,
+            expectShown = true, visibleReadings = setOf(0, 2))
+    }
+
     private suspend fun repeatedReadings(pausesMillis: List<Int>) {
         assumeTrue("Put ${model.name} in ${context.filesDir.path}", model.isFile)
         val clip = DeviceClips.asset("ask-not.wav")
@@ -102,6 +135,7 @@ class HiddenReaderWhisperDeviceTest {
         readings: List<IntRange> = listOf(speech.indices),
         language: UILanguage = UILanguage.English,
         expectShown: Boolean = !hidden,
+        visibleReadings: Set<Int>? = null,
     ) = coroutineScope {
         val keyword = if (language == UILanguage.Hebrew) "של" else "country"
         val scorer = checkNotNull(SileroVoiceScorer.fromAssets(context))
@@ -113,8 +147,18 @@ class HiddenReaderWhisperDeviceTest {
         )
         var finals = 0
         val recognized = mutableSetOf<Int>()
+        val owners = mutableMapOf<UUID, Int>()
+        val ambiguous = mutableListOf<String>()
         val observed = object : TranscriptionEngine by whisper {
             override fun stream(languageCode: String, audio: Flow<FloatArray>) = whisper.stream(languageCode, audio).onEach {
+                if (visibleReadings != null) {
+                    val start = checkNotNull(it.speechStartSample)
+                    val end = checkNotNull(it.speechEndSample)
+                    val owner = readings.indices.singleOrNull { i -> start <= readings[i].last && readings[i].first < end }
+                    if (owner == null || (start + end) / 2 !in readings[owner] || owners.getOrPut(it.utteranceID) { owner } != owner) {
+                        ambiguous.add("$start..$end")
+                    }
+                }
                 if (!it.isFinal) return@onEach
                 finals++
                 // The Hebrew recognizer can split the same reading into different words.
@@ -128,10 +172,11 @@ class HiddenReaderWhisperDeviceTest {
         }
         val audio = ClipAudio(speech)
         val pipeline = CaptionPipeline(this, audio, { observed }, CamPlusPlusEmbedder(context))
-        var shown = false
-        var matched = false
-        pipeline.onCaptionsChanged = { if (pipeline.segments.isNotEmpty()) shown = true }
-        pipeline.onKeywordHits = { hits, _ -> if (hits.isNotEmpty()) matched = true }
+        val shown = mutableSetOf<Int>()
+        val matched = mutableSetOf<Int>()
+        pipeline.onLineSplit = { head, tail -> owners[tail] = owners[head] ?: -1 }
+        pipeline.onCaptionsChanged = { pipeline.segments.forEach { shown += owners[it.id] ?: -1 } }
+        pipeline.onKeywordHits = { hits, line -> if (hits.isNotEmpty()) matched += owners[line.id] ?: -1 }
         try {
             val print = checkNotNull(pipeline.embeddingInBackground(enrollment, keepModel = true))
             val reader = SpeakerProfile(name = "Reader", embedding = print, hidden = hidden)
@@ -159,10 +204,21 @@ class HiddenReaderWhisperDeviceTest {
             }
             assertEquals("Whisper must recognize each reading before filtering", readings.indices.toSet(), recognized)
             assertTrue(pipeline.stats.tokensReceived >= readings.size)
+            if (visibleReadings != null) {
+                assertEquals("Live captions before Stop", visibleReadings, shown)
+                assertEquals("Keyword alerts before Stop", visibleReadings, matched)
+            }
             pipeline.stop()
-            assertEquals("Caption in a live update", expectShown, shown)
+            if (visibleReadings != null) {
+                assertTrue("Ambiguous speech bounds or changing turn: $ambiguous", ambiguous.isEmpty())
+                assertEquals("Caption in a live update by turn", visibleReadings, shown)
+                assertTrue("An unsettled line survived Stop", pipeline.segments.all { it.isSettled })
+                assertEquals("Committed turns", visibleReadings, pipeline.segments.map { owners[it.id] ?: -1 }.toSet())
+                assertEquals("Keyword matches by turn", visibleReadings, matched)
+            }
+            assertEquals("Caption in a live update", expectShown, shown.isNotEmpty())
             assertEquals("Saved line", expectShown, pipeline.committedLineCount > 0)
-            assertEquals("Keyword match", expectShown, matched)
+            assertEquals("Keyword match", expectShown, matched.isNotEmpty())
         } finally {
             pipeline.close()
             scorer.close()

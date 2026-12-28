@@ -257,6 +257,42 @@ class HiddenVoiceLiveTest {
     }
 
     @Test
+    fun `a late update to a guest cannot alert on a hidden reply after hiding is turned off`() = runTest {
+        val live = Live(this)
+        live.start(hidden)
+        val original = UUID.randomUUID()
+        val splits = mutableListOf<Pair<UUID, UUID>>()
+        live.pipeline.onLineSplit = { head, tail -> splits.add(head to tail) }
+        val question = "are you coming tonight"
+        live.words(question, utteranceID = original)
+        repeat(2) { live.window(-0.5f) }
+        live.words("$question yes I will", utteranceID = original)
+        live.window(0.5f)
+        live.words("$question yes I will be there", utteranceID = original)
+        live.window(0.5f)
+        val (head, tail) = splits.single()
+        assertEquals(original, head)
+        assertEquals(setOf(tail), live.pipeline.pendingLineIDs())
+
+        live.words("$question yes I will be there with Avi", final = true, utteranceID = original)
+        live.waitMillis(4_000)
+        assertTrue(live.pipeline.pendingLineIDs().isEmpty())
+        assertEquals(question, live.pipeline.segments.single().text)
+        assertTrue(live.alerts.isEmpty())
+
+        live.pipeline.setSpeakerProfiles(listOf(reader))
+        live.words(question, utteranceID = original)
+        assertTrue(live.shown.all { it.id == head && it.text == question })
+        assertTrue(live.alerts.isEmpty(), "A hidden reply reached the keyword callback: ${live.alerts}")
+        assertTrue(live.pipeline.keywordHits.isEmpty())
+        assertTrue(live.pipeline.keywordHitSegmentIDs.isEmpty())
+
+        val fresh = "Avi is coming tomorrow"
+        live.words(fresh, final = true)
+        assertEquals(fresh, live.alerts.single().text)
+    }
+
+    @Test
     fun `hiding a saved voice while listening takes effect on the next utterance`() = runTest {
         val live = Live(this)
         live.start(reader)

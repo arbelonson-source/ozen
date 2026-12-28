@@ -71,15 +71,28 @@ struct LiveCaptionSpeakerLayoutTests {
         let view = row.frame(width: column).padding(.horizontal, 20).background(Color.black)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 1
-        let image = try #require(renderer.cgImage)
-        let width = image.width
-        var gray = [UInt8](repeating: 0, count: width * image.height)
-        try gray.withUnsafeMutableBytes { bytes in
-            let bitmap = try #require(CGContext(data: bytes.baseAddress, width: width, height: image.height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: image.height))
+        var rendered: CGContext?
+        renderer.render { size, draw in
+            let width = Int(size.width.rounded(.up))
+            let height = Int(size.height.rounded(.up))
+            guard let bitmap = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ) else { return }
+            draw(bitmap)
+            rendered = bitmap
         }
+        let bitmap = try #require(rendered)
+        let width = bitmap.width
+        let pointer = try #require(bitmap.data)
+        let gray = Array(UnsafeRawBufferPointer(start: pointer, count: bitmap.bytesPerRow * bitmap.height))
+        try #require(width > 40 && bitmap.bytesPerRow == width)
+        let wordsDrawn = (0..<bitmap.height).contains { y in
+            gray[(y * width + 20)..<(y * width + width - 20)].contains { $0 > 128 }
+        }
+        try #require(wordsDrawn, "The renderer must draw the words before measuring the margins")
         func ink(from edge: Int) -> Int {
-            (0..<image.height).reduce(0) { count, y in
+            (0..<bitmap.height).reduce(0) { count, y in
                 let start = y * width + edge
                 return count + gray[start..<(start + 16)].filter { $0 > 128 }.count
             }
