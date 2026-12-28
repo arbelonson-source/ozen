@@ -3,6 +3,7 @@ package com.arbelonson.ozen
 import android.content.Context
 import android.os.Build
 import android.speech.SpeechRecognizer
+import com.arbelonson.ozen.core.CaptionSpeechLanguage
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +53,14 @@ object BuiltInRecognition {
             "iw" -> "he"
             "in" -> "id"
             "ji" -> "yi"
+            "cmn", "zh" -> {
+                val chinese = "zh" + tag.drop(language.length)
+                when {
+                    CaptionSpeechLanguage.sameVoice("zh", chinese) -> "zh"
+                    CaptionSpeechLanguage.sameVoice("zh-Hant", chinese) -> "zh-Hant"
+                    else -> chinese
+                }
+            }
             else -> language
         }
 
