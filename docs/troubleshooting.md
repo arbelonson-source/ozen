@@ -11,6 +11,9 @@ These steps cover [build 129](https://github.com/arbelonson-source/ozen/releases
 on both phones. Open Settings **in Ozen** unless a step says to open the
 phone’s settings. For a new installation, see [the first launch](getting-started.md#the-first-launch).
 
+- **Android closes as soon as you open it.** This is a known problem in
+  build 129. Keep the app installed and leave its storage intact. See
+  [how to update without losing your conversations](install.md#android).
 - **Wrong language.** In Settings, **App language** changes the menus.
   **Spoken language** is the language people are speaking. You can read the
   menus in English while captioning Hebrew.

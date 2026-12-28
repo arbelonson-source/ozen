@@ -7,6 +7,7 @@ import com.arbelonson.ozen.core.ContrastRatio
 import com.arbelonson.ozen.core.DisplayPreferences.Theme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class OceanAccentTest {
@@ -48,6 +49,49 @@ class OceanAccentTest {
             readable(palette.onSecondary, palette.secondary)
             readable(palette.onTertiary, palette.tertiary)
             readable(palette.onTertiaryContainer, palette.tertiaryContainer)
+        }
+    }
+
+    @Test
+    fun captionControlsKeepTheStandardAndHighContrastSchemesIntact() {
+        for (choice in Theme.entries) for (dark in listOf(false, true)) for (extra in listOf(false, true)) {
+            if (!extra && (choice == Theme.Paper || choice == Theme.Ocean)) continue
+            val look = CaptionTheme.of(choice, dark, extra)
+            val base = OzenColors.scheme(!look.isLight, extra || choice == Theme.HighContrast)
+            assertSame(base, look.controlColors(choice, base, extra), "$choice dark=$dark extra=$extra")
+        }
+    }
+
+    @Test
+    fun paperAndOceanUseCaptionInkAndReadableAccentsThroughoutPauseAndContinue() {
+        for (choice in listOf(Theme.Paper, Theme.Ocean)) {
+            val look = CaptionTheme.of(choice, systemDark = false)
+            val base = OzenColors.scheme(!look.isLight)
+            val colors = look.controlColors(choice, base, highContrast = false)
+            val tray = colors.surfaceContainer
+            val actionInk = if (choice == Theme.Paper) Color.White else look.background
+            assertEquals(actionInk, colors.onPrimary)
+            assertEquals(actionInk, colors.onTertiary)
+            assertEquals(look.chrome, colors.onSurface)
+            assertEquals(look.numberText, colors.primary)
+            assertEquals(if (choice == Theme.Paper) look.chrome else base.tertiary, colors.tertiary)
+            assertTrue(if (choice == Theme.Paper) tray.red > tray.blue else tray.blue > tray.red)
+            readable(tray, look.background, 1.15)
+            readable(colors.onSurface.copy(alpha = 0.68f), tray)
+            readable(colors.onSurface.copy(alpha = 0.52f), tray, 3.0)
+            readable(colors.onSurfaceVariant, tray)
+            readable(colors.onSurfaceVariant, colors.surfaceContainerHigh)
+            readable(colors.primary, colors.outlineVariant, 3.0)
+            readable(colors.error, tray)
+            readable(OzenColors.statusWarn(!look.isLight), tray)
+            readable(OzenColors.statusGood(!look.isLight), tray, 3.0)
+            for (step in 0..10) {
+                val position = step / 10f
+                val fill = lerp(colors.primary, colors.tertiary, position)
+                readable(fill, tray)
+                readable(lerp(colors.onPrimary, colors.onTertiary, position), fill, 7.0)
+                readable(lerp(colors.onSurface, colors.primary, position), tray)
+            }
         }
     }
 

@@ -24,7 +24,7 @@ downloaded a speech model, you can use it offline.
 | Get Ozen | What to choose |
 | --- | --- |
 | [iPhone and iPad](https://apps.apple.com/app/id6821325968) | Install from the App Store on iOS or iPadOS 17 or later. |
-| [Android](https://github.com/arbelonson-source/ozen/releases/latest) | Download `Ozen.apk` for a 64-bit device running Android 8 or later. [Installation steps](#installing-on-android) |
+| [Android](docs/install.md#android) | Requires 64-bit Android 8 or later. **Skip build 129** because it can close at startup. [Choose a build](docs/install.md#android) |
 | [Optional home computer](docs/home-computer.md) | Pair a computer on your network to handle speech recognition. You can use the phone on its own. |
 
 [Getting started](docs/getting-started.md) · [Gallery](#gallery) ·
@@ -127,14 +127,15 @@ covers conversations, voice profiles, backups and notifications.
 
 ## Installing on Android
 
-[Install or update Ozen.apk](docs/install.md#android) on a 64-bit device
-running Android 8 or later.
+**Android build 129 can close as soon as it opens.** If it’s already on
+your phone, keep it installed to protect your conversations. See
+[which build to install and how to update](docs/install.md#android).
 
 ## Installing on a phone without a Mac
 
 Get the [App Store version](https://apps.apple.com/app/id6821325968) or
-[install the unsigned build from Linux](docs/install.md#iphone-or-ipad-without-a-mac).
-The latter needs periodic renewal.
+[sign and install `Ozen.ipa` from Linux](docs/install.md#iphone-or-ipad-without-a-mac).
+A copy signed with a free Apple ID usually needs weekly renewal.
 
 ## Status
 
