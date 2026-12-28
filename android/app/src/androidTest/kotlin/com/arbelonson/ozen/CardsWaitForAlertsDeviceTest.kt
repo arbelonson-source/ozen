@@ -185,6 +185,23 @@ class CardsWaitForAlertsDeviceTest {
     }
 
     @Test
+    fun aFailedReplyWaitsForTheUrgentAnnouncement() {
+        staysQuietThenSays("Not spoken.") { NotSpokenNotice(look.text, onTryAgain = {}) }
+        assertEquals(1, announced.count { it.second == "Not spoken." })
+    }
+
+    @Test
+    fun aFailedReplyWithoutAnAlertRemainsAPoliteLiveRegion() {
+        compose.waitForIdle()
+        announced.clear()
+        AnnouncementHold.heldUntil = 0L
+        compose.runOnUiThread { compose.activity.setContent { NotSpokenNotice(look.text, onTryAgain = {}) } }
+        compose.waitForIdle()
+        assertEquals(1, liveRegions())
+        assertTrue(announced.none { it.second == "Not spoken." })
+    }
+
+    @Test
     fun theOtherBannersWait() {
         staysQuietThenSays("Sharing stopped") { SilentRepeatBanner("Sharing stopped", onDismiss = {}) }
         staysQuietThenSays(PhoneSound.stoppedNotice) { PhoneSoundStoppedBanner(onDismiss = {}) }
