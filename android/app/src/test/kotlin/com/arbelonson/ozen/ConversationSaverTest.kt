@@ -1,6 +1,7 @@
 package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.AppSettings
+import com.arbelonson.ozen.core.CaptionStabilizer
 import com.arbelonson.ozen.core.EmbeddingClusterer
 import com.arbelonson.ozen.core.FileTranscriptRecord
 import com.arbelonson.ozen.core.HistoryRetention
@@ -13,6 +14,7 @@ import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptHistoryWriter
 import com.arbelonson.ozen.core.TranscriptSegment
 import com.arbelonson.ozen.core.TranscriptSessionRecord
+import com.arbelonson.ozen.core.TranscriptToken
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixResult
@@ -48,6 +50,7 @@ class ConversationSaverTest {
     private val writer = TranscriptHistoryWriter(store)
     private val scope = TestScope()
     private val lines = mutableListOf<TranscriptSegment>()
+    private val waitingForVoice = mutableMapOf<UUID, TranscriptSegment>()
     private var listening = false
     private val settings = AppSettings.default
     private var clock = 1_800_000_000.0
@@ -57,6 +60,7 @@ class ConversationSaverTest {
     private val saver = ConversationSaver(
         writer = writer,
         lines = { lines.toList() },
+        pendingLineIDs = { waitingForVoice.keys.toSet() },
         isListening = { listening },
         settings = { settings },
         transcribing = { settings },
@@ -1280,6 +1284,92 @@ class ConversationSaverTest {
         assertTrue("How is everyone" in said, said.toString())
         assertTrue("See you tomorrow" in said, said.toString())
         assertFalse("A secret between us" in said, said.toString())
+    }
+
+    @Test
+    fun `enabling saving while a final waits for a voice check keeps that line private`() {
+        start()
+        say("Good morning")
+        val before = saver.currentId
+        saver.switchSaving(false).invoke()
+        clock += 1
+        // The voice check holds this final outside the published captions for four seconds.
+        val held = TranscriptSegment(
+            id = UUID.randomUUID(), text = "A private reply", isCommitted = true,
+            startTimestamp = clock, lastUpdateTimestamp = clock,
+        )
+        waitingForVoice[held.id] = held
+        clock += 1
+        saver.switchSaving(true).invoke()
+        val after = saver.currentId
+        clock += 3
+        lines += assertNotNull(waitingForVoice.remove(held.id))
+        clock += 1
+        say("See you tomorrow")
+        saver.save(ended = true)
+
+        assertEquals(listOf("Good morning"), assertNotNull(store.load(before)).segments.map { it.text })
+        assertEquals(listOf("See you tomorrow"), assertNotNull(store.load(after)).segments.map { it.text })
+        assertEquals(listOf(before, null, after), lines.indices.map(saver::savedConversation))
+        assertNull(saver.conversationOfLine(1))
+    }
+
+    @Test
+    fun `a private readback correction stays out when speaker labels rewrite a closed conversation`() {
+        start()
+        say("Yes!")
+        saver.switchSaving(false).invoke()
+        clock += 1
+        val prefix = TranscriptSegment(
+            id = UUID.randomUUID(), text = "Ye", isCommitted = true, isProvisionalCommit = true,
+            startTimestamp = clock, lastUpdateTimestamp = clock,
+        )
+        waitingForVoice[prefix.id] = prefix
+        clock += 6
+        saver.switchSaving(true).invoke()
+        val after = saver.currentId
+        clock += 1
+        sayAs(0, "At noon")
+        clock += 1
+        val released = assertNotNull(waitingForVoice.remove(prefix.id))
+        lines += released.copy(text = "Yesterday", isProvisionalCommit = false, lastUpdateTimestamp = clock)
+        clock += 21 * 60
+        assertTrue(saver.checkForConversationBreak())
+        names[0] = "Dana"
+        saver.speakerLabelsChanged()
+        writer.waitUntilIdle()
+
+        val saved = assertNotNull(store.load(after)).segments
+        assertEquals(listOf("At noon"), saved.map { it.text })
+        assertEquals("Dana", saved.single().speakerName)
+        assertEquals(after, saver.savedConversation(1))
+        assertNull(saver.conversationOfLine(2))
+    }
+
+    @Test
+    fun `splitting a private final after saving resumes keeps both halves private and saves the next reply`() {
+        start()
+        saver.switchSaving(false).invoke()
+        clock += 1
+        val stabilizer = CaptionStabilizer()
+        val token = TranscriptToken(UUID.randomUUID(), "Where is it In the drawer", isFinal = true, timestamp = clock)
+        waitingForVoice[token.utteranceID] = stabilizer.ingest(token)
+        clock += 1
+        saver.switchSaving(true).invoke()
+        val after = saver.currentId
+        val (head, tail) = assertNotNull(
+            stabilizer.split(token.utteranceID, "Where is it", UUID.randomUUID(), "In the drawer", allowFinished = true),
+        )
+        saver.lineSplit(head.id, tail.id)
+        waitingForVoice.clear()
+        lines += head
+        lines += tail
+        clock += 1
+        say("Thank you")
+        saver.save(ended = true)
+
+        assertEquals(listOf("Thank you"), assertNotNull(store.load(after)).segments.map { it.text })
+        assertEquals(listOf(null, null, after), lines.indices.map(saver::savedConversation))
     }
 
     @Test

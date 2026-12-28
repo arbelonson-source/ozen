@@ -698,13 +698,17 @@ class CaptionSession(
     private val conversations = ConversationSaver(
         writer = historyWriter,
         lines = { pipeline.segments },
+        pendingLineIDs = pipeline::pendingLineIDs,
         isListening = { pipeline.phase.isListening },
         settings = { settings.current.value },
         transcribing = { pipeline.activeSettings.takeIf { pipeline.isCoveringForCloud } ?: chosenSettings() },
         speakerName = pipeline::displayName,
         inputName = { audio.availableInputs.firstOrNull { it.uid == audio.selectedInputUID }?.portName },
         startNewConversation = pipeline::startNewConversation,
-        saveHistoryInTurn = { on -> settings.changeInTurn { it.saveHistory = on }.let { write -> { write() } } },
+        saveHistoryInTurn = { on ->
+            if (on) pipeline.historySavingResumed()
+            settings.changeInTurn { it.saveHistory = on }.let { write -> { write() } }
+        },
         scope = scope,
         problemAudio = problemAudio,
         spokenLanguage = { (pipeline.activeSettings ?: chosenSettings()).languageCode },
@@ -906,6 +910,8 @@ class CaptionSession(
         }
         pipeline.onPreparationProgress = phaseChanges::preparationProgressed
         pipeline.onCaptionsChanged = ::publish
+        pipeline.onLineSplit = conversations::lineSplit
+        pipeline.onPrivateLine = conversations::excludeFromHistory
         pipeline.onInputsChanged = ::publishInputs
         pipeline.onNetworkChanged = ::publish
         pipeline.onKeywordHits = ::wordsHeard
@@ -914,6 +920,7 @@ class CaptionSession(
         pipeline.onEvent = { journal.append(it.description, it.at) }
         val started = settings.current.value
         started.speakerProfiles.forEach(pipeline::enroll)
+        pipeline.setSpeakerProfiles(started.speakerProfiles)
         note("APP STARTED: ${appVersion()} Android ${Build.VERSION.RELEASE} engine ${started.engine.rawValue} model ${started.modelDescription(started.engine) ?: "-"} ${deviceState()}")
         scope.launch { combine(settings.current, settings.saveFailed, settings.settingsUnreadable, settings.savesThatWorked) { _, _, _, _ -> }.collect { refreshSavingTrouble() } }
         scope.launch { settings.takenUp.collect(::settingsTakenUp) }
@@ -1993,6 +2000,7 @@ class CaptionSession(
     }
 
     private fun speakerLabelsChanged() {
+        pipeline.setSpeakerProfiles(settings.current.value.speakerProfiles)
         conversations.speakerLabelsChanged()
         publish()
     }
@@ -2020,6 +2028,14 @@ class CaptionSession(
         speakerLabelsChanged()
     }
 
+    override fun setSpeakerHidden(name: String, hidden: Boolean) {
+        if (settings.current.value.speakerProfiles.none { it.name == name && it.hidden != hidden }) return
+        settings.change { current ->
+            current.speakerProfiles = current.speakerProfiles.map { if (it.name == name) it.copy(hidden = hidden) else it }
+        }
+        pipeline.setSpeakerProfiles(settings.current.value.speakerProfiles)
+    }
+
     /** Running captions judge the next voice by it; every later start reads it from the settings. */
     override fun setSpeakerSeparation(threshold: Float) {
         settings.change { it.speakerSimilarityThreshold = threshold }
@@ -2032,11 +2048,11 @@ class CaptionSession(
      * stopped midway is not kept as the person's voice.
      */
     override suspend fun recordSpeaker(name: String, seconds: Double, onProgress: (Double) -> Unit): Boolean {
+        val targets = recordingTargets()
         val samples = pipeline.captureEnrollmentSamples(seconds, onProgress)
         if (!currentCoroutineContext().isActive) return false
         val print = pipeline.embeddingInBackground(samples) ?: return false
-        save(name, print)
-        return true
+        return save(name, print, targets) != null
     }
 
     /**
@@ -2045,6 +2061,8 @@ class CaptionSession(
      * average matches neither as well as its own.
      */
     override suspend fun addRecordings(recordings: List<Uri>): RecordingImport.Result {
+        val targets = recordingTargets()
+        val imported = mutableSetOf<UUID>()
         val added = LinkedHashMap<String, Int>()
         val unusable = mutableListOf<String>()
         for (recording in recordings) {
@@ -2052,12 +2070,12 @@ class CaptionSession(
             val name = RecordingImport.personName(fileName)
             val samples = name?.let { withContext(Dispatchers.IO) { AudioFileSamples.load(context, recording) } }
             val print = samples?.let { pipeline.embeddingInBackground(it, keepModel = true) }
-            if (name == null || print == null) {
+            val savedName = if (name != null && print != null) save(name, print, targets, imported) else null
+            if (savedName == null) {
                 unusable += fileName
                 continue
             }
-            save(name, print)
-            added[name] = (added[name] ?: 0) + 1
+            added[savedName] = (added[savedName] ?: 0) + 1
         }
         // Kept between the recordings, which would each load it again.
         pipeline.releaseVoiceModel()
@@ -2069,10 +2087,50 @@ class CaptionSession(
             context.contentResolver.query(recording, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         }.getOrNull() ?: recording.lastPathSegment?.substringAfterLast('/') ?: recording.toString()
 
-    private fun save(name: String, print: FloatArray) {
-        val profile = SpeakerProfile.another(name, print, settings.current.value.speakerProfiles)
+    private fun recordingTargets() = SavedSpeaker.grouping(settings.current.value.speakerProfiles).toMutableList()
+
+    private fun recordingSpeaker(name: String, people: List<SavedSpeaker>): SavedSpeaker? =
+        people.firstOrNull { it.name == name }
+            ?: people.singleOrNull { SavedPersonMerge.isSamePerson(it.name, name) }
+
+    private fun save(
+        name: String, print: FloatArray, targets: MutableList<SavedSpeaker>, imported: MutableSet<UUID> = mutableSetOf(),
+    ): String? {
+        val profiles = settings.current.value.speakerProfiles
+        val people = SavedSpeaker.grouping(profiles)
+        val match = recordingSpeaker(name, people)
+        val alreadySaved = match?.profileIDs?.any { it !in imported } == true
+        // Keep distinct visible spellings first introduced together in this import.
+        var savedName = match?.takeIf { it.isHidden || alreadySaved }?.name ?: name
+        // A reader can be hidden and renamed while recordings load. Follow
+        // their original prints even when hiding was off at the start.
+        val original = recordingSpeaker(name, targets)
+        // An unassigned recording must not join someone who took the name while it loaded.
+        if (original == null && alreadySaved) return null
+        if (original != null) {
+            // A pending file must not bring back a deleted person or
+            // attach the voice to someone who now has the same name.
+            val current = profiles.firstOrNull { it.id in original.profileIDs }?.name ?: return null
+            // A different spelling saved earlier in this batch isn't another person taking the name.
+            val taken = profiles.any {
+                it.name == savedName || (it.name != current && it.id !in imported && SavedPersonMerge.isSamePerson(it.name, savedName))
+            }
+            if (original.isHidden || people.any { it.name == current && it.isHidden } || taken) {
+                savedName = current
+            }
+        }
+        val profile = SpeakerProfile.another(savedName, print, profiles)
+        imported += profile.id
         pipeline.enroll(profile)
         settings.change { it.speakerProfiles = it.speakerProfiles + profile }
+        pipeline.setSpeakerProfiles(settings.current.value.speakerProfiles)
+        // A rename can free the file's name while it loads. Later
+        // files should follow the group that received this recording.
+        if (savedName == name) {
+            targets.removeAll { it.name == name }
+            targets += recordingTargets().filter { it.name == name }
+        }
+        return savedName
     }
 
     /** The names and words the engines are given, in order; a running engine has them from the next sentence. */

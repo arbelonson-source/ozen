@@ -170,6 +170,55 @@ public struct EnergyVoiceDetector: Sendable {
         return speech
     }
 
+    struct Rise {
+        let room: Float
+        var keep = 0
+        var pending = false
+    }
+
+    /// A quiet lead-in can pass for speech until the first loud word.
+    /// Confirm a rise right at the edge with the next 10 ms of sound.
+    func roomBeforeRise(samples: Int, chunk: [Float], frame: Int, edge: Rise? = nil) -> Rise? {
+        if let edge, edge.keep <= samples, chunk.count >= frame,
+           Self.rms(Array(chunk.prefix(frame))) >= edge.room * noiseFloorRatio {
+            return Rise(room: edge.room, keep: edge.keep)
+        }
+        var left = samples
+        var sum: Float = 0
+        var high: Float = 0
+        for previous in recentLevels.dropLast().reversed() {
+            high = max(high, previous.level)
+            guard high <= maximumNoiseFloor, lastLevel > high * noiseFloorRatio else { return nil }
+            sum += previous.level * Float(min(left, previous.samples))
+            left -= previous.samples
+            if left <= 0 { break }
+        }
+        guard left <= 0, high <= sum / Float(samples) * noiseFloorRatio else { return nil }
+        let room = high * noiseFloorRatio
+        let rise = room * noiseFloorRatio
+        if lastLevel >= rise { return Rise(room: room) }
+        guard frame > 0, chunk.count >= 4 * frame, Self.rms(Array(chunk.suffix(frame))) >= rise else { return nil }
+        let keep = chunk.count - speechOffset(in: chunk, frame: frame, above: room)
+        guard keep <= 3 * frame else { return nil }
+        if Self.rms(Array(chunk.dropLast(frame).suffix(frame))) >= rise { return Rise(room: room) }
+        return Rise(room: room, keep: keep, pending: true)
+    }
+
+    /// Locate the start inside a chunk already classified as speech.
+    /// Scan 10 ms at a time without updating the room's noise estimate.
+    func speechOffset(in samples: [Float], frame: Int, above room: Float? = nil) -> Int {
+        let level = room ?? threshold
+        var peak = level
+        for start in stride(from: 0, to: samples.count, by: frame) {
+            let part = samples[start..<min(start + frame, samples.count)]
+            if Self.rms(Array(part)) > level {
+                return part.firstIndex { abs($0) > peak } ?? start
+            }
+            for sample in part { peak = max(peak, abs(sample)) }
+        }
+        return 0
+    }
+
     private mutating func followQuietestRecentLevel(_ level: Float, samples: Int) {
         guard recentWindowSamples > 0, samples > 0 else { return }
         recentLevels.append((level, samples))

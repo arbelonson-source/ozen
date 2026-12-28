@@ -108,6 +108,9 @@ class CaptionPipeline(
      */
     val segments: List<TranscriptSegment> get() = shownLines
     private var shownLines = ChunkedList.empty<TranscriptSegment>()
+    private val visibility = CaptionPipelineVisibility()
+    private var voiceDeadline: Job? = null
+    private var savedProfiles: List<SpeakerProfile>? = null
     var availableInputs: List<AudioInputDescriptor> = emptyList()
         private set
     var selectedInputUID: String? = null
@@ -436,18 +439,24 @@ class CaptionPipeline(
      * does not move the replay start past speech it never captioned.
      */
     private var sessionAudioStart = 0L
+    private var replayFloor = 0L
+    private var historyResumedAt = 0L
+    private var untimedReplayOpen = false
     private var lastFinalHeard: HeardLine? = null
     private var cutOffHeard: HeardLine? = null
     private val utteranceFirstHeard = HashMap<UUID, Long>()
     private var pendingReplay = FloatArray(0)
     private var pendingReplayDedupe: List<String> = emptyList()
+    private var replayDedupeHidden = false
     private var replayDedupe: List<String> = emptyList()
     private var replayUtterance: UUID? = null
+    private var replayVoiceStart: Long? = null
+    private var replayVoiceLine: UUID? = null
     private var replayGraceCrossedMidUtterance = false
     private var pendingReplayedLines: Set<UUID> = emptySet()
     private var replayedLines: Set<UUID> = emptySet()
 
-    private class HeardLine(val position: Long, val text: String, val endedAt: Long)
+    private class HeardLine(val id: UUID, val position: Long, val text: String, val endedAt: Long, val timedEnd: Long? = null)
 
     /**
      * Where a replay begins in [recentAudio], the last line's words it
@@ -461,9 +470,11 @@ class CaptionPipeline(
         val begin: Long,
         val dedupe: List<String>,
         val dedupeEndedAt: Long?,
+        val dedupeID: UUID?,
         val firstHeard: Map<UUID, Long>,
         val heardAt: Long?,
         val cutOff: HeardLine?,
+        val timedEnd: Long?,
     )
     private var pendingReplayFrom: ReplayFrom? = null
     private var unheardReplayFrom: ReplayFrom? = null
@@ -541,6 +552,21 @@ class CaptionPipeline(
      * lock screen).
      */
     var onCaptionsChanged: (() -> Unit)? = null
+
+    /** History follows a line's privacy choice before either part reaches the screen. */
+    var onLineSplit: ((UUID, UUID) -> Unit)? = null
+
+    /** Earlier speech can acquire a new ID after saving has resumed. */
+    var onPrivateLine: ((UUID) -> Unit)? = null
+
+    fun historySavingResumed() {
+        historyResumedAt = recentAudio.totalAppended
+        // The next reply can belong to audio sent before saving resumed.
+        (currentEngine as? HomeServerEngine)?.includeSpeechBounds = true
+    }
+
+    /** Includes provisional readbacks waiting for the engine's final words. */
+    fun pendingLineIDs(): Set<UUID> = visibility.pendingLineIDs()
 
     /**
      * The microphones, the one in use, or [microphoneDrop] changed: a
@@ -923,7 +949,7 @@ class CaptionPipeline(
     /** The earliest line still without a speaker whose own audio holds [speech]. */
     private fun lineAwaiting(speech: AudioSpan): TranscriptSegment? =
         lineSpans.filterValues { it.holds(speech) }.keys.firstNotNullOfOrNull { id ->
-            segments.lastOrNull { it.id == id }?.takeIf {
+            (if (visibility.enabled) stabilizer.line(id) else segments.lastOrNull { it.id == id })?.takeIf {
                 it.speakerClusterID == null && utteranceClusterAssignments[id] == null && id !in correctedUtterances
             }
         }
@@ -1123,18 +1149,25 @@ class CaptionPipeline(
         lastFinalHeard = null
         cutOffHeard = null
         utteranceFirstHeard.clear()
-        val replay = pendingReplay
+        val selectedReplay = pendingReplay
+        // Voice windows use zero for the first live sample. A cut-off line
+        // can replace the prefix, in which case its timing is unknown.
+        replayVoiceStart = pendingReplayFrom?.takeIf { it.dedupe == pendingReplayDedupe }
+            ?.timedEnd?.minus(sessionAudioStart)
+        replayVoiceLine = null
         unheardReplayFrom = pendingReplayFrom
         pendingReplayFrom = null
         replayDedupe = pendingReplayDedupe
         replayUtterance = null
         replayGraceCrossedMidUtterance = false
-        replayedLines = if (replay.isEmpty()) emptySet() else pendingReplayedLines
+        replayedLines = if (selectedReplay.isEmpty()) emptySet() else pendingReplayedLines
         pendingReplay = FloatArray(0)
         pendingReplayDedupe = emptyList()
         pendingReplayedLines = emptySet()
         homeSilentUntil.clear()
-        settingsInUse = settings.copy()
+        val starting = settings.copy()
+        settingsInUse = starting
+        applySpeakerProfiles(savedProfiles ?: starting.speakerProfiles)
         isCoveringForCloud = nextStartCoversCloud
         nextStartCoversCloud = false
         if (!isCoveringForCloud) {
@@ -1355,37 +1388,24 @@ class CaptionPipeline(
         // run before it returns; the dead fan-out must not start listening.
         if (runID != run) return abandon(fan)
         fanOut = fan
-        unheardReplayFrom = null
+        earlyCaptureRun = run
         var crossing: ReplayCrossing? = null
-        val engineAudio: Flow<FloatArray>
-        if (replay.isEmpty()) {
-            engineAudio = fan.outputs[0]
-            engine.setDecodeProgress(null)
-        } else {
-            val byDecoding = engine.reportsDecodeProgress
+        if (unheardReplayFrom != null && selectedReplay.isNotEmpty() && engine.reportsDecodeProgress) {
             val counter = ReplayCrossing()
-            engineAudio = replaying(replay, fan.outputs[0], run, if (byDecoding) null else counter)
-            if (byDecoding) {
-                crossing = counter
-                val grace = (REPLAY_WORDS_GRACE_SECONDS * SAMPLE_RATE).toLong()
-                val replayCount = replay.size
-                counter.setGraceEnd(replayCount + grace)
-                engine.setDecodeProgress { position, tokens ->
-                    if (counter.decodedLive(position - replayCount, grace, tokens)) {
-                        scope.launch { if (counter.crossingDue()) endReplayOverlap(run) }
-                    }
+            crossing = counter
+            val grace = (REPLAY_WORDS_GRACE_SECONDS * SAMPLE_RATE).toLong()
+            val replayCount = selectedReplay.size
+            counter.setGraceEnd(replayCount + grace)
+            engine.setDecodeProgress { position, tokens ->
+                if (counter.decodedLive(position - replayCount, grace, tokens)) {
+                    scope.launch { if (counter.crossingDue()) endReplayOverlap(run) }
                 }
-            } else {
-                engine.setDecodeProgress(null)
             }
+        } else {
+            engine.setDecodeProgress(null)
         }
         // The engine call above can suspend; a stop meanwhile must not start a stale stream.
         if (runID != run) return abandon(fan)
-        replayedSamples = replay.size.toLong()
-        replayOwedUntil = pendingReplayOwed.takeIf { replay.isNotEmpty() && engine.reportsSpeechPositions }
-        heardVoices.clear()
-        lineSpans.clear()
-        awaitedVoices = null
         val awaitsConnection = cloudWaitRestarted && engine.reportsConnection
         if (awaitsConnection) {
             connectionPendingRun = run
@@ -1395,7 +1415,30 @@ class CaptionPipeline(
             engine.setConnectionReport(null)
         }
         if (runID != run) return abandon(fan)
+        // Clear can invalidate the selected replay during either call above.
+        earlyCaptureRun = null
+        val replay = if (unheardReplayFrom == null) FloatArray(0) else selectedReplay
+        // Hiding can be switched off during preparation. The decoder
+        // already knows the replay length, so keep the guest's offsets.
+        visibility.hiddenReplay.mute(replay, sessionAudioStart)
+        unheardReplayFrom = null
+        sessionAudioStart = maxOf(sessionAudioStart, replayFloor)
+        val engineAudio = if (replay.isEmpty()) {
+            crossing = null
+            fan.outputs[0]
+        } else {
+            replaying(replay, fan.outputs[0], run, if (crossing == null) ReplayCrossing() else null)
+        }
+        replayedSamples = replay.size.toLong()
+        untimedReplayOpen = replayedSamples > 0
+        replayOwedUntil = pendingReplayOwed.takeIf { replay.isNotEmpty() && engine.reportsSpeechPositions }
+        heardVoices.clear()
+        resetVisibility()
+        visibility.startRun(sessionAudioStart, replayedSamples, now)
+        lineSpans.clear()
+        awaitedVoices = null
         finalsHandled = 0
+        (engine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.taggedOutputs[1]
         val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
@@ -1498,12 +1541,7 @@ class CaptionPipeline(
         starterCover = false
         endWaitingModel()
         recentAudio.clear()
-        pendingReplay = FloatArray(0)
-        pendingReplayDedupe = emptyList()
-        pendingReplayedLines = emptySet()
-        pendingReplayFrom = null
-        unheardReplayFrom = null
-        replayedLines = emptySet()
+        discardReplay()
         homeServerRecheck?.cancel()
         homeServerRecheck = null
         cloudRecheck?.cancel()
@@ -1928,6 +1966,8 @@ class CaptionPipeline(
 
     fun clearTranscript() {
         shownLines = ChunkedList.empty()
+        discardReplay()
+        if (earlyCaptureRun == runID) fanOut?.discardBeforeListening()
         try {
             // The engine keeps sending the sentence being said, each time with
             // all of its words so far; to a fresh stabilizer it looked new, and
@@ -1937,6 +1977,9 @@ class CaptionPipeline(
             // `handleToken`); a second clear in the same sentence remembers
             // the whole sentence again, which already holds the first one's.
             val stillChanging = stabilizer.stillChangingIDs
+            visibility.clearing(stillChanging)
+            resetVisibility()
+            if (visibility.enabled) visibility.startAt(recentAudio.totalAppended - sessionAudioStart)
             for (segment in stabilizer.segments) {
                 if (segment.id !in stillChanging) continue
                 val sent = comparableWords(incomingText[segment.id] ?: segment.text)
@@ -2115,6 +2158,7 @@ class CaptionPipeline(
     }
 
     private fun scanForKeywords(segment: TranscriptSegment) {
+        if (visibility.withheld(segment.id)) return
         val matches = if (segment.isCommitted) keywordMatcher.matches(segment.text) else keywordMatcher.matchesInLiveText(segment.text)
         if (matches.isEmpty()) {
             // The finished text can take back a word a live guess had: the
@@ -2882,8 +2926,42 @@ class CaptionPipeline(
      * pipeline does the same.
      */
     fun settingsTakenUp(settings: AppSettings, before: AppSettings) {
+        setSpeakerProfiles(settings.speakerProfiles)
         settings.speakerProfiles.filter { profile -> before.speakerProfiles.none { it.id == profile.id } }.forEach(::enroll)
         if (soundPolicy.preferences != settings.soundAlerts) setSoundAlertPreferences(settings.soundAlerts)
+    }
+
+    /** Saved voice preferences change independently of the speaker labels. */
+    fun setSpeakerProfiles(profiles: List<SpeakerProfile>) {
+        // A fallback or retry can resume a settings copy made before a
+        // suspended model check. The live list supplied by the session wins.
+        val snapshot = profiles.map { it.copy() }
+        savedProfiles = snapshot
+        applySpeakerProfiles(snapshot)
+    }
+
+    private fun applySpeakerProfiles(profiles: List<SpeakerProfile>) {
+        settingsInUse?.speakerProfiles = profiles
+        coveredSettings?.speakerProfiles = profiles
+        val wasEnabled = visibility.enabled
+        if (profiles.any { it.hidden }) {
+            visibility.setSpeakerProfiles(profiles, embedder.embeddingLength, embedder.recommendedSimilarityThreshold)
+        } else {
+            visibility.setSpeakerProfiles(profiles)
+        }
+        (currentEngine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0
+        if (!wasEnabled && visibility.enabled) {
+            val samples = recentAudio.totalAppended - sessionAudioStart
+            visibility.startAt(samples)
+            val changing = stabilizer.stillChangingIDs
+            for (line in segments) {
+                if (line.id in changing) visibility.offer(line, lineSpans[line.id], samples, now(), wasVisible = true)
+            }
+        }
+        if (visibility.pending) releaseCaptions()
+        if (wasEnabled && !visibility.enabled) {
+            visibility.hiddenReplay.protect(recentAudio.totalAppended)
+        }
     }
 
     fun setSoundAlertPreferences(preferences: SoundAlertPreferences) {
@@ -2938,12 +3016,12 @@ class CaptionPipeline(
      * tests can drive it with a controlled clock.
      */
     fun commitStaleSegments(now: Double? = null) {
-        val committed = stabilizer.commitStale(now ?: this.now())
+        val timestamp = now ?: this.now()
+        val committed = stabilizer.commitStale(timestamp)
         for (segment in committed) {
-            val previously = segments.lastOrNull { it.id == segment.id }
-            upsert(segment)
-            noteFinished(segment, previously)
+            acceptLine(segment)
         }
+        if (visibility.pending) releaseCaptions(timestamp)
         if (committed.isNotEmpty()) {
             statsData.hasOpenLine = stabilizer.hasOpenLine
         }
@@ -2952,15 +3030,14 @@ class CaptionPipeline(
     /** Commits the line already shown for [id], if any, as it stands. */
     private fun commitWithoutNewWords(id: UUID) {
         val segment = stabilizer.commit(id) ?: return
-        val previously = segments.lastOrNull { it.id == segment.id }
-        upsert(segment)
-        noteFinished(segment, previously)
+        acceptLine(segment)
         statsData.hasOpenLine = stabilizer.hasOpenLine
     }
 
     private fun handleToken(incoming: TranscriptToken) {
         try {
             handleTokenInner(incoming)
+            if (visibility.pending) releaseCaptions()
         } finally {
             finishCrossedOverlap()
         }
@@ -2994,6 +3071,12 @@ class CaptionPipeline(
         val owed = replayOwedUntil
         val end = arrived.speechEndSample
         if (arrived.isFinal && owed != null && end != null && end >= owed - (SAMPLE_RATE / 2).toInt()) replayOwedUntil = null
+        // The switch can change after the replacement has heard the replay.
+        val start = arrived.speechStartSample
+        if (start != null && end != null && start < replayedSamples && start < end) {
+            val origin = sessionAudioStart - replayedSamples
+            if (visibility.hiddenReplay.covers(origin + start, origin + end)) return
+        }
         // ivrit.ai's model starts some lines with an invisible direction
         // mark; kept, it would travel into saved conversations and search.
         val fixes = settingsInUse?.wordFixes.orEmpty()
@@ -3018,8 +3101,19 @@ class CaptionPipeline(
             // A line cut off by a lost connection was never finished: the replay hears it again.
             val finished = incoming.isFinal && !incoming.isCutOff
             if (finished) utteranceFirstHeard.remove(incoming.utteranceID) else utteranceFirstHeard[incoming.utteranceID] = heardAt
-            if (finished && cleaned.isNotEmpty()) lastFinalHeard = HeardLine(heardAt, cleaned, recentAudio.totalAppended)
-            if (incoming.isCutOff && cleaned.isNotEmpty()) cutOffHeard = HeardLine(heardAt, cleaned, recentAudio.totalAppended) else if (finished) cutOffHeard = null
+            if (finished && cleaned.isNotEmpty()) {
+                val captured = recentAudio.totalAppended
+                val timedEnd = if (visibility.enabled && settingsInUse?.engine == TranscriptionEngineKind.HomeServer && end != null) {
+                    (sessionAudioStart + end - replayedSamples).takeIf { it in sessionAudioStart..captured }
+                } else null
+                // A delayed first result can arrive after the next person
+                // has finished. Replay from the earlier audio boundary.
+                val endedAt = timedEnd ?: captured
+                lastFinalHeard = HeardLine(incoming.utteranceID, minOf(heardAt, endedAt), cleaned, endedAt, timedEnd)
+            }
+            if (incoming.isCutOff && cleaned.isNotEmpty()) {
+                cutOffHeard = HeardLine(incoming.utteranceID, heardAt, cleaned, recentAudio.totalAppended)
+            } else if (finished) cutOffHeard = null
         }
         if (incoming.isFinal) incomingText.remove(incoming.utteranceID) else incomingText[incoming.utteranceID] = cleaned
         // A line a second speaker split keeps arriving from the engine as
@@ -3118,6 +3212,7 @@ class CaptionPipeline(
             replayedLines = emptySet()
             replayDedupe = emptyList()
         }
+        excludePrivateSpeech(token)
         dropLinesTheReplayRewrites()
         val span = noteSpan(token)
         var enriched = token
@@ -3149,11 +3244,11 @@ class CaptionPipeline(
         )
         val previously = stabilizer.line(token.utteranceID)
         val segment = stabilizer.ingest(enriched)
-        noteFinished(segment, previously)
-        upsert(segment)
+        acceptLine(segment, previously, countFirst = true, timedFinal = token.isFinal && span != null, cutOff = incoming.isCutOff)
         statsData.hasOpenLine = stabilizer.hasOpenLine
         if (statsData.hasOpenLine && staleLoopIdle) staleWake.trySend(Unit)
         if (!token.isFinal) retryConfirmedSplit(token.utteranceID)
+        if (visibility.enabled || visibility.withheld(segment.id)) return
         // A retry can have cut the line just now: the two lines it made are
         // read, not the line as it was before, so the hit lands on the right one.
         val successor = splitSuccessors[token.utteranceID]
@@ -3177,7 +3272,11 @@ class CaptionPipeline(
         var heardSamples = 0L
         var speechFrom: Long? = null
         var speechTo = 0L
+        var leadingQuiet = 0
+        var edge: EnergyVoiceDetector.Rise? = null
+        var followsSpeech = false
         val windowSamples = (EMBEDDING_WINDOW_SECONDS * SAMPLE_RATE).toInt()
+        val minimumSpeech = windowSamples * MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING
         try {
             audioStream.collect { captured ->
                 if (runID != run) throw StopLoop()
@@ -3192,32 +3291,103 @@ class CaptionPipeline(
                 statsData.audioSecondsReceived += chunk.size.toDouble() / SAMPLE_RATE
                 statsData.lastAudioAt = now()
 
-                buffer.append(chunk)
+                // Clear and phone calls can arrive with a partial window
+                // buffered or whole chunks still waiting for the embedder.
+                if (visibility.enabled && (systemInterrupted || heardSamples - buffer.size < visibility.ignoreThrough)) {
+                    leadingQuiet = 0
+                    edge = null
+                    followsSpeech = false
+                    if (buffer.size > 0) {
+                        buffer = FloatList()
+                        speechSamples = 0
+                        silentSamples = 0
+                        speechFrom = null
+                    }
+                    if (systemInterrupted || heardSamples < visibility.ignoreThrough) {
+                        heardSamples += chunk.size
+                        return@collect
+                    }
+                }
                 val isSpeech = embeddingVoiceDetector.isSpeech(chunk)
                 statsData.inputLevels.add(embeddingVoiceDetector.lastLevel)
                 if (embeddingVoiceDetector.noiseFloor > 0) {
                     statsData.noiseFloorDecibels = (20f * log10(embeddingVoiceDetector.noiseFloor)).toDouble()
                 }
                 statsData.noiseMarginDecibels = (20f * log10(embeddingVoiceDetector.currentNoiseFloorRatio)).toDouble()
+                val onsetFrame = (SAMPLE_RATE / 100).toInt()
+                val rise = if (visibility.enabled && isSpeech && buffer.size >= MINIMUM_PARTIAL_SPEECH_SAMPLES &&
+                    (leadingQuiet > 0 || heardSamples == buffer.size.toLong())
+                ) embeddingVoiceDetector.roomBeforeRise(buffer.size, chunk, onsetFrame, edge) else null
+                edge = rise?.takeIf { it.pending }
+                if (rise != null && !rise.pending) {
+                    leadingQuiet = minOf(windowSamples, leadingQuiet + buffer.size - rise.keep)
+                    buffer.keepLast(rise.keep)
+                    speechSamples = rise.keep
+                    speechFrom = if (rise.keep > 0) heardSamples - rise.keep else null
+                    visibility.passed(heardSamples - rise.keep)
+                }
+                val onset = if (visibility.enabled && isSpeech && speechSamples == 0 && (leadingQuiet > 0 || heardSamples == 0L)) {
+                    embeddingVoiceDetector.speechOffset(chunk, onsetFrame, rise?.room ?: embeddingVoiceDetector.threshold)
+                } else 0
                 if (isSpeech) {
                     lastSpeechAt = now()
-                    speechSamples += chunk.size
+                    speechSamples += chunk.size - onset
                     statsData.speechChunks += 1
-                    if (speechFrom == null) speechFrom = heardSamples
+                    if (speechFrom == null) speechFrom = heardSamples + onset
                     speechTo = heardSamples + chunk.size
+                    leadingQuiet = minOf(windowSamples, leadingQuiet + onset)
                 }
                 heardSamples += chunk.size
+                if (visibility.enabled) {
+                    visibility.received(heardSamples)
+                    // Start the reader check on speech. A pause of a different
+                    // length must not change the windows for the same words.
+                    if (speechSamples == 0) {
+                        leadingQuiet = minOf(windowSamples, leadingQuiet + chunk.size)
+                        if (visibility.passed(heardSamples)) releaseCaptions()
+                        return@collect
+                    }
+                }
+                buffer.append(if (onset == 0) chunk else chunk.copyOfRange(onset, chunk.size))
                 if (isSpeech) silentSamples = 0 else silentSamples += chunk.size
-                // Speech that stopped also closes a window, so a reply shorter
-                // than one window still gets its voice before the engine ends it.
+                // Use the full window when it has enough speech. Closing it
+                // early can change a match just because the last chunk moved.
+                // A short reply still gets a check after 0.3 s of quiet.
                 val partialReady = speechSamples >= MINIMUM_PARTIAL_SPEECH_SAMPLES && silentSamples >= PARTIAL_WINDOW_SILENCE_SAMPLES &&
+                    (!visibility.enabled || speechSamples < minimumSpeech) &&
                     speechSamples.toDouble() / buffer.size.toDouble() >= MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING
-                if (buffer.size < windowSamples && !partialReady) return@collect
+                // A brief pause inside a turn should not push the last
+                // syllable into a window of its own. Keep the original
+                // timing without feeding the pause to the voice model.
+                val afterPause = followsSpeech && leadingQuiet > 0 && leadingQuiet <= minimumSpeech &&
+                    speechSamples >= minimumSpeech && buffer.size + leadingQuiet >= windowSamples
+                // The last 10 ms may be the first sound of the reader. At an
+                // exact cut the next buffer can confirm it without losing a tail.
+                val waitForRise = edge != null && buffer.size == windowSamples
+                if (waitForRise || (buffer.size < windowSamples && !partialReady && !afterPause)) {
+                    if (visibility.enabled && speechSamples >= MINIMUM_PARTIAL_SPEECH_SAMPLES) {
+                        // A short reply after a long pause may still have
+                        // too little speech for a pending match at Stop.
+                        val remaining = maxOf(0, windowSamples - leadingQuiet - buffer.size)
+                        if (speechSamples + remaining >= minimumSpeech) {
+                            visibility.bufferedSpeech(speechFrom ?: heardSamples, speechTo)
+                        } else if (visibility.passed(heardSamples)) releaseCaptions()
+                    }
+                    return@collect
+                }
+                // The model takes one fixed window. Keep speech over its
+                // right edge for the next match, without moving the clock.
+                val extra = if (visibility.enabled && chunk.size <= windowSamples) {
+                    maxOf(0, buffer.size - windowSamples)
+                } else 0
+                edge = null
+                val window = buffer.toFloatArray(buffer.size - extra)
                 silentSamples = 0
-                val window = buffer.toFloatArray()
+                val tail = if (isSpeech && extra > 0) chunk.copyOfRange(chunk.size - extra, chunk.size) else null
+                val boundary = heardSamples - extra
                 // The words on the line when this window ended, and when the
                 // one before it did: where a second voice began is read from them.
-                val openLine = stabilizer.lastUnsettledLine
+                val openLine = stabilizer.lastUnsettledLine?.takeUnless { visibility.enabled && it.isProvisionalCommit }
                 var wordsBefore = 0
                 var prefixBefore: List<String> = emptyList()
                 if (openLine != null) {
@@ -3228,11 +3398,20 @@ class CaptionPipeline(
                     lineVoice.boundaryText = comparableWords(incomingText[openLine.id] ?: openLine.text)
                     lineVoice.boundaryWords = wordList(incomingText[openLine.id] ?: openLine.text).size
                 }
-                val speechFraction = speechSamples.toDouble() / window.size.toDouble()
+                val speechFraction = (speechSamples - if (isSpeech) extra else 0).toDouble() / window.size
                 buffer = FloatList()
-                speechSamples = 0
-                val speech = AudioSpan(speechFrom ?: heardSamples, speechTo)
-                speechFrom = null
+                val speech = AudioSpan(speechFrom ?: boundary, minOf(speechTo, boundary))
+                leadingQuiet = 0
+                if (tail != null && EnergyVoiceDetector.rms(tail) > embeddingVoiceDetector.threshold) buffer.append(tail)
+                speechSamples = buffer.size
+                speechFrom = if (speechSamples > 0) boundary else null
+                followsSpeech = visibility.enabled && speechFraction >= MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING &&
+                    boundary - speechTo < PARTIAL_WINDOW_SILENCE_SAMPLES
+                val checkedThrough = heardSamples - speechSamples
+                if (visibility.enabled && speechFraction < MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING) {
+                    visibility.passed(checkedThrough)
+                    if (visibility.pending) releaseCaptions()
+                }
                 if (speechFraction < MINIMUM_SPEECH_FRACTION_FOR_EMBEDDING) return@collect
 
                 // A few hundred spectrum frames per window: real work, done off
@@ -3249,14 +3428,30 @@ class CaptionPipeline(
                 val lastBefore = stabilizer.lastLine?.id
                 analyzingVoiceRun = run
                 voiceBeingRead = heardDuring?.let { VoiceBeingRead(it, WordPlace(wordsBefore, prefixBefore)) }
+                if (visibility.enabled) visibility.beginWindow(heardDuring, speech)
+                // Pad a mostly quiet CAM++ window with its own speech.
+                // Only the model input changes. This is still one vote.
+                val voiced = window.size - (boundary - speech.end).toInt()
+                val pad = visibility.enabled && embedder.embeddingLength == 512 &&
+                    window.size == windowSamples && voiced > 0 && voiced * 2 <= window.size
                 val computed = withContext(embedderContext) {
+                    if (pad) for (i in voiced until window.size) window[i] = window[i - voiced]
                     embedder.embed(window, SAMPLE_RATE)
                 }
                 if (analyzingVoiceRun == run) analyzingVoiceRun = null
                 if (runID != run) throw StopLoop()
+                if (visibility.enabled &&
+                    !visibility.endWindow(voiceBeingRead?.line, speech, computed, checkedThrough, now(), clusterer.clusters)
+                ) {
+                    voiceBeingRead = null
+                    return@collect
+                }
                 // A glitched buffer can make NaNs; one NaN centroid would never
                 // match anything again and open a new "speaker" every window.
-                if (computed == null || !computed.all { it.isFinite() }) return@collect
+                if (computed == null || !computed.all { it.isFinite() }) {
+                    if (visibility.pending) releaseCaptions()
+                    return@collect
+                }
                 val clusterID = clusterer.assign(computed)
                 val opened = clusterer.lastWindowOpened
                 val openedByPair = clusterer.lastWindowOpenedByPair
@@ -3281,6 +3476,7 @@ class CaptionPipeline(
                 if (saidOn != null && reported != null && !reported.holds(speech)) {
                     if (speech.end > reported.end && stabilizer.line(saidOn)?.isSettled == false) {
                         awaitAudio(saidOn, voice)
+                        if (visibility.pending) releaseCaptions()
                         return@collect
                     }
                     saidOn = null
@@ -3303,9 +3499,11 @@ class CaptionPipeline(
                         val lineBefore = lastBefore?.let { id -> segments.lastOrNull { it.id == id } }
                         recentSpeechCluster = RecentSpeechCluster(clusterID, now(), if (lineBefore?.speakerClusterID == clusterID) null else print)
                     }
+                    if (visibility.pending) releaseCaptions()
                     return@collect
                 }
                 hearOnOpenLine(voice, saidOn)
+                if (visibility.pending) releaseCaptions()
             }
         } catch (_: StopLoop) {
             return
@@ -3320,14 +3518,16 @@ class CaptionPipeline(
      * for the line about to start, as before.
      */
     private fun lineOpenedAfter(lastBefore: UUID?): TranscriptSegment? {
+        if (visibility.enabled && stabilizer.lastLine?.id == lastBefore) return null
+        val lines = if (visibility.enabled) stabilizer.segments else segments
         var start = 0
         if (lastBefore != null) {
-            val index = segments.indexOfLast { it.id == lastBefore }
+            val index = lines.indexOfLast { it.id == lastBefore }
             if (index < 0) return null
             start = index + 1
         }
-        for (i in start until segments.size) {
-            val line = segments[i]
+        for (i in start until lines.size) {
+            val line = lines[i]
             if (line.speakerClusterID == null && utteranceClusterAssignments[line.id] == null &&
                 line.id !in correctedUtterances && line.id !in lineSpans
             ) {
@@ -3563,6 +3763,7 @@ class CaptionPipeline(
             shownWords.drop(shownCut).joinToString(" "),
             allowFinished = true,
         ) ?: return false
+        onLineSplit?.invoke(line, tailID)
         // The engine's final may have come while the second voice was still being
         // measured: both parts are then finished and nothing more is routed.
         val alreadyFinished = shown.isSettled
@@ -3587,25 +3788,29 @@ class CaptionPipeline(
         // analysis changes without touching the stabilizer's copy.
         val shownSpeaker = segments.lastOrNull { it.id == line }?.speakerClusterID
         val keptHead = if (shownSpeaker != null) head.copy(speakerClusterID = shownSpeaker) else head
-        upsert(keptHead)
-        noteFinished(keptHead, shown)
-        upsert(tail)
-        if (alreadyFinished) noteFinished(tail, null)
+        if (visibility.enabled) {
+            val count = if (voice.confirmedCluster != null) maxOf(2, voice.suspectWindows) else 1
+            visibility.split(line, tailID, count)
+        }
+        acceptLine(keptHead, shown)
+        acceptLine(tail, null)
         // The line said a saved word before it was cut: both halves follow
         // what they say now, and the second does not ring for it again.
-        val alreadyAlerted = ArrayList<KeywordMatch>()
-        keywordHits = keywordHits.map { hit ->
-            if (hit.segmentID != line || hit.match.wordIndex < shownCut) {
-                hit
-            } else {
-                val moved = hit.match.copy(wordIndex = hit.match.wordIndex - shownCut)
-                alreadyAlerted.add(moved)
-                hit.copy(segmentID = tailID, match = moved)
+        if (!visibility.enabled && !visibility.withheld(line)) {
+            val alreadyAlerted = ArrayList<KeywordMatch>()
+            keywordHits = keywordHits.map { hit ->
+                if (hit.segmentID != line || hit.match.wordIndex < shownCut) {
+                    hit
+                } else {
+                    val moved = hit.match.copy(wordIndex = hit.match.wordIndex - shownCut)
+                    alreadyAlerted.add(moved)
+                    hit.copy(segmentID = tailID, match = moved)
+                }
             }
+            keywordDeduplicator.newMatches(tailID, alreadyAlerted)
+            scanForKeywords(withHandFixes(head))
+            scanForKeywords(withHandFixes(tail))
         }
-        keywordDeduplicator.newMatches(tailID, alreadyAlerted)
-        scanForKeywords(withHandFixes(head))
-        scanForKeywords(withHandFixes(tail))
         lineVoices.remove(line)
         lineVoices[tailID] = LineVoice(tailID).also {
             it.windows[cluster] = maxOf(1, voice.suspectWindows)
@@ -3681,6 +3886,57 @@ class CaptionPipeline(
             statsData.segmentsCommitted += 1
             committedLineCount += 1
         }
+    }
+
+    private fun acceptLine(
+        line: TranscriptSegment,
+        previous: TranscriptSegment? = segments.lastOrNull { it.id == line.id },
+        countFirst: Boolean = false,
+        timedFinal: Boolean = false,
+        cutOff: Boolean = false,
+    ) {
+        if (visibility.withheld(line.id)) return
+        if (visibility.enabled) {
+            // When the backup joins an already shown prefix to a reply,
+            // the prefix's speaker cannot identify the remaining words.
+            val span = lineSpans[line.id]
+            val floor = replayVoiceStart
+            val speech = if (line.id == replayVoiceLine && span != null && floor != null) {
+                AudioSpan(maxOf(span.start, floor), span.end)
+            } else span
+            visibility.offer(line, speech, recentAudio.totalAppended - sessionAudioStart, now(), timedFinal = timedFinal, cutOff = cutOff)
+            return
+        }
+        if (countFirst) noteFinished(line, previous)
+        upsert(line)
+        if (!countFirst) noteFinished(line, previous)
+    }
+
+    private fun releaseCaptions(timestamp: Double = now(), ending: Boolean = false) {
+        visibility.release(timestamp, ending, { segments }) { raw ->
+            val speaker = utteranceClusterAssignments[raw.id] ?: raw.speakerClusterID
+            val line = if (speaker == raw.speakerClusterID) raw else raw.copy(speakerClusterID = speaker)
+            noteFinished(line, segments.lastOrNull { it.id == line.id })
+            upsert(line)
+            scanForKeywords(withHandFixes(line))
+        }
+        val deadline = visibility.deadline
+        if (deadline == null || ending) {
+            voiceDeadline?.cancel()
+            voiceDeadline = null
+        } else if (voiceDeadline == null) {
+            voiceDeadline = scope.launch {
+                delay((deadline - timestamp).coerceAtLeast(0.001).seconds)
+                voiceDeadline = null
+                releaseCaptions(maxOf(now(), deadline))
+            }
+        }
+    }
+
+    private fun resetVisibility() {
+        voiceDeadline?.cancel()
+        voiceDeadline = null
+        visibility.clear()
     }
 
     private fun setSegment(index: Int, segment: TranscriptSegment) {
@@ -5012,6 +5268,11 @@ class CaptionPipeline(
                 logEvent(PipelineEvent.Kind.PhoneCall(false))
             }
         }
+        if (active != systemInterrupted && visibility.enabled) {
+            if (visibility.pending) releaseCaptions(ending = true)
+            resetVisibility()
+            visibility.startAt(recentAudio.totalAppended - sessionAudioStart)
+        }
         systemInterrupted = active
         if (active) {
             otherAppHoldTask?.cancel()
@@ -5734,7 +5995,10 @@ class CaptionPipeline(
         fanOut?.cancel()
         fanOut = null
         audio.stopCapture()
+        if (visibility.pending) visibility.finishing()
         finishOpenLines()
+        if (visibility.pending) releaseCaptions(ending = true)
+        resetVisibility()
     }
 
     /**
@@ -5747,9 +6011,7 @@ class CaptionPipeline(
         val finished = stabilizer.commitAll()
         if (finished.isEmpty()) return
         for (segment in finished) {
-            val previously = segments.lastOrNull { it.id == segment.id }
-            upsert(segment)
-            noteFinished(segment, previously)
+            acceptLine(segment)
         }
         statsData.hasOpenLine = false
     }
@@ -5767,7 +6029,12 @@ class CaptionPipeline(
             size += chunk.size
         }
 
-        fun toFloatArray(): FloatArray = data.copyOf(size)
+        fun keepLast(count: Int) {
+            System.arraycopy(data, size - count, data, 0, count)
+            size = count
+        }
+
+        fun toFloatArray(count: Int = size): FloatArray = data.copyOf(count)
     }
 
     /** Where the first quiet as long as the one that ends a line starts, in steps of [speech]. */
@@ -5775,14 +6042,40 @@ class CaptionPipeline(
         (first until first + REPLAY_PAUSE_STEPS).none { speech[it] }
     }
 
+    // Clear leaves the live sample clock running. A later handover must
+    // neither replay earlier speech nor trim a new line against old words.
+    private fun discardReplay() {
+        replayFloor = recentAudio.totalAppended
+        historyResumedAt = 0L
+        untimedReplayOpen = false
+        visibility.discardReplay()
+        lastFinalHeard = null
+        cutOffHeard = null
+        utteranceFirstHeard.clear()
+        pendingReplay = FloatArray(0)
+        pendingReplayDedupe = emptyList()
+        pendingReplayedLines = emptySet()
+        pendingReplayFrom = null
+        unheardReplayFrom = null
+        replayedLines = emptySet()
+        replayDedupe = emptyList()
+        replayVoiceStart = null
+        replayVoiceLine = null
+        replayUtterance = null
+        replayOwedUntil = null
+    }
+
     private fun replayFromNow(): ReplayFrom {
-        var begin = sessionAudioStart
+        var begin = maxOf(sessionAudioStart, replayFloor)
         var dedupe = emptyList<String>()
         lastFinalHeard?.let { heard ->
             begin = maxOf(begin, heard.position - (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong())
             dedupe = comparableWords(heard.text)
         }
-        return ReplayFrom(begin, dedupe, lastFinalHeard?.endedAt, HashMap(utteranceFirstHeard), lastFinalHeard?.position, cutOffHeard)
+        return ReplayFrom(
+            begin, dedupe, lastFinalHeard?.endedAt, lastFinalHeard?.id, HashMap(utteranceFirstHeard),
+            lastFinalHeard?.position, cutOffHeard, lastFinalHeard?.timedEnd,
+        )
     }
 
     /**
@@ -5796,8 +6089,9 @@ class CaptionPipeline(
         pendingReplay = FloatArray(0)
         pendingReplayedLines = emptySet()
         pendingReplayFrom = from
-        val begin = from.begin
+        val begin = visibility.hiddenReplay.skip(maxOf(from.begin, replayFloor))
         pendingReplayDedupe = from.dedupe
+        replayDedupeHidden = from.dedupeID?.let(visibility::withheld) == true
         val tailEnd = recentAudio.totalAppended
         var tail = recentAudio.tail(begin, (REPLAY_MAX_SECONDS * SAMPLE_RATE).toInt())
         val slack = if (tailEnd - tail.size > begin) (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong() else 0L
@@ -5831,10 +6125,33 @@ class CaptionPipeline(
             val before = ((cut.position - windowStart) / step).toInt()
             if (cut.position < windowStart + slack || slack > 0L && firstPause(speech.take(maxOf(before, 0))) == null) {
                 pendingReplayDedupe = comparableWords(cut.text)
+                replayDedupeHidden = visibility.withheld(cut.id)
                 inside = inside.filterValues { it != cut.position }
             }
         }
         pendingReplayedLines = segments.filter { it.isCommitted && it.id in inside.keys }.map { it.id }.toSet()
+    }
+
+    // A late first caption or a replacement recognizer can give private
+    // speech a new ID. Sample zero includes any replay before the live mic.
+    private fun excludePrivateSpeech(token: TranscriptToken) {
+        if (historyResumedAt == 0L) return
+        val firstPublic = historyResumedAt - (sessionAudioStart - replayedSamples)
+        if (firstPublic <= 0) return
+        val prefix = replayVoiceStart
+        if (token.utteranceID == replayVoiceLine && prefix != null && prefix + replayedSamples >= firstPublic) return
+        val start = token.speechStartSample
+        val end = token.speechEndSample
+        if (start != null && start >= firstPublic) {
+            untimedReplayOpen = false
+            return
+        }
+        // Until new audio arrives, even an untimed result is private.
+        if (start == null && !untimedReplayOpen && recentAudio.totalAppended > historyResumedAt &&
+            (end == null || end > firstPublic)
+        ) return
+        onPrivateLine?.invoke(token.utteranceID)
+        if (token.isFinal && end != null && end >= firstPublic) untimedReplayOpen = false
     }
 
     /**
@@ -5882,6 +6199,7 @@ class CaptionPipeline(
      */
     private fun endReplayOverlap(run: UUID) {
         if (runID != run) return
+        untimedReplayOpen = false
         // A replay still owed a finished line is the engine's to write, however late: see `endsReplayOverlapAtLiveSpeech`.
         if (replayOwedUntil != null) return
         if (replayUtterance != null) {
@@ -5904,6 +6222,13 @@ class CaptionPipeline(
      */
     private fun trimmingReplayedWords(token: TranscriptToken, cleaned: String): String? {
         if (replayDedupe.isEmpty()) return cleaned
+        // A disconnect can finish a hidden preview long after the next
+        // speaker started. The guest can repeat its words verbatim.
+        if (replayDedupeHidden && !visibility.enabled) {
+            replayDedupe = emptyList()
+            replayVoiceStart = null
+            return cleaned
+        }
         val raw = splitWords(cleaned)
         val words = raw.map { trimmingPunctuation(it).lowercase() }
         if (words.isEmpty()) return cleaned
@@ -5928,6 +6253,7 @@ class CaptionPipeline(
             replayUtterance = null
         }
         if (wholeLine) return null
+        if (replayVoiceStart != null) replayVoiceLine = token.utteranceID
         return raw.drop(overlap).joinToString(" ")
     }
 

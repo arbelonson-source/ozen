@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -71,6 +72,9 @@ interface SpeakerBook {
 
     /** Every voice print of [name] is deleted, and the lines on screen stop showing the name. */
     fun removeSpeaker(name: String)
+
+    /** Applies the caption choice to every recording saved under [name]. */
+    fun setSpeakerHidden(name: String, hidden: Boolean) {}
 
     fun setSpeakerSeparation(threshold: Float)
 
@@ -127,41 +131,35 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked ->
         if (picked.isNotEmpty()) RecordingImports.start(speakers, picked)
     }
-    SettingsGroup(dividerInset = 56.dp) {
-        for (speaker in SavedSpeaker.grouping(profiles)) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("savedSpeaker:${speaker.name}").padding(start = 16.dp, end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Icon(Icons.Rounded.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable(onClickLabel = tr("שינוי שם", "Rename"), role = Role.Button) { renaming = speaker.name }
-                            .heightIn(min = 48.dp)
-                            .padding(vertical = 8.dp),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(speaker.name, style = MaterialTheme.typography.bodyLarge)
-                        // Voices saved before the September 2026 voice model are
-                        // never matched again, silently.
-                        if (speakers.needsNewRecording(speaker)) {
-                            Text(
-                                tr("נשמר בגרסה ישנה ולכן לא מזוהה. כדי לתקן, בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "Saved by an older version and not recognized. To fix: “Add speaker” with the same name."),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cautionOrange(),
-                            )
-                        }
-                    }
-                    // Whose: a screen reader otherwise hears "Delete" once per person. The word
-                    // on the button has no semantics of its own, or it was said again after the name.
-                    val deleteWho = tr("מחיקת %1", "Delete %1", listOf(speaker.name))
-                    TextButton(onClick = { removing = speaker.name }, modifier = Modifier.semantics { contentDescription = deleteWho }) { Text(tr("מחיקה", "Delete"), Modifier.clearAndSetSemantics {}) }
+    val savedSpeakers = remember(profiles) { SavedSpeaker.grouping(profiles) }
+    if (profiles.isNotEmpty()) {
+        val usableIDs = remember(profiles) {
+            profiles.filter { profile ->
+                // Match HiddenVoiceGate. A zero, non-finite or overflowing print has no usable direction.
+                val norm = profile.embedding.fold(0f) { sum, sample -> sum + sample * sample }
+                norm > 0f && norm.isFinite()
+            }.mapTo(HashSet()) { it.id }
+        }
+        SettingsGroup {
+            for (speaker in savedSpeakers) {
+                item {
+                    SavedSpeakerControls(
+                        speaker, speakers,
+                        usablePrints = speaker.copy(profileIDs = speaker.profileIDs.filter { it in usableIDs }),
+                        onRename = { renaming = speaker.name },
+                        onDelete = { removing = speaker.name },
+                    )
                 }
             }
         }
+        Footnote(
+            tr(
+                "כשהאפשרות מופעלת, הכתוביות מתעכבות מעט בזמן זיהוי הקול. הזיהוי עלול לטעות.",
+                "When this is on, captions wait briefly for a voice match. Ozen can mistake one voice for another.",
+            ),
+        )
+    }
+    SettingsGroup(dividerInset = 56.dp) {
         item { SettingRow(tr("הוספת דובר", "Add speaker"), icon = Icons.Rounded.PersonAdd, onClick = onAdd) }
         item {
             SettingRow(
@@ -194,7 +192,7 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
     renaming?.let { name ->
         RenameSpeakerDialog(
             name,
-            savedNames = profiles.map { it.name },
+            savedSpeakers = savedSpeakers,
             onRename = { newName ->
                 renaming = null
                 speakers.renameSpeaker(name, newName)
@@ -220,8 +218,71 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
     }
 }
 
+private fun hideSpeakerTitle() = tr("לא להציג בכתוביות את המילים של האדם הזה", "Don't caption this person")
+
 @Composable
-private fun RenameSpeakerDialog(name: String, savedNames: List<String>, onRename: (String) -> Unit, onDismiss: () -> Unit) {
+private fun SavedSpeakerControls(
+    speaker: SavedSpeaker,
+    speakers: SpeakerBook,
+    usablePrints: SavedSpeaker,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val name = speaker.name
+    // A valid old print and an empty current print cannot stand in for one usable current print.
+    val needsRecording = usablePrints.profileIDs.isEmpty() || speakers.needsNewRecording(usablePrints)
+    val largeText = LocalDensity.current.fontScale > LARGEST_ORDINARY_FONT_SCALE
+    val deleteWho = tr("מחיקת %1", "Delete %1", listOf(name))
+    val delete: @Composable () -> Unit = {
+        TextButton(onClick = onDelete, modifier = Modifier.semantics { contentDescription = deleteWho }) {
+            Text(tr("מחיקה", "Delete"), Modifier.clearAndSetSemantics {})
+        }
+    }
+    Column(Modifier.testTag("savedSpeaker:$name")) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (!largeText) Icon(Icons.Rounded.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Column(
+                modifier = Modifier.weight(1f)
+                    .clickable(onClickLabel = tr("שינוי שם", "Rename"), role = Role.Button, onClick = onRename)
+                    .heightIn(min = 48.dp)
+                    .padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(name, style = MaterialTheme.typography.titleMedium)
+                if (needsRecording) {
+                    Text(
+                        if (speakers.needsNewRecording(speaker)) {
+                            tr("נשמר בגרסה ישנה ולכן לא מזוהה. כדי לתקן, בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "Saved by an older version and not recognized. To fix: “Add speaker” with the same name.")
+                        } else {
+                            tr("כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.", "To be recognized by name again, their voice needs to be recorded again.")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cautionOrange(),
+                    )
+                }
+            }
+            if (!largeText) delete()
+        }
+        if (largeText) Row(Modifier.align(Alignment.End).padding(end = 8.dp)) { delete() }
+        val hide = hideSpeakerTitle()
+        SettingSwitchRow(
+            title = hide,
+            checked = speaker.isHidden,
+            onCheckedChange = { hidden ->
+                if (!hidden || !needsRecording) speakers.setSpeakerHidden(name, hidden)
+            },
+            modifier = Modifier.testTag("hideSpeaker:$name").semantics { contentDescription = "\u2068$name\u2069 — $hide" },
+            enabled = !needsRecording || speaker.isHidden,
+        )
+    }
+}
+
+@Composable
+private fun RenameSpeakerDialog(name: String, savedSpeakers: List<SavedSpeaker>, onRename: (String) -> Unit, onDismiss: () -> Unit) {
     var draft by rememberSaveable(name) { mutableStateOf(name) }
     var merging by rememberSaveable(name) { mutableStateOf<String?>(null) }
     AlertDialog(
@@ -236,7 +297,7 @@ private fun RenameSpeakerDialog(name: String, savedNames: List<String>, onRename
         confirmButton = {
             TextButton(
                 onClick = {
-                    val target = SavedPersonMerge.target(name, draft, savedNames)
+                    val target = SavedPersonMerge.target(name, draft, savedSpeakers.map { it.name })
                     if (target == null) onRename(draft) else merging = target
                 },
             ) { Text(tr("שמירה", "Save")) }
@@ -245,10 +306,14 @@ private fun RenameSpeakerDialog(name: String, savedNames: List<String>, onRename
     )
     merging?.let { target ->
         val (question, explanation) = SavedPersonMerge.question(target)
+        val pair = savedSpeakers.filter { it.name == name || it.name == target }
+        val message = if (pair.any { it.isHidden } && pair.any { !it.isHidden }) {
+            "$explanation\n\n${hideSpeakerTitle()} — ${tr("כבוי", "Off")}"
+        } else explanation
         AlertDialog(
             onDismissRequest = { merging = null },
             title = { Text(question) },
-            text = { DialogText(explanation) },
+            text = { DialogText(message) },
             confirmButton = { TextButton(onClick = { merging = null; onRename(target) }) { Text(tr("מיזוג", "Merge")) } },
             dismissButton = { TextButton(onClick = { merging = null }) { Text(tr("ביטול", "Cancel")) } },
         )

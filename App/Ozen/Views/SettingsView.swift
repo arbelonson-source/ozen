@@ -274,7 +274,7 @@ struct SettingsView: View {
                     mergeQuestion = nil
                 }
             } message: {
-                Text(SavedPersonMerge.question(mergingInto: mergeQuestion?.target ?? "").message)
+                Text(speakerMergeExplanation)
             }
             .confirmationDialog(
                 tr("למחוק את %1 מהדוברים השמורים?", "Delete %1 from saved speakers?", args: ["\(pendingSpeakerRemoval ?? "")"]),
@@ -1465,39 +1465,106 @@ struct SettingsView: View {
 
     // MARK: - Speakers
 
+    private static var hideSpeakerTitle: String {
+        tr("לא להציג בכתוביות את המילים של האדם הזה", "Don't caption this person")
+    }
+
+    private var speakerMergeExplanation: String {
+        guard let mergeQuestion else { return "" }
+        return Self.speakerMergeMessage(from: mergeQuestion.profile.id, into: mergeQuestion.target, profiles: viewModel.settings.speakerProfiles)
+    }
+
+    static func speakerMergeMessage(from id: UUID, into target: String, profiles: [SpeakerProfile]) -> String {
+        let message = SavedPersonMerge.question(mergingInto: target).message
+        let speakers = SavedSpeaker.grouping(profiles)
+        guard let source = speakers.first(where: { $0.profileIDs.contains(id) }),
+              let destination = speakers.first(where: { $0.name == target }),
+              source.isHidden != destination.isHidden else { return message }
+        return message + "\n\n" + hideSpeakerTitle + " — " + tr("כבוי", "Off")
+    }
+
+    private var hiddenSpeakerNote: String {
+        tr("כשהאפשרות מופעלת, הכתוביות מתעכבות מעט בזמן זיהוי הקול. הזיהוי עלול לטעות.", "When this is on, captions wait briefly for a voice match. Ozen can mistake one voice for another.")
+    }
+
+    private func speakerRecordingNote(for speaker: SavedSpeaker) -> String? {
+        // HiddenVoiceGate requires the same print to have both the current
+        // model's dimensions and a finite, nonzero squared length.
+        for profile in viewModel.settings.speakerProfiles where profile.name == speaker.name {
+            guard viewModel.pipeline.canRecognize(profile) else { continue }
+            let squaredLength = profile.embedding.reduce(Float.zero) { $0 + $1 * $1 }
+            if squaredLength > 0 && squaredLength.isFinite { return nil }
+        }
+        if viewModel.needsNewRecording(speaker) {
+            return tr("נשמר בגרסה ישנה ולכן לא מזוהה. כדי לתקן, בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "Saved by an older version and not recognized. To fix: “Add speaker” with the same name.")
+        }
+        return tr("כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.", "To be recognized by name again, their voice needs to be recorded again.")
+    }
+
+    private func savedSpeakerRow(_ speaker: SavedSpeaker) -> some View {
+        let recordingNote = speakerRecordingNote(for: speaker)
+        let title = Self.hideSpeakerTitle
+        return VStack(alignment: .leading, spacing: 4) {
+            Button {
+                renameText = speaker.name
+                renamingProfile = viewModel.settings.speakerProfiles.first { $0.name == speaker.name }
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(speaker.name, systemImage: "person.wave.2")
+                        if let recordingNote {
+                            Text(recordingNote)
+                                .font(.footnote)
+                                .foregroundStyle(.readable(.orange))
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Image(systemName: "pencil")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .accessibilityHint(tr("הקישו כדי לשנות את השם", "Tap to change the name"))
+
+            Toggle(isOn: Binding(
+                get: { speaker.isHidden },
+                set: { viewModel.setSpeakerHidden($0, named: speaker.name) }
+            )) {
+                Text(title)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(minHeight: 44)
+            .disabled(recordingNote != nil && !speaker.isHidden)
+            .accessibilityLabel(Text(verbatim: "\u{2068}\(speaker.name)\u{2069} — \(title)"))
+            .accessibilityHint(recordingNote ?? hiddenSpeakerNote)
+            .accessibilityIdentifier("hideSpeakerToggle-\(speaker.name)")
+        }
+        .accessibilityElement(children: .contain)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button {
+                pendingSpeakerRemoval = speaker.name
+            } label: {
+                Label(tr("מחיקה", "Delete"), systemImage: "trash")
+            }
+            .tint(.red)
+        }
+    }
+
     private var speakersSection: some View {
         Section {
             ForEach(SavedSpeaker.grouping(viewModel.settings.speakerProfiles)) { speaker in
-                Button {
-                    renameText = speaker.name
-                    renamingProfile = viewModel.settings.speakerProfiles.first { $0.name == speaker.name }
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label(speaker.name, systemImage: "person.wave.2")
-                            // Voices saved before the September 2026 voice
-                            // model are never matched again, silently.
-                            if viewModel.needsNewRecording(speaker) {
-                                Text(tr("נשמר בגרסה ישנה ולכן לא מזוהה. כדי לתקן, בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "Saved by an older version and not recognized. To fix: “Add speaker” with the same name."))
-                                    .font(.footnote)
-                                    .foregroundStyle(.readable(.orange))
-                            }
-                        }
-                        Spacer()
-                        Image(systemName: "pencil")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .foregroundStyle(.primary)
-                .accessibilityHint(tr("הקישו כדי לשנות את השם", "Tap to change the name"))
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button {
-                        pendingSpeakerRemoval = speaker.name
-                    } label: {
-                        Label(tr("מחיקה", "Delete"), systemImage: "trash")
-                    }
-                    .tint(.red)
-                }
+                savedSpeakerRow(speaker)
+            }
+            if !viewModel.settings.speakerProfiles.isEmpty {
+                Text(hiddenSpeakerNote)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Button {
                 showingEnrollment = true

@@ -48,14 +48,17 @@ struct SpeechIntakeTests {
         #expect(padded.status().count == 2 * chunk - 480)
     }
 
-    @Test("a cut inside a long line keeps the speech after it, starting at the next whole chunk of speech")
+    @Test("speech left by a cut starts at the first retained sample, even inside a chunk")
     func dropInsideSpeech() {
         let intake = intake("ssss.")
         intake.drop(prefix: 2 * chunk + 100)
-        #expect(intake.status() == .init(count: 3 * chunk - 100, firstSpeechStart: chunk - 100, lastSpeechEnd: 2 * chunk - 100, finished: false))
+        #expect(intake.status() == .init(count: 3 * chunk - 100, firstSpeechStart: 0, lastSpeechEnd: 2 * chunk - 100, finished: false))
         intake.drop(prefix: chunk)
-        #expect(intake.status().firstSpeechStart == nil)
+        #expect(intake.status().firstSpeechStart == 0)
         #expect(intake.status().lastSpeechEnd == chunk - 100)
+        let gap = self.intake("s.s")
+        gap.drop(prefix: chunk + 100)
+        #expect(gap.status().firstSpeechStart == chunk - 100)
     }
 
     @Test("dropping or copying past either end is clamped, and the samples copied are the ones kept")
