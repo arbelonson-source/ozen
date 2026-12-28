@@ -1328,6 +1328,64 @@ class QuietEndOfASentence(unittest.TestCase):
                 else:
                     self.assertAlmostEqual(ends[0], 27.8, delta=0.06)
 
+    def test_the_last_partial_detector_block_only_needs_a_voice_check_when_soft(self):
+        class Phone(Socket):
+            async def send(self, text):
+                await super().send(text)
+                if json.loads(text).get("final"):
+                    calls.append(detector.call_count)
+                    session.finished = True
+
+        cap = int(S.Session.max_utterance * S.RATE)
+        tail = cap % S.DETECTOR_BLOCK
+        self.assertGreater(tail, 0)
+        loud = (pcm(1.0, self.LOUD) * 28)[:2 * (cap - tail)]
+        for level in (self.SOFT, self.LOUD, self.NOTHING):
+            with self.subTest(level=level):
+                calls = []
+                gpu = WindowGPU(live_seconds=0.01)
+                session = S.Session(Phone(), gpu, "he", [], live_interval=0.3)
+                session.add_audio(loud + pcm(1.0, level)[:2 * tail])
+                with mock.patch.object(S, "get_speech_timestamps", side_effect=silero_by_level) as detector:
+                    asyncio.run(asyncio.wait_for(session.run(), 10))
+                if level == self.SOFT:
+                    self.assertEqual(gpu.passes, [(cap, True)])
+                    self.assertEqual(calls, [1])
+                else:
+                    self.assertLess(gpu.passes[0][0], cap)
+                    self.assertEqual(calls[0], 0)
+
+    def test_later_speech_does_not_split_a_confirmed_soft_word_at_the_cap(self):
+        first = pcm(1.0, self.LOUD) * 27 + pcm(0.5, self.LOUD) + pcm(0.5, self.SOFT)
+        more = pcm(1.0, self.NOTHING) + pcm(1.5, self.LOUD) + pcm(1.5, self.NOTHING)
+
+        def finish():
+            session.add_audio(more)
+            session.finished = True
+
+        async def play():
+            loop = asyncio.get_running_loop()
+
+            def detect(audio, options=None):
+                if not session.finished:
+                    loop.call_soon_threadsafe(finish)
+                return silero_by_level(audio)
+
+            with mock.patch.object(S, "get_speech_timestamps", detect):
+                await asyncio.wait_for(session.run(), 10)
+
+        for during_check in (False, True):
+            with self.subTest(during_check=during_check):
+                gpu = WindowGPU(live_seconds=0.01)
+                session = S.Session(Socket(), gpu, "he", [], live_interval=0.3)
+                session.add_audio(first)
+                if not during_check:
+                    finish()
+                asyncio.run(play())
+                self.assertEqual(gpu.passes[0], (28 * S.RATE, True))
+                self.assertEqual(len(gpu.passes), 2, gpu.passes)
+                self.assertAlmostEqual(gpu.passes[1][0] / S.RATE, 2.8, delta=0.06)
+
     def test_a_real_pause_between_two_sentences_waiting_together_is_not_bridged(self):
         session = S.Session(Socket(), WindowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
         # The first sentence ends just inside a detector reading, which rounds
