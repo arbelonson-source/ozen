@@ -121,8 +121,21 @@ private struct CaptionWelcomeSignal: View {
         }
     }
 
+    private var controls: CaptionTheme.ControlColors? {
+        theme.controlColors(for: mode, solid: solid)
+    }
+
+    private var badgeFill: LinearGradient {
+        let colors = controls.map { [$0.badgeTop, $0.badgeBottom] } ?? [
+            Color(red: 0.10, green: 0.28, blue: 0.38),
+            Color(red: 0.04, green: 0.13, blue: 0.21)
+        ]
+        return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
     private var accent: Color {
         if solid { return theme.text }
+        if let controls { return controls.accent }
         switch mode {
         case .listening: return OzenPalette.teal
         case .paused: return OzenPalette.amber
@@ -132,6 +145,7 @@ private struct CaptionWelcomeSignal: View {
 
     private var highlight: Color {
         if solid { return theme.text }
+        if controls != nil { return theme.chrome }
         switch mode {
         case .listening: return Color.green.readable(on: theme.colorScheme)
         case .paused: return Color.orange.readable(on: theme.colorScheme)
@@ -175,9 +189,7 @@ private struct CaptionWelcomeSignal: View {
                     .frame(width: diameter, height: diameter)
                     .shadow(color: accent.opacity(0.5), radius: diameter * 0.14)
                 Circle()
-                    .fill(LinearGradient(colors: [Color(red: 0.10, green: 0.28, blue: 0.38),
-                                                  Color(red: 0.04, green: 0.13, blue: 0.21)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .fill(badgeFill)
                     .frame(width: core, height: core)
             }
             outline.foregroundStyle(LinearGradient(colors: [highlight, accent, highlight], startPoint: .leading, endPoint: .trailing))

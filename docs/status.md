@@ -7,6 +7,12 @@ includes `Ozen.apk` for [Android](../README.md#installing-on-android) and an uns
 download. For example, sharing a saved conversation as an `.srt` subtitle
 file was added to the source after [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129).
 
+The published Android [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
+can close at startup. [Read the installation advice](install.md#android)
+before updating. The [release workflow](../.github/workflows/release.yml)
+now checks the packaged code and opens the signed app on an emulator,
+both after an update and on a clean installation.
+
 Automated tests check captions, alerts and History in Swift on Linux and
 Kotlin on the JVM. App tests run in the iOS Simulator and an Android
 emulator. Ozen has also run on a physical iPhone and iPad.

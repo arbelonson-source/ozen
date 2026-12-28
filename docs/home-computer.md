@@ -74,7 +74,11 @@ for the server to answer. The setup log normally goes to
 
 ## Setting it up on Linux
 
-On Linux or Ubuntu under WSL, use the **Source code** archive from the
+On Windows, use the [Windows installer](#setting-it-up-on-windows) for
+home Wi-Fi. Under WSL, the QR code may point to an internal address
+your phone can't reach.
+
+On Linux, use the **Source code** archive from the
 [release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129).
 The separate `ozen-home-server.zip` is for Windows and lacks `setup.sh`.
 Extract the source and open a terminal in its `server` folder. You'll need
@@ -294,6 +298,16 @@ the connection.
 Get the [newest release](https://github.com/arbelonson-source/ozen/releases/latest)
 when updating. Updating in the same folder normally keeps the
 pairing code and certificate. If either changes, scan the new QR code.
+
+**Before updating**, save any options you added to `run.cmd` or `run.sh`.
+Setup replaces these files and can start the server immediately. If you
+added `--host 127.0.0.1` there, the server can start listening on the home
+network again. Reapply your options and restart the server after setup.
+
+On Linux, `--service` also replaces `ozen-server.service`. To keep your
+options through updates, move them into a
+[service override](../server/README.md#starting-with-the-computer)
+before running setup.
 
 - **Windows.** Download a fresh `Ozen-Home-Setup.cmd` and double-click it.
   The v0.4.129 launcher fetches the latest server ZIP. The newer release
