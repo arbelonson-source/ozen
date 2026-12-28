@@ -71,7 +71,7 @@ struct SettingsView: View {
     @State private var confirmingWalkthrough = false
     @State private var homeServerCodeSaveFailed = false
     @State private var homeServerAddressNotKept = false
-    @State private var addressNotKeptAlert = false
+    @State private var entriesNotKeptAlert = false
     @State private var keyAlsoNotKept = false
     @FocusState private var editingField: EntryField?
     @AccessibilityFocusState private var savedFieldFocus: EntryField?
@@ -160,7 +160,7 @@ struct SettingsView: View {
             .headerProminence(.increased)
             .accessibilityIdentifier("settingsScreen")
             .asksBeforeSwitchingModel($pendingBetterModel, viewModel: viewModel)
-            .alert(SavingTroubleNotice.title, isPresented: $addressNotKeptAlert) {
+            .alert(SavingTroubleNotice.title, isPresented: $entriesNotKeptAlert) {
                 Button(tr("נסו שוב", "Try again")) {
                     if keyAlsoNotKept {
                         closingAfterCloudConsent = true
@@ -171,8 +171,7 @@ struct SettingsView: View {
                 }
                 Button(tr("לסגור בכל זאת", "Close anyway")) { dismiss() }
             } message: {
-                let address = tr("הכתובת של המחשב בבית לא נשמרה בטלפון, ותיעלם אחרי הפעלה מחדש.", "The home computer’s address wasn’t kept on the phone, and will be lost after a restart.")
-                Text(keyAlsoNotKept ? address + " " + tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again.") : address)
+                Text(entriesNotKeptMessage)
             }
             // On the Form, not the key field: asked by Close with the
             // field scrolled away, the question never appeared.
@@ -210,12 +209,7 @@ struct SettingsView: View {
         NavigationStack {
             settingsForm
             .onAppear { isOnScreen = true }
-            .onDisappear {
-                isOnScreen = false
-                saveUnsavedEntries()
-            }
-            // Swiped down, a pasted key was dropped as well; Close asks.
-            .interactiveDismissDisabled(hasUnsavedCloudKey)
+            .onDisappear { isOnScreen = false }
             .navigationTitle(tr("הגדרות", "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -314,6 +308,11 @@ struct SettingsView: View {
             } message: { question in
                 Text(question.text)
             }
+        }
+        // A pushed guide hides the form while the person is still entering the code.
+        .interactiveDismissDisabled(hasUnsavedCloudKey || hasPendingHomeEntries)
+        .onDisappear {
+            if !saveUnsavedEntries() { Announcement.post(entriesNotKeptMessage) }
         }
     }
 
@@ -675,6 +674,7 @@ struct SettingsView: View {
             let codeFieldName = hasHomeServerCode ? tr("קוד חדש במקום השמור", "New code instead of the saved one") : tr("קוד הצימוד מהמחשב", "The pairing code from the computer")
             SecureField(codeFieldName, text: $homeServerCodeDraft)
                 .accessibilityLabel(codeFieldName)
+                .accessibilityIdentifier("homeServerCodeField")
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onSubmit(saveHomeServerCodeAndSay)
@@ -866,9 +866,22 @@ struct SettingsView: View {
         }
     }
 
+    private var hasPendingHomeEntries: Bool {
+        homeServerAddressNotKept || !homeServerCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || HomeServer.unsavedAddress(draft: homeServerAddressDraft, saved: viewModel.settings.homeServerAddress) != nil
+    }
+
+    private var entriesNotKeptMessage: String {
+        let address = tr("הכתובת של המחשב בבית לא נשמרה בטלפון, ותיעלם אחרי הפעלה מחדש.", "The home computer’s address wasn’t kept on the phone, and will be lost after a restart.")
+        var reasons: [String] = []
+        if homeServerAddressNotKept { reasons.append(address) }
+        if homeServerCodeSaveFailed { reasons.append(Self.homeServerCodeNotSavedText()) }
+        if keyAlsoNotKept { reasons.append(tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again.")) }
+        return reasons.joined(separator: " ")
+    }
+
     /// Typed but never saved with Return or the button: kept as Settings
     /// closes instead of silently dropped.
-    @discardableResult
     private func saveUnsavedEntries() -> Bool {
         let address = HomeServer.unsavedAddress(draft: homeServerAddressDraft, saved: viewModel.settings.homeServerAddress)
         if let address {
@@ -878,9 +891,7 @@ struct SettingsView: View {
         }
         let code = homeServerCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let stored = viewModel.storeHomeServerEntries(address: address, code: code)
-        if !code.isEmpty {
-            homeServerCodeSaveFailed = stored.codeFailed
-        }
+        homeServerCodeSaveFailed = stored.codeFailed
         if stored.codeSaved {
             homeServerCodeDraft = ""
             forgetHomeServerCheck()
@@ -890,7 +901,7 @@ struct SettingsView: View {
             Task { await viewModel.restartForHomeServerEntries(stored) }
         }
         homeServerAddressNotKept = stored.addressFailed
-        return !stored.addressFailed
+        return !stored.addressFailed && !stored.codeFailed
     }
 
     private static func homeServerCodeNotSavedText() -> String {
@@ -988,13 +999,13 @@ struct SettingsView: View {
         }
     }
 
-    /// Settings closes only when the address reached the disk; otherwise an alert says so, as on Android.
+    /// Keep Settings open for a retry if either entry could not be stored.
     private func closeStoringEntries(keyKept: Bool) {
         if saveUnsavedEntries() {
             if keyKept { dismiss() }
         } else {
             keyAlsoNotKept = !keyKept
-            addressNotKeptAlert = true
+            entriesNotKeptAlert = true
         }
     }
 

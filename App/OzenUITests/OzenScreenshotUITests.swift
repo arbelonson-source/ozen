@@ -1641,6 +1641,43 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(heightAfter, heightBefore - 20, "restore room: Restore took \(heightBefore - heightAfter) pt from the editor (\(heightBefore) pt before Clear, \(heightAfter) pt after)")
     }
 
+    func testOpeningTheHomeComputerGuideLeavesTheCodeAsADraft() throws {
+        let app = XCUIApplication()
+        continueAfterFailure = false
+        app.launchArguments = ["-uiTestScreenshots", "homeServer", "-uiTestUILanguage", "english", "-uiTestPaused", "-uiTestFirstPairingWriteFails"]
+        app.launch()
+        defer { app.terminate() }
+        let settings = app.buttons["settingsButton"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        tapBarButtonWhenReachable(app, settings, "home computer guide", opens: "settingsScreen")
+        let form = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        XCTAssertTrue(form.waitForExistence(timeout: 10), "The Settings button did not open Settings")
+        let guide = app.descendants(matching: .any)["homeServerGuideRow"].firstMatch
+        try jumpToSettingsSection("Home computer", in: app, row: guide, picture: "before-code")
+        let field = scrollDownUntilVisible(app, identifier: "homeServerCodeField")
+        XCTAssertTrue(field.exists)
+        bringOffBottomEdge(app, field)
+        field.tap()
+        field.typeText("123")
+        let save = app.buttons["Save code"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        if !guide.isHittable {
+            try jumpToSettingsSection("Home computer", in: app, row: guide, picture: "before-guide")
+        }
+        guide.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["homeServerGuideScreen"].waitForExistence(timeout: 10))
+        barControl(app, named: "Settings").tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 5), "Looking up the code must leave the unfinished entry unsaved")
+        barControl(app, named: "Close").tap()
+        let failure = app.alerts.staticTexts["The code wasn’t saved. Try again."]
+        XCTAssertTrue(failure.waitForExistence(timeout: 5), "Close must be the first write and report its failure")
+        let retry = app.alerts.buttons["Try again"]
+        XCTAssertTrue(retry.exists)
+        retry.tap()
+        XCTAssertTrue(form.waitForNonExistence(timeout: 10), "Settings should close after a successful retry")
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "Retry should return to captions")
+    }
+
     /// The home computer setup guide, reached from Settings, at the
     /// largest text size: four steps of long Hebrew text and a share
     /// button, never screenshotted before.
@@ -2051,9 +2088,9 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(lastRow.exists && lastRow.isHittable, "\(pictures): \(index - 2) swipes never reached the last row of Settings")
     }
 
-    private func tapBarButtonWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String, opens screenIdentifier: String? = nil) {
+    private func tapBarButtonWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String, opens screenIdentifier: String) {
         let revealControls = app.descendants(matching: .any)["showControlsButton"]
-        let windowBottom = app.windows.firstMatch.frame.maxY
+        let window = app.windows.firstMatch.frame
         for _ in 0..<3 {
             var reachable = false
             var last = CGRect.null
@@ -2062,11 +2099,10 @@ final class OzenScreenshotUITests: XCTestCase {
                 // a bar still sliding in is hittable but moves under the tap. A
                 // fixed margin from the bottom never held on an iPhone SE, whose
                 // bar sits lower with no home indicator below it.
-                // The frame first: asked while the bar slides, "is it hittable"
-                // itself failed the test ("Activation point invalid", the Duo's
-                // store pictures, run 46254711127).
+                // XCTest returned (-1, -1) even when a tap opened Settings
+                // (run 52157657397). Tap the stable center and check the destination.
                 let frame = button.exists ? button.frame : .null
-                if !frame.isEmpty, frame.minY >= 0, frame.maxY <= windowBottom, frame == last, button.isHittable {
+                if !frame.isEmpty, window.contains(frame), frame == last, button.isEnabled {
                     reachable = true
                     break
                 }
@@ -2075,7 +2111,7 @@ final class OzenScreenshotUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.5)
             }
             guard reachable else {
-                XCTFail("\(prefix): \(button.identifier) never became hittable on screen")
+                XCTFail("\(prefix): \(button.identifier) never settled on screen while enabled")
                 return
             }
             // At its frame, not through the element: the bar can start hiding
@@ -2085,9 +2121,9 @@ final class OzenScreenshotUITests: XCTestCase {
             // A tap that landed as the bar slid away opens nothing (the
             // Duo, run 46317911936: the picture showed the bar gone and the
             // captions unchanged): the bar is brought back and tapped again.
-            guard let screenIdentifier else { return }
             if app.descendants(matching: .any)[screenIdentifier].waitForExistence(timeout: 3) { return }
         }
+        XCTFail("\(prefix): tapping \(button.identifier) did not open \(screenIdentifier)")
     }
 
     private func bringOffBottomEdge(_ app: XCUIApplication, _ element: XCUIElement) {
