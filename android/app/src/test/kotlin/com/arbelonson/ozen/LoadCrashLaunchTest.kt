@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.whisper.MarkerStore
@@ -32,7 +33,7 @@ class LoadCrashLaunchTest {
     @Test
     fun `a mark for the current model offers a lighter one and holds back the automatic start`() {
         val launch = launch("loading ${ivrit.file}")
-        assertEquals(PhoneModelCatalog.byFile(PhoneModelCatalog.OZEN_HEBREW_FILE), launch.showing.value)
+        assertEquals(LoadCrashLaunch.Card(ivrit, PhoneModelCatalog.byFile(PhoneModelCatalog.OZEN_HEBREW_FILE)), launch.showing.value)
         assertFalse(launch.mayStartCaptions())
     }
 
@@ -56,5 +57,22 @@ class LoadCrashLaunchTest {
         launch.dismiss()
         assertNull(launch.showing.value)
         assertTrue(launch.mayStartCaptions())
+    }
+
+    private val base = PhoneModelCatalog.byFile("ggml-base-q5_1.bin")!!
+
+    @Test
+    fun `a mark for Base, which has no lighter model, still holds back the automatic start`() {
+        val launch = LoadCrashLaunch.from(ModelLoadMarker(MemoryStore("loading ${base.file}")), base, UILanguage.English, 2_000_000_000L)
+        assertFalse(launch.mayStartCaptions())
+        assertEquals(LoadCrashLaunch.Card(base, null), launch.showing.value)
+    }
+
+    @Test
+    fun `a mark for the starter model that captions while the chosen one downloads is a crash too, with nothing lighter to offer`() {
+        fun launch(starter: PhoneModel?) = LoadCrashLaunch.from(ModelLoadMarker(MemoryStore("loading ${base.file}")), small, UILanguage.English, null, starter)
+        assertEquals(LoadCrashLaunch.Card(base, null), launch(base).showing.value)
+        assertFalse(launch(base).mayStartCaptions())
+        assertTrue(launch(null).mayStartCaptions())
     }
 }

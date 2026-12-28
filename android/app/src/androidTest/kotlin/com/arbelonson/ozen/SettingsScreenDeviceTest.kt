@@ -1171,8 +1171,11 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText("Names and special words").performScrollTo()
         compose.onNode(hasText("Names and special words") and hasText("1")).assertExists()
 
-        compose.onNodeWithText("Names and special words").performClick()
-        val word = compose.onNode(hasText("Dr. Levi") and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)).fetchSemanticsNode()
+        // The keyboard may still be sliding in, and a touch aimed at the row then lands beside it.
+        compose.onNodeWithText("Names and special words").performSemanticsAction(SemanticsActions.OnClick)
+        val drLevi = hasText("Dr. Levi") and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)
+        compose.waitUntil(5_000) { compose.onAllNodes(drLevi).fetchSemanticsNodes().isNotEmpty() }
+        val word = compose.onNode(drLevi).fetchSemanticsNode()
         val delete = word.config[SemanticsActions.CustomActions].single { it.label == "Delete" }
         compose.runOnUiThread { delete.action() }
         compose.waitUntil(5_000) { app.settings.current.value.vocabulary.isEmpty() }
@@ -1504,7 +1507,7 @@ class SettingsScreenDeviceTest {
             while (tests().isEmpty() && System.currentTimeMillis() < until) Thread.sleep(100)
             val posted = tests().single().notification
             assertEquals("Test: doorbell", posted.extras.getString(Notification.EXTRA_TITLE))
-            assertEquals(AlertNotifier.CHANNEL_ID, posted.channelId)
+            assertEquals(AlertNotifier.IMPORTANT_SOUNDS_CHANNEL_ID, posted.channelId)
 
             compose.onNode(hasText("Alert on phone when the screen is off") and isToggleable()).performScrollTo().performClick()
             compose.waitUntil(5_000) { !app.settings.current.value.notifyWhenInBackground }
@@ -2628,20 +2631,20 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
-    fun eachStepOfAlertsThroughTheNightIsOneScreenReaderStopThatSaysItsStatusWithItsButtonApart() {
+    fun nightStepHeadingsSayTheirStatusApartFromInstructionsAndButtons() {
         NightAlerts.batteryExempt = { false }
         AlertNotifier.alarmsOverrideDoNotDisturb = { true }
         app.settings.change { it.notifyWhenInBackground = true }
         compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithText("Alerts through the night").performScrollTo().performClick()
-        val battery = compose.onNode(
-            hasText("Battery") and hasText(batteryAdvice) and hasStateDescription("Needs checking"),
-        )
-        battery.performScrollTo().assert(!hasClickAction())
+        compose.onNode(hasText("Battery") and isHeading() and hasStateDescription("Needs checking"))
+            .performScrollTo().assert(!hasClickAction())
+        compose.onNodeWithText(batteryAdvice).performScrollTo().assert(!isHeading() and !hasClickAction())
         compose.onNode(hasText("Open the battery list") and hasClickAction()).performScrollTo().assertExists()
-        compose.onNode(
-            hasText("Urgent sounds in Do Not Disturb") and hasText("Urgent sounds, like a smoke alarm, come through Do Not Disturb.") and hasStateDescription("Completed"),
-        ).performScrollTo().assertExists()
+        compose.onNode(hasText("Urgent sounds in Do Not Disturb") and isHeading() and hasStateDescription("Completed"))
+            .performScrollTo().assert(!hasClickAction())
+        compose.onNodeWithText("Urgent sounds, like a smoke alarm, come through Do Not Disturb.")
+            .performScrollTo().assert(!isHeading() and !hasClickAction())
         compose.onNodeWithContentDescription("Needs checking").assertDoesNotExist()
         compose.onNodeWithContentDescription("Completed").assertDoesNotExist()
     }

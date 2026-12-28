@@ -14,6 +14,13 @@ public struct AlertNotificationContent: Sendable, Equatable {
     /// already there and only its words change.
     public var isQuiet = false
 
+    /// Every group of notices. Each is registered as a category that keeps
+    /// its title on a locked phone hiding previews: without one, a smoke
+    /// alarm there read only "Ozen, Notification", like a doorbell. The
+    /// sentence, which can hold what someone said, stays hidden.
+    public static let categories = ["sounds", "keywords", "status"]
+    public var categoryIdentifier: String { threadIdentifier }
+
     public func quietly() -> AlertNotificationContent {
         var copy = self
         copy.isQuiet = true

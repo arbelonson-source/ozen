@@ -44,3 +44,20 @@ class OnboardingPlanTest {
         assertFalse(OnboardingPlan.showsDownloadNote(TranscriptionEngineKind.HomeServer, file, emptySet()))
     }
 }
+
+class OnboardingReadinessTest {
+    @Test
+    fun aMissingMicrophoneNeverLooksReady() {
+        for (modelNeeded in listOf(true, false)) {
+            assertEquals(OnboardingReadiness.MicrophoneDenied, OnboardingPlan.readiness(false, modelNeeded, checking = false))
+            assertEquals(OnboardingReadiness.Pending, OnboardingPlan.readiness(null, modelNeeded, checking = false))
+        }
+    }
+
+    @Test
+    fun aPendingDownloadOrPhoneTestKeepsTheReadyCheckOff() {
+        assertEquals(OnboardingReadiness.Pending, OnboardingPlan.readiness(true, needsDownload = true, checking = false))
+        assertEquals(OnboardingReadiness.Pending, OnboardingPlan.readiness(true, needsDownload = false, checking = true))
+        assertEquals(OnboardingReadiness.Ready, OnboardingPlan.readiness(true, needsDownload = false, checking = false))
+    }
+}

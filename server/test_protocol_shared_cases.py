@@ -121,6 +121,16 @@ class WhatTheServerSends(unittest.TestCase):
             with mock.patch.object(S, "save_report", side_effect=OSError("no room")):
                 ws = run_session(hello, [json.dumps({"type": "report", "text": "x"}), json.dumps({"type": "end"})])[0]
             return [json.loads(text) for text in ws.sent[1:]]
+        if kind in ("skipped", "behind"):
+            session = S.Session(T.Socket(), T.NamesGPU(), "he", [], 1.0)
+            session.add_audio(T.pcm(scenario["waiting"], 0.3))
+            session.finished = True
+            logging.disable(logging.WARNING)
+            try:
+                asyncio.run(asyncio.wait_for(session.run(), 10))
+            finally:
+                logging.disable(logging.NOTSET)
+            return [json.loads(text) for text in session.ws.sent if json.loads(text)["type"] == kind][:1]
         if kind == "text":
             gpu = scenario["gpu"]
 

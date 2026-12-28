@@ -262,6 +262,32 @@ class CloudSpeechEngineTest {
     }
 
     @Test
+    fun `a filtered final keeps the preview without a lost line`() = runTest {
+        val http = http(listOf(FakeCloudHTTP.Answer.Text("שלום"), FakeCloudHTTP.Answer.Text("You.")))
+        val feed = AudioFeed()
+        val dropped = DroppedLines()
+        val engine = CloudSpeechEngine(
+            http = http,
+            timeSource = testScheduler.timeSource,
+            audioDispatcher = StandardTestDispatcher(testScheduler),
+            droppedLines = dropped,
+            apiKey = { "sk-test" },
+        )
+        val collected = collecting(engine.stream("he", feed.flow))
+        feed.add(speech(3.0))
+        assertTrue(eventually { http.transcriptionRequests.size == 1 })
+        feed.add(silence(1.0))
+        feed.finish()
+        collected.job.join()
+        assertNull(collected.error)
+        val received = collected.tokens
+        assertEquals(listOf("שלום", "שלום"), received.map { it.text })
+        assertEquals(DroppedLines().summary, dropped.summary)
+        assertEquals(listOf(false, true), received.map { it.isFinal })
+        assertEquals(1, received.map { it.utteranceID }.toSet().size)
+    }
+
+    @Test
     fun `a 30 second sentence, live requests carry only its newest seconds, the finished line still carries all of it`() = runTest(timeout = 1.minutes) {
         val http = http(listOf(FakeCloudHTTP.Answer.Text("מילה")))
         val feed = AudioFeed()
@@ -489,6 +515,51 @@ class CloudSpeechEngineTest {
         engine.setVocabulary(listOf("דנה", "יוסי", "מרים"))
         val tokens = transcribe(engine, speech(1.0) + silence(1.0))
         assertTrue(tokens.isEmpty())
+    }
+
+    @Test
+    fun `somebody calling two listed words, or three names with a call mark, is a line though it is the list in order, and what was dropped is counted by reason`() = runTest {
+        val pair = listOf("דנה", "הצילו")
+        val children = listOf("אבי", "רותי", "דני")
+        val cases = listOf(
+            Triple(pair, "דנה, הצילו!", true), Triple(pair, "דנה, הצילו.", true),
+            Triple(children, "אבי! רותי! דני!", true), Triple(children, "אבי, רותי, דני.", false),
+        )
+        for ((names, said, shown) in cases) {
+            val dropped = DroppedLines()
+            val engine = CloudSpeechEngine(
+                http = http(listOf(FakeCloudHTTP.Answer.Text(said))),
+                failedSegmentPauseSeconds = 0.001,
+                timeSource = testScheduler.timeSource,
+                audioDispatcher = StandardTestDispatcher(testScheduler),
+                droppedLines = dropped,
+                apiKey = { "sk-test" },
+            )
+            engine.setVocabulary(names)
+            val finals = transcribe(engine, speech(1.0) + silence(1.0)).filter { it.isFinal }
+            assertEquals(if (shown) listOf(said) else emptyList(), finals.map { it.text })
+            assertEquals(if (shown) 0 else 1, dropped.count(DropReason.NamesList), said)
+        }
+    }
+
+    @Test
+    fun `a service that takes the names as terms to listen for has no text to read back, so the whole list in order is a line`() = runTest {
+        val http = http(listOf(FakeCloudHTTP.Answer.Status(200, """{"text":"אבי, רותי, דני."}""")))
+        val engine = providerEngine(CloudProvider.ElevenLabs, http, "k")
+        engine.setVocabulary(listOf("אבי", "רותי", "דני"))
+        val finals = transcribe(engine, speech(1.0) + silence(1.0)).filter { it.isFinal }
+        assertEquals(listOf("אבי, רותי, דני."), finals.map { it.text })
+    }
+
+    @Test
+    fun `the answer You is a line in English, and still the model's filler in Hebrew`() = runTest {
+        for ((language, lines) in listOf("en" to listOf("You."), "he" to emptyList())) {
+            val feed = AudioFeed()
+            feed.add(speech(1.0) + silence(1.0))
+            feed.finish()
+            val tokens = engine(http(listOf(FakeCloudHTTP.Answer.Text("You.")))).stream(language, feed.flow).toList()
+            assertEquals(lines, tokens.filter { it.isFinal }.map { it.text }, language)
+        }
     }
 
     @Test

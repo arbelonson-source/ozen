@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -u
 cd "$(dirname "$0")/.." || exit 1
+if ! command -v jq >/dev/null; then
+    echo "Install jq before running local checks. See CONTRIBUTING.md." >&2
+    exit 1
+fi
 failed=()
 step() {
     local name=$1; shift

@@ -223,7 +223,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 if StorageSpaceGate.isOutOfSpace(error) {
                     return Self.outOfSpace(variant: modelVariant, error: error)
                 }
-                return .unavailable(.modelDownloadFailed, "\(modelVariant): \(error)")
+                return .unavailable(EngineUnavailability(kind: .modelDownloadFailed, detail: "\(modelVariant): \(error)", connectionLost: ConnectionCutOff.isCutOff(error)))
             }
         }
 
@@ -277,7 +277,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                         return .unavailable(EngineUnavailability(
                             kind: .modelDownloadFailed,
                             detail: "\(variant): load failed (\(error)); repair download failed: \(downloadError)",
-                            modelWasRemoved: removedDamaged
+                            modelWasRemoved: removedDamaged,
+                            connectionLost: ConnectionCutOff.isCutOff(downloadError)
                         ))
                     }
                     progress(EnginePreparationProgress(stage: .loadingModel, detail: variant, isFirstTime: firstTime))
@@ -315,7 +316,11 @@ public actor WhisperKitEngine: TranscriptionEngine {
             // load. Offline at that moment is a connection problem, and
             // saying "model broken" would send the user the wrong way.
             if !store.hasCachedTokenizer() {
-                return .unavailable(.modelDownloadFailed, "\(modelVariant): first load needs the internet once to fetch the tokenizer: \(error)")
+                return .unavailable(EngineUnavailability(
+                    kind: .modelDownloadFailed,
+                    detail: "\(modelVariant): first load needs the internet once to fetch the tokenizer: \(error)",
+                    connectionLost: ConnectionCutOff.isCutOff(error)
+                ))
             }
             return .unavailable(.modelLoadFailed, "\(modelVariant): \(error)")
         }
@@ -732,7 +737,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     avgLogprob: Self.averageLogprob(of: $0, specialTokenBegin: specialTokenBegin) ?? $0.avgLogprob,
                     compressionRatio: $0.compressionRatio,
                     uncertainWords: Self.uncertainWords(in: $0, tokenizer: wordTokenizer),
-                    temperature: $0.temperature
+                    temperature: $0.temperature,
+                    scoredOverTokens: true
                 )
             }
             // A live pass that used all its room was looping on one sound
@@ -755,6 +761,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             // content that never reaches the screen.
             let acceptedSegments = pass.segments
             let text = pass.text
+            if isFinal { DroppedLines.shared.add(pass.dropped) }
             let confidence = CaptionConfidence.whisperConfidence(of: acceptedSegments)
             if InferencePlacementPlan.countsTowardModelFit(loadedPlacement) {
                 tally.recordSegments(seen: summaries.count, accepted: acceptedSegments.count)

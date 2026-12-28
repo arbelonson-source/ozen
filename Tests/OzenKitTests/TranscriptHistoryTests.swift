@@ -1020,7 +1020,7 @@ struct TranscriptHistoryTests {
         let starred = try store.toggleStar(segmentID: ids[0], inSession: id)
         #expect(starred == true)
         let lines = try rawSegments(url)
-        #expect(lines.count == 3)
+        try #require(lines.count == 3)
         #expect(lines[0]["isStarred"] as? Bool == true)
         #expect(lines[1]["text"] == nil)
     }
@@ -1543,6 +1543,20 @@ struct TranscriptHistoryStarredTests {
 struct TranscriptHistoryAllStarredTests {
     private func line(_ text: String, starred: Bool) -> SavedSegment {
         SavedSegment(id: UUID(), text: text, speakerName: nil, speakerClusterID: nil, startTimestamp: 0, isCommitted: true, isStarred: starred)
+    }
+
+    @Test("a starred recording line exports its time into the file, regardless of the local clock")
+    func starredRecordingPosition() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-recording-star-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        var star = line("Hello", starred: true)
+        star.startTimestamp = 4_062
+        try store.save(TranscriptSessionRecord(startedAt: 4_000, engine: .whisperKit, modelVariant: nil, inputName: nil,
+                                               segments: [star], fromRecording: true))
+        let lines = store.starredLines()
+        #expect(lines.first?.recordingPosition == 62)
+        #expect(TranscriptHistoryStore.exportStarredText(lines, utcOffsetSeconds: 7_200).contains("[1:02] Hello"))
     }
 
     @Test("starred lines come newest conversation first, in spoken order, and unstarred conversations are left out")

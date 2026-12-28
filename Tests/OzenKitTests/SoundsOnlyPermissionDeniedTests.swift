@@ -141,6 +141,17 @@ struct SoundsOnlyPermissionDeniedTests {
         #expect(pipeline.soundsOnlyStarts == 1)
     }
 
+    @Test("Sound alerts kept on while a recording is transcribed don't dismiss Settings, where its screen may be open")
+    func keptForARecordingIsNotARequest() async {
+        let pipeline = makePipeline(audio: FakeAudioCapturer())
+        defer { pipeline.stop() }
+        await pipeline.listenForSoundsOnly(forRecording: true)
+        #expect(pipeline.isListeningForSoundsOnly)
+        #expect(pipeline.soundsOnlyStarts == 0)
+        await pipeline.listenForSoundsOnly()
+        #expect(pipeline.soundsOnlyStarts == 1)
+    }
+
     @Test("Sound alerts coming back after a voice sample are not a new request", .timeLimit(.minutes(1)))
     func voiceSampleResumeIsNotARequest() async {
         let audio = FakeAudioCapturer()

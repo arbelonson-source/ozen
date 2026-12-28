@@ -171,6 +171,37 @@ public struct WhisperModelStore: Sendable {
         installedFolder(for: variant) != nil
     }
 
+    public func isBackupReady(_ variant: String) -> Bool {
+        guard isInstalled(variant) else { return false }
+        return BackupTokenizer(variant: variant, cache: downloadBase, model: folder(for: variant))?.ready == true
+    }
+
+    /// Prepare the same tokenizer the engine will use on its first offline
+    /// start. Loading the entire model here would compete with live captions.
+    public func prepareBackup(
+        variant: String, allowCellular: Bool, progress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        guard let tokenizer = BackupTokenizer(variant: variant, cache: downloadBase, model: folder(for: variant)) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        if !isInstalled(variant) {
+            _ = try await download(variant: variant, allowCellular: allowCellular) { progress($0 * 0.99) }
+        }
+        try Task.checkCancellation()
+        if !tokenizer.ready {
+            try await GuardedDownload.run(allowCellular: allowCellular, network: { PathConditionStream.make() }) { [self] in
+                guard let family = ModelVariant.allCases.first(where: { $0.description == tokenizer.family }) else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                _ = try await ModelUtilities.loadTokenizer(for: family, tokenizerFolder: tokenizerBase)
+                try Task.checkCancellation()
+                try tokenizer.markPrepared()
+            }
+        }
+        guard isBackupReady(variant) else { throw CocoaError(.fileReadCorruptFile) }
+        progress(1)
+    }
+
     public func installedVariants() -> [String] {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: modelsRoot.path) else { return [] }
         return names
