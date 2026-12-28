@@ -230,6 +230,10 @@ public final class LiveCaptionViewModel {
         AwayAlertsNotice.blocked(awayAlertsOn: notifyWhenInBackground, notificationsAllowed: !notificationsBlocked)
     }
 
+    public var showsAwayAlertsWarning: Bool {
+        awayAlertsBlocked || (notifyWhenInBackground && notificationReach == .quiet)
+    }
+
     /// Which home computers last said they run an Ozen older than this app needs.
     public private(set) var homeServerUpdate = HomeServerUpdateNotice()
 
@@ -263,12 +267,12 @@ public final class LiveCaptionViewModel {
     }
 
     public func claimAwayAlertsWarningAnnouncement() -> Bool {
-        awayAlertsWarning.claim(present: awayAlertsBlocked)
+        awayAlertsWarning.claim(present: showsAwayAlertsWarning)
     }
 
     private func observeWarnings() {
         soundAlertsWarning.observe(present: pipeline.soundAlertsNotWorking)
-        awayAlertsWarning.observe(present: awayAlertsBlocked)
+        awayAlertsWarning.observe(present: showsAwayAlertsWarning)
     }
 
     /// Looks again at whether iOS shows Ozen's notifications.

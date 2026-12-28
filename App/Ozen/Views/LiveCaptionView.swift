@@ -444,7 +444,7 @@ struct LiveCaptionView: View {
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
-            if viewModel.awayAlertsBlocked, let reach = viewModel.notificationReach {
+            if viewModel.showsAwayAlertsWarning, let reach = viewModel.notificationReach {
                 AwayAlertsBlockedBanner(reach: reach, claim: viewModel.claimAwayAlertsWarningAnnouncement)
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
@@ -524,7 +524,7 @@ struct LiveCaptionView: View {
             || viewModel.listeningCut != nil
             || viewModel.repeatNotHeard != nil
             || viewModel.pipeline.soundAlertsNotWorking
-            || viewModel.awayAlertsBlocked
+            || viewModel.showsAwayAlertsWarning
             || viewModel.showsHomeServerUpdateBanner
             || (awayMark != nil && viewModel.awayCatchUp.offersJump(in: viewModel.segments))
     }

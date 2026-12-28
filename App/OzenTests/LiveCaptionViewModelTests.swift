@@ -2174,6 +2174,33 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         #expect(viewModel.claimAttentionForNewKeywordHits() != nil)
     }
 
+    @Test("Quiet alerts stay visible and warn once until notification sound returns")
+    func quietAwayAlerts() async {
+        var reach = NotificationReach.quiet
+        let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-quiet-\(UUID()).json"))
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: store,
+            pipeline: CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder()),
+            readNotificationReach: { reach }
+        )
+        viewModel.notifyWhenInBackground = true
+        viewModel.refreshNotificationsAllowed()
+        #expect(await eventually { viewModel.showsAwayAlertsWarning })
+        #expect(!viewModel.awayAlertsBlocked)
+        #expect(viewModel.claimAwayAlertsWarningAnnouncement())
+        #expect(!viewModel.claimAwayAlertsWarningAnnouncement())
+        reach = .full
+        viewModel.refreshNotificationsAllowed()
+        #expect(await eventually { !viewModel.showsAwayAlertsWarning })
+        reach = .quiet
+        viewModel.refreshNotificationsAllowed()
+        #expect(await eventually { viewModel.showsAwayAlertsWarning })
+        #expect(viewModel.claimAwayAlertsWarningAnnouncement())
+        viewModel.notifyWhenInBackground = false
+        #expect(!viewModel.showsAwayAlertsWarning)
+        #expect(!viewModel.claimAwayAlertsWarningAnnouncement())
+    }
+
     @Test("an older answer about the notification permission, arriving last, does not undo a newer one")
     func staleNotificationPermissionAnswerIsIgnored() async {
         var asked = 0

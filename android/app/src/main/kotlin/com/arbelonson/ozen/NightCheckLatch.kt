@@ -1,15 +1,15 @@
 package com.arbelonson.ozen
 
 class NightCheckLatch {
-    private var claimed = false
+    private var lastOzenAlerts: Boolean? = null
 
     fun nightStart(on: Boolean) {
-        if (!on) claimed = false
+        if (!on) lastOzenAlerts = null
     }
 
-    fun claim(): Boolean {
-        if (claimed) return false
-        claimed = true
-        return true
+    fun claim(ozenAlerts: Boolean = true): Boolean {
+        val previous = lastOzenAlerts
+        lastOzenAlerts = ozenAlerts
+        return previous == null || (previous && !ozenAlerts)
     }
 }
