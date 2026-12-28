@@ -135,8 +135,8 @@ want true true "master on a watchdog change that never passed"
 # A plan that breaks leaves its answers empty, and only "false" may skip anything then.
 : > "$tmp/log"
 workflow="$here/../.github/workflows/ci.yml"
-grep -qF "if: \${{ !startsWith(github.ref_name, 'gate-') && !cancelled() && needs.changes.outputs.ios != 'false' }}" "$workflow" \
-  || fail "ci.yml no longer runs the iPhone job when the plan gives no answer"
+grep -qF "if: \${{ (github.event_name != 'push' || !startsWith(github.ref_name, 'gate-')) && !cancelled() && needs.changes.outputs.ios != 'false' }}" "$workflow" \
+  || fail "ci.yml must honor a manual iPhone run even on a temporary branch and run when a plan gives no answer"
 uses=$(grep -c "needs\.changes\.outputs\." "$workflow")
 [ "$uses" -eq "$(grep -c "needs\.changes\.outputs\.[a-z]* != 'false'" "$workflow")" ] || fail "ci.yml reads the plan some other way than != 'false'"
 [ "$uses" -eq 3 ] || fail "ci.yml reads the plan in $uses places, not 3"

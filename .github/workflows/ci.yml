@@ -236,7 +236,7 @@ jobs:
     # "!= false", not "== true": if the job above breaks, test anyway.
     # A gate-* branch is a temporary one for the Linux checks before a commit;
     # it is deleted afterwards and nothing lands from it.
-    if: ${{ !startsWith(github.ref_name, 'gate-') && !cancelled() && needs.changes.outputs.ios != 'false' }}
+    if: ${{ (github.event_name != 'push' || !startsWith(github.ref_name, 'gate-')) && !cancelled() && needs.changes.outputs.ios != 'false' }}
     runs-on: xcode-27
     # Set-up 10 min, build 20 (nightly 25), tests 47 and uploads 10.
     timeout-minutes: 95
