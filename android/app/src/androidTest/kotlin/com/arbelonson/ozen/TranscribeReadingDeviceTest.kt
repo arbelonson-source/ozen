@@ -179,7 +179,8 @@ class TranscribeReadingDeviceTest {
         show(partial, scale = 1f)
         compose.onNodeWithText(partial.title).assertIsDisplayed()
         compose.onNodeWithText("Welcome", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithTag("transcribe-end-missing").performScrollTo().assertIsDisplayed().assertTextEquals(problem.message)
+        compose.onNodeWithTag("transcribe-end-missing").performScrollTo().assertIsDisplayed()
+            .assertTextEquals("Turning the recording into text stopped partway, so the text ends early. ${problem.message}")
         compose.onNodeWithTag("transcribe-saved").performScrollTo().assertIsDisplayed().assertTextEquals(history.message)
     }
 

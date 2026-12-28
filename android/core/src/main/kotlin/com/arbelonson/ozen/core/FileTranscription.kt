@@ -75,7 +75,14 @@ sealed interface FileTranscription {
                 tr("ההקלטה הומרה לטקסט", "Recording turned into text")
             }
 
-        val endingWarning: String? get() = stoppedBy?.message ?: if (endMissing) endMissingMessage else null
+        val endingWarning: String?
+            get() {
+                val problem = stoppedBy ?: return if (endMissing) endMissingMessage else null
+                return tr(
+                    "ההמרה לטקסט נעצרה באמצע, ולכן הטקסט נקטע לפני הסוף.",
+                    "Turning the recording into text stopped partway, so the text ends early.",
+                ) + " " + problem.message
+            }
     }
 
     data class Failed(val name: String, val problem: FileTranscriptionProblem, val textKept: Boolean = false) : FileTranscription

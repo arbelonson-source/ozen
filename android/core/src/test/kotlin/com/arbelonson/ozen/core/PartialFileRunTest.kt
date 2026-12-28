@@ -43,7 +43,7 @@ class PartialFileRunTest {
             "talk.m4a", UILanguage.English, model, FileTranscription.Working.Stage.Transcribing, 0.5f, null, lines,
         )
         assertEquals(
-            "Only part of the recording was turned into text. ${problem.message} ${history.message}",
+            "Only part of the recording was turned into text. Turning the recording into text stopped partway, so the text ends early. ${problem.message} ${history.message}",
             shown.announcement(working),
         )
     }
