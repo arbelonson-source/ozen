@@ -61,6 +61,7 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
 """
 import argparse
 import asyncio
+import bisect
 import concurrent.futures
 import contextlib
 import gc
@@ -987,7 +988,14 @@ class Session:
         a little over `pause` measured under it and two sentences ran into
         one line. It reads only the audio the answer can depend on, off the
         event loop, which goes on taking audio meanwhile."""
-        most = self.detector_speech_end - self.offset + int(self.quiet_voice_most * RATE)
+        # Later sentences can already be waiting. Keep the three-second
+        # allowance tied to this sentence's last detected block, even when
+        # checking its soft ending again.
+        detected = self.detector_speech_end
+        if detected > self.offset + line_end:
+            through = bisect.bisect_right(self.speech_blocks, self.offset + line_end)
+            detected = self.speech_blocks[through - 1] if through else self.offset + line_end
+        most = detected - self.offset + int(self.quiet_voice_most * RATE)
         start = max(0, line_end - int(self.quiet_lead * RATE))
         stamps = await asyncio.get_running_loop().run_in_executor(
             VOICE_THREAD, speech_stamps, self.buf[start:most].copy())
@@ -1030,7 +1038,10 @@ class Session:
             pause_reached = bool(self.pauses) or total - end_speech >= pause
             too_long = total >= max_s
             final = pause_reached or too_long or self.finished
-            if final and not too_long:
+            # The cap can come before a full pause. Ignore the partial
+            # detector block that even uninterrupted speech can leave.
+            quiet_at_cap = too_long and line_end + DETECTOR_BLOCK <= max_s
+            if (pause_reached or self.finished or quiet_at_cap) and line_end <= max_s:
                 voice_end = await self.quiet_voice_end(line_end)
                 if voice_end > line_end:
                     self.last_speech_end = max(self.last_speech_end, voice_end)
@@ -1061,7 +1072,10 @@ class Session:
                 if cut_for_length:
                     end = min(end, max_s)
                 window = self.buf[:end]
-                if cut_for_length:
+                # When the quiet word fits, a cut at the quietest point
+                # can split the word itself and leave a sliver on its own.
+                soft_end_fits = self.detector_speech_end - self.offset < line_end <= max_s
+                if cut_for_length and not soft_end_fits:
                     cut = quietest_point(window, len(window), int(self.cut_look_back * R), int(self.cut_frame * R))
                     window = window[:cut]
             self.samples_at_last_pass = total
