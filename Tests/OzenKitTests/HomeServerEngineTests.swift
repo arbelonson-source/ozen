@@ -840,6 +840,53 @@ struct HomeServerEngineTests {
         #expect((garbage as? EngineUnavailability)?.kind == .homeServerUnreachable)
     }
 
+    @Test("a fan turning up in a quiet room is not speech the computer failed to answer", .timeLimit(.minutes(1)))
+    func louderFanIsNotUnansweredSpeech() async throws {
+        let socket = ScriptedSocket(helloReply: ready)
+        let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: answeredSeconds, stallSeconds: 2)
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        let tokens = server.stream(languageCode: "he", audio: audio)
+        // Six quiet seconds, six in which the fan gets 12 dB louder, four at
+        // that level, in pieces the size some Bluetooth microphones give.
+        for index in 0..<160 {
+            let level = 0.0008 * pow(10, Double(min(max(index - 60, 0), 60)) * 0.2 / 20)
+            feed.yield([Float](repeating: Float(level), count: 1600))
+        }
+        feed.finish()
+        for try await _ in tokens {}
+        #expect(await socket.sentBytes == 160 * 3200)
+    }
+
+    @Test("only voiced blocks on the wire count toward the stall limit", .timeLimit(.minutes(1)))
+    func unansweredSpeechOnTheWire() async {
+        func send(_ sample: (Int) -> Float) async -> (Error?, Int) {
+            let socket = ScriptedSocket(helloReply: ready)
+            let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: answeredSeconds, stallSeconds: 2)
+            let (audio, feed) = AsyncStream<[Float]>.makeStream()
+            let tokens = server.stream(languageCode: "he", audio: audio)
+            for index in 0..<45 {
+                feed.yield((0..<1600).map { sample(index * 1600 + $0) })
+            }
+            feed.finish()
+            do {
+                for try await _ in tokens {}
+                return (nil, await socket.sentBytes)
+            } catch {
+                return (error, await socket.sentBytes)
+            }
+        }
+
+        let burst = await send { $0 < 688 ? 0.3 : 0 }
+        #expect(burst.0 == nil)
+        #expect(burst.1 == 45 * 3200)
+        let quiet = await send { $0.isMultiple(of: 2) ? 33.0 / 32768 : -33.0 / 32768 }
+        #expect(quiet.0 == nil)
+        #expect(quiet.1 == 45 * 3200)
+        let stuck = await send { ($0 / 688).isMultiple(of: 2) ? 0.3 : 0 }
+        #expect((stuck.0 as? EngineUnavailability)?.kind == .homeServerUnreachable)
+        #expect(stuck.1 == 40 * 3200)
+    }
+
     @Test("a computer that says why it closed after ready is told apart from one that cannot be reached, and is still retried")
     func closeReasonIsNamed() async {
         for code in ["transcription_failed", "models_unavailable"] {
