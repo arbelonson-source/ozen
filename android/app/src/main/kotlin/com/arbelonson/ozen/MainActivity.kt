@@ -164,6 +164,7 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -1280,9 +1281,12 @@ private fun CaptionScreen(
     // accessibility actions, which never pass through the connection above:
     // reading back an earlier line that way was undone by the next word. Any
     // move the screen's own following didn't make counts as hers.
-    val marks = remember(list) { FollowMarks() }
-    LaunchedEffect(list) {
+    val marks = remember(list) { FollowMarks { following } }
+    LaunchedEffect(list, hasLines) {
+        if (!hasLines) return@LaunchedEffect
+        // Placing the first line, even one taller than the screen, is not a scroll.
         snapshotFlow { list.place() }
+            .dropWhile { it.first == null }
             .drop(1)
             .collect { at ->
                 // A reader can scroll back to the exact place we last followed.
