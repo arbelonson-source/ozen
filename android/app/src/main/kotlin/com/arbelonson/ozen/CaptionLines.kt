@@ -117,7 +117,11 @@ internal fun CaptionLines(
     // A speaker label, a line mark or the saved-conversation card can
     // arrive after the words and push them below the screen.
     LaunchedEffect(lines.size, lines.lastOrNull(), following, display, trailing != null, leading != null) {
-        if (following && lastIndex >= 0) list.follow(lastIndex, marks)
+        if (!following || lastIndex < 0) return@LaunchedEffect
+        // An editor can rebuild this list inside BoxWithConstraints during
+        // measurement. scrollToItem forces another measure, so wait one frame.
+        withFrameNanos { }
+        list.follow(lastIndex, marks)
     }
     // The buttons coming back, or a turn of the phone, change the room the
     // lines have; the list keeps its top, so the newest line was left under
