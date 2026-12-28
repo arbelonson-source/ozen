@@ -410,9 +410,14 @@ It skips lines it recognizes as the reader’s. If the voice is unclear,
 it may also skip a repeat of a recent caption. Ozen can still mistake
 one voice for another and show the reader’s words or miss a reply.
 
+To check the voice match, have the reader ask a new question and the
+other person answer right away. Only the answer should appear. Check
+for the same result if the phone takes over from a home computer.
+
 Voice matching happens on the phone. With cloud captions or a home
 computer, the reader’s audio can still [reach that service or computer](privacy.md).
-To show the reader’s words again, turn off the switch under their name.
+To caption the reader again, turn off the switch under their name.
+Ask them to say a new sentence and check that it appears.
 
 ### Phone redesign preview
 
