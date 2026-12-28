@@ -1064,7 +1064,8 @@ class CaptionSession(
     }
 
     /** Counts what she chose: a start that waited for the model check gives way to a pause, a stop or another start since. */
-    private var choices = 0
+    internal var choices = 0
+        private set
 
     fun pause() {
         choices += 1

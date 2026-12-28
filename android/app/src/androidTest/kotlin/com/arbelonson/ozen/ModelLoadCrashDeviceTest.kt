@@ -169,12 +169,15 @@ class ModelLoadCrashDeviceTest {
     private class PublishedFile(private val checksum: String) : ReleaseFileFetching {
         val checking = CountDownLatch(1)
         val mayEnd = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        @Volatile var timedOut = false
 
         override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) = throw IOException("device tests never download a model")
 
         override fun sha256(file: File): String {
             checking.countDown()
-            mayEnd.await(20, TimeUnit.SECONDS)
+            if (!mayEnd.await(20, TimeUnit.SECONDS)) timedOut = true
+            finished.countDown()
             return checksum
         }
     }
@@ -253,10 +256,19 @@ class ModelLoadCrashDeviceTest {
     fun aPauseWhileTheFileIsCheckedIsNotUndoneWhenTheCheckEnds() = openAfterBaseCrashed(damaged = false) { _, published ->
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("model-load-crash").fetchSemanticsNodes().isNotEmpty() }
         assertTrue("the file was never checked", published.checking.await(10, TimeUnit.SECONDS))
+        val beforeRetry = compose.runOnUiThread { app.captions.choices }
         compose.onNodeWithTag("model-load-crash-retry").performClick()
-        compose.runOnUiThread { app.captions.pause() }
+        // The tap queues a service request. Pause must reach the session after that request.
+        compose.waitUntil(10_000) { compose.runOnUiThread { app.captions.choices != beforeRetry } }
+        compose.runOnUiThread {
+            assertEquals(beforeRetry + 1, app.captions.choices)
+            assertEquals(PipelinePhase.Idle, app.captions.pipeline.phase)
+            app.captions.pause()
+        }
         published.mayEnd.countDown()
+        assertTrue("the model check never finished", published.finished.await(10, TimeUnit.SECONDS))
         Thread.sleep(2_000)
+        assertTrue("the file check timed out before release", !published.timedOut)
         assertEquals("captions started after they were paused", PipelinePhase.Idle, app.captions.pipeline.phase)
     }
 }
