@@ -9,7 +9,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AppLanguage
@@ -138,6 +144,50 @@ class CardsWaitForAlertsDeviceTest {
         NightAlerts.batteryExempt = { false }
         NightStartCheck.latch.nightStart(false)
         waitsForTheHold("Before you sleep") { NightStartCard(soundsOnly = true) }
+    }
+
+    @Test
+    fun turningOffAwayAlertsWhileListeningShowsTheSwitchAndTurningItOnRevealsThePhoneBlock() {
+        val awayBefore = app.settings.current.value.notifyWhenInBackground
+        val allowedBefore = AlertNotifier.allowed
+        val alarmsBefore = AlertNotifier.alarmsAllowed
+        val throughBefore = AlertNotifier.alarmsOverrideDoNotDisturb
+        val warningBefore = AlertNotifier.emergencyWarning
+        val off = NightStartCheck.text(NightStartCheck.Problem.OffInOzen)
+        val blocked = NightStartCheck.text(NightStartCheck.Problem.NotificationsOff)
+        val activity = compose.activity
+        try {
+            NightAlerts.batteryExempt = { true }
+            AlertNotifier.allowed = { true }
+            AlertNotifier.alarmsAllowed = { true }
+            AlertNotifier.alarmsOverrideDoNotDisturb = { true }
+            AlertNotifier.emergencyWarning = { _, _, _ -> EmergencyChannelNotice.Warning.None }
+            app.settings.change { it.notifyWhenInBackground = true }
+            compose.runOnIdle {
+                NightStartCheck.latch.nightStart(false)
+                activity.setContent { NightStartCard(soundsOnly = true) }
+            }
+            compose.waitForIdle()
+            compose.onNodeWithTag("night-start-card").assertDoesNotExist()
+
+            compose.runOnIdle { app.settings.change { it.notifyWhenInBackground = false } }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(off).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(off).assertIsDisplayed()
+            compose.runOnIdle { AlertNotifier.allowed = { false } }
+            compose.onNode(hasContentDescription("Turn on: $off")).performClick()
+            compose.waitUntil(5_000) {
+                app.settings.current.value.notifyWhenInBackground &&
+                    compose.onAllNodesWithText(blocked).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(blocked).assertIsDisplayed()
+            compose.onNodeWithText(off).assertDoesNotExist()
+        } finally {
+            AlertNotifier.allowed = allowedBefore
+            AlertNotifier.alarmsAllowed = alarmsBefore
+            AlertNotifier.alarmsOverrideDoNotDisturb = throughBefore
+            AlertNotifier.emergencyWarning = warningBefore
+            app.settings.change { it.notifyWhenInBackground = awayBefore }
+        }
     }
 
     @Test
