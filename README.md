@@ -24,7 +24,7 @@ downloaded a speech model, you can use it offline.
 | Get Ozen | What to choose |
 | --- | --- |
 | [iPhone and iPad](https://apps.apple.com/app/id6821325968) | Install from the App Store on iOS or iPadOS 17 or later. |
-| [Android](docs/install.md#android) | Requires 64-bit Android 8 or later. **Skip build 129** because it can close at startup. [Choose a build](docs/install.md#android) |
+| [Android](docs/install.md#android) | Requires 64-bit Android 8 or later. [Install or update Ozen](docs/install.md#android). |
 | [Optional home computer](docs/home-computer.md) | Pair a computer on your network to handle speech recognition. You can use the phone on its own. |
 
 [Getting started](docs/getting-started.md) · [Gallery](#gallery) ·
@@ -59,9 +59,9 @@ You can still find and delete earlier conversations there.
 
 ## Gallery
 
-**Android preview.** The first row shows two themes in development for
-iPhone and Android. Build 129 doesn’t include **Ocean** (pale text on
-deep blue) or **Paper** (dark text on warm cream).
+The first row shows two themes on Android. In GitHub build 130 for
+iPhone, iPad and Android, open **Settings → Display → Colors**. Choose
+**Ocean** for pale text on deep blue or **Paper** for dark text on warm cream.
 
 A glint moves across the listening symbol until the first caption appears.
 The symbol stays still with **Reduce Motion** on iPhone or animations
@@ -108,8 +108,14 @@ Those needs still guide the design.
 [Explore all features](docs/features.md) · [Identify a speaker](docs/features.md#voices-and-microphones) ·
 [Set up alerts](docs/features.md#alerts) · [Use History](docs/features.md#history)
 
-If someone reads captions aloud, Ozen may pick up their voice and repeat
-the words. [See what you can do now and what’s in development](docs/getting-started.md#when-someone-reads-the-captions-aloud).
+If someone reads captions aloud, [add the reader](docs/getting-started.md#when-someone-reads-the-captions-aloud)
+in **Settings → Saved speakers**. In GitHub build 130, turn on
+**Don't caption this person** under their name. It’s off by default.
+
+Ozen skips live captions for speech it matches to that voice, including
+replies. Captions can take a few seconds longer, and Ozen can confuse
+voices. If you use a home computer or cloud service for captions, it
+still receives the audio.
 
 ### Twelve languages
 
@@ -127,19 +133,23 @@ covers conversations, voice profiles, backups and notifications.
 
 ## Installing on Android
 
-**Android build 129 can close as soon as it opens.** If it’s already on
-your phone, keep it installed to protect your conversations. See
-[which build to install and how to update](docs/install.md#android).
+**Android build 129 can close at startup.** [Build 130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
+fixes this problem. If you installed Ozen from GitHub, download
+`Ozen.apk` under **Assets** and [install it over your existing copy](docs/install.md#android).
+If you installed from a store, update through that store. Keep the app
+and its data. Uninstalling or clearing storage can erase conversations,
+saved voices and settings.
 
 ## Installing on a phone without a Mac
 
-Get the [App Store version](https://apps.apple.com/app/id6821325968) or
-[sign and install `Ozen.ipa` from Linux](docs/install.md#iphone-or-ipad-without-a-mac).
+If you installed Ozen from the [App Store](https://apps.apple.com/app/id6821325968),
+update it there. For the GitHub version, [sign and install `Ozen.ipa` from Linux](docs/install.md#iphone-or-ipad-without-a-mac).
 A copy signed with a free Apple ID usually needs weekly renewal.
 
 ## Status
 
-The source can include improvements that haven’t reached the stores.
+GitHub build 130 shows `0.4.1 (130)` on iPhone and iPad and
+`0.4.130` on Android. The App Store version may differ.
 Check the [latest release](https://github.com/arbelonson-source/ozen/releases/latest)
 and [what we’ve tested](docs/status.md).
 

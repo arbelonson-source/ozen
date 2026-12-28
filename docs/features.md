@@ -16,9 +16,11 @@ near the speaker. Choose a topic for the steps and limits.
 - [Reliability](#reliability)
 - [Setup and help](#setup-and-help)
 
-Items marked **in development**
-describe changes in the source that may be newer than the
-[latest download](https://github.com/arbelonson-source/ozen/releases/latest).
+This guide covers the [latest download](https://github.com/arbelonson-source/ozen/releases/latest)
+from GitHub. The version in your app store may differ. If you installed
+Android build 129 from GitHub, [update Ozen in place](install.md#android).
+Uninstalling it or clearing its data can erase conversations, saved voices
+and settings.
 
 ## Captions
 
@@ -32,6 +34,7 @@ describe changes in the source that may be newer than the
   up. As people keep talking, that button shows a count like **3 new
   lines**. Ozen normally keeps the newest 300 lines on screen. For older
   lines, open [History](getting-started.md#history) if saving is on.
+- A thin bar marks the unfinished line while its words can still change.
 - Turn on **Show speaker names** to see who starts each turn.
 - Turn on **Screen doesn’t turn off while listening** to keep the screen
   awake. On battery the phone locks as usual after a quarter hour with
@@ -45,15 +48,15 @@ describe changes in the source that may be newer than the
 
 - **Text size 20 to 64 points.** Spread two fingers to enlarge captions
   or pinch to shrink them. In **Settings → Display**, preview the size and
-  try **Bold text**. Under **Colors**, choose white or yellow on black,
-  black on white, or **Match the phone (light or dark)**.
+  try **Bold text**. To jump to **Display**, open **Settings sections**
+  from the list icon at the top on iPhone or the bottom bar on Android.
+- Under **Colors**, choose white or yellow on black, black on white, or
+  **Match the phone (light or dark)**. [Preview Ocean and Paper](../README.md#gallery).
+  **Ocean** uses pale text on deep blue and **Paper** uses dark text on
+  warm cream. The choices stack at large text sizes.
 - **Bold numbers** makes times, quantities and phone numbers stand out.
   With **Yellow on black**, white boxes surround numbers in finished lines.
   [See which languages also highlight numbers written as words](getting-started.md#numbers-stand-out).
-- **In development.** Use **Settings sections** to jump to **Display**
-  from the list icon at the top on iPhone or the bottom bar on Android.
-  [Ocean and Paper](../README.md#gallery) join the color previews. At large text sizes,
-  the choices stack. A thin bar marks the unfinished line.
 
 **Choose a speech model**
 
@@ -86,7 +89,7 @@ Under **Settings → Saved speakers**, tap **Add speaker** to record 30 seconds.
 
 In [three recorded English meetings](https://github.com/arbelonson-source/ozen/pull/1184) from the AMI corpus, the Android app assigned 93.7% of the 1.5-second speech samples to the right person. It showed five to seven voices in each meeting of four people. Results can differ with other speakers, languages and microphones.
 
-**Does someone read the captions aloud?** A [switch for individual speakers](getting-started.md#when-someone-reads-the-captions-aloud) is in development to help stop their words coming back as another caption. Build 129 doesn’t include it.
+**Does someone read the captions aloud?** In **Settings → Saved speakers**, turn on **Don't caption this person** under the reader’s name. It’s off by default. Ozen tries to skip live captions for that voice, including replies. It can delay captions, miss a match or skip someone else’s words. If you use a home computer or cloud service for captions, it still receives the reader’s audio. [Set up a reader’s voice or pause captions](getting-started.md#when-someone-reads-the-captions-aloud).
 
 **Help with spelling.** Add names, places or medicines under **Settings → Names and special words**. Put important entries first. On the phone, Whisper can use only the beginning of a long list. To correct a finished caption, press and hold it, choose **Fix a word** and enter the correction. Turn on **Fix it every time** to reuse it. Ozen can remember up to 100 corrections.
 
@@ -111,6 +114,11 @@ official emergency alerts turned on.
   sounds. Alarms take priority over other banners. The screen edges flash
   repeatedly for alarms. They signal the doorbell and a crying baby twice.
   On iPhone, Reduce Motion replaces the flashes with a steady glow.
+- **Carbon monoxide alarms.** Both apps listen for a repeating pattern
+  of four short beeps. Ozen cannot detect the gas itself.
+- **Camera light.** On supported phones, turn on **Flash the camera light**
+  in **Settings → Alerts → Sounds at home**. For critical sounds, the light
+  can flash with Ozen open on iPhone or in the background on Android.
 - **Lock screen.** Allow notifications, start the test in
   [Alerts through the night](troubleshooting.md#sound-alerts-at-night)
   and lock your phone. Wait for the sample alert. This tests notification
@@ -120,9 +128,6 @@ official emergency alerts turned on.
   can interrupt listening.
 - **Battery warnings** at 20% and 10% suggest plugging in your phone
   while Ozen is listening on battery power.
-
-**In development.** Both apps can recognize the repeating four-beep pattern
-of a carbon monoxide alarm. The iPhone app also offers optional camera flashes.
 
 ## Lock screen and coming back
 
@@ -148,8 +153,7 @@ of a carbon monoxide alarm. The iPhone app also offers optional camera flashes.
 - **Speak a reply.** Tap **Say**, type a reply and tap **Play**, or tap a quick phrase like “Could you say that again?” Captions pause during speech and resume automatically. Replay your last reply or save it as a quick phrase. Speech needs an installed voice for that language.
 - **Show a reply.** Choose **Full screen, big letters**. Tap **Flip** so someone across the table can read it, or hand them the phone to type back.
 - **On iPhone**, try “Start captions in Ozen”, “Stop captions in Ozen” or “Say with Ozen” with Siri. “Write to me in Ozen” opens big letters. You can assign that shortcut to the Action button. On iOS 18 or later, add **Start captions** to Control Center or the Lock Screen.
-
-**In development.** Playback buttons adapt to larger text above the keyboard. On iPhone, **Hide keyboard** keeps your reply and new phrase drafts.
+- Playback buttons adapt to larger text above the keyboard. On iPhone, **Hide keyboard** keeps your reply and new phrase drafts.
 
 ## History
 
@@ -177,10 +181,10 @@ tap **History** on the caption screen.
   text or subtitles (`.srt`). History and shared text warn if Ozen
   couldn't read the end of the recording.
 
-**In development.** Search results highlight the preview without repeating
-a matching title. If nothing matches, **Show all conversations** clears
-both the words and the speaker filter. You can also export subtitles
-directly from a saved conversation.
+Search results highlight the preview without repeating a matching title.
+If nothing matches, **Show all conversations** clears both the words and
+the speaker filter. To export a saved conversation, open it and choose
+**Share as subtitles (.srt)**.
 
 ## Privacy, the home computer and the cloud
 
@@ -239,10 +243,10 @@ If your home computer goes offline and you have no backup, captions wait.
 With Ozen on screen, captions normally resume within about 15 seconds of
 it answering. Sound alerts can keep listening while you wait.
 
-On Android and in the iPhone version in development, background checks
-slow down to save battery. With Ozen out of sight or the screen off, the
-phone asks less often after two minutes, up to every five minutes, and
-asks at once when it joins a network or Ozen is back on screen.
+Background checks slow down to save battery. With Ozen out of sight or
+the screen off, the phone asks less often after two minutes, up to every
+five minutes, and asks at once when it joins a network or Ozen is back on
+screen.
 After about ten minutes, Android stops keeping the phone awake just to
 check. With sound alerts off, Android may wait until the phone wakes and
 iOS may wait until you reopen Ozen.
@@ -261,8 +265,7 @@ iOS may wait until you reopen Ozen.
 - **While waiting for Wi-Fi**, use your phone’s built-in speech recognition
   if it supports your language offline (iPhone or Android 13 and later).
   The model takes over at a pause in speech. A smaller starter model
-  **in development** can caption during the first download for some
-  languages, excluding Hebrew.
+  can caption during the first download for some languages, excluding Hebrew.
 - **Sideloaded iPhone and iPad installs** signed with a free Apple ID
   usually expire after seven days. If Ozen can read the expiry date, it
   warns during the last two days and can schedule a daytime notification

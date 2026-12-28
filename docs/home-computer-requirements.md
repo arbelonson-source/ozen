@@ -20,8 +20,8 @@ memory. **That setup requires 12 GB free** on first install.
 
 On [Linux](../server/README.md#running-it-on-linux), add the second model
 manually. To try Ozen without a supported card, use `bash setup.sh --cpu`.
-The [Linux installer in source](../server/setup.sh) adds hardware and disk
-checks and offers `--service` to start at boot.
+The [Linux installer](../server/setup.sh) checks hardware and disk space,
+then starts the server. Add `--service` for automatic startup with systemd.
 
 For speech in other languages, allow about 1.6 GB extra for a separate
 model the server downloads on first use.

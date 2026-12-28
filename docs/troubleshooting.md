@@ -7,13 +7,18 @@ give the pronunciation of common Hebrew messages.
 
 ## iPhone and Android
 
-These steps cover [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
-on both phones. Open Settings **in Ozen** unless a step says to open the
-phone’s settings. For a new installation, see [the first launch](getting-started.md#the-first-launch).
+These steps cover the [GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
+for iPhone and iPad **0.4.1 (130)** and Android **0.4.130**.
+Store versions may differ. Open Settings **in Ozen** unless a step says
+to open the phone’s settings. For a new installation, see
+[the first launch](getting-started.md#the-first-launch).
 
-- **Android closes as soon as you open it.** This is a known problem in
-  build 129. Keep the app installed and leave its storage intact. See
-  [how to protect your conversations when updating](install.md#android).
+- **Android closes as soon as you open it.** The update fixes a startup
+  crash in [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129).
+  **Do not uninstall Ozen or clear its storage.** You could lose saved
+  conversations, voices and settings. If you installed from GitHub,
+  [install the new `Ozen.apk` over your existing copy](install.md#android).
+  If you installed from a store, check that store for an update.
 - **Wrong language.** In Settings, **App language** changes the menus.
   **Spoken language** is the language people are speaking. You can read the
   menus in English while captioning Hebrew.
@@ -124,8 +129,7 @@ running. Check the second line to see which engine is handling them.
 | "The computer's pairing changed. Scan its QR code again." | The computer’s certificate no longer matches the saved pairing. | Verify that it is your computer before scanning its QR code again. |
 | "The home computer didn't accept the pairing code" | The code on the phone is not the one on the computer. | Scan the QR code again. |
 
-**In development.** These extra messages appear in newer source builds,
-after build 129.
+**Messages added since build 129**
 
 - **No sound from the microphone** on iPhone means the input is sending
   silence. Check the microphone’s mute switch, then retry or choose another
@@ -150,6 +154,13 @@ app is open, the same warning can arrive as a notification after a minute.
   app, a voice assistant). Close it, and open Ozen.
 - Until the warning clears, use another way to notice important sounds.
   Ozen may miss a doorbell, a baby crying or a smoke alarm.
+
+**A smoke or carbon monoxide alarm went unnoticed.** Ozen can miss
+either alarm. It listens for a repeating pattern of four short beeps
+for carbon monoxide. Ozen’s carbon monoxide detection was
+[tested only with simulated alarms](sound-alerts-measurement.md).
+Background noise can mask the beeps. Never rely on Ozen in place of a
+real alarm.
 
 If the notice says **Captions paused**, see the
 [status table](#what-the-status-button-says).
@@ -178,22 +189,23 @@ Without a backup, captions wait for the computer. With Ozen on screen,
 they normally resume within about 15 seconds of it answering. Sound
 alerts can keep listening if enabled.
 
-**Background retries** follow this schedule on Android in build 129 and on
-both phones in newer source builds. With Ozen out of sight or the screen off,
-the phone asks less often after two minutes, up to every five minutes, and
+**Background retries** slow down on both phones. In build 129 this
+applied only to Android. With Ozen out of sight or the screen off, the
+phone asks less often after two minutes, up to every five minutes, and
 asks at once when it joins a network or Ozen is back on screen. On Android,
 after about ten minutes of that it no longer stays awake just to ask.
 With the screen and sound alerts off, Android can wait until the phone
 wakes. On iPhone, iOS may suspend Ozen until you open it again.
 
-**In development.** Newer builds can show two more messages.
+**Other messages about the home computer**
 
+- **The home computer is busy with other phones.** Ozen tries again
+  automatically. Leave Ozen open or switch to a phone model while you wait.
 - **Your home computer’s Ozen is out of date. Download the setup again and
   run it.** Captions can still work. The v0.4.129 server reports no
   version, so reinstalling that release won’t clear this warning.
   Check the [newest release](https://github.com/arbelonson-source/ozen/releases/latest)
-  and follow [Keeping it updated](home-computer.md#keeping-it-updated)
-  when a newer server is available.
+  and follow [Keeping it updated](home-computer.md#keeping-it-updated).
 - **The phone couldn’t open its saved pairing code** on Android means Ozen
   could not read the stored code. Restart the phone if this keeps happening.
 
@@ -307,8 +319,20 @@ actual doorbell separately to check recognition.
   the one heard longest ago. It may get a new number next time.
 - **Ozen keeps captioning what someone reads aloud.** Tap the screen
   to reveal the buttons, then tap **Pause captions** to break the loop.
-  The [individual speaker switch](getting-started.md#when-someone-reads-the-captions-aloud)
-  is in development. Hiding speaker names only removes the labels.
+  Tap **Continue captions** when the reader finishes. Hiding speaker
+  names only removes the labels.
+
+  To keep listening, [set up the reader’s voice](getting-started.md#when-someone-reads-the-captions-aloud)
+  in **Settings → Saved speakers**. Turn on **Don't caption this person**
+  under each name you used for the reader. The switch is off by default
+  and absent in build 129.
+  It filters live captions only. Recordings can still include the reader,
+  and a cloud service or home computer used for captions can still receive
+  their audio.
+- **Replies go missing or captions appear late.** Try turning off
+  **Don't caption this person**. Checking voices can take a few seconds.
+  Ozen can skip the reader’s replies, confuse voices or show words the
+  reader said.
 - **A familiar person has a number instead of a name.** Check
   **Settings → Display → Show speaker names**. Press and hold a live
   caption and choose **Who is speaking?** (mi medaber?) to name the voice.
@@ -319,9 +343,9 @@ actual doorbell separately to check recognition.
   voiceprint and discards the sample audio.
 - **A rename asks to merge speakers.** That name already belongs to a
   saved speaker. Confirm only if both names describe the same person.
-  Renaming updates earlier saved conversations as well. In the preview,
-  merging a hidden speaker with a visible one turns caption hiding off.
-  Check the switch under the combined name.
+  Renaming updates earlier saved conversations as well. If the two names
+  have different settings for **Don't caption this person**, merging
+  turns the switch off. Check it under the combined name.
 - **Catching up.** "Said while the app wasn’t on the screen · 12 lines"
   (ne’emar k’she-ha-aplikatzia lo hayta al ha-masach) marks the first
   unseen line. It appears if you were away for 15 seconds or more and
@@ -361,6 +385,9 @@ actual doorbell separately to check recognition.
   dakot). Tap the card to read what Ozen saved. If it keeps happening,
   check **Diagnostics → Memory** and the event log for a low-memory
   warning. Try a smaller [speech model](#iphone-and-android).
+- **The captions are hard to see.** In **Settings → Display → Colors**,
+  try **Ocean** for pale text on deep blue or **Paper** for dark text
+  on cream.
 - **Some words have a different color or a box.** Times, quantities
   and phone numbers stand out in captions. Ozen can also recognize
   [numbers written as words](getting-started.md#numbers-stand-out),
@@ -368,6 +395,9 @@ actual doorbell separately to check recognition.
   numbers are white and gain a white outline once a line is finished.
   To turn highlighting off, open Settings → Display and turn off
   **Bold numbers (times, amounts, phone numbers)** (hadgashat misparim).
+- **Arabic captions contain many mistakes.** If you use Base, try a
+  larger [phone model](#iphone-and-android). On iPhone and iPad, the
+  same applies to Tiny.
 - **Amharic or Hindi captions contain many mistakes.** First check
   **Settings → Spoken language**. Amharic can be unreliable on the phone
   and home computer. For Hindi, the smaller phone models can miss most of
@@ -479,7 +509,10 @@ actual doorbell separately to check recognition.
   two short flashes the doorbell. Only emergencies flash during quiet
   hours. The phone must have a camera light.
 
-  On iPhone, open the phone’s **Settings → Accessibility → Audio &
+  On iPhone, Ozen’s own **Flash the camera light** switch under
+  **Settings → Alerts → Sounds at home** is off by default. It covers
+  emergencies and name alerts while Ozen is open. For doorbell
+  notifications, open the phone’s **Settings → Accessibility → Audio &
   Visual**. Look for **Flash for Alerts → LED Flash**, or **LED Flash
   for Alerts** on iOS 17 and 18. This system option applies to other
   notifications too. On either phone, place it face down to see the
@@ -503,7 +536,9 @@ actual doorbell separately to check recognition.
 - **“This transcript stops before the end of the recording, so some text
   is missing.”** The recording may be damaged or the transcription may
   have stopped early. History and shared text warn about the incomplete
-  transcript. Retry with a complete copy of the recording.
+  transcript. On iPhone or iPad, if saving is off, read or share the
+  available text before closing the results screen. Retry with a complete
+  copy of the recording.
 - **A model is grayed out.** Look for **Not enough room on the phone**
   (ein maspik makom ba-telefon). Free the requested space or choose a
   smaller model. Check that the model supports your spoken language.
@@ -511,7 +546,9 @@ actual doorbell separately to check recognition.
   captions are running can interrupt them until the new model is ready.
   Wait until the conversation ends if you need continuous captions.
   On Android, a new model can download in the background while the
-  existing model continues.
+  existing model continues. Use **Cancel** in the download notification
+  to stop it. If the download fails, choose **Try again** in the
+  notification or under **Settings → Speech model on the phone**.
 - **A search in History finds nothing.** Check that **Save
   conversations** was on when the conversation happened. Turning it on
   later cannot recover unsaved conversations. Check **Automatic deletion**
@@ -523,8 +560,11 @@ actual doorbell separately to check recognition.
   speaker labels. Parts of words can match. If the app misheard the word,
   try the spelling you saw or browse by date.
 - **A long conversation shows the first match before the summary.**
-  In the iPhone and iPad preview after build 129, you can start reading
-  while Ozen finds the other matches and prepares the summary and numbers.
+  On iPhone and iPad, start reading while Ozen finds the other matches
+  and prepares the summary and numbers.
+- **A shared conversation has no subtitle times.** Open the saved
+  conversation in History and choose **Share as subtitles (.srt)**. On
+  smaller Android screens, look under **More**.
 - **Earlier lines were saved. Tap to read them** (shurot mukdamot yoter
   nishmeru). The caption screen keeps the newest 300 lines. Tap the note
   to read older lines in History. If saving was off or failed, the note
