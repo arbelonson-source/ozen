@@ -403,8 +403,10 @@ data class StarredLine(
     val utcOffsetSeconds: Int? = null,
     /** See [TranscriptSessionRecord.timeZoneId]. */
     val timeZoneId: String? = null,
+    val fromRecording: Boolean = false,
 ) {
     val id: UUID get() = segment.id
+    val recordingPosition: Double? get() = if (fromRecording) segment.startTimestamp - sessionStartedAt else null
 
     /** See [TranscriptSessionRecord.utcOffsetSeconds]. */
     fun utcOffsetSeconds(at: Double): Int? = TranscriptSessionRecord.zoneOffset(timeZoneId, at) ?: utcOffsetSeconds
@@ -1242,7 +1244,7 @@ class TranscriptHistoryStore(
             .flatMap { record ->
                 record.segments
                     .filter { it.isStarred }
-                    .map { StarredLine(record.id, record.startedAt, it, record.title, record.engine, record.modelVariant, record.languageCode, record.utcOffsetSeconds, record.timeZoneId) }
+                    .map { StarredLine(record.id, record.startedAt, it, record.title, record.engine, record.modelVariant, record.languageCode, record.utcOffsetSeconds, record.timeZoneId, record.fromRecording) }
             }
 
     /**
@@ -2240,7 +2242,8 @@ class TranscriptHistoryStore(
                     block = arrayListOf(namedHeading(line.sessionTitle, date) ?: date)
                     currentSession = line.sessionID
                 }
-                val time = formattedClockTime(line.segment.startTimestamp, line.utcOffsetSeconds(line.segment.startTimestamp) ?: utcOffsetAt(line.segment.startTimestamp))
+                val time = line.recordingPosition?.let(TranscriptFormats::clock)
+                    ?: formattedClockTime(line.segment.startTimestamp, line.utcOffsetSeconds(line.segment.startTimestamp) ?: utcOffsetAt(line.segment.startTimestamp))
                 val said = CaptionLayout.isolatingNumbers(line.segment.text)
                 val warning = if (marksUncertain && line.isUncertain) tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") else ""
                 val name = line.segment.speakerName?.takeUnless { TranscriptSessionSummary.isGenericLabel(it) }

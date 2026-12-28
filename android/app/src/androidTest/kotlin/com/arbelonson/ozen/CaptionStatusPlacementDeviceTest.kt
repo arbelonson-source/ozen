@@ -112,8 +112,16 @@ class CaptionStatusPlacementDeviceTest {
         val minimum = with(compose.density) { 48.dp.roundToPx() }
         assertEquals(5, before.size)
         assertTrue("a touch target shrank below 48 dp: $before", before.all { it.width >= minimum && it.height >= minimum })
-        compose.onNodeWithText(tr("להגיד", "Say")).performClick()
-        compose.onNodeWithText(tr("עצירה", "Stop")).assertIsDisplayed()
+        val say = tr("להגיד", "Say")
+        val stop = tr("עצירה", "Stop")
+        compose.onNodeWithText(stop).assertDoesNotExist()
+        compose.onNodeWithText(say).performClick()
+        compose.onNodeWithText(stop).assertIsDisplayed()
+        compose.onNodeWithText(say).assertDoesNotExist()
+        assertEquals(before, bounds())
+        compose.onNodeWithText(stop).performClick()
+        compose.onNodeWithText(say).assertIsDisplayed()
+        compose.onNodeWithText(stop).assertDoesNotExist()
         assertEquals(before, bounds())
     }
 }

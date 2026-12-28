@@ -123,9 +123,12 @@ class LargestTextDeviceTest {
                 HistoryScreen(app.captions.savedConversations, true, settings.historyRetention, false, false, captionSize = settings.display.fontSize, onClose = {}, languageCode = "en")
             }
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Search what was said").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Search what was said").performTextInput("dentist")
-            compose.waitUntil(5_000) { compose.onAllNodesWithText("Remember the dentist, line 10", substring = true).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Remember the dentist, line 10", substring = true).performClick()
+            val field = compose.onNodeWithText("Search what was said")
+            field.performTextInput("dentist")
+            field.performImeAction()
+            val result = hasText("Remember the dentist, line 10", substring = true)
+            compose.waitUntil(5_000) { compose.onAllNodes(result).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(result).performScrollTo().assertIsDisplayed().performClick()
             val first = hasContentDescription("Remember the dentist, line 10", substring = true)
             compose.waitUntil(5_000) { compose.onAllNodes(first).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
             compose.onNode(first).assertWhollyOnScreen()

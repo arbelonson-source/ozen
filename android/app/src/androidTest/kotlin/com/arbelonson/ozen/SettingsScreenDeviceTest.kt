@@ -1141,6 +1141,9 @@ class SettingsScreenDeviceTest {
         assertReadableOnWhite("No answer from the computer")
     }
 
+    private fun vocabularyField() =
+        compose.onNode(hasSetTextAction() and hasText("Name or word") and hasImeAction(ImeAction.Done))
+
     @Test
     fun namesAndWordsAreAddedFirstListedOnceAndDeletedInSettings() {
         app.settings.change { it.vocabulary = emptyList() }
@@ -1149,7 +1152,7 @@ class SettingsScreenDeviceTest {
         compose.onNode(hasText("Names and special words") and hasText("Empty")).assertExists()
         compose.onNodeWithText("Names and special words").performClick()
         compose.onNodeWithText("No names yet").assertExists()
-        val field = compose.onNode(hasSetTextAction() and hasImeAction(ImeAction.Done))
+        val field = vocabularyField()
         field.performTextInput("Shira")
         compose.onNodeWithText("Add").performClick()
         compose.waitUntil(5_000) { app.settings.current.value.vocabulary == listOf("Shira") }
@@ -1508,7 +1511,7 @@ class SettingsScreenDeviceTest {
             while (tests().isEmpty() && System.currentTimeMillis() < until) Thread.sleep(100)
             val posted = tests().single().notification
             assertEquals("Test: doorbell", posted.extras.getString(Notification.EXTRA_TITLE))
-            assertEquals(AlertNotifier.CHANNEL_ID, posted.channelId)
+            assertEquals(AlertNotifier.IMPORTANT_SOUNDS_CHANNEL_ID, posted.channelId)
 
             compose.onNode(hasText("Alert on phone when the screen is off") and isToggleable()).performScrollTo().performClick()
             compose.waitUntil(5_000) { !app.settings.current.value.notifyWhenInBackground }
@@ -1539,13 +1542,28 @@ class SettingsScreenDeviceTest {
         }
     }
 
+    private fun visitNotificationSettings(change: () -> Unit) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
+            .bufferedReader().use { it.readText() }
+
+        compose.onNodeWithText("Open the phone’s settings").performScrollTo().performClick()
+        // WindowManager can already show Settings while the input dispatcher still drops Back.
+        var focused = ""
+        val ready = within(10_000) {
+            focused = automation.inputWindow()
+            "AppNotificationSettingsActivity" in focused
+        }
+        assertTrue("Expected notification settings to receive Back, focused window was $focused", ready)
+        change()
+        shell("input keyevent KEYCODE_BACK")
+        compose.waitUntil(10_000) {
+            compose.activityRule.scenario.state == Lifecycle.State.RESUMED && compose.runOnUiThread { compose.activity.hasWindowFocus() }
+        }
+    }
+
     @Test
     fun notificationsTurnedOffInThePhoneAreSaidLeadToItsSettingsAndAreCheckedAgainOnReturn() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val shell = { command: String ->
-            ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
-        }
-        val focused = { shell("dumpsys window").lineSequence().firstOrNull { "mCurrentFocus" in it }.orEmpty() }
         val allowedBefore = AlertNotifier.allowed
         val lockScreenBefore = ListeningService.shown
         app.settings.change { it.notifyWhenInBackground = true }
@@ -1555,15 +1573,7 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText(BLOCKED).performScrollTo()
             compose.onNodeWithText("Test that an alert arrives when the phone is locked").assertDoesNotExist()
-            compose.onNodeWithText("Open the phone’s settings").performScrollTo().performClick()
-            val until = System.currentTimeMillis() + 10_000
-            while ("AppNotificationSettingsActivity" !in focused() && System.currentTimeMillis() < until) Thread.sleep(200)
-            assertTrue(focused(), "AppNotificationSettingsActivity" in focused())
-
-            AlertNotifier.allowed = { true }
-            shell("input keyevent KEYCODE_BACK")
-            val back = System.currentTimeMillis() + 10_000
-            while (app.packageName !in focused() && System.currentTimeMillis() < back) Thread.sleep(200)
+            visitNotificationSettings { AlertNotifier.allowed = { true } }
             compose.waitUntil(5_000) { compose.onAllNodesWithText(BLOCKED).fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithText("Test that an alert arrives when the phone is locked").performScrollTo()
         } finally {
@@ -1574,11 +1584,6 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun lockScreenCaptionsSayWhenOzensNotificationsAreOffLeadToTheirSettingsAndAreCheckedAgainOnReturn() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val shell = { command: String ->
-            ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
-        }
-        val focused = { shell("dumpsys window").lineSequence().firstOrNull { "mCurrentFocus" in it }.orEmpty() }
         val allowedBefore = AlertNotifier.allowed
         val shownBefore = ListeningService.shown
         val lockScreenBefore = app.settings.current.value.display.lockScreenCaptions
@@ -1592,16 +1597,9 @@ class SettingsScreenDeviceTest {
             compose.waitUntil(5_000) { compose.onAllNodesWithText(LOCK_SCREEN_BLOCKED).fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithText("Captions on the lock screen too").performClick()
             compose.onNodeWithText(LOCK_SCREEN_BLOCKED).performScrollTo()
-            compose.onNodeWithText("Open the phone’s settings").performScrollTo().performClick()
-            val until = System.currentTimeMillis() + 10_000
-            while ("AppNotificationSettingsActivity" !in focused() && System.currentTimeMillis() < until) Thread.sleep(200)
-            assertTrue(focused(), "AppNotificationSettingsActivity" in focused())
-
-            ListeningService.shown = { true }
-            shell("input keyevent KEYCODE_BACK")
-            val back = System.currentTimeMillis() + 10_000
-            while (app.packageName !in focused() && System.currentTimeMillis() < back) Thread.sleep(200)
+            visitNotificationSettings { ListeningService.shown = { true } }
             compose.waitUntil(5_000) { compose.onAllNodesWithText(LOCK_SCREEN_BLOCKED).fetchSemanticsNodes().isEmpty() }
+            compose.onNode(hasText("Captions on the lock screen too") and isToggleable()).performScrollTo().assertIsOn()
         } finally {
             AlertNotifier.allowed = allowedBefore
             ListeningService.shown = shownBefore
@@ -1616,10 +1614,11 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithText("Names and special words").performScrollTo().performClick()
         compose.onNodeWithText("200 / 200").assertExists()
-        compose.onNode(hasSetTextAction() and hasImeAction(ImeAction.Done)).performTextInput("One more")
+        val field = vocabularyField()
+        field.performTextInput("One more")
         compose.onNodeWithText("The list is full. Delete a word to add another.").assertExists()
         compose.onNodeWithText("Add").assertIsNotEnabled()
-        compose.onNode(hasSetTextAction() and hasImeAction(ImeAction.Done)).performImeAction()
+        field.performImeAction()
         compose.waitForIdle()
         assertEquals(full, app.settings.current.value.vocabulary)
     }

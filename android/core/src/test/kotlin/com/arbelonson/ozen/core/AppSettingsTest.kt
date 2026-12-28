@@ -326,13 +326,15 @@ class AppSettingsTest {
     }
 
     @Test
-    fun `the README's text size range is the one the slider and the pinch allow`() {
+    fun `the README's and the features page's text size range is the one the slider and the pinch allow`() {
         val root = File(System.getProperty("ozen.fixtures")).parentFile.parentFile
         val readme = File(root, "README.md").readText(Charsets.UTF_8)
+        val features = File(root, "docs/features.md").readText(Charsets.UTF_8)
         val low = DisplayPreferences.minimumFontSize.toInt()
         val high = DisplayPreferences.maximumFontSize.toInt()
         assertTrue(readme.contains("Text from $low to $high points"))
-        assertTrue(readme.contains("Text size $low to $high points"))
+        assertTrue(features.contains("text from $low to $high points"))
+        assertTrue(features.contains("Text size $low to $high points"))
     }
 
     @Test

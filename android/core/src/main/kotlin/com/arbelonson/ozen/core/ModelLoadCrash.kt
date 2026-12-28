@@ -14,6 +14,9 @@ object ModelLoadCrash {
 
     fun marker(file: String) = "loading $file"
 
+    fun crashed(marked: String?, current: PhoneModel, starter: PhoneModel?): PhoneModel? =
+        listOfNotNull(current, starter).firstOrNull { marked == marker(it.file) }
+
     fun offer(marked: String?, current: PhoneModel, language: UILanguage, totalMemoryBytes: Long?): PhoneModel? =
         if (marked == marker(current.file)) lighter(current, language, totalMemoryBytes) else null
 }

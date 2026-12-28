@@ -33,10 +33,12 @@ internal class LargestTextChecks(private val compose: ComposeTestRule, private v
                 problems += "cut off: \"${wordsOf(node)}\" needs ${layout.size.width}x${layout.size.height} px, shows ${node.size.width}x${node.size.height}, ${layout.lineCount} lines"
             }
         }
-        for ((i, a) in texts.withIndex()) for (b in texts.drop(i + 1)) {
-            val across = minOf(a.boundsInRoot.right, b.boundsInRoot.right) - maxOf(a.boundsInRoot.left, b.boundsInRoot.left)
-            val down = minOf(a.boundsInRoot.bottom, b.boundsInRoot.bottom) - maxOf(a.boundsInRoot.top, b.boundsInRoot.top)
-            if (across >= 2f && down >= 2f) problems += "overlap: \"${wordsOf(a)}\" at ${a.boundsInRoot} and \"${wordsOf(b)}\" at ${b.boundsInRoot}"
+        for (window in texts.groupBy { it.root }.values) {
+            for ((i, a) in window.withIndex()) for (b in window.drop(i + 1)) {
+                val across = minOf(a.boundsInRoot.right, b.boundsInRoot.right) - maxOf(a.boundsInRoot.left, b.boundsInRoot.left)
+                val down = minOf(a.boundsInRoot.bottom, b.boundsInRoot.bottom) - maxOf(a.boundsInRoot.top, b.boundsInRoot.top)
+                if (across >= 2f && down >= 2f) problems += "overlap: \"${wordsOf(a)}\" at ${a.boundsInRoot} and \"${wordsOf(b)}\" at ${b.boundsInRoot}"
+            }
         }
         assertTrue("$where: ${problems.joinToString("; ")}", problems.isEmpty())
     }

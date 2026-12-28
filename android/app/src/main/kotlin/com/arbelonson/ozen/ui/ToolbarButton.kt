@@ -28,7 +28,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -49,6 +51,7 @@ fun ToolbarButton(
     selected: Boolean = false,
     enabled: Boolean = true,
     compact: Boolean = false,
+    alternateLabel: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val target = if (selected) 1f else 0f
@@ -87,8 +90,10 @@ fun ToolbarButton(
             Icon(icon, contentDescription = null, modifier = Modifier.size(if (compact) 20.dp else 24.dp), tint = iconColor)
         }
         val style = MaterialTheme.typography.labelMedium
-        Text(
-            label,
+        @Composable
+        fun Label(text: String, labelModifier: Modifier) = Text(
+            text,
+            modifier = labelModifier,
             style = style,
             color = if (enabled) lerp(colors.onSurface, colors.primary, progress) else colors.onSurface.copy(alpha = 0.68f),
             textAlign = TextAlign.Center,
@@ -96,6 +101,22 @@ fun ToolbarButton(
             overflow = TextOverflow.Ellipsis,
             autoSize = if (style.fontSize > ToolbarLabelMinimum) TextAutoSize.StepBased(minFontSize = ToolbarLabelMinimum, maxFontSize = style.fontSize) else null,
         )
+        if (alternateLabel == null) {
+            Label(label, Modifier)
+        } else {
+            // Auto-sizing can give the two labels different line heights.
+            // Measure both at the actual slot width, but only place the active one.
+            Layout(content = {
+                Label(label, Modifier)
+                Label(alternateLabel, Modifier.clearAndSetSemantics {})
+            }) { (active, alternate), constraints ->
+                val visible = active.measure(constraints)
+                val height = maxOf(visible.height, alternate.measure(constraints).height)
+                layout(visible.width, height) {
+                    visible.placeRelative(0, (height - visible.height) / 2)
+                }
+            }
+        }
     }
 }
 

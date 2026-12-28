@@ -57,20 +57,18 @@ class EmbeddingClusterer(
      * and used to open a "new speaker" every time it did (twelve of them
      * from one person). A doubtful window is held, counted with the nearest
      * voice, and only opens a speaker if the very next window agrees with it.
-     * At 0.25, a voice close to the phone still scored under it often
-     * enough to open speakers who weren't there; at 0.40, across 36 recorded
-     * conversations, a speaker more than the truth fell from 1.7 to 1.4 per
-     * conversation up close and from 0.34 to 0.12 across a room, with
-     * labels right at least as often.
+     * Measured on three recorded meetings of four people each (AMI corpus,
+     * one table microphone): at 0.20 it opened 8 to 16 speakers and gave
+     * 91.6% of windows to the right person; at 0.40, 5 to 7 speakers and
+     * 93.7%.
      */
     var newSpeakerMargin: Float = 0.40f
 
     /**
      * The same, when the nearest voice is a known person. A doubtful window
-     * counted with them shows their name, not just a number: at 0.40 here
-     * too, in 600 simulated families (four people enrolled, two guests, 60
-     * lines each), a guest's line carried a family name 24.9% of the time
-     * instead of 22.9%.
+     * counted with them shows their name, not just a number, so fewer
+     * windows count as doubtful here: a guest gets a number of their own
+     * sooner instead of a family name.
      */
     var namedSpeakerMargin: Float = 0.25f
 

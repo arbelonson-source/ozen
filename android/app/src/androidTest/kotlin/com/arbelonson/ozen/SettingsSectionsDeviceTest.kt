@@ -89,9 +89,14 @@ class SettingsSectionsDeviceTest {
             val menu = compose.onNodeWithText("Settings sections")
             menu.performSemanticsAction(SemanticsActions.RequestFocus)
             menu.assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
-            val item = compose.onNode(hasText("Maintenance") and hasClickAction())
+            val choice = hasText("Maintenance") and hasClickAction()
+            val item = compose.onNode(choice)
             item.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
             item.assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(choice).fetchSemanticsNodes().isEmpty() &&
+                    compose.runOnUiThread { compose.activity.hasWindowFocus() }
+            }
             val first = compose.onNodeWithText("Diagnostics")
             first.assertIsDisplayed().assertIsFocused()
             compose.runOnIdle { focus.moveFocus(FocusDirection.Previous) }

@@ -165,7 +165,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -177,6 +176,8 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -724,6 +725,7 @@ private fun CaptionThemeChoice(
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
+    val name = CaptionTheme.name(theme)
     val selected = display.theme == theme
     val amount by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
@@ -740,9 +742,10 @@ private fun CaptionThemeChoice(
         modifier.clip(shape)
             .background(lerp(scheme.surfaceContainer, scheme.primaryContainer, amount))
             .border((1f + 2f * amount).dp, lerp(scheme.outlineVariant, scheme.primary, amount), shape)
-            .selectable(selected, role = Role.RadioButton, onClick = onClick),
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .clearAndSetSemantics { text = AnnotatedString(name) },
     ) {
-        Column(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
+        Column(Modifier.fillMaxWidth()) {
             Text(
                 tr("היום", "Today"),
                 modifier = Modifier.fillMaxWidth().background(look.background).padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
@@ -773,7 +776,7 @@ private fun CaptionThemeChoice(
             horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
         ) {
             Text(
-                CaptionTheme.name(theme),
+                name,
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
                 modifier = Modifier.weight(1f),
@@ -958,7 +961,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
     var confirmingDelete by rememberSaveable { mutableStateOf(false) }
     var askingConsent by rememberSaveable { mutableStateOf(false) }
     val refused = keyCheck?.refusesKey == true
-    val links = LocalUriHandler.current
+    val openExternal = rememberOpenExternal()
     LaunchedEffect(service) { engineSettings.checkSavedKeyIfUnchecked() }
     val saveNow = {
         if (draft.isNotBlank()) {
@@ -999,7 +1002,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextButton(onClick = { runCatching { links.openUri(service.keyPage) } }) {
+                    TextButton(onClick = { openExternal(service.keyPage) }) {
                         Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.padding(end = OzenSpacing.Unit))
                         Text(tr("פתיחת האתר של %1", "Open the %1 website", listOf(service.displayName)))
                     }
@@ -1887,7 +1890,7 @@ private fun languageName(language: AppLanguage): String =
 @Composable
 private fun AboutSection(onSupport: () -> Unit) {
     val context = LocalContext.current
-    val uris = LocalUriHandler.current
+    val openExternal = rememberOpenExternal()
     SectionHeader(tr("אודות", "About"))
     SettingsGroup(dividerInset = 56.dp) {
         item { AboutRow(tr("נוצר על ידי", "Made by"), "Arbel", Icons.Rounded.Person) }
@@ -1897,7 +1900,7 @@ private fun AboutSection(onSupport: () -> Unit) {
             SettingRow(
                 tr("מדיניות הפרטיות", "Privacy policy"),
                 icon = Icons.Rounded.PrivacyTip,
-                onClick = { uris.openUri(privacyPolicyUrl(Localization.language)) },
+                onClick = { openExternal(privacyPolicyUrl(Localization.language)) },
                 trailing = { OpensOutside() },
             )
         }
@@ -1905,7 +1908,7 @@ private fun AboutSection(onSupport: () -> Unit) {
             SettingRow(
                 tr("קוד המקור ב־GitHub", "Source code on GitHub"),
                 icon = Icons.Rounded.Code,
-                onClick = { uris.openUri(SOURCE_CODE) },
+                onClick = { openExternal(SOURCE_CODE) },
                 trailing = { OpensOutside() },
             )
         }
@@ -1913,7 +1916,7 @@ private fun AboutSection(onSupport: () -> Unit) {
             SettingRow(
                 tr("whisper.cpp (MIT) — מנוע Whisper", "whisper.cpp (MIT) — Whisper engine"),
                 icon = Icons.Rounded.Memory,
-                onClick = { uris.openUri(WHISPER_ENGINE) },
+                onClick = { openExternal(WHISPER_ENGINE) },
                 trailing = { OpensOutside() },
             )
         }
@@ -2132,7 +2135,7 @@ internal fun Warning(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 internal fun HomeComputerOutOfDateNote() {
-    val uris = LocalUriHandler.current
+    val openExternal = rememberOpenExternal()
     SettingsGroup {
         item {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
@@ -2146,7 +2149,7 @@ internal fun HomeComputerOutOfDateNote() {
                         Text(HomeServerUpdateNotice.detail(), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                TonalButton(HomeServerUpdateNotice.helpButton(), onClick = { runCatching { uris.openUri(HomeServerUpdateNotice.HELP_URL) } }, modifier = Modifier.fillMaxWidth())
+                TonalButton(HomeServerUpdateNotice.helpButton(), onClick = { openExternal(HomeServerUpdateNotice.HELP_URL) }, modifier = Modifier.fillMaxWidth())
             }
         }
     }

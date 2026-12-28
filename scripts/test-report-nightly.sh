@@ -59,7 +59,14 @@ echo '<html>' > "$tmp/jobs"
 report cancelled
 said "issue comment 7 --body Did not pass: $url" "a failure described in something other than JSON"
 
-green="Green again: every iPhone test passed in $url"
+job '"conclusion":"cancelled"'
+report cancelled
+said "issue comment 7 --body Did not pass: $url" "incomplete job details cannot establish that no runner was assigned"
+job '"runner_id":0,"steps":[]'
+report cancelled FAKE_API_EXIT=1
+said "issue comment 7 --body Did not pass: $url" "a failed request cannot establish that no runner was assigned"
+
+green="Green again. The nightly iPhone checks passed in $url"
 echo '{"comments":[{"body":"Green again: old"},{"body":"Did not pass: x"}]}' > "$tmp/comments"
 echo "[$FAILED,$OTHER,$NO_MAC]" > "$tmp/issues"
 report success
@@ -80,7 +87,7 @@ android failure
 said "issue comment 4 --body Did not pass: $url (stopped at: Count the tests that ran)" "a failed Android night beside the iPhone's issue"
 echo '{"comments":[]}' > "$tmp/comments"
 android success
-said "issue comment 4 --body Green again: every Android device test passed in $url" "a green Android night beside the iPhone's issue"
+said "issue comment 4 --body Green again. The nightly Android device checks passed in $url" "a green Android night beside the iPhone's issue"
 
 workflows="$here/../.github/workflows"
 for f in ci android-device-tests; do

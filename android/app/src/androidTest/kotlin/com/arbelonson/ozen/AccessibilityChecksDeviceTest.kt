@@ -2,9 +2,11 @@ package com.arbelonson.ozen
 
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -160,7 +163,13 @@ class AccessibilityChecksDeviceTest {
         waitFor("Nice weather we are having")
         compose.onNodeWithText("Nice weather we are having", substring = true).performClick()
         waitFor("Numbers mentioned")
-        assertFingerBig("the numbers mentioned row", hasText("Come back at 10:30", substring = true) and hasClickAction())
+        val heading = compose.onNodeWithText("Numbers mentioned")
+        if (heading.fetchSemanticsNode().config.getOrNull(SemanticsActions.Expand) != null) {
+            heading.performSemanticsAction(SemanticsActions.Expand)
+        }
+        val shortcut = hasTestTag("history-number-shortcut") and hasText("Come back at 10:30", substring = true) and hasClickAction()
+        compose.onNode(shortcut).performScrollTo().assertIsDisplayed()
+        assertFingerBig("the numbers mentioned row", shortcut)
     }
 
     @Test

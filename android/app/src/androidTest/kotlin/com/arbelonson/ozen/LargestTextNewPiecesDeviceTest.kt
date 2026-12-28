@@ -305,6 +305,9 @@ class LargestTextNewPiecesDeviceTest {
             inEnglishAndHebrew {
                 click(tr("היסטוריה", "History"))
                 click(title, substring = true)
+                val more = tr("עוד", "More")
+                reach(more)
+                click(more)
                 reach(tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"))
                 checks.assertNothingCutOrOverlapping("the conversation actions in $prefix")
                 checks.assertEveryControlIsAFingerBig("the conversation actions in $prefix")

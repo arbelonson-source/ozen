@@ -12,15 +12,15 @@ if [ "$RESULT" = success ]; then
     number=$(open "$title")
     [ -n "$number" ] || continue
     last=$(gh issue view "$number" --json comments | jq -r '.comments[-1].body // ""')
-    [[ "$last" == "Green again"* ]] || gh issue comment "$number" --body "Green again: every $TESTS test passed in $RUN"
+    [[ "$last" == "Green again"* ]] || gh issue comment "$number" --body "Green again. The nightly $TESTS checks passed in $RUN"
   done
   exit 0
 fi
 
-jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" || true)
+jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100") || jobs=
 why=$(jq -r --arg job "$JOB" '
   [.jobs[] | select(.name == $job)] | if length != 1 then "unknown" else .[0]
-    | if (.steps | length) == 0 and (.runner_id // 0) == 0 then "no machine"
+    | if .steps == [] and .runner_id == 0 then "no machine"
       else [.steps[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .name] | join(", ") end
   end' <<< "$jobs" 2> /dev/null || true)
 

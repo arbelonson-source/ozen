@@ -73,6 +73,10 @@ class SettingsReadingDeviceTest {
         val before = app.settings.current.value.display.theme
         try {
             compose.onNodeWithText(tr("הגדרות", "Settings")).performClick()
+            for (theme in DisplayPreferences.Theme.entries) {
+                val tile = compose.onNode(hasText(CaptionTheme.name(theme)) and hasClickAction(), useUnmergedTree = true)
+                if (theme == before) tile.assertIsSelected() else tile.assertIsNotSelected()
+            }
             val matchPhone = DisplayPreferences.Theme.MatchPhone
             val phone = compose.onNodeWithText(CaptionTheme.name(matchPhone))
             val pixels = phone.performScrollTo().captureToImage().toPixelMap()

@@ -45,6 +45,15 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
     {"type": "text", "utterance": 7, "text": "...", "final": false,
      "confidence": 0.93, "end_s": 12.4,
      "segments": [{"text": "...", "no_speech": 0.02, "logprob": -0.3, "compression": 1.4}]}
+    {"type": "skipped", "seconds": 95, "end_s": 102.0}
+      This computer transcribes slower than people talk, and that much
+      unread speech (by the energy detector) was skipped by `end_s`. A line
+      still changing on the phone gets its final right after this, with the
+      words it showed, and the next words come under a new number.
+    {"type": "behind", "seconds": 24}
+      That much speech waits unread, sent from 20 s up and again when it
+      changes; 0 once it has caught up.
+      A phone from before these two ignores them.
   `end_s` is where in the session's audio the pass ended, in seconds, so
   a client can measure how long after the words were said they arrived.
   `segments` is every piece of the pass with Whisper's own numbers, so the
@@ -811,6 +820,11 @@ class Session:
     # so the next pass still gets a whole window of the newest speech.
     max_backlog = 120.0
     backlog_target = 30.0
+    # Speech not read yet from which the phone is told, and below which it is
+    # told that it is over. A pass on a card that keeps up takes a second.
+    behind_from = 20.0
+    behind_until = 10.0
+    behind_step = 5.0
 
     def __init__(self, ws, transcriber, language, vocabulary, live_interval, enhancer=None, beam=None):
         self.ws = ws
@@ -848,6 +862,14 @@ class Session:
         # the audio that piled up past the pause while the GPU was busy.
         self.final_lag_seconds = []
         self.skipped_samples = 0
+        # Absolute ends of detected blocks still in buf, so a skip can
+        # count speech without running the detector over the backlog again.
+        self.speech_blocks = []
+        # The last frame of a line still changing on the phone's screen, and
+        # where in buf the pass behind it ended.
+        self.live_frame = None
+        self.live_read = 0
+        self.behind_told = 0
 
     def decode(self, pcm16: bytes):
         # A frame cut mid-sample (the phone always sends whole ones) loses
@@ -877,6 +899,7 @@ class Session:
                     self.pauses.append(self.last_speech_end)
                 self.last_speech_end = start + i + DETECTOR_BLOCK
                 self.detector_speech_end = self.offset + self.last_speech_end
+                self.speech_blocks.append(self.detector_speech_end)
         self.unread = self.unread[whole:].copy()
         self.changed.set()
 
@@ -900,11 +923,49 @@ class Session:
                     "present (%.0f s skipped in this session so far)", drop / RATE, self.skipped_samples / RATE)
         return drop
 
+    async def end_skipped_line(self, dropped):
+        """Tells the phone what `skip_backlog` dropped, and ends the line on
+        its screen: carried on under the same number, its words were
+        replaced with words from two minutes later. In that order, so a
+        phone can mark the line as cut before its final settles it."""
+        unread = self.offset - dropped + min(self.live_read, dropped)
+        speech = sum(max(0, min(end, self.offset) - max(end - DETECTOR_BLOCK, unread))
+                     for end in self.speech_blocks)
+        self.speech_blocks = [end for end in self.speech_blocks if end > self.offset]
+        await self.ws.send(json.dumps({"type": "skipped", "seconds": round(speech / RATE),
+                                       "end_s": round(self.offset / RATE, 3)}))
+        if self.live_frame is not None:
+            self.remember(self.live_frame["text"])
+            await self.ws.send(json.dumps({**self.live_frame, "final": True}, ensure_ascii=False))
+            self.utterance += 1
+            self.live_frame = None
+        self.live_read = 0
+
+    async def tell_if_behind(self):
+        """Counts from the last pass, and only speech: a long line someone is
+        still saying is read again and again, and is not late."""
+        read = self.samples_at_last_pass
+        speaking = self.last_speech_end is not None and self.last_speech_end > read
+        waiting = (len(self.buf) - read) / RATE if speaking else 0.0
+        if waiting >= self.behind_from or (self.behind_told and waiting >= self.behind_until):
+            if self.behind_told and abs(waiting - self.behind_told) < self.behind_step:
+                return
+            self.behind_told = round(waiting)
+        elif self.behind_told:
+            self.behind_told = 0
+        else:
+            return
+        await self.ws.send(json.dumps({"type": "behind", "seconds": self.behind_told}))
+
     def names(self):
         return front_terms(self.vocabulary, self.t.count_tokens, NAMES_TOKENS) if self.vocabulary else []
 
     def hotwords(self):
         return ", ".join(self.names()) or None
+
+    def remember(self, text):
+        if text:
+            self.previous_text = (self.previous_text + " " + text).strip()[-400:]
 
     def prompt(self):
         parts = []
@@ -947,7 +1008,10 @@ class Session:
             # Cleared before looking, so audio that lands between the look
             # and the wait still wakes it.
             self.changed.clear()
-            self.skip_backlog()
+            skipped = self.skip_backlog()
+            if skipped:
+                await self.end_skipped_line(skipped)
+            await self.tell_if_behind()
             total = len(self.buf)
             end_speech = self.last_speech_end
             if end_speech is None:
@@ -1025,24 +1089,27 @@ class Session:
             # something: the phone filters the segments itself, and keeps a
             # sentence said twice that the compression check here drops.
             if text or pieces or final:
-                await self.ws.send(json.dumps({
+                frame = {
                     "type": "text", "utterance": self.utterance, "text": text,
                     "final": final, "confidence": confidence, "segments": pieces,
-                    "end_s": round((self.offset + len(window)) / R, 3)}, ensure_ascii=False))
+                    "end_s": round((self.offset + len(window)) / R, 3)}
+                await self.ws.send(json.dumps(frame, ensure_ascii=False))
+                self.live_frame = None if final else frame
+            self.live_read = 0 if final else len(window)
             if final:
-                if text:
-                    self.previous_text = (self.previous_text + " " + text).strip()[-400:]
+                self.remember(text)
                 used = len(window)
                 self.buf = self.buf[used:]
                 self.offset += used
+                self.speech_blocks = [end for end in self.speech_blocks if end > self.offset]
                 if self.last_speech_end is not None:
                     self.last_speech_end = self.last_speech_end - used if self.last_speech_end > used else None
                 self.pauses = [at - used for at in self.pauses if at > used]
                 self.utterance += 1
                 self.samples_at_last_pass = 0
                 self.speech_end_at_last_pass = None
-                if self.finished and len(self.buf) == 0:
-                    return
+                # Let the next look report that we caught up, even after
+                # the last pass of a finished session.
 
     def summary(self):
         minutes = (self.offset + len(self.buf)) / RATE / 60

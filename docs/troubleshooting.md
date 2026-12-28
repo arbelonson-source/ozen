@@ -81,7 +81,9 @@ running. Check the second line to see which engine is handling them.
 | "Listening · The model is ready, captions continue with it" | The model took over from the built-in recognition. It shows for a few seconds. | Nothing. |
 | "Listening · Over cellular data" (iPhone) or “Listening · Over mobile data” (Android) | The cloud service or home computer is using a connection that may count against your data plan. | Allow about 120 MB per hour for the home computer. Switch to Wi-Fi or a downloaded phone model to limit usage. See [cloud data use](cloud-services.md) and [the home computer guide](home-computer.md). |
 | "Listening for sounds only" | Captions are off, but the phone still listens for the doorbell, alarms and the like. | Tap it to bring the captions back. |
-| “Sound alerts paused for a call” (Android) | Captions are off, and a phone call has the microphone. | Nothing. Sound alerts continue by themselves when the call ends. |
+| “Sound alerts are starting again” (Android) | Captions are off, and the microphone stopped. Until it is back, a doorbell or a smoke alarm is not heard. | Usually nothing: Ozen opens the microphone again by itself. If the line stays, check the microphone. |
+| “Sound alerts aren’t working” (Android) | Captions are off, and the microphone sends only silence, or sounds can't be recognized right now. | Do not count on sound alerts meanwhile. Check that the microphone is connected and that no other app or phone setting blocks it. Ozen keeps trying. |
+| “Sound alerts paused for a call or another app” (Android) | Captions are off, and a phone call or another app has the microphone. | Nothing. Sound alerts continue by themselves once the microphone is free. |
 | "Transcription stopped" | The speech engine ended by itself. Ozen usually tries again on its own. | If the line stays, tap it to continue. If it keeps coming back, send the report (above). |
 | "Paused" (mushhe) | Paused by a tap. | Tap it to continue. |
 | "The phone is talking" (ha-telefon medaber) | Captions pause while the phone reads a reply aloud. | Wait for captions to resume or tap to stop the voice. |
@@ -348,8 +350,9 @@ actual doorbell separately to check recognition.
   Replace a bottom control with Ozen. Starting from the locked phone
   requires unlocking it.
 - **The screen turned off while listening.** After fifteen minutes with
-  nothing said, the phone locks as usual, even if you chose to keep it
-  awake during speech. Unlock to read and check the status.
+  nothing said, the phone locks as usual on battery. Unlock to read and
+  check the status. On a charger the screen stays on through long pauses
+  if **Screen doesn’t turn off while listening** is on in Settings.
 - **A saved conversation appears after an interruption.** A card says
   “The conversation from … minutes ago was saved” (ha-sicha mi-lifnei …
   dakot). Tap the card to read what Ozen saved. If it keeps happening,

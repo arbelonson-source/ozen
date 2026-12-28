@@ -327,6 +327,32 @@ class OnboardingDeviceTest {
     }
 
     @Test
+    fun activatingNextInKeyboardModeReachesEveryPageAndKeepsTheDraftName() {
+        fun inTouchMode() = compose.runOnUiThread { compose.activity.window.decorView.isInTouchMode }
+        val before = inTouchMode()
+        try {
+            instrumentation.setInTouchMode(false)
+            compose.waitUntil(5_000) { !inTouchMode() }
+            compose.onNodeWithContentDescription("1 of 7").assertIsDisplayed()
+            for (page in 2..7) {
+                if (page == 7) {
+                    compose.onNodeWithText("Your name").performTextInput("Dana")
+                    assertTrue(alerts().isEmpty())
+                }
+                assertFalse(inTouchMode())
+                compose.onNodeWithText("Next").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+                compose.onNodeWithContentDescription("$page of 7").assertIsDisplayed()
+            }
+            assertEquals(listOf("Dana"), alerts())
+            assertEquals("Dana", app.settings.current.value.vocabulary.first())
+            compose.onNodeWithText("Start").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(5_000) { app.settings.current.value.hasCompletedOnboarding }
+        } finally {
+            instrumentation.setInTouchMode(before)
+        }
+    }
+
+    @Test
     fun aFirstLaunchWalksThroughTheIPhonesPagesKeepsHerNameAndStartBeginsTheCaptions() {
         compose.onNodeWithText("Live captions for conversation.").assertExists()
         compose.onNodeWithText("By default it all happens on the phone.").assertExists()
@@ -355,7 +381,21 @@ class OnboardingDeviceTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Already on the list"))
         compose.onNodeWithText("✓ The phone will vibrate for: Grandma").performScrollTo().assertExists()
         compose.onNodeWithText("Your name").performScrollTo().performTextInput("Dana")
-        compose.onNodeWithText("Next").performClick()
+        compose.onNode(hasSetTextAction() and hasText("Dana")).assertExists()
+        // The keyboard moves Next as it opens. Tap it above the keyboard, with the draft still in the field.
+        val view = compose.activity.window.decorView
+        fun keyboardHeight() = compose.runOnUiThread {
+            ViewCompat.getRootWindowInsets(view)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: -1
+        }
+        val next = compose.onNodeWithText("Next")
+        compose.waitUntil(5_000) {
+            val keyboard = keyboardHeight()
+            keyboard > 0 && next.fetchSemanticsNode().boundsInWindow.bottom <= view.height - keyboard
+        }
+        assertEquals(listOf("סבתא"), alerts())
+        next.assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("7 of 7").assertIsDisplayed()
+        compose.waitUntil(5_000) { keyboardHeight() == 0 }
         compose.waitUntil(5_000) { alerts() == listOf("סבתא", "Dana") }
         assertEquals("Dana", app.settings.current.value.vocabulary.first())
         assertFalse("סבתא" in app.settings.current.value.vocabulary)
@@ -678,7 +718,7 @@ class OnboardingDeviceTest {
         showTheWalkthroughWith(models, microphone = true)
         repeat(6) { compose.onNodeWithText("Next").performClick() }
         compose.onNodeWithText("Ready").assertExists()
-        compose.onNode(hasText("Ozen Turbo Hebrew") and hasText("Already on the phone")).assertExists()
+        compose.onNode(hasText("The speech model") and hasText("Ozen Turbo Hebrew") and hasText("Already on the phone")).assertExists()
         compose.onNodeWithText("Selected · downloads when captions start").assertDoesNotExist()
         compose.onNodeWithText("Download of", substring = true).assertDoesNotExist()
     }
@@ -918,7 +958,9 @@ class OnboardingDeviceTest {
     private fun assertDownloadSummary(model: String, bytes: Long = 574_041_195) {
         compose.onNodeWithText("Almost ready").assertExists()
         compose.onNodeWithText("Ready").assertDoesNotExist()
-        compose.onNode(hasText(model) and hasText("Download of ${ByteSize.text(bytes)}")).assertExists()
+        // The pager can retain the picker, whose selected button also has the model and size.
+        compose.onNode(hasText("The speech model") and hasText(model) and hasText("Download of ${ByteSize.text(bytes)}"))
+            .assert(hasText("Selected · downloads when captions start"))
         compose.onNodeWithText("Selected · downloads when captions start").assertExists()
         compose.onNodeWithText("It can take a few minutes", substring = true).assertExists()
         compose.onNodeWithText("starts instantly", substring = true).assertDoesNotExist()

@@ -571,8 +571,12 @@ class StrictModeSessionDeviceTest {
 
     // Back pressed before the slow sheet has a window makes Android call it frozen, and that box then covers every later screen.
     private fun backFromTheShareSheet() {
-        waitFor(60, "share sheet") { automation.rootInActiveWindow?.packageName?.let { it != app.packageName } == true }
+        waitFor(60, "share sheet with input focus") {
+            val owner = automation.rootInActiveWindow?.packageName?.toString()
+            !owner.isNullOrEmpty() && owner != app.packageName && owner in automation.inputWindow()
+        }
         back()
+        waitFor(30, "Ozen after the share sheet") { app.packageName in automation.inputWindow() }
     }
 
     private fun shell(command: String) {

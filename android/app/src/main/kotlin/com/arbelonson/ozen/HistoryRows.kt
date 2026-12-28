@@ -177,7 +177,9 @@ data class SavedLine(
         ): SavedLine {
             val segment = line.segment
             val language = line.languageCode(languageCode)
-            val time = clockTime(segment.startTimestamp, ownZone(line.utcOffsetSeconds, zone, line.timeZoneId))
+            val time = line.recordingPosition?.let(TranscriptFormats::clock)
+                ?: clockTime(segment.startTimestamp, ownZone(line.utcOffsetSeconds, zone, line.timeZoneId))
+            val spokenTime = line.recordingPosition?.let { ConversationStats.spokenDuration(it) } ?: time
             val speaker = segment.speakerName?.takeUnless { it.isBlank() || TranscriptSessionSummary.isGenericLabel(it) }
             val unsure = markUncertain && line.isUncertain
             return SavedLine(
@@ -185,7 +187,7 @@ data class SavedLine(
                 time = time,
                 speaker = speaker,
                 text = CaptionLayout.displayText(segment.text, language),
-                spoken = SavedLineSpeech.label(segment.copy(speakerName = speaker, isStarred = false), time, uncertain = unsure),
+                spoken = SavedLineSpeech.label(segment.copy(speakerName = speaker, isStarred = false), spokenTime, uncertain = unsure),
                 starred = true,
                 unsure = unsure,
                 copied = CaptionLayout.copiedText(segment.text),
