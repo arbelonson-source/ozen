@@ -4,7 +4,7 @@ For the person who will use Ozen, and anyone helping to set up the phone.
 
 Get Ozen free from the [App Store](https://apps.apple.com/app/id6821325968)
 for iPhone and iPad (iOS or iPadOS 17 or later), or follow
-[Installing on Android](../README.md#installing-on-android) for 64-bit
+[Installing on Android](install.md#android) for 64-bit
 Android 8 or later. This guide follows [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
 and points out where Android differs from iPhone. See
 [Changes in development](#changes-in-development) for newer screens.
@@ -233,6 +233,9 @@ Settings → Accessibility → Spoken Content → Voices. On Android the screen
 shows the note (for example "No voice for … is installed on this phone, so
 these phrases can't be read aloud.") with an **Open phone settings** button,
 which opens the phone's text-to-speech settings where it can.
+Choose a voice for the language and download its offline data. Ozen
+skips voices that the [speech service](privacy.md#speaking-a-reply-on-android)
+says require a network connection.
 
 **Full screen, big letters** (masach male be-otiyot gdolot) opens a pad that
 fills the whole screen with huge letters. Hand the phone to the other
@@ -255,7 +258,8 @@ Press and hold a caption to open its menu.
   speaker yet, try again after the person has spoken a little longer.
 - **Fix a word** (tikun mila) corrects a finished line. Turn on **Fix it
   every time** if you want Ozen to apply the correction to future matches.
-- **Copy** (ha'atakah) copies the line.
+- **Copy** (ha'atakah) copies the line. On iPhone and iPad, paste it
+  on the same device within ten minutes.
 - **Open the whole conversation, to share or search** appears when a
   saved conversation is available for that line.
 - **Captions not good? Mark a problem** (ha-ktuviyot lo tovot? lesamen
@@ -442,4 +446,4 @@ shows the Android preview.
 - [Privacy](privacy.md) covers saved conversations, audio and sharing.
 - [Troubleshooting](troubleshooting.md) explains the status messages and
   what to do if captions stop.
-- [The README](../README.md) covers the rest of Ozen and how it is built.
+- [All features](features.md) and [build instructions](building.md).

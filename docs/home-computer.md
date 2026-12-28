@@ -32,7 +32,7 @@ more of graphics memory, Windows setup also installs large-v3 for finished
 Hebrew lines and **requires 12 GB free** on first install. On Linux the
 second model is optional. Allow another 1.6 GB for the general model if
 you use other spoken languages. See
-[Home computer requirements](../README.md#home-computer-requirements).
+[Home computer requirements](home-computer-requirements.md).
 
 ## Setting it up on Windows
 

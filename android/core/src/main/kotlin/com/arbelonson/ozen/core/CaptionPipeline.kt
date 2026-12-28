@@ -646,6 +646,26 @@ class CaptionPipeline(
     /** What the screen says: chosen, and not switched off between two tries. */
     val soundsOnlyShown: Boolean get() = soundsOnlyChosen && soundPolicy.preferences.isEnabled
 
+    /**
+     * With [soundsOnlyShown]: the microphone stopped and nothing is heard, so
+     * nobody may be told that sounds are listened for. Not said for the first
+     * retries of a microphone that did deliver, over in a few seconds; true
+     * until it delivers again, not only until it opens. The choice itself stands meanwhile, and with it
+     * the listening service: without that Android takes the microphone away.
+     */
+    val soundsOnlyStartingAgain: Boolean
+        get() = soundsOnlyShown && (soundsOnlyOutLong || (!isListeningForSoundsOnly && otherAppWait.waiting && otherAppWait.attempts > 0))
+
+    private var soundsOnlyOutLong = false
+        set(value) {
+            if (field == value) return
+            field = value
+            onPhaseChange?.invoke(phase)
+        }
+
+    /** What [soundsOnlyChunks] stood at when the microphone was last lost: no more by the next loss, and it opened without ever delivering. */
+    private var soundsOnlyChunksWhenLost = 0
+
     private val soundsOnlyOpening = ArrayList<UUID>()
 
     /**
@@ -1281,6 +1301,7 @@ class CaptionPipeline(
                         EngineUnavailability.Kind.WaitingForWiFi,
                         "cellular or Low Data Mode after: ${why.detail}",
                         pending,
+                        connectionLost = why.connectionLost,
                     )
                 }
             }
@@ -3046,7 +3067,7 @@ class CaptionPipeline(
         // still must not swallow a true final: the words already shown
         // are good, so commit them now instead of leaving the line
         // "still settling" until the stale-commit safety net catches up.
-        if (!silencePhraseGuard.admits(token.copy(text = heardText), now())) {
+        if (!silencePhraseGuard.admits(token.copy(text = heardText), now(), hasPreview = isKnown)) {
             if (token.isFinal) commitWithoutNewWords(token.utteranceID)
             return
         }
@@ -3718,7 +3739,7 @@ class CaptionPipeline(
      * this to be resent, not just the plain vocabulary list changing.
      */
     private fun primedVocabulary(userVocabulary: List<String>): List<String> =
-        VocabularyHints.combining(userVocabulary, keywordMatcher.alerts)
+        VocabularyHints.combining(userVocabulary, keywordMatcher.alerts).also(silencePhraseGuard::setListedWords)
 
     private fun trackDownload(progress: EnginePreparationProgress, time: Double) {
         downloadQuiet?.cancel()
@@ -4120,12 +4141,12 @@ class CaptionPipeline(
                 (server as? HomeServerEngine)?.forgetVerified()
                 val answer = server.checkAvailability(chosen.languageCode)
                 val covered = coveredSettings
-                if (refusedOnceOpened(coverReason?.let { EngineUnavailability(it, coverDetail.orEmpty()) }, answer) &&
+                if (refusedAfterWaiting(coverReason?.let { EngineUnavailability(it, coverDetail.orEmpty()) }, answer) &&
                     isActive && isCoveringForCloud && covered != null && engineCacheKey(covered) == engineCacheKey(chosen)
                 ) {
-                    // As when the computer refuses the code from the start: the phone's model
-                    // carries on, the screen says the code was refused, and nothing asks again.
-                    logEvent(PipelineEvent.Kind.Note("the saved pairing code opens again and the home computer refuses it, the phone's model carries on"))
+                    // As when the computer refuses the pairing from the start: the phone's model
+                    // carries on, the screen says the pairing was refused, and nothing asks again.
+                    logEvent(PipelineEvent.Kind.Note("the home computer answers again but refuses the pairing, the phone's model carries on"))
                     coverReason = EngineUnavailability.Kind.HomeServerRejected
                     coverDetail = answer.unavailability?.detail
                     homeServerRecheck = null
@@ -4159,20 +4180,21 @@ class CaptionPipeline(
     }
 
     /**
-     * Captions waited, stopped or on the phone's model, for a saved code that would not open,
-     * and a later check found it opens but the computer refuses it: from then on only a
-     * person can help, as with a code refused from the start.
+     * Captions waited, stopped or on the phone's model, for a home computer that did not
+     * answer or a saved code that would not open, and a later check found the computer
+     * refusing the pairing (the code, or a changed certificate): from then on only a
+     * person can help, as with a pairing refused from the start.
      */
-    private fun refusedOnceOpened(waitingFor: EngineUnavailability?, answer: EngineAvailability): Boolean =
-        HomeServer.codeNotOpened(waitingFor) && answer.unavailability?.kind == EngineUnavailability.Kind.HomeServerRejected
+    private fun refusedAfterWaiting(waitingFor: EngineUnavailability?, answer: EngineAvailability): Boolean =
+        waitingFor?.kind == EngineUnavailability.Kind.HomeServerUnreachable &&
+            answer.unavailability?.kind == EngineUnavailability.Kind.HomeServerRejected
 
     /**
      * The refusal a wait's check just brought, shown as captions failing with it, the same way
      * as a refusal when captions start. Not by trying again: the engine remembers only an
      * approval, so the new try asks the computer once more, and a connection lost on that
-     * try showed "can't reach the computer" and waited on, hiding the refusal. Not while a
-     * recording is transcribed, either: a phone model taking over would load beside its copy,
-     * so the wait asks again once the recording is done.
+     * try showed "can't reach the computer" and waited on, hiding the refusal. Keep the
+     * answer in this wait until the recording releases its model and a backup can start.
      */
     private fun showRefusal(answer: EngineAvailability) {
         val why = answer.unavailability ?: return
@@ -4963,7 +4985,9 @@ class CaptionPipeline(
                 return
             }
             if (soundsOnlyChosen) {
-                if (otherAppWait.attempts == 0) soundsOnlyAttempts = 0
+                // Taken again and again: opening it is not hearing with it, so it
+                // is called listening only once sound arrives.
+                if (otherAppWait.attempts == 0) soundsOnlyAttempts = 0 else soundsOnlyOutLong = true
                 val delaySeconds = otherAppWait.nextDelaySeconds()
                 cancelSoundsOnlyRetry()
                 soundsOnlyRetryTask = scope.launch {
@@ -5147,6 +5171,8 @@ class CaptionPipeline(
         tearDownSession()
         if (!loading) dropEngines()
         releaseVoiceModel()
+        soundsOnlyOutLong = false
+        soundsOnlyChunksWhenLost = soundsOnlyChunks
         soundsOnlyChosen = true
         soundsOnlyStoppedByItself = false
         soundsOnlyAttempts = 0
@@ -5294,8 +5320,8 @@ class CaptionPipeline(
         soundsOnlySilence.reset()
         audio.onCaptureLost = { soundsOnlyLost(fan, "the microphone never settled after it changed") }
         soundsOnlyWatch?.cancel()
+        var seen = soundsOnlyChunks
         soundsOnlyWatch = scope.launch {
-            var seen = soundsOnlyChunks
             var quiet = 0
             while (isActive) {
                 delay(SOUNDS_ONLY_STALL_CHECK_SECONDS.seconds)
@@ -5303,6 +5329,7 @@ class CaptionPipeline(
                 soundsOnlyMicrophoneSilent = soundsOnlySilence.isSilent
                 val count = soundsOnlyChunks
                 if (count != seen || systemInterrupted) {
+                    if (count != seen) soundsOnlyOutLong = false
                     seen = count
                     quiet = 0
                     continue
@@ -5321,6 +5348,8 @@ class CaptionPipeline(
         statsData.audioStalls += 1
         logEvent(PipelineEvent.Kind.Note("sounds only: $reason"))
         stopListeningForSounds()
+        if (soundsOnlyChunks == soundsOnlyChunksWhenLost) soundsOnlyOutLong = true
+        soundsOnlyChunksWhenLost = soundsOnlyChunks
         retrySoundsOnly()
     }
 
@@ -5339,6 +5368,7 @@ class CaptionPipeline(
             return
         }
         soundsOnlyAttempts += 1
+        if (soundsOnlyAttempts > SOUNDS_ONLY_QUIET_RETRIES) soundsOnlyOutLong = true
         soundsOnlyRetryTask?.cancel()
         soundsOnlyRetryTask = scope.launch {
             delay(wait.seconds)
@@ -5468,6 +5498,7 @@ class CaptionPipeline(
             retryWait.whileDue {
                 val pace = WaitingPace(homeServerWaitSeconds, alreadyWaited = outageWaited)
                 var seen = nudgedAtFailure
+                var heldRefusal: Pair<String, EngineAvailability>? = null
                 while (isActive) {
                     nextCheckWait(pace, seen, "the home computer")
                     seen = retryWait.nudged
@@ -5484,15 +5515,19 @@ class CaptionPipeline(
                     // would stop its capture and then not start, and this wait
                     // would be over. It waits for the recording instead.
                     if (systemInterrupted || isRecordingVoice) continue
-                    val server = cachedEngine(chosen)
-                    val answer = server.checkAvailability(chosen.languageCode)
+                    val key = engineCacheKey(chosen)
+                    if (heldRefusal?.first != key) heldRefusal = null
+                    val answer = heldRefusal?.second ?: cachedEngine(chosen).checkAvailability(chosen.languageCode)
                     val still = phase
-                    if (refusedOnceOpened(failure.engineUnavailability, answer) && isActive && !systemInterrupted && !isRecordingVoice &&
-                        !isTranscribingRecording && still is PipelinePhase.Failed && still.reason == failure
+                    if (refusedAfterWaiting(failure.engineUnavailability, answer) && isActive &&
+                        !systemInterrupted && !isRecordingVoice && still is PipelinePhase.Failed && still.reason == failure
                     ) {
-                        // The code opens now and the computer refuses it: only a person can
-                        // fix that, so the refusal is shown, not the advice to restart the phone.
-                        logEvent(PipelineEvent.Kind.Note("the saved pairing code opens again and the home computer refuses it, showing it"))
+                        if (settingsInUse?.let { engineCacheKey(it) } != key) continue
+                        if (isTranscribingRecording) {
+                            heldRefusal = key to answer
+                            continue
+                        }
+                        logEvent(PipelineEvent.Kind.Note("the home computer answers again but refuses the pairing, showing it"))
                         homeServerRecheck = null
                         showRefusal(answer)
                         return@launch
@@ -5940,6 +5975,8 @@ class CaptionPipeline(
          * A night of a minute or more of listening starts the count again.
          */
         internal val SOUNDS_ONLY_RETRY_SECONDS = listOf(1.0, 3.0, 10.0, 30.0, 60.0, 120.0, 300.0)
+        /** The retries, four seconds in all, before the status stops saying that sounds are listened for. */
+        internal const val SOUNDS_ONLY_QUIET_RETRIES = 2
         internal const val SOUNDS_ONLY_HEALTHY_SECONDS = 60.0
         internal const val SOUNDS_ONLY_STALL_CHECK_SECONDS = 2.0
         internal const val SOUNDS_ONLY_STALL_CHECKS = 3

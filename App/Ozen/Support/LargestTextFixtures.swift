@@ -25,8 +25,12 @@ enum LargestTextFixtures {
                 viewModel.pipeline.failSecureLinkForScreenshots()
             }
         }
-        if arguments.contains("-uiTestPairingWriteError") {
-            viewModel.saveHomeServerCode = { _ in false }
+        if arguments.contains("-uiTestFirstPairingWriteFails") {
+            var firstWrite = true
+            viewModel.saveHomeServerCode = { _ in
+                defer { firstWrite = false }
+                return !firstWrite
+            }
         }
         if arguments.contains("-uiTestPaused") {
             viewModel.pipeline.pauseForScreenshots()

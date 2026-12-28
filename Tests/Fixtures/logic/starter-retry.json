@@ -284,6 +284,21 @@
         {"op": "sees", "what": "starter"},
         {"op": "tried", "starter": 2, "chosen": 1}
       ]
+    },
+    {
+      "name": "the starter stops on mobile data and Wi-Fi returns with less of the chosen model left",
+      "steps": [
+        {"op": "starterDownload", "ends": "cutOff", "connectionMeanwhile": ["mobile"]},
+        {"op": "start"},
+        {"op": "tried", "starter": 1, "chosen": 0},
+        {"op": "sees", "what": "waitingForWiFi"},
+        {"op": "left", "starter": 60, "chosen": 40},
+        {"op": "starterDownload", "ends": "works"},
+        {"op": "chosenDownload", "ends": "goesOn"},
+        {"op": "connection", "to": "wifi"},
+        {"op": "sees", "what": "chosenDownload"},
+        {"op": "tried", "starter": 1, "chosen": 1}
+      ]
     }
   ]
 }

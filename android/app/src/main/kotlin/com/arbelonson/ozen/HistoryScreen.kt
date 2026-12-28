@@ -119,7 +119,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -1644,9 +1643,9 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
     val context = LocalContext.current
     // A phone number or an address said, to paste somewhere else.
     val copyLine = { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(copy, line.copied)) }
-    val uris = LocalUriHandler.current
+    val openExternal = rememberOpenExternal()
     val calls = line.phones.mapIndexed { at, phone ->
-        CustomAccessibilityAction(tr("להתקשר ל־%1", "Call %1", listOf(line.phonesSpoken.getOrElse(at) { phone.dialable }))) { uris.openUri(phone.url); true }
+        CustomAccessibilityAction(tr("להתקשר ל־%1", "Call %1", listOf(line.phonesSpoken.getOrElse(at) { phone.dialable }))) { openExternal(phone.url) }
     }
     var menu by remember { mutableStateOf(false) }
     Column(
@@ -1687,7 +1686,7 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
                         CaptionStar(marked, starColour(), Modifier.padding(top = side / 4, end = 6.dp).size(side))
                     }
                     if (line.unsure) UnsureMark(words.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(captionText(line.text, emphasizeNumbers, numberColor = null, linkingPhoneNumbers = true, decimalComma = usesDecimalComma(line.languageCode), languageCode = line.languageCode), style = words)
+                    Text(captionText(line.text, emphasizeNumbers, numberColor = null, openPhone = openExternal, decimalComma = usesDecimalComma(line.languageCode), languageCode = line.languageCode), style = words)
                 }
             }
         }

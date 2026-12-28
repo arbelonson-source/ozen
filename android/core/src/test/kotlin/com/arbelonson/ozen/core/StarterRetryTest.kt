@@ -77,6 +77,7 @@ class StarterRetryTest {
             "starter" -> pipeline.phase == PipelinePhase.Listening && pipeline.coversWithStarter && model.heldPrepares == 1
             "chosenDownload" -> pipeline.phase is PipelinePhase.PreparingEngine && !pipeline.isCoveringForCloud && model.heldPrepares == 1
             "downloadFailed" -> pipeline.phase.failure?.engineUnavailability?.kind == EngineUnavailability.Kind.ModelDownloadFailed
+            "waitingForWiFi" -> pipeline.phase.failure?.engineUnavailability?.kind == EngineUnavailability.Kind.WaitingForWiFi
             else -> false
         }
 

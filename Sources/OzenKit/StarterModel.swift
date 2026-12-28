@@ -22,7 +22,7 @@ public enum StarterModel {
     }
 
     public static func wasOnlyCutOff(_ why: EngineUnavailability?) -> Bool {
-        why?.kind == .modelDownloadFailed && why?.connectionLost == true
+        why?.connectionLost == true && (why?.kind == .modelDownloadFailed || why?.kind == .waitingForWiFi)
     }
 
     public static func waitsForConnection(_ why: EngineUnavailability?, canDownloadNow: Bool) -> Bool {

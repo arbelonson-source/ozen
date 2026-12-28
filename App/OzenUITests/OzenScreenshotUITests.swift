@@ -1644,12 +1644,14 @@ final class OzenScreenshotUITests: XCTestCase {
     func testOpeningTheHomeComputerGuideLeavesTheCodeAsADraft() throws {
         let app = XCUIApplication()
         continueAfterFailure = false
-        app.launchArguments = ["-uiTestScreenshots", "homeServer", "-uiTestUILanguage", "english", "-uiTestPaused", "-uiTestPairingWriteError"]
+        app.launchArguments = ["-uiTestScreenshots", "homeServer", "-uiTestUILanguage", "english", "-uiTestPaused", "-uiTestFirstPairingWriteFails"]
         app.launch()
         defer { app.terminate() }
         let settings = app.buttons["settingsButton"]
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
         settings.tap()
+        let form = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        XCTAssertTrue(form.waitForExistence(timeout: 10), "The Settings button did not open Settings")
         let guide = app.descendants(matching: .any)["homeServerGuideRow"].firstMatch
         try jumpToSettingsSection("Home computer", in: app, row: guide, picture: "before-code")
         let field = scrollDownUntilVisible(app, identifier: "homeServerCodeField")
@@ -1668,8 +1670,12 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 5), "Looking up the code must leave the unfinished entry unsaved")
         barControl(app, named: "Close").tap()
         let failure = app.alerts.staticTexts["The code wasn’t saved. Try again."]
-        XCTAssertTrue(failure.waitForExistence(timeout: 5), "Close must report a write failure and offer a retry")
-        XCTAssertTrue(app.alerts.buttons["Try again"].exists)
+        XCTAssertTrue(failure.waitForExistence(timeout: 5), "Close must be the first write and report its failure")
+        let retry = app.alerts.buttons["Try again"]
+        XCTAssertTrue(retry.exists)
+        retry.tap()
+        XCTAssertTrue(form.waitForNonExistence(timeout: 10), "Settings should close after a successful retry")
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "Retry should return to captions")
     }
 
     /// The home computer setup guide, reached from Settings, at the
