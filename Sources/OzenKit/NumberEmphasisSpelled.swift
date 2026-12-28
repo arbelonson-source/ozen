@@ -1,8 +1,7 @@
 import Foundation
 
 extension NumberEmphasis {
-    static func spelledRanges(in text: String, profile: NumberWordProfile) -> [Range<String.Index>] {
-        let words = self.words(in: text)
+    static func spelledRanges(in text: String, words: [Word], profile: NumberWordProfile) -> [Range<String.Index>] {
         let lowered: [String?] = words.map { $0.core.map(profile.normalize) }
         func joinsNext(_ index: Int, _ end: String.Index) -> Bool {
             index + 1 < words.count && end == words[index].text.endIndex && !isImmediatelyFollowedByComma(end, in: text)
@@ -126,6 +125,25 @@ extension NumberEmphasis {
             return (cursor + 1, wordEnd(cursor + 1))
         }
 
+        // At a clause boundary "two pills and a half" is one amount.
+        // With more words, the half may have its own unit ("a half cup").
+        func halfAfterUnit(_ unit: Int, _ end: String.Index) -> (Int, String.Index)? {
+            phrases: for phrase in profile.halvesAfterUnit where unit + phrase.count < words.count {
+                var stop = end
+                for (offset, expected) in phrase.enumerated() {
+                    let word = words[unit + 1 + offset]
+                    guard let range = word.coreRange, let core = word.core,
+                          text[stop..<range.lowerBound].allSatisfy({ $0.isWhitespace && !$0.isNewline }),
+                          profile.normalizedLetters(core) == expected else { continue phrases }
+                    stop = range.upperBound
+                }
+                if stop == text.endIndex || ".,;:!?…،؛؟".contains(text[stop]) || text[stop...].allSatisfy(\.isWhitespace) {
+                    return (unit + phrase.count, stop)
+                }
+            }
+            return nil
+        }
+
         func finish(_ last: Int, _ end: String.Index, _ core: String?, afterFraction: Bool) -> (last: Int, end: String.Index, joined: Bool) {
             var last = last
             var end = end
@@ -134,6 +152,10 @@ extension NumberEmphasis {
             if let tail = unit(after: last, end, throughLinks: afterFraction) {
                 (last, end, core) = (tail.last, tail.end, tail.core)
                 joined = true
+                if !afterFraction, !profile.clockUnits.contains(tail.core), !profile.repeatUnits.contains(tail.core),
+                   let half = halfAfterUnit(last, end) {
+                    (last, end) = half
+                }
             }
             if let core, profile.repeatUnits.contains(core), let again = repeated(after: last, end) {
                 (last, end) = again
@@ -241,8 +263,8 @@ extension NumberEmphasis {
         return result
     }
 
-    static func spelledListable(_ text: String, profile: NumberWordProfile) -> Bool {
-        spelledRanges(in: text, profile: profile).contains { range in
+    static func spelledListable(_ text: String, words: [Word], profile: NumberWordProfile) -> Bool {
+        spelledRanges(in: text, words: words, profile: profile).contains { range in
             let found = text[range]
             if found.contains(where: \.isNumber) { return true }
             if found.contains(where: { $0.isWhitespace || $0 == "-" }) { return true }

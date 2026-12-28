@@ -723,6 +723,27 @@ private fun spelledRanges(
         return cursor + 1 to coreEnd(cursor + 1)
     }
 
+    // At a clause boundary "two pills and a half" is one amount.
+    // With more words, the half may have its own unit ("a half cup").
+    fun halfAfterUnit(unit: Int, end: Int): Pair<Int, Int>? {
+        phrases@ for (phrase in profile.halvesAfterUnit) {
+            if (unit + phrase.size >= words.size) continue
+            var stop = end
+            for ((offset, expected) in phrase.withIndex()) {
+                val word = unit + 1 + offset
+                val core = words.core(word) ?: continue@phrases
+                if (line.firstAt(stop, words.coreStart(word)) { it != "\t" && it.first().category != CharCategory.SPACE_SEPARATOR } >= 0 ||
+                    profile.normalizedLetters(core) != expected
+                ) continue@phrases
+                stop = words.coreEnd(word)
+            }
+            if (stop == line.count || line.graphemes[stop] in ".,;:!?…،؛؟" ||
+                line.firstAt(stop, line.count) { !isEmphasisWhitespace(it) } < 0
+            ) return unit + phrase.size to stop
+        }
+        return null
+    }
+
     fun finish(last: Int, end: Int, core: String?, afterFraction: Boolean): SpelledTail {
         var lastWord = last
         var endAt = end
@@ -733,6 +754,12 @@ private fun spelledRanges(
             endAt = it.second
             tailCore = it.third
             joined = true
+            if (!afterFraction && it.third !in profile.clockUnits && it.third !in profile.repeatUnits) {
+                halfAfterUnit(lastWord, endAt)?.let { half ->
+                    lastWord = half.first
+                    endAt = half.second
+                }
+            }
         }
         if (tailCore != null && tailCore in profile.repeatUnits) {
             repeatedAfter(lastWord, endAt)?.let {

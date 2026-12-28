@@ -230,6 +230,9 @@ private class ChineseLine(original: String) {
             if (starts(e + 1, "钱")) return Pair(e + 2, false)
             return if (number.isOne || starts(e + 1, "儿")) null else Pair(e + 1, false)
         }
+        if (starts(e, "片半") && (e + 2 == size || text[e + 2] in "药藥，。！？；、,.!?;")) {
+            return Pair(e + 2, true)
+        }
         if (number.isOne && starts(e, "片") && starts(e + 1, "药")) return Pair(e + 1, true)
         val word = firstMatch(e, if (number.isOne) unitsAfterOne else chineseUnits) ?: return null
         if (word == "次") {
@@ -274,5 +277,5 @@ private class ChineseLine(original: String) {
     }
 
     fun halfEnd(i: Int): Int? =
-        firstMatch(i + 1, listOf("个小时", "小时", "个钟头", "钟头", "分钟", "个月", "年", "公斤", "斤"))?.let { i + 1 + it.length }
+        firstMatch(i + 1, listOf("个小时", "小时", "个钟头", "钟头", "分钟", "个月", "年", "公斤", "斤", "片"))?.let { i + 1 + it.length }
 }
