@@ -117,11 +117,7 @@ internal fun CaptionLines(
     // A speaker label, a line mark or the saved-conversation card can
     // arrive after the words and push them below the screen.
     LaunchedEffect(lines.size, lines.lastOrNull(), following, display, trailing != null, leading != null) {
-        if (!following || lastIndex < 0) return@LaunchedEffect
-        // An editor can rebuild this list inside BoxWithConstraints during
-        // measurement. scrollToItem forces another measure, so wait one frame.
-        withFrameNanos { }
-        list.follow(lastIndex, marks)
+        if (following && lastIndex >= 0) list.follow(lastIndex, marks, waitForLayout = true)
     }
     // The buttons coming back, or a turn of the phone, change the room the
     // lines have; the list keeps its top, so the newest line was left under
@@ -205,9 +201,12 @@ internal class FollowMarks {
 /** The first line in sight and how far it is scrolled: lines added below or dropped above leave it alone. */
 internal fun LazyListState.place(): Pair<Any?, Int> = layoutInfo.visibleItemsInfo.firstOrNull()?.key to firstVisibleItemScrollOffset
 
-private suspend fun LazyListState.follow(lastIndex: Int, marks: FollowMarks) {
+private suspend fun LazyListState.follow(lastIndex: Int, marks: FollowMarks, waitForLayout: Boolean = false) {
     marks.scrolling++
     try {
+        // An editor can rebuild the list during measurement. Count the wait
+        // as our move, or placing the first tall line looks like a scroll back.
+        if (waitForLayout) withFrameNanos { }
         scrollToEnd(lastIndex)
     } finally {
         marks.at = place()
