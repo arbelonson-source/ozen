@@ -76,4 +76,40 @@ struct HiddenVoiceHistoryTests {
         #expect(saved.segments.map(\.text) == [publicText])
         #expect(saved.segments.first?.isStarred == true)
     }
+
+    @Test("A line extended while saving is off opens only its saved beginning")
+    func openSavedPrefix() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SettingsStore(fileURL: root.appendingPathComponent("settings.json"))
+        let history = TranscriptHistoryStore(directoryURL: root.appendingPathComponent("history", isDirectory: true))
+        let now = Date().timeIntervalSince1970
+        let (pipeline, _, _) = makePipeline(now: { now })
+        let model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, historyStore: history)
+        await model.start()
+        defer { pipeline.stop() }
+
+        let id = UUID()
+        let prefix = "Meet me at the station"
+        let full = prefix + " with the spare key"
+        pipeline.handle(token: token(id, prefix, at: now))
+        let owner = try #require(model.savedConversationID(holdingLineAt: 0))
+        model.saveHistory = false
+        #expect(model.savedConversationID(holdingLineAt: 0) == nil)
+        try #require(history.load(id: owner)?.segments.map(\.text) == [prefix])
+        pipeline.handle(token: token(id, full, final: true, at: now))
+        try #require(model.segments.map(\.text) == [full])
+        model.saveHistory = true
+
+        #expect(model.savedConversationID(holdingLineAt: 0) == owner)
+        model.toggleStar(try #require(model.segments.first))
+        model.waitForHistorySaves()
+        let saved = try #require(try model.savedConversation(owner))
+        #expect(saved.segments.map(\.id) == [id])
+        #expect(saved.segments.map(\.text) == [prefix])
+        #expect(saved.segments.first?.isStarred == true)
+        try model.deleteConversation(id: owner)
+        #expect(model.savedConversationID(holdingLineAt: 0) == nil)
+    }
 }

@@ -27,6 +27,7 @@ import com.arbelonson.ozen.core.CapturedChunk
 import com.arbelonson.ozen.core.EnergyVoiceDetector
 import com.arbelonson.ozen.core.PhoneSound
 import com.arbelonson.ozen.core.PhoneSoundListening
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -57,9 +58,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     override var selectedInputUID: String? = null
         private set
 
-    @Volatile
-    override var inputLevel: Float = 0f
-        private set
+    override val inputLevel: Float get() = active.get()?.inputLevel ?: 0f
 
     /** The listed input the recording is really routed to, once it runs; null when the system can't say. */
     override var inputInUse: AudioInputDescriptor? = null
@@ -130,16 +129,17 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         val playback: Boolean get() = sharing != null
     }
 
-    // A failed switch leaves the previous recorder running until a retry
-    // succeeds, and for good when it already hears what was asked for.
-    @Volatile
-    private var source: Source? = null
-    private val record: AudioRecord? get() = source?.record
-    override val capturingPlayback: Boolean get() = source?.playback == true
+    // A blocked read may outlive the bounded join. Its worker must never
+    // see a new start as permission to resume, even on the same input.
+    private inner class Recording(@Volatile var source: Source, read: Recording.() -> Unit) {
+        @Volatile var inputLevel = 0f
+        val running: Boolean get() = active.get() === this
+        val worker = thread(start = false, name = "ozen-microphone") { read() }
+    }
 
-    @Volatile
-    private var running = false
-    private var worker: Thread? = null
+    private val active = AtomicReference<Recording?>()
+    private val record: AudioRecord? get() = active.get()?.source?.record
+    override val capturingPlayback: Boolean get() = active.get()?.source?.playback == true
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = inputsChanged()
@@ -217,16 +217,14 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     @SuppressLint("MissingPermission")
     override fun startTaggedCapture(): Flow<CapturedChunk> = callbackFlow {
         stopCapture()
+        val captureLost = onCaptureLost
         val seen = sourceVersion
         val first = openSource()
         if (first == null) {
             close(IllegalStateException("the microphone could not be opened"))
             return@callbackFlow
         }
-        source = first
-        main.post { routingChanged() }
-        running = true
-        worker = thread(name = "ozen-microphone") {
+        val current = Recording(first) {
             val loop = CaptureLoop(
                 first = first,
                 seen = seen,
@@ -237,14 +235,16 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
                 retire = { retire(it.record) },
                 adopted = {
                     source = it
-                    main.post { routingChanged() }
+                    if (running) main.post { routingChanged() }
                 },
                 heard = { from, buffer, read ->
-                    val chunk = FloatArray(read) { buffer[it] / 32768f }
-                    inputLevel = EnergyVoiceDetector.meterLevel(EnergyVoiceDetector.rms(chunk))
-                    // Its source is told here, where it is recorded: by the time a
-                    // waiting chunk is read, the recording may be of something else.
-                    trySend(CapturedChunk(chunk, from.playback))
+                    if (running) {
+                        val chunk = FloatArray(read) { buffer[it] / 32768f }
+                        inputLevel = EnergyVoiceDetector.meterLevel(EnergyVoiceDetector.rms(chunk))
+                        // Its source is told here, where it is recorded: by the time a
+                        // waiting chunk is read, the recording may be of something else.
+                        trySend(CapturedChunk(chunk, from.playback))
+                    }
                 },
                 running = { running },
             )
@@ -254,23 +254,33 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
             } finally {
                 retire(loop.current.record)
                 inputLevel = 0f
-                if (lost && running) main.post { onCaptureLost?.invoke() }
+                if (lost && running) main.post { captureLost?.invoke() }
                 channel.close()
             }
         }
-        awaitClose { stopCapture() }
+        if (!active.compareAndSet(null, current)) {
+            retire(first.record)
+            close()
+            return@callbackFlow
+        }
+        main.post { routingChanged() }
+        current.worker.start()
+        awaitClose { stopCapture(current) }
     }
 
-    override fun stopCapture() {
-        running = false
-        val current = worker
-        worker = null
-        if (current != null && current != Thread.currentThread()) current.join(1_000)
-        source = null
+    override fun stopCapture() = stopCapture(active.get())
+
+    private fun stopCapture(current: Recording?) {
+        if (!active.compareAndSet(current, null)) return
         inputInUse = null
         if (silenced) {
             main.removeCallbacks(callEndCheck)
             main.postDelayed(callEndCheck, CALL_CHECK_MS)
+        }
+        if (current != null && current.worker !== Thread.currentThread()) {
+            // Wake a blocking read. The recording thread owns release.
+            runCatching { current.source.record.stop() }
+            current.worker.join(1_000)
         }
     }
 
@@ -513,6 +523,7 @@ internal class CaptureLoop<R : Any>(
                 } else {
                     return true
                 }
+                if (!running()) return false
             }
             val count = read(current, buffer)
             if (count < 0) return true

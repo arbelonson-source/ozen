@@ -2755,7 +2755,7 @@ public final class CaptionPipeline {
             }
         } else if soundsOnlyChosen, !isListeningForSoundsOnly, soundsOnlyRetryTask == nil, !soundsOnlyOpening.contains(runID) {
             Task { [weak self] in await self?.listenForSoundsOnly(retrying: true) }
-        } else if case .failed(let failure) = phase, !isListeningForSoundsOnly,
+        } else if case .failed(let failure) = phase, !isListeningForSoundsOnly, soundsOnlyRetryTask == nil,
                   retryToken != nil || homeServerRecheck != nil || cloudRecheck != nil || comesBackWithoutTimer(failure) {
             listenForSoundsMeanwhile(after: failure)
             if isListeningForSoundsOnly { onPhaseChange?(phase) }
@@ -3006,8 +3006,8 @@ public final class CaptionPipeline {
             // Give work on this line one more interval, never another
             // line's speech. If it stalls, don't flash unverified words.
             let queued = end > max(check.start, voiceCheckedThrough) && (fanOut?.delivered ?? 0) > voiceChunksRead
-            let matching = queued || matchingSpeech.map { span.holds($0) } == true
-            let buffered = bufferedSpeech.map { span.holds($0) } == true
+            let inFlight = queued || matchingSpeech.map { span.holds($0) } == true
+            let matching = inFlight || bufferedSpeech.map { span.holds($0) } == true
             let stalled = matching && waited >= HiddenVoice.longestWait * 2
             if voiceGate.isEnabled && matching && !ending && !stalled { break }
             for sample in voiceSamples where span.holds(sample.speech) {
@@ -3025,8 +3025,9 @@ public final class CaptionPipeline {
                 (voiceGate.hasReaderEvidence(check.id) || check.readback?.readerEvidence == true)
             // A guessed end can precede the next voice window. Keep a
             // timed reader prefix private until the actual final arrives.
+            let possibleReader = voiceGate.mayMatchReader(check.id)
             let readerPrefix = (line.isProvisionalCommit || (ending && unfinished.contains(check.id))) &&
-                check.end != nil && voiceGate.mayMatchReader(check.id)
+                check.end != nil && possibleReader
             voiceGate.forget(check.id)
             // An incomplete readback can't yet match the earlier caption.
             // The stale commit timer also finishes an abandoned partial.
@@ -3054,14 +3055,21 @@ public final class CaptionPipeline {
                 possibleReadbacks[check.id] = parked
                 continue
             }
-            let timedMatch = check.end != nil && !line.isSettled && answer == .hide
-            if (readerPrefix || timedMatch) && !ending && !stalled {
+            // A slow preview can reach the deadline with just an open
+            // audio buffer. Keep its words private, but let a timed final
+            // place a guest's reply on different audio under the same ID.
+            let bufferedReader = stalled && !inFlight && (possibleReader || readerEvidence)
+            let holdPreview = check.end != nil && !line.isSettled && (answer == .hide || bufferedReader)
+            if (readerPrefix || holdPreview) && !ending && (!stalled || !inFlight) {
                 var parked = check
-                if timedMatch && parked.matchedPrefix == nil { parked.matchedPrefix = span }
+                if holdPreview && parked.matchedPrefix == nil { parked.matchedPrefix = span }
                 possibleReadbacks[check.id] = parked
                 continue
             }
-            let interrupted = (stalled || (ending && (matching || buffered))) && answer == .unsure
+            // A short reply can stall in the buffer without a single voice
+            // sample. Keep it at the deadline if nothing points to a reader.
+            let undecided = answer == .unsure && (inFlight || ending || readerEvidence)
+            let interrupted = (stalled || (ending && matching)) && (undecided || possibleReader)
             let repeated = readerPrefix || exactRepeat || (cutOff && possibleRepeat) ||
                 (check.matchedPrefix != nil && answer == .unsure)
             let previous = check.wasVisible ? segments.last { $0.id == check.id } : nil
@@ -5560,12 +5568,19 @@ public final class CaptionPipeline {
     /// nothing said so. While a retry or the wait for the computer is lined
     /// up it stays on for sounds alone. Not for a microphone that failed,
     /// nor during a call, which has it.
-    private func listenForSoundsMeanwhile(after failure: PipelineFailure) {
+    private func listenForSoundsMeanwhile(after failure: PipelineFailure, retrying: Bool = false) {
         stopListeningForSounds()
         guard failure.kind == .engineUnavailable, !systemInterrupted, !isRecordingVoice,
-              soundDetector != nil, soundPolicy.preferences.isEnabled,
-              let source = try? audio.startCapture()
+              soundDetector != nil, soundPolicy.preferences.isEnabled
         else { return }
+        if !retrying {
+            soundsOnlyRetryTask?.cancel()
+            soundsOnlyRetryTask = nil
+            soundsOnlyAttempts = 0
+            soundsOnlySince = nil
+        }
+        guard let source = try? audio.startCapture() else { return retrySoundsOnly() }
+        soundsOnlyStoppedByItself = false
         beginSoundsOnly(from: source)
     }
 
@@ -5579,8 +5594,13 @@ public final class CaptionPipeline {
         isListeningForSoundsOnly = true
         soundsOnlySince = now()
         stats.soundDetectionRunning = true
-        if soundsOnlyChosen { watchForSilentMicrophone(run: run) }
+        watchForSilentMicrophone(run: run)
         let observations = soundDetector.observations(audio: whileSoundAlertsAreOn(fan.outputs[0], soundsRun: run), availability: soundAvailabilityReporter())
+        let token = soundDetectorToken
+        audio.onCaptureLost = { [weak self] in
+            guard let self, self.soundDetectorToken == token else { return }
+            self.soundsOnlyCaptureLost(run: run)
+        }
         soundTask = Task { [weak self] in
             for await observation in observations {
                 guard let self, self.runID == run else { return }
@@ -5716,7 +5736,6 @@ public final class CaptionPipeline {
             }
         }
         guard let source else { return }
-        audio.onCaptureLost = { [weak self] in self?.soundsOnlyCaptureLost(run: run) }
         beginSoundsOnly(from: source)
     }
 
@@ -5758,7 +5777,9 @@ public final class CaptionPipeline {
     }
 
     private func retrySoundsOnly() {
-        guard soundsOnlyChosen, !systemInterrupted else { return }
+        let chosen = soundsOnlyChosen
+        guard !systemInterrupted, soundPolicy.preferences.isEnabled,
+              chosen || phase.failure?.kind == .engineUnavailable else { return }
         if let since = soundsOnlySince, now() - since >= Self.soundsOnlyHealthySeconds { soundsOnlyAttempts = 0 }
         soundsOnlySince = nil
         guard soundsOnlyAttempts < Self.soundsOnlyRetrySeconds.count else {
@@ -5776,10 +5797,15 @@ public final class CaptionPipeline {
         soundsOnlyRetryTask = Task { [weak self] in
             guard let waiter = self?.soundsOnlyRetryWait else { return }
             await waiter(wait)
-            guard let self, !Task.isCancelled, self.runID == run, self.soundsOnlyChosen, !self.isListeningForSoundsOnly else { return }
+            guard let self, !Task.isCancelled, self.runID == run else { return }
             self.soundsOnlyRetryTask = nil
-            guard self.soundPolicy.preferences.isEnabled else { return }
-            await self.listenForSoundsOnly(retrying: true)
+            guard self.soundsOnlyChosen == chosen, !self.isListeningForSoundsOnly, self.soundPolicy.preferences.isEnabled else { return }
+            if chosen {
+                await self.listenForSoundsOnly(retrying: true)
+            } else if let failure = self.phase.failure {
+                self.listenForSoundsMeanwhile(after: failure, retrying: true)
+                if self.isListeningForSoundsOnly { self.onPhaseChange?(self.phase) }
+            }
         }
     }
 

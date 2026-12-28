@@ -32,6 +32,7 @@ internal class CaptionPipelineVisibility {
         var matchedBeforeEdit = false
         var matchedPrefix: AudioSpan? = null
         var cutOff = false
+        var timedFinal = false
         var repeat: Readback? = null
         var deadline: Double? = since + HiddenVoice.LONGEST_WAIT
     }
@@ -83,6 +84,7 @@ internal class CaptionPipelineVisibility {
         }
         if (wasVisible) item.wasVisible = true
         if (cutOff) item.cutOff = true
+        item.timedFinal = timedFinal && span != null
         item.line = line
         item.updated = true
         // A timeout or Stop can reuse cached preview bounds. Only a
@@ -124,7 +126,9 @@ internal class CaptionPipelineVisibility {
     ): Boolean {
         if (reading !== speech) return false
         through = maxOf(through, end)
-        val candidate = id ?: readerLine
+        // The previous preview can finish while the next turn is being
+        // measured. Only discard its late window if it owned that speech.
+        val candidate = id?.takeUnless { it in withheld } ?: readerLine
         reading = null
         readerLine = null
         if (embedding == null || !enabled) return true
@@ -293,8 +297,17 @@ internal class CaptionPipelineVisibility {
                 break
             }
             val hide = item.matchedBeforeEdit || exact || possibleRepeat || readerPrefix || decision == HiddenVoice.Line.HIDE ||
+                (inFlight && gate.mayMatchReader(id)) ||
                 unsure && (inFlight || item.matchedPrefix != null)
-            if (hide) withheld.add(id)
+            if (hide) {
+                withheld.add(id)
+                // Keep the deadline decision private. A timed final can leave
+                // the entire pending window to the next speaker.
+                val active = reading
+                if (readerLine == id && item.timedFinal && !unfinished && active != null &&
+                    item.span?.let { it.end <= active.start } == true
+                ) readerLine = null
+            }
             if (!enabled || ending || line.isSettled || hide) {
                 iterator.remove()
                 gate.forget(id)

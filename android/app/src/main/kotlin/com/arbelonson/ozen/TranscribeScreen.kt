@@ -91,7 +91,6 @@ import com.arbelonson.ozen.core.TranscriptFormats
 import com.arbelonson.ozen.core.TranscriptionProgress
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.announcement
-import com.arbelonson.ozen.core.endMissingMessage
 import com.arbelonson.ozen.core.title
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.DialogText
@@ -461,11 +460,11 @@ private fun RecordingProgressBar(fraction: Float?) {
 
 @Composable
 private fun DonePage(done: FileTranscription.Done, captionSize: Double, close: () -> Unit, justFinished: Boolean) {
-    OzenScreen(tr("ההקלטה הומרה לטקסט", "Recording turned into text"), onClose = close, closeLabel = tr("סיום", "Done"), scrolls = false) {
+    OzenScreen(done.title, onClose = close, closeLabel = tr("סיום", "Done"), scrolls = false) {
         HeaderAndLines(lines = { LinesList(done.lines, done.language.languageCode, captionSize, follow = false, Modifier.weight(1f)) }) {
             RecordingDetails(done, justFinished)
             ShareRecordingText(done)
-            if (done.endMissing) RecordingNotice(endMissingMessage, "transcribe-end-missing", warning = true)
+            done.endingWarning?.let { RecordingNotice(it, "transcribe-end-missing", warning = true) }
             RecordingNotice(done.history.message, "transcribe-saved", warning = done.leavingLosesText)
             RecordingPrivacy()
         }

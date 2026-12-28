@@ -104,6 +104,105 @@ class HiddenVoiceGateTest {
     }
 
     @Test
+    fun aMarginalWindowCannotExposeAReaderWhileTheDecidingWindowIsStillRunning() {
+        for (finishFirst in listOf(true, false)) for (guest in listOf(true, false)) {
+            val visibility = CaptionPipelineVisibility()
+            visibility.setSpeakerProfiles(listOf(savedReader))
+            val shown = mutableListOf<TranscriptSegment>()
+            val partial = TranscriptSegment(line, "Tomorrow", false, startTimestamp = 0.0, lastUpdateTimestamp = 0.0)
+            fun release(now: Double) = visibility.release(now, false, { shown }) { shown.add(it) }
+            fun begin(end: Long): AudioSpan {
+                val span = AudioSpan(end - 24_000, end)
+                visibility.received(end)
+                visibility.beginWindow(line, span)
+                return span
+            }
+            visibility.offer(partial, AudioSpan(0, 24_000), 24_000, 0.0)
+            assertTrue(visibility.endWindow(line, begin(24_000), first, 24_000, 0.1))
+            visibility.offer(partial, AudioSpan(0, 48_000), 48_000, 1.5)
+            val middle = if (guest) visitor else dip
+            assertTrue(visibility.endWindow(line, begin(48_000), middle, 48_000, 1.6))
+            val pending = begin(72_000)
+            val final = partial.copy(isCommitted = true, lastUpdateTimestamp = 3.5)
+            visibility.offer(final, AudioSpan(0, 72_000), 72_000, 3.5)
+            release(4.0)
+            assertEquals(8.0, visibility.deadline)
+            assertTrue(shown.isEmpty())
+            val finished = if (finishFirst) 7.99 else 8.01
+            if (!finishFirst) release(8.0)
+            assertTrue(visibility.endWindow(line, pending, second, 72_000, finished))
+            release(finished)
+            assertEquals(if (guest) listOf(final) else emptyList(), shown, "guest=$guest finishFirst=$finishFirst")
+            assertEquals(!guest, visibility.withheld(line))
+            assertFalse(visibility.pending)
+        }
+    }
+
+    @Test
+    fun aGuestRepeatingTheEarlierLineKeepsTheWindowTrimmedFromALateReaderFinal() {
+        lateWindowAfterPreview(finalEnd = 48_000, voice = visitor, expectGuest = true)
+    }
+
+    @Test
+    fun theNextReaderKeepsBothVotesForDifferentWordsAfterATrim() {
+        lateWindowAfterPreview(finalEnd = 48_000, voice = first, nextVoice = second)
+    }
+
+    @Test
+    fun aChangeToAGuestAfterTheTrimStillShowsTheReply() {
+        lateWindowAfterPreview(finalEnd = 48_000, voice = first, nextVoice = visitor, expectGuest = true)
+    }
+
+    @Test
+    fun anOverlappingOrUntimedFinalNeverLendsItsLateMeasurementToAnEcho() {
+        lateWindowAfterPreview(finalEnd = 60_000, voice = visitor)
+        lateWindowAfterPreview(finalEnd = null, voice = visitor)
+    }
+
+    private fun lateWindowAfterPreview(
+        finalEnd: Long?, voice: FloatArray, nextVoice: FloatArray? = null, expectGuest: Boolean = false,
+    ) {
+        val visibility = CaptionPipelineVisibility()
+        visibility.setSpeakerProfiles(listOf(savedReader))
+        val partial = TranscriptSegment(line, "Meet me at the station", false, startTimestamp = 0.0, lastUpdateTimestamp = 0.0)
+        val earlier = partial.copy(id = UUID.randomUUID(), isCommitted = true)
+        val shown = mutableListOf<TranscriptSegment>()
+        fun release(now: Double) = visibility.release(now, false, { listOf(earlier) + shown }) { shown.add(it) }
+        fun begin(id: UUID?, end: Long): AudioSpan {
+            val span = AudioSpan(end - 24_000, end)
+            visibility.received(end)
+            visibility.beginWindow(id, span)
+            return span
+        }
+        visibility.offer(partial, AudioSpan(0, 24_000), 24_000, 0.0)
+        assertTrue(visibility.endWindow(line, begin(line, 24_000), first, 24_000, 0.1))
+        visibility.offer(partial, AudioSpan(0, 48_000), 48_000, 1.5)
+        assertTrue(visibility.endWindow(line, begin(line, 48_000), dip, 48_000, 1.6))
+        // The preview includes exactly half of the window still being measured.
+        visibility.offer(partial, AudioSpan(0, 60_000), 60_000, 2.5)
+        val pending = begin(line, 72_000)
+        val final = partial.copy(isCommitted = true, lastUpdateTimestamp = 3.5)
+        visibility.offer(final, finalEnd?.let { AudioSpan(0, it) }, 72_000, 3.5)
+        release(4.0)
+        assertEquals(8.0, visibility.deadline)
+        assertTrue(shown.isEmpty())
+        release(8.0)
+        assertTrue(visibility.withheld(line))
+        assertFalse(visibility.pending)
+        assertTrue(shown.isEmpty())
+        assertTrue(visibility.endWindow(line, pending, voice, 72_000, 8.01))
+        val end = if (nextVoice == null) 72_000L else 96_000L
+        if (nextVoice != null) assertTrue(visibility.endWindow(null, begin(null, end), nextVoice, end, 9.5))
+        val text = if (nextVoice == null) earlier.text else "Please use the other entrance"
+        val next = final.copy(id = reply, text = text, startTimestamp = 9.6, lastUpdateTimestamp = 9.6)
+        visibility.offer(next, AudioSpan(48_000, end), end, 9.6)
+        release(9.6)
+        assertFalse(visibility.pending)
+        assertEquals(!expectGuest, visibility.withheld(reply))
+        assertEquals(if (expectGuest) listOf(next) else emptyList(), shown)
+    }
+
+    @Test
     fun twoClearWindowsConfirmAMarginalSyllableAndAWeakerEnding() {
         gate.setSpeakerProfiles(listOf(savedReader))
         hear(line, first, dip)

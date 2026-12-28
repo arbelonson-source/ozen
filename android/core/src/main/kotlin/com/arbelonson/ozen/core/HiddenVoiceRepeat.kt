@@ -39,6 +39,7 @@ object HiddenVoiceRepeat {
     }
 
     private fun distinctive(tokens: List<String>, allowShort: Boolean = false): Boolean {
+        if (allowShort && tokens.size == 1 && tokens.single().codePoints().allMatch { Character.isDigit(it) }) return true
         var letters = 0
         var han = 0
         var wordCount = 0

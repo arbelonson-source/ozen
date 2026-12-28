@@ -292,6 +292,22 @@ class HiddenSpeakerSettingsDeviceTest {
     }
 
     @Test
+    fun aVisibleSpeakerKeepsTheSavedSpellingWhenAnotherRecordingUsesLowercase() {
+        val first = profile("Mom", 0)
+        save(first)
+        val file = recording("mom 2.wav", "speakerA_clip1.wav")
+        withSpeakers { session, _ ->
+            val result = runBlocking(Dispatchers.Main) { session.addRecordings(listOf(file)) }
+            assertEquals(mapOf("Mom" to 1), result.added)
+        }
+        val saved = settings().current.value.speakerProfiles
+        assertEquals(first, saved.first())
+        assertEquals(listOf("Mom", "Mom"), saved.map { it.name })
+        assertEquals(2, saved.map { it.id }.distinct().size)
+        assertTrue(saved.none { it.hidden })
+    }
+
+    @Test
     fun filesWithTheSameNameStayTogetherWhenAVisiblePersonIsRenamed() {
         save(profile("Dana", 0))
         val files = listOf("Dana.wav", "Dana 2.wav", "dana 3.wav").map { recording(it, "speakerA_clip1.wav") }

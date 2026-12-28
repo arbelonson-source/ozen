@@ -387,20 +387,26 @@ class HiddenVoiceLiveTest {
     @Test
     fun `a held short prefix releases Yesterday when the final extends Yes`() = shortReadback(correction = "Yesterday")
 
-    private fun shortReadback(correction: String?) = runTest {
+    @Test
+    fun theSameNumberWithReaderEvidenceNeverFlashes() = shortReadback(null, "42", "42")
+
+    @Test
+    fun aChangedNumberIsReleasedEvenWithReaderEvidence() = shortReadback("43", "42", "42")
+
+    private fun shortReadback(correction: String?, shown: String = "Yes!", partial: String = "Ye") = runTest {
         val live = Live(this)
         live.start(hidden)
-        live.words("Yes!", final = true)
+        live.words(shown, final = true)
         live.waitMillis(4_000)
         val guest = live.pipeline.segments.single()
-        assertEquals("Yes!", guest.text)
+        assertEquals(shown, guest.text)
         assertTrue(guest.isSettled)
         assertTrue(live.shown.any { it.id == guest.id && it.isSettled })
 
         val updates = mutableListOf<List<TranscriptSegment>>()
         live.pipeline.onCaptionsChanged = { updates.add(live.pipeline.segments.toList()) }
         val id = UUID.randomUUID()
-        live.words("Ye", utteranceID = id)
+        live.words(partial, utteranceID = id)
         assertEquals(setOf(id), live.pipeline.pendingLineIDs())
         live.window(0.5f)
         live.waitMillis(6_000)

@@ -44,6 +44,18 @@ struct HiddenVoiceRepeatTests {
         }
     }
 
+    @Test("A short whole number needs reader evidence and a complete, unchanged match")
+    func numberReadback() {
+        let shown = [line("42")]
+        #expect(!HiddenVoice.isReadback(line("42"), shown: shown, now: 51))
+        #expect(HiddenVoice.isReadback(line("42"), shown: shown, now: 51, hasReaderEvidence: true))
+        #expect(HiddenVoice.isReadback(line("٤٢"), shown: [line("٤٢")], now: 51, hasReaderEvidence: true))
+        #expect(!HiddenVoice.isPossiblePrefix(line("4"), shown: shown, now: 51, hasReaderEvidence: true))
+        for other in ["-42", "42%", "42.5", "4 2", "43", "042", "*42#"] {
+            #expect(!HiddenVoice.isReadback(line(other), shown: shown, now: 51, hasReaderEvidence: true))
+        }
+    }
+
     @Test("A pending candidate can repeat an earlier public line, never itself or another draft")
     func publicOnly() {
         let pending = line(at: 54, committed: false)

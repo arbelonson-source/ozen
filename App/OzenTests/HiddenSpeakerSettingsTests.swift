@@ -77,6 +77,22 @@ struct HiddenSpeakerSettingsTests {
         #expect(SavedSpeaker.grouping(saved).map(\.isHidden) == [true, false])
     }
 
+    @Test("A visible speaker keeps one saved name across recordings and imports")
+    func visibleSpeakerKeepsSavedSpelling() async throws {
+        defer { try? FileManager.default.removeItem(at: file) }
+        let model = openModel()
+        let samples = [Float](repeating: 0.25, count: 96_000)
+        try #require(model.enroll(name: "Mom", samples: samples))
+        try #require(model.enroll(name: "mom", samples: samples))
+        let url = file.deletingLastPathComponent().appendingPathComponent("MOM 2.m4a")
+        let result = await model.enroll(recordings: [url]) { _ in samples }
+        #expect(result.added == ["Mom": 1])
+        let saved = openModel().settings.speakerProfiles
+        #expect(saved.map(\.name) == ["Mom", "Mom", "Mom"])
+        #expect(Set(saved.map(\.id)).count == 3)
+        #expect(saved.allSatisfy { !$0.hidden })
+    }
+
     private struct SlowRecording: SpeakerEmbedding {
         let gate = BlockingEmbedder()
         var embeddingLength: Int? { 3 }

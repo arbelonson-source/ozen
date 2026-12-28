@@ -56,6 +56,18 @@ class HiddenVoiceRepeatTest {
     }
 
     @Test
+    fun aWholeNumberRequiresReaderEvidenceAndAnExactCompleteMatch() {
+        val shown = listOf(line("42"))
+        assertFalse(repeats(shown, line("42")))
+        assertTrue(HiddenVoiceRepeat.matches(line("42"), shown, 100.0, allowShort = true))
+        assertTrue(HiddenVoiceRepeat.matches(line("٤٢"), listOf(line("٤٢")), 100.0, allowShort = true))
+        assertFalse(HiddenVoiceRepeat.isPossiblePrefix(line("4"), shown, 100.0, allowShort = true))
+        for (other in listOf("-42", "42%", "42.5", "4 2", "43", "042", "*42#")) {
+            assertFalse(HiddenVoiceRepeat.matches(line(other), shown, 100.0, allowShort = true))
+        }
+    }
+
+    @Test
     fun onlyProvisionalChecksAcceptAnUnfinishedWordFromAnEligibleCaption() {
         val train = line("The train leaves at 10:30.")
         fun prefix(text: String, shown: TranscriptSegment = train) = HiddenVoiceRepeat.isPossiblePrefix(

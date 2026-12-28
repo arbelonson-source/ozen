@@ -3021,7 +3021,7 @@ public final class LiveCaptionViewModel {
         SavedSpeaker.grouping(settings.speakerProfiles)
     }
 
-    // “mom 2.m4a” belongs to hidden “Mom” unless the spelling could
+    // “mom 2.m4a” belongs to saved “Mom” unless the spelling could
     // refer to another saved person. Exact names always keep their choice.
     private func recordingSpeaker(for name: String, among speakers: [SavedSpeaker]) -> SavedSpeaker? {
         if let exact = speakers.first(where: { $0.name == name }) { return exact }
@@ -3040,12 +3040,12 @@ public final class LiveCaptionViewModel {
         // A pending file must not recreate a deleted person or attach
         // their voice to someone who has since taken the same name.
         if original != nil && current == nil { return nil }
-        // Keep the file's spelling for an ordinary, unclaimed name.
-        // If another person took it, follow the original voice instead.
         let match = recordingSpeaker(for: name, among: speakers)
+        let alreadySaved = match?.profileIDs.contains(where: { !imported.contains($0) }) == true
         // An unassigned recording must not join someone who took the name while it loaded.
-        if original == nil, let match, match.profileIDs.contains(where: { !imported.contains($0) }) { return nil }
-        var destination = match.flatMap { $0.isHidden ? $0.name : nil } ?? name
+        if original == nil && alreadySaved { return nil }
+        // Keep distinct visible spellings first introduced together in this import.
+        var destination = match.flatMap { $0.isHidden || alreadySaved ? $0.name : nil } ?? name
         if let current {
             // A different spelling saved earlier in this batch isn't another person taking the name.
             let taken = settings.speakerProfiles.contains { profile in
@@ -3460,14 +3460,18 @@ public final class LiveCaptionViewModel {
     /// might never have reached the disk) or that conversation was deleted.
     public func savedConversationID(holdingLineAt index: Int) -> UUID? {
         guard settings.saveHistory, historySaveFailure == nil else { return nil }
-        return conversationID(holdingLineAt: index)
+        return conversationID(holdingLineAt: index, includingPublicPrefix: true)
     }
 
-    private func conversationID(holdingLineAt index: Int) -> UUID? {
-        guard pipeline.segments.indices.contains(index),
-              !pipeline.historyExcludedIDs.contains(pipeline.segments[index].id) else { return nil }
-        if index >= historySegmentOffset { return historySessionID }
-        return closedHistorySessions.last(where: { $0.lines.contains(index) })?.id
+    private func conversationID(holdingLineAt index: Int, includingPublicPrefix: Bool = false) -> UUID? {
+        guard pipeline.segments.indices.contains(index) else { return nil }
+        let lineID = pipeline.segments[index].id
+        let excluded = pipeline.historyExcludedIDs.contains(lineID)
+        if index >= historySegmentOffset { return excluded ? nil : historySessionID }
+        guard let closed = closedHistorySessions.last(where: { $0.lines.contains(index) }) else { return nil }
+        // Navigation opens the saved prefix. A problem report refers to the full line on screen.
+        guard !excluded || (includingPublicPrefix && closed.publicPrefixes[lineID] != nil) else { return nil }
+        return closed.id
     }
 
     /// Whether `id` is the conversation still being captioned right now --

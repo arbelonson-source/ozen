@@ -76,6 +76,8 @@ extension HiddenVoice {
     }
 
     private static func longEnoughToRepeat(_ words: [Substring], hasReaderEvidence: Bool = false) -> Bool {
+        if hasReaderEvidence, words.count == 1,
+           words[0].unicodeScalars.allSatisfy({ $0.properties.generalCategory == .decimalNumber }) { return true }
         var letters = 0
         var han = 0
         var count = 0

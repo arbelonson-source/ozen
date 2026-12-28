@@ -93,6 +93,37 @@ class HiddenVoiceLifecycleTest {
         }
     }
 
+    @Test fun aLateReaderFinalCannotDiscardTheNextReadingsFirstWindow() = overlappingReadings(guest = false)
+
+    @Test fun aGuestAfterALateReaderFinalKeepsTheReply() = overlappingReadings(guest = true)
+
+    private fun overlappingReadings(guest: Boolean) = listening {
+        fun first(final: Boolean) = TranscriptToken(
+            reader, "Reading this aloud", final, scope.virtualNow(), speechStartSample = 0, speechEndSample = 48_000,
+        )
+        repeat(2) {
+            queue(0.5f)
+            finishVoices()
+        }
+        emit(first(false))
+        assertEquals(setOf(reader), pipeline.pendingLineIDs())
+        val next = if (guest) -0.5f else 0.5f
+        queue(next)
+        emit(first(true))
+        assertTrue(pipeline.pendingLineIDs().isEmpty())
+        assertHidden()
+        finishVoices()
+        queue(next)
+        finishVoices()
+        val second = UUID.randomUUID()
+        emit(TranscriptToken(second, "Reading this aloud", true, scope.virtualNow(),
+            speechStartSample = 48_000, speechEndSample = 96_000))
+        assertTrue(pipeline.pendingLineIDs().isEmpty())
+        if (guest) assertEquals(second, pipeline.segments.single().id) else assertHidden()
+        pipeline.stop()
+        if (guest) assertEquals(second, pipeline.segments.single().id) else assertHidden()
+    }
+
     @Test fun stopNeverCommitsAHeldPartial() = listening {
         beginReader()
         queue(0.5f)

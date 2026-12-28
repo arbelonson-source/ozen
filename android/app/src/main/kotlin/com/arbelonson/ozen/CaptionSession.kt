@@ -2099,12 +2099,14 @@ class CaptionSession(
         val profiles = settings.current.value.speakerProfiles
         val people = SavedSpeaker.grouping(profiles)
         val match = recordingSpeaker(name, people)
-        var savedName = match?.takeIf { it.isHidden }?.name ?: name
+        val alreadySaved = match?.profileIDs?.any { it !in imported } == true
+        // Keep distinct visible spellings first introduced together in this import.
+        var savedName = match?.takeIf { it.isHidden || alreadySaved }?.name ?: name
         // A reader can be hidden and renamed while recordings load. Follow
         // their original prints even when hiding was off at the start.
         val original = recordingSpeaker(name, targets)
         // An unassigned recording must not join someone who took the name while it loaded.
-        if (original == null && match?.profileIDs?.any { it !in imported } == true) return null
+        if (original == null && alreadySaved) return null
         if (original != null) {
             // A pending file must not bring back a deleted person or
             // attach the voice to someone who now has the same name.

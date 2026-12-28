@@ -161,6 +161,126 @@ struct HiddenVoiceSilenceTests {
         #expect(shown.last == guest)
     }
 
+    enum LastWindow: CaseIterable, Sendable {
+        case reader, guest, stalledReader, stalledGuest, lateGuest
+    }
+
+    @Test("A timed final waits for the last voice window without exposing an unfinished reader match",
+          arguments: [683, 1_600], LastWindow.allCases)
+    func bufferedFinal(bufferSize: Int, last: LastWindow) async throws {
+        struct Voices: SpeakerEmbedding {
+            var embeddingLength: Int? { 512 }
+            var recommendedSimilarityThreshold: Float { 0.5 }
+            func embed(samples: [Float], sampleRate: Double) -> [Float]? {
+                var vector = [Float](repeating: 0, count: 512)
+                if samples.contains(-0.5) {
+                    vector[2] = 1
+                } else {
+                    let score: Float = samples.contains(0.4) ? 0.42 : (samples.contains(0.3) ? 0.345 : 0.9)
+                    vector[0] = score
+                    vector[1] = (1 - score * score).squareRoot()
+                }
+                return vector
+            }
+        }
+
+        let clock = TestClock()
+        let audio = FakeAudioCapturer()
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { _ in FakeEngine() }, embedder: Voices(),
+            recovery: .disabled, audioWatchdog: .disabled, now: { clock.now }
+        )
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        let reader = SpeakerProfile(name: "Reader", embedding: [1] + [Float](repeating: 0, count: 511), hidden: true)
+        settings.speakerProfiles = [reader]
+        settings.keywordAlerts = [KeywordAlert(phrase: "Dana")]
+        await pipeline.start(settings: settings)
+        try #require(pipeline.phase.isListening)
+        var shown = false
+        var alerted = false
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            if pipeline?.segments.isEmpty == false { shown = true }
+        }
+        pipeline.onKeywordHits = { hits, _ in if !hits.isEmpty { alerted = true } }
+        let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
+        let start = 7_600
+        let speechEnd = start + 72_000 + 10_400
+        let end = speechEnd + 4_800
+        let arrived = speechEnd + 12_800
+        let id = UUID()
+        let words = "Dana is coming tomorrow"
+        var samples = [Float](repeating: 0.0002, count: start)
+        let guest = last == .guest || last == .stalledGuest
+        let stalled = last == .stalledReader || last == .stalledGuest || last == .lateGuest
+        samples += [Float](repeating: 0.4, count: 24_000)
+        samples += [Float](repeating: 0.6, count: 24_000)
+        samples += [Float](repeating: stalled ? (guest ? -0.5 : 0.3) : 0.4, count: 24_000)
+        samples += [Float](repeating: last == .guest ? -0.5 : 0.6, count: 10_400)
+        samples += [Float](repeating: 0.0002, count: 13_600)
+        let preview = start + 16_000
+        var offset = 0
+        func feed(through limit: Int) {
+            while offset < limit {
+                let next = min(offset + bufferSize, limit)
+                audio.push(Array(samples[offset..<next]))
+                offset = next
+            }
+        }
+        feed(through: preview)
+        try #require(await eventually { pipeline.stats.audioChunksReceived == audio.chunksPushed })
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: id, text: "Dana is", isFinal: false, timestamp: clock.now,
+            speechStartSample: start, speechEndSample: preview
+        ))
+        feed(through: arrived)
+        try #require(await eventually {
+            pipeline.stats.audioChunksReceived == audio.chunksPushed && !pipeline.isReadingVoice &&
+                pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + 3
+        })
+        clock.advance(Double(arrived - preview) / 16_000)
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: id, text: words, isFinal: last != .lateGuest, timestamp: clock.now,
+            speechStartSample: start, speechEndSample: end
+        ))
+        #expect(!shown && !alerted)
+        #expect(pipeline.segments.isEmpty)
+        if stalled {
+            clock.advance(HiddenVoice.longestWait)
+            pipeline.commitStaleSegments()
+            #expect(shown == guest)
+            #expect(alerted == guest)
+        }
+        feed(through: samples.count)
+        try #require(await eventually {
+            pipeline.stats.audioChunksReceived == audio.chunksPushed && !pipeline.isReadingVoice &&
+                pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + 4
+        })
+        pipeline.commitStaleSegments()
+        #expect(shown == guest)
+        #expect(alerted == guest)
+        #expect(pipeline.segments.map(\.text) == (guest ? [words] : []))
+        if last == .lateGuest {
+            // The recognizer replaces the slow preview with a guest's
+            // reply on the same ID, now scoped to the guest alone.
+            audio.push(Array(repeating: -0.5, count: 24_000))
+            try #require(await eventually {
+                pipeline.stats.audioChunksReceived == audio.chunksPushed && !pipeline.isReadingVoice &&
+                    pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + 5
+            })
+            #expect(!shown && !alerted)
+            clock.advance(1.5)
+            let reply = "Dana is already here"
+            pipeline.handle(token: TranscriptToken(
+                utteranceID: id, text: reply, isFinal: true, timestamp: clock.now,
+                speechStartSample: samples.count, speechEndSample: samples.count + 24_000
+            ))
+            #expect(pipeline.segments.map(\.text) == [reply])
+            #expect(pipeline.keywordHits.map(\.segmentID) == [id])
+            #expect(shown && alerted)
+        }
+    }
+
     @Test("A small rise or a changing voice before a loud word cannot be trimmed as room noise")
     func quietVoice() {
         var detector = EnergyVoiceDetector()

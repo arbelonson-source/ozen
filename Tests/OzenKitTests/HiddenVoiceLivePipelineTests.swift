@@ -212,6 +212,15 @@ struct HiddenVoiceLivePipelineTests {
 
     @Test("A short readback never flashes and a distinct final survives", arguments: ["Yes!", "Yesterday"])
     func shortReadbackNeverFlashes(finalText: String) async throws {
+        try await checkShortReadback(shown: "Yes!", partial: "Ye", finalText: finalText)
+    }
+
+    @Test("A repeated number stays off screen, but a different final is shown", arguments: ["42", "43"])
+    func singleNumberReadback(finalText: String) async throws {
+        try await checkShortReadback(shown: "42", partial: "42", finalText: finalText)
+    }
+
+    private func checkShortReadback(shown: String, partial: String, finalText: String) async throws {
         let clock = TestClock()
         let (pipeline, audio, _) = makePipeline(now: { clock.now })
         defer { pipeline.stop() }
@@ -220,19 +229,19 @@ struct HiddenVoiceLivePipelineTests {
         await pipeline.start(settings: settings)
         let guest = UUID()
         let reader = UUID()
-        let ids = finalText == "Yes!" ? [guest] : [guest, reader]
-        let words = finalText == "Yes!" ? ["Yes!"] : ["Yes!", finalText]
+        let ids = finalText == shown ? [guest] : [guest, reader]
+        let words = finalText == shown ? [shown] : [shown, finalText]
         pipeline.onCaptionsChanged = { [weak pipeline] in
             let lines = pipeline?.segments ?? []
-            let guestOnly = lines.map(\.id) == [guest] && lines.map(\.text) == ["Yes!"]
+            let guestOnly = lines.map(\.id) == [guest] && lines.map(\.text) == [shown]
             #expect(guestOnly || (lines.map(\.id) == ids && lines.map(\.text) == words))
         }
-        pipeline.handle(token: token(guest, "Yes!", final: true, at: clock.now))
+        pipeline.handle(token: token(guest, shown, final: true, at: clock.now))
         clock.advance(5)
         pipeline.commitStaleSegments()
         try #require(pipeline.segments.map(\.id) == [guest])
 
-        pipeline.handle(token: token(reader, "Ye", at: clock.now))
+        pipeline.handle(token: token(reader, partial, at: clock.now))
         let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
         audio.push(Array(repeating: 0.5, count: 24_000))
         try #require(await eventually { pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + 1 })
