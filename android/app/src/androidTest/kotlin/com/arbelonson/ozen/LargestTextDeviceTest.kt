@@ -126,6 +126,7 @@ class LargestTextDeviceTest {
             val field = compose.onNodeWithText("Search what was said")
             field.performTextInput("dentist")
             field.performImeAction()
+            hideKeyboardAndWait(compose, compose.activity.window)
             val result = hasText("Remember the dentist, line 10", substring = true)
             compose.waitUntil(5_000) { compose.onAllNodes(result).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(result).performScrollTo().assertIsDisplayed().performClick()
@@ -135,7 +136,9 @@ class LargestTextDeviceTest {
             val whole = compose.onAllNodes(hasContentDescription("Filler line number", substring = true) or hasContentDescription("Remember the dentist", substring = true))
                 .fetchSemanticsNodes().count { it.boundsInRoot.height > 0f && it.size.height - it.boundsInRoot.height < 1f }
             assertTrue("only $whole whole lines are on screen", whole >= 3)
-            compose.onNodeWithText("Next match (1 of 2)").performScrollTo().performClick()
+            val nextMatch = hasText("Next match (1 of 2)")
+            compose.waitUntil(5_000) { compose.onAllNodes(nextMatch).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(nextMatch).performScrollTo().assertIsDisplayed().performClick()
             val next = hasContentDescription("Remember the dentist, line 30", substring = true)
             compose.waitUntil(5_000) { compose.onAllNodes(next).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
             compose.onNode(next).assertWhollyOnScreen()

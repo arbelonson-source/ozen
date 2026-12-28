@@ -527,6 +527,7 @@ class CaptionSession(
     private val crashedModelCheck = Mutex()
 
     private var screensInFront = 0
+    private var soundReturn = 0L
     private var screenHasFocus = false
     private val listeningNoticeCoveredNow = MutableStateFlow(false)
 
@@ -554,10 +555,14 @@ class CaptionSession(
             awayAlerts.takePostedIdentifiers().forEach(notifier::withdraw)
             notifier.withdrawAwayAlerts()
             notifier.withdraw(BatteryWarning.NOTIFICATION_IDENTIFIER)
-            val live = pipeline.currentBannerSoundAlert
-            val missed = heardWhileAway.returned { it.id == live?.id }
-            awaySoundStore.record = heardWhileAway.record
-            if (missed.isNotEmpty() || live != null) showMissedSounds(missed, live)
+            val returning = ++soundReturn
+            updateAwaySounds { sounds ->
+                if (!appIsActive || returning != soundReturn) return@updateAwaySounds
+                val live = pipeline.currentBannerSoundAlert
+                val missed = sounds.returned { it.id == live?.id }
+                awaySoundStore.record = sounds.record
+                if (missed.isNotEmpty() || live != null) showMissedSounds(missed, live)
+            }
             stopAnnouncer.comingBack(pipeline.phase)?.let { announceStopOrReturn(it, pipeline.phase) }
             untold?.let { word ->
                 untold = null
@@ -2173,7 +2178,19 @@ class CaptionSession(
      * for new ones), and their banner time is over by then, so without this
      * someone who unlocked the phone to see what buzzed found nothing at all.
      */
-    private val heardWhileAway = AwaySounds(awaySoundStore.record, System.currentTimeMillis() / 1_000.0)
+    private var heardWhileAway: AwaySounds? = null
+    private val awaySoundUpdates = Mutex()
+
+    // A sound and a return to the screen can both arrive while the first read is pending.
+    private fun updateAwaySounds(change: (AwaySounds) -> Unit) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            awaySoundUpdates.withLock {
+                val sounds = heardWhileAway ?: AwaySounds(awaySoundStore.loadRecord(), System.currentTimeMillis() / 1_000.0)
+                    .also { heardWhileAway = it }
+                change(sounds)
+            }
+        }
+    }
 
     /** Shown and read out once, each with the clock time it was heard, and never buzzed or flashed: they aren't new. */
     private fun showMissedSounds(alerts: List<SoundAlert>, live: SoundAlert?) {
@@ -2196,8 +2213,10 @@ class CaptionSession(
 
     private fun soundHeard(alert: SoundAlert) {
         if (!appIsActive) {
-            heardWhileAway.heard(alert)
-            awaySoundStore.record = heardWhileAway.record
+            updateAwaySounds { sounds ->
+                sounds.heard(alert)
+                awaySoundStore.record = sounds.record
+            }
         }
         CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert, appIsActive)
         if (appIsActive) {

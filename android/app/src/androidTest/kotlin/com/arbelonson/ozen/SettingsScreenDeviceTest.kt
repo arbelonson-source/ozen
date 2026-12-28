@@ -83,9 +83,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -1287,7 +1284,11 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText("Deepgram").performScrollTo().performClick()
         compose.onNodeWithText("Paste your Deepgram key here").performScrollTo().performTextInput("dg-rotate")
         compose.onNodeWithText("Paste your Deepgram key here").performImeAction()
-        compose.waitUntil(5_000) { app.cloudKeys.read(CloudProvider.Deepgram) != null }
+        keyboardAway()
+        compose.waitUntil(5_000) {
+            app.cloudKeys.read(CloudProvider.Deepgram) != null &&
+                compose.onAllNodesWithText("Delete key").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("Delete key").performScrollTo().performClick()
         assertQuestionSurvivesTurning("Delete the cloud key?")
     }
@@ -1558,7 +1559,11 @@ class SettingsScreenDeviceTest {
         change()
         shell("input keyevent KEYCODE_BACK")
         compose.waitUntil(10_000) {
-            compose.activityRule.scenario.state == Lifecycle.State.RESUMED && compose.runOnUiThread { compose.activity.hasWindowFocus() }
+            // ActivityScenario.state throws during the brief RESTARTED stage.
+            compose.runOnUiThread {
+                val activity = compose.activity
+                activity.lifecycle.currentState == Lifecycle.State.RESUMED && activity.hasWindowFocus()
+            }
         }
     }
 
@@ -3013,23 +3018,7 @@ class SettingsScreenDeviceTest {
      * for, and a show asked for by the last field can still arrive after
      * that, so the keyboard has to stay away for a while.
      */
-    private fun keyboardAway() {
-        val window = compose.activity.window
-        val hide = { WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime()) }
-        compose.runOnUiThread { hide() }
-        var awaySince: Long? = null
-        compose.waitUntil(10_000) {
-            val up = compose.runOnUiThread {
-                val shown = (ViewCompat.getRootWindowInsets(window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0) > 0
-                if (shown) hide()
-                shown
-            }
-            val now = SystemClock.uptimeMillis()
-            if (up) awaySince = null else if (awaySince == null) awaySince = now
-            awaySince?.let { now - it >= 1_000 } == true
-        }
-        compose.waitForIdle()
-    }
+    private fun keyboardAway() = hideKeyboardAndWait(compose, compose.activity.window)
 
     private fun assertReadableOnWhite(text: String) {
         val layouts = mutableListOf<TextLayoutResult>()

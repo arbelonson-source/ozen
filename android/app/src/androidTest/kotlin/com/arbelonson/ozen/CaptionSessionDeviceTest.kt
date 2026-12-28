@@ -3,6 +3,8 @@ package com.arbelonson.ozen
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -18,6 +20,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
+import com.arbelonson.ozen.core.AwaySoundRecord
 import com.arbelonson.ozen.core.BackupModelStatus
 import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.EngineUnavailability
@@ -59,6 +62,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -925,6 +929,134 @@ class CaptionSessionDeviceTest {
             assertTrue(clips.clips().isEmpty())
         } finally {
             withContext(Dispatchers.Main) { session.close() }
+        }
+    }
+
+    @Test
+    fun returningWithoutAMissedSoundDoesNotWritePreferences() {
+        val name = "empty-away-sounds-${UUID.randomUUID()}"
+        val backing = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        var edits = 0
+        val preferences = object : SharedPreferences by backing {
+            override fun edit(): SharedPreferences.Editor {
+                edits++
+                return backing.edit()
+            }
+        }
+        try {
+            val store = PreferencesAwaySoundStore(preferences)
+            store.record = null
+            assertEquals("Clearing an empty store requested a write", 0, edits)
+            store.record = "saved alert"
+            assertEquals("saved alert", store.record)
+            store.record = null
+            assertNull(store.record)
+            assertEquals(2, edits)
+        } finally {
+            context.deleteSharedPreferences(name)
+        }
+    }
+
+    @Test
+    fun aSoundAndAReturnDuringTheFirstReadKeepBothAlertsInOrder(): Unit = runBlocking {
+        val work = File(context.cacheDir, "delayed-sounds-test").apply { deleteRecursively(); mkdirs() }
+        val now = System.currentTimeMillis() / 1_000.0
+        val alarm = SoundAlert(event = SoundEventCatalog.event("smoke_detector")!!, confidence = 0.9, timestamp = now - 60)
+        val bell = SoundAlert(event = SoundEventCatalog.event("door_bell")!!, confidence = 0.9, timestamp = now - 10)
+        val saved = AwaySoundRecord.encode(alarm)
+        val ready = CompletableDeferred<Unit>()
+        val store = object : AwaySoundStore {
+            override var record: String? = saved
+            override suspend fun loadRecord(): String? {
+                ready.await()
+                return record
+            }
+        }
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(
+                context, SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)),
+                modelFolder = File(work, "no-model"), historyFolder = File(work, "history"), awaySoundStore = store,
+            )
+        }
+        try {
+            withContext(Dispatchers.Main) {
+                checkNotNull(session.pipeline.onSoundAlert).invoke(bell)
+                session.screenStarted()
+                assertEquals("Saved alerts changed before the first read finished", saved, store.record)
+                assertTrue(CaptionState.screen.value.missedSounds.isEmpty())
+            }
+            ready.complete(Unit)
+            val shown = withTimeoutOrNull(5_000) { CaptionState.screen.first { it.missedSounds.size == 2 } }
+            assertEquals(listOf(alarm.id, bell.id), shown?.missedSounds?.map { it.alert.id })
+            assertNull(store.record)
+        } finally {
+            ready.complete(Unit)
+            withContext(Dispatchers.Main) {
+                session.close()
+                CaptionState.clear()
+            }
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun onlyTheLatestReturnAnnouncesASoundRepeatedDuringTheFirstRead(): Unit = runBlocking {
+        val work = File(context.cacheDir, "repeat-away-read-test").apply { deleteRecursively(); mkdirs() }
+        val now = System.currentTimeMillis() / 1_000.0
+        val old = SoundAlert(event = SoundEventCatalog.event("smoke_detector")!!, confidence = 0.9, timestamp = now - 180)
+        val recent = old.copy(id = UUID.randomUUID(), timestamp = now - 60)
+        val ready = CompletableDeferred<Unit>()
+        val store = object : AwaySoundStore {
+            override var record: String? = AwaySoundRecord.encode(old)
+            override suspend fun loadRecord(): String? {
+                ready.await()
+                return record
+            }
+        }
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(
+                context, SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)),
+                modelFolder = File(work, "no-model"), historyFolder = File(work, "history"), awaySoundStore = store,
+            )
+        }
+        val readerBefore = ScreenReader.isOn
+        val announceBefore = ScreenReader.announce
+        val holdBefore = AnnouncementHold.heldUntil
+        val spoken = CopyOnWriteArrayList<String>()
+        try {
+            withContext(Dispatchers.Main) {
+                assertTrue(session.screenStarted())
+                assertTrue(session.screenStopped())
+                checkNotNull(session.pipeline.onSoundAlert).invoke(recent)
+                assertTrue(session.screenStarted())
+                assertTrue(CaptionState.screen.value.missedSounds.isEmpty())
+                ScreenReader.isOn = { true }
+                ScreenReader.announce = { _, text -> spoken += text }
+            }
+            ready.complete(Unit)
+            val shown = withTimeoutOrNull(5_000) { CaptionState.screen.first { it.missedSound?.alert?.id == recent.id } }
+            withContext(Dispatchers.Main) {
+                assertEquals(listOf(recent.id), shown?.missedSounds?.map { it.alert.id })
+                val notes = listOf(old, recent).map { missedSoundNote(clockTime(it.timestamp)) }
+                assertEquals(listOf(notes.last()), spoken.flatMap { text -> notes.filter { it in text } })
+                assertNull(store.record)
+            }
+        } finally {
+            ready.complete(Unit)
+            withContext(Dispatchers.Main) {
+                ScreenReader.isOn = readerBefore
+                ScreenReader.announce = announceBefore
+                AnnouncementHold.heldUntil = holdBefore
+                session.close()
+                CaptionState.clear()
+            }
+            work.deleteRecursively()
         }
     }
 

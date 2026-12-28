@@ -191,10 +191,14 @@ class LargestTextCaptionScreenDeviceTest {
     }
 
     private fun assertAtBottom(last: TranscriptSegment) {
-        val viewport = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
+        val list = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode()
         val words = compose.onNode(hasText(last.text), useUnmergedTree = true).fetchSemanticsNode()
-        assertTrue("newest words clipped: ${words.boundsInRoot} in $viewport", wholly(words))
-        assertEquals(viewport.bottom, words.positionInRoot.y + words.size.height, 1f)
+        // The resized window can lay out again between node lookups. Measure both in one frame.
+        compose.runOnIdle {
+            val viewport = list.boundsInRoot
+            assertTrue("newest words clipped: ${words.boundsInRoot} in $viewport", wholly(words))
+            assertEquals(viewport.bottom, words.positionInRoot.y + words.size.height, 1f)
+        }
     }
 
     @Test
