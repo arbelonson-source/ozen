@@ -1007,6 +1007,19 @@ class CaptionPipeline(
 
     private var retryAfterRecording: HeldRetry? = null
 
+    /** Read the live choice when the microphone comes back, including a move away from cloud captions. */
+    var settingsAfterVoiceSample: (() -> AppSettings)? = null
+
+    val startsAfterVoiceSample: Boolean get() = retryAfterRecording != null || restartAfterRecording != null
+
+    private fun holdStartForVoiceSample(settings: AppSettings?): Boolean {
+        if (!isRecordingVoice) return false
+        if (phase == PipelinePhase.Idle || phase == PipelinePhase.Paused || phase is PipelinePhase.Failed) {
+            retryAfterRecording = HeldRetry(settings?.copy())
+        }
+        return true
+    }
+
     /**
      * A recording is being turned into text with its own copy of a speech
      * model. Captions that come back by themselves meanwhile (Wi-Fi for a
@@ -1017,6 +1030,7 @@ class CaptionPipeline(
     var isTranscribingRecording = false
         private set
     private var retryAfterTranscription: HeldRetry? = null
+    private var startAfterTranscription: AppSettings? = null
     private var restartAfterRecording: AppSettings? = null
 
     /** The person said this session's model may download over cellular. */
@@ -1051,8 +1065,14 @@ class CaptionPipeline(
     suspend fun start(settings: AppSettings) {
         val restartedByCover = coverRestartPending
         coverRestartPending = false
-        if (isRecordingVoice || (!restartedByCover && (phase.isListening || phase.isTransitioning))) return
+        if (!restartedByCover && (phase.isListening || phase.isTransitioning)) return
+        if (holdStartForVoiceSample(settings)) return
         soundsOnlyAskedDuringCall = false
+        if (isTranscribingRecording) {
+            startAfterTranscription = settings.copy()
+            return
+        }
+        startAfterTranscription = null
         // Only a second model loading on the phone is worth waiting for: the
         // home computer, the cloud and Apple's recognizer load nothing here,
         // and waiting kept captions on "loading model" after the home
@@ -1494,6 +1514,7 @@ class CaptionPipeline(
         retryAfterRecording = null
         restartAfterRecording = null
         retryAfterTranscription = null
+        startAfterTranscription = null
         recovery.reset()
         outageWaited = 0.0
         listeningSince = null
@@ -1509,7 +1530,7 @@ class CaptionPipeline(
     }
 
     /** Nothing to stop: captions are off and no sounds are listened for alone. */
-    val isOff: Boolean get() = phase == PipelinePhase.Idle && !soundsOnlyChosen
+    val isOff: Boolean get() = phase == PipelinePhase.Idle && !soundsOnlyChosen && !startsAfterVoiceSample
 
     /**
      * For a pipeline that is being thrown away: [stop] keeps the engine
@@ -1558,13 +1579,23 @@ class CaptionPipeline(
         releaseModels()
     }
 
-    /** The recording is done or was cancelled: a retry that came due meanwhile runs now. */
+    /** The recording is done or was cancelled: a held start or retry can use the model now. */
     fun endRecordingTranscription() {
         isTranscribingRecording = false
         getWaitingModelReadyIfAllowed()
-        val held = retryAfterTranscription ?: return
+        val held = retryAfterTranscription
         retryAfterTranscription = null
-        scope.launch { retry(held.settings) }
+        if (held != null) {
+            startAfterTranscription = null
+            scope.launch { retry(held.settings) }
+            return
+        }
+        val requested = startAfterTranscription ?: return
+        scope.launch {
+            if (startAfterTranscription !== requested) return@launch
+            startAfterTranscription = null
+            if (!phase.isListening && !phase.isTransitioning) start(requested)
+        }
     }
 
     /**
@@ -1636,14 +1667,16 @@ class CaptionPipeline(
      * the retry timer running after the notification was gone.
      */
     fun stopFromNotification() {
+        startAfterTranscription = null
         when (phase) {
-            PipelinePhase.Idle, PipelinePhase.Paused -> if (soundsOnlyChosen) stop()
+            PipelinePhase.Idle, PipelinePhase.Paused -> if (soundsOnlyChosen || isRecordingVoice) stop()
             PipelinePhase.Listening -> pause()
             else -> stop()
         }
     }
 
     fun pause() {
+        startAfterTranscription = null
         if (!phase.isListening) return
         pauseCount += 1
         listeningSince = null
@@ -1666,7 +1699,7 @@ class CaptionPipeline(
      * whatever was in effect before the pause.
      */
     suspend fun resume(settings: AppSettings? = null) {
-        if (phase != PipelinePhase.Paused || isRecordingVoice) return
+        if (phase != PipelinePhase.Paused || holdStartForVoiceSample(settings)) return
         soundsOnlyAskedDuringCall = false
         // A pause is not a new start: the phone's model that was covering
         // for the cloud or the home computer (the caller's settings still
@@ -1674,7 +1707,7 @@ class CaptionPipeline(
         // buffered and then reloading the model. The recheck brings it
         // back once it answers.
         val instead = insteadOfARefusingBuiltIn()
-        if (phase != PipelinePhase.Paused || isRecordingVoice) return
+        if (phase != PipelinePhase.Paused || holdStartForVoiceSample(settings)) return
         val effective = instead ?: keepCovering((settings ?: settingsInUse)?.copy() ?: return)
         phase = PipelinePhase.Idle
         start(effective)
@@ -1739,6 +1772,7 @@ class CaptionPipeline(
         if (phase != PipelinePhase.Paused) return
         restartCount += 1
         restartAfterRecording = null
+        if (settingsAfterVoiceSample == null) retryAfterRecording = null
         if (!isCoveringForCloud) return
         isCoveringForCloud = false
         nextStartCoversCloud = false
@@ -2545,6 +2579,7 @@ class CaptionPipeline(
         if (wasRunning) {
             saveFitMeasurements()
             tearDownSession()
+            retryAfterRecording = HeldRetry(null)
             phase = PipelinePhase.Paused
         }
 
@@ -2590,6 +2625,8 @@ class CaptionPipeline(
                 deadline.cancel()
                 audio.stopCapture()
             }
+        } catch (error: CancellationException) {
+            wasCancelled = true
         } finally {
             isRecordingVoice = false
         }
@@ -2597,15 +2634,20 @@ class CaptionPipeline(
         val afterwards: suspend () -> Unit = {
             val restartSettings = restartAfterRecording
             val held = retryAfterRecording
+            restartAfterRecording = null
+            retryAfterRecording = null
             if (restartSettings != null) {
-                restartAfterRecording = null
-                retryAfterRecording = null
-                restart(restartSettings)
+                restart(settingsAfterVoiceSample?.invoke() ?: restartSettings)
+            } else if (held != null) {
+                val requested = settingsAfterVoiceSample?.invoke() ?: held.settings
+                when (phase) {
+                    PipelinePhase.Idle -> if (requested != null) start(requested)
+                    PipelinePhase.Paused -> resume(requested)
+                    is PipelinePhase.Failed -> retry(requested)
+                    else -> Unit
+                }
             } else if (wasRunning) {
                 resume()
-            } else if (held != null) {
-                retryAfterRecording = null
-                retry(held.settings)
             } else if (soundsOnlyChosen) {
                 resumeSoundsOnly()
             } else {
@@ -2628,8 +2670,9 @@ class CaptionPipeline(
      * nothing and blaming a quiet room.
      */
     private suspend fun enrollmentCapture(): Flow<FloatArray>? {
+        val stops = stopCount
         startCaptureOrNull()?.let { return it }
-        if (audio.requestPermission() != AudioPermission.Granted) return null
+        if (audio.requestPermission() != AudioPermission.Granted || stopCount != stops) return null
         val preferredInput = settingsInUse?.preferredInputUID ?: audio.selectedInputUID
         try {
             audio.prepareSession(preferredInput)
@@ -2638,7 +2681,7 @@ class CaptionPipeline(
         } catch (error: Exception) {
             return null
         }
-        return startCaptureOrNull()
+        return if (stopCount == stops) startCaptureOrNull() else null
     }
 
     private fun audioFanOut(source: Flow<CapturedChunk>, run: UUID) = FlowAudioFanOut(
@@ -5151,6 +5194,7 @@ class CaptionPipeline(
      * ([soundsOnlyStoppedByItself]) instead of leaving nothing chosen.
      */
     suspend fun listenForSoundsOnly(settings: AppSettings? = null, broughtBack: Boolean = false) {
+        startAfterTranscription = null
         if (runID in soundsOnlyOpening) return
         if (settings != null) {
             settingsInUse = settings.copy()
