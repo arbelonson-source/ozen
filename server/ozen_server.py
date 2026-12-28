@@ -61,6 +61,7 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
 """
 import argparse
 import asyncio
+import bisect
 import concurrent.futures
 import contextlib
 import gc
@@ -975,6 +976,24 @@ class Session:
             parts.append(self.previous_text[-200:])
         return " ".join(parts) or None
 
+    def detected_through(self, line_end):
+        # A later sentence can arrive even while Silero checks this one.
+        at = self.offset + line_end
+        if self.detector_speech_end <= at:
+            return self.detector_speech_end - self.offset
+        through = bisect.bisect_right(self.speech_blocks, at)
+        return self.speech_blocks[through - 1] - self.offset if through else line_end
+
+    def quiet_at_cap(self, line_end, cap):
+        if line_end + DETECTOR_BLOCK <= cap:
+            return True
+        if line_end >= cap or self.detector_speech_end != self.offset + line_end:
+            return False
+        # The last partial block has not reached the detector. Check its
+        # level without feeding it twice or treating ongoing speech as quiet.
+        level = float(np.sqrt(np.mean(np.square(self.buf[line_end:cap]))))
+        return self.detector.digital_silence <= level <= self.detector.threshold()
+
     async def quiet_voice_end(self, line_end):
         """Where the voice going at `line_end` stops, by Silero.
 
@@ -987,7 +1006,7 @@ class Session:
         a little over `pause` measured under it and two sentences ran into
         one line. It reads only the audio the answer can depend on, off the
         event loop, which goes on taking audio meanwhile."""
-        most = self.detector_speech_end - self.offset + int(self.quiet_voice_most * RATE)
+        most = self.detected_through(line_end) + int(self.quiet_voice_most * RATE)
         start = max(0, line_end - int(self.quiet_lead * RATE))
         stamps = await asyncio.get_running_loop().run_in_executor(
             VOICE_THREAD, speech_stamps, self.buf[start:most].copy())
@@ -1030,14 +1049,15 @@ class Session:
             pause_reached = bool(self.pauses) or total - end_speech >= pause
             too_long = total >= max_s
             final = pause_reached or too_long or self.finished
-            if final and not too_long:
+            if line_end <= max_s and (pause_reached or self.finished
+                                      or (too_long and self.quiet_at_cap(line_end, max_s))):
                 voice_end = await self.quiet_voice_end(line_end)
                 if voice_end > line_end:
                     self.last_speech_end = max(self.last_speech_end, voice_end)
                     later = [at for at in self.pauses if at > voice_end]
                     # A pause a slow pass left waiting still ends the line,
                     # unless the voice is going on past it.
-                    if self.pauses and total - voice_end >= pause:
+                    if self.pauses and len(self.buf) - voice_end >= pause:
                         later.insert(0, voice_end)
                     self.pauses = later
                     continue
@@ -1061,7 +1081,10 @@ class Session:
                 if cut_for_length:
                     end = min(end, max_s)
                 window = self.buf[:end]
-                if cut_for_length:
+                # When the quiet word fits, a cut at the quietest point
+                # can split the word itself and leave a sliver on its own.
+                soft_end_fits = line_end <= max_s and self.detected_through(line_end) < line_end
+                if cut_for_length and not soft_end_fits:
                     cut = quietest_point(window, len(window), int(self.cut_look_back * R), int(self.cut_frame * R))
                     window = window[:cut]
             self.samples_at_last_pass = total
