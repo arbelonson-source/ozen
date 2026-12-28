@@ -9,6 +9,113 @@ import kotlinx.coroutines.test.runTest
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class HiddenVoiceSilenceTest {
+    private enum class Ending {
+        Reader, ProfileChanged, UntimedReader, TrimmedReader, StalePreview, UntimedPreview, Stop, SamePreview, Guest, Replacement
+    }
+
+    @Test
+    fun guestAfterQuietReaderTail() {
+        for (ending in Ending.entries) checkFinal(ending)
+    }
+
+    private fun checkFinal(ending: Ending) = runTest {
+        val audio = FakeAudioCapturer()
+        val engine = FakeEngine()
+        val voices = object : SpeakerEmbedding {
+            override val embeddingLength = 512
+            override fun embed(samples: FloatArray, sampleRate: Double) = FloatArray(512).apply {
+                if (samples.any { it == 0.0004f }) {
+                    this[0] = 0.48f
+                    this[1] = 0.88f
+                } else {
+                    this[if (samples.first() == 0.25f) 0 else 2] = 1f
+                }
+            }
+        }
+        val pipeline = captionPipeline(audio, { engine }, voices, audioWatchdog = AudioStallWatchdog.disabled)
+        val alerts = mutableListOf<UUID>()
+        pipeline.onKeywordHits = { _, line -> alerts.add(line.id) }
+        val reader = SpeakerProfile(name = "Reader", embedding = FloatArray(512).apply { this[0] = 1f }, hidden = true)
+        val other = SpeakerProfile(name = "Other", embedding = FloatArray(512).apply { this[3] = 1f }, hidden = true)
+        pipeline.start(AppSettings.default.apply {
+            speakerProfiles = listOf(reader, other)
+            keywordAlerts = listOf(KeywordAlert(phrase = "Tomorrow"), KeywordAlert(phrase = "train"))
+        })
+        testScheduler.runCurrent()
+        val id = UUID.randomUUID()
+        val trimmed = ending in listOf(
+            Ending.TrimmedReader, Ending.StalePreview, Ending.UntimedPreview, Ending.Stop, Ending.SamePreview,
+        )
+        val previewEnd = if (trimmed) 52_800 else 35_200
+        engine.emit(TranscriptToken(id, "Tomorrow", false, virtualNow(), speechStartSample = 0, speechEndSample = previewEnd))
+        testScheduler.runCurrent()
+        val readerAudio = FloatArray(35_200) { 0.25f } + FloatArray(12_800) { 0.0004f }
+        val input = if (trimmed) readerAudio + FloatArray(4_800) { -0.5f } else readerAudio
+        for (start in input.indices step 1_600) audio.push(input.copyOfRange(start, start + 1_600))
+        testScheduler.runCurrent()
+        assertContentEquals(input, engine.samplesSeen)
+        assertEquals(listOf(2), pipeline.speakerClusters.map { it.sampleCount })
+        testScheduler.advanceTimeBy(4_000)
+        testScheduler.runCurrent()
+        pipeline.commitStaleSegments()
+        assertTrue(pipeline.segments.isEmpty())
+        assertTrue(alerts.isEmpty())
+
+        testScheduler.advanceTimeBy(500)
+        if (ending == Ending.ProfileChanged) {
+            pipeline.setSpeakerProfiles(listOf(reader.copy(hidden = false), other))
+            assertTrue(pipeline.segments.isEmpty())
+        }
+        val guest = ending == Ending.Guest || ending == Ending.Replacement
+        val text = when (ending) {
+            Ending.Guest -> "Tomorrow morning at nine"
+            Ending.Replacement -> "The train leaves at six"
+            else -> "Tomorrow"
+        }
+        if (trimmed) {
+            // Half the guest window lies inside the preview. None of it belongs to the reader's final.
+            repeat(3) { audio.push(FloatArray(1_600) { -0.5f }) }
+            repeat(9) { audio.push(FloatArray(1_600) { 0.0004f }) }
+        } else {
+            audio.push(FloatArray(24_000) { if (guest || ending == Ending.UntimedReader) -0.5f else 0.25f })
+        }
+        testScheduler.runCurrent()
+        assertEquals(3, pipeline.speakerClusters.sumOf { it.sampleCount })
+        if (trimmed) {
+            assertEquals(2, pipeline.speakerClusters.size)
+            assertTrue(pipeline.segments.isEmpty())
+            assertTrue(alerts.isEmpty())
+        }
+        if (ending == Ending.StalePreview) {
+            testScheduler.advanceTimeBy(1_600)
+            testScheduler.runCurrent()
+            pipeline.commitStaleSegments()
+            assertTrue(pipeline.segments.isEmpty(), "The provisional commit used the old preview bounds")
+            assertTrue(alerts.isEmpty())
+        }
+        if (ending == Ending.Stop) {
+            pipeline.stop()
+        } else {
+            val start = if (ending == Ending.Replacement) 48_000 else 0
+            val timed = ending != Ending.UntimedReader && ending != Ending.UntimedPreview
+            val finalEnd = when {
+                ending == Ending.SamePreview -> previewEnd
+                trimmed -> 35_200
+                else -> 72_000
+            }
+            engine.emit(TranscriptToken(
+                id, text, true, virtualNow(),
+                speechStartSample = if (timed) start else null, speechEndSample = if (timed) finalEnd else null,
+            ))
+        }
+        testScheduler.runCurrent()
+        assertEquals(if (guest) listOf(text) else emptyList(), pipeline.segments.map { it.text }, ending.name)
+        assertEquals(if (guest) 1 else 0, pipeline.committedLineCount)
+        assertEquals(if (guest) listOf(id) else emptyList(), alerts)
+        if (trimmed) assertTrue(pipeline.pendingLineIDs().isEmpty())
+        pipeline.stop()
+    }
+
     @Test
     fun `a guest followed by a mostly quiet window still counts as one voice sample`() = runTest {
         val audio = FakeAudioCapturer()

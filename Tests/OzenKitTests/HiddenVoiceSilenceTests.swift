@@ -5,6 +5,105 @@ import Testing
 @MainActor
 @Suite("Voice matching after a quiet stretch")
 struct HiddenVoiceSilenceTests {
+    enum Ending: CaseIterable, Sendable {
+        case reader, profileChanged, untimedReader, overlappingUntimedReader, overlappingStop, samePreview
+        case guest, replacement
+    }
+
+    @Test("A timed reader prefix stays private until a guest finishes or replaces it", arguments: Ending.allCases)
+    func guestAfterQuietReaderTail(ending: Ending) async throws {
+        struct Voices: SpeakerEmbedding {
+            var embeddingLength: Int? { 512 }
+            func embed(samples: [Float], sampleRate: Double) -> [Float]? {
+                var voice = [Float](repeating: 0, count: 512)
+                if samples.contains(0.0004) {
+                    voice[0] = 0.48
+                    voice[1] = 0.88
+                } else {
+                    voice[samples.first == 0.25 ? 0 : 2] = 1
+                }
+                return voice
+            }
+        }
+        let audio = FakeAudioCapturer(), engine = FakeEngine(), clock = TestClock()
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { _ in engine }, embedder: Voices(),
+            recovery: .disabled, audioWatchdog: .disabled, now: { clock.now }
+        )
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        let profile: [Float] = [1] + [Float](repeating: 0, count: 511)
+        var other = profile
+        other[0] = 0
+        other[3] = 1
+        settings.speakerProfiles = [
+            SpeakerProfile(name: "Reader", embedding: profile, hidden: true),
+            SpeakerProfile(name: "Other", embedding: other, hidden: true)
+        ]
+        settings.keywordAlerts = [KeywordAlert(phrase: "Tomorrow"), KeywordAlert(phrase: "train")]
+        var alerts: [UUID] = []
+        pipeline.onKeywordHits = { _, line in alerts.append(line.id) }
+        await pipeline.start(settings: settings)
+        let id = UUID()
+        let overlap = [.overlappingUntimedReader, .overlappingStop, .samePreview].contains(ending)
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: id, text: "Tomorrow", isFinal: false, timestamp: clock.now,
+            speechStartSample: 0, speechEndSample: overlap ? 52_800 : 35_200
+        ))
+        let readerAudio = [Float](repeating: 0.25, count: 35_200) + [Float](repeating: 0.0004, count: 12_800)
+        let input = overlap ? readerAudio + [Float](repeating: -0.5, count: 4_800) : readerAudio
+        for start in stride(from: 0, to: input.count, by: 1_600) {
+            audio.push(Array(input[start..<(start + 1_600)]))
+        }
+        try #require(await eventually {
+            pipeline.stats.audioChunksReceived == audio.chunksPushed && !pipeline.isReadingVoice &&
+                engine.samplesSeen.count == input.count
+        })
+        #expect(engine.samplesSeen == input)
+        #expect(pipeline.speakerClusters.map(\.sampleCount) == [2])
+        clock.advance(HiddenVoice.longestWait)
+        pipeline.commitStaleSegments()
+        #expect(pipeline.segments.isEmpty)
+        #expect(alerts.isEmpty)
+
+        clock.advance(0.5)
+        if ending == .profileChanged {
+            settings.speakerProfiles[0].hidden = false
+            pipeline.setSpeakerProfiles(settings.speakerProfiles)
+            #expect(pipeline.segments.isEmpty)
+        }
+        let guest = ending == .guest || ending == .replacement
+        let final = ending == .replacement ? "The train leaves at six" : (guest ? "Tomorrow morning at nine" : "Tomorrow")
+        let nextVoice = guest || ending == .untimedReader
+        if overlap {
+            for _ in 0..<3 { audio.push(Array(repeating: -0.5, count: 1_600)) }
+            for _ in 0..<9 { audio.push(Array(repeating: 0.0004, count: 1_600)) }
+        } else {
+            audio.push(Array(repeating: nextVoice ? -0.5 : 0.25, count: 24_000))
+        }
+        try #require(await eventually {
+            pipeline.speakerClusters.map(\.sampleCount).reduce(0, +) == 3 && !pipeline.isReadingVoice
+        })
+        if overlap {
+            #expect(pipeline.speakerClusters.count == 2)
+            #expect(pipeline.segments.isEmpty)
+            #expect(alerts.isEmpty)
+        }
+        if ending == .overlappingStop {
+            pipeline.stop()
+        } else {
+            let untimed = ending == .untimedReader || ending == .overlappingUntimedReader
+            pipeline.handle(token: TranscriptToken(
+                utteranceID: id, text: final, isFinal: true, timestamp: clock.now,
+                speechStartSample: untimed ? nil : (ending == .replacement ? 48_000 : 0),
+                speechEndSample: untimed ? nil : (ending == .samePreview ? 52_800 : 72_000)
+            ))
+        }
+        #expect(pipeline.segments.map(\.text) == (guest ? [final] : []))
+        #expect(pipeline.committedLineCount == (guest ? 1 : 0))
+        #expect(alerts == (guest ? [id] : []))
+    }
+
     @Test("Two reader windows stay intact when speech starts within a microphone buffer",
           arguments: [0, 9_600, 35_200, 35_201, 36_000, 36_400])
     func readerAfterSilence(quietSamples: Int) async throws {

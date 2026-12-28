@@ -589,6 +589,7 @@ public final class CaptionPipeline {
         var splitStart: Int?
         var wasVisible = false
         var matchedBeforeEdit = false
+        var matchedPrefix: AudioSpan?
         var readback: (at: TimeInterval, shown: [TranscriptSegment], readerEvidence: Bool)?
     }
     @ObservationIgnored private var voiceGate = HiddenVoiceGate()
@@ -2771,11 +2772,11 @@ public final class CaptionPipeline {
         let previousGate = voiceGate
         let wasEnabled = previousGate.isEnabled
         configureVoiceGate(profiles)
-        if wasEnabled && !voiceGate.isEnabled {
-            replayVoices.removeAll()
+        if wasEnabled && !voiceGate.isEnabled { replayVoices.removeAll() }
+        if wasEnabled && (changed || !voiceGate.isEnabled) {
             reconsiderReadbacks()
+            preserveReaderMatches(from: previousGate)
         }
-        if wasEnabled && (changed || !voiceGate.isEnabled) { preserveReaderMatches(from: previousGate) }
         if voiceGate.isEnabled && (!wasEnabled || changed) {
             // A switch can be turned on in the middle of a sentence.
             // Keep its public prefix, but gate every word still to come.
@@ -2810,7 +2811,7 @@ public final class CaptionPipeline {
                 voiceGate.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore)
             }
             let ended = stabilizer.segment(id: check.id)?.isSettled == true
-            if previous.decision(for: check.id, ended: ended, waited: 0) == .hide &&
+            if (check.matchedPrefix != nil || previous.decision(for: check.id, ended: ended, waited: 0) == .hide) &&
                 voiceGate.decision(for: check.id, ended: ended, waited: 0) != .hide {
                 voiceChecks[index].matchedBeforeEdit = true
             }
@@ -2880,7 +2881,7 @@ public final class CaptionPipeline {
         // The final can correct these words long after a different
         // person has started talking. Keep the parked audio interval.
         guard check.readback == nil else { return }
-        if let span {
+        if let span, check.matchedPrefix == nil || segment.isSettled {
             // A backup can merge the previous speaker's last words into
             // this line. Keep their audio out of later passes too.
             if let afterPrefix, span.start < afterPrefix, afterPrefix < span.end {
@@ -2888,7 +2889,7 @@ public final class CaptionPipeline {
             }
             check.start = max(voiceBoundary, check.splitStart ?? span.start, span.start)
             check.end = span.end
-        } else if segment.isSettled {
+        } else if segment.isSettled && check.matchedPrefix == nil {
             check.end = max(check.end ?? 0, liveSamples)
         }
         voiceChecks[index] = check
@@ -2936,7 +2937,9 @@ public final class CaptionPipeline {
             for sample in voiceSamples where span.holds(sample.speech) {
                 voiceGate.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore)
             }
-            let answer = check.matchedBeforeEdit ? .hide : voiceGate.decision(
+            // A guest can overlap the preview. Only new final bounds
+            // can assign that voice to this line.
+            let answer = check.matchedBeforeEdit || check.matchedPrefix == span ? .hide : voiceGate.decision(
                 for: check.id, ended: ending || line.isCommitted || waited < 0, waited: waited
             )
             let readerEvidence = answer == .unsure &&
@@ -2972,12 +2975,16 @@ public final class CaptionPipeline {
                 possibleReadbacks[check.id] = parked
                 continue
             }
-            if readerPrefix && !ending && !stalled {
-                possibleReadbacks[check.id] = check
+            let timedMatch = check.end != nil && !line.isSettled && answer == .hide
+            if (readerPrefix || timedMatch) && !ending && !stalled {
+                var parked = check
+                if timedMatch && parked.matchedPrefix == nil { parked.matchedPrefix = span }
+                possibleReadbacks[check.id] = parked
                 continue
             }
             let interrupted = (stalled || (ending && (matching || buffered))) && answer == .unsure
-            let repeated = readerPrefix || exactRepeat || (cutOff && possibleRepeat)
+            let repeated = readerPrefix || exactRepeat || (cutOff && possibleRepeat) ||
+                (check.matchedPrefix != nil && answer == .unsure)
             let previous = check.wasVisible ? segments.last { $0.id == check.id } : nil
             guard !interrupted, !repeated, answer == .show || answer == .unsure else {
                 if var prefix = previous, !prefix.isSettled {

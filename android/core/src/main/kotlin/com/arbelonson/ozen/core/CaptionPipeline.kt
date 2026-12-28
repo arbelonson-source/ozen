@@ -3183,7 +3183,7 @@ class CaptionPipeline(
         )
         val previously = stabilizer.line(token.utteranceID)
         val segment = stabilizer.ingest(enriched)
-        acceptLine(segment, previously, countFirst = true)
+        acceptLine(segment, previously, countFirst = true, timedFinal = token.isFinal && span != null)
         statsData.hasOpenLine = stabilizer.hasOpenLine
         if (statsData.hasOpenLine && staleLoopIdle) staleWake.trySend(Unit)
         if (!token.isFinal) retryConfirmedSplit(token.utteranceID)
@@ -3823,6 +3823,7 @@ class CaptionPipeline(
         line: TranscriptSegment,
         previous: TranscriptSegment? = segments.lastOrNull { it.id == line.id },
         countFirst: Boolean = false,
+        timedFinal: Boolean = false,
     ) {
         if (visibility.withheld(line.id)) return
         if (visibility.enabled) {
@@ -3833,7 +3834,7 @@ class CaptionPipeline(
             val speech = if (line.id == replayVoiceLine && span != null && floor != null) {
                 AudioSpan(maxOf(span.start, floor), span.end)
             } else span
-            visibility.offer(line, speech, recentAudio.totalAppended - sessionAudioStart, now())
+            visibility.offer(line, speech, recentAudio.totalAppended - sessionAudioStart, now(), timedFinal = timedFinal)
             return
         }
         if (countFirst) noteFinished(line, previous)

@@ -29,6 +29,7 @@ internal class CaptionPipelineVisibility {
         var wasVisible = false
         var updated = true
         var matchedBeforeEdit = false
+        var matchedPrefix: AudioSpan? = null
         var cutOff = false
         var repeat: Readback? = null
         var deadline: Double? = since + HiddenVoice.LONGEST_WAIT
@@ -62,7 +63,10 @@ internal class CaptionPipelineVisibility {
         }
     }
 
-    fun offer(line: TranscriptSegment, span: AudioSpan?, samples: Long, now: Double, wasVisible: Boolean = false) {
+    fun offer(
+        line: TranscriptSegment, span: AudioSpan?, samples: Long, now: Double,
+        wasVisible: Boolean = false, timedFinal: Boolean = line.isSettled && span != null,
+    ) {
         if (line.id in withheld) return
         val previous = held[line.id]
         val first = previous == null || (previous.line.isProvisionalCommit && !previous.cutOff)
@@ -74,7 +78,9 @@ internal class CaptionPipelineVisibility {
         if (wasVisible) item.wasVisible = true
         item.line = line
         item.updated = true
-        if (span != null) item.span = span
+        // A timeout or Stop can reuse cached preview bounds. Only a
+        // final with its own timing can move a confirmed reader match.
+        if (span != null && (item.matchedPrefix == null || timedFinal)) item.span = span
         item.until = item.span?.end ?: maxOf(item.until, samples)
         item.queuedThrough = maxOf(item.queuedThrough, minOf(samples, item.until))
         val active = reading
@@ -82,9 +88,13 @@ internal class CaptionPipelineVisibility {
         // A recognizer without sample positions can deliver its first words
         // after speech stopped. Consume only unclaimed speech since the last
         // line, never the clusterer's remembered speaker or a reused print.
-        val own = item.span ?: if (first && now - recentAt in 0.0..HiddenVoice.LONGEST_WAIT) {
-            AudioSpan(maxOf(unclaimedFrom, lastSpeech - FRESH_SAMPLES), lastSpeech)
-        } else null
+        val own = when {
+            item.matchedPrefix != null -> item.span?.takeUnless { it == item.matchedPrefix }
+            item.span != null -> item.span
+            first && now - recentAt in 0.0..HiddenVoice.LONGEST_WAIT ->
+                AudioSpan(maxOf(unclaimedFrom, lastSpeech - FRESH_SAMPLES), lastSpeech)
+            else -> null
+        }
         if (own != null) voices.consume(own) { voice, other -> gate.heard(line.id, voice, other) }
         if (line.isCommitted) unclaimedFrom = maxOf(unclaimedFrom, item.until)
     }
@@ -123,7 +133,9 @@ internal class CaptionPipelineVisibility {
             }
         }
         replay.add(embedding, AudioSpan(origin + speech.start, origin + speech.end), other)
-        val matching = held.values.firstOrNull { it.span?.holds(speech) == true }
+        // A final can trim the next speaker off a reader's partial.
+        // Leave new measurements unclaimed until we have its revised bounds.
+        val matching = held.values.firstOrNull { it.span != it.matchedPrefix && it.span?.holds(speech) == true }
         if (matching == null && candidate != null && candidate in withheld) return true
         val target = matching ?: candidate?.let { held[it] }?.takeIf { it.span == null }
             ?: held.values.firstOrNull { it.span == null && it.until >= speech.end }
@@ -211,7 +223,9 @@ internal class CaptionPipelineVisibility {
                 item.deadline = item.since + MAX_MATCH_TIME
                 break
             }
-            val decision = gate.decision(id, ending || line.isCommitted, waited)
+            val decision = if (item.matchedPrefix != null && item.matchedPrefix == item.span) {
+                HiddenVoice.Line.HIDE
+            } else gate.decision(id, ending || line.isCommitted, waited)
             // A guessed end may be a prefix of an earlier caption. Leave
             // the real final free to correct it without delaying other IDs.
             val unsure = decision == HiddenVoice.Line.UNSURE
@@ -229,7 +243,9 @@ internal class CaptionPipelineVisibility {
             // timed reader prefix private until the actual final arrives.
             val readerPrefix = unfinished && (ending || line.isProvisionalCommit) &&
                 item.span != null && gate.mayMatchReader(id)
-            if (readerPrefix && !ending && !possibleRepeat) {
+            val timedMatch = item.span != null && !line.isSettled && decision == HiddenVoice.Line.HIDE
+            if ((readerPrefix || timedMatch) && !ending && !possibleRepeat) {
+                if (timedMatch && item.matchedPrefix == null) item.matchedPrefix = item.span
                 item.updated = false
                 continue
             }
@@ -246,7 +262,8 @@ internal class CaptionPipelineVisibility {
                 item.deadline = null
                 break
             }
-            val hide = item.matchedBeforeEdit || exact || possibleRepeat || readerPrefix || decision == HiddenVoice.Line.HIDE || unsure && inFlight
+            val hide = item.matchedBeforeEdit || exact || possibleRepeat || readerPrefix || decision == HiddenVoice.Line.HIDE ||
+                unsure && (inFlight || item.matchedPrefix != null)
             if (hide) withheld.add(id)
             if (!enabled || ending || line.isSettled || hide) {
                 iterator.remove()
