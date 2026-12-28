@@ -1,12 +1,44 @@
 package com.arbelonson.ozen
 
 import android.speech.SpeechRecognizer
+import com.arbelonson.ozen.core.CaptionStabilizer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class BuiltInRecognitionTest {
+    @Test
+    fun `a restart without a final result keeps the unfinished caption`() {
+        val lines = BuiltInLines()
+        val captions = CaptionStabilizer()
+        lines.startSession()
+        captions.ingest(lines.token("Meet at", false, 1.0))
+        lines.startSession()
+        assertFalse(lines.heardInSession)
+        captions.ingest(lines.token("Bring", false, 1.1))
+        assertEquals(listOf("Meet at", "Bring"), captions.segments.map { it.text })
+        captions.ingest(lines.token("Bring a coat", true, 1.3, 0.8f))
+        captions.commitAll()
+        val saved = captions.segments.filter { it.isCommitted }
+        assertEquals(2, saved.size)
+        assertTrue(saved.first().text.startsWith("Meet at"))
+        assertEquals("Bring a coat", saved.last().text)
+        assertEquals(0.8f, saved.last().confidence)
+    }
+
+    @Test
+    fun `partial updates share a line until the recognizer finishes a segment`() {
+        val lines = BuiltInLines()
+        lines.startSession()
+        val first = lines.token("Meet", false, 1.0)
+        assertTrue(lines.heardInSession)
+        assertEquals(first.utteranceID, lines.token("Meet at six", true, 1.1).utteranceID)
+        assertTrue(lines.heardInSession)
+        assertNotEquals(first.utteranceID, lines.token("See you", true, 1.2).utteranceID)
+    }
+
     private val languages = OnDeviceLanguages(
         installed = listOf("en-US"),
         downloading = listOf("fr-FR"),
@@ -21,6 +53,35 @@ class BuiltInRecognitionTest {
         assertTrue(BuiltInRecognition.matches("he_IL", "iw"))
         assertFalse(BuiltInRecognition.matches("hi-IN", "he"))
         assertFalse(BuiltInRecognition.matches("en-US", "he"))
+    }
+
+    @Test
+    fun `Mandarin is offered as Chinese and keeps the installed language tag`() {
+        val installed = listOf("cmn-Hans-CN", "cmn-Hant-TW")
+        assertTrue(BuiltInRecognition.matches("cmn", "zh"))
+        assertTrue(BuiltInRecognition.matches("CMN_SG", "zh-Hans"))
+        assertTrue(BuiltInRecognition.matches("zh-CN", "cmn-Hans"))
+        assertFalse(BuiltInRecognition.matches("yue-HK", "zh"))
+        assertEquals("cmn-Hans-CN", BuiltInRecognition.streamTag("zh", installed))
+        assertEquals("on device zh installed", BuiltInRecognition.describe(listOf("zh", "cmn"), true, languages.copy(installed = installed)))
+    }
+
+    @Test
+    fun `Chinese recognition keeps the two scripts separate`() {
+        assertFalse(BuiltInRecognition.matches("cmn-Hant-TW", "zh"))
+        assertFalse(BuiltInRecognition.matches("zh-Hant", "zh-Hans"))
+        assertFalse(BuiltInRecognition.matches("cmn-CN", "zh-Hant"))
+        assertEquals("cmn_TW", BuiltInRecognition.streamTag("zh-Hant", listOf("cmn_TW", "zh-CN")))
+        val phone = languages.copy(installed = listOf("cmn-HK"), canDownload = listOf("cmn-Hans-CN"))
+        assertEquals("on device zh can download, zh-Hant installed", BuiltInRecognition.describe(listOf("zh", "zh-Hant"), true, phone))
+    }
+
+    @Test
+    fun `captions listen in the language they start in, not one a later check asked about`() {
+        assertEquals("de-DE", BuiltInRecognition.streamTag("de", listOf("de-DE", "fr-FR")))
+        assertEquals("iw-IL", BuiltInRecognition.streamTag("he", listOf("iw-IL")))
+        assertEquals("de", BuiltInRecognition.streamTag("de", listOf("fr-FR")))
+        assertEquals("de", BuiltInRecognition.streamTag("de", emptyList()))
     }
 
     @Test

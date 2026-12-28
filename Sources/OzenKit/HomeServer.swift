@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// Captions from a computer with a graphics card on the family's own
@@ -581,7 +582,7 @@ public enum HomeServerMessage: Sendable, Equatable {
     case ready(model: String, release: String? = nil)
     case refused(code: String, detail: String)
     case reportSaved(name: String)
-    case text(utterance: Int, text: String, isFinal: Bool, confidence: Float?, segments: [WhisperSegmentSummary]?)
+    case text(utterance: Int, text: String, isFinal: Bool, confidence: Float?, segments: [WhisperSegmentSummary]?, endSample: Int? = nil)
 
     public init?(json: String) {
         guard let data = json.data(using: .utf8),
@@ -615,7 +616,13 @@ public enum HomeServerMessage: Sendable, Equatable {
                     )
                 }
             }
-            self = .text(utterance: utterance, text: text, isFinal: isFinal, confidence: confidence, segments: segments)
+            let endSample = (object["end_s"] as? NSNumber).flatMap { seconds -> Int? in
+                guard CFGetTypeID(seconds) != CFBooleanGetTypeID() else { return nil }
+                let samples = seconds.doubleValue * 16_000
+                guard samples.isFinite, let end = Int(exactly: samples.rounded()), end > 0 else { return nil }
+                return end
+            }
+            self = .text(utterance: utterance, text: text, isFinal: isFinal, confidence: confidence, segments: segments, endSample: endSample)
         default:
             return nil
         }

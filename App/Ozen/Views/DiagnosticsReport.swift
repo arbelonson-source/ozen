@@ -49,6 +49,7 @@ struct DiagnosticsReport {
         memory: used \(DeviceMemory.footprintBytes().map(Self.format(bytes:)) ?? "-") left \(DeviceMemory.availableBytes().map(Self.format(bytes:)) ?? "-") phone \(Self.format(bytes: Int64(clamping: ProcessInfo.processInfo.physicalMemory)))
         built-in recognition: \(builtInRecognition ?? "-")
         device: \(UIDevice.current.model) \(DeviceModelTable.currentDeviceName) iOS \(UIDevice.current.systemVersion) app \(SettingsView.versionString) install expires: \(InstallExpiryStatus.shared.expiresAt.map { $0.formatted(inAppLanguage: .abbreviated, time: .shortened) } ?? "-")
+        finished lines dropped, by reason: \(DroppedLines.shared.summary)
         events (oldest first):
         \(eventLines)
         crashes and hangs reported by iOS, kept on this phone (oldest first):

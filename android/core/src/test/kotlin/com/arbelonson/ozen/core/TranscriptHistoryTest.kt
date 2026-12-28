@@ -1471,6 +1471,21 @@ class TranscriptHistoryAllStarredTest {
         SavedSegment(id = UUID.randomUUID(), text = text, speakerName = null, speakerClusterID = null, startTimestamp = 0.0, isCommitted = true, isStarred = starred)
 
     @Test
+    fun `a starred recording line exports its time into the file regardless of the local clock`() {
+        withHistoryDirectory("ozen-recording-star") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            val star = line("Hello", starred = true).copy(startTimestamp = 4_062.0)
+            store.save(TranscriptSessionRecord(
+                startedAt = 4_000.0, engine = TranscriptionEngineKind.WhisperKit, modelVariant = null, inputName = null,
+                segments = listOf(star), fromRecording = true,
+            ))
+            val lines = store.starredLines()
+            assertEquals(62.0, lines.single().recordingPosition)
+            assertTrue(TranscriptHistoryStore.exportStarredText(lines, utcOffsetSeconds = 7_200).contains("[1:02] Hello"))
+        }
+    }
+
+    @Test
     fun `starred lines come newest conversation first, in spoken order, and unstarred conversations are left out`() {
         withHistoryDirectory("ozen-all-stars") { dir ->
             val store = TranscriptHistoryStore(dir)

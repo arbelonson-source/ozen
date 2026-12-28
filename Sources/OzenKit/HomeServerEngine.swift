@@ -35,6 +35,7 @@ public actor HomeServerEngine: TranscriptionEngine {
     private var vocabulary: [String] = []
     private var echo: PromptEchoDetector?
     private let filter = WhisperResultFilter()
+    private let droppedLines: DroppedLines
     private var liveSocket: (any HomeServerSocket)?
     /// Which run `liveSocket` belongs to, so only that run unhooks it.
     private var liveSocketRun: UUID?
@@ -75,6 +76,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         beam: Int? = nil,
         approvalSeconds: Double = HomeServerEngine.defaultApprovalSeconds,
         certificatePin: String? = nil,
+        droppedLines: DroppedLines = .shared,
         onRelease: @escaping @Sendable (_ address: String, _ release: String?) -> Void = { _, _ in },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
         heartbeatSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -84,6 +86,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         self.heartbeatSleep = heartbeatSleep
         self.handshakeSleep = handshakeSleep
         self.certificatePin = certificatePin
+        self.droppedLines = droppedLines
         self.approvalSeconds = approvalSeconds
         self.address = address
         self.token = token
@@ -189,6 +192,11 @@ public actor HomeServerEngine: TranscriptionEngine {
             continuation.finish(throwing: error as? EngineUnavailability ?? .homeServerUnreachable("\(error)"))
             return
         }
+        guard !Task.isCancelled else {
+            await socket.close()
+            continuation.finish()
+            return
+        }
         let run = UUID()
         liveSocket = socket
         liveSocketRun = run
@@ -197,6 +205,15 @@ public actor HomeServerEngine: TranscriptionEngine {
         // socket to send on; the server would keep the old list all session.
         if vocabulary != helloVocabulary {
             try? await socket.send(text: HomeServer.vocabularyUpdate(vocabulary))
+        }
+        guard !Task.isCancelled, liveSocketRun == run else {
+            if liveSocketRun == run {
+                liveSocket = nil
+                liveSocketRun = nil
+            }
+            await socket.close()
+            continuation.finish()
+            return
         }
         endSent = false
         stalled = false
@@ -208,8 +225,11 @@ public actor HomeServerEngine: TranscriptionEngine {
         unreadSamples = []
         let sender = Task {
             for await chunk in audio {
-                if Task.isCancelled { return }
+                guard !Task.isCancelled, self.liveSocketRun == run else { return }
+                // A reply can reach receive() before send() resumes.
+                self.samplesSent += chunk.count
                 try? await socket.send(data: HomeServer.pcm16(chunk))
+                guard !Task.isCancelled, self.liveSocketRun == run else { return }
                 if self.noteSent(chunk) {
                     await socket.close()
                     return
@@ -219,6 +239,7 @@ public actor HomeServerEngine: TranscriptionEngine {
             // left to write closes the moment it reads this, and a close
             // that arrived while the send was still finishing was taken
             // for a lost connection.
+            guard !Task.isCancelled, self.liveSocketRun == run else { return }
             self.markEndSent()
             try? await socket.send(text: HomeServer.end)
         }
@@ -261,6 +282,27 @@ public actor HomeServerEngine: TranscriptionEngine {
         }
     }
 
+    private struct SpeechBounds {
+        private var lastFinal = 0
+        private var hasStart = true
+
+        mutating func span(end: Int?, final: Bool, sent: Int) -> AudioSpan? {
+            // end_s rounds to milliseconds, up to eight samples either way.
+            // A final may trim silence included in an earlier live pass.
+            guard let end, end > lastFinal, end - 8 <= sent, sent > lastFinal else {
+                if final { hasStart = false }
+                return nil
+            }
+            let span = AudioSpan(start: lastFinal, end: min(end, sent))
+            let known = hasStart
+            if final {
+                lastFinal = span.end
+                hasStart = true
+            }
+            return known ? span : nil
+        }
+    }
+
     private func receive(
         from socket: any HomeServerSocket,
         run: UUID,
@@ -268,7 +310,8 @@ public actor HomeServerEngine: TranscriptionEngine {
         continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
     ) async {
         var ids: [Int: UUID] = [:]
-        var shown: [Int: String] = [:]
+        var shown: [Int: (words: String, span: AudioSpan?)] = [:]
+        var bounds = SpeechBounds()
         // A frame for a line that already got its final would otherwise
         // get a fresh id and show the same words again as a new line.
         var finished = Set<Int>()
@@ -295,12 +338,16 @@ public actor HomeServerEngine: TranscriptionEngine {
                 // captions cancels this task and leaves her lines as they are.
                 if !Task.isCancelled {
                     for number in shown.keys.sorted() {
-                        guard let id = ids[number], let words = shown[number]?.trimmingCharacters(in: .whitespaces), !words.isEmpty else { continue }
+                        guard let id = ids[number], let live = shown[number] else { continue }
+                        let words = live.words.trimmingCharacters(in: .whitespaces)
+                        guard !words.isEmpty else { continue }
                         continuation.yield(TranscriptToken(
                             utteranceID: id,
                             text: CaptionStabilizer.markingCutOff(words),
                             isFinal: true,
                             timestamp: Date().timeIntervalSince1970,
+                            speechStartSample: live.span?.start,
+                            speechEndSample: live.span?.end,
                             isCutOff: true
                         ))
                     }
@@ -331,29 +378,34 @@ public actor HomeServerEngine: TranscriptionEngine {
             guard let message = HomeServerMessage(json: frame) else { continue }
             noteReply()
             if case .refused(let code, _) = message, !code.isEmpty { closedBecause = code }
-            guard case .text(let number, let received, let isFinal, let confidence, let segments) = message,
+            guard case .text(let number, let received, let isFinal, let confidence, let segments, let end) = message,
                   !finished.contains(number)
             else { continue }
+            // Even a silent or filtered final consumes its audio.
+            let span = bounds.span(end: end, final: isFinal, sent: samplesSent)
             let id = ids[number] ?? UUID()
             ids[number] = id
             // The same checks the phone's own model gets: the names list
             // read back in a quiet moment, a TV sign-off, a "thanks" the
             // model barely heard. A server that sends no segments gets its
             // whole text checked as one, without Whisper's numbers.
-            let text = filter.acceptedText(
+            let pass = filter.passText(
                 from: segments ?? [WhisperSegmentSummary(text: received, noSpeechProb: 0, avgLogprob: 0, compressionRatio: 1)],
+                voicedChunks: nil,
                 echo: echo
             )
+            let text = pass.text
             // A final pass that comes back empty (the model changed its
             // mind about a quiet tail) keeps what was already on screen.
-            let words = text.isEmpty ? (shown[number] ?? "") : text
+            let words = text.isEmpty ? (shown[number]?.words ?? "") : text
             if isFinal {
+                if !text.isEmpty || words.isEmpty { droppedLines.add(pass.dropped) }
                 ids[number] = nil
                 shown[number] = nil
                 finished.insert(number)
                 if finished.count > 200 { finished = finished.filter { $0 > number - 100 } }
             } else {
-                shown[number] = words
+                shown[number] = (words, span)
             }
             guard !words.isEmpty else { continue }
             continuation.yield(TranscriptToken(
@@ -361,7 +413,9 @@ public actor HomeServerEngine: TranscriptionEngine {
                 text: words,
                 isFinal: isFinal,
                 timestamp: Date().timeIntervalSince1970,
-                confidence: confidence
+                confidence: confidence,
+                speechStartSample: span?.start,
+                speechEndSample: span?.end
             ))
         }
     }
@@ -376,7 +430,6 @@ public actor HomeServerEngine: TranscriptionEngine {
     /// for `stallSeconds` with no reply at all means it is stuck: true
     /// here closes the connection, and the phone's own model takes over.
     private func noteSent(_ chunk: [Float]) -> Bool {
-        samplesSent += chunk.count
         let speech = hearsSpeech(chunk)
         if speechSinceReply == nil, speech {
             speechSinceReply = samplesSent

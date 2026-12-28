@@ -6,18 +6,25 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import com.arbelonson.ozen.core.AlertNotificationContent
+import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.TimeArticle
 import com.arbelonson.ozen.core.tr
+import java.time.Instant
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 object ListeningRestart {
+    const val IDENTIFIER = "listening-cut"
     private const val FUTURE_SLACK_SECONDS = 60.0
 
     data class Notice(val stoppedAt: Double) {
         fun title(): String = tr("התראות הקול כבויות", "Sound alerts are off")
 
         fun text(zone: ZoneId = ZoneId.systemDefault()): String {
-            val time = clockTime(stoppedAt, zone)
+            val stopped = Instant.ofEpochMilli((stoppedAt * 1_000).toLong()).atZone(zone)
+            val day = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Localization.locale).format(stopped)
+            val time = "${clockTime(stoppedAt, zone)} ($day)"
             val text = tr(
                 "ההאזנה נעצרה בערך ב־%1 כי הטלפון הופעל מחדש או ש־Ozen עודכן. התראות הקול והכתוביות כבויות. אפשר להקיש כדי להפעיל אותן שוב.",
                 "Listening stopped at about %1 because the phone restarted or Ozen was updated. Sound alerts and captions are off. Tap to turn them back on.",
@@ -60,7 +67,7 @@ object ListeningRestart {
         val app = context.applicationContext as OzenApplication
         if (!app.settings.current.value.notifyWhenInBackground) return
         StartCaptionsRequest.applyAppLanguage(app.settings)
-        val content = AlertNotificationContent(CaptionSession.LISTENING_CUT_IDENTIFIER, notice.title(), notice.text(), "status", isUrgent = false)
+        val content = AlertNotificationContent(IDENTIFIER, notice.title(), notice.text(), "status", isUrgent = false)
         AlertNotifier(context).post(content)
     }
 }

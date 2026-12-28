@@ -389,7 +389,10 @@ class WhisperResultFilterTest {
             assertFalse(filter.forSpeech(language).accepts(segment(line, logprob = -0.2f)), language)
             assertTrue(filter.forSpeech("he").accepts(segment(line, logprob = -0.2f)), language)
         }
-        assertEquals(filter, filter.forSpeech("he"))
+        val hebrew = filter.forSpeech("he")
+        assertEquals(setOf("כתוביות", "תרגום"), filter.knownHallucinations - hebrew.knownHallucinations)
+        assertEquals(setOf("כתוביות", "תרגום"), hebrew.ambiguousHallucinations - filter.ambiguousHallucinations)
+        assertEquals(filter.hallucinatedCreditPrefixes, hebrew.hallucinatedCreditPrefixes)
         assertEquals(filter, filter.forSpeech("hi"))
         assertEquals(filter, filter.forSpeech("am"))
     }
@@ -596,11 +599,11 @@ class WhisperRepeatedSentenceTest {
     }
 
     @Test
-    fun `a second copy heard a word differently still counts as the same sentence`() {
+    fun `a second copy heard a word differently still counts as the same sentence, and both copies show`() {
         val other = cave.replace("ההרים", "הערים")
         val twice = segment("$cave $other", 2.6f)
         assertTrue(filter.accepts(twice))
-        assertEquals(cave, filter.acceptedText(listOf(twice)))
+        assertEquals("$cave $other", filter.acceptedText(listOf(twice)))
         assertEquals(cave, filter.acceptedText(listOf(segment("$cave $cave $cave", 4.1f))))
     }
 
@@ -619,12 +622,18 @@ class WhisperRepeatedSentenceTest {
     @Test
     fun `a loop of four or more copies, a short phrase looped, or repetitive text that is not copies is still dropped`() {
         assertFalse(filter.accepts(segment(List(4) { cave }.joinToString(" "), 5.4f)))
-        assertFalse(filter.accepts(segment("אני לא יודע אני לא יודע אני לא יודע", 3.0f)))
         assertFalse(filter.accepts(segment("$cave והיא מבודדת לחלוטין והיא מבודדת לחלוטין והיא מבודדת", 2.9f)))
         assertFalse(filter.accepts(segment("Subtitles by the Amara.org community. Subtitles by the Amara.org community.", 2.5f)))
         assertFalse(filter.accepts(segment(List(75) { "פאק" }.joinToString(" "), 21.9f)))
         assertFalse(filter.accepts(segment(List(4) { "התקדם בנושא הזה" }.joinToString(" "), 2.9f)))
         assertFalse(filter.accepts(segment(List(20) { "התקדם בנושא הזה" }.joinToString(" "), 13.2f)))
+    }
+
+    @Test
+    fun `a short sentence a person says three times over is kept, from a model that was sure of it`() {
+        val said = "אני לא יודע אני לא יודע אני לא יודע"
+        assertEquals(said, filter.acceptedText(listOf(segment(said, 3.0f))))
+        assertFalse(filter.accepts(WhisperSegmentSummary(text = said, noSpeechProb = 0f, avgLogprob = -1f, compressionRatio = 3f)))
     }
 
     @Test

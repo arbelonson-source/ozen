@@ -814,7 +814,8 @@ class CaptionScreenDeviceTest {
 
             compose.runOnUiThread { CaptionState.inputs(emptyList(), null) }
             compose.onNodeWithText("No microphones available").assertExists()
-            compose.onNodeWithText("Refresh").performClick()
+            compose.onNode(hasClickAction() and (hasText("Refresh") or hasContentDescription("Refresh")))
+                .assertIsDisplayed().performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(shown) and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
 
             compose.onNodeWithText("Close").performClick()
@@ -2505,6 +2506,42 @@ class CaptionScreenDeviceTest {
     }
 
     @Test
+    fun talkThatStartedAgainWhileTheAppWasAwayDoesNotBuzzOnOpeningItAndTheNextOneDoes() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val wanted = app.settings.current.value.hapticOnSpeechResume
+        val buzzed = CopyOnWriteArrayList<AlertVibration>()
+        val before = Buzz.play
+        Buzz.play = { _, vibration, _ -> buzzed += vibration }
+        fun show(segments: List<TranscriptSegment>, now: Double) = compose.runOnUiThread {
+            CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = segments, now = now)
+        }
+        try {
+            app.settings.change { it.hapticOnSpeechResume = true }
+            val hello = committed("Hello")
+            val away = committed("Are you there")
+            compose.runOnUiThread { CaptionState.clear() }
+            show(listOf(hello), 100.0)
+            compose.waitForIdle()
+            val heard = CaptionState.screen.value.speechResumed
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            show(listOf(hello, away), 130.0)
+            assertEquals(heard + 1, CaptionState.screen.value.speechResumed)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitForIdle()
+            Thread.sleep(1_000)
+            assertEquals(emptyList<AlertVibration>(), buzzed.toList())
+
+            show(listOf(hello, away, committed("Dinner is ready")), 160.0)
+            compose.waitUntil(5_000) { buzzed.isNotEmpty() }
+            assertEquals(listOf(AlertVibration.speechResumed), buzzed.toList())
+        } finally {
+            Buzz.play = before
+            app.settings.change { it.hapticOnSpeechResume = wanted }
+            compose.runOnUiThread { CaptionState.clear() }
+        }
+    }
+
+    @Test
     fun aLineWithAnImportantWordIsMarkedAndAFreshMentionBuzzesAndSaysSoForFiveSeconds() {
         val buzzed = CopyOnWriteArrayList<AlertVibration>()
         val before = Buzz.play
@@ -2573,6 +2610,9 @@ class CaptionScreenDeviceTest {
             CaptionState.show(PipelinePhase.Listening, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList())
         }
         compose.onNodeWithText("Listening.").assertExists()
+        compose.onNodeWithText("When someone talks, the words will appear here in real time.").assertExists()
+        compose.onNodeWithText("Press and hold a line", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Tips").performClick()
         compose.onNodeWithText("Press and hold a line to mark it as important or name the speaker", substring = true).assertExists()
         compose.onNodeWithText("pinch with two fingers to make the text bigger or smaller", substring = true).assertExists()
         compose.onNodeWithText("Captions will appear here.").assertDoesNotExist()
@@ -3065,6 +3105,8 @@ class CaptionScreenDeviceTest {
                 CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList(), pausedForSpeech = true)
             }
             compose.onNodeWithText("The phone is talking").assertExists()
+            compose.onNodeWithContentDescription("Stop speaking").assert(hasText("Stop"))
+            compose.onNodeWithTag(STATUS_BUTTON).assert(hasText("Stop speaking"))
             compose.onNodeWithTag(STATUS_BUTTON).performClick()
             compose.waitUntil(3_000) { !CaptionState.screen.value.speaking }
             Thread.sleep(2_000)
@@ -3218,10 +3260,12 @@ class CaptionScreenDeviceTest {
             compose.runOnUiThread { CaptionState.show(phase, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList()) }
             compose.waitForIdle()
         }
-        val ready = "The speech model is getting ready. The progress is shown below, and captions start on their own."
+        val ready = "Listening starts automatically when the model is ready."
         val hint = "You can choose a microphone with the microphone button"
 
         show(PipelinePhase.PreparingEngine(EnginePreparationProgress(EnginePreparationProgress.Stage.DownloadingModel, fraction = 0.42, detail = "small")))
+        compose.onNodeWithText("Preparing captions").assertExists()
+        compose.onNodeWithText("Have the phone buzz", substring = true).assertDoesNotExist()
         compose.onNodeWithText(ready).assertExists()
         compose.onNodeWithText(hint, substring = true).assertDoesNotExist()
 

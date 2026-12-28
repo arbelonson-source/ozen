@@ -15,6 +15,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -505,6 +506,97 @@ class HomeServerEngineTest {
     }
 
     @Test
+    fun countedPreview() = runTest {
+        val dropped = DroppedLines()
+        val socket = socket(READY, afterEnd = listOf(scriptedText(0, "תודה שצפיתם", final = true)))
+        val engine = HomeServerEngine(
+            address = "10.0.0.5",
+            token = { "1234" },
+            connector = ScriptedConnector(socket),
+            droppedLines = dropped,
+        )
+        val feed = AudioFeed()
+        val collected = collecting(engine.stream("he", feed.flow))
+        assertTrue(waitUntil { socket.sentTexts.isNotEmpty() })
+        socket.deliver(scriptedText(0, "שלום", final = false))
+        assertTrue(waitUntil { collected.tokens.size == 1 })
+        feed.finish()
+        collected.job.join()
+        assertNull(collected.error)
+        assertEquals(listOf("שלום", "שלום"), collected.tokens.map { it.text })
+        assertTrue(collected.tokens.last().isFinal)
+        assertEquals(DroppedLines().summary, dropped.summary)
+    }
+
+    @Test
+    fun delayedHomeRepliesUseFinalBoundariesOnlyWhenHidingVoices() = runTest {
+        val replies = listOf(
+            """{"type":"text","utterance":0,"text":"first words","final":false,"end_s":3.5}""",
+            """{"type":"text","utterance":0,"text":"","final":true,"end_s":3.3}""",
+            """{"type":"text","utterance":1,"text":"","final":true,"end_s":4}""",
+            """{"type":"text","utterance":2,"text":"next words","final":false,"end_s":7.8}""",
+        )
+        for (enabled in listOf(false, true)) {
+            val server = engine(socket(READY, replies))
+            if (enabled) server.includeSpeechBounds = true
+            val heard = listen(server, flowOf(FloatArray(124_792)))
+            assertNull(heard.error)
+            assertEquals(listOf("first words", "first words", "next words", "next words" + CaptionStabilizer.CUT_OFF_MARK), heard.tokens.map { it.text })
+            assertTrue(heard.tokens.last().isCutOff)
+            val spans = heard.tokens.map { it.speechStartSample to it.speechEndSample }
+            if (enabled) {
+                // A final trims silence. The last timestamp rounds up by half a millisecond.
+                assertEquals(listOf(0 to 56_000, 0 to 52_800, 64_000 to 124_792, 64_000 to 124_792), spans)
+            } else {
+                assertTrue(spans.all { it.first == null && it.second == null })
+            }
+        }
+    }
+
+    @Test
+    fun invalidOrAbsentHomeTimingKeepsTextAndResumesAfterTheNextValidFinal() = runTest {
+        for (time in listOf(null, "\"2\"", "1e400", "-1", "0.5", "1", "4.001")) {
+            val invalid = time?.let { ""","end_s":$it""" }.orEmpty()
+            val replies = listOf(
+                """{"type":"text","utterance":0,"text":"one","final":true,"end_s":1}""",
+                """{"type":"text","utterance":1,"text":"two","final":true$invalid}""",
+                """{"type":"text","utterance":2,"text":"three","final":true,"end_s":3}""",
+                """{"type":"text","utterance":3,"text":"four","final":true,"end_s":4}""",
+            )
+            val server = engine(socket(READY, replies)).apply { includeSpeechBounds = true }
+            val heard = listen(server, flowOf(FloatArray(64_000)))
+            assertNull(heard.error)
+            assertEquals(listOf("one", "two", "three", "four"), heard.tokens.map { it.text })
+            assertEquals(listOf(0, null, null, 48_000), heard.tokens.map { it.speechStartSample }, invalid)
+            assertEquals(listOf(16_000, null, null, 64_000), heard.tokens.map { it.speechEndSample }, invalid)
+        }
+    }
+
+    @Test
+    fun `a phone that does not know what a slow computer says about dropped speech ignores it and keeps captioning`() = runTest {
+        val socket = socket(READY)
+        val feed = AudioFeed()
+        val collected = collecting(engine(socket).stream("he", feed.flow))
+        waitUntil(2.0) { socket.sentTexts.isNotEmpty() }
+        socket.deliver(scriptedText(0, "shalom", final = false))
+        socket.deliver("""{"type":"behind","seconds":24}""")
+        socket.deliver("""{"type":"skipped","seconds":95,"end_s":102.0}""")
+        socket.deliver(scriptedText(0, "shalom", final = true))
+        socket.deliver(scriptedText(1, "ma nishma", final = false))
+        socket.deliver("""{"type":"behind","seconds":0}""")
+        socket.deliver(scriptedText(1, "ma nishma savta", final = true))
+        assertTrue(waitUntil { collected.tokens.size == 4 })
+        val tokens = collected.tokens.toList()
+        assertEquals(listOf("shalom", "shalom", "ma nishma", "ma nishma savta"), tokens.map { it.text })
+        assertEquals(listOf(false, true, false, true), tokens.map { it.isFinal })
+        assertTrue(tokens.none { it.isCutOff })
+        assertTrue(tokens[0].utteranceID == tokens[1].utteranceID && tokens[2].utteranceID == tokens[3].utteranceID)
+        assertTrue(tokens[1].utteranceID != tokens[2].utteranceID)
+        feed.finish()
+        socket.drop()
+    }
+
+    @Test
     fun `replies become tokens - one id per line, a new id for the next, an empty final keeps the words, the end closes cleanly`() = runTest {
         val socket = socket(READY, afterEnd = listOf(scriptedText(1, "", final = true)))
         val feed = AudioFeed()
@@ -582,6 +674,21 @@ class HomeServerEngineTest {
         collected.job.join()
         assertNull(collected.error)
         assertEquals(listOf("תודה רבה, אבי", "תודה"), collected.tokens.map { it.text })
+    }
+
+    @Test
+    fun `two listed words called in the list's order are a line from the home computer too, unless the model was unsure`() = runTest {
+        val socket = socket(READY)
+        val server = engine(socket)
+        server.setVocabulary(listOf("דנה", "הצילו"))
+        val feed = AudioFeed()
+        val collected = collecting(server.stream("he", feed.flow))
+        waitUntil(2.0) { socket.sentTexts.isNotEmpty() }
+        socket.deliver("""{"type":"text","utterance":0,"text":"דנה, הצילו.","final":true,"segments":[{"text":"דנה, הצילו.","no_speech":0.0,"logprob":-1.1,"compression":1.0}]}""")
+        socket.deliver("""{"type":"text","utterance":1,"text":"דנה, הצילו!","final":true,"segments":[{"text":"דנה, הצילו!","no_speech":0.0,"logprob":-0.2,"compression":1.0}]}""")
+        feed.finish()
+        collected.job.join()
+        assertEquals(listOf("דנה, הצילו!"), collected.tokens.map { it.text })
     }
 
     @Test

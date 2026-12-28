@@ -66,6 +66,29 @@ class SoundsOnlyChoiceKeptDeviceTest {
     }
 
     @Test
+    fun aTileStartKeepsTheServiceUntilTheFileEndsUnlessStopped() {
+        withAMicrophoneThatWillNotOpen(Choice(false)) { session ->
+            var held = false
+            var stopped = false
+            instrumentation.runOnMainSync {
+                CaptionState.clear()
+                session.pipeline.beginRecordingTranscription()
+                session.listen()
+                session.listen()
+                val screen = CaptionState.screen.value
+                held = screen.pausedForRecording && screen.startsAgainAfterRecording &&
+                    !ServiceKeepAlive.ends(screen.phase, screen.pausedForSpeech, screen.soundsOnly, screen.pausedForRecording, screen.startsAgainAfterRecording)
+                session.stopFromNotification()
+                session.pipeline.endRecordingTranscription()
+                session.giveCaptionsBack()
+                stopped = !CaptionState.screen.value.pausedForRecording && !CaptionState.screen.value.startsAgainAfterRecording
+            }
+            assertTrue("the waiting start lost the listening service", held)
+            assertTrue("Stop left captions waiting to start", stopped)
+        }
+    }
+
+    @Test
     fun aNightOfSoundsOnlyThePhoneRestartedWithTheMicrophoneRefusedIsStillTheSavedChoice() {
         val choice = Choice(true)
         withAMicrophoneThatWillNotOpen(choice) { session ->

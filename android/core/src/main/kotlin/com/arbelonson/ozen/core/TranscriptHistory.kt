@@ -403,8 +403,10 @@ data class StarredLine(
     val utcOffsetSeconds: Int? = null,
     /** See [TranscriptSessionRecord.timeZoneId]. */
     val timeZoneId: String? = null,
+    val fromRecording: Boolean = false,
 ) {
     val id: UUID get() = segment.id
+    val recordingPosition: Double? get() = if (fromRecording) segment.startTimestamp - sessionStartedAt else null
 
     /** See [TranscriptSessionRecord.utcOffsetSeconds]. */
     fun utcOffsetSeconds(at: Double): Int? = TranscriptSessionRecord.zoneOffset(timeZoneId, at) ?: utcOffsetSeconds
@@ -1210,7 +1212,7 @@ class TranscriptHistoryStore(
                     if (!words.all { it.found(prepared.words) }) return@mapNotNull null
                     val cached = cachedSummary(file)
                     if (cached != null) {
-                        val snippet = matchingSnippet(query, prepared)
+                        val snippet = matchingSnippet(words, prepared)
                         return@mapNotNull if (snippet != null) cached.copy(preview = snippet.text, languageCode = snippet.languageCode) else cached
                     }
                 }
@@ -1224,7 +1226,7 @@ class TranscriptHistoryStore(
                 writeSearchText(text, file, read)
                 val made = preparedSearch(text) ?: return@mapNotNull null
                 if (!words.all { it.found(made.words) }) return@mapNotNull null
-                val snippet = matchingSnippet(query, made)
+                val snippet = matchingSnippet(words, made)
                 if (snippet != null) summary.copy(preview = snippet.text, languageCode = snippet.languageCode) else summary
             }
             .sortedByDescending { it.startedAt }
@@ -1242,7 +1244,7 @@ class TranscriptHistoryStore(
             .flatMap { record ->
                 record.segments
                     .filter { it.isStarred }
-                    .map { StarredLine(record.id, record.startedAt, it, record.title, record.engine, record.modelVariant, record.languageCode, record.utcOffsetSeconds, record.timeZoneId) }
+                    .map { StarredLine(record.id, record.startedAt, it, record.title, record.engine, record.modelVariant, record.languageCode, record.utcOffsetSeconds, record.timeZoneId, record.fromRecording) }
             }
 
     /**
@@ -1771,14 +1773,24 @@ class TranscriptHistoryStore(
 
         internal const val SAID_MARK = "§"
 
-        /** A conversation's prepared search text, split back into its parts. */
+        /** Walk the three sections together only as far as the preview needs, keeping empty lines aligned. */
         internal class PreparedSearch(val words: String, private val saidText: String, private val languageText: String) {
-            val languages: List<String> get() = languageText.split("\n")
+            class Lines(private val text: String) {
+                private var start = 0
+                private var end = -1
 
-            val said: List<String> by lazy(LazyThreadSafetyMode.NONE) {
-                saidSplitCount.incrementAndGet()
-                saidText.split("\n")
+                fun advance(): Boolean {
+                    start = end + 1
+                    if (start > text.length) return false
+                    end = text.indexOf('\n', start).let { if (it < 0) text.length else it }
+                    return true
+                }
+
+                fun current(): String = text.substring(start, end)
             }
+
+            val languages get() = Lines(languageText)
+            val said get() = Lines(saidText).also { saidSplitCount.incrementAndGet() }
         }
 
         internal val saidSplitCount = AtomicInteger()
@@ -1921,6 +1933,24 @@ class TranscriptHistoryStore(
             return words.map { SearchWord(it) }
         }
 
+        private enum class LineMatch { NONE, PARTIAL, ALL }
+
+        private fun lineMatch(words: List<SearchWord>, text: String, allowPartial: Boolean): LineMatch {
+            var hit = false
+            var miss = false
+            for (word in words) {
+                if (word.found(text)) {
+                    hit = true
+                } else if (allowPartial) {
+                    miss = true
+                } else {
+                    return LineMatch.NONE
+                }
+                if (hit && miss) return LineMatch.PARTIAL
+            }
+            return if (hit) LineMatch.ALL else LineMatch.NONE
+        }
+
         /**
          * The lines of a conversation that a search for [query] found, in
          * order, by the words of the line and the name of who said it: those
@@ -1937,15 +1967,19 @@ class TranscriptHistoryStore(
         fun matchingSegmentIDs(record: TranscriptSessionRecord, query: String, keepGoing: () -> Boolean): List<UUID>? {
             val words = searchWords(query)
             if (words.isEmpty()) return emptyList()
-            val lines = ArrayList<Pair<UUID, String>>(record.segments.size)
+            val holdingAll = ArrayList<UUID>()
+            val holdingAny = ArrayList<UUID>()
             val names = HashMap<String, String>()
             for ((index, segment) in record.segments.withIndex()) {
                 if (index % 64 == 0 && !keepGoing()) return null
-                lines.add(segment.id to searchableLine(segment, names))
+                val text = searchableLine(segment, names)
+                when (lineMatch(words, text, allowPartial = holdingAll.isEmpty())) {
+                    LineMatch.ALL -> holdingAll.add(segment.id)
+                    LineMatch.PARTIAL -> holdingAny.add(segment.id)
+                    LineMatch.NONE -> Unit
+                }
             }
-            val holdingAll = lines.filter { line -> words.all { it.found(line.second) } }
-            if (holdingAll.isNotEmpty()) return holdingAll.map { it.first }
-            return lines.filter { line -> words.any { it.found(line.second) } }.map { it.first }
+            return holdingAll.ifEmpty { holdingAny }
         }
 
         private fun searchableLine(segment: SavedSegment, names: MutableMap<String, String>): String =
@@ -1964,28 +1998,39 @@ class TranscriptHistoryStore(
             val names = HashMap<String, String>()
             for (segment in record.segments) {
                 val line = searchableLine(segment, names)
-                if (words.all { it.found(line) }) return segment.id
-                if (holdingAny == null && words.any { it.found(line) }) holdingAny = segment.id
+                when (lineMatch(words, line, allowPartial = holdingAny == null)) {
+                    LineMatch.ALL -> return segment.id
+                    LineMatch.PARTIAL -> holdingAny = segment.id
+                    LineMatch.NONE -> Unit
+                }
             }
             return holdingAny
         }
 
         /**
          * The first line (see [searchableText]) that holds every word of
-         * [query] - or, when none does, the first that holds any, matching
+         * the query - or, when none does, the first that holds any, matching
          * the same fallback [search] itself uses - as it was said, truncated
          * like a normal preview. Read from the prepared search text, so a
          * search never reads a conversation back off disk to build it.
          */
         internal class Snippet(val text: String, val languageCode: String?)
 
-        internal fun matchingSnippet(query: String, prepared: PreparedSearch): Snippet? {
-            val words = searchWords(query)
-            if (words.isEmpty()) return null
-            val lines = prepared.words.split("\n").zip(prepared.said.zip(prepared.languages)).filter { it.first.isNotEmpty() }
-            val line = lines.firstOrNull { line -> words.all { it.found(line.first) } }
-                ?: lines.firstOrNull { line -> words.any { it.found(line.first) } }
-            return line?.let { Snippet(TranscriptSessionSummary.truncatedForPreview(it.second.first), it.second.second.ifEmpty { null }) }
+        private fun matchingSnippet(words: List<SearchWord>, prepared: PreparedSearch): Snippet? {
+            val searchable = PreparedSearch.Lines(prepared.words)
+            val said = prepared.said
+            val languages = prepared.languages
+            var fallback: Snippet? = null
+            while (searchable.advance() && said.advance() && languages.advance()) {
+                val line = searchable.current()
+                if (line.isEmpty()) continue
+                val match = lineMatch(words, line, allowPartial = fallback == null)
+                if (match == LineMatch.NONE) continue
+                val snippet = Snippet(TranscriptSessionSummary.truncatedForPreview(said.current()), languages.current().ifEmpty { null })
+                if (match == LineMatch.ALL) return snippet
+                fallback = snippet
+            }
+            return fallback
         }
 
         /**
@@ -2197,7 +2242,8 @@ class TranscriptHistoryStore(
                     block = arrayListOf(namedHeading(line.sessionTitle, date) ?: date)
                     currentSession = line.sessionID
                 }
-                val time = formattedClockTime(line.segment.startTimestamp, line.utcOffsetSeconds(line.segment.startTimestamp) ?: utcOffsetAt(line.segment.startTimestamp))
+                val time = line.recordingPosition?.let(TranscriptFormats::clock)
+                    ?: formattedClockTime(line.segment.startTimestamp, line.utcOffsetSeconds(line.segment.startTimestamp) ?: utcOffsetAt(line.segment.startTimestamp))
                 val said = CaptionLayout.isolatingNumbers(line.segment.text)
                 val warning = if (marksUncertain && line.isUncertain) tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") else ""
                 val name = line.segment.speakerName?.takeUnless { TranscriptSessionSummary.isGenericLabel(it) }

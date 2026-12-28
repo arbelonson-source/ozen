@@ -93,6 +93,17 @@ enum class CloudProvider(val rawValue: String) {
             CloudSpeechEngine(provider = this, model = model, http = http, timeSource = timeSource, apiKey = apiKey)
     }
 
+    /**
+     * Whether the names go to the service as text the model reads before the
+     * audio, which it can then write back on silence. The others take them as
+     * terms to listen for, and what comes back was heard.
+     */
+    internal val readsNamesAsText: Boolean
+        get() = when (this) {
+            OpenAI, Groq, OpenRouter -> true
+            Soniox, Deepgram, ElevenLabs, Gemini, Speechmatics, AssemblyAI -> false
+        }
+
     fun transcriptionRequest(model: String, apiKey: String, wav: ByteArray, languageCode: String, vocabulary: List<String>): CloudHTTPRequest? =
         when (this) {
             Soniox, Speechmatics, AssemblyAI -> null

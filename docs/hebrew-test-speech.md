@@ -2,8 +2,9 @@
 
 The five clips in `scripts/model-release/clips` are too few to judge
 transcription quality or to tune decisions such as the 0.7 s pause cut.
-This adds 36 more, from the same open set, fetched on demand. No audio is
-in git; only the list, each clip's SHA-256 and its reference text are.
+Those five recordings are in the repository. For 36 more from the same
+open set, the repository includes the list, checksums and reference texts.
+Download the audio on demand.
 
 ## What it is
 
@@ -24,32 +25,52 @@ in git; only the list, each clip's SHA-256 and its reference text are.
 
 ## Fetching
 
-```
-scripts/model-release/fetch-test-speech.sh [out-dir]
+Run these commands from the root of the current source tree. The fetch and
+whisper.cpp scripts were added after `v0.4.129`. You need Bash, `curl`,
+`ffmpeg` and Python 3.9 or later for this walkthrough.
+
+```bash
+clips="$HOME/ozen-test-speech/he"
+scripts/model-release/fetch-test-speech.sh "$clips"
 ```
 
-Default out-dir `/srv/nas/Agents/night-shift/ozen/test-speech/he`. It
-downloads FLEURS' `test.tar.gz` once (387 MB, kept in `../raw-he`), checks
-every listed recording against its checksum, converts them to 16 kHz mono
-wav (`he-00.wav` ...) and writes `refs.jsonl` (same format as
-`clips/refs.jsonl`) and `manifest.json` (licence and attribution per
-clip). It needs `curl`, `ffmpeg` and `python3`.
+Without a directory argument the script uses
+`/srv/nas/Agents/night-shift/ozen/test-speech/he`. It downloads FLEURS'
+`test.tar.gz` once (387 MB, kept in `$clips/../raw-he` unless you set
+`FLEURS_CACHE`). It checks each recording against its checksum, converts it
+to 16 kHz mono WAV (`he-00.wav` and so on) and writes `refs.jsonl` (same
+format as `clips/refs.jsonl`) and `manifest.json` (licence and attribution
+per clip).
 
 ## Scoring
 
-```
-scripts/model-release/run-whisper-cpp.sh <whisper-cli> <ggml-model> <out-dir> <report-dir>
-python3 scripts/model-release/wer.py <report-dir> 100 --refs <out-dir>/refs.jsonl
+In the same shell, set `model` to your GGML file and make sure `whisper-cli`
+is on your path. Use a fresh report directory for each run because the
+scorer reads any existing JSON report before the text file.
+
+```bash
+model="/path/to/ggml-model.bin"
+reports=$(mktemp -d)
+scripts/model-release/run-whisper-cpp.sh whisper-cli "$model" "$clips" "$reports"
+python3 scripts/model-release/wer.py "$reports" 100 --refs "$clips/refs.jsonl"
 ```
 
-`wer.py` takes `--refs` for any clip set; without it, it scores the five
-original clips. `run-whisper-cpp.sh` runs plain whisper.cpp (`-l he`, no
-voice-activity cut, its default decoding) and writes one `<clip>.txt` per
-clip, the layout `wer.py` reads. `wer.py` prints two scores: the fair
-one (spoken numbers, units and spelling variants forgiven) and the literal
-one (letter case, vowel marks, punctuation and hyphens ignored; nothing
-else); `--literal` shows the word-by-word diff for the literal one. The
-table below is the literal word error rate.
+`run-whisper-cpp.sh` runs plain whisper.cpp (`-l he`, no voice-activity cut,
+default decoding) and writes one `<clip>.txt` per clip. Without `--refs`,
+`wer.py` scores the five original clips. It prints three word error rates
+for Hebrew.
+
+- **Fair** recognises spoken numbers and units and leaves out Latin
+  acronyms and spoken letter names.
+- **Literal** compares written words, ignoring case, vowel marks,
+  punctuation and hyphens.
+- **Numbers** extends the fair score to spoken numbers up to 999,999 and
+  expressions such as a digit followed by the word for thousand.
+
+The `100` sets the error limit to 100% (default 60%). The scorer exits
+with an error above that limit. It shows the expected and heard words and
+applies the limit using the fair score by default. Add `--literal` to use
+the literal score for both.
 
 ## Results
 
@@ -60,6 +81,9 @@ Plain whisper.cpp 1.9.5 (`whisper-cli`), Hebrew, 522 reference words:
 | `ggml-base-q5_1` | 75.1% | 2 min |
 | `ggml-small-q5_1` | 53.6% | 8 min |
 | `ggml-ozen-a3-q5_0` | 21.5% | 30 min |
+
+Later runs counted 523 literal words and 519 fair words after
+[two words in the reference for `he-03` were separated on 9 December 2026](android-wer-fleurs.md#line-end-pad-and-the-pause-that-ends-a-line-run14).
 
 Times were taken on a shared 16-core laptop under load, so they only show
 the order of magnitude. The per-clip output is kept in

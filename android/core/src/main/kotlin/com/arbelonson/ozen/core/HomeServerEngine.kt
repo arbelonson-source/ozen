@@ -58,12 +58,17 @@ class HomeServerEngine(
     private val approvalSeconds: Double = DEFAULT_APPROVAL_SECONDS,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val certificatePin: String? = null,
+    private val droppedLines: DroppedLines = DroppedLines.shared,
     /** Told what release the computer says it runs, at each hello it answers. */
     private val onRelease: (address: String, release: String?) -> Unit = { _, _ -> },
     /** True while a pairing code is saved on the phone, also when [token] gives none because it would not open just now. */
     private val codeKept: () -> Boolean = { false },
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.HomeServer
+
+    /** Voice checks and resumed history need the time of the speech, even for late replies. */
+    @Volatile
+    internal var includeSpeechBounds = false
 
     private val pairingCode = token()
 
@@ -300,6 +305,9 @@ class HomeServerEngine(
     private suspend fun receive(socket: HomeServerSocket, run: UUID, tokens: SendChannel<TranscriptToken>, stopping: AtomicBoolean, speechFilter: WhisperResultFilter) {
         val ids = HashMap<Long, UUID>()
         val shown = HashMap<Long, String>()
+        val spans = HashMap<Long, Pair<Int, Int>>()
+        var previousEnd = 0
+        var startKnown = true
         // A frame for a line that already got its final would otherwise
         // get a fresh id and show the same words again as a new line.
         var finished = HashSet<Long>()
@@ -331,6 +339,7 @@ class HomeServerEngine(
                         val id = ids[number] ?: continue
                         val words = shown[number]?.let { trimmingWhitespace(it) }
                         if (words.isNullOrEmpty()) continue
+                        val span = if (includeSpeechBounds) spans[number] else null
                         tokens.trySend(
                             TranscriptToken(
                                 utteranceID = id,
@@ -338,6 +347,8 @@ class HomeServerEngine(
                                 isFinal = true,
                                 isCutOff = true,
                                 timestamp = nowSeconds(),
+                                speechStartSample = span?.first,
+                                speechEndSample = span?.second,
                             ),
                         )
                     }
@@ -365,10 +376,24 @@ class HomeServerEngine(
             // working: garbage arriving often enough would otherwise keep
             // the stall check from ever handing captions to the phone.
             val message = HomeServerMessage.parse(frame) ?: continue
-            noteReply()
+            val sent = noteReply()
             if (message is HomeServerMessage.Refused && message.code.isNotEmpty()) closedBecause = message.code
             if (message !is HomeServerMessage.Text || message.utterance in finished) continue
             val number = message.utterance
+            // end_s counts from the first sample sent. It rounds to milliseconds,
+            // so a valid reply may be up to eight samples ahead at 16 kHz.
+            val end = message.endSample?.takeIf { it.toLong() <= sent.toLong() + 8 }
+                ?.coerceAtMost(sent)?.takeIf { it > previousEnd }
+            val span = if (includeSpeechBounds && startKnown && end != null) previousEnd to end else null
+            // A final can trim silence from a longer live pass. Only finals
+            // advance the boundary, including ones that produced no words.
+            if (message.isFinal) {
+                startKnown = end != null
+                if (end != null) previousEnd = end
+                spans.remove(number)
+            } else if (span != null) {
+                spans[number] = span
+            }
             val id = ids[number] ?: UUID.randomUUID()
             ids[number] = id
             // The same checks the phone's own model gets: the names list
@@ -376,14 +401,17 @@ class HomeServerEngine(
             // model barely heard. A server that sends no segments gets its
             // whole text checked as one, without Whisper's numbers.
             val echo = synchronized(lock) { echo }
-            val text = speechFilter.acceptedText(
+            val pass = speechFilter.passText(
                 message.segments ?: listOf(WhisperSegmentSummary(message.text, 0f, 0f, 1f)),
+                null,
                 echo,
             )
+            val text = pass.text
             // A final pass that comes back empty (the model changed its
             // mind about a quiet tail) keeps what was already on screen.
             val words = if (text.isEmpty()) (shown[number] ?: "") else text
             if (message.isFinal) {
+                if (text.isNotEmpty() || words.isEmpty()) droppedLines.add(pass.dropped)
                 ids.remove(number)
                 shown.remove(number)
                 finished.add(number)
@@ -399,6 +427,8 @@ class HomeServerEngine(
                     isFinal = message.isFinal,
                     timestamp = nowSeconds(),
                     confidence = message.confidence,
+                    speechStartSample = span?.first,
+                    speechEndSample = span?.second,
                 ),
             )
         }
@@ -448,11 +478,10 @@ class HomeServerEngine(
         return speech
     }
 
-    private fun noteReply() {
-        synchronized(lock) {
-            speechSinceReply = null
-            lastHeardAt = timeSource.markNow()
-        }
+    private fun noteReply(): Int = synchronized(lock) {
+        speechSinceReply = null
+        lastHeardAt = timeSource.markNow()
+        samplesSent
     }
 
     /**
