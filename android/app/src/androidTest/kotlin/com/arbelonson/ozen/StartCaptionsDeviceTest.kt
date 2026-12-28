@@ -17,7 +17,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.PipelinePhase
+import com.arbelonson.ozen.core.StartupResources
+import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.tr
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -191,10 +194,22 @@ class StartCaptionsDeviceTest {
             work.execute { earlier.countDown() }
             assertTrue("an earlier hand-off never finished", earlier.await(10, TimeUnit.SECONDS))
             ShortcutManagerCompat.removeAllDynamicShortcuts(context)
-            InstrumentationRegistry.getInstrumentation().runOnMainSync { StartCaptionsRequest.publishShortcut(context) }
+            var waited = false
+            instrumentation.runOnMainSync {
+                val previous = StartupResources.onMainThreadWaited
+                try {
+                    StartupResources.onMainThreadWaited = { waited = true }
+                    Localization.withLanguage(UILanguage.French) { StartCaptionsRequest.publishShortcut(context) }
+                } finally {
+                    StartupResources.onMainThreadWaited = previous
+                }
+            }
+            assertFalse("the shortcut waited for translations on the main thread", waited)
             assertFalse("the shortcut was handed to the system on the main thread", published())
-            held.forEach { it.run() }
+            Localization.withLanguage(UILanguage.English) { held.forEach { it.run() } }
             assertTrue("the shortcut never reached the system", published())
+            val shortcut = ShortcutManagerCompat.getDynamicShortcuts(context).single { it.id == StartCaptionsRequest.SHORTCUT_ID }
+            assertEquals(tr("התחלת כתוביות", "Start captions", UILanguage.French), shortcut.shortLabel.toString())
         } finally {
             StartCaptionsRequest.shortcutWork = work
         }
