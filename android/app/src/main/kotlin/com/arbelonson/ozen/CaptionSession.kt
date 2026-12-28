@@ -455,6 +455,7 @@ class CaptionSession(
     fun dismissListeningCut() {
         listeningCutNotice.value = null
         notifier.withdraw(LISTENING_CUT_IDENTIFIER)
+        notifier.withdraw(ListeningRestart.IDENTIFIER)
     }
 
     fun keepListeningRecordAlive() = listeningRecord.keepAlive()
@@ -883,6 +884,7 @@ class CaptionSession(
             appIsActive = { appIsActive },
             seconds = { SystemClock.elapsedRealtime() / 1000.0 },
             changed = {
+                if (it.isListening || pipeline.isListeningForSoundsOnly) notifier.withdraw(ListeningRestart.IDENTIFIER)
                 captionsBusy.value = it.isListening || it.isTransitioning
                 saveSoundsOnlyChoice()
                 conversations.listeningChanged()
@@ -2513,7 +2515,7 @@ class CaptionSession(
         private const val CRITICAL_ANNOUNCEMENT_MILLIS = 4_000L
         private const val MODEL_READY_SHOWN_MILLIS = 8_000L
         const val PROBLEM_AUDIO_FOLDER = "problem-audio"
-        const val LISTENING_CUT_IDENTIFIER = "listening-cut"
+        const val LISTENING_CUT_IDENTIFIER = "listening-gap"
         private const val SAMPLE_RATE = 16_000
 
         /** The iPhone's warning buzz: two taps, the second stronger. */
