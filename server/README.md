@@ -71,9 +71,10 @@ Setup makes a pairing code once (`C:\ozen\pairing-code`), lets the phone in
 through the firewall on home networks, and registers a task that starts
 the server when Windows starts, before anyone logs in, and restarts it if it
 stops (also when three passes in a row fail, as after a graphics-driver
-fault). Running setup again keeps the code. If Windows only allowed the
-server to start at sign-in, subsequent installs keep that setting. The
-server log is `C:\ozen\server.log`.
+fault). Running setup again keeps the code but replaces `run.cmd`.
+[Save any custom options before updating](../docs/home-computer.md#keeping-it-updated).
+If Windows only allowed the server to start at sign-in, subsequent
+installs keep that setting. The server log is `C:\ozen\server.log`.
 
 ### When the phone can't reach it
 
@@ -128,9 +129,11 @@ to the phone's own model.
 
 ## Running it on Linux
 
-Use Linux or Ubuntu through WSL. For graphics acceleration use the NVIDIA
-driver on the host. On Windows the regular Windows driver makes the card
-available to WSL. Both Linux options need Python 3 with `venv` and `ensurepip`
+For home Wi-Fi on Windows, use the [Windows installer](#running-it-on-windows).
+Under WSL, the QR code may give the phone an internal address it can't reach.
+
+On Linux, use the NVIDIA driver for graphics acceleration. Both Linux
+options need Python 3 with `venv` and `ensurepip`
 (`sudo apt install python3-venv` on Ubuntu).
 
 From the source tree's `server` folder run **one** of these commands.
@@ -148,9 +151,13 @@ Keep the code private.
 **Current source** checks disk space on first install and checks the
 graphics card unless you use `--cpu`. It downloads the Hebrew Turbo
 model, starts the server in the background and waits up to five minutes
-for an answer. The setup log is `~/ozen-server/setup.log`. To update,
-get the newer source files and run setup again with the same options,
-including `--service` if you chose [start at boot](#starting-with-the-computer).
+for an answer. The setup log is `~/ozen-server/setup.log`.
+
+Setup replaces `run.sh`, and `--service` also replaces `ozen-server.service`.
+Keep service options in a [separate override](#starting-with-the-computer).
+To [update](../docs/home-computer.md#keeping-it-updated), get the newer
+source files and run setup again with the same options, including
+`--service` if you chose to start at boot.
 
 **Build 129** only prepares the server. Start it yourself after setup.
 Use the same command for a manual start after a restart if you have no
