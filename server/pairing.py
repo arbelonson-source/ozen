@@ -140,6 +140,29 @@ def is_private_host(host):
     return any(ip in ipaddress.ip_network(net) for net in PRIVATE_NETWORKS)
 
 
+def pairing_instructions(address, pin):
+    try:
+        host = urllib.parse.urlsplit(address if "://" in address else "//" + address).hostname
+    except ValueError:
+        host = None
+    if not host or "@" in address or "%" in address:
+        return "Ozen cannot pair with this address.", "Check the computer address and make a new QR code."
+    private = is_private_host(host)
+    encrypted = address.lower().startswith("wss://")
+    if not encrypted and not private:
+        return "Ozen needs an encrypted address outside the home network.", "Check the computer address and make a new QR code."
+    if encrypted and not pin and private and not host.endswith(".ts.net"):
+        return "This QR code is missing the home computer's certificate details.", "Run setup again to make a new code."
+    scan = ("Scan the QR code with the camera or QR scanner on Android, or with Camera on iPhone or iPad. "
+            "Tap the Ozen link. Connect only if the computer name or address matches this page.")
+    if not encrypted:
+        scan = "Automatic pairing needs an encrypted address. This QR code does not include one."
+    manual = "For manual entry, choose Home computer under Transcription engine in Ozen's Settings."
+    if pin or not encrypted:
+        manual += " Typing a plain home address sends sound and the pairing code without encryption."
+    return scan, manual
+
+
 def read_code(path):
     with open(path, encoding="utf-8-sig") as f:
         return f.read().strip()
@@ -166,6 +189,10 @@ def main():
         sys.exit(0 if tailscale_address(args.port) else 1)
 
     address = args.address or (lan_address() if args.lan else tailscale_address(args.port))
+    internet_note = ""
+    if address and not args.address and not args.lan:
+        internet_note = ("<p>This QR code uses the internet address. Both devices need internet access for captions "
+                         "from this computer, even on your home Wi-Fi.</p>\n")
     if not address and not args.lan:
         address = lan_address()
         if address:
@@ -185,14 +212,15 @@ def main():
         fields["pin"] = pin
     link = "ozen://pair?" + urllib.parse.urlencode(fields)
 
+    scan, manual = pairing_instructions(address, pin)
     svg = io.BytesIO()
     qrcode.make(link, image_factory=qrcode.image.svg.SvgPathImage, box_size=12, border=2).save(svg)
     page = f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>Ozen pairing</title>
 <style>body{{font:18px system-ui;text-align:center;margin:40px;background:#fff;color:#111}}svg{{width:360px;height:360px}}code{{font-size:16px}}</style>
 <h1>Ozen: pair a phone with this computer</h1>
-<p>Open the iPhone's Camera, point it at the code, and tap the Ozen link. Ozen asks before connecting.</p>
+{internet_note}<p>{scan}</p>
 {svg.getvalue().decode().replace("<svg ", QR_LABEL, 1)}
-<p>Or type it into Ozen's Settings: Transcription engine, Home computer:</p>
+<p>{manual}</p>
 <p>Address: <code>{html.escape(typed)}</code><br>Pairing code: <code>{html.escape(code)}</code></p>
 <p>Anyone with this code can use this computer for captions. Keep it in the family.</p>
 <p>Ozen on this computer: <code>{html.escape(link_status.server_release())}</code></p>"""

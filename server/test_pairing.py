@@ -186,15 +186,48 @@ class PairingPage(unittest.TestCase):
     def tearDown(self):
         os.umask(self.umask)
 
-    def make_page(self, folder):
+    def make_page(self, folder, address="192.168.1.20", *options):
         code = os.path.join(folder, "pairing-code")
         with open(code, "w", encoding="utf-8") as f:
             f.write("example-code-123\n")
         out = os.path.join(folder, "pairing.html")
-        argv = ["pairing.py", "--address", "192.168.1.20", "--code-file", code, "--out", out, "--no-open"]
+        argv = ["pairing.py", "--address", address, "--code-file", code, "--out", out, "--no-open", *options]
         with mock.patch("sys.argv", argv), mock.patch("sys.stdout", io.StringIO()):
             pairing.main()
         return out
+
+    def test_the_home_page_offers_scanning_on_both_phones_before_warning_about_manual_entry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with open(self.make_page(folder), encoding="utf-8") as f:
+                page = f.read()
+        start = page.index("Scan the QR code")
+        square = page.index("<svg")
+        self.assertLess(start, square)
+        self.assertIn("camera or QR scanner on Android", page[start:square])
+        self.assertIn("Camera on iPhone or iPad", page[start:square])
+        self.assertIn("matches this page", page[start:square])
+        self.assertLess(square, page.index("sends sound and the pairing code without encryption"))
+        self.assertLess(page.index("without encryption"), page.index("Address: <code>"))
+
+    def test_the_page_does_not_call_an_encrypted_internet_address_plain(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with open(self.make_page(folder, "wss://pc.tail0example.ts.net"), encoding="utf-8") as f:
+                page = f.read()
+        self.assertIn("Scan the QR code", page)
+        self.assertNotIn("without encryption", page)
+
+    def test_the_page_does_not_recommend_scanning_a_link_the_phone_will_refuse(self):
+        for options, reason in [
+            (("192.168.1.20", "--tls-port", "0"), "needs an encrypted address"),
+            (("wss://192.168.1.20:8766",), "missing the home computer's certificate details"),
+            (("ws://203.0.113.9:8765",), "needs an encrypted address outside the home network"),
+            (("wss://user@pc.example",), "cannot pair with this address"),
+        ]:
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as folder:
+                with open(self.make_page(folder, *options), encoding="utf-8") as f:
+                    page = f.read()
+                self.assertIn(reason, page)
+                self.assertNotIn("Scan the QR code", page)
 
     def test_the_address_to_type_is_the_plain_one_that_works_without_the_pin(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -288,6 +321,16 @@ class FunnelCheck(unittest.TestCase):
         self.assertEqual(self.check(funnel), 1)
         self.assertIn(self.check(funnel, "--port", "9000"), (0, None))
 
+    def test_windows_explains_the_internet_requirement_before_asking_for_away_access(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(pairing.__file__)), "setup-windows.ps1"),
+                  encoding="utf-8") as f:
+            setup = f.read()
+        prompt = re.search(r"if \(-not \$awayReady -and \(Ask \((.*?)\)\)\) \{", setup, re.S)
+        self.assertIsNotNone(prompt)
+        question = "".join(re.findall(r'"([^"]*)"', prompt.group(1)))
+        self.assertIn("internet access for captions from this computer, even on your home Wi-Fi", question)
+        self.assertIn("Choose No", question)
+
     def test_the_windows_setup_asks_pairing_py_about_the_port_it_funnels(self):
         with open(os.path.join(os.path.dirname(os.path.abspath(pairing.__file__)), "setup-windows.ps1"),
                   encoding="utf-8") as f:
@@ -346,6 +389,25 @@ class AddressChoice(unittest.TestCase):
             self.opened.assert_called_once_with(page)
             self.run_main(folder, [], "wss://pc.tail0example.ts.net", None)
             self.opened.assert_not_called()
+
+    def test_the_pairing_page_warns_only_when_setup_chooses_the_internet_address(self):
+        remote = "wss://pc.tail0example.ts.net"
+        home = "192.168.1.20"
+        warning = "internet access for captions from this computer, even on your home Wi-Fi"
+        for extra, funnel, uses_internet in [
+            ([], remote, True),
+            ([], None, False),
+            (["--lan"], remote, False),
+            (["--address", home], remote, False),
+        ]:
+            with self.subTest(extra=extra, funnel=funnel), tempfile.TemporaryDirectory() as folder:
+                self.run_main(folder, extra, funnel, home)
+                with open(os.path.join(folder, "pairing.html"), encoding="utf-8") as f:
+                    page = f.read()
+                if uses_internet:
+                    self.assertIn(warning, page[:page.index("<svg")])
+                else:
+                    self.assertNotIn(warning, page)
 
     def test_the_tailscale_address_is_used_when_there_is_one(self):
         with tempfile.TemporaryDirectory() as folder:

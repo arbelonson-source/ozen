@@ -56,8 +56,9 @@ Small (190 MB) and Base (60 MB). For Hebrew, you can also
 choose [Ozen Turbo Hebrew](https://github.com/arbelonson-source/ozen-models/releases)
 (574 MB) or Turbo Hebrew by ivrit.ai (1.62 GB).
 
-**Updating from GitHub.** Install the newer `Ozen.apk` over the previous
-release to keep your conversations, names and settings. The
+**Updating from GitHub.** Skip build 129. Once a newer release includes
+the startup fix, install its `Ozen.apk` over your current copy to keep your
+conversations, names and settings. The
 [release workflow](../.github/workflows/release.yml) signs it with Ozen’s key.
 If Android rejects `app-debug.apk`, keep your installed copy and use
 `Ozen.apk` instead. The debug build uses a different signing key.

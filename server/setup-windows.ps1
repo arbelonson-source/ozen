@@ -466,6 +466,7 @@ if (Test-Path $tailscale) { $awayReady = FunnelIsOn }
 if (-not $awayReady -and (Ask ("Should the phone also get captions from this computer away from home (at the doctor, on a visit)?`n`n" +
         "This installs Tailscale, a free service that gives the computer a safe address on the internet. " +
         "A browser window will open once to sign in or make a free account (Google, Microsoft or Apple sign-in works).`n`n" +
+        "If you pair with that internet address, both devices need internet access for captions from this computer, even on your home Wi-Fi.`n`n" +
         "Choose No to use it only on this home's Wi-Fi. You can run this setup again later to add it."))) {
     # Captions at home already work by now: nothing here may stop the
     # setup before the pairing code is shown.
@@ -539,7 +540,7 @@ Write-Output "Pairing code: $(Get-Content $codeFile)"
 Write-Output ('Server log: ' + (Join-Path $Dir 'server.log'))
 if (-not $Quiet) {
     Tell ("Done. The server is running and answering, so captions from this computer work.`n`n" +
-        "Now a page with a square code opens. On the iPhone, open the Camera, point it at the code, tap the Ozen link and confirm.`n`n" +
+        "On the page that opens, scan the QR code with the camera or QR scanner on Android, or with Camera on iPhone or iPad. Tap the Ozen link and check the computer name or address before connecting.`n`n" +
         "To show the code again later: Start menu, 'Ozen - pair a phone'.")
     Start-Process $pairingPage
 }
