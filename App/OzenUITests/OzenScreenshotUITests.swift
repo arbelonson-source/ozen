@@ -2088,9 +2088,9 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(lastRow.exists && lastRow.isHittable, "\(pictures): \(index - 2) swipes never reached the last row of Settings")
     }
 
-    private func tapBarButtonWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String, opens screenIdentifier: String? = nil) {
+    private func tapBarButtonWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String, opens screenIdentifier: String) {
         let revealControls = app.descendants(matching: .any)["showControlsButton"]
-        let windowBottom = app.windows.firstMatch.frame.maxY
+        let window = app.windows.firstMatch.frame
         for _ in 0..<3 {
             var reachable = false
             var last = CGRect.null
@@ -2099,11 +2099,10 @@ final class OzenScreenshotUITests: XCTestCase {
                 // a bar still sliding in is hittable but moves under the tap. A
                 // fixed margin from the bottom never held on an iPhone SE, whose
                 // bar sits lower with no home indicator below it.
-                // The frame first: asked while the bar slides, "is it hittable"
-                // itself failed the test ("Activation point invalid", the Duo's
-                // store pictures, run 46254711127).
+                // XCTest returned (-1, -1) even when a tap opened Settings
+                // (run 52157657397). Tap the stable center and check the destination.
                 let frame = button.exists ? button.frame : .null
-                if !frame.isEmpty, frame.minY >= 0, frame.maxY <= windowBottom, frame == last, button.isHittable {
+                if !frame.isEmpty, window.contains(frame), frame == last, button.isEnabled {
                     reachable = true
                     break
                 }
@@ -2112,7 +2111,7 @@ final class OzenScreenshotUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.5)
             }
             guard reachable else {
-                XCTFail("\(prefix): \(button.identifier) never became hittable on screen")
+                XCTFail("\(prefix): \(button.identifier) never settled on screen while enabled")
                 return
             }
             // At its frame, not through the element: the bar can start hiding
@@ -2122,9 +2121,9 @@ final class OzenScreenshotUITests: XCTestCase {
             // A tap that landed as the bar slid away opens nothing (the
             // Duo, run 46317911936: the picture showed the bar gone and the
             // captions unchanged): the bar is brought back and tapped again.
-            guard let screenIdentifier else { return }
             if app.descendants(matching: .any)[screenIdentifier].waitForExistence(timeout: 3) { return }
         }
+        XCTFail("\(prefix): tapping \(button.identifier) did not open \(screenIdentifier)")
     }
 
     private func bringOffBottomEdge(_ app: XCUIApplication, _ element: XCUIElement) {
