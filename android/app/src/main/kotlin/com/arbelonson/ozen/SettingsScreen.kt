@@ -176,6 +176,8 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -723,6 +725,7 @@ private fun CaptionThemeChoice(
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
+    val name = CaptionTheme.name(theme)
     val selected = display.theme == theme
     val amount by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
@@ -739,9 +742,10 @@ private fun CaptionThemeChoice(
         modifier.clip(shape)
             .background(lerp(scheme.surfaceContainer, scheme.primaryContainer, amount))
             .border((1f + 2f * amount).dp, lerp(scheme.outlineVariant, scheme.primary, amount), shape)
-            .selectable(selected, role = Role.RadioButton, onClick = onClick),
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .clearAndSetSemantics { text = AnnotatedString(name) },
     ) {
-        Column(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
+        Column(Modifier.fillMaxWidth()) {
             Text(
                 tr("היום", "Today"),
                 modifier = Modifier.fillMaxWidth().background(look.background).padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
@@ -772,7 +776,7 @@ private fun CaptionThemeChoice(
             horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
         ) {
             Text(
-                CaptionTheme.name(theme),
+                name,
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
                 modifier = Modifier.weight(1f),

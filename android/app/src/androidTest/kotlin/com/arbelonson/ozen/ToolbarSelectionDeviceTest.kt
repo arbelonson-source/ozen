@@ -11,7 +11,11 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -38,13 +42,18 @@ class ToolbarSelectionDeviceTest {
     fun reducedMotionShowsTheWholeStopHighlightImmediatelyInTheSameTarget() {
         val previous = ReducedMotion.isOn
         val speaking = mutableStateOf(false)
+        val backgroundFocus = FocusRequester()
         val colors = OzenColors.scheme(dark = true)
         try {
             ReducedMotion.isOn = { true }
             compose.runOnUiThread {
                 compose.activity.setContent {
                     OzenTheme(dark = true) {
-                        Box(Modifier.fillMaxSize().background(colors.surfaceContainer), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier.fillMaxSize().background(colors.surfaceContainer)
+                                .focusRequester(backgroundFocus).focusTarget(),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             ToolbarButton(
                                 icon = if (speaking.value) Icons.Rounded.Stop else Icons.Rounded.Keyboard,
                                 label = if (speaking.value) "Stop" else "Say",
@@ -56,11 +65,12 @@ class ToolbarSelectionDeviceTest {
                     }
                 }
             }
-            val before = compose.onNodeWithText("Say").fetchSemanticsNode().boundsInRoot
+            compose.runOnIdle { backgroundFocus.requestFocus() }
+            val before = compose.onNodeWithText("Say").assertIsNotFocused().fetchSemanticsNode().boundsInRoot
             compose.mainClock.autoAdvance = false
             compose.runOnIdle { speaking.value = true }
             compose.mainClock.advanceTimeBy(32)
-            val stop = compose.onNodeWithText("Stop").assertIsSelected()
+            val stop = compose.onNodeWithText("Stop").assertIsSelected().assertIsNotFocused()
             assertEquals(before, stop.fetchSemanticsNode().boundsInRoot)
             val pixels = stop.captureToImage().toPixelMap()
             val accent = colors.primary

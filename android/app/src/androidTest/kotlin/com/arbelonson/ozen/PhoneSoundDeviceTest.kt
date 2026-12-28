@@ -4,6 +4,7 @@ import android.Manifest
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -44,7 +45,7 @@ class PhoneSoundDeviceTest {
     }
 
     private fun shell(command: String) {
-        instrumentation.uiAutomation.executeShellCommand(command).close()
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
     }
 
     private fun within(millis: Long, check: () -> Boolean): Boolean {

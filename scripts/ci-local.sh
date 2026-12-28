@@ -42,4 +42,5 @@ if [ ${#failed[@]} -gt 0 ]; then
     echo "${#failed[@]} failed: ${failed[*]}"
     exit 1
 fi
-echo "all portable CI checks pass (the iOS build runs only on CI)"
+echo "Local checks passed. The Android debug APK was built and checked."
+echo "Android lint, release APK checks, device tests, setup tests and the iOS build run separately."

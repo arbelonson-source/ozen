@@ -67,7 +67,7 @@ internal fun CaptionToolbar(
                 stateDescription = input?.portName ?: ""
             },
         ),
-        // Reserve the wider of the two labels. Clear must not move under a
+        // Reserve room for both labels. Clear must not move under a
         // finger when the phone starts or finishes speaking.
         CaptionTool(
             if (speaking) Icons.Rounded.Stop else Icons.Rounded.Keyboard,
@@ -108,6 +108,7 @@ internal fun CaptionToolbar(
                         ToolbarButton(
                             tool.icon, tool.label, tool.onClick, Modifier.width(slot).then(tool.modifier),
                             selected = tool.selected, enabled = tool.enabled, compact = rows.size > 1,
+                            alternateLabel = tool.alternateLabel,
                         )
                     }
                 }

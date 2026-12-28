@@ -7,6 +7,8 @@ import java.util.concurrent.Future
 import java.util.concurrent.FutureTask
 
 class PreferencesOpening private constructor(private val opening: Future<SharedPreferences>) {
+    internal val ready: Boolean get() = opening.isDone
+
     val preferences: SharedPreferences
         get() {
             if (!opening.isDone) StrictMode.noteSlowCall("preferences still being read from the phone")
