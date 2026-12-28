@@ -374,7 +374,10 @@ object WordFixes {
             if (word.letters[n - 1].toChar() !in PREFIX_LETTERS) return null
             if (word.key.length - n != heard.length || !word.key.regionMatches(n, heard, 0, heard.length)) continue
             // A short name hides in everyday words ("full" holds Lea), also behind a prefix of their own ("when full").
-            return if ((0 until n).any { word.key.substring(it) in everyday }) null else word.at[n]
+            if ((0 until n).any { word.key.substring(it) in everyday } &&
+                !HebrewText.startsSavedPhrase(word.key, heard, single = lone)
+            ) return null
+            return word.at[n]
         }
         return null
     }
