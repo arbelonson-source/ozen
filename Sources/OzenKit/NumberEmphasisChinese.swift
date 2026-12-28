@@ -250,6 +250,11 @@ private struct Line {
             if starts(e + 1, "钱") { return (e + 2, false) }
             return number.isOne || starts(e + 1, "儿") ? nil : (e + 1, false)
         }
+        if starts(e, "片半"),
+           starts(e + 2, "药") || starts(e + 2, "藥") ||
+           NumberEmphasis.endsNumberClause(scalars[(e + 2)...], punctuation: "，。！？；、,.!?;") {
+            return (e + 2, true)
+        }
         if number.isOne, starts(e, "片"), starts(e + 1, "药") { return (e + 1, true) }
         guard let word = firstMatch(e, number.isOne ? Line.unitsAfterOne : Line.units) else { return nil }
         let length = word.unicodeScalars.count
@@ -290,6 +295,6 @@ private struct Line {
     }
 
     func halfEnd(_ i: Int) -> Int? {
-        firstMatch(i + 1, ["个小时", "小时", "个钟头", "钟头", "分钟", "个月", "年", "公斤", "斤"]).map { i + 1 + $0.unicodeScalars.count }
+        firstMatch(i + 1, ["个小时", "小时", "个钟头", "钟头", "分钟", "个月", "年", "公斤", "斤", "片"]).map { i + 1 + $0.unicodeScalars.count }
     }
 }

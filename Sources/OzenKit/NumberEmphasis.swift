@@ -16,10 +16,13 @@ public enum NumberEmphasis {
     /// follows, when one does ("3 kadurim" — "3 pills", "chatzi kadur" —
     /// "half a pill", "500 mg"), since the amount alone doesn't say what of.
     public static func ranges(in text: String, languageCode: String) -> [Range<String.Index>] {
-        if UILanguage.match(languageTag: languageCode) == .chineseSimplified { return ChineseNumberEmphasis.ranges(in: text) }
-        guard let profile = NumberWordProfile.profile(for: languageCode) else { return hebrewRanges(in: text) }
+        let language = UILanguage.match(languageTag: languageCode) ?? .hebrew
+        if language == .chineseSimplified { return ChineseNumberEmphasis.ranges(in: text) }
+        let words = self.words(in: text, decimalComma: NumberText.usesDecimalComma(language))
+        let hebrew = hebrewRanges(in: text, words: words)
+        guard let profile = NumberWordProfile.profile(for: languageCode) else { return hebrew }
         var merged: [Range<String.Index>] = []
-        for range in (spelledRanges(in: text, profile: profile) + hebrewRanges(in: text)).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+        for range in (spelledRanges(in: text, words: words, profile: profile) + hebrew).sorted(by: { $0.lowerBound < $1.lowerBound }) {
             if let last = merged.last, range.lowerBound < last.upperBound {
                 merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
             } else {
@@ -29,8 +32,7 @@ public enum NumberEmphasis {
         return merged
     }
 
-    private static func hebrewRanges(in text: String) -> [Range<String.Index>] {
-        let words = self.words(in: text)
+    private static func hebrewRanges(in text: String, words: [Word]) -> [Range<String.Index>] {
         var result: [Range<String.Index>] = []
         var lastJoined = -1
         for (position, word) in words.enumerated() {
@@ -165,9 +167,11 @@ public enum NumberEmphasis {
     /// "on Monday"); a list of every line with them in it would be most of
     /// the conversation.
     public static func hasListableNumber(_ text: String, languageCode: String) -> Bool {
-        if UILanguage.match(languageTag: languageCode) == .chineseSimplified { return ChineseNumberEmphasis.hasListableNumber(text) }
-        if let profile = NumberWordProfile.profile(for: languageCode), spelledListable(text, profile: profile) { return true }
-        return hebrewRanges(in: text).contains { range in
+        let language = UILanguage.match(languageTag: languageCode) ?? .hebrew
+        if language == .chineseSimplified { return ChineseNumberEmphasis.hasListableNumber(text) }
+        let words = self.words(in: text, decimalComma: NumberText.usesDecimalComma(language))
+        if let profile = NumberWordProfile.profile(for: languageCode), spelledListable(text, words: words, profile: profile) { return true }
+        return hebrewRanges(in: text, words: words).contains { range in
             let found = text[range]
             if found.contains(where: \.isNumber) { return true }
             // The number is the first word; a unit may follow it.
@@ -190,13 +194,13 @@ public enum NumberEmphasis {
         let core: String?
     }
 
-    static func words(in text: String) -> [Word] {
+    private static func words(in text: String, decimalComma: Bool) -> [Word] {
         var words: [Word] = []
         var start: String.Index?
         var index = text.startIndex
         while true {
             let atEnd = index == text.endIndex
-            if atEnd || separates(at: index, in: text) {
+            if atEnd || separates(at: index, in: text, decimalComma: decimalComma) {
                 if let wordStart = start {
                     let slice = text[wordStart..<index]
                     let first = slice.firstIndex(where: \.isLetter)
@@ -218,34 +222,34 @@ public enum NumberEmphasis {
     /// too ("shlosha-asar" — "thirteen", "be-3" — "in 3"), except between two
     /// digits, where it is
     /// part of the number ("050-1234567", "3/4", "10:30-11:00").
-    private static func separates(at index: String.Index, in text: String) -> Bool {
+    private static func separates(at index: String.Index, in text: String, decimalComma: Bool) -> Bool {
         let character = text[index]
         if character.isWhitespace { return true }
-        if character == "," { return !isThousandsGroupComma(at: index, in: text) }
-        guard let scalar = character.unicodeScalars.first, character.unicodeScalars.count == 1,
-              HebrewText.wordJoiners.contains(scalar)
-        else { return false }
+        if character == "," { return !isNumberComma(at: index, in: text, decimalComma: decimalComma) }
+        guard isWordJoiner(character) else { return false }
         guard index > text.startIndex else { return true }
         let after = text.index(after: index)
         guard after < text.endIndex else { return true }
         return !(text[text.index(before: index)].isNumber && text[after].isNumber)
     }
 
+    private static func isWordJoiner(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first, character.unicodeScalars.count == 1 else { return false }
+        return HebrewText.wordJoiners.contains(scalar)
+    }
+
     /// A comma right after a number, once it's no longer part of the word
-    /// itself (see `isThousandsGroupComma`), still ends it the way any
+    /// itself (see `isNumberComma`), still ends it the way any
     /// other punctuation does: "be-sha'a 10:30, kadurim" ("at 10:30,
     /// pills") isn't "10:30" pills.
     static func isImmediatelyFollowedByComma(_ index: String.Index, in text: String) -> Bool {
         index < text.endIndex && text[index] == ","
     }
 
-    /// A comma joins one number only as a thousands group: a digit before
-    /// it, and exactly three digits after before the next non-digit
-    /// ("1,234", "1,234,567" — real grouping always has exactly three
-    /// digits per group after the first). Anything else — "1,2,3" (three
-    /// pill counts), two phone numbers joined by a bare comma — is more
-    /// than one number, so the comma has to separate them instead.
-    private static func isThousandsGroupComma(at index: String.Index, in text: String) -> Bool {
+    /// Three digits after a comma form a thousands group. In languages with
+    /// a decimal comma, keep one or two digits too, including short ranges
+    /// like "2,5-3,5 mg". Lists and phone numbers stay separate.
+    private static func isNumberComma(at index: String.Index, in text: String, decimalComma: Bool) -> Bool {
         guard index > text.startIndex, text[text.index(before: index)].isNumber else { return false }
         var cursor = text.index(after: index)
         var digitCount = 0
@@ -253,7 +257,19 @@ public enum NumberEmphasis {
             digitCount += 1
             cursor = text.index(after: cursor)
         }
-        return digitCount == 3
+        if digitCount == 3 { return true }
+        guard decimalComma, (1...2).contains(digitCount) else { return false }
+
+        if let before = text[..<index].lastIndex(where: { !$0.isNumber }),
+           before > text.startIndex, text[text.index(before: before)].isNumber {
+            if text[before] == "," { return false }
+            if isWordJoiner(text[before]), text[text.index(after: before)..<index].count > 2 { return false }
+        }
+        guard cursor < text.endIndex else { return true }
+        let after = text.index(after: cursor)
+        guard after < text.endIndex, text[after].isNumber else { return true }
+        if text[cursor] == "," { return false }
+        return !isWordJoiner(text[cursor]) || text[after...].prefix(3).prefix(while: \.isNumber).count <= 2
     }
 
     /// Signs meaning a unit that can be glued right onto the digits with
