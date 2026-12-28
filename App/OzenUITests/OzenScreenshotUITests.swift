@@ -1649,7 +1649,7 @@ final class OzenScreenshotUITests: XCTestCase {
         defer { app.terminate() }
         let settings = app.buttons["settingsButton"]
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
-        settings.tap()
+        tapBarButtonWhenReachable(app, settings, "home computer guide", opens: "settingsScreen")
         let form = app.descendants(matching: .any)["settingsScreen"].firstMatch
         XCTAssertTrue(form.waitForExistence(timeout: 10), "The Settings button did not open Settings")
         let guide = app.descendants(matching: .any)["homeServerGuideRow"].firstMatch
