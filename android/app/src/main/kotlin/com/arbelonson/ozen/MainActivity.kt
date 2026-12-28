@@ -1566,7 +1566,7 @@ private fun CaptionScreen(
         }
         var askingToClear by rememberSaveable { mutableStateOf(false) }
         var clearTries by remember { mutableIntStateOf(0) }
-        val toolbar: @Composable () -> Unit = {
+        val toolbar: @Composable (Dp) -> Unit = { availableRoom ->
             val controls: @Composable () -> Unit = {
                 onScreenPartComposed?.invoke("toolbar")
                 // Extra rows fit on a tall screen. Keep room for the newest
@@ -1581,7 +1581,7 @@ private fun CaptionScreen(
                 // tools below the progress message at large text sizes.
                 val preparing = !hasLines && state.status.isBusy && !shortWindow
                 val limit = windowHeight * if (preparing) 0.6f else 0.5f
-                val barRoom = placement?.slot?.let { minOf(limit, it) } ?: limit
+                val barRoom = minOf(limit, availableRoom)
                 val barRoomPixels = with(density) { barRoom.toPx() }
                 var barOverflows by remember { mutableStateOf(false) }
                 val barScroll = rememberScrollState()
@@ -1623,13 +1623,22 @@ private fun CaptionScreen(
         }
         val foldSlot = placement?.slot
         if (placement == null) {
-            toolbar()
+            BoxWithConstraints(contentAlignment = Alignment.BottomCenter) {
+                // System bars can take space before Compose sees the insets.
+                // Reserve a caption line and its gap, leaving Continue visible
+                // after a call when the full controls still fit.
+                val room = if (hasLines && shortWindow) {
+                    val line = with(density) { (linesDisplay.fontSize * 1.25).sp.toDp() }
+                    maxOf(maxHeight / 2, maxHeight - edge - line - OzenSpacing.Unit)
+                } else windowHeight
+                toolbar(room)
+            }
         } else {
             Box(
                 Modifier.fillMaxWidth().absolutePadding(left = placement.controlsLeft, right = placement.controlsRight).then(if (foldSlot != null) Modifier.height(foldSlot) else Modifier),
                 contentAlignment = Alignment.BottomCenter,
             ) {
-                toolbar()
+                toolbar(foldSlot ?: windowHeight)
             }
         }
         if (askingToClear) {

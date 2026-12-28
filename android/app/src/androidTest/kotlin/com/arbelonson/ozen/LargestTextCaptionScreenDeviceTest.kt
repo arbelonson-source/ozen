@@ -163,6 +163,14 @@ class LargestTextCaptionScreenDeviceTest {
         assertTheNewestLineShowsAndEveryButtonCanBeReached("half a split screen")
     }
 
+    // A taller status bar can take the same room from a 640 px window.
+    @Test
+    fun theNewestLineStillFitsWhenSystemBarsTakeMoreOfTheShortWindow() {
+        atTheLargestText("720x528")
+        showCaptions()
+        assertTheNewestLineShowsAndEveryButtonCanBeReached("short window with system bars")
+    }
+
     private val speaker = "Community centre reception and booking desk"
 
     private fun showTalk(lines: List<TranscriptSegment>) {
