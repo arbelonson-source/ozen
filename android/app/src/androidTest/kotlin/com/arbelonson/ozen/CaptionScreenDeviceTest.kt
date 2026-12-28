@@ -451,6 +451,26 @@ class CaptionScreenDeviceTest {
     // TalkBack, a braille display and a keyboard move the list through its
     // accessibility actions, not a finger's scroll.
     @Test
+    fun aScreenReaderCanMoveBackWhileANewLineWaitsForLayout() {
+        val lines = (1..30).map { committed("Line $it here") }
+        showLines(lines)
+        assertTrue(displayed("Line 30 here"))
+        compose.mainClock.autoAdvance = false
+        try {
+            showLines(lines + committed("Line 31 here"))
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNode(hasScrollToIndexAction()).performScrollToIndex(5)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+        assertTrue(displayed("Line 6 here"))
+        assertFalse(displayed("Line 31 here"))
+        showLines(lines + (31..32).map { committed("Line $it here") })
+        assertTrue(displayed("Line 6 here"))
+    }
+
+    @Test
     fun rereadingWithAScreenReaderKeepsThePlaceToo() {
         val lines = (1..30).map { committed("Line $it here") }
         fun inSight() = (1..32).filter { displayed("Line $it here") }
