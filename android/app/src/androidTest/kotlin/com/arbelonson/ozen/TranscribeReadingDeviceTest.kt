@@ -31,6 +31,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.FileModelChoice
 import com.arbelonson.ozen.core.FileTranscription
+import com.arbelonson.ozen.core.FileTranscriptionProblem
 import com.arbelonson.ozen.core.HistorySave
 import com.arbelonson.ozen.core.TranscribedLine
 import com.arbelonson.ozen.core.UILanguage
@@ -165,6 +166,21 @@ class TranscribeReadingDeviceTest {
         val warning = compose.onNodeWithTag("transcribe-end-missing").assertIsDisplayed().assertTextEquals(endMissingMessage).fetchSemanticsNode()
         val saved = compose.onNodeWithTag("transcribe-saved").assertTextEquals(history.message).fetchSemanticsNode()
         assertTrue(warning.positionInRoot.y + warning.size.height <= saved.positionInRoot.y)
+    }
+
+    @Test
+    fun anInterruptedRecordingShowsBothTheSavedWordsAndTheCause() {
+        val lines = listOf(TranscribedLine(1.0, 3.0, "Welcome"))
+        val problem = FileTranscriptionProblem.ModelFailed
+        val history = HistorySave.Saved(UUID.randomUUID())
+        val partial = FileTranscription.Done(
+            "Talk.wav", UILanguage.English, model, lines, history, endMissing = true, stoppedBy = problem,
+        )
+        show(partial, scale = 1f)
+        compose.onNodeWithText(partial.title).assertIsDisplayed()
+        compose.onNodeWithText("Welcome", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("transcribe-end-missing").performScrollTo().assertIsDisplayed().assertTextEquals(problem.message)
+        compose.onNodeWithTag("transcribe-saved").performScrollTo().assertIsDisplayed().assertTextEquals(history.message)
     }
 
     @Test
