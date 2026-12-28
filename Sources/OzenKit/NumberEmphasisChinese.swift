@@ -250,7 +250,9 @@ private struct Line {
             if starts(e + 1, "钱") { return (e + 2, false) }
             return number.isOne || starts(e + 1, "儿") ? nil : (e + 1, false)
         }
-        if starts(e, "片半"), e + 2 == count || "药藥，。！？；、,.!?;".unicodeScalars.contains(scalars[e + 2]) {
+        if starts(e, "片半"),
+           starts(e + 2, "药") || starts(e + 2, "藥") ||
+           NumberEmphasis.endsNumberClause(scalars[(e + 2)...], punctuation: "，。！？；、,.!?;") {
             return (e + 2, true)
         }
         if number.isOne, starts(e, "片"), starts(e + 1, "药") { return (e + 1, true) }

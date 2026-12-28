@@ -230,7 +230,9 @@ private class ChineseLine(original: String) {
             if (starts(e + 1, "钱")) return Pair(e + 2, false)
             return if (number.isOne || starts(e + 1, "儿")) null else Pair(e + 1, false)
         }
-        if (starts(e, "片半") && (e + 2 == size || text[e + 2] in "药藥，。！？；、,.!?;")) {
+        if (starts(e, "片半") && (starts(e + 2, "药") || starts(e + 2, "藥") ||
+                endsNumberClause(text, e + 2, "，。！？；、,.!?;"))
+        ) {
             return Pair(e + 2, true)
         }
         if (number.isOne && starts(e, "片") && starts(e + 1, "药")) return Pair(e + 1, true)

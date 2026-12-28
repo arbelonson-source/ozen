@@ -1,6 +1,17 @@
 import Foundation
 
 extension NumberEmphasis {
+    static func endsNumberClause(_ suffix: some Sequence<Unicode.Scalar>, punctuation: String) -> Bool {
+        for scalar in suffix {
+            if scalar.properties.isWhitespace || scalar == "\"" || scalar == "'" { continue }
+            switch scalar.properties.generalCategory {
+            case .closePunctuation, .finalPunctuation: continue
+            default: return punctuation.unicodeScalars.contains(scalar)
+            }
+        }
+        return true
+    }
+
     static func spelledRanges(in text: String, words: [Word], profile: NumberWordProfile) -> [Range<String.Index>] {
         let lowered: [String?] = words.map { $0.core.map(profile.normalize) }
         func joinsNext(_ index: Int, _ end: String.Index) -> Bool {
@@ -137,7 +148,7 @@ extension NumberEmphasis {
                           profile.normalizedLetters(core) == expected else { continue phrases }
                     stop = range.upperBound
                 }
-                if stop == text.endIndex || ".,;:!?…،؛؟".contains(text[stop]) || text[stop...].allSatisfy(\.isWhitespace) {
+                if endsNumberClause(text.unicodeScalars[stop...], punctuation: ".,;:!?…،؛؟") {
                     return (unit + phrase.count, stop)
                 }
             }

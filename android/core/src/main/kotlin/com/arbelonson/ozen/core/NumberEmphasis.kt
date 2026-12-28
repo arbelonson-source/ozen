@@ -116,9 +116,22 @@ private fun isEmphasisNumber(character: String): Boolean = when (Character.getTy
 
 private fun isEmphasisLetter(character: String): Boolean = Character.isAlphabetic(firstScalarOf(character))
 
-private fun isEmphasisWhitespace(character: String): Boolean = firstScalarOf(character).let {
-    it in 0x09..0x0D || it == 0x20 || it == 0x85 || it == 0xA0 || it == 0x1680 || it in 0x2000..0x200A ||
-        it == 0x2028 || it == 0x2029 || it == 0x202F || it == 0x205F || it == 0x3000
+private fun isEmphasisWhitespace(character: String): Boolean = isEmphasisWhitespaceScalar(firstScalarOf(character))
+
+private fun isEmphasisWhitespaceScalar(value: Int): Boolean =
+    value in 0x09..0x0D || value == 0x20 || value == 0x85 || value == 0xA0 || value == 0x1680 || value in 0x2000..0x200A ||
+        value == 0x2028 || value == 0x2029 || value == 0x202F || value == 0x205F || value == 0x3000
+
+internal fun endsNumberClause(text: String, from: Int, punctuation: String): Boolean {
+    for (index in from until text.length) {
+        val mark = text[index]
+        if (isEmphasisWhitespaceScalar(mark.code) || mark == '"' || mark == '\'') continue
+        when (Character.getType(mark).toByte()) {
+            Character.END_PUNCTUATION, Character.FINAL_QUOTE_PUNCTUATION -> continue
+            else -> return mark in punctuation
+        }
+    }
+    return true
 }
 
 private fun emphasisCharacters(text: String): List<String> = Graphemes.of(text).strings()
@@ -737,9 +750,7 @@ private fun spelledRanges(
                 ) continue@phrases
                 stop = words.coreEnd(word)
             }
-            if (stop == line.count || line.graphemes[stop] in ".,;:!?…،؛؟" ||
-                line.firstAt(stop, line.count) { !isEmphasisWhitespace(it) } < 0
-            ) return unit + phrase.size to stop
+            if (endsNumberClause(line.text, line.offset(stop), ".,;:!?…،؛؟")) return unit + phrase.size to stop
         }
         return null
     }
