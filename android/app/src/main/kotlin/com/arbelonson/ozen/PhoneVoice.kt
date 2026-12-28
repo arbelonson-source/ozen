@@ -43,6 +43,7 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
     // Held busy by [holding] from the moment it is asked for until the
     // engine has taken it or it is given up.
     private class Reply(val text: String, val rate: Float) {
+        val language = UILanguage.forSpeaking(text, otherwise = Localization.language)
         val holding: String = UUID.randomUUID().toString()
         val attempt = ReplyAttempt()
         var taken = false
@@ -289,10 +290,8 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
             val voices = made.engine?.voices?.map { it.replyVoice() }.orEmpty()
             val found = languagesIn(voices)
             main.post {
-                // A restarted engine can take over ten seconds to restore its offline voice.
-                val waitMillis = if (waiting != null) 15_000L else 7_000L
-                if (made === connection && found.isEmpty() && voices.any { !it.network && it.needsDownload }
-                    && android.os.SystemClock.uptimeMillis() - started < waitMillis) {
+                val elapsed = android.os.SystemClock.uptimeMillis() - started
+                if (made === connection && ReplyVoice.keepLooking(voices, found, waiting?.language, installed.value, elapsed)) {
                     main.postDelayed({ firstVoices(made, started) }, 500)
                 } else {
                     looking--
@@ -363,7 +362,7 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
     }
 
     private fun hand(made: Connection, reply: Reply, retry: Boolean) {
-        val language = UILanguage.forSpeaking(reply.text, otherwise = Localization.language)
+        val language = reply.language
         if (language == null) {
             unsaid(reply)
             return
