@@ -5,9 +5,13 @@ For the person who will use Ozen, and anyone helping to set up the phone.
 Get Ozen free from the [App Store](https://apps.apple.com/app/id6821325968)
 for iPhone and iPad (iOS or iPadOS 17 or later), or follow
 [Installing on Android](install.md#android) for 64-bit
-Android 8 or later. This guide follows [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
-and points out where Android differs from iPhone. See
-[Changes in development](#changes-in-development) for newer screens.
+Android 8 or later.
+
+This guide follows [GitHub build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129).
+On iPhone and iPad, **Settings → About → Version** shows `0.4.0 (129)`
+for that build. **Android build 129 (`0.4.129`) can close at startup.**
+[Check which Android build to install](install.md#android).
+See [Changes in development](#changes-in-development) for newer screens.
 
 After setup, go straight to [the caption screen](#the-caption-screen),
 [screen reader settings](#with-a-screen-reader), [typing a reply](#typing-a-reply)
@@ -373,28 +377,33 @@ The following changes are newer than build 129.
 
 ### When someone reads the captions aloud
 
-This option is in development for iPhone, iPad and Android. Build 129 does
-not include it.
+If words start to repeat, tap **Pause captions** while the reader speaks,
+then **Continue captions** when they finish. Tap the screen first if the
+buttons are hidden. **Show speaker names** is on by default. Turning it
+off hides the labels but Ozen still captions the words.
 
-If Ozen keeps captioning what someone reads back, open **Settings** and
-find **Saved speakers**. Choose **Add speaker** if the reader isn’t
-listed. Enter a nickname and tap **Record and save (30 seconds)**.
+**In development for iPhone, iPad and Android.** Build 129 doesn’t include
+the switch below. It applies to everything Ozen recognizes as the reader’s
+speech, including replies.
+
+Open **Settings → Saved speakers**. If the reader isn’t listed, choose
+**Add speaker**. Enter a nickname and tap **Record and save (30 seconds)**.
 Allow microphone access if asked. Once recording starts, have only the
 reader speak naturally for the full 30 seconds.
 
-If the switch is dimmed or Ozen often misses the reader’s voice,
-choose **Add speaker** again and use the same name. A second sample
-in the room where you use captions can help. Under the reader’s name, turn on
-**Don't caption this person**. It starts off for each person. Ozen remembers
-the choice for all the recordings under that name. If you merge two
-people with different settings, the switch turns off for the combined
-voice. Check it again after the merge.
+Under the reader’s name, turn on **Don't caption this person**. It starts
+off for each person. If the switch is dimmed or Ozen often misses the
+reader’s voice, choose **Add speaker** again and use the same name. A
+second sample in the room where you use captions can help.
+
+Ozen remembers the choice for all [voice prints](privacy.md#voice-prints)
+under that name, including any you add later. If you merge two names for
+the same person and their settings differ, the switch turns off. Check
+it again after the merge.
 
 Try a short sentence with one other person. Wait for the words to
 appear, then have the reader say them aloud once. The first caption
-should stay on screen without a second copy. Tap **Pause captions**
-if the words start to loop. If the buttons are hidden, tap the screen
-first.
+should stay on screen without a second copy.
 
 Live captions may take a few seconds longer while Ozen checks the voice.
 It skips lines it recognizes as the reader’s. If the voice is unclear,
