@@ -200,6 +200,10 @@ class PhoneModelChooser(
             val running = switchState.value.runningFile
             val another = running != null && running != queued
             val stale = another && !pickedByHand && PhoneModelCatalog.byFile(running.orEmpty())?.let { PhoneModelLanguage.writes(it.variant, current.spokenLanguage) } == false
+            val pending = switchState.value.pendingFile
+            if (queued == null && !stale && pending != null &&
+                PhoneModelCatalog.offered(current.spokenLanguage).none { it.file == pending }
+            ) stopQueued()
             if (another && !stale) return
             if (queued != null || stale) stopQueued()
             else if (previous.phoneModel != PhoneModelEstimate.recommend(previous.spokenLanguage, speed, totalMemory())) return
@@ -248,9 +252,13 @@ class PhoneModelChooser(
     }
 
     private fun start(file: String) {
-        val current = settings.current.value
-        val model = PhoneModelCatalog.offered(current.spokenLanguage).firstOrNull { it.file == file } ?: return
         synchronized(lock) {
+            val current = settings.current.value
+            val model = PhoneModelCatalog.offered(current.spokenLanguage).firstOrNull { it.file == file }
+            if (model == null) {
+                if (switchState.value.pendingFile == file) stopQueued()
+                return
+            }
             refreshInstalled()
             stopDownload?.set(true)
             retryJob?.cancel()
@@ -414,22 +422,28 @@ class PhoneModelChooser(
                 partialState.value = leftovers()
                 return@launch
             }
-            stopDownload = null
             refreshInstalled()
-            if (outcome.isSuccess) {
-                switchState.value = PhoneModelSwitch.Idle
-                synchronized(lock) {
+            synchronized(lock) {
+                if (stopped.get()) return@launch
+                stopDownload = null
+                val current = settings.current.value
+                // A download can finish after the spoken language changes. Keep the file
+                // for later without switching to it or retrying it in the new language.
+                if (model !in PhoneModelCatalog.offered(current.spokenLanguage)) {
+                    stopQueued()
+                } else if (outcome.isSuccess) {
+                    switchState.value = PhoneModelSwitch.Idle
                     use(model)
                     removeReplaced(model)
                     removeStrayParts(model)
+                } else if (lostWiFi) {
+                    switchState.value = PhoneModelSwitch.WaitingForWiFi(model.file)
+                    resumeWaiting()
+                } else if (ModelDownloadGate.decide(network(), current.allowCellularModelDownload) == ModelDownloadGate.Decision.Offline) {
+                    switchState.value = PhoneModelSwitch.Offline(model.file)
+                } else {
+                    failed(model.file, outcome.exceptionOrNull(), stopped)
                 }
-            } else if (lostWiFi) {
-                switchState.value = PhoneModelSwitch.WaitingForWiFi(model.file)
-                resumeWaiting()
-            } else if (ModelDownloadGate.decide(network(), settings.current.value.allowCellularModelDownload) == ModelDownloadGate.Decision.Offline) {
-                switchState.value = PhoneModelSwitch.Offline(model.file)
-            } else {
-                failed(model.file, outcome.exceptionOrNull(), stopped)
             }
         }
     }
@@ -525,6 +539,9 @@ private val PhoneModelSwitch.runningFile: String?
         is PhoneModelSwitch.Retrying -> file
         else -> null
     }
+
+private val PhoneModelSwitch.pendingFile: String?
+    get() = waitingFile ?: retryingFile ?: (this as? PhoneModelSwitch.Failed)?.file
 
 private val PhoneModelSwitch.retryingFile: String?
     get() = (this as? PhoneModelSwitch.Retrying)?.file

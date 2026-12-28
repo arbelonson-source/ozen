@@ -663,6 +663,7 @@ class PhoneModelChooserTest {
         assertTrue(fetched.isEmpty())
         assertNull(saved().phoneModelFile)
         assertEquals(0, applied)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
     }
 
     @Test
@@ -897,6 +898,101 @@ class PhoneModelChooserTest {
         assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
         assertTrue("ggml-base-q5_1.bin" in chooser.partial.value)
         assertNull(saved().phoneModelFile)
+    }
+
+    private fun hebrewOnSmall() {
+        have("ggml-small-q5_1.bin")
+        settings.change {
+            it.spokenLanguage = UILanguage.Hebrew
+            it.phoneModelFile = "ggml-small-q5_1.bin"
+            it.whisperModelVariant = "small"
+        }
+    }
+
+    @Test
+    fun `a language change ends an unavailable model's retry before the timer fires`() {
+        hebrewOnSmall()
+        val file = PhoneModelCatalog.OZEN_HEBREW_FILE
+        breaksLeft = 1
+        chooser.choose(file, byHand = true)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Retrying(file, 15), chooser.switching.value)
+        speak(UILanguage.English)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        scope.advanceTimeBy(15_000)
+        scope.runCurrent()
+        chooser.resumeWaiting()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertEquals(listOf(file), fetched)
+        assertEquals(1_000_000L, File(models, "$file.part").length())
+        assertEquals("small", saved().phoneModel.variant)
+        assertEquals(0, applied)
+    }
+
+    @Test
+    fun `a Hebrew-only model stops waiting for Wi-Fi as soon as English is selected`() {
+        hebrewOnSmall()
+        network = NetworkConditions.cellular
+        val file = PhoneModelCatalog.OZEN_HEBREW_FILE
+        chooser.choose(file, byHand = true)
+        assertEquals(PhoneModelSwitch.WaitingForWiFi(file), chooser.switching.value)
+        speak(UILanguage.English)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertTrue(fetched.isEmpty())
+    }
+
+    @Test
+    fun `a Hebrew-only download that breaks after English is selected never enters the retry wait`() {
+        hebrewOnSmall()
+        val file = PhoneModelCatalog.OZEN_HEBREW_FILE
+        cutAt = 1_000_000
+        whenReceived = {
+            speak(UILanguage.English)
+            throw IOException("connection reset")
+        }
+        chooser.choose(file, byHand = true)
+        scope.runCurrent()
+        assertEquals(listOf(file), fetched)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertEquals("small", saved().phoneModel.variant)
+        assertEquals(0, applied)
+    }
+
+    @Test
+    fun `an offered model picked by hand still retries after a language change`() {
+        hebrewOnSmall()
+        val file = "ggml-base-q5_1.bin"
+        breaksLeft = 1
+        chooser.choose(file, byHand = true)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Retrying(file, 15), chooser.switching.value)
+        speak(UILanguage.Arabic)
+        assertEquals(PhoneModelSwitch.Retrying(file, 15), chooser.switching.value)
+        scope.advanceTimeBy(15_000)
+        scope.runCurrent()
+        assertEquals(listOf(0L, 1_000_000L), starts)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertEquals(file, saved().phoneModel.file)
+        assertEquals(1, applied)
+    }
+
+    @Test
+    fun `a failed download for the old language cannot keep offering a dead retry`() {
+        hebrewOnSmall()
+        val file = PhoneModelCatalog.OZEN_HEBREW_FILE
+        corrupt = true
+        chooser.choose(file, byHand = true)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Failed(file), chooser.switching.value)
+        speak(UILanguage.English)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        chooser.retryDownload(file)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertEquals(listOf(file), fetched)
+        assertEquals("small", saved().phoneModel.variant)
+        assertEquals(0, applied)
     }
 
     private fun runOutTheWaits() {
@@ -1313,6 +1409,29 @@ class PhoneModelChooserTest {
         scope.runCurrent()
         assertEquals(listOf("ggml-small-q5_1.bin"), fetched)
         assertEquals("small", saved().phoneModel.variant)
+    }
+
+    @Test
+    fun `a Hebrew-only model that arrives after the language changed leaves the model in use`() {
+        have("ggml-small-q5_1.bin")
+        settings.change {
+            it.spokenLanguage = UILanguage.Hebrew
+            it.phoneModelFile = "ggml-small-q5_1.bin"
+            it.whisperModelVariant = "small"
+            it.handPickedModelFile = it.phoneModelFile
+        }
+        whenReceived = { if (settings.current.value.spokenLanguage == UILanguage.Hebrew) speak(UILanguage.English) }
+        chooser.choose("ggml-ozen-a3-q5_0.bin", byHand = true)
+        scope.runCurrent()
+        assertEquals(listOf("ggml-ozen-a3-q5_0.bin"), fetched)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        val restored = saved()
+        assertEquals(UILanguage.English, restored.spokenLanguage)
+        assertEquals("ggml-small-q5_1.bin", restored.phoneModel.file)
+        assertEquals("ggml-small-q5_1.bin", restored.handPickedModelFile)
+        assertEquals("small", restored.whisperModelVariant)
+        assertEquals(0, applied)
+        assertTrue("ggml-ozen-a3-q5_0.bin" in chooser.installed.value)
     }
 
     @Test
