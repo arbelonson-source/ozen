@@ -2182,7 +2182,7 @@ public final class LiveCaptionViewModel {
             pipeline.settingsChangedWhilePaused()
             return
         default:
-            await pipeline.restart(settings: settings)
+            await pipeline.restart(settings: settings, latest: { self.settings })
             historySessionDidChangePhase()
         }
     }

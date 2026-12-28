@@ -47,12 +47,15 @@ internal class CaptionPipelineVisibility {
     val pending: Boolean get() = held.isNotEmpty()
     val deadline: Double? get() = held.values.firstOrNull { it.updated }?.deadline
 
-    fun setSpeakerProfiles(profiles: List<SpeakerProfile>, size: Int? = null, threshold: Float = HiddenVoice.HIDDEN_FROM) {
+    fun setSpeakerProfiles(
+        profiles: List<SpeakerProfile>, size: Int? = null, threshold: Float = HiddenVoice.HIDDEN_FROM,
+        hiddenUntil: Map<UUID, Long> = emptyMap(),
+    ) {
         // A rename can replace the classifier's samples before a pending
         // final arrives. Never let it erase a match already made.
         fun matched(id: UUID) = gate.decision(id, held[id]?.line?.isSettled == true, 0.0) == HiddenVoice.Line.HIDE
         val before = held.keys.filter(::matched)
-        gate.setSpeakerProfiles(profiles, size, threshold)
+        gate.setSpeakerProfiles(profiles, size, threshold, hiddenUntil)
         for (id in before) {
             if (!matched(id)) held[id]?.matchedBeforeEdit = true
         }
@@ -104,7 +107,7 @@ internal class CaptionPipelineVisibility {
                 AudioSpan(maxOf(unclaimedFrom, lastSpeech - FRESH_SAMPLES), lastSpeech)
             else -> null
         }
-        if (own != null) voices.consume(own) { voice, other -> gate.heard(line.id, voice, other) }
+        if (own != null) voices.consume(own) { voice, other -> gate.heard(line.id, voice, other, own.start) }
         if (line.isCommitted) unclaimedFrom = maxOf(unclaimedFrom, item.until)
     }
 
@@ -151,7 +154,7 @@ internal class CaptionPipelineVisibility {
         val target = matching ?: candidate?.let { held[it] }?.takeIf { it.span == null }
             ?: held.values.firstOrNull { it.span == null && it.until >= speech.end }
         if (target != null) {
-            gate.heard(target.line.id, embedding, other)
+            gate.heard(target.line.id, embedding, other, speech.start)
             unclaimedFrom = maxOf(unclaimedFrom, speech.end)
         } else {
             voices.add(embedding, speech, other)
@@ -245,16 +248,17 @@ internal class CaptionPipelineVisibility {
             val matching = readerLine == id || reading?.let { item.span?.holds(it) } == true || item.queuedThrough > samplesRead
             val inFlight = enabled && (unmeasured || matching)
             val missing = !item.wasVisible && item.span == null && item.until <= item.from
-            val pending = enabled && (inFlight || item.until > through || missing)
+            val protected = gate.checks(item.span?.start ?: item.from)
+            val pending = protected && (inFlight || item.until > through || missing)
             val expired = waited >= HiddenVoice.LONGEST_WAIT
-            if (!ending && enabled && !expired && (!line.isCommitted || pending)) break
-            if (!ending && inFlight && waited < MAX_MATCH_TIME) {
+            if (!ending && protected && !expired && (!line.isCommitted || pending)) break
+            if (!ending && protected && inFlight && waited < MAX_MATCH_TIME) {
                 item.deadline = item.since + MAX_MATCH_TIME
                 break
             }
             val decision = if (item.matchedPrefix != null && item.matchedPrefix == item.span) {
                 HiddenVoice.Line.HIDE
-            } else gate.decision(id, ending || line.isCommitted, waited)
+            } else if (protected) gate.decision(id, ending || line.isCommitted, waited) else HiddenVoice.Line.SHOW
             // A later confirmed final can extend the reader's interval.
             if ((item.matchedPrefix == null || item.matchedPrefix != item.span) &&
                 (decision == HiddenVoice.Line.HIDE || item.matchedBeforeEdit)

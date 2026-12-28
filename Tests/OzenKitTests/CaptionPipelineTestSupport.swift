@@ -217,8 +217,11 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     var decodeProgressGate: PrepareGate?
     private(set) var streamsStarted = 0
 
+    var duringPhoneModelCheck: (@MainActor () -> Void)?
+
     func setPhoneModelCheck(_ check: @escaping @Sendable () async -> Bool) async {
         lock.withLock { phoneModelCheck = check }
+        if let duringPhoneModelCheck { await MainActor.run { duringPhoneModelCheck() } }
     }
 
     func askPhoneModelCheck() async -> Bool? {

@@ -16,6 +16,24 @@ class HiddenVoiceGateTest {
     private val reply = UUID.randomUUID()
 
     @Test
+    fun revealingOneReaderPreservesEarlierSpeechAndTheOtherReadersChoice() {
+        val second = SpeakerProfile(name = "Second", embedding = guest, hidden = true)
+        val visible = profile.copy(hidden = false)
+        gate.setSpeakerProfiles(listOf(visible, second), hiddenUntil = mapOf(visible.id to 48_000L))
+        val after = UUID.randomUUID()
+        for (offset in listOf(0L, 24_000L)) {
+            gate.heard(line, reader, start = offset)
+            gate.heard(reply, reader, start = 48_000L + offset)
+            gate.heard(after, second.embedding, start = 96_000L + offset)
+        }
+        assertEquals(HiddenVoice.Line.HIDE, gate.decision(line, true, 4.0))
+        assertEquals(HiddenVoice.Line.SHOW, gate.decision(reply, true, 4.0))
+        assertEquals(HiddenVoice.Line.HIDE, gate.decision(after, true, 4.0))
+        gate.setSpeakerProfiles(listOf(visible))
+        assertFalse(gate.enabled)
+    }
+
+    @Test
     fun disablingTheLastHiddenSpeakerRetiresATimedReaderMatchPrivately() {
         val visibility = CaptionPipelineVisibility()
         val shown = mutableListOf<TranscriptSegment>()

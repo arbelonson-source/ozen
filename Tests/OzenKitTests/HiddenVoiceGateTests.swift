@@ -9,6 +9,26 @@ struct HiddenVoiceGateTests {
     private let first = UUID()
     private let next = UUID()
 
+    @Test("Showing one of two readers only releases that person's later speech")
+    func twoReadersDuringLoad() {
+        var gate = HiddenVoiceGate()
+        let second = SpeakerProfile(name: "Second", embedding: guest, hidden: true)
+        var visible = reader
+        visible.hidden = false
+        gate.configure([visible, second], hiddenUntil: [visible.id: 48_000])
+        let after = UUID()
+        for offset in [0, 24_000] {
+            gate.observe(reader.embedding, for: first, at: offset)
+            gate.observe(reader.embedding, for: next, at: 48_000 + offset)
+            gate.observe(second.embedding, for: after, at: 96_000 + offset)
+        }
+        #expect(gate.decision(for: first, ended: true, waited: 4) == .hide)
+        #expect(gate.decision(for: next, ended: true, waited: 4) == .show)
+        #expect(gate.decision(for: after, ended: true, waited: 4) == .hide)
+        gate.configure([visible])
+        #expect(!gate.isEnabled)
+    }
+
     @Test("Only a usable hidden print for the running recognizer can hold captions")
     func incompatibleProfilesDoNotDelayWords() {
         var gate = HiddenVoiceGate()

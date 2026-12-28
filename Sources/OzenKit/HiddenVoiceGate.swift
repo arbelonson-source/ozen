@@ -1,6 +1,11 @@
 import Foundation
 
 struct HiddenVoiceGate: Sendable {
+    private var hiddenUntil: [UUID: Int] = [:]
+    private var lastHiddenSample = 0
+
+    func checks(_ start: Int) -> Bool { isEnabled && start < lastHiddenSample }
+
     private var profiles: [SpeakerProfile] = []
     private var compatible: [Int: [SpeakerProfile]] = [:]
     private var evidence: [UUID: Evidence] = [:]
@@ -12,20 +17,23 @@ struct HiddenVoiceGate: Sendable {
     mutating func configure(
         _ saved: [SpeakerProfile],
         embeddingLength: Int? = nil,
-        minimumSimilarity: Float = HiddenVoice.hiddenFrom
+        minimumSimilarity: Float = HiddenVoice.hiddenFrom,
+        hiddenUntil: [UUID: Int] = [:]
     ) {
-        guard !profiles.isEmpty || saved.contains(where: \.hidden) else { return }
+        guard !profiles.isEmpty || !hiddenUntil.isEmpty || saved.contains(where: \.hidden) else { return }
         let threshold = max(HiddenVoice.hiddenFrom, minimumSimilarity)
-        guard saved != profiles || self.embeddingLength != embeddingLength || self.minimumSimilarity != threshold else { return }
+        guard saved != profiles || self.hiddenUntil != hiddenUntil || self.embeddingLength != embeddingLength || self.minimumSimilarity != threshold else { return }
         reset()
         compatible.removeAll()
         self.embeddingLength = embeddingLength
         self.minimumSimilarity = threshold
         let hiddenNames = Set(SavedSpeaker.grouping(saved).filter(\.isHidden).map(\.name))
-        profiles = hiddenNames.isEmpty ? [] : saved
+        self.hiddenUntil = hiddenUntil
+        lastHiddenSample = hiddenNames.isEmpty ? (hiddenUntil.values.max() ?? 0) : .max
+        profiles = hiddenNames.isEmpty && hiddenUntil.isEmpty ? [] : saved
         for var profile in profiles where Self.valid(profile.embedding) {
             if let embeddingLength, profile.embedding.count != embeddingLength { continue }
-            profile.hidden = hiddenNames.contains(profile.name)
+            profile.hidden = hiddenNames.contains(profile.name) || hiddenUntil[profile.id] != nil
             compatible[profile.embedding.count, default: []].append(profile)
         }
         compatible = compatible.filter { $0.value.contains(where: \.hidden) }
@@ -70,14 +78,14 @@ struct HiddenVoiceGate: Sendable {
         }
     }
 
-    private func classify(_ embedding: [Float], unnamedScore: Float? = nil) -> Observation? {
+    private func classify(_ embedding: [Float], unnamedScore: Float? = nil, at start: Int = 0) -> Observation? {
         guard let saved = compatible[embedding.count], Self.valid(embedding) else { return nil }
         var hidden: Float?
         var other = unnamedScore.flatMap { $0.isFinite ? $0 : nil }
         for profile in saved {
             let score = cosineSimilarity(embedding, profile.embedding)
             guard score.isFinite else { continue }
-            if profile.hidden {
+            if profile.hidden && start < (hiddenUntil[profile.id] ?? .max) {
                 hidden = max(hidden ?? score, score)
             } else {
                 other = max(other ?? score, score)
@@ -93,8 +101,8 @@ struct HiddenVoiceGate: Sendable {
         classify(embedding)?.window == .someoneElse
     }
 
-    mutating func observe(_ embedding: [Float], for id: UUID, unnamedScore: Float? = nil) {
-        guard isEnabled, let sample = classify(embedding, unnamedScore: unnamedScore) else { return }
+    mutating func observe(_ embedding: [Float], for id: UUID, unnamedScore: Float? = nil, at start: Int = 0) {
+        guard isEnabled, let sample = classify(embedding, unnamedScore: unnamedScore, at: start) else { return }
         evidence[id, default: Evidence()].append(sample)
     }
 

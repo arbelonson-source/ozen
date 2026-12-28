@@ -23,19 +23,27 @@ internal class HiddenVoiceGate {
     }
     private val samples = mutableMapOf<UUID, MutableList<Sample>>()
     private var saved = emptyList<SpeakerProfile>()
+    private var hiddenUntil = emptyMap<UUID, Long>()
+    private var lastHiddenSample = 0L
+    fun checks(start: Long) = enabled && start < lastHiddenSample
     private var bySize = emptyMap<Int, List<SpeakerProfile>>()
     private var hiddenFrom = HiddenVoice.HIDDEN_FROM
     val enabled: Boolean get() = bySize.isNotEmpty()
 
-    fun setSpeakerProfiles(profiles: List<SpeakerProfile>, size: Int? = null, threshold: Float = HiddenVoice.HIDDEN_FROM) {
-        if (saved.isEmpty() && profiles.none { it.hidden }) return
+    fun setSpeakerProfiles(
+        profiles: List<SpeakerProfile>, size: Int? = null, threshold: Float = HiddenVoice.HIDDEN_FROM,
+        hiddenUntil: Map<UUID, Long> = emptyMap(),
+    ) {
+        if (saved.isEmpty() && hiddenUntil.isEmpty() && profiles.none { it.hidden }) return
         val hidden = SavedSpeaker.grouping(profiles).filter { it.isHidden }.mapTo(HashSet()) { it.name }
-        val next = if (hidden.isEmpty()) emptyList() else profiles
+        lastHiddenSample = if (hidden.isEmpty()) hiddenUntil.values.maxOrNull() ?: 0L else Long.MAX_VALUE
+        val next = if (hidden.isEmpty() && hiddenUntil.isEmpty()) emptyList() else profiles
             .filter { (size == null || it.embedding.size == size) && it.embedding.valid() }
-            .map { it.copy(hidden = it.name in hidden) }
+            .map { it.copy(hidden = it.name in hidden || it.id in hiddenUntil) }
         // A plain rename leaves the voice unchanged. A merge can change whose words are shown.
         val minimum = maxOf(HiddenVoice.HIDDEN_FROM, threshold)
-        val changed = minimum != hiddenFrom || saved.size != next.size || saved.indices.any { !saved[it].sameVoice(next[it]) }
+        val changed = this.hiddenUntil != hiddenUntil || minimum != hiddenFrom || saved.size != next.size || saved.indices.any { !saved[it].sameVoice(next[it]) }
+        this.hiddenUntil = hiddenUntil
         hiddenFrom = minimum
         saved = next
         bySize = saved.groupBy { it.embedding.size }
@@ -54,8 +62,8 @@ internal class HiddenVoiceGate {
     private fun SpeakerProfile.sameVoice(other: SpeakerProfile): Boolean =
         id == other.id && hidden == other.hidden && embedding.contentEquals(other.embedding)
 
-    fun heard(id: UUID, embedding: FloatArray, unnamed: Float? = null) {
-        val sample = match(embedding, unnamed) ?: return
+    fun heard(id: UUID, embedding: FloatArray, unnamed: Float? = null, start: Long = 0L) {
+        val sample = match(embedding, unnamed, start) ?: return
         val window = sample.window
         val line = windows.getOrPut(id) { mutableListOf() }
         if (line.isEmpty()) matches[id] = mutableListOf()
@@ -71,7 +79,7 @@ internal class HiddenVoiceGate {
 
     fun isGuest(embedding: FloatArray): Boolean = match(embedding, null)?.window == HiddenVoice.Window.SOMEONE_ELSE
 
-    private fun match(embedding: FloatArray, unnamed: Float?): Sample? {
+    private fun match(embedding: FloatArray, unnamed: Float?, start: Long = 0L): Sample? {
         val profiles = bySize[embedding.size] ?: return null
         if (!embedding.valid()) return null
         var hidden = Float.NEGATIVE_INFINITY
@@ -79,7 +87,9 @@ internal class HiddenVoiceGate {
         for (profile in profiles) {
             val similarity = cosineSimilarity(embedding, profile.embedding)
             if (!similarity.isFinite()) continue
-            if (profile.hidden) hidden = maxOf(hidden, similarity) else other = maxOf(other ?: similarity, similarity)
+            if (profile.hidden && start < (hiddenUntil[profile.id] ?: Long.MAX_VALUE)) {
+                hidden = maxOf(hidden, similarity)
+            } else other = maxOf(other ?: similarity, similarity)
         }
         if (!hidden.isFinite()) return null
         val window = HiddenVoice.window(hidden, other)

@@ -1003,6 +1003,7 @@ class CaptionPipeline(
      * covers for the model gives way to the newer one.
      */
     private var restartCount = 0
+    private var waitingForModelPause: UUID? = null
 
     /** Counts [pause] calls: one asked while a restart was still asking what covers for the model wins, also over a voice sample after it. */
     private var pauseCount = 0
@@ -1072,6 +1073,9 @@ class CaptionPipeline(
      * it then instead of showing "Listening" on nothing after the load.
      */
     private var earlyCaptureRun: UUID? = null
+    private var hiddenUntil = emptyMap<UUID, Long>()
+    private var bufferedThrough: Long? = null
+    private var discardedThrough = 0L
     private var lastMicrophoneChangeRetryAt: Double? = null
 
     init {
@@ -1088,7 +1092,9 @@ class CaptionPipeline(
      */
     suspend fun requestMicrophonePermission(): AudioPermission = audio.requestPermission()
 
-    suspend fun start(settings: AppSettings) {
+    suspend fun start(settings: AppSettings) = startSession(settings, changingModel = false)
+
+    private suspend fun startSession(settings: AppSettings, changingModel: Boolean) {
         val restartedByCover = coverRestartPending
         coverRestartPending = false
         if (!restartedByCover && (phase.isListening || phase.isTransitioning)) return
@@ -1289,12 +1295,17 @@ class CaptionPipeline(
                 if (refuseDownload(megabytes, allowCellular)) return
             }
         }
-        // Taking over mid-conversation (the home computer or the cloud
-        // dropped out), the phone's model can take seconds to load; the
+        // A new phone model or a fallback can take seconds to load. The
         // microphone listens from now, and what is said meanwhile waits in
         // its stream for the model instead of being lost.
-        val earlySource = if (isCoveringForCloud) startTaggedCaptureOrNull() else null
+        if (runID != run) return
+        val listenDuringLoad = isCoveringForCloud ||
+            (changingModel && settings.engine == TranscriptionEngineKind.WhisperKit && megabytes == null)
+        val earlySource = if (listenDuringLoad) startTaggedCaptureOrNull() else null
         earlyCaptureRun = if (earlySource == null) null else run
+        // A backup already tracks reader matches in its replay. Only a new
+        // phone model has this separate, unclassified microphone buffer.
+        bufferedThrough = if (changingModel && selectedReplay.isEmpty() && earlySource != null) 0L else null
         // The real microphone only starts recording when its flow is first
         // collected: collected from here, what is said while the model
         // loads waits in the fan-out's buffers instead of being lost.
@@ -1417,6 +1428,10 @@ class CaptionPipeline(
         if (runID != run) return abandon(fan)
         // Clear can invalidate the selected replay during either call above.
         earlyCaptureRun = null
+        // Listening can start before the model returns its first buffered words.
+        if (bufferedThrough != null) {
+            bufferedThrough = if (engine.reportsSpeechPositions && visibility.enabled) fan.engineSamples else null
+        }
         val replay = if (unheardReplayFrom == null) FloatArray(0) else selectedReplay
         // Hiding can be switched off during preparation. The decoder
         // already knows the replay length, so keep the guest's offsets.
@@ -1829,9 +1844,34 @@ class CaptionPipeline(
      * language changed. The transcript is kept; a switch mid-conversation
      * shouldn't wipe what was already read.
      */
-    suspend fun restart(settings: AppSettings) {
+    suspend fun restart(settings: AppSettings, latest: (() -> AppSettings)? = null) {
         restartCount += 1
         val mine = restartCount
+        val current = if (isCoveringForCloud) coveredSettings else settingsInUse
+        val sameLanguage = phase.isListening && current?.engine == TranscriptionEngineKind.WhisperKit &&
+            settings.engine == current.engine && current.spokenLanguage == settings.spokenLanguage
+        val changingModel = sameLanguage && current != null &&
+            (current.whisperModelVariant != settings.whisperModelVariant || current.phoneModel.file != settings.phoneModel.file)
+        val replacingWait = waitingForModelPause == runID
+        waitingForModelPause = null
+        // Reselecting the running model cancels the wait without cutting off its final line.
+        // A queued download callback can also run after that choice has been undone.
+        if ((replacingWait || (latest != null && !isCoveringForCloud)) && sameLanguage &&
+            !changingModel && current.preferredInputUID == settings.preferredInputUID
+        ) return
+        if (changingModel) {
+            val run = runID
+            waitingForModelPause = run
+            try {
+                while (!canSwitchBack(switchBackAfterAnsweredChecks)) {
+                    // Check between 100 ms microphone reads so silence awaiting intake cannot block every check.
+                    delay(50.milliseconds)
+                    if (runID != run || restartCount != mine || !phase.isListening) return
+                }
+            } finally {
+                if (restartCount == mine) waitingForModelPause = null
+            }
+        }
         forgetCloudWaitRestart()
         // A voice sample holds the microphone: tearing the session down cut
         // it short, and `start` then refused to run, leaving captions idle
@@ -1861,7 +1901,11 @@ class CaptionPipeline(
         // sample follows it), or a voice sample that took the microphone,
         // which runs this restart once it ends.
         if (stopCount != stops || restartCount != mine) return
-        val requested = if (asks) coveredSettings?.copy() ?: settings else settings
+        val requested = when {
+            asks -> coveredSettings?.copy() ?: settings
+            changingModel -> latest?.invoke() ?: settings
+            else -> settings
+        }
         if (phase == PipelinePhase.Paused && pauseCount != pauses) return
         if (isRecordingVoice) {
             restartAfterRecording = requested.copy()
@@ -1877,7 +1921,7 @@ class CaptionPipeline(
             null
         }
         if (cover == null) {
-            start(requested)
+            startSession(requested, changingModel)
             return
         }
         logEvent(PipelineEvent.Kind.Note("captions start again on what covers for the model while it gets ready"))
@@ -1967,7 +2011,13 @@ class CaptionPipeline(
     fun clearTranscript() {
         shownLines = ChunkedList.empty()
         discardReplay()
-        if (earlyCaptureRun == runID) fanOut?.discardBeforeListening()
+        if (earlyCaptureRun == runID) {
+            if (hiddenUntil.isNotEmpty()) {
+                hiddenUntil = emptyMap()
+                applySpeakerProfiles(savedProfiles.orEmpty())
+            }
+            fanOut?.discardBeforeListening()
+        }
         try {
             // The engine keeps sending the sentence being said, each time with
             // all of its words so far; to a fresh stabilizer it looked new, and
@@ -2907,7 +2957,7 @@ class CaptionPipeline(
     suspend fun phoneModelChanged(variant: String, file: String?, restartWith: () -> AppSettings) {
         val chosen = coveredSettings?.engine ?: settingsInUse?.engine
         if (chosen == null || chosen == TranscriptionEngineKind.WhisperKit) {
-            restart(restartWith())
+            restart(restartWith(), latest = restartWith)
             return
         }
         coveredSettings?.whisperModelVariant = variant
@@ -2936,6 +2986,29 @@ class CaptionPipeline(
         // A fallback or retry can resume a settings copy made before a
         // suspended model check. The live list supplied by the session wins.
         val snapshot = profiles.map { it.copy() }
+        val preparing = earlyCaptureRun == runID
+        val buffered = bufferedThrough
+        if (buffered != null) fanOut?.let { fan ->
+            val boundary = if (preparing) fan.engineSamples else buffered
+            val old = SavedSpeaker.grouping(settingsInUse?.speakerProfiles.orEmpty())
+                .filter { it.isHidden }.flatMap { it.profileIDs }
+            hiddenUntil = hiddenUntil + old.associateWith { boundary }
+            val removed = hiddenUntil.keys - snapshot.map { it.id }.toSet()
+            if (removed.isNotEmpty() && preparing) {
+                // Deleting a print makes the unopened audio impossible to classify.
+                hiddenUntil = emptyMap()
+                fan.discardBeforeListening()
+                replayFloor = recentAudio.totalAppended
+            } else if (removed.isNotEmpty()) {
+                // The running decoder already has this audio. Drop only its private prefix.
+                discardedThrough = maxOf(discardedThrough, removed.maxOf { hiddenUntil.getValue(it) })
+                replayFloor = maxOf(replayFloor, sessionAudioStart + discardedThrough)
+            }
+        }
+        if (hiddenUntil.isNotEmpty()) {
+            val visible = SavedSpeaker.grouping(snapshot).filterNot { it.isHidden }.flatMap { it.profileIDs }
+            hiddenUntil = hiddenUntil.filter { (id, end) -> end > 0 && id in visible }
+        }
         savedProfiles = snapshot
         applySpeakerProfiles(snapshot)
     }
@@ -2944,8 +3017,8 @@ class CaptionPipeline(
         settingsInUse?.speakerProfiles = profiles
         coveredSettings?.speakerProfiles = profiles
         val wasEnabled = visibility.enabled
-        if (profiles.any { it.hidden }) {
-            visibility.setSpeakerProfiles(profiles, embedder.embeddingLength, embedder.recommendedSimilarityThreshold)
+        if (profiles.any { it.hidden } || hiddenUntil.isNotEmpty()) {
+            visibility.setSpeakerProfiles(profiles, embedder.embeddingLength, embedder.recommendedSimilarityThreshold, hiddenUntil)
         } else {
             visibility.setSpeakerProfiles(profiles)
         }
@@ -3068,6 +3141,7 @@ class CaptionPipeline(
     private fun handleTokenInner(arrived: TranscriptToken) {
         var incoming = arrived
         statsData.tokensReceived += 1
+        if (discardedThrough > 0 && (arrived.speechStartSample ?: 0) < replayedSamples + discardedThrough) return
         val owed = replayOwedUntil
         val end = arrived.speechEndSample
         if (arrived.isFinal && owed != null && end != null && end >= owed - (SAMPLE_RATE / 2).toInt()) replayOwedUntil = null
@@ -4230,7 +4304,8 @@ class CaptionPipeline(
     }
 
     private fun captureLost(run: UUID) {
-        if (runID != run || !(phase.isListening || earlyCaptureRun == run || connectionPendingRun == run) || systemInterrupted) return
+        if (runID != run || !(phase.isListening || earlyCaptureRun == run || connectionPendingRun == run)) return
+        if (systemInterrupted && earlyCaptureRun != run) return
         statsData.audioStalls += 1
         logEvent(PipelineEvent.Kind.MicrophoneStalled)
         fail(PipelineFailure.Kind.AudioSessionFailed, "the microphone never settled after it changed", inputName = countPickFailure())
@@ -4593,7 +4668,7 @@ class CaptionPipeline(
 
     private fun canSwitchBack(answeredChecks: Int): Boolean {
         if (analyzingVoiceRun == runID) return false
-        if (starterCover) currentEngine?.let { engine ->
+        currentEngine?.let { engine ->
             // Check in order: queued audio can become speech, then a final.
             val taken = engine.intakeSamples
             if (taken != null && taken < (fanOut?.engineSamples ?: 0L) + replayedSamples) return false
@@ -5013,7 +5088,9 @@ class CaptionPipeline(
             // Read again after the wait: a name or a word added meanwhile
             // reached `coveredSettings`, not a copy taken before it.
             val latest = coveredSettings
-            if (moment && currentCoroutineContext().isActive && isCoveringForCloud && latest != null && engineCacheKey(latest) == key) {
+            if (moment && waitingForModelPause != runID && currentCoroutineContext().isActive &&
+                isCoveringForCloud && latest != null && engineCacheKey(latest) == key
+            ) {
                 waitingModelJob = null
                 logEvent(PipelineEvent.Kind.Note("the model is ready, captions go over to it from the built-in recognition"))
                 restartCount += 1
@@ -5967,6 +6044,7 @@ class CaptionPipeline(
     }
 
     private fun tearDownSession() {
+        waitingForModelPause = null
         homeSilentUntil.clear()
         runID = UUID.randomUUID()
         meanwhileRestartTask?.cancel()
@@ -5999,6 +6077,9 @@ class CaptionPipeline(
         finishOpenLines()
         if (visibility.pending) releaseCaptions(ending = true)
         resetVisibility()
+        hiddenUntil = emptyMap()
+        bufferedThrough = null
+        discardedThrough = 0L
     }
 
     /**
