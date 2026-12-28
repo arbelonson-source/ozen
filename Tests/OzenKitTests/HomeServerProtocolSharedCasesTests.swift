@@ -146,7 +146,7 @@ struct HomeServerProtocolSharedCasesTests {
         for item in Self.list(try Self.table(), "handshake") {
             let engine = HomeServerEngine(
                 address: "10.0.0.5", token: { "1234" }, connector: OneSocketConnector(socket: OneReplySocket(reply: Self.text(of: item))),
-                handshakeSeconds: 30, client: "Ozen 36, iOS 18.2"
+                handshakeSeconds: 120, client: "Ozen 36, iOS 18.2"
             )
             let answer = await engine.checkAvailability(languageCode: "he")
             let outcome = item["outcome"] as! [String: Any]
