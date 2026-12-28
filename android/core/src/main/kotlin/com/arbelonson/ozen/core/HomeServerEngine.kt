@@ -78,7 +78,10 @@ class HomeServerEngine(
     private val lock = Any()
     private var speechDetector = EnergyVoiceDetector.forWhisperLines()
     private var samplesSent = 0
-    private var speechSinceReply: Int? = null
+    private val speechBlock = FloatArray(EnergyVoiceDetector.BLOCK_SAMPLES)
+    private var blockFill = 0
+    private var answeredInBlock = 0
+    private var speechSinceReply = 0
     private var stalled = false
     private var pingSentAt: TimeMark? = null
     private var pongLost = false
@@ -229,7 +232,9 @@ class HomeServerEngine(
             pongLost = false
             pingSentAt = null
             samplesSent = 0
-            speechSinceReply = null
+            blockFill = 0
+            answeredInBlock = 0
+            speechSinceReply = 0
             speechDetector = EnergyVoiceDetector.forWhisperLines()
         }
         // Not children of this call, as the Swift engine's tasks are not: a
@@ -239,8 +244,12 @@ class HomeServerEngine(
             var stopped = false
             audio.takeWhile { chunk ->
                 ensureActive()
-                sendIgnoringFailure { socket.send(HomeServer.pcm16(chunk)) }
-                if (noteSent(chunk)) {
+                val pcm = HomeServer.pcm16(chunk)
+                // A reply can reach receive() before send() resumes.
+                noteSending(pcm)
+                sendIgnoringFailure { socket.send(pcm) }
+                ensureActive()
+                if (noReplyAfterSpeech()) {
                     stopped = true
                     false
                 } else {
@@ -435,26 +444,32 @@ class HomeServerEngine(
     }
 
     /**
-     * A server that stays connected but stops answering would leave the
-     * captions frozen with nothing to say why. It always answers within
-     * about 28 s of speech starting (its longest line), so speech sent
-     * for `stallSeconds` with no reply at all means it is stuck: true
-     * here closes the connection, and the phone's own model takes over.
+     * Count speech in the same blocks as the server, even when a block
+     * crosses two sends. A brief noise followed by silence must never
+     * turn into 35 seconds of unanswered speech.
      */
-    private fun noteSent(chunk: FloatArray): Boolean = synchronized(lock) {
-        samplesSent += chunk.size
-        val speech = speechDetector.isSpeech(chunk)
-        if (speechSinceReply == null && speech) {
-            speechSinceReply = samplesSent
+    private fun noteSending(pcm: ByteArray) = synchronized(lock) {
+        samplesSent += pcm.size / 2
+        for (offset in pcm.indices step 2) {
+            val value = (pcm[offset].toInt() and 0xff) or (pcm[offset + 1].toInt() shl 8)
+            speechBlock[blockFill++] = value / 32768f
+            if (blockFill == speechBlock.size) {
+                if (speechDetector.isSpeech(speechBlock)) speechSinceReply += blockFill - answeredInBlock
+                blockFill = 0
+                answeredInBlock = 0
+            }
         }
-        val start = speechSinceReply ?: return@synchronized false
-        if (!((samplesSent - start).toDouble() >= stallSeconds * 16_000)) return@synchronized false
+    }
+
+    private fun noReplyAfterSpeech(): Boolean = synchronized(lock) {
+        if (speechSinceReply < stallSeconds * 16_000) return@synchronized false
         stalled = true
         true
     }
 
     private fun noteReply(): Int = synchronized(lock) {
-        speechSinceReply = null
+        speechSinceReply = 0
+        answeredInBlock = blockFill
         lastHeardAt = timeSource.markNow()
         samplesSent
     }

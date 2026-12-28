@@ -84,6 +84,8 @@ public struct EnergyVoiceDetector: Sendable {
     private var recentLevels: [(level: Float, samples: Int)] = []
     private var recentSamples = 0
 
+    static let blockSamples = 688
+
     /// The line for cutting what goes to Whisper, a fifth lower than the
     /// default (6.0 dB over the noise floor, 4.1 dB when it holds still).
     /// Measured on the owner's desktop with the voice check on: a speaker

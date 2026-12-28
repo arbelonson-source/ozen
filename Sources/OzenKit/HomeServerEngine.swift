@@ -27,7 +27,9 @@ public actor HomeServerEngine: TranscriptionEngine {
     private let onRelease: @Sendable (_ address: String, _ release: String?) -> Void
     private var speechDetector = EnergyVoiceDetector.forWhisperLines()
     private var samplesSent = 0
-    private var speechSinceReply: Int?
+    private var speechBlock: [Float] = []
+    private var answeredInBlock = 0
+    private var speechSinceReply = 0
     private var stalled = false
     private var pingSentAt: ContinuousClock.Instant?
     private var pongLost = false
@@ -219,16 +221,19 @@ public actor HomeServerEngine: TranscriptionEngine {
         pongLost = false
         pingSentAt = nil
         samplesSent = 0
-        speechSinceReply = nil
+        speechBlock.removeAll(keepingCapacity: true)
+        answeredInBlock = 0
+        speechSinceReply = 0
         speechDetector = EnergyVoiceDetector.forWhisperLines()
         let sender = Task {
             for await chunk in audio {
                 guard !Task.isCancelled, self.liveSocketRun == run else { return }
                 // A reply can reach receive() before send() resumes.
-                self.samplesSent += chunk.count
-                try? await socket.send(data: HomeServer.pcm16(chunk))
+                let pcm = HomeServer.pcm16(chunk)
+                self.noteSending(pcm)
+                try? await socket.send(data: pcm)
                 guard !Task.isCancelled, self.liveSocketRun == run else { return }
-                if self.noteSent(chunk) {
+                if self.noReplyAfterSpeech() {
                     await socket.close()
                     return
                 }
@@ -422,25 +427,31 @@ public actor HomeServerEngine: TranscriptionEngine {
         endSent = true
     }
 
-    /// A server that stays connected but stops answering would leave the
-    /// captions frozen with nothing to say why. It always answers within
-    /// about 28 s of speech starting (its longest line), so speech sent
-    /// for `stallSeconds` with no reply at all means it is stuck: true
-    /// here closes the connection, and the phone's own model takes over.
-    private func noteSent(_ chunk: [Float]) -> Bool {
-        let speech = speechDetector.isSpeech(chunk)
-        if speechSinceReply == nil, speech {
-            speechSinceReply = samplesSent
+    /// Count speech in the same blocks as the server, even when a block
+    /// crosses two sends. A brief noise followed by silence must never
+    /// turn into 35 seconds of unanswered speech.
+    private func noteSending(_ pcm: Data) {
+        samplesSent += pcm.count / 2
+        for offset in stride(from: 0, to: pcm.count, by: 2) {
+            let value = UInt16(pcm[offset]) | (UInt16(pcm[offset + 1]) << 8)
+            speechBlock.append(Float(Int16(bitPattern: value)) / 32768)
+            if speechBlock.count == EnergyVoiceDetector.blockSamples {
+                if speechDetector.isSpeech(speechBlock) { speechSinceReply += speechBlock.count - answeredInBlock }
+                speechBlock.removeAll(keepingCapacity: true)
+                answeredInBlock = 0
+            }
         }
-        guard let start = speechSinceReply,
-              Double(samplesSent - start) >= stallSeconds * 16_000
-        else { return false }
+    }
+
+    private func noReplyAfterSpeech() -> Bool {
+        guard Double(speechSinceReply) >= stallSeconds * 16_000 else { return false }
         stalled = true
         return true
     }
 
     private func noteReply() {
-        speechSinceReply = nil
+        speechSinceReply = 0
+        answeredInBlock = speechBlock.count
         lastHeardAt = now()
     }
 
