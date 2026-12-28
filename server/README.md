@@ -433,9 +433,12 @@ with your actual Funnel address.
   too. The app turns it into `wss://`. Or [regenerate the pairing page](#pairing-the-phone).
   While a Funnel reaches port 8765 at its root (or a server started with
   `--port`, given to `pairing.py` the same way) the QR code carries that
-  address, and otherwise the home Wi-Fi one. Only someone with the pairing code
-  gets captions. Away from Wi-Fi the phone uses about 120 MB of mobile data
-  an hour.
+  address, and otherwise the home Wi-Fi one. A phone paired with the Funnel
+  address keeps using it on the home network. Both devices then need internet
+  access for captions from this computer, even at home. For a direct home
+  connection, regenerate the [pairing page](#pairing-the-phone) with
+  `--lan` and scan the new QR code. Only someone with the pairing code gets
+  captions. Away from Wi-Fi the phone uses about 120 MB of mobile data an hour.
 
 ## Security notes
 

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import urllib.parse
 import webbrowser
+from dataclasses import dataclass
 
 import qrcode
 import qrcode.image.svg
@@ -140,6 +141,41 @@ def is_private_host(host):
     return any(ip in ipaddress.ip_network(net) for net in PRIVATE_NETWORKS)
 
 
+@dataclass(frozen=True)
+class PairingInstructions:
+    message: str
+    next_step: str
+    show_code: bool = False
+    show_qr: bool = False
+    funnel: bool = False
+
+
+def pairing_instructions(address, pin):
+    try:
+        host = urllib.parse.urlsplit(address if "://" in address else "//" + address).hostname
+    except ValueError:
+        host = None
+    if not host or "@" in address or "%" in address:
+        return PairingInstructions("Ozen cannot pair with this address.", "Check the computer address and make a new QR code.")
+    private = is_private_host(host)
+    encrypted = address.lower().startswith("wss://")
+    if not encrypted and not private:
+        return PairingInstructions("Ozen needs an encrypted address outside the home network.",
+                                   "Check the computer address and make a new QR code.")
+    funnel = encrypted and not pin and host.endswith(".ts.net")
+    if encrypted and not pin and private and not funnel:
+        return PairingInstructions("This address is missing the home computer's certificate details.",
+                                   "Run setup again to make a new code.")
+    scan = ("Scan the QR code with the camera or QR scanner on Android, or with Camera on iPhone or iPad. "
+            "Tap the Ozen link. Connect only if the computer name or address matches this page.")
+    if not encrypted:
+        scan = "Automatic pairing needs an encrypted address."
+    manual = "For manual entry, choose Home computer under Transcription engine in Ozen's Settings."
+    if pin or not encrypted:
+        manual += " Typing a plain home address sends sound and the pairing code without encryption."
+    return PairingInstructions(scan, manual, show_code=True, show_qr=encrypted, funnel=funnel)
+
+
 def read_code(path):
     with open(path, encoding="utf-8-sig") as f:
         return f.read().strip()
@@ -166,6 +202,7 @@ def main():
         sys.exit(0 if tailscale_address(args.port) else 1)
 
     address = args.address or (lan_address() if args.lan else tailscale_address(args.port))
+    discovered_funnel = bool(address and not args.address and not args.lan)
     if not address and not args.lan:
         address = lan_address()
         if address:
@@ -185,17 +222,28 @@ def main():
         fields["pin"] = pin
     link = "ozen://pair?" + urllib.parse.urlencode(fields)
 
-    svg = io.BytesIO()
-    qrcode.make(link, image_factory=qrcode.image.svg.SvgPathImage, box_size=12, border=2).save(svg)
+    instructions = pairing_instructions(address, pin)
+    internet_note = ""
+    if instructions.show_qr and (discovered_funnel or instructions.funnel):
+        internet_note = ("<p>This QR code uses the internet address. Both devices need internet access for captions "
+                         "from this computer, even on your home Wi-Fi.</p>\n")
+    qr = ""
+    if instructions.show_qr:
+        svg = io.BytesIO()
+        qrcode.make(link, image_factory=qrcode.image.svg.SvgPathImage, box_size=12, border=2).save(svg)
+        qr = svg.getvalue().decode().replace("<svg ", QR_LABEL, 1)
+    code_line = privacy_note = ""
+    if instructions.show_code:
+        code_line = f"<br>Pairing code: <code>{html.escape(code)}</code>"
+        privacy_note = "<p>Anyone with this code can use this computer for captions. Keep it in the family.</p>\n"
     page = f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>Ozen pairing</title>
 <style>body{{font:18px system-ui;text-align:center;margin:40px;background:#fff;color:#111}}svg{{width:360px;height:360px}}code{{font-size:16px}}</style>
 <h1>Ozen: pair a phone with this computer</h1>
-<p>Open the iPhone's Camera, point it at the code, and tap the Ozen link. Ozen asks before connecting.</p>
-{svg.getvalue().decode().replace("<svg ", QR_LABEL, 1)}
-<p>Or type it into Ozen's Settings: Transcription engine, Home computer:</p>
-<p>Address: <code>{html.escape(typed)}</code><br>Pairing code: <code>{html.escape(code)}</code></p>
-<p>Anyone with this code can use this computer for captions. Keep it in the family.</p>
-<p>Ozen on this computer: <code>{html.escape(link_status.server_release())}</code></p>"""
+{internet_note}<p>{instructions.message}</p>
+{qr}
+<p>{instructions.next_step}</p>
+<p>Address: <code>{html.escape(typed)}</code>{code_line}</p>
+{privacy_note}<p>Ozen on this computer: <code>{html.escape(link_status.server_release())}</code></p>"""
     link_status.write_page(args.out, page, args.cert_dir)
     print(f"Pairing page: {args.out}")
     print(f"Link: {link}")

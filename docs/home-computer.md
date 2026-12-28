@@ -56,6 +56,8 @@ you use other spoken languages. See
    - **Away from home.** Choose no for home use only. Choosing yes sets up
      [Tailscale Funnel](#how-the-phone-finds-the-computer). Sign in or
      create a free account in the browser and allow Funnel if asked.
+     If you pair with the internet address, both devices need internet
+     access for captions from this computer, even on your home Wi-Fi.
      You can rerun setup later to add this.
 4. **[Scan the QR code](#connecting-the-phone)** on the page that opens.
    To show it again, choose **Ozen - pair a phone** from the Start menu.
@@ -304,7 +306,7 @@ Setup replaces these files and can start the server immediately. If you
 added `--host 127.0.0.1` there, the server can start listening on the home
 network again. Reapply your options and restart the server after setup.
 
-On Linux, `--service` also replaces `ozen-server.service`. To keep your
+In the current Linux source, `--service` also replaces `ozen-server.service`. To keep your
 options through updates, move them into a
 [service override](../server/README.md#starting-with-the-computer)
 before running setup.
