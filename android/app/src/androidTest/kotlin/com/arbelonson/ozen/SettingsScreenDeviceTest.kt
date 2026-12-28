@@ -1352,6 +1352,8 @@ class SettingsScreenDeviceTest {
         compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
         compose.waitUntil(5_000) { phrases() == listOf("סבתא" to true) }
 
+        // The delete dialog can return focus to the entry field as it closes.
+        keyboardAway()
         compose.onNodeWithText("Back").performClick()
         compose.onNodeWithText("Important words").performScrollTo()
         compose.onNode(hasText("Important words") and hasText("1")).assertExists()
