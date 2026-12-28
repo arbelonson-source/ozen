@@ -106,6 +106,16 @@ public enum CloudProvider: String, Codable, Sendable, CaseIterable {
         }
     }
 
+    /// Whether the names go to the service as text the model reads before
+    /// the audio, which it can then write back on silence. The others take
+    /// them as terms to listen for, and what comes back was heard.
+    var readsNamesAsText: Bool {
+        switch self {
+        case .openAI, .groq, .openRouter: true
+        case .soniox, .deepgram, .elevenLabs, .gemini, .speechmatics, .assemblyAI: false
+        }
+    }
+
     public func transcriptionRequest(model: String, apiKey: String, wav: Data, languageCode: String, vocabulary: [String]) -> CloudHTTPRequest? {
         switch self {
         case .soniox, .speechmatics, .assemblyAI: nil

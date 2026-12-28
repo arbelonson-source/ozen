@@ -1,18 +1,19 @@
 package com.arbelonson.ozen.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -20,24 +21,25 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.arbelonson.ozen.ReducedMotion
 
-/**
- * Icon-over-label toolbar button (visible label always; icon is decorative). [selected]
- * shows a tonal pill behind the icon and is announced to TalkBack. Give it `Modifier.weight(1f)`
- * inside OzenBottomToolbar.
- */
+internal val ToolbarLabelMinimum = 13.sp
+internal val ToolbarLabelPadding = 5.dp
+
 @Composable
 fun ToolbarButton(
     icon: ImageVector,
@@ -46,30 +48,57 @@ fun ToolbarButton(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     enabled: Boolean = true,
+    compact: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
+    val target = if (selected) 1f else 0f
+    val progress = if (ReducedMotion.isOn()) target else animateFloatAsState(target, tween(160), label = "toolbar selection").value
+    val selectionColor = if (enabled) colors.primary else colors.secondaryContainer
+    val iconColor = when {
+        selected -> if (enabled) colors.onPrimary else colors.onSecondaryContainer
+        !enabled -> colors.onSurface.copy(alpha = 0.52f)
+        else -> colors.onSurfaceVariant
+    }
     Column(
         modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 64.dp)
+            .defaultMinSize(minWidth = OzenSpacing.MinTouch, minHeight = if (compact) 52.dp else 64.dp)
             .clip(MaterialTheme.shapes.medium)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
-            .alpha(if (enabled) 1f else 0.5f)
-            .padding(horizontal = 2.dp, vertical = 8.dp),
+            .padding(horizontal = ToolbarLabelPadding, vertical = if (compact) 4.dp else OzenSpacing.Unit),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp, Alignment.CenterVertically),
     ) {
         Box(
-            Modifier.size(width = 56.dp, height = 32.dp).clip(CircleShape).background(if (selected) colors.secondaryContainer else Color.Transparent),
+            Modifier.size(width = 56.dp, height = if (compact) 22.dp else 32.dp)
+                .drawBehind {
+                    if (selected) {
+                        val inset = (size.width - size.height).coerceAtLeast(0f) * (1f - progress) / 2f
+                        drawRoundRect(
+                            color = selectionColor,
+                            topLeft = Offset(inset, 0f),
+                            size = Size(size.width - 2f * inset, size.height),
+                            cornerRadius = CornerRadius(size.height / 2f),
+                        )
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant)
+            Icon(icon, contentDescription = null, modifier = Modifier.size(if (compact) 20.dp else 24.dp), tint = iconColor)
         }
-        Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) colors.onSurface else colors.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp))
+        val style = MaterialTheme.typography.labelMedium
+        Text(
+            label,
+            style = style,
+            color = if (enabled) lerp(colors.onSurface, colors.primary, progress) else colors.onSurface.copy(alpha = 0.68f),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = if (style.fontSize > ToolbarLabelMinimum) TextAutoSize.StepBased(minFontSize = ToolbarLabelMinimum, maxFontSize = style.fontSize) else null,
+        )
     }
 }
 
-/** The bar that holds ToolbarButtons: surfaceContainer, evenly spaced, above the navigation bar. */
 @Composable
 fun OzenBottomToolbar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer) {

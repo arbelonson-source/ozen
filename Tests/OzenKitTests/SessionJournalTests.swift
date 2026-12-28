@@ -147,11 +147,11 @@ struct SessionJournalTests {
     }
 
     @Test("an error that runs to paragraphs stays one line, and a short one")
-    func longText() {
+    func longText() throws {
         let journal = SessionJournal(fileURL: temporaryFile())
         journal.append("first\nsecond\tthird " + String(repeating: "x", count: 2_000), at: 1)
         let entries = journal.entries()
-        #expect(entries.count == 1)
+        try #require(entries.count == 1)
         #expect(entries[0].text.hasPrefix("first second third x"))
         #expect(entries[0].text.count <= SessionJournal.textLimit + 1)
     }

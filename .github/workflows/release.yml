@@ -64,6 +64,39 @@ jobs:
           path: Ozen.apk
           if-no-files-found: error
 
+  apk-opens:
+    name: The signed APK opens on a phone
+    needs: build-apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ozen-apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Fetch the version people have now
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --repo "$GITHUB_REPOSITORY" --pattern Ozen.apk --output previous.apk
+      # The very file that is about to be published: 0.4.0 closed at every
+      # opening, and nothing had opened it before it went out.
+      - name: It updates the published version, and opens and stays open
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash scripts/device-tests/release-opens.sh Ozen.apk 20 previous.apk
+
   build-ipa:
     name: Build unsigned device IPA
     runs-on: xcode-27
@@ -138,7 +171,7 @@ jobs:
 
   publish:
     name: Publish both as one GitHub Release
-    needs: [build-apk, build-ipa]
+    needs: [build-apk, apk-opens, build-ipa]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

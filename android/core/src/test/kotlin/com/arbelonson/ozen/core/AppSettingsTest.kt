@@ -326,13 +326,15 @@ class AppSettingsTest {
     }
 
     @Test
-    fun `the README's text size range is the one the slider and the pinch allow`() {
+    fun `the README's and the features page's text size range is the one the slider and the pinch allow`() {
         val root = File(System.getProperty("ozen.fixtures")).parentFile.parentFile
         val readme = File(root, "README.md").readText(Charsets.UTF_8)
+        val features = File(root, "docs/features.md").readText(Charsets.UTF_8)
         val low = DisplayPreferences.minimumFontSize.toInt()
         val high = DisplayPreferences.maximumFontSize.toInt()
         assertTrue(readme.contains("Text from $low to $high points"))
-        assertTrue(readme.contains("Text size $low to $high points"))
+        assertTrue(features.contains("text from $low to $high points"))
+        assertTrue(features.contains("Text size $low to $high points"))
     }
 
     @Test
@@ -595,6 +597,16 @@ class AppSettingsThresholdDecodingTest {
 }
 
 class DisplayPreferencesSettingTest {
+    @Test
+    fun `ocean and paper load from shared settings and survive saving with the other display choices`() {
+        for ((key, theme) in listOf("ocean" to DisplayPreferences.Theme.Ocean, "paper" to DisplayPreferences.Theme.Paper)) {
+            val settings = decode("""{"display":{"fontSize":48,"theme":"$key","boldText":true}}""")
+            val expected = DisplayPreferences.default.copy(theme = theme, fontSize = 48.0, boldText = true)
+            assertEquals(expected, settings.display)
+            assertEquals(expected, roundTripped(settings).display)
+        }
+    }
+
     @Test
     fun `the numbers setting is on by default, survives older settings files, and can be turned off`() {
         assertTrue(DisplayPreferences.default.emphasizeNumbers)

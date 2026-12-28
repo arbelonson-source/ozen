@@ -30,6 +30,9 @@ public final class LiveCaptionViewModel {
     /// A Shortcut or the Action button asked for the big-letters pad (see
     /// `BigTextView`). The caption screen opens it and clears this.
     public var isShowingBigText = false
+    /// "Start captions" came from outside the app: the caption screen closes
+    /// what covers the captions (see `CaptionCover`) and clears this.
+    public var captionsAskedToFront = false
     /// Why the last settings save failed, for the diagnostics screen; nil
     /// when the last save worked.
     public private(set) var settingsSaveError: String?
@@ -84,15 +87,17 @@ public final class LiveCaptionViewModel {
     #endif
     /// Where the lines said while the screen was away begin.
     var awayCatchUp = AwayCatchUp()
-    /// The sound heard while the screen was away, shown when she is back.
+    /// The sounds heard while the screen was away, each shown when the
+    /// person is back.
     private var awaySound = AwaySound()
-    /// Where that sound is kept meanwhile: the system may end the app
-    /// before she is back, and coming back takes its notification away.
+    /// Where those sounds are kept meanwhile: the system may end the app
+    /// before the person is back, and coming back takes their
+    /// notifications away.
     @ObservationIgnored private let awaySoundStore: (any AwaySoundRecordStore)?
-    public var awaySoundShown: AwaySound.Heard? { awaySound.shown }
+    public var awaySoundsShown: [AwaySound.Heard] { awaySound.shownSounds }
 
-    public func closeAwaySound() {
-        awaySound.close()
+    public func closeAwaySound(id: UUID) {
+        awaySound.close(id: id)
     }
 
     private func keepAwaySound() {
@@ -935,7 +940,10 @@ public final class LiveCaptionViewModel {
             spokenLanguage: (pipeline.activeSettings ?? settings).spokenLanguage,
             homeServerAddress: (pipeline.activeSettings ?? settings).homeServerAddress
         )
-        if let update = stoppedCaptions.update(for: cause, appIsActive: isAppActive, isEnabled: settings.notifyWhenInBackground, soundAlertsMeantToRun: pipeline.soundAlertsMeantToRun) {
+        if let update = stoppedCaptions.update(
+            for: cause, appIsActive: isAppActive, isEnabled: settings.notifyWhenInBackground,
+            soundAlertsMeantToRun: pipeline.soundAlertsMeantToRun, starting: pipeline.phase.isTransitioning
+        ) {
             apply(update)
         }
         updateListeningRecord(stopped: cause)
@@ -1215,7 +1223,8 @@ public final class LiveCaptionViewModel {
         await setWhisperModel(fitted)
     }
 
-    public func completeOnboarding() {
+    public func completeOnboarding(microphoneDenied: Bool = false) {
+        if microphoneDenied { hasHandledLaunch = true }
         settings.hasCompletedOnboarding = true
         persist()
     }
@@ -1345,6 +1354,7 @@ public final class LiveCaptionViewModel {
     public func perform(_ action: AppAction) async {
         switch action {
         case .startCaptions:
+            captionsAskedToFront = true
             captionsHeldForRecording = false
             modelLoadCrash = nil
             forgetHandPause()
@@ -1537,7 +1547,7 @@ public final class LiveCaptionViewModel {
         }
         speechPause.userTookControl()
         if pipeline.phase.isListening { await saveFitMeasurementIfReady() }
-        await pipeline.listenForSoundsOnly(settings: settings, broughtBack: broughtBack)
+        await pipeline.listenForSoundsOnly(settings: settings, broughtBack: broughtBack, forRecording: forRecording)
         keepOpeningChoice()
         historySessionDidChangePhase()
         checkCaptionsStillRunning()
@@ -2073,22 +2083,24 @@ public final class LiveCaptionViewModel {
     }
 
     public var backupOfferMegabytes: Int {
-        let size = backupModelOption?.sizeMB ?? 0
-        return BackupModel.sizeToOffer(status: backupModelStatus, modelMegabytes: size) ?? size
+        guard let option = backupModelOption else { return 0 }
+        return modelStore.isInstalled(option.variant) ? BackupTokenizer.downloadMegabytes : option.sizeMB
     }
 
     public var backupModelStatus: BackupModelStatus {
         _ = backupModelChecks
         guard let option = backupModelOption else { return .notNeeded }
         let variant = option.variant
+        let needsOnlyTokenizer = modelStore.isInstalled(variant)
         return BackupModel.status(
             engine: settings.engine,
-            installed: modelStore.isInstalled(variant),
-            sizeMegabytes: option.sizeMB,
+            installed: modelStore.isBackupReady(variant),
+            sizeMegabytes: needsOnlyTokenizer ? BackupTokenizer.downloadMegabytes : option.sizeMB,
             downloading: backupModelVariant == variant ? backupModelProgress : nil,
             failed: backupModelFailedVariant == variant,
             shortfallMegabytes: StorageSpaceGate.shortfallMegabytes(
-                downloadMegabytes: option.remainingInstallMegabytes(onDiskBytes: modelStore.sizeOnDisk(of: variant)),
+                downloadMegabytes: needsOnlyTokenizer ? BackupTokenizer.downloadMegabytes :
+                    option.remainingInstallMegabytes(onDiskBytes: modelStore.sizeOnDisk(of: variant)),
                 availableBytes: DeviceStorage.availableBytes()
             ),
             network: pipeline.networkConditions,
@@ -2116,7 +2128,7 @@ public final class LiveCaptionViewModel {
         let modelStore = modelStore
         Task {
             do {
-                _ = try await modelStore.download(variant: variant, allowCellular: allowCellular) { fraction in
+                try await modelStore.prepareBackup(variant: variant, allowCellular: allowCellular) { fraction in
                     Task { @MainActor [weak self] in
                         guard let self, self.backupModelVariant == variant, let shown = self.backupModelProgress else { return }
                         // Whole percents only, all any row shows: the caption
@@ -2932,9 +2944,9 @@ public final class LiveCaptionViewModel {
 
     /// Voice memos opened from Files: each recording becomes one more voice
     /// print for the person its file is named after ("Savta 2.m4a" goes to
-    /// Savta). Separate prints per recording, not one average: on the Hebrew
-    /// speaker bench, three separate short prints named the right person 84%
-    /// of the time against 71% for the same audio averaged into one.
+    /// Savta). Separate prints per recording, not one average: a voice
+    /// recorded in two places gives two different prints, and their average
+    /// matches neither as well as its own.
     public func enroll(
         recordings urls: [URL],
         load: @escaping @Sendable (URL) -> [Float]? = { AudioFileSamples.load($0) }
@@ -2968,7 +2980,7 @@ public final class LiveCaptionViewModel {
     }
 
     private func save(name: String, embedding: [Float]) -> Bool {
-        let profile = SpeakerProfile(name: name, embedding: embedding)
+        let profile = SpeakerProfile.another(of: name, embedding: embedding, among: settings.speakerProfiles)
         pipeline.enroll(profile: profile)
         settings.speakerProfiles.append(profile)
         persist()
@@ -3004,14 +3016,23 @@ public final class LiveCaptionViewModel {
         let isAnotherSavedPerson = name != oldName && settings.speakerProfiles.contains(where: { $0.name == name })
         let lineOnly = onlyThisLine || (oldName != nil && isAnotherSavedPerson)
         let isRespelling = !lineOnly && pipeline.isRespelling(name, ofLine: segment)
-        guard let centroid = pipeline.nameSpeaker(of: segment, name: name, onlyThisLine: lineOnly) else { return false }
+        let voice: [Float]
+        switch pipeline.nameLine(segment, name: name, onlyThisLine: lineOnly) {
+        case .voice(let print): voice = print
+        case .movedWithoutVoice:
+            // The line shows the right person: saying it wasn't saved was
+            // wrong, and its conversation kept the old name in History.
+            speakerLabelsChanged()
+            return true
+        case .notNamed: return false
+        }
         if let oldName, isRespelling, !isAnotherSavedPerson, settings.speakerProfiles.contains(where: { $0.name == oldName }) {
             // Fixed here, a spelling stayed wrong in the names list and in
             // every earlier saved conversation, which the same fix made in
             // Settings reaches.
             if oldName != name { renamePerson(from: oldName, to: name) }
         } else {
-            settings.speakerProfiles.append(SpeakerProfile(name: name, embedding: centroid))
+            settings.speakerProfiles.append(.another(of: name, embedding: voice, among: settings.speakerProfiles))
             persist()
             speakerLabelsChanged()
         }

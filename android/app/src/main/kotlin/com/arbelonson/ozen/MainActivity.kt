@@ -18,13 +18,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,7 +40,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.absolutePadding
@@ -57,16 +60,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Hearing
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -102,21 +98,20 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -124,6 +119,7 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -160,10 +156,8 @@ import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.DialogText
-import com.arbelonson.ozen.ui.IconBadge
 import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.OzenTheme
-import com.arbelonson.ozen.ui.ToolbarButton
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -384,7 +378,13 @@ class MainActivity : ComponentActivity() {
         approveNotifications = ::askForNotifications,
         openPhoneSettings = ::openAppSettings,
         openNotificationSettings = ::openNotificationSettings,
-        finish = { (application as OzenApplication).settings.change { it.hasCompletedOnboarding = true } },
+        finish = {
+            val app = application as OzenApplication
+            // After a refusal, Done must not immediately ask for the microphone again.
+            // Skipping the question leaves the first start available.
+            if (microphoneAnswer.value == false) app.captions.takeFirstAppearance()
+            app.settings.change { it.hasCompletedOnboarding = true }
+        },
     )
 
     private fun chooseAppLanguage(language: AppLanguage) {
@@ -560,7 +560,7 @@ private fun OzenApp(
     // The lighter model offered after a crash is in use, whether it was on
     // the phone already or has just finished downloading: the captions the
     // crash held back start on it.
-    val crashSwitchDone = loadCrash?.file?.takeIf { it == current.phoneModel.file }
+    val crashSwitchDone = loadCrash?.lighter?.file?.takeIf { it == current.phoneModel.file }
     LaunchedEffect(crashSwitchDone) {
         if (crashSwitchDone != null) {
             app.captions.dismissLoadCrash()
@@ -621,6 +621,7 @@ private fun OzenApp(
                         (fadeOut(tween(90)) + slideOutHorizontally(tween(300)) { -way * shift })
                 },
                 label = "screen",
+                contentKey = FrontScreen::savedUnder,
             ) { screen ->
                 val opened = screen.reading
                 OnTabletWidth(screen.kind != Front.Captions && screen.kind != Front.Say) {
@@ -641,6 +642,7 @@ private fun OzenApp(
                                 onAddName = app.captions::addNameAlert,
                                 onAddAlert = app.captions::addAlert,
                                 onFinish = onboarding.finish,
+                                onFontSize = { size -> app.settings.change { it.display = it.display.copy(fontSize = size) } },
                             )
                         }
                         Front.Settings -> {
@@ -787,14 +789,14 @@ private fun OzenApp(
                                 inUseModelBytes = inUseModelBytes,
                                 onSwitchModel = { app.captions.phoneModels.replaceWith(it.file) },
                                 onDismissModelOffer = app.captions::dismissModelFitOffer,
-                                loadCrashCard = loadCrash?.let { lighter ->
+                                loadCrashCard = loadCrash?.let { crash ->
                                     {
                                         ModelLoadCrashCard(
-                                            current.phoneModel,
-                                            lighter,
+                                            crash.crashed,
+                                            crash.lighter,
                                             inUseModelBytes,
-                                            switching = modelSwitch.takeIf { it.fileOrNull == lighter.file },
-                                            onSwitch = { app.captions.phoneModels.replaceWith(lighter.file) },
+                                            switching = modelSwitch.takeIf { crash.lighter != null && it.fileOrNull == crash.lighter.file },
+                                            onSwitch = { crash.lighter?.let { app.captions.phoneModels.replaceWith(it.file) } },
                                             onRetry = {
                                                 app.captions.dismissLoadCrash()
                                                 onLaunch()
@@ -852,10 +854,18 @@ private fun OzenApp(
 }
 
 /** The screens in front of each other, by how far in from the captions each is. */
-private enum class Front(val depth: Int) { Walkthrough(0), Captions(0), History(1), Say(1), Microphones(1), NameAlert(1), Settings(1), Transcribe(2), Conversation(2) }
+internal enum class Front(val depth: Int) { Walkthrough(0), Captions(0), History(1), Say(1), Microphones(1), NameAlert(1), Settings(1), Transcribe(2), Conversation(2) }
 
 /** The screen in front, with the conversation open on it, so one sliding away still shows what it showed. */
-private data class FrontScreen(val kind: Front, val reading: Pair<UUID, UUID?>? = null)
+internal data class FrontScreen(val kind: Front, val reading: Pair<UUID, UUID?>? = null) {
+    /**
+     * What this screen's own saved state (a search, a half-typed word) is
+     * kept under. By name: this class's own hash holds an enum's, which is
+     * another number in every process, so after Android ended the app
+     * nothing was found again.
+     */
+    val savedUnder: Any get() = kind.name to reading
+}
 
 /**
  * What the question before a download over mobile data says, kept apart so
@@ -1024,7 +1034,7 @@ internal fun PairingDialogs(pairing: PairingRequests, backup: PhoneBackup, spoke
                         if (refusal != null) "\n\n" + refusal else if (offered == null) "" else "\n\n" + tr(
                             "אם המחשב יהיה מחוץ להישג יד, גיבוי בטלפון ימשיך לכתוב כתוביות. ההורדה היא בערך %1, ואפשר גם להוריד אותה אחר כך מההגדרות.",
                             "If the computer can’t be reached, a backup on the phone keeps captions going. The download is about %1, and you can also get it later in Settings.",
-                            listOf(PhasePresentation.sizeText(BackupModel.sizeToOffer(offered ?: BackupModelStatus.NotNeeded, backup.backupSizeMegabytes()) ?: 0)),
+                            listOf(PhasePresentation.sizeText(BackupModel.sizeToOffer(offered, backup.backupSizeMegabytes()) ?: 0)),
                         ),
                 )
             },
@@ -1087,7 +1097,7 @@ private fun CaptionScreen(
     onBuzz: (AlertVibration) -> Unit,
     soundSecondsLeft: (SoundAlert) -> Double,
     onDismissSound: (UUID) -> Unit,
-    onDismissMissedSound: () -> Unit = {},
+    onDismissMissedSound: (UUID) -> Unit = {},
     onFontSize: (Double) -> Unit,
     onOpenConversation: (UUID) -> Unit,
     onDismissRecent: () -> Unit,
@@ -1133,9 +1143,15 @@ private fun CaptionScreen(
     // Closed by a tap: a text size change, which rebuilds the screen, or
     // TalkBack going on, which start its timer again, must not bring it back.
     var closedWord by rememberSaveable { mutableStateOf<UUID?>(null) }
-    // Counted from when this screen appeared: talk that resumed while she
-    // was in Settings or away is long over by the time she is back.
-    val resumedBefore = remember { state.speechResumed }
+    // Counted from when this screen appeared, and again each time the app
+    // comes to the front (from the source: the screen's own state is still
+    // the one it left with): talk that resumed while the person was in
+    // Settings or away is long over by the time they are back.
+    var resumedBefore by remember { mutableIntStateOf(state.speechResumed) }
+    LifecycleStartEffect(Unit) {
+        resumedBefore = CaptionState.screen.value.speechResumed
+        onStopOrDispose { }
+    }
     LaunchedEffect(state.speechResumed) {
         if (state.speechResumed > resumedBefore && buzzWhenTalkResumes) onBuzz(AlertVibration.speechResumed)
     }
@@ -1262,7 +1278,8 @@ private fun CaptionScreen(
         snapshotFlow { list.place() }
             .drop(1)
             .collect { at ->
-                if (marks.scrolling > 0 || at == marks.at) return@collect
+                // A reader can scroll back to the exact place we last followed.
+                if (marks.scrolling > 0 || (following && at == marks.at)) return@collect
                 val atEnd = !list.canScrollForward
                 if (following && !atEnd) countWhenLeft = lineCount
                 following = atEnd
@@ -1311,8 +1328,12 @@ private fun CaptionScreen(
     }
     val (flashColour, flashStrength) = alertFlash(state.heardSound)
     val offer = modelOffer?.takeIf { state.allowsModelOffer }
-    val windowHeight = LocalConfiguration.current.screenHeightDp
-    val shortWindow = windowHeight < SHORT_WINDOW_DP
+    val windowHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
+    // System bars can leave Continue below the fold after a call even
+    // when the full window is just taller than the compact threshold.
+    val insets = WindowInsets.safeDrawing
+    val bars = with(density) { (insets.getTop(this) + insets.getBottom(this)).toDp() }
+    val shortWindow = windowHeight - bars <= SHORT_WINDOW_DP.dp
     val edge = if (shortWindow) OzenSpacing.Unit else OzenSpacing.Page
     val placement = foldPlacement(rememberFoldSplit(), edge, OzenSpacing.Page)
     Column(
@@ -1336,17 +1357,21 @@ private fun CaptionScreen(
             .padding(horizontal = OzenSpacing.Page, vertical = edge),
         verticalArrangement = Arrangement.spacedBy(edge),
     ) {
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().absolutePadding(left = placement?.captionsLeft ?: 0.dp, right = placement?.captionsRight ?: 0.dp).padding(bottom = placement?.captionsBottom ?: 0.dp).padding(horizontal = OzenSpacing.Unit)) {
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().captionContentPadding(placement)) {
             // A few banners at once, at large text on a small phone, took
             // all the room and left no line of the captions: past about
             // two thirds of the room they scroll. Half cut the "Attention!"
             // line of a carbon monoxide alarm at the largest text.
             val bannerRoom = maxHeight * 0.65f
             val bannerRoomPixels = constraints.maxHeight * 0.65f
+            val compactWelcome = maxHeight < 256.dp * LocalDensity.current.fontScale
             // Only while they overflow: an empty strip that could scroll was a
             // second list on the screen, for a screen reader and for tests.
             var bannersOverflow by remember { mutableStateOf(false) }
             val bannerScroll = rememberScrollState()
+            LaunchedEffect(shownSound?.id) {
+                if (shownSound != null) bannerScroll.scrollTo(0)
+            }
             Column(modifier = Modifier.fillMaxSize()) {
                 // Above the captions, pushing them down, not drawn over them: over
                 // the lines, their words showed through a banner and around the
@@ -1363,13 +1388,21 @@ private fun CaptionScreen(
                     // The same sound once: as heard while away, with its
                     // time. An older banner, kept up by TalkBack, stays
                     // beside it instead of hiding it, as on the iPhone.
-                    ArrivingBanner(shownSound?.takeIf { it.id != state.missedSound?.alert?.id }) { alert ->
+                    ArrivingBanner(shownSound?.takeIf { shown -> state.missedSounds.none { it.alert.id == shown.id } }) { alert ->
                         SoundAlertBanner(alert) {
                             shownSound = null
                             onDismissSound(alert.id)
                         }
                     }
-                    ArrivingBanner(state.missedSound) { missed ->
+                    // The one warning that a smoke alarm may go unheard: first
+                    // after the sound heard just now (which lasts seconds), and
+                    // before what was heard while away (which stays until closed),
+                    // so at the largest text it is never below the scrolled-off part.
+                    ArrivingBanner(Unit.takeIf { state.soundAlertsNotWorking }) { SoundAlertsNotWorkingBanner(state.soundAlertsMicrophoneSilent) }
+                    // Each different sound heard while away has its own
+                    // banner, the most important first, so a baby crying
+                    // isn't lost behind the doorbell that came after it.
+                    ArrivingMissedSounds(state.missedSounds) { missed ->
                         MissedSoundBanner(missed) {
                             // Closing it closes that sound: its plain banner,
                             // kept behind it, came back without the time.
@@ -1377,13 +1410,9 @@ private fun CaptionScreen(
                                 shownSound = null
                                 onDismissSound(missed.alert.id)
                             }
-                            onDismissMissedSound()
+                            onDismissMissedSound(missed.alert.id)
                         }
                     }
-                    // The one warning that a smoke alarm may go unheard: first
-                    // after the sounds heard just now (which last seconds), so
-                    // at the largest text it is never below the scrolled-off part.
-                    ArrivingBanner(Unit.takeIf { state.soundAlertsNotWorking }) { SoundAlertsNotWorkingBanner(state.soundAlertsMicrophoneSilent) }
                     ArrivingBanner(Unit.takeIf { state.startRefused }) { StartRefusedBanner() }
                     ArrivingBanner(emergencyWarning.takeIf { it != EmergencyChannelNotice.Warning.None }) { EmergencyChannelBanner(it) { AlertNotifier.openAlarmSettings(context) } }
                     ArrivingBanner(Unit.takeIf { awayAlertsBlocked }) { AwayAlertsBlockedBanner { openNotificationSettings(context) } }
@@ -1410,10 +1439,10 @@ private fun CaptionScreen(
                     }
                     ArrivingBanner(Unit.takeIf { state.savingTrouble }) { SavingTroubleBanner(state.savingTroubleUnreadable, state.savingTroubleOnlyUnreadable, onDismissSavingTrouble) }
                     ArrivingBanner(homeComputer?.takeIf { state.homeUpdate.showsBanner(TranscriptionEngineKind.HomeServer, it) }) { address ->
-                        val uris = LocalUriHandler.current
+                        val openExternal = rememberOpenExternal()
                         HomeComputerOutOfDateBanner(
                             address,
-                            onHelp = { runCatching { uris.openUri(HomeServerUpdateNotice.HELP_URL) } },
+                            onHelp = { openExternal(HomeServerUpdateNotice.HELP_URL) },
                             onDismiss = { CaptionState.dismissHomeComputerUpdate(address) },
                         )
                     }
@@ -1463,36 +1492,7 @@ private fun CaptionScreen(
                             verticalArrangement = Arrangement.spacedBy(OzenSpacing.Page, Alignment.CenterVertically),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            // Not while a call holds the microphone: the phase stays
-                            // on listening, but nothing is being heard.
-                            val running = state.captionsRunning
-                            IconBadge(if (running) Icons.Rounded.Hearing else Icons.Rounded.MicOff, size = 72.dp)
-                            Text(
-                                text = if (running) tr("מאזינה.", "Listening.") else tr("הכתוביות יופיעו כאן.", "Captions will appear here."),
-                                color = look.text,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Medium,
-                                textAlign = TextAlign.Center,
-                            )
-                            Text(
-                                text = if (running) {
-                                    tr(
-                                        "כשמישהו ידבר, המילים יופיעו כאן בזמן אמת. לחיצה ארוכה על שורה מאפשרת לסמן אותה כחשובה או לתת שם לדובר, וצביטה בשתי אצבעות מגדילה או מקטינה את הטקסט.",
-                                        "When someone talks, the words will appear here in real time. Press and hold a line to mark it as important or name the speaker, and pinch with two fingers to make the text bigger or smaller.",
-                                    )
-                                } else if (state.phase.modelGettingReady()) {
-                                    // A first model can take minutes to download; the
-                                    // hint about the microphone read as "ready, nobody
-                                    // talking yet" while the status below said otherwise.
-                                    tr("מודל הדיבור בהכנה. ההתקדמות מופיעה למטה, והכתוביות יתחילו מעצמן.", "The speech model is getting ready. The progress is shown below, and captions start on their own.")
-                                } else {
-                                    tr("אפשר לבחור מיקרופון בכפתור המיקרופון שבתחתית המסך, ולהחליף את מנוע התמלול בהגדרות.", "You can choose a microphone with the microphone button at the bottom, and change the transcription engine in Settings.")
-                                },
-                                color = look.pendingText,
-                                style = MaterialTheme.typography.bodyLarge,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.widthIn(max = 360.dp),
-                            )
+                            CaptionWelcomeHeader(state, look, compact = compactWelcome)
                             // Set up weeks ago, or by a helper, Amharic is otherwise never warned about.
                             spokenLanguageNote?.let {
                                 Text(
@@ -1509,7 +1509,7 @@ private fun CaptionScreen(
                             if (offer != null) LighterModelOffer(offer, modelOfferWaiting, inUseModelBytes, { onSwitchModel(offer) }, { onDismissModelOffer(offer) })
                             if (recent != null) {
                                 RecentConversationCard(recent, look, languageCode, onOpen = { onOpenConversation(recent.id) }, onDismiss = onDismissRecent)
-                            } else if (offer == null && offersNameAlert) {
+                            } else if (offer == null && loadCrashCard == null && listeningCutCard == null && state.welcome.allowsNameOffer && offersNameAlert) {
                                 NameAlertOffer(look, onNameAlert, onDismissNameAlert)
                             }
                         }
@@ -1556,20 +1556,21 @@ private fun CaptionScreen(
         var askingToClear by rememberSaveable { mutableStateOf(false) }
         var clearTries by remember { mutableIntStateOf(0) }
         val toolbar: @Composable () -> Unit = {
-            AnimatedVisibility(visible = !hidden) {
+            CaptionControlsVisibility(hidden, onReveal = { lastTouchAt = secondsNow() }) {
                 onScreenPartComposed?.invoke("toolbar")
-                val microphone = state.selectedInput?.let(::inputShortName)?.takeIf { it.length <= 12 } ?: tr("מיקרופון", "Microphone")
-                val choose = tr("בחירת מיקרופון", "Choose microphone")
-                val say = if (state.speaking) tr("עצירת הדיבור", "Stop speaking") else tr("להגיד משהו בקול", "Say something out loud")
-                // The labels grow with the phone's text size only so far: past that
-                // the five would break a few letters to a line.
+                // Extra rows fit on a tall screen. Keep room for the newest
+                // words when the controls wrap on a short one.
                 val density = LocalDensity.current
                 // Turned sideways or in half a split screen at the largest text,
                 // the state, the pause button and the five buttons took the whole
                 // height and no line of captions showed. In a short window they
                 // stay at the labels' size, the screen's margins are halved, and
-                // past half the height they scroll.
-                val barRoom = (windowHeight.dp * 0.5f).let { half -> placement?.slot?.let { minOf(half, it) } ?: half }
+                // past half the height they scroll. During model preparation
+                // there may be no words yet. Make space for two full rows of
+                // tools below the progress message at large text sizes.
+                val preparing = !hasLines && state.status.isBusy && !shortWindow
+                val limit = windowHeight * if (preparing) 0.6f else 0.5f
+                val barRoom = placement?.slot?.let { minOf(limit, it) } ?: limit
                 val barRoomPixels = with(density) { barRoom.toPx() }
                 var barOverflows by remember { mutableStateOf(false) }
                 val barScroll = rememberScrollState()
@@ -1582,33 +1583,24 @@ private fun CaptionScreen(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     CompositionLocalProvider(LocalDensity provides if (shortWindow) Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE)) else density) {
-                        Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll).verticalScroll(barScroll) else Modifier) {
+                        Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll, fadeHeight = 8.dp).verticalScroll(barScroll) else Modifier) {
                             StatusLine(state.status, look, live = state.captionsRunning, onTap = onStatusTap)
-                            CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE))) {
-                                Row(Modifier.padding(horizontal = OzenSpacing.Unit / 2).padding(bottom = 4.dp)) {
-                                    ToolbarButton(Icons.Rounded.History, tr("היסטוריה", "History"), onHistory, Modifier.weight(toolbarShare(tr("היסטוריה", "History"))))
-                                    ToolbarButton(
-                                        Icons.Rounded.Mic,
-                                        microphone,
-                                        onMicrophone,
-                                        Modifier.weight(toolbarShare(microphone)).semantics {
-                                            contentDescription = choose
-                                            stateDescription = state.selectedInput?.portName ?: ""
-                                        },
-                                    )
-                                    // While the phone talks, this stops it at once instead of
-                                    // opening the Say screen, as on the iPhone: captions stay
-                                    // paused for as long as it talks.
-                                    ToolbarButton(
-                                        if (state.speaking) Icons.Rounded.Stop else Icons.Rounded.Keyboard,
-                                        tr("להגיד", "Say"),
-                                        onSay,
-                                        Modifier.weight(toolbarShare(tr("להגיד", "Say"))).semantics { contentDescription = say },
-                                        selected = state.speaking,
-                                    )
-                                    ToolbarButton(Icons.Rounded.DeleteSweep, tr("ניקוי", "Clear"), { askingToClear = true }, Modifier.weight(toolbarShare(tr("ניקוי", "Clear"))), enabled = hasLines)
-                                    ToolbarButton(Icons.Rounded.Settings, tr("הגדרות", "Settings"), onSettings, Modifier.weight(toolbarShare(tr("הגדרות", "Settings"))))
-                                }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = OzenSpacing.Page),
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            )
+                            val labelScale = if (shortWindow) TOOLBAR_FONT_SCALE else LARGEST_ORDINARY_FONT_SCALE
+                            CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, labelScale))) {
+                                CaptionToolbar(
+                                    input = state.selectedInput,
+                                    speaking = state.speaking,
+                                    hasLines = hasLines,
+                                    onHistory = onHistory,
+                                    onMicrophone = onMicrophone,
+                                    onSay = onSay,
+                                    onClear = { askingToClear = true },
+                                    onSettings = onSettings,
+                                )
                             }
                         }
                     }
@@ -1624,7 +1616,6 @@ private fun CaptionScreen(
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 toolbar()
-                if (hidden) ShowButtonsButton { lastTouchAt = secondsNow() }
             }
         }
         if (askingToClear) {
@@ -1650,12 +1641,51 @@ private fun CaptionScreen(
                 dismissButton = { TextButton(onClick = { askingToClear = false }) { Text(tr("ביטול", "Cancel")) } },
             )
         }
-        if (hidden && placement == null) ShowButtonsButton { lastTouchAt = secondsNow() }
     }
 }
 
-/** Room on the bottom toolbar in proportion to the label's length, so a long word stays whole beside short ones. */
-private fun toolbarShare(label: String): Float = label.length.toFloat().coerceIn(7f, 12f)
+// FoldPlacement already subtracts the outer page padding. At a vertical
+// hinge, reserve the full 16 dp for the speaker dot and unfinished-line mark.
+internal fun Modifier.captionContentPadding(placement: FoldPlacement?): Modifier {
+    fun margin(hinge: Dp?): Dp = if (hinge != null && hinge > 0.dp) hinge + OzenSpacing.Page else OzenSpacing.Unit
+    return absolutePadding(
+        left = margin(placement?.captionsLeft),
+        right = margin(placement?.captionsRight),
+        bottom = placement?.captionsBottom ?: 0.dp,
+    )
+}
+
+// Give both states one place at the bottom. Adding the reveal button
+// below an exiting toolbar pushed the newest line up first.
+@Composable
+internal fun CaptionControlsVisibility(hidden: Boolean, onReveal: () -> Unit, controls: @Composable () -> Unit) {
+    if (ReducedMotion.isOn()) {
+        if (hidden) ShowButtonsButton(onReveal) else controls()
+        return
+    }
+    val travel = with(LocalDensity.current) { OzenSpacing.Page.roundToPx() }
+    AnimatedContent(
+        targetState = hidden,
+        contentAlignment = Alignment.BottomCenter,
+        transitionSpec = {
+            val enter = if (targetState) {
+                scaleIn(tween(160, delayMillis = 80), initialScale = 0.82f)
+            } else {
+                slideInVertically(tween(160, delayMillis = 80)) { travel }
+            }
+            val exit = if (targetState) {
+                slideOutVertically(tween(80)) { travel }
+            } else {
+                scaleOut(tween(80), targetScale = 0.82f)
+            }
+            ((enter + fadeIn(tween(160, delayMillis = 80))) togetherWith (exit + fadeOut(tween(80))))
+                .using(SizeTransform { _, _ -> tween(240) })
+        },
+        label = "caption controls",
+    ) { collapsed ->
+        if (collapsed) ShowButtonsButton(onReveal) else controls()
+    }
+}
 
 /**
  * Two fingers spreading or closing anywhere over the captions; one finger
@@ -1726,9 +1756,8 @@ private fun pointerAccessOn(): Boolean {
 }
 
 /**
- * The one control left while the buttons are away, as on the iPhone: at
- * least the 44-point target a shaky finger needs. A touch anywhere on the
- * screen brings the buttons back too.
+ * A touch anywhere brings the buttons back. Keep a full touch target for
+ * people who prefer an explicit control.
  */
 @Composable
 private fun ShowButtonsButton(onTap: () -> Unit) {
@@ -1736,7 +1765,7 @@ private fun ShowButtonsButton(onTap: () -> Unit) {
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Surface(
             onClick = onTap,
-            modifier = Modifier.size(width = 64.dp, height = 48.dp).semantics { contentDescription = label },
+            modifier = Modifier.size(width = 80.dp, height = OzenSpacing.MinTouch).semantics { contentDescription = label },
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {

@@ -15,6 +15,25 @@ class OzenTypographyTest {
     }
 
     @Test
+    fun timestampsCountsAndSliderLabelsAreAsReadableAsFootnotes() {
+        val type = OzenTypography.of(Typography())
+        for (label in listOf(type.labelSmall, type.labelMedium)) {
+            assertTrue(label.fontSize >= type.bodySmall.fontSize, "label is ${label.fontSize}")
+            assertTrue(label.lineHeight >= type.bodySmall.lineHeight, "line height is ${label.lineHeight}")
+        }
+    }
+
+    @Test
+    fun largerInheritedStylesKeepTheirSizeAndSpacing() {
+        val base = Typography()
+        val larger = base.copy(bodySmall = base.bodyLarge, labelSmall = base.titleMedium, labelMedium = base.titleLarge)
+        val type = OzenTypography.of(larger)
+        assertEquals(larger.bodySmall, type.bodySmall)
+        assertEquals(larger.labelSmall, type.labelSmall)
+        assertEquals(larger.labelMedium, type.labelMedium)
+    }
+
+    @Test
     fun otherStylesAreKept() {
         val base = Typography()
         assertEquals(base.bodyLarge, OzenTypography.of(base).bodyLarge)

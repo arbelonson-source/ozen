@@ -1,0 +1,19 @@
+{
+ "about": "When the caption screen keeps the phone from locking, read by OzenKitTests (ScreenAwakeSharedCasesTests, Swift) and core ScreenAwakeSharedCasesTest (Kotlin). quietSeconds is the time since captions last changed; null means unknown.",
+ "quietLockSeconds": 900,
+ "cases": [
+  {"note": "talk a minute ago, on battery", "phase": "listening", "switchOn": true, "quietSeconds": 60, "onCharger": false, "awake": true},
+  {"note": "a second before a quarter hour of quiet, on battery", "phase": "listening", "switchOn": true, "quietSeconds": 899, "onCharger": false, "awake": true},
+  {"note": "a quarter hour of quiet, on battery: the phone locks as usual", "phase": "listening", "switchOn": true, "quietSeconds": 900, "onCharger": false, "awake": false},
+  {"note": "twenty quiet minutes on the charger, after a nap or a quiet meal: whoever speaks next is on the screen", "phase": "listening", "switchOn": true, "quietSeconds": 1200, "onCharger": true, "awake": true},
+  {"note": "a whole quiet night on the charger with captions left on", "phase": "listening", "switchOn": true, "quietSeconds": 28800, "onCharger": true, "awake": true},
+  {"note": "the switch is off: the charger changes nothing", "phase": "listening", "switchOn": false, "quietSeconds": 60, "onCharger": true, "awake": false},
+  {"note": "the switch is off, twenty quiet minutes on the charger", "phase": "listening", "switchOn": false, "quietSeconds": 1200, "onCharger": true, "awake": false},
+  {"note": "nothing known about the last words, on battery", "phase": "listening", "switchOn": true, "quietSeconds": null, "onCharger": false, "awake": true},
+  {"note": "captions off, or only sounds listened for, on the charger: a bedroom stays dark", "phase": "idle", "switchOn": true, "quietSeconds": 60, "onCharger": true, "awake": false},
+  {"note": "paused on the charger", "phase": "paused", "switchOn": true, "quietSeconds": 60, "onCharger": true, "awake": false},
+  {"note": "captions failed on the charger", "phase": "failed", "switchOn": true, "quietSeconds": 60, "onCharger": true, "awake": false},
+  {"note": "getting ready on battery, whatever the switch", "phase": "preparing", "switchOn": false, "quietSeconds": 1200, "onCharger": false, "awake": true},
+  {"note": "getting ready on the charger, whatever the switch", "phase": "preparing", "switchOn": false, "quietSeconds": 1200, "onCharger": true, "awake": true}
+ ]
+}

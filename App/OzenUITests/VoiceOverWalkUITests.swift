@@ -31,6 +31,7 @@ final class VoiceOverWalkUITests: XCTestCase {
 
     private static let controls: Set<XCUIElement.ElementType> = [.button, .switch, .toggle, .link, .textField, .secureTextField, .searchField, .slider, .stepper]
 
+    private var stepFile = URL(fileURLWithPath: "/tmp/ozen-screenshots/step.txt")
     private var announcementLog = URL(fileURLWithPath: "/tmp/ozen-screenshots/announcements.txt")
 
     private func launch(_ variant: String, walk: String = "", name: String, extra: [String] = []) -> XCUIApplication {
@@ -39,8 +40,19 @@ final class VoiceOverWalkUITests: XCTestCase {
         announcementLog = Self.outputDirectory.appendingPathComponent("announcements-\(name).txt")
         try? FileManager.default.removeItem(at: announcementLog)
         app.launchEnvironment["OZEN_ANNOUNCEMENT_LOG"] = announcementLog.path
+        stepFile = Self.outputDirectory.appendingPathComponent("step-\(name).txt")
+        try? FileManager.default.removeItem(at: stepFile)
+        app.launchEnvironment["OZEN_STEP_FILE"] = stepFile.path
         app.launch()
         return app
+    }
+
+    /// Has the running app take a step (see `takeStepsOnDemand`), and waits
+    /// until it has.
+    private func take(_ step: String, _ name: String) {
+        XCTAssertNoThrow(try step.write(to: stepFile, atomically: true, encoding: .utf8), "\(name): the step '\(step)' could not be asked for")
+        for _ in 0..<40 where FileManager.default.fileExists(atPath: stepFile.path) { Thread.sleep(forTimeInterval: 0.25) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stepFile.path), "\(name): the app never took the step '\(step)'")
     }
 
     private func announced() -> String {
@@ -740,4 +752,100 @@ final class VoiceOverWalkUITests: XCTestCase {
 
     func testWalkHomeComputerBusyEnglish() { homeBusy(Self.english, name: "home-busy-en") }
     func testWalkHomeComputerBusyHebrew() { homeBusy(Self.hebrew, name: "home-busy-he") }
+
+    /// The lighter-model card with captions already on the screen, where it
+    /// comes most often: the model fell behind while people talked.
+    func testWalkLateCaptionsCardIsAnnouncedOverLines() {
+        let name = "model-fit-lines"
+        let app = launch("modelFitEnglish", name: name)
+        XCTAssertTrue(app.descendants(matching: .any)["modelFitOfferSwitch"].waitForExistence(timeout: 20), "\(name): no card")
+        expectAnnouncement("Captions ran late on this phone", name)
+        let times = announced().split(separator: "\n").filter { $0.contains("Captions ran late on this phone") }.count
+        XCTAssertEqual(times, 1, "\(name): the card is announced \(times) times")
+    }
+
+    /// A recording shared from another app opens over the captions while
+    /// Ozen keeps listening for sounds.
+    func testWalkAlarmOverASharedRecording() {
+        let name = "alarm-over-recording"
+        let app = launch(Self.english.variant, name: name)
+        XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 20), "\(name): no captions")
+        take("sharedRecording", name)
+        XCTAssertTrue(app.buttons["transcribeCloseButton"].waitForExistence(timeout: 10), "\(name): no recording screen")
+        Thread.sleep(forTimeInterval: 1)
+        take("alarm", name)
+        let banner = app.buttons[Self.english.alarm].firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 5) && banner.isHittable, "\(name): the recording's screen shows no smoke alarm")
+        let found = walk(app, name)
+        XCTAssertEqual(found.filter { $0.label == Self.english.alarm }.count, 1, "\(name): the alarm is not read once")
+    }
+
+    /// "Start captions" from the lock screen, Control Center or Siri, with
+    /// Ozen left on Settings.
+    func testWalkStartCaptionsFromOutsideBringsThemToTheFront() {
+        let name = "start-from-outside"
+        let app = launch(Self.english.variant, name: name)
+        openSettings(app)
+        take("startCaptions", name)
+        XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForNonExistence(timeout: 10), "\(name): Settings still cover the captions")
+    }
+
+    /// The same, over a recording whose text is saved nowhere else.
+    func testWalkStartCaptionsFromOutsideKeepsUnsavedText() {
+        let name = "start-over-recording"
+        let app = launch(Self.english.variant, name: name)
+        XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 20), "\(name): no captions")
+        take("sharedRecording", name)
+        let close = app.buttons["transcribeCloseButton"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "\(name): no recording screen")
+        take("startCaptions", name)
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertTrue(close.exists, "\(name): the recording's unsaved text was thrown away")
+    }
+
+    /// Paused, so the buttons stay put: hiding or showing them follows the
+    /// newest line by itself and would hide the fault.
+    func testWalkNewestLineStaysInViewWhenTurned() {
+        let name = "newest-line-turned"
+        let app = launch("hebrewLongTranscript", name: name, extra: ["-uiTestPaused"])
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let newest = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Line number 60 of")).firstMatch
+        let bar = app.descendants(matching: .any)["controlBar"].firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 20) && bar.exists, "\(name): the newest line or the buttons never appeared")
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            Thread.sleep(forTimeInterval: 3)
+            XCTAssertTrue(newest.exists, "\(name): the newest line is gone after turning to \(orientation.rawValue)")
+            if newest.exists {
+                XCTAssertLessThanOrEqual(newest.frame.maxY, bar.frame.minY + 2, "\(name): the newest line is below the visible part after turning to \(orientation.rawValue)")
+            }
+        }
+    }
+
+    /// "Write to me" over a recording whose text is saved nowhere else: the
+    /// text stays, a message says why no pad opened, and the next press,
+    /// with nothing in the way, opens it.
+    func testWalkBigLettersOverUnsavedTextSaysWhy() {
+        let name = "big-letters-over-recording"
+        let app = launch(Self.english.variant, name: name)
+        XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 20), "\(name): no captions")
+        take("sharedRecording", name)
+        let close = app.buttons["transcribeCloseButton"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "\(name): no recording screen")
+        Thread.sleep(forTimeInterval: 1)
+        take("showBigText", name)
+        let message = app.alerts.firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 5), "\(name): nothing on the screen says why the pad did not open")
+        XCTAssertTrue(message.staticTexts.allElementsBoundByIndex.contains { $0.label.hasPrefix("Big letters can’t open") }, "\(name): the message says something else")
+        message.buttons.firstMatch.tap()
+        XCTAssertTrue(message.waitForNonExistence(timeout: 5) && close.exists, "\(name): the recording's unsaved text was thrown away")
+        close.tap()
+        let discard = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Close", "transcribeCloseButton")).firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 5), "\(name): closing did not ask first")
+        discard.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "\(name): the recording never closed")
+        Thread.sleep(forTimeInterval: 1)
+        take("showBigText", name)
+        XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 10), "\(name): the pad does not open once nothing is in the way")
+    }
 }

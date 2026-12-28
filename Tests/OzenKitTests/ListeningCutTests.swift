@@ -245,6 +245,21 @@ struct ListeningCutTests {
         #expect(self.recorder().take() == nil)
     }
 
+    @Test("a scheduled microphone warning keeps the listening record until the last retry")
+    func keepsRecordDuringMicrophoneRetry() throws {
+        let recorder = recorder()
+        recorder.phaseChanged(.listening, stopped: nil)
+        let failure = PipelineFailure(kind: .noAudioInputs, detail: "disconnected")
+        let retry = try #require(StoppedCaptionsNotice.cause(
+            phase: .failed(failure), retryScheduled: true, systemInterrupted: false,
+            interruptedByCall: false, callEndedDuringInterruption: false
+        ))
+        recorder.phaseChanged(.failed(failure), stopped: retry)
+        #expect(recorder.isRecording)
+        recorder.phaseChanged(.failed(failure), stopped: .failed(failure))
+        #expect(!recorder.isRecording)
+    }
+
     @Test("after a quick restart each start step then a stop, pause or reported failure clears the old record, a retry keeps it")
     func startThenStopAfterQuickRestartClears() {
         let starts: [PipelinePhase] = [.requestingMicrophonePermission, .preparingEngine(EnginePreparationProgress(stage: .downloadingModel)), .startingAudio]

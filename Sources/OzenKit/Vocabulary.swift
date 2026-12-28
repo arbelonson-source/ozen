@@ -135,19 +135,44 @@ public struct PromptEchoDetector: Sendable, Equatable {
     /// as an echo: three, or the whole list when it's shorter than that.
     var minimumRun: Int { min(3, terms.count) }
 
-    public func isEcho(_ text: String) -> Bool {
-        guard terms.count >= 2 else { return false }
-        let words = HebrewText.words(text)
-        guard !words.isEmpty, words.allSatisfy(vocabularyWords.contains) else { return false }
+    public func isEcho(_ text: String) -> Bool { entriesReadBack(text) != nil }
 
-        // Which word positions a chain of runs, each an echo on its own,
-        // can reach from the start of the caption.
-        var reachable: Set<Int> = [0]
-        for position in words.indices where reachable.contains(position) {
-            reachable.formUnion(runEnds(in: words, from: position))
+    /// How many list entries `text` names when it could be the prompt read
+    /// back, nil when it can't be. "Dana, help!" is one of these too, for
+    /// the list "Dana, help", so the filter looks at how sure the model was
+    /// and how much voice there was before it drops the line
+    /// (`WhisperResultFilter.isReadBack`).
+    func entriesReadBack(_ text: String) -> Int? {
+        guard terms.count >= 2 else { return nil }
+        let words = HebrewText.words(text)
+        guard !words.isEmpty, words.allSatisfy(vocabularyWords.contains) else { return nil }
+
+        // The fewest entries with which a chain of runs, each an echo on
+        // its own, can reach a word position from the start of the caption.
+        var entries: [Int: Int] = [0: 0]
+        for position in words.indices {
+            guard let before = entries[position] else { continue }
+            for (end, count) in runEnds(in: words, from: position) {
+                entries[end] = min(entries[end] ?? .max, before + count)
+            }
         }
-        return reachable.contains(words.count)
+        return entries[words.count]
     }
+
+    /// Whether `text` is most likely the prompt read back when nothing says
+    /// how sure the model was or how much voice it heard (a cloud service,
+    /// or an engine that doesn't count it). Only three entries or more in a
+    /// row, with the prompt's own marks: "Dana, help" may be somebody
+    /// calling, and the prompt has no "!" or "?" to read back.
+    func isLikelyReadBack(_ text: String) -> Bool {
+        guard let entries = entriesReadBack(text) else { return false }
+        return entries >= 3 && !Self.isCalledOut(text)
+    }
+
+    /// The prompt is names, commas and one full stop, and comes back that way.
+    static func isCalledOut(_ text: String) -> Bool { text.contains(where: callingMarks.contains) }
+
+    static let callingMarks: Set<Character> = ["!", "?", "\u{061F}", "\u{FF01}", "\u{FF1F}", "\u{00A1}", "\u{00BF}"]
 
     /// Whether `text` is the whole prompt of a one-entry list, the way it
     /// comes back on silence ("Savta." for the list "Savta"). Never an echo
@@ -159,9 +184,9 @@ public struct PromptEchoDetector: Sendable, Equatable {
     }
 
     /// Where a run of at least `minimumRun` consecutive list entries that
-    /// starts at word `position` can end.
-    private func runEnds(in words: [String], from position: Int) -> Set<Int> {
-        var ends = Set<Int>()
+    /// starts at word `position` can end, and how many entries it names.
+    private func runEnds(in words: [String], from position: Int) -> [Int: Int] {
+        var ends: [Int: Int] = [:]
         for start in terms.indices {
             var end = position
             var index = start
@@ -180,7 +205,7 @@ public struct PromptEchoDetector: Sendable, Equatable {
                 end += term.count
                 index += 1
                 if index - start >= minimumRun {
-                    ends.insert(end)
+                    ends[end] = min(ends[end] ?? .max, index - start)
                 }
             }
         }
