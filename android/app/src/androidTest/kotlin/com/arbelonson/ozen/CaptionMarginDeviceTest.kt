@@ -96,7 +96,11 @@ class CaptionMarginDeviceTest {
         assertTrue("no cue beside the unfinished words", markedRows(rtl) > before.height * 0.6f)
         assertEquals(0, markedRows(!rtl))
         assertEquals(if (rtl) name.right else name.left, if (rtl) before.right else before.left, 1f)
-        compose.runOnIdle { line.value = line.value.copy(isFinal = true) }
+        val settled = line.value.copy(isFinal = true)
+        compose.runOnIdle { line.value = settled.copy(isProvisionalCommit = true) }
+        assertEquals(before, caption.fetchSemanticsNode().boundsInRoot)
+        assertTrue("cue disappeared before the words settled", markedRows(rtl) > before.height * 0.6f)
+        compose.runOnIdle { line.value = settled }
         assertEquals(before, caption.fetchSemanticsNode().boundsInRoot)
         assertEquals(0, markedRows(rtl))
     }

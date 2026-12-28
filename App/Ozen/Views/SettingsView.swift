@@ -226,8 +226,8 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showingEnrollment) {
                 SpeakerEnrollmentView(viewModel: viewModel)
+                    .alertOverlay(for: viewModel)
                     .pageSized()
-                    .readingDirection(of: viewModel.uiLanguage)
             }
             .fileImporter(isPresented: $showingRecordingImporter, allowedContentTypes: [.audio], allowsMultipleSelection: true) { picked in
                 guard case .success(let urls) = picked, !urls.isEmpty else { return }
@@ -1575,7 +1575,8 @@ struct SettingsView: View {
             if #available(iOS 18.0, *) {
                 // The Control Center button (StartCaptionsControl) is only
                 // found by someone who knows to look for it.
-                Text(tr("הפקודות עובדות גם ממסך הנעילה, וגם באוטומציות של אפליקציית ״קיצורים״. יש גם כפתור ״התחלת כתוביות״ למרכז הבקרה או לתחתית מסך הנעילה, במקום הפנס או המצלמה: לחיצה ארוכה על מקום ריק במרכז הבקרה, ואז חיפוש ״Ozen״.", "The commands also work from the lock screen, and in automations in the Shortcuts app. There’s also a “Start captions” button for Control Center or the bottom of the lock screen, instead of the flashlight or camera: long-press an empty spot in Control Center, then search for “Ozen”."))
+                let hebrewName = tr("אוזן", "Ozen", in: .hebrew)
+                Text(tr("הפקודות עובדות גם ממסך הנעילה, וגם באוטומציות של אפליקציית ״קיצורים״. יש גם כפתור ״התחלת כתוביות״ למרכז הבקרה או לתחתית מסך הנעילה, במקום הפנס או המצלמה: לחיצה ארוכה על מקום ריק במרכז הבקרה, ואז חיפוש ״%2״ או ״%1״.", "The commands also work from the lock screen, and in automations in the Shortcuts app. There’s also a “Start captions” button for Control Center or the bottom of the lock screen, instead of the flashlight or camera: long-press an empty spot in Control Center, then search for “%1” or “%2”.", args: ["Ozen", "\u{2068}\(hebrewName)\u{2069}"]))
             } else {
                 Text(tr("הפקודות עובדות גם ממסך הנעילה, וגם באוטומציות של אפליקציית ״קיצורים״.", "The commands also work from the lock screen, and in automations in the Shortcuts app."))
             }

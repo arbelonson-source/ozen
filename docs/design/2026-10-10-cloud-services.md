@@ -1,5 +1,9 @@
 # More cloud caption services
 
+> This design records the plan and implementation on 2026-10-10. Its
+> prices, account offers and policy notes reflect that date. For setup
+> on iPhone, iPad and Android, see [Cloud captions](../cloud-services.md).
+
 Status: approved by the owner 2026-10-10 ("Yes, go"). Applies to the iPhone
 app now and to the Android app when it gets cloud captions.
 

@@ -3,7 +3,9 @@ import UIKit
 
 enum OzenPalette {
     static let teal = color(0x006D69, dark: 0x5EEAD4)
-    static let sky = color(0x135FA8, dark: 0x73C7FF)
+    private static let skyRGB: UInt32 = 0x73C7FF
+    static let sky = color(0x135FA8, dark: skyRGB)
+    static let oceanSky = color(skyRGB)
     static let amber = color(0x90540B, dark: 0xFFC369)
     static let tealFill = color(0x006D69)
     static let skyFill = color(0x135FA8)
@@ -26,6 +28,7 @@ enum OzenPalette {
 
 private extension EnvironmentValues {
     @Entry var ozenSolidBar = false
+    @Entry var ozenBarSheen: LinearGradient? = nil
 }
 
 private struct GlassPreference: DynamicProperty {
@@ -42,6 +45,7 @@ private struct OzenGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     let interactive: Bool
     let fallback: Material
+    let sheen: LinearGradient?
     var preference = GlassPreference()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -58,7 +62,7 @@ private struct OzenGlassSurface<S: Shape>: ViewModifier {
             material(content)
                 .overlay {
                     if interactive {
-                        shape.stroke(OzenPalette.sheen, lineWidth: 1)
+                        shape.stroke(sheen ?? OzenPalette.sheen, lineWidth: 1)
                             .opacity(0.45)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
@@ -86,9 +90,11 @@ private struct SecondaryGlassButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlSize) private var controlSize
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.ozenBarSheen) private var barSheen
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = enabled && configuration.isPressed
+        let sheen = barSheen ?? OzenPalette.sheen
         let large = controlSize == .large
         let shape = RoundedRectangle(cornerRadius: large ? 22 : 18, style: .continuous)
         return configuration.label
@@ -99,12 +105,12 @@ private struct SecondaryGlassButtonStyle: ButtonStyle {
                 if solid {
                     shape.fill(Color.primary.opacity(pressed ? 0.16 : 0))
                 } else {
-                    shape.fill(OzenPalette.sheen).opacity(pressed ? 0.2 : 0.06)
+                    shape.fill(sheen).opacity(pressed ? 0.2 : 0.06)
                 }
             }
             .ozenGlass(in: shape, fallback: .thinMaterial)
             .overlay {
-                shape.strokeBorder(OzenPalette.sheen, lineWidth: 1)
+                shape.strokeBorder(sheen, lineWidth: 1)
                     .opacity(solid ? 0 : (pressed ? 0.9 : 0.24))
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -157,8 +163,8 @@ private struct OzenGlassFlow: ViewModifier {
 }
 
 extension View {
-    func ozenGlass(in shape: some Shape, interactive: Bool = false, fallback: Material = .ultraThinMaterial) -> some View {
-        modifier(OzenGlassSurface(shape: shape, interactive: interactive, fallback: fallback))
+    func ozenGlass(in shape: some Shape, interactive: Bool = false, fallback: Material = .ultraThinMaterial, sheen: LinearGradient? = nil) -> some View {
+        modifier(OzenGlassSurface(shape: shape, interactive: interactive, fallback: fallback, sheen: sheen))
     }
 
     func ozenGlassButton(prominent: Bool = false) -> some View {
@@ -172,7 +178,7 @@ extension View {
     }
 
     @ViewBuilder
-    func ozenGlassBar(tint: Color, solid: Bool) -> some View {
+    func ozenGlassBar(tint: Color, solid: Bool, sheen: LinearGradient) -> some View {
         let shape = RoundedRectangle(cornerRadius: 32, style: .continuous)
         if solid {
             background(tint, in: shape)
@@ -186,11 +192,12 @@ extension View {
             }
             .ozenGlass(in: shape, fallback: .thinMaterial)
             .overlay {
-                shape.strokeBorder(OzenPalette.sheen, lineWidth: 1)
+                shape.strokeBorder(sheen, lineWidth: 1)
                     .opacity(0.4)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
+            .environment(\.ozenBarSheen, sheen)
             .padding(.horizontal, 10)
         }
     }

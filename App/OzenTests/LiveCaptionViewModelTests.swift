@@ -26,6 +26,44 @@ struct LiveCaptionViewModelTests {
         )
     }
 
+    @Test("backup readiness follows the offered model's tokenizer even after relaunch")
+    func backupNeedsMatchingTokenizer() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-backup-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = WhisperModelStore(downloadBase: base)
+        let settings = SettingsStore(fileURL: base.appendingPathComponent("settings.json"))
+        var saved = AppSettings.default
+        saved.engine = .homeServer
+        saved.whisperModelVariant = "base"
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        try settings.save(saved)
+        let viewModel = LiveCaptionViewModel(settingsStore: settings, pipeline: fakePipeline(), modelStore: store)
+        let variant = try #require(viewModel.backupModelOption?.variant)
+        for name in ModelFolderInspector.requiredBundles {
+            let bundle = store.folder(for: variant).appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+            try Data([1]).write(to: bundle.appendingPathComponent("coremldata.bin"))
+        }
+        store.markComplete(variant: variant)
+        #expect(store.isInstalled(variant))
+        #expect(viewModel.backupOfferMegabytes == 3)
+        #expect(viewModel.backupModelStatus != .ready)
+        if case .missing(let size) = viewModel.backupModelStatus { #expect(size == 3) }
+        let tokenizer = try #require(BackupTokenizer(variant: variant, cache: base, model: store.folder(for: variant)))
+        let folder = base.appendingPathComponent("models/openai/whisper-\(tokenizer.family)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["tokenizer.json", "tokenizer_config.json"] {
+            try Data("{}".utf8).write(to: folder.appendingPathComponent(name))
+        }
+        #expect(viewModel.backupModelStatus != .ready)
+        try tokenizer.markPrepared()
+        let reopened = LiveCaptionViewModel(settingsStore: settings, pipeline: fakePipeline(), modelStore: store)
+        #expect(reopened.backupModelStatus == .ready)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("tokenizer_config.json"))
+        #expect(reopened.backupModelStatus != .ready)
+        #expect(reopened.backupOfferMegabytes == 3)
+    }
+
     @Test("on a device that can't vibrate, the buzz for her name or for talk resuming becomes a flash every screen shows; a sound flashes by itself, and a device that buzzes gets none")
     func flashInsteadOfBuzz() throws {
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
@@ -856,7 +894,7 @@ struct LiveCaptionViewModelAlertTests {
     }
 
     @Test("keyword alerts round-trip through settings and reach the pipeline without a restart; adding a listed word switches it back on")
-    func keywordAlertsCRUD() async {
+    func keywordAlertsCRUD() async throws {
         let store = SettingsStore(fileURL: temporaryURL("vm").appendingPathExtension("json"))
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder())
@@ -865,7 +903,7 @@ struct LiveCaptionViewModelAlertTests {
 
         viewModel.addKeywordAlert(phrase: " סבתא ")
         viewModel.addKeywordAlert(phrase: "סבתא")   // duplicate, ignored
-        #expect(viewModel.keywordAlerts.count == 1)
+        try #require(viewModel.keywordAlerts.count == 1)
         #expect(store.load().keywordAlerts.first?.phrase == "סבתא")
         #expect(viewModel.stats.engineRestarts == 0)
 
@@ -1404,11 +1442,16 @@ struct LiveCaptionViewModelOnboardingTests {
     @Test("a Siri start / stop drives the pipeline like the buttons do")
     func appActions() async {
         let (viewModel, _) = makeViewModel()
+        #expect(!viewModel.captionsAskedToFront)
         await viewModel.perform(.startCaptions)
         #expect(viewModel.phase.isListening)
-        // Starting again while listening is a no-op, not a restart.
+        #expect(viewModel.captionsAskedToFront)
+        viewModel.captionsAskedToFront = false
+        // Starting again while listening is a no-op, not a restart, but
+        // still brings the captions to the front.
         await viewModel.perform(.startCaptions)
         #expect(viewModel.phase.isListening)
+        #expect(viewModel.captionsAskedToFront)
         await viewModel.perform(.stopCaptions)
         #expect(viewModel.phase == .idle)
         // Without a synthesizer wired in, "say" is harmless.
@@ -3138,6 +3181,104 @@ struct LiveCaptionViewModelDeleteConversationTests {
         viewModel.waitForHistorySaves()
 
         #expect(history.load(id: earlier.id)?.segments.first?.speakerName == "Dr. Cohen")
+    }
+
+    private func savedPeople(_ people: [SpeakerProfile]) throws -> (LiveCaptionViewModel, FakeEngine, FakeAudioCapturer, TranscriptHistoryStore, SettingsStore) {
+        let engine = FakeEngine()
+        let audio = FakeAudioCapturer()
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-people-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let history = TranscriptHistoryStore(directoryURL: directory.appendingPathComponent("history", isDirectory: true))
+        let store = SettingsStore(fileURL: directory.appendingPathComponent("settings.json"))
+        var settings = AppSettings.default
+        settings.speakerProfiles = people
+        try store.save(settings)
+        return (LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, historyStore: history), engine, audio, history, store)
+    }
+
+    @Test("an old line moved to another saved person says it saved, saves no voice print, and its closed conversation follows")
+    func oldLineMovedToASavedPerson() async throws {
+        let (viewModel, engine, audio, history, _) = try savedPeople([
+            SpeakerProfile(name: "Dana", embedding: [1, 0, 0]), SpeakerProfile(name: "Yossi", embedding: [0, 1, 0]),
+        ])
+        await viewModel.start()
+        let heard = viewModel.pipeline.stats.audioChunksReceived
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        audio.push([0])
+        #expect(await eventually { viewModel.pipeline.stats.audioChunksReceived == heard + 2 })
+        await say("the doctor said one pill", at: Date().timeIntervalSince1970 - 30 * 60, into: engine, until: viewModel, count: 1)
+        #expect(viewModel.displayName(for: viewModel.segments[0]) == "Dana")
+        #expect(viewModel.checkForConversationBreak())
+        let earlier = try #require(history.listSummaries().first)
+
+        #expect(viewModel.nameSpeaker(of: viewModel.segments[0], name: "Yossi"))
+        viewModel.waitForHistorySaves()
+
+        #expect(viewModel.displayName(for: viewModel.segments[0]) == "Yossi")
+        #expect(history.load(id: earlier.id)?.segments.map(\.speakerName) == ["Yossi"])
+        #expect(viewModel.settings.speakerProfiles.map(\.name) == ["Dana", "Yossi"])
+
+        #expect(!viewModel.nameSpeaker(of: viewModel.segments[0], name: "Moshe Cohen"))
+        viewModel.waitForHistorySaves()
+        #expect(history.load(id: earlier.id)?.segments.map(\.speakerName) == ["Yossi"])
+        #expect(viewModel.settings.speakerProfiles.map(\.name) == ["Dana", "Yossi"])
+    }
+
+    @Test("a closed conversation keeps every other line's label when one voice in it is named, renamed, joined to another person and deleted")
+    func closedConversationKeepsTheOtherLabels() async throws {
+        let (viewModel, engine, audio, history, _) = try savedPeople([])
+        await viewModel.start()
+        let start = Date().timeIntervalSince1970 - 30 * 60
+        for (index, level) in [Float(0.5), -0.5].enumerated() {
+            let heard = viewModel.pipeline.stats.audioChunksReceived
+            audio.push([Float](repeating: level, count: 24_000))
+            audio.push([0])
+            #expect(await eventually { viewModel.pipeline.stats.audioChunksReceived == heard + 2 })
+            await say("line \(index)", at: start, into: engine, until: viewModel, count: index + 1)
+        }
+        #expect(viewModel.checkForConversationBreak())
+        let earlier = try #require(history.listSummaries().first)
+        func labels() -> [String?]? {
+            viewModel.waitForHistorySaves()
+            return history.load(id: earlier.id)?.segments.map(\.speakerName)
+        }
+        let second = EmbeddingClusterer.genericName(number: 2)
+        #expect(labels() == [EmbeddingClusterer.genericName(number: 1), second])
+
+        #expect(viewModel.nameSpeaker(of: viewModel.segments[0], name: "Dana"))
+        #expect(labels() == ["Dana", second])
+        viewModel.renameProfile(id: viewModel.settings.speakerProfiles[0].id, to: "Daniela")
+        #expect(labels() == ["Daniela", second])
+        #expect(viewModel.enroll(name: "Rina", samples: [Float](repeating: 0.25, count: 96_000)))
+        viewModel.renameProfile(id: viewModel.settings.speakerProfiles[0].id, to: "Rina")
+        #expect(labels() == ["Rina", second])
+        viewModel.removeSpeaker(named: "Rina")
+        #expect(labels()?.last == second)
+        #expect(labels()?.contains("Rina") == false)
+    }
+
+    @Test("another recording of a person who isn't captioned, and a line named after them, stay hidden; a new person is shown")
+    func newPrintsOfAHiddenPersonAreHidden() async throws {
+        let (viewModel, engine, audio, _, store) = try savedPeople([SpeakerProfile(name: "Mom", embedding: [0, 0, 1], hidden: true)])
+        #expect(viewModel.enroll(name: "Mom", samples: [Float](repeating: 0.25, count: 96_000)))
+        await viewModel.start()
+        let heard = viewModel.pipeline.stats.audioChunksReceived
+        audio.push([Float](repeating: 0.5, count: 24_000))
+        audio.push([0])
+        #expect(await eventually { viewModel.pipeline.stats.audioChunksReceived == heard + 2 })
+        await say("good morning", at: Date().timeIntervalSince1970, into: engine, until: viewModel, count: 1)
+        #expect(viewModel.nameSpeaker(of: viewModel.segments[0], name: "Mom"))
+        #expect(viewModel.enroll(name: "Dana", samples: [Float](repeating: -0.5, count: 96_000)))
+
+        let saved = store.load().speakerProfiles
+        #expect(saved.map(\.name) == ["Mom", "Mom", "Mom", "Dana"])
+        #expect(saved.map(\.hidden) == [true, true, true, false])
+
+        viewModel.renameProfile(id: saved[0].id, to: "Mother")
+        #expect(SavedSpeaker.grouping(store.load().speakerProfiles).map(\.isHidden) == [true, false])
+        viewModel.renameProfile(id: saved[0].id, to: "Dana")
+        #expect(SavedSpeaker.grouping(store.load().speakerProfiles).map(\.isHidden) == [false])
     }
 
     @Test("renaming an already-named speaker updates its saved profile instead of adding a duplicate")

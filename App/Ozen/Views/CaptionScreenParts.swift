@@ -19,6 +19,8 @@ struct CaptionRow: View {
     let languageCode: String
     @Environment(\.openURL) private var openURL
     @ScaledMetric(relativeTo: .subheadline) private var nameSize: Double = 16
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var starPulse = false
 
     // The scroll view gives each side 20 points. Keep the speaker dot
     // and pending stroke on the same axis inside the leading margin.
@@ -41,6 +43,7 @@ struct CaptionRow: View {
         if isStarred {
             Image(systemName: "star.fill")
                 .foregroundStyle(Color.yellow.readable(on: theme.colorScheme))
+                .symbolEffect(.bounce, value: starPulse)
         }
         if isKeywordHit {
             Image(systemName: "bell.fill")
@@ -116,7 +119,7 @@ struct CaptionRow: View {
             }
             .padding(.leading, Self.margin)
             .background(alignment: .leading) {
-                if !segment.isCommitted {
+                if !segment.isSettled {
                     Capsule()
                         .fill(display.theme == .highContrast ? Color.white : Color.green.readable(on: theme.colorScheme))
                         .frame(width: 3)
@@ -129,6 +132,9 @@ struct CaptionRow: View {
         .padding(.leading, -Self.margin)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
+        .onChange(of: isStarred) { _, starred in
+            if starred && !reduceMotion { starPulse.toggle() }
+        }
         // Each line reads the way its own words do, whatever language the
         // buttons around it are in: Hebrew from the right, English from
         // the left.
@@ -356,13 +362,7 @@ struct SoundAlertBanner: View {
                 .symbolEffect(.bounce, value: rung)
                 .onAppear { if !reduceMotion, heardAt == nil { rung = true } }
             VStack(alignment: .leading, spacing: 4) {
-                if dynamicTypeSize.isAccessibilitySize {
-                    BannerTitle(alert.event.name)
-                } else {
-                    Text(alert.event.name)
-                        .font(.title3.weight(.bold))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                BannerTitle(alert.event.name, style: .sound)
                 Text(heardWhileAway ?? (alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)

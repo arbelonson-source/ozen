@@ -1,33 +1,53 @@
 # Killing the home computer mid-sentence
 
-A trial of both handovers with a real server process: the server in `server/`
-from this checkout is killed while a sentence is being said, and started again
-as its system service would. The Android core's own engine, WebSocket code and
-caption pipeline talk to it on a local port with a pairing code made for the
-run. No graphics card or speech model is needed: each "word" is a tone whose
-pitch is its number, and `tone_server.py` reads the pitches back, so a lost or
-doubled word shows. The phone's own model is stood in for the same way.
+[HomeServerKillTest](../../android/core/src/test/kotlin/com/arbelonson/ozen/core/HomeServerKillTest.kt)
+starts the [server from this checkout](../../server/ozen_server.py) on
+`127.0.0.1` with a temporary port and pairing code. It kills that process
+mid-sentence, waits for the Android caption pipeline to switch to the phone,
+then starts the server again and waits for captions to switch back.
 
-It needs Java, the Android Gradle setup, and a `python3` with `numpy` and
-`websockets` (`OZEN_PYTHON` names another one):
+The test uses the Android core’s real WebSocket connection.
+[tone_server.py](tone_server.py) and the simulated phone model read numbered
+tones in place of words. You can check for missing, repeated or reordered
+words without a phone, emulator, graphics card or speech model.
 
+## Run the test
+
+Use a development checkout separate from a running server. The server can
+update its status files and pairing page under `server/`. Use the
+[Android build setup](../../README.md#android-app) with JDK 21 and a system
+with a `kill` executable on the path. The test launches `python3` by default.
+Set `OZEN_PYTHON` to another Python executable if needed. That interpreter
+needs NumPy and websockets in the ranges listed in
+[server/requirements.txt](../../server/requirements.txt).
+
+From the repository root, run the [Gradle task](../../android/core/build.gradle.kts).
+
+```bash
+cd android
+./gradlew :core:homeServerKillTest
 ```
-cd android && ./gradlew :core:homeServerKillTest
+
+To simulate a frozen server and resume the same process, run this from
+`android/`.
+
+```bash
+./gradlew :core:homeServerKillTest -Pozen.kill.failure=STOP -Pozen.kill.lineGap=1
 ```
 
-Options:
+| Option | Effect |
+| --- | --- |
+| `-Pozen.kill.failure=STOP` | Sends STOP and later CONT. The default sends KILL and starts a fresh process. |
+| `-Pozen.kill.lineGap=1` | Sets the silence between sentences to one second. The default is three. |
+| `-Pozen.kill.down=90` | Waits 90 seconds after the phone produces captions before restoring the server. The default is eight. |
+| `-Pozen.kill.recheck=10` | Sets the regular retry interval to ten seconds. The default is 60. Checks normally start five seconds apart during the first minute and while confirming recovery. |
 
-- `-Pozen.kill.lineGap=1` seconds of silence between sentences (default 3)
-- `-Pozen.kill.failure=STOP` freeze the server instead of killing it
-- `-Pozen.kill.recheck=10` seconds between the phone's looks for the computer
-  (default: the app's own 60)
-- `-Pozen.kill.down=90` seconds the server stays dead after the phone's model
-  took over (default 8)
+The test runs in real time and prints both handover times. The phone’s
+stand-in takes two seconds to load. The number of words depends on how
+long recovery takes. The test fails if a handover times out or the final
+sequence differs from the tones sent.
 
-The tones cover 506 words, about five minutes of talk with 1 s between
-sentences.
-
-It prints how long each handover took and fails if any word is missing or shows
-twice. It runs in real time, so it is not part of the CI tests; the same
-handover is covered there by `HomeServerKilledTest` (Android) and
-`HomeServerKilledTests` (iPhone) against a pretend server.
+The regular test suites use a simulated server instead. See
+[HomeServerKilledTest](../../android/core/src/test/kotlin/com/arbelonson/ozen/core/HomeServerKilledTest.kt)
+on Android and [HomeServerKilledTests](../../Tests/OzenKitTests/HomeServerKilledTests.swift)
+on iPhone.

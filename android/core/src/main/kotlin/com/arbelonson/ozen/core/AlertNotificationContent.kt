@@ -6,4 +6,5 @@ data class AlertNotificationContent(
     val body: String,
     val threadIdentifier: String,
     val isUrgent: Boolean,
+    val importance: SoundEvent.Importance? = null,
 )

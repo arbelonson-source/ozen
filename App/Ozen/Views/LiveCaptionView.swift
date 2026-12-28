@@ -72,6 +72,12 @@ struct LiveCaptionView: View {
     /// What was typed on the big-letters pad opened by a Shortcut.
     @State private var bigText = ""
     @State private var showingBigText = false
+    /// The pad is really on the screen, not only asked for.
+    @State private var bigTextIsUp = false
+    /// When screens over the captions were last closed from outside: the
+    /// next one can't open before they are gone.
+    @State private var coversClosedAt: TimeInterval = 0
+    @State private var outsideRequest = UUID()
     @State private var confirmingCellularDownload = false
     /// For a few seconds after the downloaded model took over from the
     /// phone's built-in recognition.
@@ -138,7 +144,8 @@ struct LiveCaptionView: View {
             phase: viewModel.phase,
             keepAwakeWhileListening: viewModel.display.keepScreenAwake,
             lastActivityAt: viewModel.lastCaptionActivityAt,
-            now: max(awakeClock, viewModel.lastCaptionActivityAt ?? 0)
+            now: max(awakeClock, viewModel.lastCaptionActivityAt ?? 0),
+            isOnCharger: battery.isOnCharger
         )
     }
 
@@ -271,23 +278,29 @@ struct LiveCaptionView: View {
                 let strip = bannerStripHeight(screen: space.size.height)
                 let cutOff = BannerStrip.isCutOff(banners: bannerHeight, shown: strip)
                 VStack(spacing: 0) {
-                    ScrollView {
-                        topBanners
-                            .background {
-                                GeometryReader { banners in
-                                    Color.clear
-                                        .onAppear { bannerHeight = banners.size.height }
-                                        .onChange(of: banners.size.height) { _, height in bannerHeight = height }
+                    ScrollViewReader { reader in
+                        ScrollView {
+                            topBanners
+                                .id("bannerTop")
+                                .background {
+                                    GeometryReader { banners in
+                                        Color.clear
+                                            .onAppear { bannerHeight = banners.size.height }
+                                            .onChange(of: banners.size.height) { _, height in bannerHeight = height }
+                                    }
                                 }
-                            }
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .scrollIndicators(cutOff ? .visible : .automatic)
-                    // A change in either direction fires the trigger. Turning
-                    // Reduce Motion on while clipped must leave it untouched.
-                    .scrollIndicatorsFlash(trigger: bannerIndicatorFlash)
-                    .onChange(of: cutOff) { _, clipped in
-                        if clipped && !reduceMotion { bannerIndicatorFlash.toggle() }
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .scrollIndicators(cutOff ? .visible : .automatic)
+                        // A change in either direction fires the trigger. Turning
+                        // Reduce Motion on while clipped must leave it untouched.
+                        .scrollIndicatorsFlash(trigger: bannerIndicatorFlash)
+                        .onChange(of: cutOff) { _, clipped in
+                            if clipped && !reduceMotion { bannerIndicatorFlash.toggle() }
+                        }
+                        .onChange(of: visibleSoundAlert?.id) { _, id in
+                            if id != nil { reader.scrollTo("bannerTop", anchor: .top) }
+                        }
                     }
                     .mask(bannerStripMask(cutOff: cutOff))
                     .frame(height: strip)
@@ -421,14 +434,25 @@ struct LiveCaptionView: View {
             // The same sound once: as heard while away, with its time,
             // rather than as heard just now. An older banner, kept up by
             // VoiceOver, stays beside it.
-            if let alert = visibleSoundAlert, alert.id != viewModel.awaySoundShown?.alert.id {
+            if let alert = visibleSoundAlert, !viewModel.awaySoundsShown.contains(where: { $0.alert.id == alert.id }) {
                 SoundAlertBanner(alert: alert) {
                     withAnimation(reduceMotion ? nil : .default) { visibleSoundAlert = nil }
                     viewModel.dismissSoundAlert(id: alert.id)
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
-            if let away = viewModel.awaySoundShown {
+            // The one warning that a smoke alarm may go unheard: first after
+            // the sound heard just now (which lasts seconds), and before what
+            // was heard while away (which stays until closed), so at large
+            // text it is never pushed below the visible part.
+            if viewModel.pipeline.soundAlertsNotWorking {
+                SoundAlertsNotWorkingBanner(microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent, claim: viewModel.claimSoundAlertsWarningAnnouncement)
+                    .transition(.banner(from: .top, reduceMotion: reduceMotion))
+            }
+            // Each different sound heard while away has its own banner,
+            // the most important first, so a baby crying isn't lost behind
+            // the doorbell that came after it.
+            ForEach(viewModel.awaySoundsShown, id: \.alert.id) { away in
                 AwaySoundBanner(heard: away) {
                     withAnimation(reduceMotion ? nil : .default) {
                         // Closing it closes that sound: its own banner, kept
@@ -437,17 +461,10 @@ struct LiveCaptionView: View {
                             visibleSoundAlert = nil
                             viewModel.dismissSoundAlert(id: away.alert.id)
                         }
-                        viewModel.closeAwaySound()
+                        viewModel.closeAwaySound(id: away.alert.id)
                     }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
-            }
-            // The one warning that a smoke alarm may go unheard: first after
-            // the sounds heard just now (which last seconds), so at large
-            // text it is never pushed below the visible part.
-            if viewModel.pipeline.soundAlertsNotWorking {
-                SoundAlertsNotWorkingBanner(microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent, claim: viewModel.claimSoundAlertsWarningAnnouncement)
-                    .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if viewModel.awayAlertsBlocked, let reach = viewModel.notificationReach {
                 AwayAlertsBlockedBanner(reach: reach, claim: viewModel.claimAwayAlertsWarningAnnouncement)
@@ -523,7 +540,7 @@ struct LiveCaptionView: View {
     }
 
     private var hasTopBanner: Bool {
-        visibleSoundAlert != nil || viewModel.awaySoundShown != nil || visibleKeywordHit != nil || installExpiryToWarn != nil
+        visibleSoundAlert != nil || !viewModel.awaySoundsShown.isEmpty || visibleKeywordHit != nil || installExpiryToWarn != nil
             || viewModel.savingTrouble.shouldShow || viewModel.microphoneDrop.title != nil || battery.notice != nil
             || viewModel.routedElsewhere != nil
             || viewModel.listeningCut != nil
@@ -785,9 +802,7 @@ struct LiveCaptionView: View {
                 .alertOverlay(for: viewModel)
                 .pageSized()
         }
-        .onChange(of: viewModel.isShowingBigText, initial: true) { _, asked in
-            if asked { presentBigText() }
-        }
+        .modifier(OutsideRequests(viewModel: viewModel, showBigText: presentBigText, showCaptions: bringCaptionsToFront))
         .fullScreenCover(isPresented: $showingBigText) {
             BigTextView(
                 text: $bigText,
@@ -795,6 +810,8 @@ struct LiveCaptionView: View {
                 canSpeak: viewModel.canSay(bigText),
                 onSpeak: { viewModel.speak($0) }
             )
+            .onAppear { bigTextIsUp = true }
+            .onDisappear { bigTextIsUp = false }
             .alertOverlay(for: viewModel)
         }
         .sheet(item: $namingSegment) { segment in
@@ -846,8 +863,10 @@ struct LiveCaptionView: View {
     /// isn't working.
     private func clearAfterAsking(_ question: ClearQuestion) {
         guard !viewModel.clear(after: question) else { return }
+        let request = outsideRequest
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
+            guard request == outsideRequest else { return }
             clearQuestion = viewModel.clearQuestion
         }
     }
@@ -859,6 +878,7 @@ struct LiveCaptionView: View {
 
     private var transcript: some View {
         transcriptScroll
+            .modifier(OfferCardNews(card: offerCard))
             // Here rather than on the offer card: the card goes as soon as
             // the first caption line arrives, and would take the sheet
             // with it. Its own expression: the list is already near what
@@ -924,7 +944,6 @@ struct LiveCaptionView: View {
                     }
                     if !viewModel.segments.isEmpty, let crashOffer = modelLoadCrashOption {
                         modelLoadCrashCard(running: crashOffer.running, lighter: crashOffer.lighter)
-                            .announcing(modelLoadCrashTitle, whenTurningTrue: true, alsoWhenFirstShown: true)
                     } else if !viewModel.segments.isEmpty, let fitOffer = modelFitOption {
                         modelFitOfferCard(fitOffer)
                     }
@@ -985,7 +1004,10 @@ struct LiveCaptionView: View {
                 GeometryReader { geometry in
                     Color.clear
                         .onAppear { transcriptViewportHeight = geometry.size.height }
-                        .onChange(of: geometry.size.height) { _, height in transcriptViewportHeight = height }
+                        .onChange(of: geometry.size) { _, size in
+                            transcriptViewportHeight = size.height
+                            followNewestAfterResize()
+                        }
                 }
             )
             // The sentinel alone stopped telling: on iOS 26 and 27 the
@@ -1070,7 +1092,7 @@ struct LiveCaptionView: View {
                 }
             }
             Button {
-                UIPasteboard.general.string = CaptionLayout.copiedText(segment.text)
+                PrivateClipboard.copy(CaptionLayout.copiedText(segment.text))
             } label: {
                 Label(tr("העתקה", "Copy"), systemImage: "doc.on.doc")
             }
@@ -1107,7 +1129,7 @@ struct LiveCaptionView: View {
                 }
             }
             Button(tr("העתקה", "Copy")) {
-                UIPasteboard.general.string = CaptionLayout.copiedText(segment.text)
+                PrivateClipboard.copy(CaptionLayout.copiedText(segment.text))
             }
             if let saved = viewModel.savedConversationID(holdingLineAt: index) {
                 Button(tr("פתיחת השיחה כולה, לשיתוף או לחיפוש", "Open the whole conversation, to share or search")) {
@@ -1282,16 +1304,19 @@ struct LiveCaptionView: View {
         return fits ? option : nil
     }
 
-    private var emptyState: some View {
-        // The empty transcript has room for tips only when nothing needs attention.
+    private var welcomeMode: CaptionWelcome {
         // A call can leave the phase on listening while the microphone is unavailable.
-        let mode = CaptionWelcome(
+        CaptionWelcome(
             phase: viewModel.phase,
             interrupted: viewModel.isInterruptedBySystem,
             heldForSpeech: viewModel.captionsHeldForSpeech,
             heldForRecording: viewModel.captionsHeldForRecording,
             soundsOnly: viewModel.isListeningForSoundsOnly
         )
+    }
+
+    private var emptyState: some View {
+        let mode = welcomeMode
         let room = max(0, transcriptViewportHeight - reservedBottomSpace - Self.sentinelHeight)
         return VStack(alignment: .leading, spacing: 12) {
             // Model download progress stays on the status control.
@@ -1310,15 +1335,15 @@ struct LiveCaptionView: View {
             let crashOffer = modelLoadCrashOption
             let fitOffer = crashOffer == nil ? modelFitOption : nil
             let better = crashOffer == nil && fitOffer == nil && viewModel.settings.offersBetterModel() ? betterModelOption : nil
-            // Each card is said once, as it appears, for a reader who can't see it.
+            // Each card is said once, as it appears, for a reader who can't
+            // see it; the first two by `offerCard`, since they also show
+            // over the lines.
             if let crashOffer {
                 modelLoadCrashCard(running: crashOffer.running, lighter: crashOffer.lighter)
                     .padding(.top, 8)
-                    .announcing(modelLoadCrashTitle, whenTurningTrue: true, alsoWhenFirstShown: true)
             } else if let fitOffer {
                 modelFitOfferCard(fitOffer)
                     .padding(.top, 8)
-                    .announcing(tr("הכתוביות התעכבו בטלפון הזה", "Captions ran late on this phone"), whenTurningTrue: true, alsoWhenFirstShown: true)
             } else if let better {
                 betterModelOfferCard(better)
                     .padding(.top, 8)
@@ -1399,6 +1424,18 @@ struct LiveCaptionView: View {
         return (running, lighter)
     }
 
+    private var modelFitTitle: String {
+        tr("הכתוביות התעכבו בטלפון הזה", "Captions ran late on this phone")
+    }
+
+    /// The offer card on the screen, above the first line or under the
+    /// newest, for the screen reader: said from here, because the card
+    /// moves when the first line comes and a long list builds it anew.
+    private var offerCard: OfferCardAnnouncer.Card? {
+        if let crash = modelLoadCrashOption { return .init(id: "crash \(crash.lighter.variant)", title: modelLoadCrashTitle) }
+        return modelFitOption.map { .init(id: "late \($0.variant)", title: modelFitTitle) }
+    }
+
     private var modelLoadCrashTitle: String {
         tr("אוזן נסגרה בזמן שהכינה את מודל הדיבור", "Ozen closed while setting up the speech model")
     }
@@ -1456,7 +1493,7 @@ struct LiveCaptionView: View {
                 Image(systemName: "tortoise")
                     .font(.title2)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(tr("הכתוביות התעכבו בטלפון הזה", "Captions ran late on this phone"))
+                    Text(modelFitTitle)
                         .font(.headline)
                     Text(tr("המודל ״\u{2068}%1\u{2069}״ (%2) קל יותר ועומד בקצב טוב יותר בטלפון הזה.", "%1 (%2) is lighter and keeps up better here.", args: ["\(option.displayName)", "\(option.sizeLabel)"]))
                         .font(.subheadline)
@@ -1753,9 +1790,7 @@ struct LiveCaptionView: View {
     }
 
     private var isCoveredBySheet: Bool {
-        openedConversation != nil || showingMicPicker || showingSettings || showingTypeToSpeak
-            || showingBigText || namingSegment != nil || fixingWordFromSegment != nil
-            || showingNameAlertForm || clearQuestion != nil || confirmingCellularDownload || showingProblemMarked || viewModel.backupOfferedAfterPairing
+        !openCovers.isEmpty
     }
 
     /// Once as the bar starts to move, and again when it has stopped: the
@@ -1768,6 +1803,14 @@ struct LiveCaptionView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
             if !userIsScrolling { scrollToLatestIfPinned() }
         }
+    }
+
+    /// A turned iPad, a window made narrower, or a banner above the captions
+    /// changes the room for them without changing the size class: the newest
+    /// line was left below the edge until the next word.
+    private func followNewestAfterResize() {
+        guard !viewModel.segments.isEmpty else { return }
+        scrollToLatestAfterLayout()
     }
 
     private func scrollToLatestIfPinned() {
@@ -1844,7 +1887,7 @@ struct LiveCaptionView: View {
         // Captions scroll on under the bar: glass alone let their words
         // show through, blurred, behind the buttons' names. The theme's own
         // colour over it, as on the jump-to-latest pill, keeps them back.
-        .ozenGlassBar(tint: theme.background, solid: solidControls)
+        .ozenGlassBar(tint: theme.background, solid: solidControls, sheen: theme.controlSheen)
         .foregroundStyle(theme.chrome)
     }
 
@@ -2003,6 +2046,7 @@ struct LiveCaptionView: View {
     /// only in small type that dropped off at large text (#275).
     private var statusControl: some View {
         let current = presentation
+        let colors = theme.controlColors(for: welcomeMode, solid: solidControls)
         return VStack(spacing: 4) {
             if current.action == .none {
                 // Starting the microphone or loading the model: nothing to
@@ -2017,18 +2061,18 @@ struct LiveCaptionView: View {
                 Button {
                     perform(current.action)
                 } label: {
-                    statusButtonLabel(current, color: .white)
+                    statusButtonLabel(current, color: colors?.label ?? .white)
                         .frame(maxWidth: .infinity, minHeight: Self.statusButtonHeight - 14)
                 }
                 .ozenGlassButton(prominent: true)
-                .tint(statusButtonFill(current))
+                .tint(colors?.fill ?? statusButtonFill(current))
                 .ozenGlassFlows("status", in: barGlass)
                 .accessibilityLabel(current.actionLabel ?? current.title)
                 .accessibilityValue(current.actionLabel == nil ? failureReason(current) : current.title)
                 .accessibilityHint(failureReason(current).isEmpty ? current.stateDetail ?? "" : "")
                 .accessibilityShowsLargeContentViewer()
             }
-            statusStateLine(current)
+            statusStateLine(current, color: colors?.accent ?? current.tint.readable(on: theme.colorScheme))
                 .accessibilityHidden(true)
             if let progress = current.progress {
                 ProgressView(value: progress)
@@ -2092,16 +2136,16 @@ struct LiveCaptionView: View {
     /// colour; under a retry or a setting the title is on the button and
     /// this holds only the detail.
     @ViewBuilder
-    private func statusStateLine(_ current: PhasePresentation) -> some View {
+    private func statusStateLine(_ current: PhasePresentation, color: Color) -> some View {
         let detail = current.stateDetail
         if current.actionLabel != nil || detail != nil {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if current.actionLabel != nil {
                     Circle()
-                        .fill(current.tint.readable(on: theme.colorScheme))
+                        .fill(color)
                         .frame(width: 8, height: 8)
                 }
-                statusStateText(current, detail: detail)
+                statusStateText(current, detail: detail, color: color)
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2110,10 +2154,10 @@ struct LiveCaptionView: View {
         }
     }
 
-    private func statusStateText(_ current: PhasePresentation, detail: String?) -> Text {
+    private func statusStateText(_ current: PhasePresentation, detail: String?, color: Color) -> Text {
         let dim = Text(detail ?? "").foregroundStyle(theme.pendingText)
         guard current.actionLabel != nil else { return dim }
-        let state = Text(current.title).fontWeight(.semibold).foregroundStyle(current.tint.readable(on: theme.colorScheme))
+        let state = Text(current.title).fontWeight(.semibold).foregroundStyle(color)
         return detail == nil ? state : state + Text(" · ").foregroundStyle(theme.pendingText) + dim
     }
 
@@ -2175,9 +2219,56 @@ struct LiveCaptionView: View {
     /// caption screen then leaves the banner, pill and flash to it: behind a
     /// half-height sheet both would show, twice, for one doorbell. The
     /// vibration and the VoiceOver announcement still come from here, once.
-    private var isCoveredByAlertScreen: Bool {
-        showingMicPicker || showingSettings || showingTypeToSpeak || showingBigText || showingNameAlertForm
-            || openedConversation != nil || namingSegment != nil || fixingWordFromSegment != nil || viewModel.backupOfferedAfterPairing
+    private var isCoveredByAlertScreen: Bool { !openCovers.subtracting([.confirmation]).isEmpty }
+
+    private var openCovers: Set<CaptionCover> {
+        var open: Set<CaptionCover> = []
+        if clearQuestion != nil || confirmingCellularDownload || pendingBetterModel != nil { open.insert(.confirmation) }
+        if showingMicPicker { open.insert(.microphonePicker) }
+        if showingSettings { open.insert(.settings) }
+        if showingTypeToSpeak { open.insert(.say) }
+        if showingBigText { open.insert(.bigLetters) }
+        if showingNameAlertForm { open.insert(.nameAlert) }
+        if showingProblemMarked { open.insert(.problemMarked) }
+        if openedConversation != nil { open.insert(.savedConversation) }
+        if namingSegment != nil { open.insert(.namingSpeaker) }
+        if fixingWordFromSegment != nil { open.insert(.fixingWord) }
+        if viewModel.backupOfferedAfterPairing { open.insert(.backupQuestion) }
+        if RecordingOnScreen.shared.isOpen { open.insert(.recording) }
+        return open
+    }
+
+    private func close(_ covers: Set<CaptionCover>) {
+        guard !covers.isEmpty else { return }
+        coversClosedAt = Date().timeIntervalSince1970
+        if covers.contains(.confirmation) {
+            clearQuestion = nil
+            confirmingCellularDownload = false
+            pendingBetterModel = nil
+        }
+        if covers.contains(.microphonePicker) { showingMicPicker = false }
+        if covers.contains(.settings) { showingSettings = false }
+        if covers.contains(.say) { showingTypeToSpeak = false }
+        if covers.contains(.bigLetters) { showingBigText = false }
+        if covers.contains(.nameAlert) { showingNameAlertForm = false }
+        if covers.contains(.problemMarked) { showingProblemMarked = false }
+        if covers.contains(.savedConversation) { openedConversation = nil }
+        if covers.contains(.namingSpeaker) { namingSegment = nil }
+        if covers.contains(.fixingWord) { fixingWordFromSegment = nil }
+        RecordingOnScreen.shared.close(in: covers)
+    }
+
+    /// "Start captions" from the lock screen, Control Center or Siri, with
+    /// Ozen left on Settings or another screen: the captions started behind
+    /// it, with nothing on screen to say so. The same as on Android.
+    private func bringCaptionsToFront() {
+        outsideRequest = UUID()
+        viewModel.captionsAskedToFront = false
+        close(CaptionCover.closingForCaptions(
+            openCovers,
+            recordingKeepsItsScreen: RecordingOnScreen.shared.keepsItsScreen,
+            bigLettersWritten: !bigText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        ))
     }
 
     /// Vibrates for an alert while the sound classifier looks away, so the
@@ -2197,24 +2288,34 @@ struct LiveCaptionView: View {
     private func presentBigText() {
         viewModel.isShowingBigText = false
         // Already open: someone is writing on it, and a second press of the
-        // Action button mustn't wipe what they have written so far.
-        guard !showingBigText else { return }
+        // Action button mustn't wipe what they have written so far. Seen on
+        // the screen, not only asked for: a pad that could not open would
+        // make every later press do nothing.
+        guard !bigTextIsUp else { return }
+        let request = UUID()
+        outsideRequest = request
+        // Over a recording whose text would be lost, or the question after
+        // pairing, nothing closes and the pad stays shut: said in writing,
+        // since whoever pressed the button may not hear an announcement.
+        guard let closing = CaptionCover.closingForBigLetters(openCovers, recordingKeepsItsScreen: RecordingOnScreen.shared.keepsItsScreen) else {
+            showingBigText = false
+            RecordingScreenPresenter.alert(tr(
+                "אי אפשר לפתוח אותיות גדולות מעל המסך הזה. סיימו קודם כאן ונסו שוב.",
+                "Big letters can’t open over this screen. Finish here first, then try again."
+            ))
+            return
+        }
         // Opened from Siri or the Action button, the pad is for someone new;
         // what the last person wrote on it is not theirs to read.
         bigText = ""
-        // Every sheet the screen can show, the pad itself ruled out above:
-        // the name alert's was missed, and under it the pad never opened.
-        let somethingOpen = isCoveredByAlertScreen
-        showingMicPicker = false
-        showingSettings = false
-        showingTypeToSpeak = false
-        showingNameAlertForm = false
-        namingSegment = nil
-        fixingWordFromSegment = nil
-        openedConversation = nil
+        // Every sheet the screen can show: the name alert's was missed, and
+        // under it the pad never opened.
+        close(closing)
+        let sheetIsClosing = Date().timeIntervalSince1970 - coversClosedAt < 0.7
         Task {
             // Give the closing sheet its animation before the next one.
-            if somethingOpen { try? await Task.sleep(for: .milliseconds(700)) }
+            if sheetIsClosing { try? await Task.sleep(for: .milliseconds(700)) }
+            guard request == outsideRequest else { return }
             showingBigText = true
         }
     }
@@ -2293,7 +2394,7 @@ struct CaptionToolSurface: ViewModifier {
         } else {
             content
                 .background(theme.background.opacity(Self.backingOpacity), in: Capsule())
-                .ozenGlass(in: Capsule(), interactive: interactive, fallback: .thinMaterial)
+                .ozenGlass(in: Capsule(), interactive: interactive, fallback: .thinMaterial, sheen: theme.controlSheen)
         }
     }
 }

@@ -15,6 +15,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -64,6 +65,16 @@ private class FillsThePhone(private val data: ByteArray, private val room: Int) 
         FileOutputStream(appendingTo, from > 0).use { it.write(data, from.toInt(), room - from.toInt()) }
         received(room - from)
         throw IOException("write failed: ENOSPC (No space left on device)")
+    }
+
+    override fun sha256(file: File): String = digest(file.readBytes())
+}
+
+private class Failing(private val error: IOException, private val data: ByteArray = ByteArray(0)) : ReleaseFileFetching {
+    override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
+        FileOutputStream(appendingTo, from > 0).use { it.write(data) }
+        received(data.size.toLong())
+        if (data.isEmpty()) throw error
     }
 
     override fun sha256(file: File): String = digest(file.readBytes())
@@ -160,6 +171,43 @@ class ModelFileLoaderTest {
         assertTrue(keptWhileChecking, "$asked")
         assertTrue(asked.first()!! >= 5.minutes, "$asked")
         assertNull(asked.last(), "kept up after the download: $asked")
+    }
+
+    private suspend fun downloadFailure(fetcher: ReleaseFileFetching): EngineUnavailability =
+        assertFailsWith<EngineUnavailability> { loader(fetcher).load("en", cellularDownloadAllowed = true) {} }
+
+    @Test
+    fun `a download the connection cut off says so, so a starter cut off by it is tried again when the connection returns`() = runBlocking {
+        val failure = downloadFailure(Failing(java.net.SocketException("Software caused connection abort")))
+        assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, failure.kind)
+        assertTrue(failure.connectionLost, failure.detail)
+        assertTrue(downloadFailure(Failing(java.net.SocketTimeoutException("Read timed out"))).connectionLost)
+    }
+
+    @Test
+    fun `a download stopped because Wi-Fi went with mobile-data downloads off says the connection is lost, so the starter waits for Wi-Fi`() = runBlocking {
+        val network = AtomicReference(NetworkConditions.wifi)
+        val wifiGoes = object : ReleaseFileFetching {
+            override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
+                FileOutputStream(appendingTo, from > 0).use { it.write(data, 0, 1_000) }
+                network.set(NetworkConditions.cellular)
+                received(1_000)
+            }
+
+            override fun sha256(file: File): String = digest(file.readBytes())
+        }
+        val loader = ModelFileLoader(file, "/lib", download = PhoneModelDownloader(file, source, wifiGoes), network = { network.get() }) { _, _ -> null }
+        val failure = assertFailsWith<EngineUnavailability> { loader.load("en", cellularDownloadAllowed = false) {} }
+        assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, failure.kind)
+        assertTrue(failure.connectionLost, failure.detail)
+    }
+
+    @Test
+    fun `a download that arrived damaged or that the server refused is a failed download, not a lost connection`() = runBlocking {
+        val damaged = downloadFailure(Failing(IOException("unused"), data.copyOf().also { it[7] = (it[7] + 1).toByte() }))
+        assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, damaged.kind)
+        assertFalse(damaged.connectionLost, damaged.detail)
+        assertFalse(downloadFailure(Failing(IOException("HTTP 503 from example.invalid"))).connectionLost)
     }
 
     @Test

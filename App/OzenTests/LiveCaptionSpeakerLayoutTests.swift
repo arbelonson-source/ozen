@@ -9,8 +9,13 @@ import UIKit
 struct LiveCaptionSpeakerLayoutTests {
     private let column: CGFloat = 280
 
-    private func row(_ text: String, language: String, name: String? = nil, size: Double = 30, marked: Bool = false, pending: Bool = false) -> CaptionRow {
-        let line = TranscriptSegment(id: UUID(), text: text, isCommitted: !pending, speakerClusterID: name == nil ? nil : 1, startTimestamp: 0, lastUpdateTimestamp: 1)
+    private enum Phase { case pending, provisional, settled }
+
+    private func row(_ text: String, language: String, name: String? = nil, size: Double = 30, marked: Bool = false, phase: Phase = .settled) -> CaptionRow {
+        let line = TranscriptSegment(
+            id: UUID(), text: text, isCommitted: phase != .pending, speakerClusterID: name == nil ? nil : 1,
+            startTimestamp: 0, lastUpdateTimestamp: 1, isProvisionalCommit: phase == .provisional
+        )
         return CaptionRow(
             segment: line, speakerName: name, showsSpeakerLabel: name != nil,
             display: DisplayPreferences(fontSize: size, theme: .highContrast), theme: CaptionTheme(.highContrast, contrast: .increased),
@@ -49,12 +54,14 @@ struct LiveCaptionSpeakerLayoutTests {
     @Test("Even at increased contrast the pending cue stays in the reading margin and disappears without moving the words")
     func pendingCueFollowsTheCaptionDirection() throws {
         for (language, text) in [("en", "Hello"), ("he", "שלום")] {
-            let pending = row(text, language: language, pending: true)
             let final = row(text, language: language)
-            #expect(measure(pending, at: .large) == measure(final, at: .large))
-            let sides = try marginInk(pending)
-            #expect((language == "he" ? sides.right : sides.left) > 36)
-            #expect((language == "he" ? sides.left : sides.right) == 0)
+            for phase in [Phase.pending, .provisional] {
+                let pending = row(text, language: language, phase: phase)
+                #expect(measure(pending, at: .large) == measure(final, at: .large))
+                let sides = try marginInk(pending)
+                #expect((language == "he" ? sides.right : sides.left) > 36)
+                #expect((language == "he" ? sides.left : sides.right) == 0)
+            }
             let cleared = try marginInk(final)
             #expect(cleared.left + cleared.right == 0)
         }
