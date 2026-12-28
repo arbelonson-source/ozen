@@ -71,6 +71,7 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
 
         override fun onDone(utteranceId: String) {
             main.post {
+                if (utteranceId !in pending) return@post
                 current?.attempt?.started(utteranceId)
                 ended(utteranceId)
             }
@@ -86,7 +87,12 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
         }
 
         override fun onStop(utteranceId: String, interrupted: Boolean) {
-            main.post { ended(utteranceId) }
+            main.post {
+                if (utteranceId !in pending) return@post
+                // A queued piece can stop before it starts. A refused handoff
+                // still owns its retry, but losing an accepted piece ends the reply.
+                if (interrupted || current?.taken == true) stop(interrupted = true) else ended(utteranceId)
+            }
         }
     }
 
@@ -170,14 +176,16 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
         if (made != null && made.answered && made.ready) hand(made, reply, retry = true) else sayWhenConnected(reply, refused = null)
     }
 
-    override fun stop() {
+    override fun stop() = stop(interrupted = false)
+
+    private fun stop(interrupted: Boolean) {
         val talking = pending.isNotEmpty()
         pending.clear()
         waiting = null
         current = null
         val made = connection
         if (made == null) {
-            if (talking) quiet() else idleLater()
+            if (talking) quiet(interrupted) else idleLater()
             return
         }
         // Quiet only once the engine has stopped saying it: captions come
@@ -188,14 +196,14 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
         engineThread.execute {
             onStopping?.invoke()
             made.engine?.stop()
-            main.post { stopped(stopping) }
+            main.post { stopped(stopping, interrupted) }
         }
         if (!talking) idleLater()
     }
 
     // A reply asked for meanwhile owns the speaking from then on.
-    private fun stopped(stopping: String) {
-        if (pending.remove(stopping) && pending.isEmpty()) quiet()
+    private fun stopped(stopping: String, interrupted: Boolean) {
+        if (pending.remove(stopping) && pending.isEmpty()) quiet(interrupted)
     }
 
     /** Let go of, by [rest] or after nothing needed it for a while, until it is connected again. */
@@ -265,12 +273,12 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
             return
         }
         looking++
-        firstVoices(made, android.os.SystemClock.uptimeMillis() + 7_000)
+        firstVoices(made, android.os.SystemClock.uptimeMillis())
     }
 
     // Right after a restart the engine can mark every voice as still
     // downloading. Leave a waiting reply cancellable while it recovers.
-    private fun firstVoices(made: Connection, deadline: Long) {
+    private fun firstVoices(made: Connection, started: Long) {
         if (made !== connection) {
             looking--
             idleLater()
@@ -281,9 +289,11 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
             val voices = made.engine?.voices?.map { it.replyVoice() }.orEmpty()
             val found = languagesIn(voices)
             main.post {
+                // A restarted engine can take over ten seconds to restore its offline voice.
+                val waitMillis = if (waiting != null) 15_000L else 7_000L
                 if (made === connection && found.isEmpty() && voices.any { !it.network && it.needsDownload }
-                    && android.os.SystemClock.uptimeMillis() < deadline) {
-                    main.postDelayed({ firstVoices(made, deadline) }, 500)
+                    && android.os.SystemClock.uptimeMillis() - started < waitMillis) {
+                    main.postDelayed({ firstVoices(made, started) }, 500)
                 } else {
                     looking--
                     finishConnection(made, found)
@@ -321,10 +331,7 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
                 // one still being handed over is said once it is connected.
                 // A stopped one stays held until the engine has stopped it:
                 // the stop waits behind this look on the engine's thread.
-                if (current?.taken == true && pending.isNotEmpty()) {
-                    pending.clear()
-                    quiet()
-                }
+                if (current?.taken == true && pending.isNotEmpty()) stop(interrupted = true)
                 reconnect()
             }
         }
@@ -379,13 +386,13 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
     // One with no voice on the phone is not said at all, and the voices
     // listed lose that language, as a look would have found.
     private fun handed(made: Connection, reply: Reply, language: UILanguage, ids: List<String>, said: Said, retry: Boolean, generation: Int) {
-        if (said == Said.NoVoice) installed.value = installed.value?.minus(language)
         if (reply.attempt.generation != generation) return
         if (reply !== current || reply.holding !in pending) return
+        if (said == Said.NoVoice && made === connection) installed.value = installed.value?.minus(language)
         if (said == Said.Taken && made === connection) {
             reply.taken = true
             pending.remove(reply.holding)
-            if (pending.isEmpty()) quiet()
+            if (pending.isEmpty()) quiet() else watch(made, reply, generation)
             onHanded?.invoke(ids)
             return
         }
@@ -394,8 +401,27 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
             sayWhenConnected(reply, refused = made)
         } else {
             unsaid(reply)
-            if (said == Said.Refused) onNotSpoken?.invoke()
+            if (said == Said.Refused && reply === current) onNotSpoken?.invoke()
         }
+    }
+
+    // A stopped engine can disappear without a final callback. Give a cold
+    // voice time to start, then tolerate a quiet check between pieces.
+    private fun watch(made: Connection, reply: Reply, generation: Int) {
+        fun over() = reply !== current || made !== connection || reply.attempt.generation != generation || pending.isEmpty()
+        main.postDelayed({
+            if (over()) return@postDelayed
+            // A piece can start or finish while this question waits on the engine.
+            val since = reply.attempt.progress
+            engineThread.execute {
+                val speaks = made.engine?.isSpeaking == true
+                main.post {
+                    if (over()) return@post
+                    if (reply.attempt.cutOff(speaks, since)) stop(interrupted = true)
+                    else watch(made, reply, generation)
+                }
+            }
+        }, STILL_SPEAKING_MILLIS)
     }
 
     private enum class Said { Taken, Refused, NoVoice }
@@ -407,18 +433,17 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
         val reply = current ?: return
         if (utteranceId !in pending) return
         val ids = reply.attempt.ids
-        val failure = reply.attempt.failed(utteranceId)
-        if (failure == ReplyAttempt.Failure.Ignore) return
-        pending.removeAll(ids)
-        val made = connection
-        engineThread.execute { made?.engine?.stop() }
-        if (failure == ReplyAttempt.Failure.Retry) {
-            reply.taken = false
-            pending += reply.holding
-            sayWhenConnected(reply, refused = null)
-        } else {
-            unsaid(reply)
-            onNotSpoken?.invoke()
+        when (reply.attempt.failed(utteranceId)) {
+            ReplyAttempt.Failure.Ignore -> return
+            ReplyAttempt.Failure.GiveUp -> stop(interrupted = true)
+            ReplyAttempt.Failure.Retry -> {
+                pending.removeAll(ids)
+                val made = connection
+                engineThread.execute { made?.engine?.stop() }
+                reply.taken = false
+                pending += reply.holding
+                sayWhenConnected(reply, refused = null)
+            }
         }
     }
 
@@ -463,10 +488,11 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
         if (pending.remove(utteranceId) && pending.isEmpty()) quiet()
     }
 
-    private fun quiet() {
+    private fun quiet(interrupted: Boolean = false) {
         SpeakerChoice.afterSpeaking(appContext)
         isSpeaking = false
         onSpeakingChanged?.invoke(false)
+        if (interrupted && current == null) onNotSpoken?.invoke()
         idleLater()
     }
 
@@ -480,5 +506,6 @@ class PhoneVoice(context: Context) : SpeechSynthesizing {
 
         /** How long the engine stays connected once nothing needs it: a reply soon after is said at once. */
         const val IDLE_MILLIS = 20_000L
+        const val STILL_SPEAKING_MILLIS = 3_000L
     }
 }
