@@ -6,7 +6,6 @@ struct NightAlertsView: View {
     @Binding var ozenAlerts: Bool
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
-    @State private var testSent = false
 
     private var notifications: NightAlertsChecklist.Notifications {
         NightAlertsChecklist.notifications(authorization: access.authorization, alerts: access.alerts, lockScreen: access.lockScreen, sound: access.sound, ozenAlerts: ozenAlerts)
@@ -30,8 +29,12 @@ struct NightAlertsView: View {
             tr("אוזן עוד לא קיבלה אישור להציג התראות, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen hasn’t been allowed to show notifications yet, so no alert will arrive when the screen is off.")
         case .off:
             tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off.")
+        case .hidden:
+            NotificationReachText.hidden
         case .hiddenWhenLocked:
             NotificationReachText.hiddenWhenLocked
+        case .quietUnlockedOnly:
+            AwayAlertsNotice.detail(for: .quietUnlockedOnly)
         case .quiet:
             NotificationReachText.quiet
         case .provisional:
@@ -90,7 +93,9 @@ struct NightAlertsView: View {
                     text: tr("נעלו את הטלפון וחכו להתראה.", "Lock the phone and wait for it."),
                     image: "lock.iphone"
                 )
-                testButton
+                LockScreenTestButton()
+                    .font(.headline)
+                    .accessibilityIdentifier("nightAlertsTest")
             }
         }
         .accessibilityIdentifier("nightAlertsScreen")
@@ -99,33 +104,6 @@ struct NightAlertsView: View {
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             access = await NightAlertsAccess.current()
-        }
-    }
-
-    private var testButton: some View {
-        Button {
-            Task {
-                guard await AlertNotifier.shared.requestAuthorization() else { return }
-                AlertNotifier.shared.armLockScreenTest()
-                testSent = true
-                Announcement.post(tr("ההתראה נשלחה. נעלו את הטלפון, והיא תגיע תוך 10 שניות", "Sent. Lock the phone, and it will arrive within 10 seconds"))
-            }
-        } label: {
-            Label(
-                testSent
-                    ? tr("ההתראה נשלחה. נעלו את הטלפון, והיא תגיע תוך 10 שניות", "Sent. Lock the phone, and it will arrive within 10 seconds")
-                    : tr("בדיקה שהתראה מגיעה כשהטלפון נעול", "Test that an alert arrives when the phone is locked"),
-                systemImage: testSent ? "checkmark.circle.fill" : "bell.and.waves.left.and.right"
-            )
-            .font(.headline)
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .accessibilityIdentifier("nightAlertsTest")
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { testSent = false }
         }
     }
 

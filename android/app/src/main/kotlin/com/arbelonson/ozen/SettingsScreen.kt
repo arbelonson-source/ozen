@@ -1545,10 +1545,9 @@ private fun AlertsSection(
     var blocked by remember { mutableStateOf(!AlertNotifier.allowed(context)) }
     var sent by remember { mutableStateOf(false) }
     var toCheck by remember(sounds.isEnabled) { mutableIntStateOf(nightItemsToCheck(context, sounds.isEnabled)) }
-    LifecycleResumeEffect(sounds.isEnabled) {
+    NightAlertChecks(watchRinger = notifyInBackground, soundsOn = sounds.isEnabled) {
         blocked = !AlertNotifier.allowed(context)
         toCheck = nightItemsToCheck(context, sounds.isEnabled)
-        onPauseOrDispose { }
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         blocked = !AlertNotifier.allowed(context)
@@ -1647,7 +1646,7 @@ private fun AlertsSection(
 @Composable
 internal fun TestAlertButton(sent: Boolean, content: AlertNotificationContent = BackgroundAlertPolicy.testNotification, onSent: () -> Unit) {
     val context = LocalContext.current
-    val sentText = tr("ההתראה נשלחה. נעלו את הטלפון, והיא תגיע תוך 10 שניות", "Sent. Lock the phone, and it will arrive within 10 seconds")
+    val sentText = tr("נעלו את הטלפון עכשיו. בעוד כ־10 שניות בדקו אם הגיעה התראת הבדיקה.", "Lock the phone now. In about 10 seconds, check for the test alert.")
     TextButton(onClick = { AlertNotifier(context.applicationContext).postTest(content); onSent(); ScreenReader.said(context, sentText) }) {
         Text(
             if (sent) {
@@ -1663,7 +1662,14 @@ internal fun TestAlertButton(sent: Boolean, content: AlertNotificationContent = 
 // alert with the screen off: the night row said "All set" right under the
 // warning that says so. As on the iPhone, that is one more to check.
 private fun nightItemsToCheck(context: android.content.Context, soundsOn: Boolean): Int =
-    NightAlerts.openItems(NightAlerts.batteryExempt(context), AlertNotifier.alarmsOverrideDoNotDisturb(context), soundsOn, AlertNotifier.allowed(context), AlertNotifier.emergencyWarning(context, true, false) != EmergencyChannelNotice.Warning.NoBuzz)
+    NightAlerts.openItems(
+        NightAlerts.batteryExempt(context),
+        AlertNotifier.alarmsOverrideDoNotDisturb(context),
+        soundsOn,
+        AlertNotifier.allowed(context),
+        AlertNotifier.emergencyWarning(context, true, false) != EmergencyChannelNotice.Warning.NoBuzz,
+        NightAlerts.ringerMode(context),
+    )
 
 internal fun openNotificationSettings(context: android.content.Context) {
     context.startActivity(

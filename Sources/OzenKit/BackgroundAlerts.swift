@@ -219,11 +219,20 @@ public struct LockScreenTest: Sendable, Equatable {
         armedAt = now
     }
 
+    public static var instructions: String {
+        tr("נעלו את הטלפון עכשיו. בעוד כ־10 שניות בדקו אם הגיעה התראת הבדיקה.", "Lock the phone now. In about 10 seconds, check for the test alert.")
+    }
+
+    public func deadline(at now: TimeInterval) -> TimeInterval? {
+        guard let armedAt, now >= armedAt, now - armedAt <= Self.lockWindow else { return nil }
+        return armedAt + Self.lockWindow
+    }
+
     /// How long after leaving the screen at `now` to send the test, or nil
     /// when none is waiting. Either way it is no longer armed.
     public mutating func delayOnLeaving(at now: TimeInterval) -> TimeInterval? {
         defer { armedAt = nil }
-        guard let armedAt, now >= armedAt, now - armedAt <= Self.lockWindow else { return nil }
+        guard deadline(at: now) != nil else { return nil }
         return Self.delayAfterLock
     }
 }

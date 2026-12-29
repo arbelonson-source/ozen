@@ -58,11 +58,7 @@ struct NightAlertsAccess {
         case .ephemeral: access.authorization = .ephemeral
         default: access.authorization = .authorized
         }
-        switch settings.alertSetting {
-        case .notSupported: access.alerts = .notSupported
-        case .disabled: access.alerts = .disabled
-        default: access.alerts = .enabled
-        }
+        access.alerts = settings.alertSetting == .enabled && settings.alertStyle != .none ? .enabled : .disabled
         switch settings.lockScreenSetting {
         case .notSupported: access.lockScreen = .notSupported
         case .disabled: access.lockScreen = .disabled
