@@ -315,7 +315,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             // The tokenizer is fetched from the internet on the very first
             // load. Offline at that moment is a connection problem, and
             // saying "model broken" would send the user the wrong way.
-            if !store.hasCachedTokenizer() {
+            if !store.hasCachedTokenizer(for: modelVariant) {
                 return .unavailable(EngineUnavailability(
                     kind: .modelDownloadFailed,
                     detail: "\(modelVariant): first load needs the internet once to fetch the tokenizer: \(error)",

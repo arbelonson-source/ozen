@@ -70,9 +70,13 @@ public struct WhisperModelStore: Sendable {
     /// beside the models: excluded from backup, same base folder.
     public var tokenizerBase: URL { downloadBase }
 
-    /// Whether any Whisper tokenizer has been cached yet. Without one the
-    /// first model load needs the internet, which is worth saying plainly
-    /// when it fails offline.
+    /// A first load can fail before it writes the ready marker. Check the
+    /// selected family's two files directly, even on that first attempt.
+    public func hasCachedTokenizer(for variant: String) -> Bool {
+        BackupTokenizer(variant: variant, cache: downloadBase, model: folder(for: variant))?.hasCachedFiles() == true
+    }
+
+    /// Whether any Whisper tokenizer has been cached yet.
     ///
     /// A tokenizer fetch interrupted mid-write (a dropped connection, the
     /// app backgrounded) leaves the file present but unparsable. Reporting
@@ -88,12 +92,7 @@ public struct WhisperModelStore: Sendable {
         var foundValid = false
         for name in names {
             let path = openai.appendingPathComponent(name).appendingPathComponent("tokenizer.json")
-            guard let data = try? Data(contentsOf: path) else { continue }
-            if (try? JSONSerialization.jsonObject(with: data)) != nil {
-                foundValid = true
-            } else {
-                try? FileManager.default.removeItem(at: path)
-            }
+            if BackupTokenizer.hasCachedJSON(at: path) { foundValid = true }
         }
         return foundValid
     }
