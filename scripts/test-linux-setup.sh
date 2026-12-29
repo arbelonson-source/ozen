@@ -107,6 +107,21 @@ echo v0.4.130 > "$work/src-stamped/VERSION"
 SETUP="$work/src-stamped/setup.sh" run_case ver-stamped 0 "Step 7 of 7" 11264 7.5 100
 version_is release-from-the-stamp ver-stamped v0.4.130
 cmp -s "$root/LICENSE" "$work/ver-stamped/ozen/LICENSE" || { echo "FAIL ver-stamped: packaged license missing"; fails=$((fails + 1)); }
+archive_version_case() {
+    local name="$1" src="$work/$2/server"
+    copy_server "$src"
+    if [[ $# == 4 ]]; then printf '%s\n' "$4" > "$src/VERSION"; fi
+    SETUP="$src/setup.sh" run_case "$name" 0 "Step 7 of 7" 11264 7.5 100
+    version_is "$name-version" "$name" "$3"
+}
+archive_version_case ver-source-archive ozen-0.4.128 v0.4.128
+archive_version_case ver-tagged-archive "source copies/ozen-v1.2.345" v1.2.345
+archive_version_case ver-stamp-wins ozen-0.4.129 v0.4.130 v0.4.130
+archive_version_case ver-unrelated-folder other-ozen-0.4.128 dev
+archive_version_case ver-branch-suffix ozen-0.4.128-local dev
+archive_version_case ver-nested-folder ozen-0.4.128/tools dev
+mkdir -p "$work/ozen-0.4.127/.git"
+archive_version_case ver-untracked-checkout ozen-0.4.127 dev
 copy_server "$work/src-git/server"
 git_in() { git -C "$work/src-git" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
 git_in init -q
