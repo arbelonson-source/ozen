@@ -85,7 +85,7 @@ A Bluetooth headset or hearing aid picks up sound near your ear. Ozen prefers a 
 
 **Name a speaker.** Ozen numbers unfamiliar voices from 1 in each conversation. It can mistake one person for several, especially across a room. Press and hold a finished caption and choose **Who is speaking?** to give a voice a name.
 
-Under **Settings → Saved speakers**, tap **Add speaker** to record 30 seconds. Try three or four samples under the same name in different rooms. Ozen keeps a separate voiceprint on the phone for each recording and discards the sample audio. It uses the closest matching voice, so a similar voice can still get the wrong name. Renaming a speaker updates saved conversations too.
+Under **Settings → Saved speakers**, tap **Add speaker** to record 30 seconds. Captions and sound alerts pause during each recording. Try three or four samples under the same name in different rooms. Ozen keeps a separate voiceprint on the phone for each recording and discards the sample audio. It uses the closest matching voice, so a similar voice can still get the wrong name. Renaming a speaker updates saved conversations too.
 
 In [three recorded English meetings](https://github.com/arbelonson-source/ozen/pull/1184) from the AMI corpus, the Android app assigned 93.7% of the 1.5-second speech samples to the right person. It showed five to seven voices in each meeting of four people. Results can differ with other speakers, languages and microphones.
 

@@ -395,7 +395,8 @@ screen.
 
 Open **Settings** and scroll to **Saved speakers**, or tap the list icon
 (**Settings sections**) and choose **Saved speakers**. If the reader isn’t listed, choose
-**Add speaker**. Enter a nickname and tap **Record and save (30 seconds)**.
+**Add speaker**. Captions and sound alerts pause while Ozen records the sample.
+Enter a nickname and tap **Record and save (30 seconds)**.
 Allow microphone access if asked. Once recording starts, have only the
 reader speak naturally for the full 30 seconds.
 
