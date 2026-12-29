@@ -18,9 +18,11 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
@@ -67,6 +69,32 @@ class TranscribeReadingDeviceTest {
             }
         }
         return current
+    }
+
+    @Test
+    fun stopQuestionStaysThroughProgressAndClosesWhenTheRecordingFinishes() {
+        val working = FileTranscription.Working(
+            "Talk.wav", UILanguage.English, model, FileTranscription.Working.Stage.Transcribing,
+            0.8f, null, listOf(TranscribedLine(0.0, 2.0, "Welcome")),
+        )
+        val current = show(working, scale = 1f)
+        compose.onNodeWithTag(TRANSCRIBE_CANCEL).performClick()
+        compose.onNode(isDialog()).assertExists()
+        compose.runOnIdle { current.value = working.copy(fraction = 0.95f) }
+        compose.onNode(isDialog()).assertExists()
+        compose.runOnIdle {
+            current.value = FileTranscription.Done(working.name, working.language, model, working.lines, HistorySave.Off)
+        }
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithTag(TRANSCRIBE_LINE).assertIsDisplayed()
+        compose.runOnIdle { current.value = working }
+        compose.onNodeWithTag(TRANSCRIBE_CANCEL).assertIsDisplayed().performClick()
+        compose.onNode(isDialog()).assertExists()
+        compose.runOnIdle { current.value = FileTranscription.Failed(working.name, FileTranscriptionProblem.ModelFailed) }
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.runOnIdle { current.value = working }
+        compose.onNodeWithTag(TRANSCRIBE_CANCEL).assertIsDisplayed()
+        compose.onNode(isDialog()).assertDoesNotExist()
     }
 
     @Test
