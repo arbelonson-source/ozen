@@ -1991,6 +1991,8 @@ public final class CaptionPipeline {
         endFallback()
         activeSettings?.preferredInputUID = uid
         coveredSettings?.preferredInputUID = uid
+        restartAfterRecording?.preferredInputUID = uid
+        retryAfterRecording?.settings?.preferredInputUID = uid
         do {
             try audio.selectInput(uid: uid)
             stats.inputChanges += 1
@@ -2432,7 +2434,6 @@ public final class CaptionPipeline {
         // A Siri "start captions" meanwhile would take the microphone from
         // the recording; it waits for the recording to end instead.
         isRecordingVoice = true
-        defer { isRecordingVoice = false }
         stopListeningForSounds()
         if let stream = await enrollmentCapture() {
             // A microphone that stops delivering would keep the recording
@@ -2453,14 +2454,20 @@ public final class CaptionPipeline {
             audio.stopCapture()
         }
 
+        // Cancelling the sample must not cancel the next engine's preparation.
+        // Keep the microphone reserved until the new task sees any intervening Stop.
+        await Task { @MainActor in
+            await self.finishEnrollment(wasRunning: wasRunning)
+        }.value
+        return collected
+    }
+
+    private func finishEnrollment(wasRunning: Bool) async {
         isRecordingVoice = false
         if let settings = restartAfterRecording {
             restartAfterRecording = nil
             retryAfterRecording = nil
             await restart(settings: settings)
-        } else if wasRunning {
-            retryAfterRecording = nil
-            await resume()
         } else if let held = retryAfterRecording {
             retryAfterRecording = nil
             switch held.kind {
@@ -2473,6 +2480,10 @@ public final class CaptionPipeline {
                     await start(settings: settings)
                 }
             }
+        } else if wasRunning {
+            // Restore automatically only when no later request is waiting.
+            // Stop clears earlier requests and leaves nothing paused to resume.
+            await resume()
         } else if soundsOnlyChosen {
             await openSoundsOnly(answering: false)
         } else if case .failed(let failure) = phase, retryToken != nil || homeServerRecheck != nil || comesBackWithoutTimer(failure) {
@@ -2481,7 +2492,6 @@ public final class CaptionPipeline {
         // A stop or a phrase ending during enrollment had to wait for
         // the recording. Captions or sound alerts may have resumed since.
         if releaseAfterRecording, !isSpeechBusy() { releaseSessionIfUnused() }
-        return collected
     }
 
     /// Starts capture for enrollment. Captions may never have run since the
