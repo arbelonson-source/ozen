@@ -1123,7 +1123,7 @@ public struct TranscriptHistoryStore: Sendable {
             guard let name else { return "" }
             let key = Array(name.utf8)
             if let known = seen[key] { return known }
-            let made = TranscriptHistoryStore.normalizedForSearch(name)
+            let made = TranscriptSessionSummary.isGenericLabel(name) ? "" : TranscriptHistoryStore.normalizedForSearch(name)
             seen[key] = made
             return made
         }
@@ -1274,6 +1274,10 @@ public struct TranscriptHistoryStore: Sendable {
     /// "sha'alti", I asked). A word of two letters is left as it is.
     struct SearchWord {
         let forms: [String]
+        let asTyped: String
+        private let shortened: [String]
+        private let allowTypedPrefix: Bool
+        var hasVariants: Bool { forms.count > 1 || !shortened.isEmpty }
 
         /// Longest first, so a two-letter stack is tried whole before its
         /// first letter alone is tried on top of it.
@@ -1283,12 +1287,21 @@ public struct TranscriptHistoryStore: Sendable {
         ]
 
         init(_ word: String) {
-            var forms = [word]
+            asTyped = word
+            forms = Self.expanded([word])
+            var stems: [String] = []
             for prefix in Self.attachedPrefixes where word.hasPrefix(prefix) {
                 let stem = String(word.dropFirst(prefix.count))
-                guard stem.count >= 3, !forms.contains(stem) else { continue }
-                forms.append(stem)
+                if stem.count >= 3 { stems.append(stem) }
             }
+            shortened = Self.expanded(stems)
+            // When the stem can itself take a prefix, a second prefix
+            // indicates a variant. Keep literal names with shorter stems.
+            allowTypedPrefix = !stems.contains { $0.count >= 4 }
+        }
+
+        private static func expanded(_ words: [String]) -> [String] {
+            var forms = words
             for form in forms {
                 for other in Self.lastLetterForms(of: form) where !forms.contains(other) {
                     forms.append(other)
@@ -1299,7 +1312,7 @@ public struct TranscriptHistoryStore: Sendable {
                     forms.append(other)
                 }
             }
-            self.forms = forms
+            return forms
         }
 
         /// The word with its last letter in the other form: a name that ends
@@ -1342,31 +1355,54 @@ public struct TranscriptHistoryStore: Sendable {
         }
 
         func found(in text: String) -> Bool {
-            forms.contains(where: text.contains)
+            if forms.contains(where: text.contains) { return true }
+            guard shortened.contains(where: text.contains) else { return false }
+            // A name may start with what looks like a prefix. Match a shortened
+            // form as a whole word. Longer stems also allow a different prefix
+            // on the saved word, as in "the doctor" and "to the doctor".
+            return text.split(whereSeparator: \.isWhitespace).contains { token in
+                shortened.contains { Self.matches(token, $0) }
+            }
+        }
+
+        func needsVariant(in text: String) -> Bool {
+            guard hasVariants else { return false }
+            return !text.split(whereSeparator: \.isWhitespace).contains {
+                Self.matches($0, asTyped, allowPrefix: allowTypedPrefix)
+            }
+        }
+
+        private static func matches(_ token: Substring, _ form: String, allowPrefix: Bool = true) -> Bool {
+            if token == form { return true }
+            guard allowPrefix, form.count >= 4, token.hasSuffix(form) else { return false }
+            return attachedPrefixes.contains(String(token.dropLast(form.count)))
         }
     }
 
-    private enum LineMatch { case none, partial, all }
+    private enum LineMatch: Int { case none, variantPartial, partial, variant, all }
 
     private static func lineMatch(_ words: [SearchWord], in text: String, allowPartial: Bool) -> LineMatch {
-        var hit = false
+        var typed = false
+        var variant = false
         var miss = false
         for word in words {
             if word.found(in: text) {
-                hit = true
+                if word.needsVariant(in: text) { variant = true }
+                else { typed = true }
             } else if allowPartial {
                 miss = true
             } else {
                 return .none
             }
-            if hit && miss { return .partial }
+            if typed && miss { return .partial }
         }
-        return hit ? .all : .none
+        if miss { return variant ? .variantPartial : .none }
+        return variant ? .variant : .all
     }
 
-    /// The lines of a conversation that a search for `query` found, in
-    /// order, by the words of the line and the name of who said it: those
-    /// holding every word, or when no line does, those holding any.
+    /// Lines holding every word as typed come first, followed by lines
+    /// needing a variant, in spoken order within each group. If no line
+    /// holds every word, use the same order for partial matches.
     /// Opening a search result jumps to these.
     public static func matchingSegmentIDs(in record: TranscriptSessionRecord, query: String) -> [UUID] {
         matchingSegmentIDs(in: record, query: query, isCancelled: { false }) ?? []
@@ -1378,36 +1414,44 @@ public struct TranscriptHistoryStore: Sendable {
         let words = searchWords(query)
         guard !words.isEmpty else { return [] }
         var holdingAll: [UUID] = []
+        var variants: [UUID] = []
         var holdingAny: [UUID] = []
+        var partialVariants: [UUID] = []
         var names = NormalizedNames()
         for (index, segment) in record.segments.enumerated() {
             if index % 64 == 0, isCancelled() { return nil }
             let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
-            switch lineMatch(words, in: text, allowPartial: holdingAll.isEmpty) {
+            switch lineMatch(words, in: text, allowPartial: holdingAll.isEmpty && variants.isEmpty) {
             case .all: holdingAll.append(segment.id)
+            case .variant: variants.append(segment.id)
             case .partial: holdingAny.append(segment.id)
+            case .variantPartial: partialVariants.append(segment.id)
             case .none: break
             }
         }
-        return holdingAll.isEmpty ? holdingAny : holdingAll
+        holdingAll.append(contentsOf: variants)
+        if !holdingAll.isEmpty { return holdingAll }
+        holdingAny.append(contentsOf: partialVariants)
+        return holdingAny
     }
 
     /// The first of `matchingSegmentIDs`, found without reading past it
-    /// when a line holds every word.
+    /// when a line holds every word as typed.
     public static func firstMatchingSegmentID(in record: TranscriptSessionRecord, query: String) -> UUID? {
         let words = searchWords(query)
         guard !words.isEmpty else { return nil }
-        var firstHoldingAny: UUID?
+        var best = LineMatch.none
+        var first: UUID?
         var names = NormalizedNames()
         for segment in record.segments {
             let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
-            switch lineMatch(words, in: text, allowPartial: firstHoldingAny == nil) {
-            case .all: return segment.id
-            case .partial: firstHoldingAny = segment.id
-            case .none: break
-            }
+            let match = lineMatch(words, in: text, allowPartial: best.rawValue < LineMatch.partial.rawValue)
+            guard match.rawValue > best.rawValue else { continue }
+            if match == .all { return segment.id }
+            best = match
+            first = segment.id
         }
-        return firstHoldingAny
+        return first
     }
 
     public func listSummaries() -> [TranscriptSessionSummary] {
@@ -1468,57 +1512,67 @@ public struct TranscriptHistoryStore: Sendable {
         let words = Self.searchWords(query)
         guard !words.isEmpty else { return listSummaries() }
 
+        let ranked = words.contains(where: \.hasVariants)
+        enum Rank: Int { case sameLine, acrossLines, variant }
+        typealias Hit = (summary: TranscriptSessionSummary, rank: Rank)
+        func hit(_ summary: TranscriptSessionSummary, in prepared: PreparedSearch) -> Hit {
+            var result = summary
+            let snippet = Self.matchingSnippet(for: words, in: prepared)
+            if let snippet {
+                result.preview = snippet.text
+                result.languageCode = snippet.languageCode
+            }
+            if !ranked || snippet?.asTyped == true { return (result, .sameLine) }
+            // The best preview can use a variant even when every word
+            // occurs as typed elsewhere in the conversation.
+            if words.count > 1 && !words.contains(where: { $0.needsVariant(in: prepared.words) }) {
+                return (result, .acrossLines)
+            }
+            return (result, .variant)
+        }
+
         return recordFiles()
-            .compactMap { url -> TranscriptSessionSummary? in
+            .compactMap { url -> Hit? in
                 // Fast path: the conversation's prepared search text says
                 // no, or says yes and its summary is ready.
                 if let prepared = cachedSearchText(forRecordFile: url).flatMap(Self.preparedSearch) {
                     guard words.allSatisfy({ $0.found(in: prepared.words) }) else { return nil }
-                    if var summary = cachedSummary(forRecordFile: url) {
-                        if let snippet = Self.matchingSnippet(for: words, in: prepared) {
-                            summary.preview = snippet.text
-                            summary.languageCode = snippet.languageCode
-                        }
-                        return summary
-                    }
+                    if let summary = cachedSummary(forRecordFile: url) { return hit(summary, in: prepared) }
                 }
                 // Slow path, once per conversation: read it whole and write
                 // the files that make the next search fast.
                 let read = Self.modificationDate(of: url)
                 guard let record = decodeRecord(at: url) else { return nil }
-                var summary = TranscriptSessionSummary(summarizing: record)
+                let summary = TranscriptSessionSummary(summarizing: record)
                 let text = Self.searchableText(of: record)
                 writeSummary(summary, forRecordFile: url, recordModifiedAt: read)
                 writeSearchText(text, forRecordFile: url, recordModifiedAt: read)
                 guard let prepared = Self.preparedSearch(text), words.allSatisfy({ $0.found(in: prepared.words) }) else { return nil }
-                if let snippet = Self.matchingSnippet(for: words, in: prepared) {
-                    summary.preview = snippet.text
-                    summary.languageCode = snippet.languageCode
-                }
-                return summary
+                return hit(summary, in: prepared)
             }
-            .sorted { $0.startedAt > $1.startedAt }
+            .sorted { $0.rank == $1.rank ? $0.summary.startedAt > $1.summary.startedAt : $0.rank.rawValue < $1.rank.rawValue }
+            .map { $0.summary }
     }
 
-    /// The first line (see `searchableText`) that holds every word of
-    /// the query — or, when none does, the first that holds any, matching
-    /// the same fallback `search` itself uses — as it was said, truncated
-    /// like a normal preview. Read from the prepared search text, so a
+    /// Preview the first line of the best match, as it was said and
+    /// truncated like a normal preview. Read from prepared search text so a
     /// search never reads a conversation back off disk to build it.
-    private static func matchingSnippet(for words: [SearchWord], in prepared: PreparedSearch) -> (text: String, languageCode: String?)? {
+    private static func matchingSnippet(for words: [SearchWord], in prepared: PreparedSearch) -> (text: String, languageCode: String?, asTyped: Bool)? {
         var searchable = PreparedSearch.Lines(remaining: prepared.words[...])
         var said = prepared.said
         var languages = PreparedSearch.Lines(remaining: prepared.languageText)
+        var best = LineMatch.none
         var selected: (text: Substring, language: Substring)?
         while let line = searchable.next(), let text = said.next(), let language = languages.next() {
             guard !line.isEmpty else { continue }
-            let match = lineMatch(words, in: String(line), allowPartial: selected == nil)
-            guard match != .none else { continue }
+            let match = lineMatch(words, in: String(line), allowPartial: best.rawValue < LineMatch.partial.rawValue)
+            guard match.rawValue > best.rawValue else { continue }
+            best = match
             selected = (text, language)
             if match == .all { break }
         }
         return selected.map {
-            (TranscriptSessionSummary.truncatedForPreview(String($0.text)), $0.language.isEmpty ? nil : String($0.language))
+            (TranscriptSessionSummary.truncatedForPreview(String($0.text)), $0.language.isEmpty ? nil : String($0.language), best == .all)
         }
     }
 

@@ -400,7 +400,7 @@ fun HistoryScreen(
         } else {
             val chosen = speakerFilter
             val days = remember(shown, chosen, search.isCurrent) {
-                HistoryDays.grouped(search.results(shown.summaries), now = shown.now, utcOffsetSeconds = ::localOffset)
+                HistoryDays.grouped(search.results(shown.summaries), now = shown.now, preserveOrder = searching, utcOffsetSeconds = ::localOffset)
             }
             val names = remember(shown, chosen, search.isCurrent) { search.speakers(shown.summaries) }
             val compactList = shortWindow && shown.summaries.isNotEmpty()

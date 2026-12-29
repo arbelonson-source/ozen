@@ -304,6 +304,7 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithContentDescription("The dentist said Thursday", substring = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Contains what you searched for"))
 
+        waitFor("Next match (1 of 2)")
         val next = compose.onNodeWithText("Next match (1 of 2)").assertIsDisplayed()
         assertTrue(next.getUnclippedBoundsInRoot().top <= compose.onNodeWithText("Share").getUnclippedBoundsInRoot().top)
         next.performClick()
