@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.transform
 import org.tensorflow.lite.Interpreter
 import java.nio.ByteBuffer
 
@@ -25,7 +26,10 @@ class YamnetSoundDetector(
 ) : SoundEventDetecting {
     override fun observations(audio: Flow<FloatArray>): Flow<SoundObservation> = observations(audio) {}
 
-    override fun observations(audio: Flow<FloatArray>, availability: (Boolean) -> Unit): Flow<SoundObservation> = flow {
+    override fun observations(audio: Flow<FloatArray>, availability: (Boolean) -> Unit): Flow<SoundObservation> =
+        readings(audio, availability).transform { reading -> for (observation in reading) emit(observation) }
+
+    override fun readings(audio: Flow<FloatArray>, availability: (Boolean) -> Unit): Flow<List<SoundObservation>> = flow {
         val windows = SoundWindows()
         val smokeAlarmBeat = SmokeAlarmPattern()
         val carbonMonoxideBeat = CarbonMonoxideAlarmPattern()
@@ -35,10 +39,10 @@ class YamnetSoundDetector(
             audio.collect { chunk ->
                 if (chunk.isEmpty()) supervisor.audioGap()
                 if (smokeAlarmBeat.add(chunk)) {
-                    emit(SoundObservation(SMOKE_DETECTOR, SMOKE_ALARM_BEAT_CONFIDENCE, System.currentTimeMillis() / 1_000.0))
+                    emit(listOf(SoundObservation(SMOKE_DETECTOR, SMOKE_ALARM_BEAT_CONFIDENCE, System.currentTimeMillis() / 1_000.0)))
                 }
                 if (carbonMonoxideBeat.add(chunk)) {
-                    emit(SoundObservation(CARBON_MONOXIDE_ALARM, SMOKE_ALARM_BEAT_CONFIDENCE, System.currentTimeMillis() / 1_000.0))
+                    emit(listOf(SoundObservation(CARBON_MONOXIDE_ALARM, SMOKE_ALARM_BEAT_CONFIDENCE, System.currentTimeMillis() / 1_000.0)))
                 }
                 for (window in windows.add(chunk)) {
                     val now = System.currentTimeMillis() / 1_000.0
@@ -64,7 +68,8 @@ class YamnetSoundDetector(
                         continue
                     }
                     val candidates = YamnetSounds.candidates(current.scores[0], current.indices)
-                    for (observation in SoundEventCatalog.matchingObservations(candidates, FORWARDING_CONFIDENCE, now)) emit(observation)
+                    val reading = SoundEventCatalog.matchingObservations(candidates, FORWARDING_CONFIDENCE, now)
+                    if (reading.isNotEmpty()) emit(reading)
                 }
             }
         } finally {

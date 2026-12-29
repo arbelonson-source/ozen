@@ -8,14 +8,14 @@ import OzenKit
 @Suite("Sound classifier results forwarded by the iPhone detector")
 struct SoundAnalysisObserverTests {
     private func run(minimum: Double = 0.3, _ windows: [[(identifier: String, confidence: Double)]]) async -> [SoundObservation] {
-        let (stream, continuation) = AsyncStream<SoundObservation>.makeStream()
+        let (stream, continuation) = AsyncStream<[SoundObservation]>.makeStream()
         let observer = ClassificationObserver(continuation: continuation, minimumConfidence: minimum)
         for (index, window) in windows.enumerated() {
             observer.forward(window, timestamp: Double(index) * 1.5)
         }
         continuation.finish()
         var seen: [SoundObservation] = []
-        for await observation in stream { seen.append(observation) }
+        for await reading in stream { seen += reading }
         return seen
     }
 
@@ -46,6 +46,17 @@ struct SoundAnalysisObserverTests {
         #expect(seen.map(\.identifier) == ["fire", "door_bell"])
     }
 
+    @Test("an entire reading reaches the alert policy together, still in score order")
+    func competingLabels() async {
+        let (stream, continuation) = AsyncStream<[SoundObservation]>.makeStream()
+        let observer = ClassificationObserver(continuation: continuation, minimumConfidence: 0.3)
+        observer.forward([("civil_defense_siren", 0.6), ("siren", 0.8), ("smoke_detector", 0.7)], timestamp: 10)
+        continuation.finish()
+        var readings: [[String]] = []
+        for await reading in stream { readings.append(reading.map(\.identifier)) }
+        #expect(readings == [["siren", "smoke_detector", "civil_defense_siren"]])
+    }
+
     @Test("every window is forwarded on its own, in order")
     func windowsInOrder() async {
         let seen = await run([[("door_bell", 0.9)], [("speech", 0.9)], [("knock", 0.7)]])
@@ -64,7 +75,7 @@ struct SoundAnalysisObserverTests {
 
     @Test("a failed request is noted and the stream carries on")
     func failure() {
-        let (_, continuation) = AsyncStream<SoundObservation>.makeStream()
+        let (_, continuation) = AsyncStream<[SoundObservation]>.makeStream()
         let observer = ClassificationObserver(continuation: continuation, minimumConfidence: 0.3)
         #expect(!observer.hasFailed)
         observer.request(StandInRequest(), didFailWithError: NSError(domain: "test", code: 1))
@@ -72,7 +83,7 @@ struct SoundAnalysisObserverTests {
     }
 
     private func endOfAudio(failing: Bool) -> [Bool] {
-        let (_, continuation) = AsyncStream<SoundObservation>.makeStream()
+        let (_, continuation) = AsyncStream<[SoundObservation]>.makeStream()
         let observer = ClassificationObserver(continuation: continuation, minimumConfidence: 0.3)
         if failing { observer.request(StandInRequest(), didFailWithError: NSError(domain: "test", code: 1)) }
         let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!

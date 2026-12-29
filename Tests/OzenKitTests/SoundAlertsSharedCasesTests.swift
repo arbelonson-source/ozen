@@ -14,6 +14,33 @@ struct SoundAlertsSharedCasesTests {
         (value as! NSNumber).doubleValue
     }
 
+    @Test("Only confirmed, enabled sirens compete for the siren's place in a reading")
+    @MainActor
+    func competingSirens() async throws {
+        for item in try Self.table()["competingSirens"] as! [[String: Any]] {
+            let detector = FakeSoundDetector()
+            let (pipeline, _, _) = makePipeline(soundDetector: detector)
+            defer { pipeline.stop() }
+            var announced: [String] = []
+            pipeline.onSoundAlert = { announced.append($0.event.identifier) }
+            var settings = AppSettings.default
+            settings.soundAlerts = SoundAlertPreferences(mutedIdentifiers: Set(item["muted"] as! [String]))
+            await pipeline.start(settings: settings)
+            for (index, key) in ["first", "second"].enumerated() {
+                let labels = (item[key] as! [[Any]]).map { (identifier: $0[0] as! String, confidence: Self.number($0[1])) }
+                detector.pushReading(SoundEventCatalog.matchingObservations(from: labels, minimumConfidence: 0.3, timestamp: 100 + Double(index)))
+            }
+            let note = item["note"] as! String
+            let recorded = item["recorded"] as! Int
+            let expected = item["announced"] as! [String]
+            try #require(await eventually { pipeline.soundAlerts.count == recorded }, "\(note)")
+            #expect(announced == expected, "\(note)")
+            #expect(pipeline.screenSoundAlert?.event.identifier == expected.first, "\(note)")
+            #expect(pipeline.bannerSoundAlert?.event.identifier == expected.first, "\(note)")
+            #expect(pipeline.screenSoundAlert?.timestamp == 101, "\(note)")
+        }
+    }
+
     @Test("the catalog lists the same sounds in the same order, with the same importance, cooldown, picture and names")
     func catalog() throws {
         let table = try Self.table()

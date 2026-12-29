@@ -267,11 +267,40 @@ public protocol SoundEventDetecting: Sendable {
     /// and true again once one has worked for a while. A detector that
     /// can't fail need not override it.
     func observations(audio: AsyncStream<[Float]>, availability: @escaping @Sendable (Bool) -> Void) -> AsyncStream<SoundObservation>
+
+    /// Keep competing labels together until each has passed the user's alert policy.
+    func readings(audio: AsyncStream<[Float]>, availability: @escaping @Sendable (Bool) -> Void) -> AsyncStream<[SoundObservation]>
 }
 
 public extension SoundEventDetecting {
     func observations(audio: AsyncStream<[Float]>, availability: @escaping @Sendable (Bool) -> Void) -> AsyncStream<SoundObservation> {
         observations(audio: audio)
+    }
+
+    func readings(audio: AsyncStream<[Float]>, availability: @escaping @Sendable (Bool) -> Void) -> AsyncStream<[SoundObservation]> {
+        let source = observations(audio: audio, availability: availability)
+        return AsyncStream { continuation in
+            let task = Task {
+                for await observation in source { continuation.yield([observation]) }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
+/// Individual scores remain available to callers that measure the classifier itself.
+public extension AsyncStream where Element == [SoundObservation] {
+    func individualObservations() -> AsyncStream<SoundObservation> {
+        AsyncStream<SoundObservation> { continuation in
+            let task = Task {
+                for await reading in self {
+                    for observation in reading { continuation.yield(observation) }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 }
 

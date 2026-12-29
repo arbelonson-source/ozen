@@ -1458,7 +1458,7 @@ class CaptionPipeline(
         (engine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.taggedOutputs[1]
-        val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
+        val soundObservations = soundDetector?.readings(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
 
         if (!awaitsConnection) publishListening()
 
@@ -1469,9 +1469,7 @@ class CaptionPipeline(
         if (soundObservations != null) {
             statsData.soundDetectionRunning = true
             soundTask = scope.launch {
-                soundObservations.takeWhile { runID == run }.collect { observation ->
-                    handleSoundObservation(observation)
-                }
+                soundObservations.takeWhile { runID == run }.collect { handleSoundReading(it) }
                 // The classifier's flow can end on its own (the request
                 // failed); captions carry on, but diagnostics should say
                 // sound alerts are off rather than let them look armed.
@@ -2180,23 +2178,35 @@ class CaptionPipeline(
 
     private var readingSoundAlerts: List<SoundAlert> = emptyList()
 
-    private fun handleSoundObservation(observation: SoundObservation) {
+    private fun handleSoundReading(reading: List<SoundObservation>) {
+        val alerts = reading.mapNotNullTo(ArrayList(), ::evaluateSound)
+        // Only an independently confirmed siren can take a siren's place.
+        // Leave a simultaneous smoke alarm or other sound in its own slot.
+        val air = alerts.indexOfFirst { it.event.identifier == "civil_defense_siren" }
+        if (air > 0) {
+            val ordinary = alerts.indexOfFirst { SoundEventCatalog.alertKey(it.event) == "siren" }
+            if (ordinary in 0 until air) java.util.Collections.swap(alerts, ordinary, air)
+        }
+        alerts.forEach(::presentSound)
+    }
+
+    private fun evaluateSound(observation: SoundObservation): SoundAlert? {
         // Judged by when the classifier produced the reading, not when it
         // got here, and dropped before the policy, so the phone's own buzz
         // doesn't start a cooldown that would hide a real ring right after.
         if (observation.timestamp >= soundsIgnoredFrom && observation.timestamp < soundsIgnoredUntil &&
             SoundEventCatalog.vibrationLookalikes.contains(observation.identifier)
         ) {
-            return
+            return null
         }
         soundNearMisses.record(observation, soundPolicy.requiredConfidence(observation.identifier))
-        val alert = soundPolicy.evaluate(observation) ?: return
+        return soundPolicy.evaluate(observation)
+    }
+
+    private fun presentSound(alert: SoundAlert) {
         soundAlerts = soundAlerts + alert
-        // A reading comes most important first, then surest: a later label
-        // of it as urgent as one already taken is still the less likely
-        // one, but only when it can be the same sound; another sound is its
-        // own alert, announced without taking the screen from the one
-        // above it.
+        // Announce only the preferred label for one sound. A different
+        // sound still gets its own cue without displacing the banner.
         if (readingSoundAlerts.firstOrNull()?.timestamp != alert.timestamp) readingSoundAlerts = emptyList()
         val weakerInSameReading = readingSoundAlerts.any {
             it.event.importance >= alert.event.importance &&
@@ -5672,11 +5682,9 @@ class CaptionPipeline(
         fanOut = fan
         isListeningForSoundsOnly = true
         statsData.soundDetectionRunning = true
-        val observations = detector.observations(whileSoundAlertsAreOn(fan.outputs[0]), soundAvailabilityReporter())
+        val readings = detector.readings(whileSoundAlertsAreOn(fan.outputs[0]), soundAvailabilityReporter())
         soundTask = scope.launch {
-            observations.takeWhile { runID == run }.collect { observation ->
-                handleSoundObservation(observation)
-            }
+            readings.takeWhile { runID == run }.collect { handleSoundReading(it) }
             // Stopped on purpose, the stop already said so; a task stopped
             // for a voice sample woke late enough to call the next one's
             // sounds off.
