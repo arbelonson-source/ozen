@@ -16,8 +16,10 @@ public struct WhisperModelStore: Sendable {
     public static let repository = "argmaxinc/whisperkit-coreml"
 
     public let downloadBase: URL
+    public let cellularPolicy: CellularDownloadPolicy
 
-    public init(downloadBase: URL? = nil) {
+    public init(downloadBase: URL? = nil, cellularPolicy: CellularDownloadPolicy = .shared) {
+        self.cellularPolicy = cellularPolicy
         if let downloadBase {
             self.downloadBase = downloadBase
         } else {
@@ -178,17 +180,22 @@ public struct WhisperModelStore: Sendable {
     /// Prepare the same tokenizer the engine will use on its first offline
     /// start. Loading the entire model here would compete with live captions.
     public func prepareBackup(
-        variant: String, allowCellular: Bool, progress: @escaping @Sendable (Double) -> Void
+        variant: String, allowCellular: Bool, since mark: Int? = nil,
+        progress: @escaping @Sendable (Double) -> Void
     ) async throws {
+        let mark = mark ?? cellularPolicy.mark
         guard let tokenizer = BackupTokenizer(variant: variant, cache: downloadBase, model: folder(for: variant)) else {
             throw CocoaError(.fileReadUnknown)
         }
         if !isInstalled(variant) {
-            _ = try await download(variant: variant, allowCellular: allowCellular) { progress($0 * 0.99) }
+            _ = try await download(variant: variant, allowCellular: allowCellular, since: mark) { progress($0 * 0.99) }
         }
         try Task.checkCancellation()
         if !tokenizer.ready {
-            try await GuardedDownload.run(allowCellular: allowCellular, network: { PathConditionStream.make() }) { [self] in
+            try await GuardedDownload.run(
+                allowCellular: allowCellular, policy: cellularPolicy, since: mark,
+                network: { PathConditionStream.make() }
+            ) { [self] in
                 guard let family = ModelVariant.allCases.first(where: { $0.description == tokenizer.family }) else {
                     throw CocoaError(.fileReadUnknown)
                 }
@@ -258,6 +265,9 @@ public struct WhisperModelStore: Sendable {
     /// download still running when captions start again is joined, not
     /// raced, and the second caller hears its progress too.
     ///
+    /// `since` is the `cellularPolicy` mark from when `allowCellular` was
+    /// decided: mobile data turned off after that takes the permission back.
+    ///
     /// Without `allowCellular`, Wi-Fi dropping part-way stops the download
     /// instead of moving it onto the phone plan. A watch on the connection
     /// cancels it (`GuardedDownload`): this throws `CellularDownloadStopped`
@@ -271,18 +281,21 @@ public struct WhisperModelStore: Sendable {
     public func download(
         variant: String,
         allowCellular: Bool = true,
+        since mark: Int? = nil,
         owner: (any Hashable & Sendable)? = nil,
         checking: @escaping @Sendable () -> Void = {},
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
-        try await DownloadCoordinator.shared.run(for: folder(for: variant), owner: owner, progress: progress, checking: checking) { [self] report, reportChecking in
-            try await performDownload(variant: variant, allowCellular: allowCellular, checking: reportChecking, progress: report)
+        let mark = mark ?? cellularPolicy.mark
+        return try await DownloadCoordinator.shared.run(for: folder(for: variant), owner: owner, progress: progress, checking: checking) { [self] report, reportChecking in
+            try await performDownload(variant: variant, allowCellular: allowCellular, since: mark, checking: reportChecking, progress: report)
         }
     }
 
     private func performDownload(
         variant: String,
         allowCellular: Bool,
+        since mark: Int,
         checking: @escaping @Sendable () -> Void,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
@@ -299,6 +312,8 @@ public struct WhisperModelStore: Sendable {
             let meter = HubDownloadMeter(modelsRoot: modelsRoot, variant: variant)
             folder = try await GuardedDownload.run(
                 allowCellular: allowCellular,
+                policy: cellularPolicy,
+                since: mark,
                 network: { PathConditionStream.make() }
             ) {
                 try await WhisperKit.download(
@@ -319,9 +334,12 @@ public struct WhisperModelStore: Sendable {
             // download's share of the bar stops just short of full.
             _ = try await GuardedDownload.run(
                 allowCellular: allowCellular,
+                policy: cellularPolicy,
+                since: mark,
                 network: { PathConditionStream.make() }
             ) {
-                try await ReleaseModelDownloader(fetcher: URLSessionReleaseFileFetcher(allowsCellular: allowCellular))
+                let stillAllowed = allowCellular && !cellularPolicy.isRevoked(since: mark)
+                return try await ReleaseModelDownloader(fetcher: URLSessionReleaseFileFetcher(allowsCellular: stillAllowed))
                     .download(tag: tag, into: release, checking: checking) { progress($0 * 0.95) }
             }
             // The compile moves the bar on, one package at a time, rather

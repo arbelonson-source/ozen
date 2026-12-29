@@ -26,6 +26,25 @@ struct LiveCaptionViewModelTests {
         )
     }
 
+    @Test("only turning cellular downloads off takes permission back from running downloads")
+    func turningCellularDownloadsOffRevokes() {
+        let policy = CellularDownloadPolicy()
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-policy-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: temporaryStore(), pipeline: fakePipeline(),
+            modelStore: WhisperModelStore(downloadBase: base, cellularPolicy: policy)
+        )
+        viewModel.allowCellularModelDownload = false
+        #expect(policy.mark == 0)
+        viewModel.allowCellularModelDownload = true
+        viewModel.allowCellularModelDownload = true
+        #expect(policy.mark == 0)
+        viewModel.allowCellularModelDownload = false
+        viewModel.allowCellularModelDownload = false
+        #expect(policy.mark == 1)
+    }
+
     @Test("backup readiness follows the offered model's tokenizer even after relaunch")
     func backupNeedsMatchingTokenizer() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-backup-\(UUID())")
