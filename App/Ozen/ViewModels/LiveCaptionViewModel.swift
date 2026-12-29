@@ -1356,7 +1356,9 @@ public final class LiveCaptionViewModel {
         while synthesizer.isBusy, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(150))
         }
+        let generation = speechPause.generation
         try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
+        if !synthesizer.isBusy { SpeakingOutputRoute.finishSpeaking(generation: generation) }
     }
 
     public func requestMicrophonePermission() async -> AudioPermission {
@@ -2854,6 +2856,7 @@ public final class LiveCaptionViewModel {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
             guard let self else { return }
+            if self.synthesizer?.isBusy != true { SpeakingOutputRoute.finishSpeaking(generation: generation) }
             let resume = self.speechPause.shouldResume(
                 generation: generation,
                 synthesizerBusy: self.synthesizer?.isBusy ?? false,
@@ -2869,7 +2872,9 @@ public final class LiveCaptionViewModel {
     private func releaseSessionAfterSpeaking(generation: Int) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
-            guard let self, self.speechPause.shouldReleaseSession(
+            guard let self else { return }
+            if self.synthesizer?.isBusy != true { SpeakingOutputRoute.finishSpeaking(generation: generation) }
+            guard self.speechPause.shouldReleaseSession(
                 generation: generation,
                 synthesizerBusy: self.synthesizer?.isBusy ?? false,
                 phase: self.pipeline.phase,

@@ -36,3 +36,79 @@ public enum SpeakingRoute {
         tr("כדי לתקן, נתקו את האוזניות או מכשיר השמיעה.", "To fix this, disconnect the headset or hearing aid.")
     }
 }
+
+@MainActor
+public final class ReplySpeakerOverride {
+    public enum Port: Equatable, Sendable { case speaker, system }
+
+    public var requested: Bool { chosenFor != nil }
+    public var pending: Bool { accepted != nil }
+
+    public func cancelPendingChoice() {
+        guard pending else { return }
+        chosenFor = nil
+        accepted = nil
+    }
+
+    private var chosenFor: Set<String>?
+    public var isOverriding: Bool { generation != nil && applied }
+
+    private var generation: Int?
+    private var applied = false
+    private var accepted: (@MainActor () -> Void)?
+    private let change: @MainActor (Port) -> Bool
+
+    public init(change: @escaping @MainActor (Port) -> Bool) {
+        self.change = change
+    }
+
+    public func choose(outputs: Set<String>, whenAccepted: @escaping @MainActor () -> Void) {
+        chosenFor = outputs
+        accepted = whenAccepted
+        if generation != nil { apply() }
+    }
+
+    public func begin(generation: Int) {
+        self.generation = generation
+        if requested { apply() } else { restore() }
+    }
+
+    public func end(generation: Int) {
+        guard self.generation == generation else { return }
+        self.generation = nil
+        restore()
+    }
+
+    public func restoreIfIdle() {
+        if generation == nil { restore() }
+    }
+
+    public func routeChanged(devicesChanged: Bool, outputs: Set<String>, onSpeaker: Bool) {
+        guard requested || applied else { return }
+        // A change made in the route picker may leave the same hardware attached.
+        let moved = !outputs.isEmpty && (applied ? !onSpeaker : outputs != chosenFor)
+        guard devicesChanged || moved else { return }
+        chosenFor = nil
+        accepted = nil
+        if onSpeaker { restore() } else { applied = false }
+    }
+
+    private func apply() {
+        guard applied || change(.speaker) else {
+            chosenFor = nil
+            accepted = nil
+            return
+        }
+        applied = true
+        guard requested else { return restore() }
+        let announce = accepted
+        accepted = nil
+        announce?()
+    }
+
+    private func restore() {
+        guard applied else { return }
+        applied = false
+        if !change(.system) { applied = true }
+    }
+}

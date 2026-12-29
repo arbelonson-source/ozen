@@ -127,6 +127,7 @@ public final class AVAudioInputManager: AudioCapturing {
         // Set after the wait, not before: another caller (a voice recording
         // started from Settings) can prepare the session meanwhile, and the
         // input chosen below must be this caller's own.
+        SpeakingOutputRoute.restoreIfIdle()
         self.preferredInputUID = preferredInputUID
         sessionPrepared = true
         refreshAvailableInputs()
@@ -563,10 +564,16 @@ public final class AVAudioInputManager: AudioCapturing {
                 // microphone to the phone's own and raise the
                 // "microphone disconnected" notice.
                 if !self.released {
-                    if (try? self.applySelection()) == nil {
-                        self.reapplySelectionSoon()
+                    // The speaker can temporarily put input on the phone.
+                    // Avoid asking the system to keep that microphone.
+                    if !SpeakingOutputRoute.isOverridingSpeaker {
+                        if (try? self.applySelection()) == nil {
+                            self.reapplySelectionSoon()
+                        }
+                        self.showInputInUse()
+                    } else if self.activeTap != nil {
+                        self.showInputInUse()
                     }
-                    self.showInputInUse()
                 }
                 self.onInputsChanged?()
             }

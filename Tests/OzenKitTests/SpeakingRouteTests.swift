@@ -65,3 +65,144 @@ struct SpeakingRouteScreenReaderTests {
     }
 }
 
+@Suite("Routing spoken replies without changing the microphone between replies")
+@MainActor
+struct ReplySpeakerOverrideTests {
+    @Test func theButtonWaitsForSpeechAndOnlyTheOwnedOverrideIsCleared() {
+        var ports: [ReplySpeakerOverride.Port] = []
+        var announcements = 0
+        let route = ReplySpeakerOverride { ports.append($0); return true }
+        route.begin(generation: 1)
+        route.end(generation: 1)
+        route.choose(outputs: ["wired"]) { announcements += 1 }
+        #expect(ports.isEmpty)
+        #expect(announcements == 0)
+        #expect(route.pending)
+        route.begin(generation: 2)
+        #expect(!route.pending)
+        #expect(ports == [.speaker])
+        #expect(announcements == 1)
+        route.end(generation: 2)
+        route.end(generation: 2)
+        #expect(ports == [.speaker, .system])
+        #expect(route.requested)
+        route.begin(generation: 3)
+        route.end(generation: 3)
+        #expect(ports == [.speaker, .system, .speaker, .system])
+        #expect(announcements == 1)
+    }
+
+    @Test func aPendingChoiceCanBeUndoneBeforePlay() {
+        let route = ReplySpeakerOverride { _ in Issue.record("The choice was undone"); return false }
+        route.choose(outputs: ["wired"]) { Issue.record("No announcement before Play") }
+        #expect(route.pending)
+        route.cancelPendingChoice()
+        route.begin(generation: 1)
+        route.end(generation: 1)
+        #expect(!route.requested)
+        #expect(!route.pending)
+    }
+
+    @Test func stoppingTheOldReplyCannotChangeTheReplacement() {
+        var ports: [ReplySpeakerOverride.Port] = []
+        let route = ReplySpeakerOverride { ports.append($0); return true }
+        route.begin(generation: 1)
+        route.choose(outputs: ["wired"]) {}
+        route.begin(generation: 2)
+        route.end(generation: 1)
+        route.restoreIfIdle()
+        #expect(ports == [.speaker])
+        #expect(route.isOverriding)
+        route.end(generation: 2)
+        #expect(ports == [.speaker, .system])
+        #expect(!route.isOverriding)
+    }
+
+    @Test func aDeviceChangeRevokesPendingAndActiveRequests() {
+        var ports: [ReplySpeakerOverride.Port] = []
+        let route = ReplySpeakerOverride { ports.append($0); return true }
+        route.choose(outputs: ["wired"]) { Issue.record("The device changed before speech") }
+        route.routeChanged(devicesChanged: true, outputs: ["other"], onSpeaker: false)
+        route.begin(generation: 1)
+        #expect(ports.isEmpty)
+        route.choose(outputs: ["wired"]) {}
+        route.routeChanged(devicesChanged: true, outputs: ["phone"], onSpeaker: true)
+        route.end(generation: 1)
+        route.begin(generation: 2)
+        route.end(generation: 2)
+        #expect(ports == [.speaker, .system])
+        #expect(!route.requested)
+    }
+
+    @Test func returningToTheSameHeadphonesDoesNotRestoreAnIdleSpeakerRequest() {
+        var ports: [ReplySpeakerOverride.Port] = []
+        let route = ReplySpeakerOverride { ports.append($0); return true }
+        route.choose(outputs: ["wired"]) { Issue.record("Output was changed before Play") }
+        route.routeChanged(devicesChanged: false, outputs: ["phone"], onSpeaker: true)
+        route.routeChanged(devicesChanged: false, outputs: ["wired"], onSpeaker: false)
+        route.begin(generation: 1)
+        route.end(generation: 1)
+        #expect(!route.requested)
+        #expect(ports.isEmpty)
+    }
+
+    @Test func aDifferentOutputBetweenRepliesCancelsTheSpeakerChoice() {
+        var ports: [ReplySpeakerOverride.Port] = []
+        let route = ReplySpeakerOverride { ports.append($0); return true }
+        route.choose(outputs: ["wired"]) {}
+        route.begin(generation: 1)
+        route.end(generation: 1)
+        route.routeChanged(devicesChanged: false, outputs: ["wired"], onSpeaker: false)
+        #expect(route.requested)
+        route.routeChanged(devicesChanged: false, outputs: ["hearing"], onSpeaker: false)
+        route.begin(generation: 2)
+        route.end(generation: 2)
+        #expect(!route.requested)
+        #expect(ports == [.speaker, .system])
+    }
+
+    @Test func aNewOutputChosenDuringSpeechIsLeftAlone() {
+        var ports: [ReplySpeakerOverride.Port] = []
+        let route = ReplySpeakerOverride { ports.append($0); return true }
+        route.choose(outputs: ["wired"]) {}
+        route.begin(generation: 1)
+        route.routeChanged(devicesChanged: false, outputs: ["phone"], onSpeaker: true)
+        #expect(route.isOverriding)
+        route.routeChanged(devicesChanged: false, outputs: ["other"], onSpeaker: false)
+        route.end(generation: 1)
+        route.begin(generation: 2)
+        route.end(generation: 2)
+        #expect(ports == [.speaker])
+        #expect(!route.requested)
+    }
+
+    @Test func aRefusedOverrideNeverAnnouncesSuccessOrClearsAnotherRoute() {
+        var ports: [ReplySpeakerOverride.Port] = []
+        let route = ReplySpeakerOverride { ports.append($0); return false }
+        route.choose(outputs: ["wired"]) { Issue.record("The phone refused the speaker") }
+        route.begin(generation: 1)
+        route.end(generation: 1)
+        route.begin(generation: 2)
+        route.end(generation: 2)
+        #expect(ports == [.speaker])
+        #expect(!route.requested)
+    }
+
+    @Test func aFailedReleaseGetsAnotherChanceBeforeRecording() {
+        var resets = 0
+        let route = ReplySpeakerOverride { port in
+            if port == .speaker { return true }
+            resets += 1
+            return resets > 1
+        }
+        route.choose(outputs: ["wired"]) {}
+        route.begin(generation: 1)
+        route.restoreIfIdle()
+        #expect(resets == 0)
+        route.end(generation: 1)
+        #expect(resets == 1)
+        route.restoreIfIdle()
+        route.restoreIfIdle()
+        #expect(resets == 2)
+    }
+}

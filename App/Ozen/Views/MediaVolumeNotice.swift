@@ -42,6 +42,7 @@ private struct SystemVolumeSlider: UIViewRepresentable {
 
 struct SpeakingRouteNotice: View {
     let notice: String
+    let pending: Bool
     let useSpeaker: () -> Void
 
     var body: some View {
@@ -51,10 +52,18 @@ struct SpeakingRouteNotice: View {
                 .foregroundStyle(.readable(.orange))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("speakingRouteNotice")
-            Button(SpeakingRoute.speakerButton, action: useSpeaker)
+            Button(action: useSpeaker) {
+                HStack {
+                    Image(systemName: pending ? "checkmark.circle.fill" : "circle")
+                        .accessibilityHidden(true)
+                    Text(SpeakingRoute.speakerButton)
+                }
                 .font(.subheadline.weight(.semibold))
                 .frame(minHeight: 44)
-                .accessibilityIdentifier("useSpeakerButton")
+                .contentShape(Rectangle())
+            }
+            .accessibilityAddTraits(pending ? .isSelected : [])
+            .accessibilityIdentifier("useSpeakerButton")
         }
     }
 }
