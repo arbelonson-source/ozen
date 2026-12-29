@@ -612,6 +612,11 @@ extension TranscriptSessionSummary {
     }
 }
 
+/// Shared by every copy of one store, and read or written under its lock.
+private final class TranscriptExpiryStatus: @unchecked Sendable {
+    var failed = false
+}
+
 /// An atomic replace of one file by another.
 private func moveOverFile(_ from: String, _ to: String) -> Bool {
     rename(from, to) == 0
@@ -636,6 +641,15 @@ public struct TranscriptHistoryStore: Sendable {
     private let encodedLines = TranscriptEncodedLines()
     private let searchLines = TranscriptSearchLines()
     private let lock: NSRecursiveLock
+    private let expiryStatus = TranscriptExpiryStatus()
+
+    /// Whether the last automatic deletion could not remove what had
+    /// expired. Kept in memory only.
+    public var lastAutomaticExpiryFailed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return expiryStatus.failed
+    }
 
     /// Test-only: runs between an edit's read of a conversation file and its
     /// write, to let a test land another writer in that gap.
@@ -1854,11 +1868,13 @@ public struct TranscriptHistoryStore: Sendable {
                 log("could not prepare journal cleanup")
                 guard PendingCaptionRemovals.clean(Array(targets.values), in: journal, checkOnly: true) else {
                     log("journal cleanup blocked expiry")
+                    if !onlyDamaged { expiryStatus.failed = !expired.isEmpty }
                     return (0, [])
                 }
             }
         }
         var removed: [PendingCaptionRemovals.Target] = []
+        var failed = false
         for file in expired {
             let url = file.url
             do {
@@ -1873,9 +1889,12 @@ public struct TranscriptHistoryStore: Sendable {
                 memory.forget(url)
                 removeCaches(forRecordFile: url)
             } catch {
+                failed = true
                 log("delete failed: \(url.lastPathComponent)")
             }
         }
+        // A sweep of damaged files alone says nothing about expired conversations.
+        if !onlyDamaged { expiryStatus.failed = failed }
         pending?.finish(deleted: removed, log: log)
         return (deleted, deletedIDs)
     }
@@ -1933,6 +1952,7 @@ public struct TranscriptHistoryStore: Sendable {
                 removeCache(summariesURL.appendingPathComponent(name))
             }
         }
+        expiryStatus.failed = false
     }
 
     /// Bytes used by conversations and their summaries.

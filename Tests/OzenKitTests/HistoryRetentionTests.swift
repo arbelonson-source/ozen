@@ -204,6 +204,7 @@ struct HistoryRetentionTests {
         let before = journal.entries().map(\.text)
         let deleted = store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal)
         #expect(deleted == 1)
+        #expect(!store.lastAutomaticExpiryFailed)
         #expect(store.load(id: old.id) == nil)
         #expect(store.load(id: live.id) != nil)
         #expect(store.load(id: recent.id) != nil)
@@ -244,6 +245,17 @@ struct HistoryRetentionTests {
         #expect(journal.entries().map(\.text) == before)
         for marker in markers { #expect(try Data(contentsOf: marker) == Data("not json".utf8)) }
         #expect(logged.contains("journal cleanup blocked expiry") == markOld)
+        _ = store.listSummaries()
+        #expect(store.lastAutomaticExpiryFailed == markOld)
+
+        if refuseRewrite {
+            try store.deleteAll()
+        } else {
+            for marker in markers { try FileManager.default.removeItem(at: marker.deletingLastPathComponent()) }
+            _ = store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal)
+            #expect(store.load(id: old.id) == nil)
+        }
+        #expect(!store.lastAutomaticExpiryFailed)
     }
 
     @Test("the writer says which conversations it deleted")

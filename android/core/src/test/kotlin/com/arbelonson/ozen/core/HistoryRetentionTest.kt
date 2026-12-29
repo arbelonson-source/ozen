@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -225,9 +226,30 @@ class HistoryRetentionTest {
             val after = journal.entries().map { it.text }
             assertEquals(if (journalBlocked || alternateBlocked) before else before - "  line (1): old", after)
             assertEquals("not json", marker.readText())
+            assertEquals(blocked, store.expiryFailed)
+            assertEquals(blocked, store.historyForDisplay("", setOf(live.id)).expiryFailed)
             if (alternateBlocked) {
                 assertEquals("not json", alternateMarker.readText())
                 assertEquals(blocked, "journal cleanup blocked expiry" in logged)
+                if (blocked) {
+                    assertFailsWith<java.io.IOException> { store.delete(old.id, journal, NOW) {} }
+                    assertEquals(0, store.deleteUnreadable(NOW - 30 * DAY))
+                    store.listSummaries()
+                    assertNotNull(store.load(old.id))
+                    assertTrue(store.expiryFailed)
+                    if (journalBlocked) {
+                        store.deleteAll()
+                    } else {
+                        assertTrue(alternateMarker.delete())
+                        assertTrue(alternate.delete())
+                        assertTrue(marker.delete())
+                        assertTrue(queue.delete())
+                        assertEquals(1, store.deleteConversations(NOW - 30 * DAY, setOf(live.id), journal))
+                    }
+                    assertNull(store.load(old.id))
+                    assertFalse(store.expiryFailed)
+                    assertFalse(store.historyForDisplay("", setOf(live.id)).expiryFailed)
+                }
             } else if (journalBlocked) {
                 assertTrue(alternate.isFile)
                 assertTrue(marker.delete())

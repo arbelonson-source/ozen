@@ -16,6 +16,7 @@ struct HistoryView: View {
     @State private var damagedDates: [TimeInterval]?
     @State private var totalSize: Int64 = 0
     @State private var hasPendingAudioDeletion = false
+    @State private var automaticExpiryFailed = false
     @State private var loadGeneration = 0
     @State private var confirmingDeleteAll = false
     /// A shorter keep-for choice that would delete conversations already
@@ -105,6 +106,29 @@ struct HistoryView: View {
             retentionRow.disabled(damagedDates == nil)
         } footer: {
             Text(Self.savingFooter(saving: viewModel.saveHistory, size: ModelManagerView.format(bytes: totalSize), retention: viewModel.historyRetention))
+        }
+    }
+
+    /// Its own section, so the saving section's disclosure can't hide it.
+    /// With deletion set to never, no sweep runs to clear an old failure.
+    @ViewBuilder
+    private var expiryFailureSection: some View {
+        if automaticExpiryFailed, viewModel.historyRetention != .forever {
+            Section {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tr("המחיקה נכשלה", "Deletion failed"))
+                            .font(.body.weight(.medium))
+                        Text(tr("מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.", "What wasn’t deleted is still saved on the phone. You can try again."))
+                            .font(.footnote)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .foregroundStyle(.readable(.red))
+                .accessibilityElement(children: .combine)
+            }
         }
     }
 
@@ -407,6 +431,7 @@ struct HistoryView: View {
                 speakerFilterSection
                 if search.showsAll {
                     historyActions
+                    expiryFailureSection
                     savingSection
                     onThisDaySection
                 }
@@ -597,16 +622,18 @@ struct HistoryView: View {
         let text = search.query
         let protected = viewModel.protectedHistoryIDs
         let problemAudio = viewModel.problemAudio
-        let (listing, size, pendingAudio) = await Task.detached(priority: .userInitiated) {
+        let (listing, size, pendingAudio, expiryFailed) = await Task.detached(priority: .userInitiated) {
             let listing = store.historyForDisplay(query: text, protecting: protected)
             let pending = text.isEmpty && listing.summaries.isEmpty && problemAudio?.hasPendingDeletion() == true
-            return (listing, text.isEmpty ? store.totalSizeOnDisk() : 0, pending)
+            let expiryFailed = store.lastAutomaticExpiryFailed
+            return (listing, text.isEmpty ? store.totalSizeOnDisk() : 0, pending, expiryFailed)
         }.value
         // A newer search may have finished first; only the current one wins.
         guard !Task.isCancelled, generation == loadGeneration, text == search.query else { return }
         loadedQuery = text
         sessions = listing.summaries
         hasPendingAudioDeletion = pendingAudio
+        automaticExpiryFailed = expiryFailed
         damagedDates = listing.damagedDates
         unreadable = listing.unreadable
         totalSize = size

@@ -710,6 +710,11 @@ class TranscriptHistoryStore(
 
     private val sweepPending = AtomicBoolean(!sweepsOnOpen)
 
+    private var lastExpiryFailed = false
+
+    /** Whether automatic deletion last left behind something it should have removed. */
+    internal val expiryFailed: Boolean get() = synchronized(lock) { lastExpiryFailed }
+
     init {
         if (sweepsOnOpen) sweepStrayTemporaries()
     }
@@ -1533,7 +1538,7 @@ class TranscriptHistoryStore(
     }
 
     /** A search has no retention scan. Only a full listing can report zero damaged files. */
-    data class Listing(val summaries: List<TranscriptSessionSummary>, val damagedDates: List<Double>?, val unreadable: Int)
+    data class Listing(val summaries: List<TranscriptSessionSummary>, val damagedDates: List<Double>?, val unreadable: Int, val expiryFailed: Boolean = false)
 
     fun historyForDisplay(query: String, protecting: Set<UUID>): Listing {
         if (query.isNotBlank()) return Listing(search(query), null, 0)
@@ -1542,6 +1547,7 @@ class TranscriptHistoryStore(
             files.mapNotNull { it.summary }.sortedByDescending { it.startedAt },
             files.mapNotNull { it.modified },
             files.count { it.id != null && it.summary == null },
+            expiryFailed,
         )
     }
 
@@ -1574,12 +1580,14 @@ class TranscriptHistoryStore(
                 log("could not prepare journal cleanup")
                 if (!PendingCaptionRemovals.clean(targets.values, journal, checkOnly = true)) {
                     log("journal cleanup blocked expiry")
+                    if (!onlyDamaged) lastExpiryFailed = expired.isNotEmpty()
                     return@synchronized 0
                 }
                 null
             }
         }
         val removed = mutableListOf<PendingCaptionRemovals.Target>()
+        var failed = false
         for (entry in expired) {
             val file = entry.file
             try {
@@ -1592,9 +1600,12 @@ class TranscriptHistoryStore(
                 }
                 removeCaches(file)
             } catch (_: Exception) {
+                failed = true
                 log("delete failed: ${file.name}")
             }
         }
+        // A sweep limited to damaged files cannot clear a previous expiry failure.
+        if (!onlyDamaged) lastExpiryFailed = failed
         pending?.finish(removed, log)
         deleted
     }
@@ -1647,6 +1658,7 @@ class TranscriptHistoryStore(
             System.err.println("History cache delete failed: ${summariesDirectory.name}")
             for (entry in summariesDirectory.listFiles() ?: emptyArray()) removeCache(entry)
         }
+        lastExpiryFailed = false
     }
 
     /**

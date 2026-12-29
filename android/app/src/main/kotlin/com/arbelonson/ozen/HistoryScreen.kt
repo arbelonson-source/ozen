@@ -331,7 +331,7 @@ fun HistoryScreen(
     LaunchedEffect(reloads, search.query) {
         val revision = reloads
         if (searching) delay(250)
-        val (summaries, damagedDates, unreadable) = conversations.historyForDisplay(search.query)
+        val (summaries, damagedDates, unreadable, expiryFailed) = conversations.historyForDisplay(search.query)
         val list = withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis() / 1_000.0
             HistoryList(
@@ -344,6 +344,7 @@ fun HistoryScreen(
                 size = if (searching) "" else ByteSize.text(conversations.sizeOnDisk()),
                 hasDeletableItems = !searching && (summaries.isNotEmpty() || conversations.hasPendingDeletion()),
                 onThisDate = if (searching) emptyList() else OnThisDay.matches(summaries, now, ::localOffset).take(3),
+                expiryFailed = expiryFailed,
             )
         }
         loaded = list
@@ -506,6 +507,9 @@ fun HistoryScreen(
                         }
                     }
                 }
+                if (search.showsAll && shown.expiryFailed && retention != HistoryRetention.Forever) {
+                    item(key = "expiryFailed") { ExpiryFailedNotice() }
+                }
                 if (search.showsAll) item(key = "saving") {
                     var open by rememberSaveable { mutableStateOf(!saving) }
                     if (compactList && saving) {
@@ -638,6 +642,7 @@ private class HistoryList(
     val size: String,
     val hasDeletableItems: Boolean,
     val onThisDate: List<TranscriptSessionSummary>,
+    val expiryFailed: Boolean,
 )
 
 @Composable
@@ -1404,19 +1409,31 @@ internal fun NotSavedToHistory(title: String, onClose: () -> Unit) {
     )
 }
 
+private fun deletionFailedTitle() = tr("המחיקה נכשלה", "Deletion failed")
+
+private fun deletionFailedMessage() = tr(
+    "מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.",
+    "What wasn’t deleted is still saved on the phone. You can try again.",
+)
+
+@Composable
+private fun ExpiryFailedNotice() {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(deletionFailedTitle(), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+        Text(deletionFailedMessage(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+    }
+}
+
 @Composable
 private fun DeletionFailed(onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(tr("המחיקה נכשלה", "Deletion failed")) },
-        text = {
-            DialogText(
-                tr(
-                    "מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.",
-                    "What wasn’t deleted is still saved on the phone. You can try again.",
-                ),
-            )
-        },
+        title = { Text(deletionFailedTitle()) },
+        text = { DialogText(deletionFailedMessage()) },
         confirmButton = { TextButton(onClick = onClose) { Text(tr("סגירה", "Close")) } },
     )
 }
