@@ -11,6 +11,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,6 +25,26 @@ import org.junit.Assert.fail
 import org.junit.Assume.assumeFalse
 import org.junit.Test
 import org.junit.runner.RunWith
+
+// A cold emulator can answer with no voices while installing English.
+// Wait for the test input before timing speech or interrupting the engine.
+internal suspend fun PhoneVoice.awaitEnglishVoice() {
+    val answered = withTimeoutOrNull(10_000) {
+        while (installed.value == null) delay(100)
+        true
+    }
+    assertTrue("the speech engine never answered", answered == true)
+    val ready = withTimeoutOrNull(20_000) {
+        while (UILanguage.English !in installed.value.orEmpty()) {
+            delay(500)
+            withContext(Dispatchers.Main) {
+                if (!isLooking && UILanguage.English !in installed.value.orEmpty()) refreshVoice()
+            }
+        }
+        true
+    }
+    assertTrue("no offline English voice: ${installed.value}", ready == true)
+}
 
 @RunWith(AndroidJUnit4::class)
 class PhoneVoiceDeviceTest {
@@ -415,8 +440,7 @@ class PhoneVoiceDeviceTest {
             voice.refreshVoice()
         }
         voices += voice
-        assertTrue("the speech engine never answered", within(10_000) { voice.installed.value != null })
-        assertTrue("no English voice: ${voice.installed.value}", UILanguage.English in voice.installed.value!!)
+        runBlocking { voice.awaitEnglishVoice() }
         return voice
     }
 
