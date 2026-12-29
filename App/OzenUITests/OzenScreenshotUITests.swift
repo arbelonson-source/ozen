@@ -1585,6 +1585,44 @@ final class OzenScreenshotUITests: XCTestCase {
         }
     }
 
+    func testCaptionControlsKeepTheirPlacesDuringAReply() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "english", "-uiTestPaused"]
+        app.launch()
+        let controls = ["micPickerButton", "typeToSpeakButton", "clearButton", "settingsButton"]
+            .map { app.descendants(matching: .any)[$0] }
+        let say = controls[1]
+        XCTAssertTrue(say.waitForExistence(timeout: 15))
+        let before = controls.map(\.frame)
+        let row = before.sorted { $0.minX < $1.minX }
+        if app.windows.firstMatch.frame.width < 600 {
+            for (left, right) in zip(row, row.dropFirst()) {
+                XCTAssertEqual(left.width, right.width, accuracy: 1)
+                XCTAssertEqual(right.minX - left.maxX, 8, accuracy: 1)
+            }
+        }
+        for frame in row {
+            XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 44)
+        }
+        capture(app, name: "reply-controls-before")
+
+        say.tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText(String(repeating: "Please give me a moment to read the rest of your message. ", count: 4))
+        app.buttons["Play"].tap()
+        barControl(app, named: "Close").tap()
+        let stop = app.buttons.matching(NSPredicate(format: "label == %@", "Stop speaking")).firstMatch
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        XCTAssertEqual(controls.map(\.frame), before)
+        capture(app, name: "reply-controls-speaking")
+
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(say.label, "Say something out loud")
+        XCTAssertEqual(controls.map(\.frame), before)
+    }
+
     /// Stop used to appear where Play had been the moment the phone began
     /// to talk, so a second tap on Play, by someone who can't hear that it
     /// had started, cut the sentence off. Stop is there from the start,

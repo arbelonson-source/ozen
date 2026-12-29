@@ -1874,12 +1874,12 @@ struct LiveCaptionView: View {
     }
 
     private var barButtonRow: some View {
-        let width: CGFloat? = showsWholeBarWords ? nil : Self.barButtonMaximumWidth
+        // Share the space left by the primary button across all four controls.
+        // At large sizes use the whole words to decide between a row and the grid.
+        let width: CGFloat? = showsWholeBarWords ? nil : (statusOwnRow ? .infinity : Self.barButtonMaximumWidth)
         return HStack(alignment: .center, spacing: 8) {
             micButton(maxWidth: width)
-            if statusOwnRow {
-                Spacer(minLength: 0)
-            } else {
+            if !statusOwnRow {
                 statusControl
                     .frame(maxWidth: .infinity)
                     .layoutPriority(-1)
@@ -1904,13 +1904,21 @@ struct LiveCaptionView: View {
         }
     }
 
+    private func barSymbol(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.title2)
+            .frame(minHeight: 24)
+            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: name)
+            .accessibilityHidden(true)
+    }
+
     private func micButton(maxWidth: CGFloat?) -> some View {
         Button {
             showingMicPicker = true
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: MicPickerView.icon(for: viewModel.selectedInput?.portType ?? .other))
-                    .font(.title2)
+                barSymbol(MicPickerView.icon(for: viewModel.selectedInput?.portType ?? .other))
                 Text(viewModel.selectedInput.map(MicPickerView.shortName) ?? tr("מיקרופון", "Microphone"))
                     .font(.caption)
                     .lineLimit(1)
@@ -1946,7 +1954,7 @@ struct LiveCaptionView: View {
                 ZStack {
                     Image(systemName: viewModel.isSpeaking ? "keyboard" : "stop.fill")
                         .hidden()
-                    Image(systemName: viewModel.isSpeaking ? "stop.fill" : "keyboard")
+                    barSymbol(viewModel.isSpeaking ? "stop.fill" : "keyboard")
                 }
                 .font(.title2)
                 .accessibilityHidden(true)
@@ -1980,8 +1988,7 @@ struct LiveCaptionView: View {
             clearQuestion = viewModel.clearQuestion
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: "trash")
-                    .font(.title2)
+                barSymbol("trash")
                 Text(tr("ניקוי", "Clear"))
                     .font(.caption)
                     .lineLimit(1)
@@ -2001,8 +2008,7 @@ struct LiveCaptionView: View {
             showingSettings = true
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: "gearshape")
-                    .font(.title2)
+                barSymbol("gearshape")
                 Text(tr("הגדרות", "Settings"))
                     .font(.caption)
                     .lineLimit(1)
