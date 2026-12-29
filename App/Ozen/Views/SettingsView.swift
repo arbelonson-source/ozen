@@ -16,8 +16,6 @@ struct SettingsView: View {
     @State private var initialFocusHandled = false
     @State private var showingEnrollment = false
     @State private var showingRecordingImporter = false
-    @State private var importingRecordings = false
-    @State private var recordingImport: RecordingImport.Result?
     /// The clear question on screen, as it was asked: it says where the
     /// lines go, as the caption screen's does and Android's Settings does,
     /// and Delete keeps to it (see `ClearQuestion`). It used to say nothing
@@ -224,17 +222,12 @@ struct SettingsView: View {
                     .pageSized()
             }
             .fileImporter(isPresented: $showingRecordingImporter, allowedContentTypes: [.audio], allowsMultipleSelection: true) { picked in
-                guard case .success(let urls) = picked, !urls.isEmpty else { return }
-                importingRecordings = true
-                Task {
-                    recordingImport = await viewModel.enroll(recordings: urls)
-                    importingRecordings = false
-                }
+                if case .success(let urls) = picked { viewModel.startRecordingImport(urls) }
             }
             .alert(
                 tr("הקלטות", "Recordings"),
-                isPresented: Binding(get: { recordingImport != nil }, set: { if !$0 { recordingImport = nil } }),
-                presenting: recordingImport
+                isPresented: Binding(get: { viewModel.recordingImport != nil }, set: { if !$0 { viewModel.recordingImport = nil } }),
+                presenting: viewModel.recordingImport
             ) { _ in
                 Button(tr("אישור", "OK"), role: .cancel) {}
             } message: { result in
@@ -1578,14 +1571,14 @@ struct SettingsView: View {
             } label: {
                 HStack {
                     Label(tr("הוספה מהקלטות קיימות", "Add from existing recordings"), systemImage: "waveform.badge.plus")
-                    if importingRecordings {
+                    if viewModel.importingRecordings {
                         Spacer()
                         busyIndicator.accessibilityHidden(true)
                     }
                 }
             }
-            .disabled(importingRecordings)
-            .accessibilityValue(importingRecordings ? tr("רק רגע", "Just a moment") : "")
+            .disabled(viewModel.importingRecordings || viewModel.recordingImport != nil)
+            .accessibilityValue(viewModel.importingRecordings ? tr("רק רגע", "Just a moment") : "")
             .accessibilityIdentifier("importRecordingsButton")
         } header: {
             heading(.speakers)

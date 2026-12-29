@@ -103,6 +103,33 @@ struct HiddenSpeakerSettingsTests {
         }
     }
 
+    @Test("Settings can reopen during an import without losing its result or adding a voice twice")
+    func importOutlivesSettings() async throws {
+        defer { try? FileManager.default.removeItem(at: file) }
+        let slow = SlowRecording()
+        let model = openModel(embedder: slow)
+        let url = file.deletingLastPathComponent().appendingPathComponent("Dana.wav")
+        let load: @Sendable (URL) -> [Float]? = { _ in [Float](repeating: 0.5, count: 96_000) }
+
+        #expect(!model.startRecordingImport([], load: load))
+        #expect(model.startRecordingImport([url], load: load))
+        #expect(model.importingRecordings)
+        #expect(await eventually { slow.gate.state.started })
+        #expect(!model.startRecordingImport([url], load: load))
+        slow.gate.letGo()
+        try #require(await eventually { !model.importingRecordings })
+        #expect(model.recordingImport?.added == ["Dana": 1])
+        #expect(!model.startRecordingImport([url], load: load))
+        #expect(model.settings.speakerProfiles.count == 1)
+
+        model.recordingImport = nil
+        let retry = model.startRecordingImport([url]) { _ in nil }
+        #expect(retry)
+        try #require(await eventually { !model.importingRecordings })
+        #expect(model.recordingImport?.unusable == ["Dana.wav"])
+        #expect(model.settings.speakerProfiles.count == 1)
+    }
+
     enum Edit: CaseIterable, Sendable {
         case rename, renameAndShow, delete, hideAndDelete, hideAndRename, renameVisible, hideFirstImport
         case hiddenGuestTakesName, visibleGuestTakesName, unknownNameClaimed
