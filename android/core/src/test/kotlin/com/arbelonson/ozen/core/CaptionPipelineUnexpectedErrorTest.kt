@@ -86,6 +86,39 @@ class CaptionPipelineUnexpectedErrorTest {
     }
 
     @Test
+    fun `a failed model load lets the automatic retry prepare the model again`() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, guarded) = guardedPipeline(engine)
+        engine.duringPrepare = {
+            engine.duringPrepare = null
+            throw OutOfMemoryError("the model did not fit")
+        }
+        guarded.launch { pipeline.start(AppSettings.default) }
+        assertTrue(eventually { pipeline.phase == PipelinePhase.Listening })
+        assertEquals(2, engine.prepareCount)
+        assertTrue(pipeline.eventLog.events.any { it.kind is PipelineEvent.Kind.RetryScheduled })
+    }
+
+    @Test
+    fun `cancelling a model load wakes a start already waiting for it`() = runTest {
+        val engine = FakeEngine().apply { prepareGate = PrepareGate() }
+        val (pipeline, guarded) = guardedPipeline(engine)
+        val first = guarded.launch { pipeline.start(AppSettings.default) }
+        assertTrue(eventually { engine.heldPrepares == 1 })
+        pipeline.stop()
+        val next = guarded.launch { pipeline.start(AppSettings.default) }
+        runCurrent()
+        assertTrue(next.isActive)
+        assertEquals(1, engine.prepareCount)
+
+        engine.prepareGate = null
+        first.cancel()
+        assertTrue(eventually { pipeline.phase == PipelinePhase.Listening })
+        assertEquals(2, engine.prepareCount)
+        assertTrue(first.isCancelled)
+    }
+
+    @Test
     fun `sound alerts listening alone are retried by the sound retries`() = runTest {
         val detector = FakeSoundDetector()
         val audio = FakeAudioCapturer().apply { requiresPreparedSession = true }
