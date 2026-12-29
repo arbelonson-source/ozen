@@ -895,6 +895,9 @@ class CaptionSession(
         File(context.cacheDir, SHARED_FOLDER).deleteRecursively()
     }
 
+    /** Whether Ozen may use the microphone now; replaced by device tests, since revoking it for real ends the test's own process. */
+    internal var microphoneGranted: () -> Boolean = { context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
+
     init {
         (audio as? AndroidAudioCapture)?.onPhoneSoundStopped = { CaptionState.phoneSoundStopped(true) }
         (audio as? AndroidAudioCapture)?.onInterruption = { active ->
@@ -1395,9 +1398,6 @@ class CaptionSession(
      */
     private var restartRefused = false
 
-    /** Whether Ozen may use the microphone now; replaced by device tests, since revoking it for real ends the test's own process. */
-    internal var microphoneGranted: () -> Boolean = { context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
-
     private fun microphoneTakenAway() = PipelineFailure(PipelineFailure.Kind.MicrophonePermissionDenied, "the microphone permission was turned off while the app was ended")
 
     /** The refused restart was because the microphone permission is gone: the screen says so when she comes back. */
@@ -1551,7 +1551,7 @@ class CaptionSession(
         return CaptionsStopAnnouncer.stoppedText(status.title, status.withSoundWarning(warning).detail)
     }
 
-    private val microphoneOn: Boolean get() = BatteryAdvisor.watches(pipeline.phase, pipeline.soundsOnlyChosen)
+    private val microphoneOn: Boolean get() = BatteryAdvisor.watches(pipeline.phase, pipeline.soundsOnlyChosen, pipeline.phase.isListening || microphoneGranted())
 
     private fun readBattery(intent: Intent) {
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
