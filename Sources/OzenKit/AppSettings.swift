@@ -842,6 +842,28 @@ public struct SettingsStore: Sendable {
         return fileURL.deletingLastPathComponent().appendingPathComponent("\(name).damaged.json")
     }
 
+    /// Only regular files count as a damaged copy. Leave links alone.
+    public var hasDamagedCopy: Bool {
+        standInBox.withLock { (_: inout StandInBox.State) -> Bool in
+            var info = stat()
+            return lstat(damagedCopyURL.path, &info) == 0 && info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG)
+        }
+    }
+
+    /// Removes the damaged copy, for use only once the person has confirmed.
+    /// True when it is gone or there was none. A folder or a link there is
+    /// left alone.
+    @discardableResult
+    public func deleteDamagedCopy() -> Bool {
+        standInBox.withLock { (_: inout StandInBox.State) -> Bool in
+            let path = damagedCopyURL.path
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return errno == ENOENT }
+            guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return false }
+            return unlink(path) == 0 || errno == ENOENT
+        }
+    }
+
     /// Creates the folder first: on a fresh install iOS hasn't made
     /// Application Support yet, and without this the very first saves
     /// (finishing the walkthrough, say) fail and are forgotten on relaunch.

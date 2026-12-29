@@ -65,6 +65,10 @@ class SettingsHolder(
 
     fun confirmsHomeServerCode(id: UUID?): Boolean = store.confirmsHomeServerCode(id)
 
+    fun hasDamagedCopy(): Boolean = store.hasDamagedCopy
+
+    fun deleteDamagedCopy(): Boolean = store.deleteDamagedCopy()
+
     fun saveBeforePublishing(edit: (AppSettings) -> Unit): Boolean = written(edit)
 
     private fun written(onSuccess: ((AppSettings) -> Unit)? = null): Boolean {

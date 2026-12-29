@@ -3,8 +3,10 @@ package com.arbelonson.ozen.core
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.floor
@@ -1009,6 +1011,28 @@ class SettingsStore(private val file: File) {
      */
     val damagedCopy: File
         get() = File(file.absoluteFile.parentFile, "${file.nameWithoutExtension}.damaged.json")
+
+    /** Only regular files count as a damaged copy. Leave links alone. */
+    @get:Synchronized
+    val hasDamagedCopy: Boolean
+        get() = Files.isRegularFile(damagedCopy.toPath(), LinkOption.NOFOLLOW_LINKS)
+
+    /**
+     * Removes the damaged copy, for use only once the person has confirmed.
+     * True when it is gone or there was none. A folder or a link there is
+     * left alone.
+     */
+    @Synchronized
+    fun deleteDamagedCopy(): Boolean = try {
+        val path = damagedCopy.toPath()
+        val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        if (attributes.isRegularFile) Files.delete(path)
+        attributes.isRegularFile
+    } catch (_: NoSuchFileException) {
+        true
+    } catch (_: Exception) {
+        false
+    }
 
     /**
      * Creates the folder first: on a fresh install the app's folder may

@@ -454,7 +454,12 @@ fun SettingsScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { HomeComputerSection(engineSettings, current, addressDraft, codeDraft, backup, scrollToBackup, onScrolledToBackup, onGuide = { showingGuide = true }) }
                     }
                     WordsSection(current.vocabulary.size, onOpen = { showingWords = true })
-                    SavedSpeakersSection(current.speakerProfiles, speakers, onAdd = { showingEnrollment = true })
+                    SavedSpeakersSection(
+                        current.speakerProfiles,
+                        speakers,
+                        onAdd = { showingEnrollment = true },
+                        settingsWereReset = settings.settingsWereReset.collectAsStateWithLifecycle().value,
+                    )
                     BehaviourSection(
                         current.hapticOnSpeechResume,
                         onBuzz = { on -> settings.change { it.hapticOnSpeechResume = on } },

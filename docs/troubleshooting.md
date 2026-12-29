@@ -314,7 +314,9 @@ actual doorbell separately to check recognition.
   missing voices again and check **Don't caption this person** under
   each name you used for the reader.
   The copy (`ozen-settings.damaged.json`) can contain names and voice
-  data. Keep it private.
+  data. Keep it private. To remove it, tap **Delete damaged settings
+  copy** in **Saved speakers**, then **Delete**. This leaves your
+  current settings in place.
 
 - **A screen reader announces a saved address or code.** In **Settings →
   Home computer**, **Save address** announces whether the address was

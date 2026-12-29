@@ -245,6 +245,44 @@ class SettingsStoreUnreadableTest {
     }
 
     @Test
+    fun `deleting the damaged copy leaves the new settings and the reset notice as they are`() {
+        file.writeText("{ not settings")
+        val store = SettingsStore(file)
+        store.load()
+        val saved = personal()
+        store.save(saved)
+        val current = file.readBytes()
+        assertTrue(store.hasDamagedCopy)
+
+        assertTrue(store.deleteDamagedCopy())
+        assertFalse(store.hasDamagedCopy)
+        assertFalse(store.damagedCopy.exists())
+        assertTrue(store.deleteDamagedCopy())
+        assertTrue(store.wasReset)
+        assertContentEquals(current, file.readBytes())
+        assertEquals(saved.toJson(), store.load().toJson())
+    }
+
+    @Test
+    fun `A folder or symbolic link in place of the damaged copy stays intact`() {
+        val store = SettingsStore(file)
+
+        assertTrue(store.damagedCopy.mkdir())
+        val sentinel = File(store.damagedCopy, "sentinel").apply { writeText("keep") }
+        assertFalse(store.hasDamagedCopy)
+        assertFalse(store.deleteDamagedCopy())
+        assertEquals("keep", sentinel.readText())
+
+        assertTrue(store.damagedCopy.deleteRecursively())
+        val target = File(folder, "target").apply { writeText("keep") }
+        Files.createSymbolicLink(store.damagedCopy.toPath(), target.toPath())
+        assertFalse(store.hasDamagedCopy)
+        assertFalse(store.deleteDamagedCopy())
+        assertEquals(target.toPath(), Files.readSymbolicLink(store.damagedCopy.toPath()))
+        assertEquals("keep", target.readText())
+    }
+
+    @Test
     fun `while the file can't be read, the app counts as set up - no first-run guide over the captions, and no offer resting on the stand-in`() {
         SettingsStore(file).save(personal())
         lock()

@@ -2088,6 +2088,10 @@ class CaptionSession(
         renamePerson(name, destination)
     }
 
+    override suspend fun hasDamagedSettingsCopy(): Boolean = withContext(Dispatchers.IO) { settings.hasDamagedCopy() }
+
+    override suspend fun deleteDamagedSettingsCopy(): Boolean = withContext(Dispatchers.IO) { settings.deleteDamagedCopy() }
+
     override fun removeSpeaker(name: String) {
         if (settings.current.value.speakerProfiles.none { it.name == name }) return
         settings.change { current -> current.speakerProfiles = current.speakerProfiles.filter { it.name != name } }
