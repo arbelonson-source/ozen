@@ -1276,6 +1276,7 @@ public struct TranscriptHistoryStore: Sendable {
         let forms: [String]
         let asTyped: String
         private let shortened: [String]
+        private let allowTypedPrefix: Bool
         var hasVariants: Bool { forms.count > 1 || !shortened.isEmpty }
 
         /// Longest first, so a two-letter stack is tried whole before its
@@ -1294,6 +1295,9 @@ public struct TranscriptHistoryStore: Sendable {
                 if stem.count >= 3 { stems.append(stem) }
             }
             shortened = Self.expanded(stems)
+            // When the stem can itself take a prefix, a second prefix
+            // indicates a variant. Keep literal names with shorter stems.
+            allowTypedPrefix = !stems.contains { $0.count >= 4 }
         }
 
         private static func expanded(_ words: [String]) -> [String] {
@@ -1357,12 +1361,21 @@ public struct TranscriptHistoryStore: Sendable {
             // form as a whole word. Longer stems also allow a different prefix
             // on the saved word, as in "the doctor" and "to the doctor".
             return text.split(whereSeparator: \.isWhitespace).contains { token in
-                shortened.contains { stem in
-                    if token == stem { return true }
-                    guard stem.count >= 4, token.hasSuffix(stem) else { return false }
-                    return Self.attachedPrefixes.contains(String(token.dropLast(stem.count)))
-                }
+                shortened.contains { Self.matches(token, $0) }
             }
+        }
+
+        func needsVariant(in text: String) -> Bool {
+            guard hasVariants else { return false }
+            return !text.split(whereSeparator: \.isWhitespace).contains {
+                Self.matches($0, asTyped, allowPrefix: allowTypedPrefix)
+            }
+        }
+
+        private static func matches(_ token: Substring, _ form: String, allowPrefix: Bool = true) -> Bool {
+            if token == form { return true }
+            guard allowPrefix, form.count >= 4, token.hasSuffix(form) else { return false }
+            return attachedPrefixes.contains(String(token.dropLast(form.count)))
         }
     }
 
@@ -1374,7 +1387,7 @@ public struct TranscriptHistoryStore: Sendable {
         var miss = false
         for word in words {
             if word.found(in: text) {
-                if word.hasVariants && !text.contains(word.asTyped) { variant = true }
+                if word.needsVariant(in: text) { variant = true }
                 else { typed = true }
             } else if allowPartial {
                 miss = true
@@ -1499,15 +1512,16 @@ public struct TranscriptHistoryStore: Sendable {
         let words = Self.searchWords(query)
         guard !words.isEmpty else { return listSummaries() }
 
-        let expanded = words.filter(\.hasVariants)
+        let ranked = words.contains(where: \.hasVariants)
         typealias Hit = (summary: TranscriptSessionSummary, asTyped: Bool)
         func hit(_ summary: TranscriptSessionSummary, in prepared: PreparedSearch) -> Hit {
             var result = summary
-            if let snippet = Self.matchingSnippet(for: words, in: prepared) {
+            let snippet = Self.matchingSnippet(for: words, in: prepared)
+            if let snippet {
                 result.preview = snippet.text
                 result.languageCode = snippet.languageCode
             }
-            return (result, expanded.allSatisfy { prepared.words.contains($0.asTyped) })
+            return (result, !ranked || snippet?.asTyped == true)
         }
 
         return recordFiles()
@@ -1536,7 +1550,7 @@ public struct TranscriptHistoryStore: Sendable {
     /// Preview the first line of the best match, as it was said and
     /// truncated like a normal preview. Read from prepared search text so a
     /// search never reads a conversation back off disk to build it.
-    private static func matchingSnippet(for words: [SearchWord], in prepared: PreparedSearch) -> (text: String, languageCode: String?)? {
+    private static func matchingSnippet(for words: [SearchWord], in prepared: PreparedSearch) -> (text: String, languageCode: String?, asTyped: Bool)? {
         var searchable = PreparedSearch.Lines(remaining: prepared.words[...])
         var said = prepared.said
         var languages = PreparedSearch.Lines(remaining: prepared.languageText)
@@ -1551,7 +1565,7 @@ public struct TranscriptHistoryStore: Sendable {
             if match == .all { break }
         }
         return selected.map {
-            (TranscriptSessionSummary.truncatedForPreview(String($0.text)), $0.language.isEmpty ? nil : String($0.language))
+            (TranscriptSessionSummary.truncatedForPreview(String($0.text)), $0.language.isEmpty ? nil : String($0.language), best == .all)
         }
     }
 

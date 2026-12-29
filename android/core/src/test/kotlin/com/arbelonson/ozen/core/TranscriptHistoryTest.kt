@@ -412,6 +412,48 @@ class TranscriptHistoryTest {
     }
 
     @Test
+    fun historyNamesPreferStandaloneWord() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            val lines = listOf("וְהרופא הגיע", "הרופאה הגיעה", "הָרוֹפֵא חזר", "הרופא כאן").map { segment(text = it) }
+            val saved = record(startedAt = 100.0, segments = lines)
+            store.save(saved, updateSearchCaches = false)
+            repeat(2) {
+                assertEquals(lines[2].text, store.search("הרופא").single().preview)
+            }
+            assertEquals(lines[2].id, TranscriptHistoryStore.firstMatchingSegmentID(saved, "הרופא"))
+            val jumps = TranscriptHistoryStore.matchingSegmentIDs(saved, "הרופא")
+            assertEquals(listOf(lines[2].id, lines[3].id, lines[0].id, lines[1].id), jumps)
+        }
+    }
+
+    @Test
+    fun historyNamesRankByBestLine() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            fun save(at: Double, vararg lines: String): UUID {
+                val saved = record(startedAt = at, segments = lines.map { segment(text = it) })
+                store.save(saved, updateSearchCaches = false)
+                setModified(File(dir, "${uuidString(saved.id)}.json"), 1_000)
+                return saved.id
+            }
+            val exact = save(100.0, "מחר הרופא")
+            val prefixed = save(200.0, "והרופא מחר")
+            val longer = save(300.0, "הרופאה מחר")
+            val split = save(400.0, "הרופא", "מחר")
+            val mixed = save(500.0, "הרופא", "רופא מחר")
+            repeat(2) {
+                val hits = store.search("הרופא מחר")
+                assertEquals(listOf(exact, mixed, split, longer, prefixed), hits.map { it.id })
+                assertEquals("רופא מחר", hits[1].preview)
+            }
+            val separate = save(800.0, "医院")
+            val joined = save(900.0, "明天去医院")
+            assertEquals(listOf(joined, separate), store.search("医院").map { it.id })
+        }
+    }
+
+    @Test
     fun historyNamesRankLiteralMatchesBeforeWholeWordFallbacksAcrossDays() {
         withHistoryDirectory("ozen-history") { dir ->
             val store = TranscriptHistoryStore(dir)

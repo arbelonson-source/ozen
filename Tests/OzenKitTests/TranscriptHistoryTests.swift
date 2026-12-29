@@ -381,6 +381,50 @@ struct TranscriptHistoryTests {
         }
     }
 
+    @Test("a standalone word leads the preview and jumps ahead of longer and prefixed words")
+    func historyNamesPreferStandaloneWord() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let lines = ["וְהרופא הגיע", "הרופאה הגיעה", "הָרוֹפֵא חזר", "הרופא כאן"].map { segment(text: $0) }
+        let saved = record(startedAt: 100, segments: lines)
+        try store.save(saved, updateSearchCaches: false)
+        for _ in 0..<2 {
+            #expect(store.search("הרופא").first?.preview == lines[2].text)
+        }
+        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: saved, query: "הרופא") == lines[2].id)
+        let jumps = TranscriptHistoryStore.matchingSegmentIDs(in: saved, query: "הרופא")
+        #expect(jumps == [lines[2].id, lines[3].id, lines[0].id, lines[1].id])
+    }
+
+    @Test("only a complete line with the typed words gets first rank")
+    func historyNamesRankByBestLine() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        func save(_ at: Double, _ lines: String...) throws -> UUID {
+            let saved = record(startedAt: at, segments: lines.map { segment(text: $0) })
+            try store.save(saved, updateSearchCaches: false)
+            return saved.id
+        }
+        let exact = try save(100, "מחר הרופא")
+        let prefixed = try save(200, "והרופא מחר")
+        let longer = try save(300, "הרופאה מחר")
+        let split = try save(400, "הרופא", "מחר")
+        let mixed = try save(500, "הרופא", "רופא מחר")
+        for _ in 0..<2 {
+            let hits = store.search("הרופא מחר")
+            #expect(hits.map(\.id) == [exact, mixed, split, longer, prefixed])
+            #expect(hits.first(where: { $0.id == mixed })?.preview == "רופא מחר")
+        }
+        let name = try save(600, "שלמה")
+        let attached = try save(700, "מחכים לשלמה")
+        #expect(store.search("שלמה").map(\.id) == [attached, name])
+        let separate = try save(800, "医院")
+        let joined = try save(900, "明天去医院")
+        #expect(store.search("医院").map(\.id) == [joined, separate])
+    }
+
     @Test("typed words rank ahead of a bare stem on the first search and with cached search text")
     func searchRanksTypedNamesFirst() throws {
         let dir = makeTempDirectory()

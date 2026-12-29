@@ -1205,12 +1205,13 @@ class TranscriptHistoryStore(
         val words = searchWords(query)
         if (words.isEmpty()) return listSummaries()
 
+        val ranked = words.any { it.forms.size > 1 }
         fun result(summary: TranscriptSessionSummary, prepared: PreparedSearch): TranscriptSessionSummary {
             val snippet = matchingSnippet(words, prepared)
             return summary.copy(
                 preview = snippet?.text ?: summary.preview,
                 languageCode = if (snippet == null) summary.languageCode else snippet.languageCode,
-                searchFallback = words.any { it.needsVariant(prepared.words) },
+                searchFallback = ranked && snippet?.asTyped != true,
             )
         }
 
@@ -1611,13 +1612,18 @@ class TranscriptHistoryStore(
     internal class SearchWord(word: String) {
         val forms: List<String>
         private val stripped = HashSet<String>()
+        private var allowTypedPrefix = true
 
         init {
             val collected = variants(word)
             for (prefix in attachedPrefixes) {
                 if (!word.startsWith(prefix)) continue
                 val stem = word.substring(prefix.length)
-                if (historyGraphemes(stem).size < 3) continue
+                val length = historyGraphemes(stem).size
+                if (length < 3) continue
+                // When the stem can itself take a prefix, a second prefix
+                // indicates a variant. Keep literal names with shorter stems.
+                if (length >= 4) allowTypedPrefix = false
                 for (form in variants(stem)) {
                     if (form in collected) continue
                     collected.add(form)
@@ -1636,19 +1642,19 @@ class TranscriptHistoryStore(
             return result
         }
 
-        fun needsVariant(text: String) = forms.size > 1 && !text.contains(forms.first())
+        fun needsVariant(text: String) = forms.size > 1 && !wholeWord(text, forms.first(), allowTypedPrefix)
 
         fun found(text: String): Boolean = forms.any { form ->
             if (form in stripped) wholeWord(text, form) else text.contains(form)
         }
 
-        private fun wholeWord(text: String, form: String): Boolean {
+        private fun wholeWord(text: String, form: String, allowPrefix: Boolean = true): Boolean {
             fun boundary(index: Int) = index !in text.indices || isSearchWhitespace(text[index].code)
             var start = text.indexOf(form)
             while (start >= 0) {
                 if (boundary(start + form.length)) {
                     if (boundary(start - 1)) return true
-                    if (form.length > 3 && attachedPrefixes.any { prefix ->
+                    if (allowPrefix && form.length > 3 && attachedPrefixes.any { prefix ->
                             val from = start - prefix.length
                             from >= 0 && boundary(from - 1) && text.startsWith(prefix, from)
                         }) return true
@@ -2062,7 +2068,7 @@ class TranscriptHistoryStore(
          * truncated like a normal preview. Read from prepared search text so a
          * search never reads a conversation back off disk to build it.
          */
-        internal class Snippet(val text: String, val languageCode: String?)
+        internal class Snippet(val text: String, val languageCode: String?, val asTyped: Boolean)
 
         private fun matchingSnippet(words: List<SearchWord>, prepared: PreparedSearch): Snippet? {
             val searchable = PreparedSearch.Lines(prepared.words)
@@ -2076,7 +2082,11 @@ class TranscriptHistoryStore(
                 val match = lineMatch(words, line, allowPartial = best < LineMatch.PARTIAL)
                 if (match <= best) continue
                 best = match
-                val snippet = Snippet(TranscriptSessionSummary.truncatedForPreview(said.current()), languages.current().ifEmpty { null })
+                val snippet = Snippet(
+                    TranscriptSessionSummary.truncatedForPreview(said.current()),
+                    languages.current().ifEmpty { null },
+                    match == LineMatch.ALL,
+                )
                 if (match == LineMatch.ALL) return snippet
                 fallback = snippet
             }
