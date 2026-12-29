@@ -4,6 +4,27 @@ import Testing
 @MainActor
 @Suite("Sounds only during file transcription and voice recording")
 struct SoundsOnlyRecordingTests {
+    @Test("Choosing sounds kept for a recording keeps the same microphone and cancels the waiting start")
+    func chooseKeptSounds() async throws {
+        let engine = FakeEngine()
+        let (pipeline, audio, _) = makePipeline(
+            engines: [.whisperKit: engine], soundDetector: FakeSoundDetector()
+        )
+        defer { pipeline.stop() }
+        pipeline.beginRecordingTranscription()
+        await pipeline.start(settings: .default)
+        await pipeline.listenForSoundsOnly(forRecording: true)
+        try #require(pipeline.isListeningForSoundsOnly && pipeline.soundsOnlyStarts == 0)
+        let before = audio.calls
+        await pipeline.listenForSoundsOnly()
+        #expect(audio.calls == before)
+        #expect(pipeline.soundsOnlyStarts == 1 && audio.isCapturing)
+        pipeline.endRecordingTranscription()
+        #expect(!(await eventually(within: .milliseconds(500)) {
+            !pipeline.isListeningForSoundsOnly || engine.prepareCount > 0
+        }))
+    }
+
     enum FileCase: CaseIterable, Sendable {
         case heldStart, queuedStart, newerStart, temporaryAlerts
     }

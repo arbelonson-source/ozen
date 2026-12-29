@@ -1551,7 +1551,8 @@ public final class LiveCaptionViewModel {
 
     var canChooseSoundsOnly: Bool {
         soundAlertPreferences.isEnabled && !pipeline.isRecordingVoice &&
-            !pipeline.soundsOnlyChosen && !pipeline.soundsOnlyWaitsForCall
+            !pipeline.soundsOnlyWaitsForCall &&
+            (!pipeline.soundsOnlyChosen || (captionsHeldForRecording && pipeline.isListeningForSoundsOnly))
     }
 
     /// For the night: captions stop and the speech model is let go, while
@@ -1562,10 +1563,8 @@ public final class LiveCaptionViewModel {
     public func listenForSoundsOnly(forRecording: Bool = false, broughtBack: Bool = false) async {
         let manual = !forRecording && !broughtBack
         guard !manual || canChooseSoundsOnly else { return }
-        if !forRecording {
-            captionsHeldForRecording = false
-            forgetHandPause()
-        }
+        captionsHeldForRecording = forRecording
+        if !forRecording { forgetHandPause() }
         speechPause.userTookControl()
         if pipeline.phase.isListening {
             // Checking model speed can span a Stop and a new start.

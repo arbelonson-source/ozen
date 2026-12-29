@@ -5693,7 +5693,14 @@ public final class CaptionPipeline {
             }
         }
         soundsOnlyAttempts = 0
-        if answering { soundsOnlyRequestPending = true }
+        if answering {
+            soundsOnlyRequestPending = true
+            // A recording already has the microphone. Keep it running when the person takes over.
+            if soundsOnlyChosen && isListeningForSoundsOnly && !systemInterrupted {
+                answerPendingSoundsOnlyRequest()
+                return
+            }
+        }
         await listenForSoundsOnly(retrying: retrying, asked: true)
     }
 
