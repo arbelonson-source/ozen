@@ -201,10 +201,19 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
         )
     }
     removing?.let { name ->
+        val message = if (savedSpeakers.any { it.name == name && it.isHidden }) {
+            tr(
+                "המילים של האדם הזה עלולות להופיע שוב בכתוביות. כדי להסתיר אותן, צריך להקליט את הקול מחדש ולהפעיל את האפשרות ״%1״.",
+                "Ozen may caption this person again. To hide their words, record their voice again and turn on “%1”.",
+                listOf(hideSpeakerTitle()),
+            )
+        } else {
+            tr("כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.", "To be recognized by name again, their voice needs to be recorded again.")
+        }
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text(tr("למחוק את %1 מהדוברים השמורים?", "Delete %1 from saved speakers?", listOf(name))) },
-            text = { DialogText(tr("כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.", "To be recognized by name again, their voice needs to be recorded again.")) },
+            text = { DialogText(message) },
             confirmButton = {
                 TextButton(
                     onClick = {

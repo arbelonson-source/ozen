@@ -213,6 +213,32 @@ struct HiddenSpeakerSettingsTests {
         }
     }
 
+    @Test("Deleting warns about returning captions only when the exact speaker is hidden across all recordings")
+    func removalExplainsWhenCaptionsMayReturn() {
+        let profiles = [
+            SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true),
+            SpeakerProfile(name: "Dana", embedding: [0, 1, 0], hidden: true),
+            SpeakerProfile(name: "Guest", embedding: [0, 0, 1]),
+            SpeakerProfile(name: "Reader", embedding: [1, 1, 0], hidden: true),
+            SpeakerProfile(name: "Dana", embedding: [0, 1, 1])
+        ]
+        func message(_ name: String) -> String {
+            SettingsView.speakerRemovalMessage(for: name, profiles: profiles)
+        }
+
+        Localization.$override.withValue(.english) {
+            let ordinary = "To be recognized by name again, their voice needs to be recorded again."
+            #expect(message("Reader") == "Ozen may caption this person again. To hide their words, record their voice again and turn on “Don't caption this person”.")
+            for name in ["Dana", "Guest", "reader", "Unknown"] {
+                #expect(message(name) == ordinary)
+            }
+        }
+        Localization.$override.withValue(.hebrew) {
+            #expect(message("Reader") == "המילים של האדם הזה עלולות להופיע שוב בכתוביות. כדי להסתיר אותן, צריך להקליט את הקול מחדש ולהפעיל את האפשרות ״לא להציג בכתוביות את המילים של האדם הזה״.")
+            #expect(message("Guest") == "כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.")
+        }
+    }
+
     @Test("A merged speaker stays visible until all the recordings are explicitly hidden")
     func mixedMergeKeepsGuestVisible() throws {
         defer { try? FileManager.default.removeItem(at: file) }

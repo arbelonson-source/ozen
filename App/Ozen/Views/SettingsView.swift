@@ -283,8 +283,8 @@ struct SettingsView: View {
             ) { name in
                 Button(tr("מחיקה", "Delete"), role: .destructive) { viewModel.removeSpeaker(named: name) }
                 Button(tr("ביטול", "Cancel"), role: .cancel) {}
-            } message: { _ in
-                Text(tr("כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.", "To be recognized by name again, their voice needs to be recorded again."))
+            } message: { name in
+                Text(Self.speakerRemovalMessage(for: name, profiles: viewModel.settings.speakerProfiles))
             }
             .confirmationDialog(
                 tr("למחוק את כל הכתוביות מהמסך?", "Delete all captions from the screen?"),
@@ -1453,6 +1453,13 @@ struct SettingsView: View {
               let destination = speakers.first(where: { $0.name == target }),
               source.isHidden != destination.isHidden else { return message }
         return message + "\n\n" + hideSpeakerTitle + " — " + tr("כבוי", "Off")
+    }
+
+    static func speakerRemovalMessage(for name: String, profiles: [SpeakerProfile]) -> String {
+        guard SavedSpeaker.grouping(profiles).contains(where: { $0.name == name && $0.isHidden }) else {
+            return tr("כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.", "To be recognized by name again, their voice needs to be recorded again.")
+        }
+        return tr("המילים של האדם הזה עלולות להופיע שוב בכתוביות. כדי להסתיר אותן, צריך להקליט את הקול מחדש ולהפעיל את האפשרות ״%1״.", "Ozen may caption this person again. To hide their words, record their voice again and turn on “%1”.", args: ["\(hideSpeakerTitle)"])
     }
 
     private var hiddenSpeakerNote: String {

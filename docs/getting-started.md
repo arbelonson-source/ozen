@@ -444,8 +444,15 @@ which has no reader switch.
 
 Tap **Pause captions** before turning the switch off or deleting the voice.
 Otherwise, Ozen may show words the reader spoke just before the change.
-To caption the reader again, turn off the switch under their name.
-Return to captions, tap **Continue captions** and ask them to say a new sentence.
+To caption the reader again and keep their saved voice, turn off
+**Don't caption this person**. Return to captions, tap **Continue captions**
+and ask them to say a new sentence.
+
+To remove the voice, open **Settings → Saved speakers**. On iPhone or
+iPad, swipe across the name to reveal **Delete**. On Android, tap the
+delete button beside the name. Confirming removes every voice sample
+under that name. To hide their words later, record their voice again
+and turn the switch back on.
 
 <a name="phone-redesign-preview"></a>
 
