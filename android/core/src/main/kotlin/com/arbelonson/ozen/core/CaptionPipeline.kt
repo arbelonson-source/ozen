@@ -3104,7 +3104,10 @@ class CaptionPipeline(
      */
     fun commitStaleSegments(now: Double? = null) {
         val timestamp = now ?: this.now()
-        val committed = stabilizer.commitStale(timestamp)
+        // Give a slow pass one extra interval without moving a hidden voice's deadline.
+        val awaitingDecode = stabilizer.hasOpenLine && !visibility.pending && phase.isListening &&
+            currentEngine?.let { it.hasUndecodedSpeech || it.finalsYielded > finalsHandled } == true
+        val committed = stabilizer.commitStale(timestamp, awaitingDecode)
         for (segment in committed) {
             acceptLine(segment)
         }
