@@ -180,6 +180,7 @@ class AwayAlertsTest {
     fun `the test alert, a doorbell, buzzes as a doorbell does`() {
         assertEquals(AlertVibration.pattern(SoundEvent.Importance.High), AwayAlerts.vibrationFor(BackgroundAlertPolicy.testNotification))
         assertEquals(AlertVibration.pattern(SoundEvent.Importance.Critical), AwayAlerts.vibrationFor(BackgroundAlertPolicy.nightTestNotification))
+        assertEquals(AlertNotifier.ALARM_CHANNEL_ID, AwayAlerts.channelFor(BackgroundAlertPolicy.nightTestNotification))
     }
 
     @Test
