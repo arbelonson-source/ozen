@@ -72,7 +72,7 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
     val heard = if (pick != null) picked else typed.trim()
     val ready = FixWordForm.changes(shown, heard, written)
     val note = FixWordForm.note(shown, typed, heard, written)
-    val tooLong = heard.length > WordFixes.MAXIMUM_LENGTH || written.trim().length > WordFixes.MAXIMUM_LENGTH
+    val tooLong = WordFixes.tooLong(heard, written)
     // With the list full, a new fix kept for next time pushed another one
     // off the end without a word. The switch now stays off and says why,
     // as the Words screen does, and Save still fixes this line.
@@ -218,7 +218,7 @@ internal fun WordFixField(label: String, value: String, onValueChange: (String) 
         onValueChange = onValueChange,
         label = { Text(label) },
         textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
-        isError = invalid || value.trim().length > WordFixes.MAXIMUM_LENGTH,
+        isError = invalid || WordFixes.tooLong(value),
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = imeAction),
         singleLine = true,
         shape = MaterialTheme.shapes.medium,
@@ -236,8 +236,7 @@ internal object FixWordForm {
      * word still went into the names list.
      */
     fun changes(shown: String, heard: String, written: String): Boolean {
-        val fits = heard.length <= WordFixes.MAXIMUM_LENGTH && written.trim().length <= WordFixes.MAXIMUM_LENGTH
-        return fits && WordFixes.normalized(listOf(WordFix(heard, written))).isNotEmpty() &&
+        return !WordFixes.tooLong(heard, written) && WordFixes.normalized(listOf(WordFix(heard, written))).isNotEmpty() &&
             WordFixes.apply(listOf(WordFix(heard, written.trim())), shown) != shown
     }
 
@@ -262,7 +261,7 @@ internal object FixWordForm {
      * is known, where the right one goes.
      */
     fun note(shown: String, typed: String, heard: String, written: String): Note? = when {
-        heard.isBlank() || heard.length > WordFixes.MAXIMUM_LENGTH -> null
+        heard.isBlank() || WordFixes.tooLong(heard) -> null
         typed.isNotBlank() && WordFixes.apply(listOf(WordFix(heard, "_")), shown) == shown -> Note.NotInLine
         written.isBlank() -> Note.NowWrite
         else -> null

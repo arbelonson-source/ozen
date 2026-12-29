@@ -110,6 +110,34 @@ class WordFixesTest {
         assertEquals("b c", run("a b", fix("a", "b"), fix("b", "c")).let { it })
     }
 
+    @Test fun fortyHindiLettersFitBothFieldsAndTheNextLetterIsRefused() {
+        val heard = "कि".repeat(40)
+        val written = "की".repeat(40)
+        val change = fix(heard, written)
+        assertNull(WordFixes.refusal(change, emptyList()))
+        assertEquals(listOf(change), WordFixes.addingIfRoom(fix(" $heard ", " $written "), emptyList()))
+        assertEquals(WordFixes.Refusal.TooLong, WordFixes.refusal(fix(heard + "कि", written), emptyList()))
+        assertEquals(WordFixes.Refusal.TooLong, WordFixes.refusal(fix(heard, written + "की"), emptyList()))
+    }
+
+    @Test fun spacesAndLineBreaksStillCountBeforeNormalizingHeardWords() {
+        val phrase = "कि".repeat(38) + "\nत"
+        val change = fix(phrase, "one\ntwo")
+        assertEquals(listOf(fix(phrase.replace('\n', ' '), change.written)), WordFixes.addingIfRoom(change, emptyList()))
+        assertEquals(WordFixes.Refusal.TooLong, WordFixes.refusal(fix(phrase + "a", "word"), emptyList()))
+        assertEquals(WordFixes.Refusal.HeardWords, WordFixes.refusal(fix("a\nb\nc\nd\ne", "word"), emptyList()))
+    }
+
+    @Test fun importedFixesKeepTheLastWholeCharacterAndSkipUnboundedMarks() {
+        val heard = "a".repeat(39) + "कि"
+        val written = "b".repeat(39) + "😀"
+        val marks = "a" + "\u0301".repeat(10_000)
+        val json = """{"wordFixes":[{"heard":"${heard}x","written":"${written}y"},{"heard":"other","written":"$marks"}]}"""
+        val kept = AppSettings.fromJson(json).wordFixes
+        assertEquals(listOf(fix(heard, written)), kept)
+        assertEquals(WordFixes.Refusal.TooLong, WordFixes.refusal(fix(marks, "other"), emptyList()))
+    }
+
     @Test fun rule7Normalized() {
         val out = WordFixes.normalized(
             listOf(
