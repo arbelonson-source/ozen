@@ -1,8 +1,10 @@
 package com.arbelonson.ozen.whisper
 
+import com.arbelonson.ozen.LoadCrashLaunch
 import com.arbelonson.ozen.core.EnginePreparationProgress
 import com.arbelonson.ozen.core.EngineUnavailability
 import com.arbelonson.ozen.core.NetworkConditions
+import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelDownloader
 import com.arbelonson.ozen.core.PhoneModelSource
 import com.arbelonson.ozen.core.ReleaseFileFetching
@@ -109,6 +111,21 @@ class ModelFileLoaderTest {
         assertNull(loader.pendingDownloadMegabytes())
         val failure = assertFailsWith<EngineUnavailability> { loader.load("he", cellularDownloadAllowed = false) {} }
         assertEquals(EngineUnavailability.Kind.ModelNotOnDevice, failure.kind)
+    }
+
+    @Test
+    fun `offline fallback skips only the crashed model until retry`() = runBlocking {
+        val crashed = requireNotNull(PhoneModelCatalog.byFile("ggml-base-q5_1.bin"))
+        val guard = LoadCrashLaunch(crashed)
+        fun installed(name: String): ModelFileLoader {
+            val model = File(folder, name).apply { writeBytes(data) }
+            return ModelFileLoader(model, "/lib", network = { NetworkConditions.offline }, backupAllowed = guard::backupAllowed)
+        }
+        val marked = installed(crashed.file)
+        assertFalse(marked.hasModelOnPhone())
+        assertTrue(installed("ggml-small-q5_1.bin").hasModelOnPhone())
+        guard.dismiss()
+        assertTrue(marked.hasModelOnPhone())
     }
 
     @Test

@@ -42,12 +42,13 @@ class ModelFileLoader(
     private val leastMemoryBytes: Long? = null,
     /** The phone's total memory, or null when unknown. */
     private val totalMemory: () -> Long? = { null },
+    private val backupAllowed: (String) -> Boolean = { true },
     private val open: (path: String, libraryDir: String) -> WhisperModel? = { path, libraryDir -> WhisperModel.load(path, libraryDir) },
 ) : WhisperModelLoader {
     override suspend fun pendingDownloadMegabytes(): Int? =
         if (file.isFile) null else download?.let { withContext(Dispatchers.IO) { it.pendingMegabytes() } }
 
-    override suspend fun hasModelOnPhone(): Boolean = file.isFile
+    override suspend fun hasModelOnPhone(): Boolean = backupAllowed(file.name) && file.isFile
 
     @Volatile private var downloading: AtomicBoolean? = null
 

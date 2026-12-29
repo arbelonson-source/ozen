@@ -561,6 +561,7 @@ private fun OzenApp(
         value = readAside { phoneModels.inUseBytes() }
         onModelFactPublished?.invoke("inUse", current)
     }
+    val remoteEngine = BackupModel.appliesTo(current.engine)
     val loadCrash by app.captions.loadCrash.showing.collectAsStateWithLifecycle()
     val listeningCut by app.captions.listeningCut.collectAsStateWithLifecycle()
     var repeatSilentNotice by rememberSaveable { mutableStateOf<String?>(null) }
@@ -571,12 +572,11 @@ private fun OzenApp(
     LaunchedEffect(damagedModel) {
         if (damagedModel && !damagedModelRestarted) {
             damagedModelRestarted = true
-            onLaunch()
+            if (!remoteEngine) onLaunch()
         }
     }
-    // Any start, from the card or the status line, ends the question, even
-    // one that waits for Wi-Fi or fails before the captions run.
-    val captionsStarted = state.phase != PipelinePhase.Idle
+    // Starting a remote engine leaves its crashed backup blocked if the connection fails.
+    val captionsStarted = !remoteEngine && state.phase != PipelinePhase.Idle
     LaunchedEffect(captionsStarted) { if (captionsStarted) app.captions.dismissLoadCrash() }
     // The lighter model offered after a crash is in use, whether it was on
     // the phone already or has just finished downloading: the captions the
@@ -585,7 +585,7 @@ private fun OzenApp(
     LaunchedEffect(crashSwitchDone) {
         if (crashSwitchDone != null) {
             app.captions.dismissLoadCrash()
-            onLaunch()
+            if (!remoteEngine || state.phase is PipelinePhase.Failed) onLaunch()
         }
     }
     var sayDraft by rememberSaveable { mutableStateOf("") }
@@ -810,17 +810,21 @@ private fun OzenApp(
                                 inUseModelBytes = inUseModelBytes,
                                 onSwitchModel = { app.captions.phoneModels.replaceWith(it.file) },
                                 onDismissModelOffer = app.captions::dismissModelFitOffer,
-                                loadCrashCard = loadCrash?.let { crash ->
+                                loadCrashCard = loadCrash?.forSelection(current)?.takeIf { !remoteEngine || state.phase is PipelinePhase.Failed }?.let { crash ->
                                     {
                                         ModelLoadCrashCard(
                                             crash.crashed,
                                             crash.lighter,
                                             inUseModelBytes,
                                             switching = modelSwitch.takeIf { crash.lighter != null && it.fileOrNull == crash.lighter.file },
-                                            onSwitch = { crash.lighter?.let { app.captions.phoneModels.replaceWith(it.file) } },
+                                            onSwitch = {
+                                                crash.forSelection(app.settings.current.value)?.lighter?.let { app.captions.phoneModels.replaceWith(it.file) }
+                                            },
                                             onRetry = {
-                                                app.captions.dismissLoadCrash()
-                                                onLaunch()
+                                                if (crash.forSelection(app.settings.current.value) != null) {
+                                                    app.captions.dismissLoadCrash()
+                                                    onLaunch()
+                                                }
                                             },
                                         )
                                     }

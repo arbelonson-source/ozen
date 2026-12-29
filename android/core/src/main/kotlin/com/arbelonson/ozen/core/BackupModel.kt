@@ -5,6 +5,8 @@ sealed class BackupModelStatus {
 
     data object Ready : BackupModelStatus()
 
+    data object HeldAfterCrash : BackupModelStatus()
+
     data class Missing(val megabytes: Int) : BackupModelStatus()
 
     data class Downloading(val fraction: Double) : BackupModelStatus()
@@ -33,10 +35,11 @@ object BackupModel {
         network: NetworkConditions?,
         allowCellular: Boolean,
         runsHere: Boolean,
+        backupAllowed: Boolean = true,
     ): BackupModelStatus {
         if (!appliesTo(engine)) return BackupModelStatus.NotNeeded
         if (!runsHere) return BackupModelStatus.TooLittleMemory
-        if (installed) return BackupModelStatus.Ready
+        if (installed) return if (backupAllowed) BackupModelStatus.Ready else BackupModelStatus.HeldAfterCrash
         if (downloading != null) return BackupModelStatus.Downloading(downloading)
         if (shortfallMegabytes != null) return BackupModelStatus.NotEnoughRoom(shortfallMegabytes)
         return when (ModelDownloadGate.decide(network, allowCellular)) {

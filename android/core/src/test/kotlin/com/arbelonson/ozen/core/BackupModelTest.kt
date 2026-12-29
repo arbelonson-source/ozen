@@ -15,9 +15,11 @@ class BackupModelTest {
         network: NetworkConditions? = NetworkConditions.wifi,
         allowCellular: Boolean = false,
         runsHere: Boolean = true,
+        backupAllowed: Boolean = true,
     ) = BackupModel.status(
         engine = engine, installed = installed, sizeMegabytes = 626, downloading = downloading, failed = failed,
         shortfallMegabytes = shortfall, network = network, allowCellular = allowCellular, runsHere = runsHere,
+        backupAllowed = backupAllowed,
     )
 
     @Test
@@ -39,6 +41,16 @@ class BackupModelTest {
         assertEquals(BackupModelStatus.Missing(626), status(engine = TranscriptionEngineKind.Cloud))
         assertEquals(BackupModelStatus.Ready, status(installed = true))
         assertEquals(BackupModelStatus.Ready, status(installed = true, network = NetworkConditions.offline))
+    }
+
+    @Test
+    fun `an installed backup that crashed is neither ready nor offered as a new download`() {
+        val held = status(installed = true, network = NetworkConditions.offline, backupAllowed = false)
+        assertEquals(BackupModelStatus.HeldAfterCrash, held)
+        assertFalse(BackupModel.canStart(held))
+        assertFalse(BackupModel.shouldOfferAfterPairing(held))
+        assertTrue(BackupModel.announces(held, BackupModelStatus.Ready))
+        assertEquals(BackupModelStatus.Ready, status(installed = true, backupAllowed = true))
     }
 
     @Test

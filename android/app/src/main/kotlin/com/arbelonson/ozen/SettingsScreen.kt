@@ -1361,6 +1361,7 @@ internal fun backupMessage(status: BackupModelStatus): String? = when (status) {
     BackupModelStatus.Offline -> tr("אין חיבור לאינטרנט, ולכן אי אפשר להוריד את הגיבוי עכשיו.", "There’s no internet, so the backup can’t be downloaded now.")
     is BackupModelStatus.NotEnoughRoom -> tr("אין מספיק מקום בטלפון לגיבוי. צריך לפנות עוד %1.", "Not enough room on the phone for the backup. %1 more needs to be freed up.", listOf(PhasePresentation.sizeText(status.megabytes)))
     BackupModelStatus.Failed -> tr("הורדת הגיבוי נעצרה. נסו שוב.", "The backup download stopped. Try again.")
+    BackupModelStatus.HeldAfterCrash -> tr("אוזן נסגרה בזמן טעינת הגיבוי. הטלפון לא יעבור אליו אוטומטית.", "Ozen closed while loading the backup. The phone won’t switch to it automatically.")
     BackupModelStatus.TooLittleMemory -> CaptionProblemText.notEnoughMemory()
 }
 
@@ -1384,6 +1385,7 @@ private fun PhoneBackupContent(status: BackupModelStatus, onDownload: () -> Unit
             BackupDownloadButton(null, onDownload)
             Text(tr("הורדת הגיבוי נעצרה. נסו שוב.", "The backup download stopped. Try again."), color = cautionOrange())
         }
+        BackupModelStatus.HeldAfterCrash -> BackupNote(requireNotNull(backupMessage(status)))
         BackupModelStatus.TooLittleMemory -> {
             Text(CaptionProblemText.notEnoughMemory(), color = cautionOrange())
             BackupNote(tr("בלי הגיבוי, הכתוביות נעצרות כשאין חיבור למחשב.", "Without the backup, captions stop when the computer can’t be reached."))
