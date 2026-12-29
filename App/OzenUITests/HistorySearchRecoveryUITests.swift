@@ -34,8 +34,19 @@ extension OzenScreenshotUITests {
         }
         delete.tap()
         let notice = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'newer version' AND label CONTAINS 'can’t be undone'")).firstMatch
-        XCTAssertTrue(notice.waitForExistence(timeout: 5))
-        app.buttons["Cancel"].firstMatch.tap()
+        guard notice.waitForExistence(timeout: 5) else { return XCTFail("Missing warning about unreadable conversations.") }
+        let cancel = app.descendants(matching: .any)["Cancel"].firstMatch
+        if cancel.exists && cancel.isHittable {
+            cancel.tap()
+        } else {
+            let y: CGFloat = notice.frame.midY > app.frame.midY ? 0.2 : 0.8
+            let backdrop = app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: y))
+            let destructive = app.buttons.matching(identifier: "Delete all").allElementsBoundByIndex
+            guard !destructive.contains(where: { $0.frame.contains(backdrop.screenPoint) }) else {
+                return XCTFail("Cannot safely dismiss the confirmation.")
+            }
+            backdrop.tap()
+        }
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: notice)
         XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed)
         XCTAssertTrue(warning.waitForExistence(timeout: 5))
@@ -54,7 +65,10 @@ extension OzenScreenshotUITests {
         if !search.exists, app.buttons["Search"].firstMatch.exists { app.buttons["Search"].firstMatch.tap() }
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
-        search.typeText("zznomatcheszz")
+        let keyboard = app.keyboards.firstMatch
+        if !keyboard.waitForExistence(timeout: 5) { search.tap() }
+        guard keyboard.waitForExistence(timeout: 10) else { return XCTFail("The History search keyboard did not open.") }
+        app.typeText("zznomatcheszz")
 
         let explanation = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Nothing found' AND label CONTAINS[c] 'zznomatcheszz'")).firstMatch
         XCTAssertTrue(explanation.waitForExistence(timeout: 10))
