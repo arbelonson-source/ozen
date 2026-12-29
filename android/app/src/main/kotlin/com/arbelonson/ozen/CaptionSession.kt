@@ -364,12 +364,12 @@ class CaptionSession(
 
     fun firstAppearancePending(): Boolean = !launchHandled
 
-    fun mayStartCaptions(): Boolean = loadCrash.mayStartCaptions()
+    fun mayStartCaptions(): Boolean = loadCrash.mayStartCaptions(settings.current.value.engine)
 
     fun takeFirstAppearance(): Boolean {
         val first = !launchHandled
         launchHandled = true
-        return first && loadCrash.mayStartCaptions()
+        return first && mayStartCaptions()
     }
 
     /** A start request (the shortcut, the Quick Settings tile) is waiting for the caption screen's first appearance. */
@@ -495,11 +495,19 @@ class CaptionSession(
 
     internal fun checkLoadMarker() {
         val current = settings.current.value
-        loadCrash = LoadCrashLaunch.from(loadMarker, current.phoneModel, current.spokenLanguage, totalMemory(), starter = StarterModel.settingsFor(current)?.phoneModel)
+        loadCrash = LoadCrashLaunch.from(
+            loadMarker, current.phoneModel, current.spokenLanguage, totalMemory(),
+            starter = StarterModel.settingsFor(current)?.phoneModel,
+            engine = current.engine,
+        )
         loadCrash.showing.value?.let { note("The app was ended while it set up ${it.crashed.file}; offered ${it.lighter?.file ?: "nothing lighter"}") }
     }
 
-    fun dismissLoadCrash() = loadCrash.dismiss()
+    fun dismissLoadCrash() {
+        if (loadCrash.showing.value == null) return
+        loadCrash.dismiss()
+        if (BackupModel.appliesTo(settings.current.value.engine)) refreshBackup()
+    }
 
     private val damagedModelNotice = MutableStateFlow(false)
 
@@ -526,6 +534,7 @@ class CaptionSession(
             loadCrash.dismiss()
             phoneModels.refreshInstalled()
             damagedModelNotice.value = true
+            scope.launch { if (BackupModel.appliesTo(settings.current.value.engine)) lookAtBackupFiles() }
         }
     }
 
@@ -1288,6 +1297,7 @@ class CaptionSession(
 
     fun phoneModelChosen() {
         scope.launch {
+            if (BackupModel.appliesTo(settings.current.value.engine)) refreshBackup()
             when (pipeline.phase) {
                 PipelinePhase.Idle -> Unit
                 PipelinePhase.Paused -> pipeline.settingsChangedWhilePaused()
@@ -2425,6 +2435,7 @@ class CaptionSession(
                 makeRoom = { makeRoom(it) },
                 variant = settings.phoneModel.variant,
                 marker = loadMarker,
+                backupAllowed = { loadCrash.backupAllowed(it) },
                 keepAwake = downloadAwake::keepAwake,
                 leastMemoryBytes = settings.phoneModel.leastRamBytes,
                 totalMemory = { totalMemory() },
@@ -2505,6 +2516,7 @@ class CaptionSession(
         return BackupModel.status(
             engine = current.engine,
             installed = files?.installed == true,
+            backupAllowed = loadCrash.backupAllowed(current.phoneModel.file),
             sizeMegabytes = ((current.phoneModel.source.bytes + 999_999) / 1_000_000).toInt(),
             downloading = backupProgress.takeIf { backupLanguage == language },
             failed = backupFailedLanguage == language,

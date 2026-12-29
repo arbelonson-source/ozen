@@ -48,7 +48,7 @@ internal object HomeServerGuide {
         if (WhisperModelCatalog.phoneModelSource(spoken) == null) {
             tr("כשהמחשב כבוי או שאין אליו חיבור, הכתוביות מחכות לו וחוזרות לבד כשהוא זמין שוב.", "When the computer is off or out of reach, captions wait for it and start again by themselves once it answers.")
         } else {
-            tr("כשהמחשב כבוי או שאין אליו חיבור, טלפון שהגיבוי כבר הורד אליו ממשיך לכתוב כתוביות לבד, וחוזר למחשב כשהוא זמין שוב. בלי הגיבוי, הכתוביות מחכות למחשב.", "When the computer is off or out of reach, a phone that already has the backup downloaded keeps writing captions by itself, and goes back to the computer once it answers again. Without the backup, captions wait for the computer.")
+            tr("כשהמחשב כבוי או שאין אליו חיבור, הטלפון ממשיך לכתוב כתוביות בעצמו אם הגיבוי מוכן. כשהמחשב זמין שוב, הטלפון חוזר להשתמש בו. אם הגיבוי לא מוכן, הכתוביות מחכות למחשב.", "When the computer is off or out of reach, the phone keeps writing captions if the backup is ready. It switches back when the computer responds again. If the backup isn’t ready, captions wait for the computer.")
         }
 
     fun sendLink(context: Context) {

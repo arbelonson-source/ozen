@@ -1,7 +1,9 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.PhoneModel
 import com.arbelonson.ozen.core.PhoneModelCatalog
+import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.whisper.MarkerStore
 import com.arbelonson.ozen.whisper.ModelLoadMarker
@@ -38,6 +40,16 @@ class LoadCrashLaunchTest {
     }
 
     @Test
+    fun `a backup crash allows remote captions without clearing the local warning`() {
+        val launch = launch("loading ${ivrit.file}")
+        assertTrue(launch.mayStartCaptions(TranscriptionEngineKind.HomeServer))
+        assertTrue(launch.mayStartCaptions(TranscriptionEngineKind.Cloud))
+        assertEquals(ivrit, launch.showing.value?.crashed)
+        assertFalse(launch.mayStartCaptions(TranscriptionEngineKind.WhisperKit))
+        assertFalse(launch.mayStartCaptions(TranscriptionEngineKind.AppleSpeech))
+    }
+
+    @Test
     fun `a mark for another file or no mark starts the captions as before`() {
         assertTrue(launch("loading ${small.file}").mayStartCaptions())
         assertNull(launch("loading ${small.file}").showing.value)
@@ -60,6 +72,63 @@ class LoadCrashLaunchTest {
     }
 
     private val base = PhoneModelCatalog.byFile("ggml-base-q5_1.bin")!!
+
+    private fun remote(store: MemoryStore, model: PhoneModel = small, engine: TranscriptionEngineKind = TranscriptionEngineKind.HomeServer) =
+        LoadCrashLaunch.from(ModelLoadMarker(store), model, UILanguage.English, null, engine = engine)
+
+    @Test
+    fun `a second remote launch still guards the backup until explicit retry`() {
+        val store = MemoryStore("loading ${small.file}")
+        val first = remote(store)
+        assertTrue(first.mayStartCaptions(TranscriptionEngineKind.HomeServer))
+        assertFalse(first.backupAllowed(small.file))
+        assertTrue(first.backupAllowed(base.file))
+        val next = remote(store, engine = TranscriptionEngineKind.Cloud)
+        assertTrue(next.mayStartCaptions(TranscriptionEngineKind.Cloud))
+        assertFalse(next.backupAllowed(small.file))
+        assertEquals("loading ${small.file}", store.value)
+        next.dismiss()
+        assertTrue(next.backupAllowed(small.file))
+        assertNull(store.value)
+        assertNull(remote(store).showing.value)
+    }
+
+    @Test
+    fun `a stale backup mark is discarded when a different model is chosen`() {
+        val store = MemoryStore("loading ${small.file}")
+        assertNull(remote(store, base).showing.value)
+        assertNull(store.value)
+        assertNull(remote(store).showing.value)
+    }
+
+    @Test
+    fun `an old card cannot replace the newly selected backup or hide a local starter crash`() {
+        val turbo = requireNotNull(PhoneModelCatalog.byFile(PhoneModelCatalog.GENERAL_FILE))
+        val chosen = AppSettings.default.apply {
+            engine = TranscriptionEngineKind.HomeServer
+            spokenLanguage = UILanguage.English
+            phoneModelFile = turbo.file
+        }
+        val card = LoadCrashLaunch.Card(turbo, small)
+        assertEquals(small, card.forSelection(chosen)?.lighter)
+        chosen.phoneModelFile = base.file
+        assertNull(card.forSelection(chosen))
+        chosen.phoneModelFile = small.file
+        val starter = LoadCrashLaunch.Card(base, null)
+        assertNull(starter.forSelection(chosen))
+        chosen.engine = TranscriptionEngineKind.WhisperKit
+        assertEquals(starter, starter.forSelection(chosen))
+    }
+
+    @Test
+    fun `dismissing an old backup warning cannot remove a newer load marker`() {
+        val store = MemoryStore("loading ${small.file}")
+        val marker = ModelLoadMarker(store)
+        val launch = LoadCrashLaunch.from(marker, small, UILanguage.English, null, engine = TranscriptionEngineKind.Cloud)
+        marker.begin(base.file)
+        launch.dismiss()
+        assertEquals("loading ${base.file}", store.value)
+    }
 
     @Test
     fun `a mark for Base, which has no lighter model, still holds back the automatic start`() {

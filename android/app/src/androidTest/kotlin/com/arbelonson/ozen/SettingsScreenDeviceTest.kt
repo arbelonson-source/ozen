@@ -1704,12 +1704,12 @@ class SettingsScreenDeviceTest {
         try {
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText("How to set up the home computer").performScrollTo().performClick()
-            compose.onNodeWithText("When the computer is off or out of reach, a phone that already has the backup downloaded keeps writing captions by itself, and goes back to the computer once it answers again. Without the backup, captions wait for the computer.").performScrollTo().assertExists()
+            compose.onNodeWithText("When the computer is off or out of reach, the phone keeps writing captions if the backup is ready. It switches back when the computer responds again. If the backup isn’t ready, captions wait for the computer.").performScrollTo().assertExists()
             compose.onNodeWithText("Back").performClick()
 
             app.settings.change { it.spokenLanguage = UILanguage.German }
             compose.onNodeWithText("How to set up the home computer").performScrollTo().performClick()
-            compose.onNodeWithText("When the computer is off or out of reach, a phone that already has the backup downloaded keeps writing captions by itself, and goes back to the computer once it answers again. Without the backup, captions wait for the computer.").performScrollTo().assertExists()
+            compose.onNodeWithText("When the computer is off or out of reach, the phone keeps writing captions if the backup is ready. It switches back when the computer responds again. If the backup isn’t ready, captions wait for the computer.").performScrollTo().assertExists()
         } finally {
             app.settings.change { it.spokenLanguage = languageBefore }
         }
