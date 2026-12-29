@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -87,7 +88,13 @@ fun ToolbarButton(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(if (compact) 20.dp else 24.dp), tint = iconColor)
+            // Draw only the current action. Its symbol settles with the selection highlight.
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(if (compact) 20.dp else 24.dp).scale(if (selected) 0.82f + 0.18f * progress else 1f),
+                tint = iconColor,
+            )
         }
         val style = MaterialTheme.typography.labelMedium
         @Composable
