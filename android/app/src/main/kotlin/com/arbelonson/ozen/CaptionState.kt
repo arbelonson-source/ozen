@@ -140,6 +140,7 @@ data class CaptionScreenState(
     val earlier: EarlierLines? = null,
     /** Running low while the microphone is on; see `BatteryAdvisor`. */
     val battery: BatteryWarning? = null,
+    val announceBattery: Boolean = false,
     /** The screen stays on through a long quiet on a charger; see `ScreenAwakePolicy`. */
     val onCharger: Boolean = false,
     /** The sound alert the banner shows while its time lasts; see `CaptionPipeline.currentBannerSoundAlert`. */
@@ -623,8 +624,9 @@ object CaptionState {
         if (state.value.onCharger != on) state.value = state.value.copy(onCharger = on)
     }
 
-    fun battery(warning: BatteryWarning?) {
-        state.value = state.value.copy(battery = warning)
+    fun battery(warning: BatteryWarning?, announce: Boolean = true) {
+        if (!announce && state.value.battery == warning) return
+        state.value = state.value.copy(battery = warning, announceBattery = announce && warning != null)
     }
 
     fun recentConversation(summary: TranscriptSessionSummary?) {

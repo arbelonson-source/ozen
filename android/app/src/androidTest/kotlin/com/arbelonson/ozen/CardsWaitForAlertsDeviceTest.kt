@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AppLanguage
@@ -225,6 +226,98 @@ class CardsWaitForAlertsDeviceTest {
 
     @Test
     fun theBatteryBannerWaits() = staysQuietThenSays("Battery at 19%") { BatteryBanner(BatteryWarning.Low(19), onDismiss = {}) }
+
+    @Test
+    fun aHeldBatteryWarningSpeaksTheLatestPercentageOnce() {
+        compose.waitForIdle()
+        announced.clear()
+        var percent by mutableStateOf(10)
+        AnnouncementHold.holdFor(3_000)
+        val holdEnds = AnnouncementHold.heldUntil
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                BatteryBanner(BatteryWarning.Critical(percent), onDismiss = {}, announce = percent == 10)
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(0, liveRegions())
+        compose.runOnUiThread { percent = 9 }
+        compose.waitForIdle()
+        assertEquals(0, liveRegions())
+        compose.waitUntil(8_000) { announced.any { it.second.startsWith("Battery at") } }
+        val spoken = announced.filter { it.second.startsWith("Battery at") }
+        assertTrue(spoken.single().first >= holdEnds)
+        assertTrue(spoken.single().second.startsWith("Battery at 9%"))
+        AnnouncementHold.heldUntil = 0L
+        compose.runOnUiThread { percent = 8 }
+        compose.waitForIdle()
+        assertEquals(0, liveRegions())
+        assertEquals(spoken, announced.filter { it.second.startsWith("Battery at") })
+    }
+
+    @Test
+    fun closingAHeldBatteryWarningCancelsItEvenWhileTheBannerIsFading() {
+        compose.runOnUiThread { compose.activity.setContent {} }
+        compose.waitForIdle()
+        announced.clear()
+        var visible by mutableStateOf(true)
+        val clock = compose.mainClock
+        val before = AnnouncementHold.now
+        clock.autoAdvance = false
+        try {
+            AnnouncementHold.now = { clock.currentTime }
+            AnnouncementHold.heldUntil = 0L
+            AnnouncementHold.holdFor(3_000)
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    Column {
+                        BatteryBanner(BatteryWarning.Critical(10), onDismiss = { visible = false }, announce = visible, visible = visible)
+                        if (!visible) NotSpokenNotice(look.text, onTryAgain = {})
+                    }
+                }
+            }
+            clock.advanceTimeBy(100)
+            assertEquals(0, liveRegions())
+            compose.onNode(hasContentDescription("Close")).performClick()
+            clock.advanceTimeBy(100)
+            compose.onNodeWithText("Not spoken.").assertExists()
+            assertTrue(announced.isEmpty())
+            clock.advanceTimeBy(20_000)
+            compose.waitForIdle()
+            assertEquals(listOf("Not spoken."), announced.map { it.second })
+        } finally {
+            AnnouncementHold.now = before
+            AnnouncementHold.heldUntil = 0L
+            clock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun aBatteryWarningWaitingBehindAnAlertStaysQuietAfterLeavingTheScreen() {
+        compose.waitForIdle()
+        announced.clear()
+        val clock = compose.mainClock
+        val before = AnnouncementHold.now
+        clock.autoAdvance = false
+        try {
+            AnnouncementHold.now = { clock.currentTime }
+            AnnouncementHold.heldUntil = 0L
+            AnnouncementHold.holdFor(3_000)
+            compose.runOnUiThread {
+                compose.activity.setContent { BatteryBanner(BatteryWarning.Critical(10), onDismiss = {}) }
+            }
+            clock.advanceTimeBy(100)
+            compose.onNodeWithText("Battery at 10%").assertExists()
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            clock.advanceTimeBy(5_000)
+            assertTrue(announced.none { it.second.startsWith("Battery at") })
+        } finally {
+            AnnouncementHold.now = before
+            AnnouncementHold.heldUntil = 0L
+            clock.autoAdvance = true
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        }
+    }
 
     @Test
     fun theSavingTroubleBannerWaits() = staysQuietThenSays(SavingTroubleNotice.titleFor(false)) { SavingTroubleBanner(settingsUnreadable = false, onlyUnreadable = false, onDismiss = {}) }

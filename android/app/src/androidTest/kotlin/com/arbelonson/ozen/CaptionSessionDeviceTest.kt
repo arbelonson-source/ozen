@@ -321,8 +321,8 @@ class CaptionSessionDeviceTest {
             }
             assertNotNull("never listened for sounds alone: ${CaptionState.screen.value.phase}", listening)
             shell("dumpsys battery set level 14")
-            val warned = withTimeoutOrNull(10_000) { CaptionState.screen.first { it.battery != null } }?.battery
-            assertTrue("warned $warned", warned is BatteryWarning.Low && warned.percent in 14..15)
+            val warned = withTimeoutOrNull(10_000) { CaptionState.screen.first { it.battery == BatteryWarning.Low(14) } }?.battery
+            assertEquals("the banner should follow the level", BatteryWarning.Low(14), warned)
             assertEquals("buzzed $buzzed", listOf(CaptionSession.BATTERY_BUZZ), buzzed.filter { it == CaptionSession.BATTERY_BUZZ })
             delay(12_000)
             assertEquals("the warning went while the captions kept retrying: ${CaptionState.screen.value.phase}", warned, CaptionState.screen.value.battery)

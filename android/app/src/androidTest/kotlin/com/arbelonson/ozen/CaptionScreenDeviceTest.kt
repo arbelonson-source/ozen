@@ -2829,6 +2829,9 @@ class CaptionScreenDeviceTest {
             compose.onNodeWithText("Battery at 9%").assertExists()
             compose.onNodeWithText("The phone might shut down mid-conversation. Plug in a charger.").assertExists()
             compose.onNodeWithText("Consider plugging in a charger.").assertDoesNotExist()
+
+            compose.runOnUiThread { CaptionState.battery(BatteryWarning.Critical(5), announce = false) }
+            compose.onNodeWithText("Battery at 5%").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         } finally {
             compose.runOnUiThread { CaptionState.clear() }
         }

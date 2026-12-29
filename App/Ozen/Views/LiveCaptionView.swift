@@ -370,8 +370,8 @@ struct LiveCaptionView: View {
         // Each new battery warning, a critical one after a low one too: the
         // banner only buzzed, and a reader who can't see it missed that the
         // phone may shut down.
-        .onChange(of: battery.notice?.id) { _, id in
-            guard id != nil, let warning = battery.notice?.warning else { return }
+        .onChange(of: battery.warningCount) { _, _ in
+            guard let warning = battery.notice?.warning else { return }
             let text = NSAttributedString(string: BatteryBanner.spoken(warning), attributes: [.accessibilitySpeechQueueAnnouncement: true])
             UIAccessibility.post(notification: .announcement, argument: text)
         }
@@ -683,7 +683,7 @@ struct LiveCaptionView: View {
         // Only a warning arriving: plugging in, closing the banner or
         // stopping captions took it away with the same buzz, read as
         // something new gone wrong.
-        .sensoryFeedback(.warning, trigger: battery.notice?.id) { _, id in id != nil }
+        .sensoryFeedback(.warning, trigger: battery.warningCount) { _, _ in battery.notice != nil }
         .sensoryFeedback(.selection, trigger: fontSizeTrigger)
         .onChange(of: scenePhase, initial: true) { _, phase in
             // Inactive is Control Center pulled down, a call banner, or the

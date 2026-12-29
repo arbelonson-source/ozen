@@ -1504,7 +1504,9 @@ private fun CaptionScreen(
                     }
                     ArrivingBanner(repeatSilentNotice) { SilentRepeatBanner(it, onDismissRepeatSilent) }
                     ArrivingBanner(Unit.takeIf { state.phoneSoundStopped }) { PhoneSoundStoppedBanner(onDismissPhoneSoundStopped) }
-                    ArrivingBanner(state.battery) { BatteryBanner(it, onDismissBattery) }
+                    ArrivingBanner(state.battery) {
+                        BatteryBanner(it, onDismissBattery, state.announceBattery, visible = state.battery != null)
+                    }
                 }
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth().pinchToResize(

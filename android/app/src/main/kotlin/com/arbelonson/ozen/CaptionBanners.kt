@@ -267,7 +267,12 @@ internal fun HomeComputerOutOfDateBanner(address: String, onHelp: () -> Unit, on
 
 /** "Battery at 19%", as the iPhone's: deeper red when the phone may shut down, the close button puts it away. */
 @Composable
-internal fun BatteryBanner(warning: BatteryWarning, onDismiss: () -> Unit) {
+internal fun BatteryBanner(
+    warning: BatteryWarning,
+    onDismiss: () -> Unit,
+    announce: Boolean = true,
+    visible: Boolean = true,
+) {
     val critical = warning is BatteryWarning.Critical
     val title = tr("הסוללה ב־%1%", "Battery at %1%", listOf("${warning.percent}"))
     val detail = if (critical) {
@@ -280,7 +285,16 @@ internal fun BatteryBanner(warning: BatteryWarning, onDismiss: () -> Unit) {
         if (critical) NoticeTone.Emergency else NoticeTone.Warning,
         title,
         detail,
-        Modifier.politeAfterAlerts(noticeSpeech(title, detail), mergeDescendants = true),
+        if (visible) {
+            Modifier.politeAfterAlerts(
+                noticeSpeech(title, detail),
+                mergeDescendants = true,
+                announce = announce,
+                announcementKey = critical,
+            )
+        } else {
+            Modifier.semantics(mergeDescendants = true) {}
+        },
     ) { BannerClose(tr("סגירה", "Close"), LocalContentColor.current, onDismiss) }
 }
 
