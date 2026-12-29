@@ -354,6 +354,7 @@ class CaptionSession(
 
     /** The last 30 seconds of sound kept with each marked problem; the app has no backups for it to leak into. */
     private val problemAudio = ProblemAudioStore(problemAudioFolder)
+    private val problemWrites = Dispatchers.IO.limitedParallelism(1)
 
     /**
      * Whether this run of the app has started the captions on its own yet.
@@ -1799,11 +1800,7 @@ class CaptionSession(
         )
     }
 
-    override suspend fun markProblem(): Boolean {
-        val note = noteProblem(heldLine = null)
-        if (note.sound.isEmpty()) return note.keep()
-        return withContext(NonCancellable + Dispatchers.IO) { note.keep() }
-    }
+    override suspend fun markProblem(): Boolean = markProblem(heldLine = null)
 
     override fun checkBuiltInRecognition() = BuiltInRecognition.check(context, listOf("he", settings.current.value.languageCode))
 
@@ -1815,7 +1812,11 @@ class CaptionSession(
     }
 
     /** From a line's hold menu: that line goes in the report too, marked as the one held. */
-    fun markProblem(heldLine: UUID?): Boolean = noteProblem(heldLine).keep()
+    suspend fun markProblem(heldLine: UUID?): Boolean {
+        val note = noteProblem(heldLine)
+        if (note.sound.isEmpty()) return note.keep()
+        return withContext(NonCancellable + problemWrites) { note.keep() }
+    }
 
     private class ProblemNote(val sound: FloatArray, val keep: () -> Boolean)
 
@@ -1840,8 +1841,9 @@ class CaptionSession(
         lines.forEach { journal.append(it, now) }
         // With saving conversations off, the room's sound isn't kept either.
         val sound = if (settings.current.value.saveHistory) pipeline.recentAudioSamples else FloatArray(0)
+        val saveAudio = problemAudio.pendingSave(sound, SAMPLE_RATE, Instant.ofEpochMilli((now * 1_000).toLong()))
         return ProblemNote(sound) {
-            val clip = problemAudio.save(sound, SAMPLE_RATE, Instant.ofEpochMilli((now * 1_000).toLong()))
+            val clip = saveAudio()
             clip?.let { journal.append("  sound saved: ${it.name}", now) }
             scope.launch { pipeline.engineDiagnostics()?.let { journal.append("  engine: $it", now) } }
             clip != null

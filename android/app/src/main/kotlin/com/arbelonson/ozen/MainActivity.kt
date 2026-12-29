@@ -166,6 +166,7 @@ import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.OzenTheme
 import java.util.UUID
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
@@ -1099,7 +1100,7 @@ private fun CaptionScreen(
     repeatSilentNotice: String? = null,
     onDismissRepeatSilent: () -> Unit = {},
     onDismissPhoneSoundStopped: () -> Unit,
-    onMarkProblem: (heldLine: UUID?) -> Boolean,
+    onMarkProblem: suspend (heldLine: UUID?) -> Boolean,
     onSendReport: suspend (markedAt: Double) -> String,
     savesConversations: Boolean,
     onMicrophone: () -> Unit,
@@ -1316,6 +1317,19 @@ private fun CaptionScreen(
     LaunchedEffect(hasLines) { if (!hasLines) following = true }
     LaunchedEffect(following, countWhenLeft) { CaptionState.readingBack(countWhenLeft.takeIf { !following }) }
     val scope = rememberCoroutineScope()
+    var latestMark by remember { mutableIntStateOf(0) }
+    val markHeldLine: (UUID) -> Unit = { line ->
+        val mark = ++latestMark
+        val at = secondsNow()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val keptSound = onMarkProblem(line)
+            if (mark == latestMark) {
+                markedWithCaptions = savesConversations
+                problemMarkedAt = at
+                problemMarked = keptSound
+            }
+        }
+    }
     val awayLine by rememberUpdatedState(state.away?.line)
     // Seen once it has stayed on screen a moment: coming back, the list can
     // show it for a frame before it follows the newest line down.
@@ -1565,7 +1579,7 @@ private fun CaptionScreen(
                                 if (offer != null) LighterModelOffer(offer, modelOfferWaiting, inUseModelBytes, { onSwitchModel(offer) }, { onDismissModelOffer(offer) })
                             }
                         }
-                        CaptionLines({ screen.value.lines }, state.away, state.earlier, linesDisplay, look, list, following, marks, Modifier.nestedScroll(rereading), trailing, onStar, onOpen, onFix = { fixing = it.text; fixingLine = it.id; fixingLanguage = it.languageCode; fixRefused = false }, onName = nameSpeakerOf, onAskToRepeat = onAskToRepeat, onMarkProblem = { line -> markedWithCaptions = savesConversations; problemMarkedAt = secondsNow(); problemMarked = onMarkProblem(line) }, leading = leading)
+                        CaptionLines({ screen.value.lines }, state.away, state.earlier, linesDisplay, look, list, following, marks, Modifier.nestedScroll(rereading), trailing, onStar, onOpen, onFix = { fixing = it.text; fixingLine = it.id; fixingLanguage = it.languageCode; fixRefused = false }, onName = nameSpeakerOf, onAskToRepeat = onAskToRepeat, onMarkProblem = markHeldLine, leading = leading)
                         if (!following) {
                             JumpToLatest(jumpToLatestTitle(linesSince(lineCount, countWhenLeft)), look, Modifier.align(Alignment.BottomCenter)) {
                                 following = true

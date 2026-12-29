@@ -72,6 +72,20 @@ class RecentAudio(seconds: Double, sampleRate: Double) {
  * backups itself (a no-backup directory or backup rules).
  */
 class ProblemAudioStore(val directory: File, val keep: Int = 5) {
+    @Volatile private var deletions = 0L
+
+    // Mark on the UI thread, write on the worker. Delete all either removes
+    // a completed write or prevents an older mark from recreating the clip.
+    fun pendingSave(samples: FloatArray, sampleRate: Int, at: Instant): () -> File? {
+        if (samples.isEmpty()) return { null }
+        val atMark = deletions
+        return {
+            synchronized(this) {
+                if (atMark == deletions) save(samples, sampleRate, at) else null
+            }
+        }
+    }
+
     fun save(samples: FloatArray, sampleRate: Int, at: Instant): File? {
         if (samples.isEmpty()) return null
         val file = File(directory, "problem-${nameFormatter().format(at.atZone(ZoneId.systemDefault()))}.wav")
@@ -105,7 +119,9 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
      * voice, and deleting everything must not leave it behind - nor the
      * copy a save the system cut short left in the folder.
      */
+    @Synchronized
     fun deleteAll() {
+        deletions++
         for (clip in clips()) remove(clip)
         for (leftover in PrivateFileWrites.leftovers(directory)) leftover.delete()
     }

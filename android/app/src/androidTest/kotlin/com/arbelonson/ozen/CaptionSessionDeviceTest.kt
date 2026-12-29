@@ -921,6 +921,15 @@ class CaptionSessionDeviceTest {
             val kept = clips.clips().single()
             assertTrue(SessionJournal(journal).entries().any { it.text == "  sound saved: ${kept.name}" })
 
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val writes = mainThreadWrites(listOf("ProblemAudioStore")) {
+                    val held = session.pipeline.segments.lastOrNull()?.id ?: UUID.randomUUID()
+                    assertTrue("held line lost its sound", session.markProblem(heldLine = held))
+                    assertEquals(Looper.getMainLooper(), Looper.myLooper())
+                }
+                assertEquals("held line wrote audio on the main thread", emptyList<String>(), writes)
+            }
+
             withContext(Dispatchers.Main) { session.savedConversations.deleteAll() }
             assertTrue("delete all left the sound behind", clips.clips().isEmpty())
 
@@ -2195,8 +2204,11 @@ class CaptionSessionDeviceTest {
         }
     }
 
-    /** The settings, history and shared-copy writes the main thread made while [work] ran there, as StrictMode saw them: each as the app's first steps that led to it. */
-    private suspend fun mainThreadWrites(work: suspend () -> Unit): List<String> {
+    /** The selected writes the main thread made while [work] ran there, as StrictMode saw them. */
+    private suspend fun mainThreadWrites(
+        sources: List<String> = listOf("SettingsStore", "TranscriptHistory", "forgetSharedCopy"),
+        work: suspend () -> Unit,
+    ): List<String> {
         val seen = CopyOnWriteArrayList<String>()
         val before = withContext(Dispatchers.Main) {
             StrictMode.getThreadPolicy().also {
@@ -2214,6 +2226,6 @@ class CaptionSessionDeviceTest {
         } finally {
             withContext(Dispatchers.Main) { StrictMode.setThreadPolicy(before) }
         }
-        return seen.filter { steps -> listOf("SettingsStore", "TranscriptHistory", "forgetSharedCopy").any { it in steps } }.map { it.split(" < ").take(4).joinToString(" < ") }.distinct()
+        return seen.filter { steps -> sources.any { it in steps } }.map { it.split(" < ").take(4).joinToString(" < ") }.distinct()
     }
 }

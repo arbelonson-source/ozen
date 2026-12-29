@@ -3,6 +3,8 @@ package com.arbelonson.ozen.core
 import java.io.File
 import java.nio.file.Files
 import java.time.Instant
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -109,6 +111,40 @@ class RecentAudioTest {
         }
         store.deleteAll()
         assertTrue(store.clips().isEmpty())
+    }
+
+    @Test
+    fun anEmptyMarkReturnsWithoutWaitingForAnotherClipToFinishWriting() {
+        val store = ProblemAudioStore(newClipDirectory())
+        val empty = FutureTask<File?> { store.pendingSave(floats(), 16_000, at(0.0))() }
+        val worker = Thread(empty)
+        try {
+            synchronized(store) {
+                worker.start()
+                assertNull(empty.get(5, TimeUnit.SECONDS))
+            }
+        } finally {
+            worker.join(5_000)
+        }
+        assertTrue(store.clips().isEmpty())
+    }
+
+    @Test
+    fun `a mark waiting for disk cannot put sound back after delete all`() {
+        val store = ProblemAudioStore(newClipDirectory())
+        val now = at(1_790_000_000.0)
+        val pending = store.pendingSave(floats(0.4f), 16_000, now)
+        val delayed = store.pendingSave(floats(0.2f), 16_000, now)
+
+        store.deleteAll()
+        assertNull(pending())
+        assertTrue(store.clips().isEmpty())
+
+        // A fresh mark can use the same filename within the same second.
+        val fresh = assertNotNull(store.pendingSave(floats(0.8f), 16_000, now)())
+        val saved = fresh.readBytes()
+        assertNull(delayed())
+        assertContentEquals(saved, fresh.readBytes())
     }
 
     @Test
