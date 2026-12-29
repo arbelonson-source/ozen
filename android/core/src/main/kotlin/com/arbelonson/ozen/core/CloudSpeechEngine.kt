@@ -179,6 +179,7 @@ class CloudSpeechEngine(
             var utteranceID = UUID.randomUUID()
             var samplesAtLastPass = 0
             var lastShownText = ""
+            var lastShownEnd = 0
             var lastLivePassSeconds = 0.0
             var failuresInARow = 0
             var live = LiveWindow(SAMPLE_RATE)
@@ -318,10 +319,12 @@ class CloudSpeechEngine(
                 val timestamp = nowSeconds()
                 if (!isFinal) {
                     val text = turns?.joinToString(" ") ?: continue
-                    val shown = livePass?.let { live.line(text, it) }
+                    val pass = livePass ?: continue
+                    val shown = live.line(text, pass)
                     if (shown != null) {
                         tokens.trySend(TranscriptToken(utteranceID = utteranceID, text = shown, isFinal = false, timestamp = timestamp))
                         lastShownText = shown
+                        lastShownEnd = pass.end
                     }
                 } else {
                     // A final request that came back empty must not take away
@@ -351,13 +354,16 @@ class CloudSpeechEngine(
                             ),
                         )
                     }
-                    intake.drop(end)
+                    // A quiet cut can precede the preview that now stands as the final.
+                    val consumed = if (line.cut && turns.isEmpty()) maxOf(end, lastShownEnd) else end
+                    intake.drop(consumed)
                     utteranceID = UUID.randomUUID()
                     samplesAtLastPass = 0
                     lastShownText = ""
+                    lastShownEnd = 0
                     lastLivePassSeconds = 0.0
                     live = LiveWindow(SAMPLE_RATE)
-                    if (status.finished && total - end == 0) break
+                    if (status.finished && total == consumed) break
                 }
             }
         } finally {

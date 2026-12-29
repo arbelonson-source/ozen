@@ -356,6 +356,38 @@ class CloudSpeechEngineTest {
     }
 
     @Test
+    fun onlyAReusedPreviewConsumesAudioPastTheQuietCut() = runTest {
+        for (finalReply in listOf("", "שלום לכולם")) {
+            val words = listOf("שלום", "לכולם", "ניפגש", "מחר")
+            val http = http((words + listOf(finalReply, "בבוקר")).map { FakeCloudHTTP.Answer.Text(it) })
+            val feed = AudioFeed()
+            val collected = collecting(engine(http).stream("he", feed.flow))
+            val part = FloatArray(112_000) { 0.25f }
+            val last = FloatArray(108_000) { 0.25f }
+            // The last live pass cuts at 27.5 s. The final can see the quieter dip at 26.5 s.
+            last.fill(0f, 87_600, 88_400)
+            last.fill(0.125f, 103_600, 104_400)
+            for ((index, samples) in listOf(part, part, part, last).withIndex()) {
+                feed.add(listOf(samples))
+                assertTrue(eventually { http.transcriptionRequests.size == index + 1 })
+            }
+            feed.add(listOf(FloatArray(8_000) { 0.25f }))
+            feed.finish()
+            collected.job.join()
+            assertNull(collected.error)
+            val sent = http.transcriptionRequests.map { secondsSent(it) }
+            assertEquals(6, sent.size)
+            assertEquals(27.5, sent.take(4).sum(), 0.00001)
+            assertEquals(26.5, sent[4])
+            assertEquals(if (finalReply.isEmpty()) 0.75 else 1.75, sent[5])
+            val preview = words.joinToString(" ")
+            assertEquals(preview, collected.tokens.last { !it.isFinal }.text)
+            val finals = collected.tokens.filter { it.isFinal }.map { it.text }
+            assertEquals(listOf(finalReply.ifEmpty { preview }, "בבוקר"), finals)
+        }
+    }
+
+    @Test
     fun `a failed full live piece stays for the next pass but an empty answer moves on without shortening the final`() = runTest {
         checkFullLivePiece(emptyList())
     }

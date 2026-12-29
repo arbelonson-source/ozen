@@ -341,6 +341,39 @@ struct CloudSpeechEngineTests {
         #expect(received.filter(\.isFinal).count == 2)
     }
 
+    @Test("Only a reused preview consumes audio past the 28-second quiet cut", arguments: ["", "שלום לכולם"])
+    func previewBeyondQuietCut(finalReply: String) async throws {
+        let words = ["שלום", "לכולם", "ניפגש", "מחר"]
+        let http = FakeCloudHTTP(answers: (words + [finalReply, "בבוקר"]).map { .text($0) })
+        let (audio, input) = AsyncStream<[Float]>.makeStream()
+        defer { input.finish() }
+        let tokens = engine(http).stream(languageCode: "he", audio: audio)
+        let part = [Float](repeating: 0.25, count: 112_000)
+        var last = [Float](repeating: 0.25, count: 108_000)
+        // The last live pass cuts at 27.5 s. The final can see the quieter dip at 26.5 s.
+        for i in -400..<400 {
+            last[88_000 + i] = 0
+            last[104_000 + i] = 0.125
+        }
+        for (index, samples) in [part, part, part, last].enumerated() {
+            input.yield(samples)
+            try #require(await eventually { http.transcriptionRequests.count == index + 1 })
+        }
+        input.yield([Float](repeating: 0.25, count: 8_000))
+        input.finish()
+        var received: [TranscriptToken] = []
+        for try await token in tokens { received.append(token) }
+
+        let sent = try http.transcriptionRequests.map(secondsSent)
+        try #require(sent.count == 6)
+        #expect(abs(sent.prefix(4).reduce(0, +) - 27.5) < 0.00001)
+        #expect(sent[4] == 26.5)
+        #expect(sent[5] == (finalReply.isEmpty ? 0.75 : 1.75))
+        let preview = words.joined(separator: " ")
+        #expect(received.last { !$0.isFinal }?.text == preview)
+        #expect(received.filter(\.isFinal).map(\.text) == [finalReply.isEmpty ? preview : finalReply, "בבוקר"])
+    }
+
     @Test("while two people are still talking their words show as one live line, a space apart; finished, they become two")
     func livePreviewOfTwoVoices() async throws {
         let http = FakeCloudHTTP(answers: [.text("A: מה שלומך?\nB: טוב"), .text("A: מה שלומך?\nB: טוב, תודה")])
