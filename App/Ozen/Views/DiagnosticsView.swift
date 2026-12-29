@@ -309,7 +309,7 @@ struct DiagnosticsView: View {
 
     private func loadLocalChecks() {
         report.modelState = store.state(of: viewModel.settings.whisperModelVariant)
-        report.tokenizerCached = store.hasCachedTokenizer()
+        report.tokenizerCached = store.hasCachedTokenizer(for: viewModel.settings.whisperModelVariant)
     }
 
     private func assembleReport() {
