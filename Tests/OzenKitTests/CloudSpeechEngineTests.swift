@@ -383,6 +383,39 @@ struct CloudSpeechEngineTests {
         #expect(http.transcriptionRequests.count >= 3)
     }
 
+    @Test("a full empty reply keeps the preview and moves past the cut, a failed request keeps the audio", arguments: [
+        ("", false), ("פעמון, פסנתר, חתול", false), ("", true),
+    ])
+    func fullLiveReplyWithoutWords(reply: String, failed: Bool) async throws {
+        let http = FakeCloudHTTP(answers: [.text("שלום"), failed ? .offline : .text(reply), .text("לכולם"), .text("שלום לכולם שוב")])
+        let engine = engine(http)
+        await engine.setVocabulary(["פעמון", "פסנתר", "חתול"])
+        let (audio, input) = AsyncStream<[Float]>.makeStream()
+        defer { input.finish() }
+        let tokens = engine.stream(languageCode: "he", audio: audio)
+        let part = speech(seconds: 4.1).flatMap { $0 }
+        for step in 1...3 {
+            input.yield(part)
+            try #require(await eventually { http.transcriptionRequests.count == step })
+        }
+        input.finish()
+        var received: [TranscriptToken] = []
+        for try await token in tokens { received.append(token) }
+
+        let sent = try http.transcriptionRequests.map(secondsSent)
+        try #require(sent.count == 4)
+        #expect(sent[1] > 7 && sent[1] <= 8)
+        #expect(sent[3] == Double(3 * part.count) / 16_000)
+        if failed {
+            #expect(sent[2] == sent[1])
+        } else {
+            #expect(abs(sent[1] + sent[2] - sent[3]) < 0.00001)
+        }
+        #expect(received.map(\.text) == ["שלום", failed ? "לכולם" : "שלום לכולם", "שלום לכולם שוב"])
+        #expect(received.map(\.isFinal) == [false, false, true])
+        #expect(Set(received.map(\.utteranceID)).count == 1)
+    }
+
     @Test("a live request that fails is not tried again; only a final one is worth a second request")
     func liveFailureIsNotRetried() async throws {
         let http = FakeCloudHTTP(answers: [.offline, .text("שלום לכולם")])

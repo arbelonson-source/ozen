@@ -317,7 +317,7 @@ class CloudSpeechEngine(
 
                 val timestamp = nowSeconds()
                 if (!isFinal) {
-                    val text = (turns ?: emptyList()).joinToString(" ")
+                    val text = turns?.joinToString(" ") ?: continue
                     val shown = livePass?.let { live.line(text, it) }
                     if (shown != null) {
                         tokens.trySend(TranscriptToken(utteranceID = utteranceID, text = shown, isFinal = false, timestamp = timestamp))
@@ -446,38 +446,41 @@ class CloudSpeechEngine(
  */
 class LiveWindow(val sampleRate: Int) {
     /** [settles]: whether the words that come back for it stay as they are. */
-    data class Pass(val start: Int, val end: Int, val settles: Boolean)
+    data class Pass(val start: Int, val end: Int, val settles: Boolean, val atLimit: Boolean = false)
 
     /** Where the part not yet settled starts, in samples from the sentence's first. */
     var start: Int = 0
         private set
     private val settled = ArrayList<String>()
+    private var preview: String? = null
 
     /** The stretch of [heard], the sentence so far from its first sample, that the next live request carries. */
     fun pass(heard: FloatArray): Pass {
         val rate = sampleRate.toDouble()
         if (heard.size - start < (PIECE_SECONDS * rate).toInt()) return Pass(start, heard.size, settles = false)
+        val limit = start + (LONGEST_PIECE_SECONDS * rate).toInt()
         val cut = UtteranceCut.quietestPoint(
             samples = heard,
-            before = minOf(heard.size, start + (LONGEST_PIECE_SECONDS * rate).toInt()),
+            before = minOf(heard.size, limit),
             lookBack = (CUT_LOOK_BACK_SECONDS * rate).toInt(),
             frame = (CUT_FRAME_SECONDS * rate).toInt(),
         )
-        return Pass(start, cut, settles = true)
+        return Pass(start, cut, settles = true, atLimit = heard.size >= limit)
     }
 
     /**
      * The live line once [pass] came back with [text]: the settled pieces'
      * words, then these. Null when it heard no words, so the screen keeps
-     * what it shows. A piece settles only with words in it, or noise a
-     * model hears as nothing would be settled as nothing; the next request
-     * tries again with more audio, as every request did before.
+     * what it shows. An empty piece can grow until the limit. Beyond
+     * that the cut cannot move, so keep any words already shown for it.
      */
     fun line(text: String, pass: Pass): String? {
-        if (text.isEmpty()) return null
-        val shown = (settled + text).joinToString(" ")
+        if (text.isEmpty() && !pass.atLimit) return null
+        if (text.isNotEmpty()) preview = text
+        val shown = if (text.isEmpty()) null else (settled + text).joinToString(" ")
         if (pass.settles) {
-            settled.add(text)
+            preview?.let { settled.add(it) }
+            preview = null
             start = pass.end
         }
         return shown

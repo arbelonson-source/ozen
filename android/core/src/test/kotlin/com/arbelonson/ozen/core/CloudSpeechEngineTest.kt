@@ -356,6 +356,54 @@ class CloudSpeechEngineTest {
     }
 
     @Test
+    fun `a failed full live piece stays for the next pass but an empty answer moves on without shortening the final`() = runTest {
+        checkFullLivePiece(emptyList())
+    }
+
+    @Test
+    fun `a full live reply that just reads back the vocabulary stays hidden and lets the next words through`() = runTest {
+        checkFullLivePiece(listOf("פעמון", "פסנתר", "חתול"))
+    }
+
+    private suspend fun TestScope.checkFullLivePiece(vocabulary: List<String>) {
+        val http = http(
+            listOf(
+                FakeCloudHTTP.Answer.Offline,
+                FakeCloudHTTP.Answer.Text(vocabulary.joinToString(", ")),
+                FakeCloudHTTP.Answer.Text("שלום"),
+                FakeCloudHTTP.Answer.Text("שלום לכולם"),
+            ),
+        )
+        val feed = AudioFeed()
+        val engine = engine(http)
+        engine.setVocabulary(vocabulary)
+        val collected = collecting(engine.stream("he", feed.flow))
+        // A steady tone becomes background noise. Leave a short dip between syllables.
+        fun talk(seconds: Double) = List((seconds * 16_000).toInt() / chunk) { index ->
+            val level = if (index % 6 == 5) 0.001f else 0.05f
+            FloatArray(chunk) { level * sin(it.toFloat() * 0.3f) }
+        }
+        val batches = listOf(talk(8.0), talk(2.1), talk(2.1))
+        for ((index, batch) in batches.withIndex()) {
+            feed.add(batch)
+            assertTrue(eventually { http.transcriptionRequests.size == index + 1 }, "batch $index")
+        }
+        assertTrue(eventually { collected.tokens.singleOrNull()?.text == "שלום" })
+        feed.finish()
+        collected.job.join()
+        assertNull(collected.error)
+        val sent = http.transcriptionRequests.map { secondsSent(it) }
+        assertEquals(4, sent.size)
+        assertTrue(sent.first() in 7.0..8.0)
+        assertEquals(sent[0], sent[1])
+        assertEquals(batches.sumOf { it.size } * chunk / 16_000.0, sent.last())
+        assertEquals(sent.last(), sent[1] + sent[2], 0.001)
+        assertEquals(listOf("שלום", "שלום לכולם"), collected.tokens.map { it.text })
+        assertEquals(listOf(false, true), collected.tokens.map { it.isFinal })
+        assertEquals(1, collected.tokens.map { it.utteranceID }.toSet().size)
+    }
+
+    @Test
     fun `a live request that fails is not tried again, only a final one is worth a second request`() = runTest {
         val http = http(listOf(FakeCloudHTTP.Answer.Offline, FakeCloudHTTP.Answer.Text("שלום לכולם")))
         val feed = AudioFeed()
