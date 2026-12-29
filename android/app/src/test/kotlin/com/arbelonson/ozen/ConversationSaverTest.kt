@@ -1315,6 +1315,59 @@ class ConversationSaverTest {
     }
 
     @Test
+    fun aLiveWordFixCannotWriteAPrivateEndingIntoTheSavedPreview() {
+        start()
+        val stabilizer = CaptionStabilizer()
+        val preview = TranscriptToken(UUID.randomUUID(), "Meet me", false, clock)
+        lines += stabilizer.ingest(preview)
+        val before = saver.currentId
+        saver.switchSaving(false).invoke()
+        clock += 1
+        lines[0] = stabilizer.ingest(preview.copy(text = "Meet me with the spare key", isFinal = true, timestamp = clock))
+        saver.switchSaving(true).invoke()
+
+        assertTrue(fixOnScreen(preview.utteranceID, WordFix("key", "badge")))
+        assertEquals("Meet me with the spare badge", lines.single().text)
+        saver.fixLiveLine(preview.utteranceID, lines.single().text)
+        writer.waitUntilIdle()
+
+        val record = assertNotNull(TranscriptHistoryStore(folder).load(before))
+        assertEquals(preview.text, record.segments.single().text)
+        assertEquals(before, saver.savedConversation(0))
+        assertNull(saver.conversationOfLine(0))
+    }
+
+    @Test
+    fun sameIdPrivateSuffixStaysOutAfterRelabel() {
+        start()
+        val stabilizer = CaptionStabilizer()
+        val preview = TranscriptToken(UUID.randomUUID(), "Meet me at the station", false, clock, speakerClusterID = 0)
+        lines += stabilizer.ingest(preview)
+        val before = saver.currentId
+        saver.switchSaving(false).invoke()
+        assertEquals(listOf(preview.text), assertNotNull(store.load(before)).segments.map { it.text })
+
+        clock += 1
+        val full = preview.text + " with the spare key"
+        lines[0] = stabilizer.ingest(preview.copy(text = full, isFinal = true, timestamp = clock))
+        assertEquals(full, lines.single().text)
+        saver.switchSaving(true).invoke()
+        val after = saver.currentId
+        clock += 1
+        sayAs(1, "See you tomorrow")
+        names[0] = "Host"
+        saver.speakerLabelsChanged()
+        writer.waitUntilIdle()
+
+        val reopened = TranscriptHistoryStore(folder)
+        val earlier = assertNotNull(reopened.load(before)).segments.single()
+        assertEquals(preview.utteranceID, earlier.id)
+        assertEquals("Host", earlier.speakerName)
+        assertEquals(preview.text, earlier.text)
+        assertEquals(listOf("See you tomorrow"), assertNotNull(reopened.load(after)).segments.map { it.text })
+    }
+
+    @Test
     fun `a private readback correction stays out when speaker labels rewrite a closed conversation`() {
         start()
         say("Yes!")
@@ -1344,6 +1397,44 @@ class ConversationSaverTest {
         assertEquals("Dana", saved.single().speakerName)
         assertEquals(after, saver.savedConversation(1))
         assertNull(saver.conversationOfLine(2))
+    }
+
+    @Test
+    fun `naming a speaker keeps both parts of a public final split while saving was off`() {
+        start()
+        val before = saver.currentId
+        val stabilizer = CaptionStabilizer()
+        val token = TranscriptToken(UUID.randomUUID(), "Are you coming Yes I am", true, clock, speakerClusterID = 0)
+        lines += stabilizer.ingest(token)
+        assertTrue(lines.single().isSettled)
+        saver.switchSaving(false).invoke()
+        assertEquals(token.text, assertNotNull(store.load(before)).segments.single().text)
+
+        // Voice analysis finishes after the engine's final and the switch.
+        val (head, tail) = assertNotNull(
+            stabilizer.split(token.utteranceID, "Are you coming", UUID.randomUUID(), "Yes I am", allowFinished = true),
+        )
+        saver.lineSplit(head.id, tail.id)
+        lines[0] = head
+        lines += tail
+        clock += 1
+        say("Private")
+        saver.switchSaving(true).invoke()
+        val after = saver.currentId
+        clock += 1
+        say("See you there")
+        names[0] = "Host"
+        saver.speakerLabelsChanged()
+        writer.waitUntilIdle()
+
+        val reopened = TranscriptHistoryStore(folder)
+        val earlier = assertNotNull(reopened.load(before)).segments
+        assertEquals(token.text, earlier.joinToString(" ") { it.text })
+        assertEquals("Host", earlier.first().speakerName)
+        assertEquals(listOf("See you there"), assertNotNull(reopened.load(after)).segments.map { it.text })
+        assertEquals(before, saver.savedConversation(0))
+        assertNull(saver.savedConversation(2))
+        assertEquals(after, saver.savedConversation(3))
     }
 
     @Test
