@@ -78,13 +78,15 @@ internal class AudioIntake(
 
     fun voicedChunks(upTo: Int): Int? = synchronized(lock) { evidence?.voicedChunks(upTo) }
 
-    fun holdForQuietVoice(lineEnd: Int, pad: Int, most: Int): Boolean = synchronized(lock) {
+    fun holdForQuietVoice(lineEnd: Int, pad: Int, most: Int, waitForMore: Boolean = true): Boolean = synchronized(lock) {
         val pause = pauseSamples ?: return false
         val voice = evidence?.voiceEnd(lineEnd, pause) ?: return false
         val again = lineEnd == heldTo
         val loudEnd = if (again) heldFrom else lineEnd
         val end = minOf(voice, loudEnd + most, size)
-        if (end - lineEnd <= if (again) 0 else pad) return false
+        if (end - lineEnd <= if (again) 0 else pad) {
+            return waitForMore && !finished && voice < loudEnd + most && evidence.mayStillHear(voice, pause)
+        }
         val resume = pauses.lastOrNull { it.end <= end }?.resume
         pauses = pauses.filterTo(ArrayList()) { it.end > end }
         if (resume != null && resume - end > pause - VoiceEvidence.FRAME_SAMPLES - block.size) pauses.add(0, Pause(end, resume))
