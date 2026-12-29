@@ -1513,7 +1513,8 @@ public struct TranscriptHistoryStore: Sendable {
         guard !words.isEmpty else { return listSummaries() }
 
         let ranked = words.contains(where: \.hasVariants)
-        typealias Hit = (summary: TranscriptSessionSummary, asTyped: Bool)
+        enum Rank: Int { case sameLine, acrossLines, variant }
+        typealias Hit = (summary: TranscriptSessionSummary, rank: Rank)
         func hit(_ summary: TranscriptSessionSummary, in prepared: PreparedSearch) -> Hit {
             var result = summary
             let snippet = Self.matchingSnippet(for: words, in: prepared)
@@ -1521,7 +1522,13 @@ public struct TranscriptHistoryStore: Sendable {
                 result.preview = snippet.text
                 result.languageCode = snippet.languageCode
             }
-            return (result, !ranked || snippet?.asTyped == true)
+            if !ranked || snippet?.asTyped == true { return (result, .sameLine) }
+            // The best preview can use a variant even when every word
+            // occurs as typed elsewhere in the conversation.
+            if words.count > 1 && !words.contains(where: { $0.needsVariant(in: prepared.words) }) {
+                return (result, .acrossLines)
+            }
+            return (result, .variant)
         }
 
         return recordFiles()
@@ -1543,7 +1550,7 @@ public struct TranscriptHistoryStore: Sendable {
                 guard let prepared = Self.preparedSearch(text), words.allSatisfy({ $0.found(in: prepared.words) }) else { return nil }
                 return hit(summary, in: prepared)
             }
-            .sorted { $0.asTyped == $1.asTyped ? $0.summary.startedAt > $1.summary.startedAt : $0.asTyped }
+            .sorted { $0.rank == $1.rank ? $0.summary.startedAt > $1.summary.startedAt : $0.rank.rawValue < $1.rank.rawValue }
             .map { $0.summary }
     }
 

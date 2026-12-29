@@ -1206,13 +1206,22 @@ class TranscriptHistoryStore(
         if (words.isEmpty()) return listSummaries()
 
         val ranked = words.any { it.forms.size > 1 }
-        fun result(summary: TranscriptSessionSummary, prepared: PreparedSearch): TranscriptSessionSummary {
+        class Hit(val summary: TranscriptSessionSummary, val rank: SearchRank)
+        fun result(summary: TranscriptSessionSummary, prepared: PreparedSearch): Hit {
             val snippet = matchingSnippet(words, prepared)
-            return summary.copy(
+            // The best preview can use a variant even when every word
+            // occurs as typed elsewhere in the conversation.
+            val rank = when {
+                !ranked || snippet?.asTyped == true -> SearchRank.SAME_LINE
+                words.size > 1 && words.none { it.needsVariant(prepared.words) } -> SearchRank.ACROSS_LINES
+                else -> SearchRank.VARIANT
+            }
+            val result = summary.copy(
                 preview = snippet?.text ?: summary.preview,
                 languageCode = if (snippet == null) summary.languageCode else snippet.languageCode,
-                searchFallback = ranked && snippet?.asTyped != true,
+                searchFallback = rank != SearchRank.SAME_LINE,
             )
+            return Hit(result, rank)
         }
 
         return recordFiles()
@@ -1237,7 +1246,8 @@ class TranscriptHistoryStore(
                 if (!words.all { it.found(made.words) }) return@mapNotNull null
                 result(summary, made)
             }
-            .sortedWith(compareBy<TranscriptSessionSummary> { it.searchFallback }.thenByDescending { it.startedAt })
+            .sortedWith(compareBy<Hit> { it.rank }.thenByDescending { it.summary.startedAt })
+            .map { it.summary }
     }
 
     /**
@@ -1972,6 +1982,8 @@ class TranscriptHistoryStore(
             if (current.isNotEmpty()) words.add(current.toString())
             return words.map { SearchWord(it) }
         }
+
+        private enum class SearchRank { SAME_LINE, ACROSS_LINES, VARIANT }
 
         private enum class LineMatch { NONE, VARIANT_PARTIAL, PARTIAL, VARIANT, ALL }
 
