@@ -1568,10 +1568,15 @@ class TranscriptHistoryStore(
             // Reserve the retry record before deleting anything, even when
             // there may not be room for a second copy of the journal.
             try {
-                pendingCleanup(journal, targets.values.toList())
+                pendingCleanup(journal, targets.values.toList(), log)
             } catch (_: Exception) {
+                // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
-                return@synchronized 0
+                if (!PendingCaptionRemovals.clean(targets.values, journal, checkOnly = true)) {
+                    log("journal cleanup blocked expiry")
+                    return@synchronized 0
+                }
+                null
             }
         }
         val removed = mutableListOf<PendingCaptionRemovals.Target>()
@@ -1594,17 +1599,33 @@ class TranscriptHistoryStore(
         deleted
     }
 
-    private fun pendingCleanup(journal: SessionJournal, adding: List<PendingCaptionRemovals.Target>): PendingCaptionRemovals {
+    private fun pendingCleanup(journal: SessionJournal, adding: List<PendingCaptionRemovals.Target>, log: (String) -> Unit): PendingCaptionRemovals {
         // Only a legacy open window needs a scan. Without a reliable successor use the ID alone.
         val starts by lazy { manualJournalWindows().values.map { it.start } }
-        return PendingCaptionRemovals(directory, journal, adding) { start ->
-            starts.asSequence().filter { it >= start }.minOrNull()?.let { TranscriptSessionSummary.JournalWindow(start, it) }
+        fun bound(start: Double) = starts.asSequence().filter { it >= start }.minOrNull()?.let {
+            TranscriptSessionSummary.JournalWindow(start, it)
         }
+        val alternate = File(directory, ".pending-expiry-removals")
+        val primary = try {
+            PendingCaptionRemovals(directory, journal, adding, boundOpenWindow = ::bound)
+        } catch (_: Exception) {
+            log("using a separate expiry record")
+            return PendingCaptionRemovals(directory, journal, adding, alternate, ::bound)
+        }
+        // Retry any unfinished work even if the original record is usable again.
+        if (alternate.exists()) {
+            try {
+                PendingCaptionRemovals(directory, journal, emptyList(), alternate, ::bound).finish(emptyList(), log)
+            } catch (_: Exception) {
+                log("could not read pending expiry")
+            }
+        }
+        return primary
     }
 
     internal fun retryJournalCleanup(journal: SessionJournal, log: (String) -> Unit) = synchronized(lock) {
         try {
-            pendingCleanup(journal, emptyList()).finish(emptyList(), log)
+            pendingCleanup(journal, emptyList(), log).finish(emptyList(), log)
         } catch (_: Exception) {
             log("could not read pending journal cleanup")
         }

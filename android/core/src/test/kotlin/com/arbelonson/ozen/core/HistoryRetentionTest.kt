@@ -168,6 +168,86 @@ class HistoryRetentionTest {
     }
 
     @Test
+    fun `when the retry record is unusable expiry cleans the journal or reserves an alternate retry`() {
+        for (directoryAtQueue in listOf(false, true)) {
+            for (journalBlocked in listOf(false, true)) {
+                expiryWithoutRetry(directoryAtQueue, journalBlocked)
+            }
+        }
+    }
+
+    @Test
+    fun `without either retry record only unmarked conversations can expire`() {
+        for (blocked in listOf(false, true)) {
+            expiryWithoutRetry(directoryAtQueue = true, journalBlocked = blocked, alternateBlocked = true)
+            expiryWithoutRetry(directoryAtQueue = true, journalBlocked = blocked, alternateBlocked = true, markOld = false)
+        }
+    }
+
+    private fun expiryWithoutRetry(
+        directoryAtQueue: Boolean, journalBlocked: Boolean, alternateBlocked: Boolean = false, markOld: Boolean = true,
+    ) {
+        val root = Files.createTempDirectory("ozen-retention-queue").toFile()
+        try {
+            val history = File(root, "history")
+            val store = TranscriptHistoryStore(history)
+            val journal = SessionJournal(File(root, "journal.log"), 60_000) { file, bytes ->
+                if (journalBlocked) throw java.io.IOException("disk full")
+                PrivateFileWrites.write(file, bytes)
+            }
+            val old = conversation(40.0, 40.0)
+            val live = conversation(35.0, 35.0)
+            val recent = conversation(3.0, 3.0)
+            for ((record, label) in listOf(old to "old", live to "live", recent to "recent")) {
+                assertTrue(store.save(record))
+                if (record.id == old.id && !markOld) continue
+                journal.append("PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation ${record.id}", record.startedAt)
+                journal.append("  line (1): $label", record.startedAt)
+            }
+            val queue = File(history, ".pending-caption-removals")
+            if (directoryAtQueue) assertTrue(queue.mkdir())
+            val marker = if (directoryAtQueue) File(queue, "kept") else queue
+            marker.writeText("not json")
+            val alternate = File(history, ".pending-expiry-removals")
+            val alternateMarker = File(alternate, "kept")
+            if (alternateBlocked) {
+                assertTrue(alternate.mkdir())
+                alternateMarker.writeText("not json")
+            }
+            val before = journal.entries().map { it.text }
+            val logged = mutableListOf<String>()
+            val deleted = store.deleteConversations(NOW - 30 * DAY, setOf(live.id), journal) { logged.add(it) }
+            val blocked = alternateBlocked && markOld
+            assertEquals(if (blocked) 0 else 1, deleted)
+            assertEquals(blocked, store.load(old.id) != null)
+            assertNotNull(store.load(live.id))
+            assertNotNull(store.load(recent.id))
+            val after = journal.entries().map { it.text }
+            assertEquals(if (journalBlocked || alternateBlocked) before else before - "  line (1): old", after)
+            assertEquals("not json", marker.readText())
+            if (alternateBlocked) {
+                assertEquals("not json", alternateMarker.readText())
+                assertEquals(blocked, "journal cleanup blocked expiry" in logged)
+            } else if (journalBlocked) {
+                assertTrue(alternate.isFile)
+                assertTrue(marker.delete())
+                if (directoryAtQueue) assertTrue(queue.delete())
+                val reopenedJournal = SessionJournal(File(root, "journal.log"))
+                val reopenedStore = TranscriptHistoryStore(history)
+                reopenedStore.retryJournalCleanup(reopenedJournal) {}
+                assertEquals(before - "  line (1): old", reopenedJournal.entries().map { it.text })
+                assertNotNull(reopenedStore.load(live.id))
+                assertNotNull(reopenedStore.load(recent.id))
+                assertFalse(alternate.exists())
+            } else {
+                assertFalse(alternate.exists())
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `the writer does nothing when set to keep forever, and prunes behind queued saves otherwise`() {
         withRetentionStore { store ->
             val queue = SerialQueue("test.retention")

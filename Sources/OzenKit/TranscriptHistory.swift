@@ -1848,10 +1848,14 @@ public struct TranscriptHistoryStore: Sendable {
             // Reserve the retry record before deleting anything, even when
             // there may not be room for a second copy of the journal.
             do {
-                pending = try pendingCleanup(journal, adding: Array(targets.values))
+                pending = try pendingCleanup(journal, adding: Array(targets.values), log: log)
             } catch {
+                // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
-                return (0, [])
+                guard PendingCaptionRemovals.clean(Array(targets.values), in: journal, checkOnly: true) else {
+                    log("journal cleanup blocked expiry")
+                    return (0, [])
+                }
             }
         }
         var removed: [PendingCaptionRemovals.Target] = []
@@ -1876,19 +1880,35 @@ public struct TranscriptHistoryStore: Sendable {
         return (deleted, deletedIDs)
     }
 
-    private func pendingCleanup(_ journal: SessionJournal, adding targets: [PendingCaptionRemovals.Target]) throws -> PendingCaptionRemovals {
+    private func pendingCleanup(_ journal: SessionJournal, adding targets: [PendingCaptionRemovals.Target], log: (String) -> Void) throws -> PendingCaptionRemovals {
         // Only a legacy open window needs a scan. Without a reliable successor use the ID alone.
         lazy var starts = manualRemovalSummaries().values.map { TranscriptSessionSummary.journalTime($0.startedAt) }
-        return try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: targets) { start in
-            starts.lazy.filter { $0 >= start }.min() ?? start
+        func reserve(_ items: [PendingCaptionRemovals.Target], at url: URL? = nil) throws -> PendingCaptionRemovals {
+            try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: items, retryFile: url) { start in
+                starts.lazy.filter { $0 >= start }.min() ?? start
+            }
         }
+        let alternate = directoryURL.appendingPathComponent(".pending-expiry-removals")
+        let primary: PendingCaptionRemovals
+        do {
+            primary = try reserve(targets)
+        } catch {
+            log("using a separate expiry record")
+            return try reserve(targets, at: alternate)
+        }
+        // Retry any unfinished work even if the original record is usable again.
+        if FileManager.default.fileExists(atPath: alternate.path) {
+            do { try reserve([], at: alternate).finish(deleted: [], log: log) }
+            catch { log("could not read pending expiry") }
+        }
+        return primary
     }
 
     func retryJournalCleanup(_ journal: SessionJournal, log: (String) -> Void) {
         lock.lock()
         defer { lock.unlock() }
         do {
-            try pendingCleanup(journal, adding: []).finish(deleted: [], log: log)
+            try pendingCleanup(journal, adding: [], log: log).finish(deleted: [], log: log)
         } catch {
             log("could not read pending journal cleanup")
         }

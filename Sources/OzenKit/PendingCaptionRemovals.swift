@@ -18,9 +18,9 @@ struct PendingCaptionRemovals {
     private let pending: [Target]
     private let journal: SessionJournal
 
-    init(directory: URL, journal: SessionJournal, adding targets: [Target], endForOpenWindow: (TimeInterval) -> TimeInterval) throws {
+    init(directory: URL, journal: SessionJournal, adding targets: [Target], retryFile: URL? = nil, endForOpenWindow: (TimeInterval) -> TimeInterval) throws {
         self.journal = journal
-        url = directory.appendingPathComponent(".pending-caption-removals")
+        url = retryFile ?? directory.appendingPathComponent(".pending-caption-removals")
         let saved: [Target]
         do {
             saved = try JSONDecoder().decode([Target].self, from: Data(contentsOf: url))
@@ -52,11 +52,14 @@ struct PendingCaptionRemovals {
         }
     }
 
+    static func clean(_ targets: [Target], in journal: SessionJournal, checkOnly: Bool = false) -> Bool {
+        let ids = Set(targets.compactMap { UUID(uuidString: $0.stem) })
+        let windows = targets.compactMap { target in target.start.map { (start: $0, end: target.end) } }
+        return journal.removeCaptionLines(ids: ids, windows: windows, checkOnly: checkOnly)
+    }
+
     func finish(deleted: [Target], log: (String) -> Void) {
-        let all = pending + deleted
-        let ids = Set(all.compactMap { UUID(uuidString: $0.stem) })
-        let windows = all.compactMap { target in target.start.map { (start: $0, end: target.end) } }
-        if journal.removeCaptionLines(ids: ids, windows: windows) {
+        if Self.clean(pending + deleted, in: journal) {
             try? FileManager.default.removeItem(at: url)
         } else {
             log("journal cleanup will retry")

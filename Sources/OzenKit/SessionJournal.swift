@@ -140,7 +140,7 @@ public final class SessionJournal: @unchecked Sendable {
         _ = removeCaptionLines(ids: conversationIDs, windows: [])
     }
 
-    func removeCaptionLines(ids: Set<UUID>, windows: [(start: TimeInterval, end: TimeInterval?)]) -> Bool {
+    func removeCaptionLines(ids: Set<UUID>, windows: [(start: TimeInterval, end: TimeInterval?)], checkOnly: Bool = false) -> Bool {
         guard !ids.isEmpty || !windows.isEmpty else { return true }
         var ranges: [Range<TimeInterval>] = []
         for window in windows.sorted(by: { $0.start < $1.start }) {
@@ -153,7 +153,7 @@ public final class SessionJournal: @unchecked Sendable {
             }
         }
         var blockConversation: UUID?
-        return remove { at, text in
+        return remove(checkOnly: checkOnly) { at, text in
             if ProblemSnapshot.isHeader(text) {
                 blockConversation = ProblemSnapshot.conversationID(inHeader: text)
                 return false
@@ -171,7 +171,7 @@ public final class SessionJournal: @unchecked Sendable {
     }
 
     @discardableResult
-    private func remove(where shouldRemove: (TimeInterval, String) -> Bool) -> Bool {
+    private func remove(checkOnly: Bool = false, where shouldRemove: (TimeInterval, String) -> Bool) -> Bool {
         Self.queue.sync {
             Self.flush(fileURL)
             let entries: [Entry]
@@ -183,6 +183,7 @@ public final class SessionJournal: @unchecked Sendable {
                 return false
             }
             let kept = entries.filter { !shouldRemove($0.at, $0.text) }
+            if checkOnly { return kept.count == entries.count && Self.pendingLines[fileURL, default: []].isEmpty }
             if let pending = Self.pendingLines[fileURL] {
                 Self.pendingLines[fileURL] = pending.filter { line in
                     guard let tab = line.firstIndex(of: "\t"), let at = TimeInterval(line[..<tab]) else { return true }
