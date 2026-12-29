@@ -280,6 +280,19 @@ struct SoundEventsTests {
         #expect(policy.evaluate(reading("ringtone", at: 102.5)) != nil)
     }
 
+    @Test("A queued ring from the first of two separate notifications stays filtered and the gap stays audible")
+    func separateNotificationRings() {
+        var policy = SoundEventPolicy()
+        policy.ignoreNotificationRing(at: 100, for: 1.5)
+        let queued = reading("telephone_bell_ringing", at: 101.49)
+        policy.ignoreNotificationRing(at: 101.75, for: 1.5)
+        #expect(policy.evaluate(queued) == nil)
+        #expect(policy.evaluate(reading("telephone", at: 101.5)) != nil)
+        #expect(policy.evaluate(reading("ringtone", at: 101.75)) == nil)
+        #expect(policy.evaluate(reading("door_bell", at: 102)) != nil)
+        #expect(policy.evaluate(reading("telephone_bell_ringing", at: 103.25)) != nil)
+    }
+
     @Test("the same sound is not re-alerted within the cooldown, but a different sound is")
     func cooldown() {
         var policy = SoundEventPolicy(cooldownSeconds: 20)

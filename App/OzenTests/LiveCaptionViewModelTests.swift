@@ -2092,6 +2092,7 @@ struct LiveCaptionViewModelSpeakerTests {
 struct LiveCaptionViewModelBackgroundAlertTests {
     enum NoticePath: CaseIterable, Sendable {
         case sound, keyword, battery, urgentInQuietHours, quietHours, foreground, disabled, quiet, blocked
+        case awaitingFirstCheck, notAsked
     }
 
     @Test("Only an audible away notification guards against a phone ring, and a later ring still counts", arguments: NoticePath.allCases)
@@ -2103,6 +2104,7 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         let reach: NotificationReach = switch path {
         case .quiet: .quiet
         case .blocked: .off
+        case .notAsked: .notAsked
         case .keyword: .unlockedOnly
         default: .full
         }
@@ -2118,7 +2120,12 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         audio.push([Float](repeating: 0.1, count: 1_024))
         try #require(await eventually { detector.chunksSeen > 0 })
         model.sceneActivityChanged(isActive: path == .foreground)
-        try #require(await eventually { model.notificationReach == reach })
+        if path == .awaitingFirstCheck {
+            // Post on this same main-actor turn, before the settings task can answer.
+            try #require(model.notificationReach == nil)
+        } else {
+            try #require(await eventually { model.notificationReach == reach })
+        }
         switch path {
         case .keyword:
             let hit = KeywordHit(
@@ -2145,7 +2152,7 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         detector.push(SoundObservation(identifier: "telephone_bell_ringing", confidence: 0.95, timestamp: later))
         detector.push(SoundObservation(identifier: "baby_crying", confidence: 0.95, timestamp: later))
         try #require(await eventually { pipeline.soundAlerts.last?.event.identifier == "baby_crying" })
-        let guarded = sent && path != .quiet && path != .blocked
+        let guarded = sent && path != .quiet && path != .blocked && path != .notAsked
         let rings = pipeline.soundAlerts.filter { $0.event.identifier == "telephone_bell_ringing" }
         #expect(rings.map(\.timestamp) == [guarded ? later : first])
         let others = pipeline.soundAlerts.map(\.event.identifier).filter { $0 != "telephone_bell_ringing" }

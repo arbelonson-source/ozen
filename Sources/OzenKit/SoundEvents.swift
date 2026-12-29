@@ -385,6 +385,7 @@ public struct SoundEventPolicy: Sendable, Equatable {
     private var lastAlertAt: [String: TimeInterval] = [:]
     private var pendingSince: [String: TimeInterval] = [:]
     private var notificationRingWindow: Range<TimeInterval> = 0..<0
+    private var previousNotificationRingWindow: Range<TimeInterval> = 0..<0
 
     /// Sounds that are continuous by nature — a siren, a running tap, an
     /// alarm that keeps sounding — as opposed to a one-shot sound like a
@@ -435,11 +436,14 @@ public struct SoundEventPolicy: Sendable, Equatable {
     mutating func ignoreNotificationRing(at start: TimeInterval, for duration: TimeInterval) {
         guard duration > 0 else { return }
         let window = start..<(start + duration)
-        if notificationRingWindow.overlaps(window) {
+        if notificationRingWindow.overlaps(window) || start == notificationRingWindow.upperBound {
             let from = min(notificationRingWindow.lowerBound, start)
             let until = max(notificationRingWindow.upperBound, window.upperBound)
             notificationRingWindow = from..<until
         } else {
+            // A report stamped before this notification can still be queued.
+            // Keep the preceding interval separate so a real ring in the gap counts.
+            previousNotificationRingWindow = notificationRingWindow
             notificationRingWindow = window
         }
     }
@@ -447,7 +451,7 @@ public struct SoundEventPolicy: Sendable, Equatable {
     /// The alert to show for this reading, or nil.
     public mutating func evaluate(_ observation: SoundObservation) -> SoundAlert? {
         guard preferences.isEnabled else { return nil }
-        if notificationRingWindow.contains(observation.timestamp),
+        if notificationRingWindow.contains(observation.timestamp) || previousNotificationRingWindow.contains(observation.timestamp),
            SoundEventCatalog.phoneFamily.contains(observation.identifier) {
             return nil
         }

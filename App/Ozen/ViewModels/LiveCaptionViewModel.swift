@@ -1087,7 +1087,9 @@ public final class LiveCaptionViewModel {
     private func postAwayAlert(_ content: AlertNotificationContent) {
         guard let postNotification else { return }
         postNotification(content)
-        if !content.isQuiet, notificationReach == .full || notificationReach == .unlockedOnly {
+        // An alert can go out while iOS is still answering the first settings query.
+        let awaitingFirstCheck = notificationReach == nil && notificationsRefreshGeneration > 0
+        if !content.isQuiet, awaitingFirstCheck || notificationReach == .full || notificationReach == .unlockedOnly {
             pipeline.ignoreNotificationRing()
         }
     }
