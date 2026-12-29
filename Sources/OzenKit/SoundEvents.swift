@@ -131,13 +131,15 @@ public enum SoundEventCatalog {
         return known.contains(identifier) || beatOnlyIdentifiers.contains(identifier)
     }
 
+    static let phoneFamily: Set<String> = ["telephone_bell_ringing", "ringtone", "telephone"]
+
     /// Labels one physical sound is often scored under at once, beyond the
     /// ones that already share a cooldown: a smoke alarm also reads as an
     /// alarm clock or a beep, one siren as another kind of siren.
     static let lookalikeGroups: [Set<String>] = [
         ["smoke_detector", "alarm_clock", "beep"],
         ["civil_defense_siren", "siren", "ambulance_siren", "police_siren", "fire_engine_siren"],
-        ["telephone_bell_ringing", "ringtone", "telephone"],
+        phoneFamily,
     ]
 
     /// Whether two labels may be one physical sound: the same sound, or a
@@ -382,6 +384,7 @@ public struct SoundEventPolicy: Sendable, Equatable {
     public var persistenceWindowSeconds: TimeInterval
     private var lastAlertAt: [String: TimeInterval] = [:]
     private var pendingSince: [String: TimeInterval] = [:]
+    private var notificationRingWindow: Range<TimeInterval> = 0..<0
 
     /// Sounds that are continuous by nature — a siren, a running tap, an
     /// alarm that keeps sounding — as opposed to a one-shot sound like a
@@ -427,9 +430,27 @@ public struct SoundEventPolicy: Sendable, Equatable {
             : minimumConfidence
     }
 
+    /// A report can arrive after the next notification. Keep the whole
+    /// overlapping window and compare the time the classifier heard it.
+    mutating func ignoreNotificationRing(at start: TimeInterval, for duration: TimeInterval) {
+        guard duration > 0 else { return }
+        let window = start..<(start + duration)
+        if notificationRingWindow.overlaps(window) {
+            let from = min(notificationRingWindow.lowerBound, start)
+            let until = max(notificationRingWindow.upperBound, window.upperBound)
+            notificationRingWindow = from..<until
+        } else {
+            notificationRingWindow = window
+        }
+    }
+
     /// The alert to show for this reading, or nil.
     public mutating func evaluate(_ observation: SoundObservation) -> SoundAlert? {
         guard preferences.isEnabled else { return nil }
+        if notificationRingWindow.contains(observation.timestamp),
+           SoundEventCatalog.phoneFamily.contains(observation.identifier) {
+            return nil
+        }
         guard observation.confidence >= requiredConfidence(for: observation.identifier) else { return nil }
         guard let event = SoundEventCatalog.event(for: observation.identifier) else { return nil }
         guard event.importance >= preferences.minimumImportance else { return nil }

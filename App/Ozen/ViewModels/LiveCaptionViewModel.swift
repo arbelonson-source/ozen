@@ -1084,11 +1084,19 @@ public final class LiveCaptionViewModel {
         }
     }
 
+    private func postAwayAlert(_ content: AlertNotificationContent) {
+        guard let postNotification else { return }
+        postNotification(content)
+        if !content.isQuiet, notificationReach == .full || notificationReach == .unlockedOnly {
+            pipeline.ignoreNotificationRing()
+        }
+    }
+
     /// The battery is running low while captions run. On screen the
     /// banner says so; with the phone put away it becomes a notification.
     public func batteryWarningRaised(_ warning: BatteryWarning) {
         guard !isAppActive, settings.notifyWhenInBackground else { return }
-        postNotification?(warning.notificationContent)
+        postAwayAlert(warning.notificationContent)
         batteryNoticePosted = true
     }
 
@@ -1107,7 +1115,7 @@ public final class LiveCaptionViewModel {
         guard let content = backgroundAlerts.notification(
             for: alert, appIsActive: isAppActive, now: now, utcOffsetSeconds: TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: now))
         ) else { return }
-        postNotification?(content)
+        postAwayAlert(content)
         postedAlertNotificationIDs.insert(content.identifier)
     }
 
@@ -1118,7 +1126,7 @@ public final class LiveCaptionViewModel {
             if let content = backgroundAlerts.notification(
                 for: hit, lineText: segment.text, appIsActive: isAppActive, now: now, utcOffsetSeconds: utcOffsetSeconds
             ) {
-                postNotification?(content)
+                postAwayAlert(content)
                 postedAlertNotificationIDs.insert(content.identifier)
                 if !isAppActive, !notificationsBlocked { keywordsNotifiedWhileAway.insert(hit.match.alertID) }
             }

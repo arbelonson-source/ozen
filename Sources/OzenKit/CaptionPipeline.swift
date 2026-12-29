@@ -1873,6 +1873,12 @@ public final class CaptionPipeline {
     /// the classifier may still report it for).
     public var isBuzzing: Bool { (buzzingFrom..<buzzingUntil).contains(now()) }
 
+    /// iOS decides whether a notification vibrates. Guard only phone labels
+    /// for one classifier window without reserving a foreground buzz.
+    public func ignoreNotificationRing() {
+        soundPolicy.ignoreNotificationRing(at: now(), for: Self.soundReportDelaySeconds)
+    }
+
     /// Stops taking a buzz for a sound while the phone vibrates for an
     /// alert, and for a moment after, since the classifier reports what it
     /// heard a little late. A phone buzzing on a table is, to the
