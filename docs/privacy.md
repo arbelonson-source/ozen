@@ -205,6 +205,15 @@ fingerprint. The pairing code is stored separately.
 | The home computer's pairing code | **Settings** → **Home computer** (ha-machshev ba-bayit) → **Delete code** (mechikat ha-kod) |
 | A speech model | Stop captions. On iPhone or iPad, open **Settings** → **Model**, swipe the model and choose **Delete**. On Android, use **Delete** under **Speech model on the phone** in Settings |
 
+If **Delete all** leaves marked clips on your phone, Ozen doesn’t retry
+automatically. You can try deleting the clips one at a time in
+**Diagnostics**.
+
+**In development.** If this happens, you can retry **Delete all** even
+when History is empty. Clear the search and any speaker filter first.
+**Trying again also deletes any conversations saved since the first
+attempt.**
+
 Deleting one conversation also removes its associated caption lines from
 the journal. Delete any problem clip separately. The rest of the journal
 has no delete button. Deleting the app removes its files, but Keychain items

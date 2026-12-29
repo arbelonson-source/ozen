@@ -320,6 +320,9 @@ On iPhone or iPad, open **Settings** and tap **Previous conversations**
   including the current one and those you named or starred. It also
   clears marked-problem audio and the caption lines kept in Diagnostics.
   You cannot undo it.
+- **In development.** If **Delete all** leaves a marked clip behind,
+  you can [try again](privacy.md#how-to-delete-each-thing) even when
+  History is empty. This also deletes any new conversations.
 - To remove just one conversation, open it and choose **Delete**. This
   leaves any sound clips you saved when marking a problem. You can
   [delete those clips separately](privacy.md#how-to-delete-each-thing)

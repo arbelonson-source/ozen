@@ -2,6 +2,8 @@ package com.arbelonson.ozen.core
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -103,15 +105,35 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
         return file
     }
 
+    private fun isClip(name: String): Boolean = name.startsWith("problem-") && name.endsWith(".wav")
+
     fun clips(): List<File> {
+        if (!Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) return emptyList()
         val names = directory.list()?.toList() ?: emptyList()
-        return names.filter { it.startsWith("problem-") && it.endsWith(".wav") }
+        return names.filter(::isClip)
             .sortedDescending()
             .map { File(directory, it) }
+            .filter { Files.isRegularFile(it.toPath(), NOFOLLOW_LINKS) }
     }
 
     fun remove(file: File) {
         file.delete()
+    }
+
+    // An unreadable folder must leave Delete all available for another try.
+    fun hasPendingDeletion(): Boolean = deletionTargets()?.isNotEmpty() ?: true
+
+    private fun deletionTargets(): List<File>? = try {
+        val folder = directory.toPath()
+        when {
+            Files.notExists(folder, NOFOLLOW_LINKS) -> emptyList()
+            !Files.isDirectory(folder, NOFOLLOW_LINKS) -> null
+            else -> directory.listFiles()?.filter { file ->
+                isClip(file.name) || (file.name.startsWith("private-") && file.name.endsWith(".tmp"))
+            }
+        }
+    } catch (_: SecurityException) {
+        null
     }
 
     /**
@@ -122,8 +144,20 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
     @Synchronized
     fun deleteAll() {
         deletions++
-        for (clip in clips()) remove(clip)
-        for (leftover in PrivateFileWrites.leftovers(directory)) leftover.delete()
+        val files = deletionTargets() ?: throw IOException("Could not list problem clips")
+        var failed = false
+        for (file in files) {
+            try {
+                val path = file.toPath()
+                if (Files.isRegularFile(path, NOFOLLOW_LINKS)) Files.deleteIfExists(path)
+                else if (!Files.notExists(path, NOFOLLOW_LINKS)) failed = true
+            } catch (_: IOException) {
+                failed = true
+            } catch (_: SecurityException) {
+                failed = true
+            }
+        }
+        if (failed) throw IOException("Could not delete all problem clips")
     }
 
     /**
@@ -142,8 +176,7 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
                 continue
             }
             if (instant.toEpochMilli() / 1000.0 >= olderThan) continue
-            remove(clip)
-            deleted += 1
+            if (clip.delete()) deleted += 1
         }
         return deleted
     }

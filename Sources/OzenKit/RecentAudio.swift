@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 public struct RecentAudio: Sendable {
     public let capacity: Int
@@ -136,26 +141,67 @@ public struct ProblemAudioStore: Sendable {
         // Never the clip just written: names follow the local clock, and one
         // set back (daylight saving ending, a flight west) names it oldest.
         for old in clips().filter({ $0.lastPathComponent != url.lastPathComponent }).dropFirst(max(keep - 1, 0)) {
-            try? FileManager.default.removeItem(at: old)
+            _ = deleteClip(old)
         }
         return url
     }
 
+    // A missing folder is empty. An unreadable one must still offer a retry.
+    private func clipCandidates() -> [URL]? {
+        let files = FileManager.default
+        do {
+            let attributes = try files.attributesOfItem(atPath: directory.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else { return nil }
+            return try files.contentsOfDirectory(atPath: directory.path)
+                .filter { $0.hasPrefix("problem-") && $0.hasSuffix(".wav") }
+                .sorted(by: >)
+                .map { directory.appendingPathComponent($0, isDirectory: false) }
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return []
+        } catch {
+            return nil
+        }
+    }
+
     public func clips() -> [URL] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        return names.filter { $0.hasPrefix("problem-") && $0.hasSuffix(".wav") }
-            .sorted(by: >)
-            .map { directory.appendingPathComponent($0) }
+        (clipCandidates() ?? []).filter { (try? isRegularClip($0)) == true }
+    }
+
+    private func isRegularClip(_ url: URL) throws -> Bool {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return attributes[.type] as? FileAttributeType == .typeRegular
     }
 
     public func remove(_ url: URL) {
-        try? FileManager.default.removeItem(at: url)
+        guard clipCandidates()?.contains(url) == true else { return }
+        _ = deleteClip(url)
     }
 
-    /// Every clip, for "delete all saved conversations": a clip is her
-    /// voice, and deleting everything must not leave it behind.
-    public func deleteAll() {
-        for clip in clips() { remove(clip) }
+    private func deleteClip(_ url: URL) -> Bool {
+        do {
+            guard try isRegularClip(url) else { return false }
+            // Never recurse, even if a folder replaces the clip after the check.
+            return url.withUnsafeFileSystemRepresentation { path in
+                guard let path else { return false }
+                return unlink(path) == 0 || errno == ENOENT
+            }
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public func hasPendingDeletion() -> Bool {
+        clipCandidates()?.isEmpty != true
+    }
+
+    @discardableResult
+    public func deleteAll() -> Bool {
+        guard let candidates = clipCandidates() else { return false }
+        var success = true
+        for clip in candidates where !deleteClip(clip) { success = false }
+        return success && !hasPendingDeletion()
     }
 
     /// The screen says clips stay on the phone only; an iCloud or computer
@@ -186,8 +232,7 @@ public struct ProblemAudioStore: Sendable {
         for clip in clips() {
             let stamp = clip.deletingPathExtension().lastPathComponent.dropFirst("problem-".count)
             guard let date = formatter.date(from: String(stamp)), date.timeIntervalSince1970 < cutoff else { continue }
-            remove(clip)
-            deleted += 1
+            if deleteClip(clip) { deleted += 1 }
         }
         return deleted
     }

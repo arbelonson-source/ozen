@@ -102,8 +102,56 @@ struct RecentAudioTests {
         for second in 0..<3 {
             _ = try #require(store.save([0.1], sampleRate: 16_000, at: Date(timeIntervalSince1970: 1_790_000_000 + Double(second))))
         }
-        store.deleteAll()
+        #expect(store.deleteAll())
         #expect(store.clips().isEmpty)
+        #expect(!store.hasPendingDeletion())
+    }
+
+    @Test("Delete all leaves a blocked folder intact, removes the other clips and can retry")
+    func blockedClipDeletion() throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent("ozen-problem-audio-\(UUID())")
+        defer { try? files.removeItem(at: directory) }
+        let store = ProblemAudioStore(directory: directory)
+        let first = try #require(store.save([0.1], sampleRate: 16_000, at: Date(timeIntervalSince1970: 1_790_000_000)))
+        let second = try #require(store.save([0.2], sampleRate: 16_000, at: Date(timeIntervalSince1970: 1_790_000_010)))
+        let blocked = directory.appendingPathComponent("problem-2099-12-31-235959.wav")
+        try files.createDirectory(at: blocked, withIntermediateDirectories: false)
+        let marker = blocked.appendingPathComponent("keep")
+        let contents = Data([1, 2, 3])
+        try contents.write(to: marker)
+
+        #expect(store.hasPendingDeletion())
+        #expect(!store.deleteAll())
+        #expect(!files.fileExists(atPath: first.path))
+        #expect(!files.fileExists(atPath: second.path))
+        #expect(try Data(contentsOf: marker) == contents)
+        #expect(store.hasPendingDeletion())
+
+        try files.removeItem(at: marker)
+        #expect(!store.deleteAll())
+        try files.removeItem(at: blocked)
+        try contents.write(to: blocked)
+        #expect(store.deleteAll())
+        #expect(!files.fileExists(atPath: blocked.path))
+        #expect(!store.hasPendingDeletion())
+    }
+
+    @Test("A missing clips folder is empty but an unlistable path still needs deletion")
+    func missingOrUnlistableClipFolder() throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent("ozen-problem-audio-\(UUID())")
+        defer { try? files.removeItem(at: directory) }
+        let store = ProblemAudioStore(directory: directory)
+        #expect(!store.hasPendingDeletion())
+        #expect(store.deleteAll())
+
+        let contents = Data([4, 5, 6])
+        try contents.write(to: directory)
+        #expect(store.hasPendingDeletion())
+        #expect(!store.deleteAll())
+        #expect(store.hasPendingDeletion())
+        #expect(try Data(contentsOf: directory) == contents)
     }
 
     #if canImport(Darwin)
