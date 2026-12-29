@@ -996,12 +996,14 @@ public struct TranscriptHistoryStore: Sendable {
             removeLeftoverPatches()
             lock.unlock()
         }
-        guard let urls = try? FileManager.default.contentsOfDirectory(
+        return (try? listedRecordFiles()) ?? []
+    }
+
+    private func listedRecordFiles() throws -> [URL] {
+        let urls = try FileManager.default.contentsOfDirectory(
             at: directoryURL,
             includingPropertiesForKeys: [.contentModificationDateKey]
-        ) else {
-            return []
-        }
+        )
         return urls.filter { $0.pathExtension == "json" }
     }
 
@@ -1848,8 +1850,17 @@ public struct TranscriptHistoryStore: Sendable {
         memory.forgetAll()
         encodedLines.forget()
         searchLines.forget()
+        // Only a missing history folder counts as empty if listing fails.
+        let records: [URL]
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: directoryURL.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw CocoaError(.fileReadUnknown) }
+            records = try listedRecordFiles()
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            records = []
+        }
         removeLeftoverPatches()
-        for url in recordFiles() {
+        for url in records {
             try FileManager.default.removeItem(at: url)
         }
         // The caches are rebuilt from the conversations. A folder that can't

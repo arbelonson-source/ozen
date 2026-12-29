@@ -521,6 +521,20 @@ struct TranscriptHistoryTests {
         #expect(store.listSummaries().isEmpty)
     }
 
+    @Test("delete all accepts a missing history folder but reports a blocked one")
+    func deleteAllRequiresReadableHistoryFolder() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        try store.deleteAll()
+
+        let blocker = Data("blocked".utf8)
+        try blocker.write(to: dir)
+        #expect(store.listSummaries().isEmpty)
+        #expect(throws: (any Error).self) { try store.deleteAll() }
+        #expect(try Data(contentsOf: dir) == blocker)
+    }
+
     @Test("delete all still deletes every conversation when the cache folder can't be removed")
     func deleteAllSurvivesAStuckCacheFolder() throws {
         let dir = makeTempDirectory()

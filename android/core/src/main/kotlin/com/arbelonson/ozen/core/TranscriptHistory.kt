@@ -5,6 +5,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.attribute.FileTime
 import java.text.BreakIterator
@@ -1041,9 +1042,13 @@ class TranscriptHistoryStore(
     }
 
     /** The conversation files in the directory, without reading them. */
-    private fun recordFiles(): List<File> {
+    private fun recordFiles(forDeletion: Boolean = false): List<File> {
         sweepIfPending()
-        return directory.listFiles()?.filter { it.extension == "json" } ?: emptyList()
+        val files = directory.listFiles()
+        if (files == null && forDeletion && !Files.notExists(directory.toPath(), NOFOLLOW_LINKS)) {
+            throw IOException("Could not list saved conversations")
+        }
+        return files?.filter { it.extension == "json" } ?: emptyList()
     }
 
     private fun readBytes(file: File): ByteArray? = try {
@@ -1553,7 +1558,7 @@ class TranscriptHistoryStore(
         shared.bumpAll()
         synchronized(memory) { memory.clear() }
         encodedLines.forget()
-        for (file in recordFiles()) Files.delete(file.toPath())
+        for (file in recordFiles(forDeletion = true)) Files.delete(file.toPath())
         // A save the system cut short (the app killed between writing the
         // copy and moving it into place) leaves that copy, her words, here.
         for (leftover in PrivateFileWrites.leftovers(directory)) removeCache(leftover)

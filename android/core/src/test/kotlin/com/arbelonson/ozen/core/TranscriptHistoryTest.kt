@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.core
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
@@ -22,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -584,6 +586,19 @@ class TranscriptHistoryTest {
 
             store.deleteAll()
             assertTrue(store.listSummaries().isEmpty())
+        }
+    }
+
+    @Test
+    fun deleteAllRequiresReadableHistoryFolder() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            store.deleteAll()
+
+            dir.writeText("blocked")
+            assertTrue(store.listSummaries().isEmpty())
+            assertFailsWith<IOException> { store.deleteAll() }
+            assertEquals("blocked", dir.readText())
         }
     }
 
