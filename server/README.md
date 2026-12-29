@@ -192,6 +192,11 @@ recordings of household sounds and noise. Without it, the
 full model wrote "toda raba" (thank you) on 139 of them. `--speech-gate 0`
 turns it off.
 
+The optional `--enhance-mix` setting is off by default. To try it, the
+server needs `onnxruntime` in its Python environment and a compatible
+GTCRN model. Setup does not download that model. Supply its path with
+`--enhance-model` or put `gtcrn_simple.onnx` beside `ozen_server.py`.
+
 The phone's names list goes to the model twice, as a prompt and as
 hotwords, and each copy is limited to about 100 tokens (two dozen names or
 so, from the top of the list). The names share the model's context with

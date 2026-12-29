@@ -5,11 +5,8 @@ on:
     paths:
       - server/setup-windows.ps1
       - server/requirements.txt
-      - server/pairing.py
-      - server/lan_tls.py
-      - server/link_status.py
-      - server/download_models.py
-      - server/wait_ready.py
+      - 'server/*.py'
+      - LICENSE
       - server/Ozen-Home-Setup.cmd
       - .github/workflows/release.yml
       - .github/workflows/windows-setup.yml
@@ -90,7 +87,7 @@ jobs:
           $r = Run 'RTX 2080 Ti, 11 GB' $big
           $r0 = $r
           Expect ($r.Code -eq 0) 'big card: setup exits 0'
-          foreach ($f in 'run.cmd', 'VERSION', 'ozen_server.py', 'try_server.py', 'pairing.py', 'lan_tls.py', 'link_status.py', 'download_models.py', 'wait_ready.py', 'pairing-code', 'pairing.html', 'venv\Scripts\python.exe') {
+          foreach ($f in 'run.cmd', 'VERSION', 'LICENSE', 'ozen_server.py', 'enhance.py', 'try_server.py', 'pairing.py', 'lan_tls.py', 'link_status.py', 'download_models.py', 'wait_ready.py', 'pairing-code', 'pairing.html', 'venv\Scripts\python.exe') {
               Expect (Test-Path (Join-Path $big $f)) "big card: $f was created"
           }
           Expect ((Get-Item (Join-Path $big 'pairing-code')).Length -ge 12) 'big card: pairing code is not empty'
@@ -163,12 +160,15 @@ jobs:
           New-Item -ItemType Directory $unpacked | Out-Null
           foreach ($f in $zipFiles) {
               if ($f -eq 'VERSION') { Set-Content -Encoding ascii (Join-Path $unpacked $f) 'v0.0.0' }
+              elseif ($f -eq 'LICENSE') { Copy-Item -LiteralPath 'LICENSE' -Destination $unpacked }
               else { Copy-Item (Join-Path 'server' $f) $unpacked }
           }
           $env:OZEN_SETUP_LOG = $goodLog
           $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $unpacked 'setup-windows.ps1') -Quiet -Dir 'C:\ozen-ci-zip' 2>&1 | Out-String
           Write-Host $out
           Expect ($LASTEXITCODE -eq 0) 'the files release.yml zips are enough: setup run from the unpacked folder exits 0'
+          Expect (Test-Path 'C:\ozen-ci-zip\enhance.py') 'unpacked zip: setup copied enhance.py'
+          Expect ((Get-FileHash 'C:\ozen-ci-zip\LICENSE').Hash -eq (Get-FileHash 'LICENSE').Hash) 'unpacked zip: setup copied the repository license'
           Expect (Test-Path 'C:\ozen-ci-zip\wait_ready.py') 'unpacked zip: setup copied wait_ready.py'
           Expect ((Get-Content 'C:\ozen-ci-zip\VERSION') -eq 'v0.0.0') 'unpacked zip: setup copied the release it came from'
           Expect (Test-Path 'C:\ozen-ci-zip\download_models.py') 'unpacked zip: setup copied download_models.py'
