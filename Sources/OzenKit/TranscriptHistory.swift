@@ -1584,7 +1584,7 @@ public struct TranscriptHistoryStore: Sendable {
               var object = ((try? JSONSerialization.jsonObject(with: data)) ?? TornConversationFile.recovered(from: data).flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
               patch(&object)
         else { return false }
-        let patched = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        let patched = try TranscriptEncodedLines.encodeEdited(object)
         betweenPatchReadAndWrite?()
         memory.forget(url)
         try patched.write(to: url, options: .privateFile)
