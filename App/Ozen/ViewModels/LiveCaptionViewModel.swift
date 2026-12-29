@@ -942,7 +942,7 @@ public final class LiveCaptionViewModel {
             systemInterrupted: isInterruptedBySystem,
             interruptedByCall: interruptedByCall,
             callEndedDuringInterruption: callEndedDuringInterruption,
-            soundsOnlyChosen: pipeline.soundsOnlyShown,
+            soundsOnlyChosen: pipeline.soundsOnlyShown || (pipeline.soundsOnlyWaitsForCall && soundAlertPreferences.isEnabled),
             soundAlertsNotWorking: pipeline.soundAlertsNotWorking,
             soundAlertsMicrophoneSilent: pipeline.soundsOnlyMicrophoneSilent,
             soundsOnlyStopped: pipeline.soundsOnlyStoppedByItself,
