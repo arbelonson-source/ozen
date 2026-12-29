@@ -43,11 +43,19 @@ class ColourContrastSharedCasesTest {
             pairs["caption.$name.pending"] = Sample(look.pendingText, look.pendingAlpha, look.background)
             pairs["caption.$name.number"] = Sample(look.numberText, 1.0, look.background)
             pairs["caption.$name.chrome"] = Sample(look.chrome, 1.0, look.background)
-            val field = if (look.isLight) onLight else onDark
-            val base = if (look.isLight) CaptionColours.white else CaptionColours.black
-            pairs["caption.$name.text.onHighlight"] = Sample(look.text, 1.0, highlight, field, base)
-            pairs["caption.$name.pending.onHighlight"] = Sample(look.pendingText, look.pendingAlpha, highlight, field, base)
-            pairs["caption.$name.number.onHighlight"] = Sample(look.numberText, 1.0, highlight, field, base)
+            fun onHighlight(color: Rgb, alpha: Double = 1.0): Sample {
+                look.keyword?.let { return Sample(color, alpha, it.field) }
+                val tint = if (look.isLight) onLight else onDark
+                val base = if (look.isLight) CaptionColours.white else CaptionColours.black
+                return Sample(color, alpha, highlight, tint, base)
+            }
+            pairs["caption.$name.text.onHighlight"] = onHighlight(look.text)
+            pairs["caption.$name.pending.onHighlight"] = onHighlight(look.pendingText, look.pendingAlpha)
+            pairs["caption.$name.number.onHighlight"] = onHighlight(look.numberText)
+            look.keyword?.let {
+                pairs["caption.$name.edge.onHighlight"] = Sample(it.edge, 1.0, it.field)
+                pairs["caption.$name.edge.onScreen"] = Sample(it.edge, 1.0, look.background)
+            }
         }
         CaptionColours.speakerOnDark.forEachIndexed { slot, colour -> pairs["speaker.onDark.$slot"] = Sample(colour, 1.0, CaptionColours.black) }
         CaptionColours.speakerOnLight.forEachIndexed { slot, colour -> pairs["speaker.onLight.$slot"] = Sample(colour, 1.0, CaptionColours.white) }
