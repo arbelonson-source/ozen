@@ -213,13 +213,15 @@ Flash. Select Gemini Flash Lite for the faster option.
 Checking the key sends no audio. When you use cloud captions, the service
 receives microphone audio. This can include background sounds, people
 nearby and voices you hide from live captions in **Saved speakers**.
-Ozen also sends spelling hints from **Names and special words**,
-followed by enabled **Important words**. The provider's limits determine
-how much of the list fits.
+Ozen takes spelling hints from **Names and special words** first, then
+adds enabled phrases from **Important words**. It removes duplicates
+and keeps up to 200 hints of up to 40 characters each. The limits below
+can reduce how many hints reach each service.
 
 - **Soniox, Speechmatics and AssemblyAI** get up to 100 hints when the
-  connection opens. Ozen skips some long quiet stretches but still sends
-  background sounds and some quiet audio.
+  connection opens. Ozen checks the sound level and skips most of a long
+  silence. Background noise can keep audio streaming. Even in a quiet
+  room, [some microphone audio still goes out](privacy.md#with-a-cloud-service).
 - **Deepgram** receives up to 100 terms, often fewer because of the
   combined length limit. Ozen asks Deepgram to exclude each request from
   model improvement using `mip_opt_out`.

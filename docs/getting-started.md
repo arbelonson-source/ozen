@@ -319,8 +319,11 @@ On iPhone or iPad, open **Settings** and tap **Previous conversations**
 - **Delete all** (mechikat ha-kol) removes every saved conversation,
   including the current one and those you named or starred. It also
   clears marked-problem audio and the caption lines kept in Diagnostics.
-  You cannot undo it. To remove just one conversation, open it and
-  choose **Delete**.
+  You cannot undo it.
+- To remove just one conversation, open it and choose **Delete**. This
+  leaves any sound clips you saved when marking a problem. You can
+  [delete those clips separately](privacy.md#how-to-delete-each-thing)
+  in **Settings → Diagnostics → Sound from marked problems**.
 
 **Recordings and times**
 
