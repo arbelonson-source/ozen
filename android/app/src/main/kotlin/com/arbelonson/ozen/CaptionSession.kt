@@ -1329,7 +1329,7 @@ class CaptionSession(
         when (update) {
             is StoppedCaptionsNotice.Update.Post -> {
                 otherAppNotice.cancel()
-                if (!notifier.post(update.content)) stoppedCaptions.postFailed()
+                if (!postGuarded(update.content)) stoppedCaptions.postFailed()
             }
             is StoppedCaptionsNotice.Update.Withdraw -> {
                 otherAppNotice.cancel()
@@ -1338,7 +1338,7 @@ class CaptionSession(
             is StoppedCaptionsNotice.Update.Schedule -> {
                 otherAppNotice.cancel()
                 otherAppNotice.schedule(update.afterSeconds) {
-                    if (!notifier.post(update.content)) stoppedCaptions.postFailed()
+                    if (!postGuarded(update.content)) stoppedCaptions.postFailed()
                 }
             }
             is StoppedCaptionsNotice.Update.Cancel -> {
@@ -1359,6 +1359,9 @@ class CaptionSession(
             }
         }
     }
+
+    private fun postGuarded(content: AlertNotificationContent): Boolean =
+        notifier.deliver(content).ignoringBuzz(pipeline::ignoreSounds)
 
     /** Waits out the minute before telling her another app has the microphone. */
     private val otherAppNotice = DelayedPost(scope, KeptAwake.of(context, "ozen:away-notice"))
@@ -1570,7 +1573,7 @@ class CaptionSession(
         if (appIsActive) {
             guardedBuzz(SoundEvent.Importance.Low, BATTERY_BUZZ)
         } else if (settings.current.value.notifyWhenInBackground) {
-            notifier.post(warning.notificationContent)
+            postGuarded(warning.notificationContent)
         }
     }
 
