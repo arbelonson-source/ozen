@@ -14,6 +14,8 @@ struct HomeServerBackupRow: View {
             case .ready:
                 statusLabel(status, systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.readable(.green))
+            case .heldAfterCrash:
+                note(Self.message(status) ?? "")
             case .missing(let megabytes):
                 note(tr("בלי הגיבוי, הכתוביות נעצרות כשאין חיבור למחשב.", "Without the backup, captions stop when the computer can’t be reached."))
                 downloadButton(megabytes: megabytes)
@@ -73,6 +75,8 @@ struct HomeServerBackupRow: View {
             return tr("מורידים את הגיבוי", "Downloading the backup")
         case .ready:
             return tr("הגיבוי בטלפון מוכן: כשאין חיבור למחשב, הטלפון ממשיך לבד.", "Backup on the phone is ready: when the computer can’t be reached, the phone carries on by itself.")
+        case .heldAfterCrash:
+            return tr("אוזן נסגרה בזמן טעינת הגיבוי. הטלפון לא יעבור אליו אוטומטית.", "Ozen closed while loading the backup. The phone won’t switch to it automatically.")
         case .waitingForWiFi:
             return tr("הגיבוי יורד רק ב־Wi‑Fi. התחברו ל־Wi‑Fi כדי להוריד אותו.", "The backup downloads only on Wi‑Fi. Connect to Wi‑Fi to download it.")
         case .offline:

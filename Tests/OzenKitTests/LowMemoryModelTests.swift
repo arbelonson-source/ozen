@@ -119,6 +119,17 @@ struct ModelLoadingMarkerTests {
         #expect(!marker.takeAtLaunch(current: "ozen-turbo-hebrew-a3-8bit"))
     }
 
+    @Test("a held backup survives another remote opening until the selection changes")
+    func heldBackup() {
+        let marker = newMarker()
+        marker.begin("base")
+        #expect(marker.takeAtLaunch(current: "base", keepingMatch: true))
+        marker.setAside()
+        #expect(marker.takeAtLaunch(current: "base", keepingMatch: true))
+        #expect(!marker.takeAtLaunch(current: "small", keepingMatch: true))
+        #expect(!marker.takeAtLaunch(current: "base"))
+    }
+
     @Test("a load that finished, or failed without ending the app, leaves nothing")
     func settled() {
         let marker = newMarker()
