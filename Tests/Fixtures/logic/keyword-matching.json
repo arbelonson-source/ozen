@@ -687,6 +687,174 @@
   {
    "alerts": [
     {
+     "phrase": "منى"
+    }
+   ],
+   "text": "هذا مني ومني فمني",
+   "language": "ar",
+   "note": "The name Mona skips 'from me' alone and with 'and' or 'so'",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "مُنَى"
+    }
+   ],
+   "text": "مِنِّي وَمِـنِّي فَمِنِّي، يا مُنَى وَمُنَى فمنى",
+   "language": "ar",
+   "live": true,
+   "note": "Vowel marks and tatweel keep the final letter distinct on a live caption",
+   "matches": [
+    {
+     "phrase": "مُنَى",
+     "matchedText": "مُنَى",
+     "wordIndex": 4
+    },
+    {
+     "phrase": "مُنَى",
+     "matchedText": "وَمُنَى",
+     "wordIndex": 5
+    },
+    {
+     "phrase": "مُنَى",
+     "matchedText": "فمنى",
+     "wordIndex": 6
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "منى"
+    }
+   ],
+   "text": "قلت لمنى ولمنى رأي آخر",
+   "language": "ar",
+   "note": "The name retains its attached prepositions",
+   "matches": [
+    {
+     "phrase": "منى",
+     "matchedText": "لمنى",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "منى",
+     "matchedText": "ولمنى",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "مني"
+    }
+   ],
+   "text": "قالت منى هذا مني",
+   "language": "ar",
+   "note": "An alert saved with ya still finds both spellings",
+   "matches": [
+    {
+     "phrase": "مني",
+     "matchedText": "منى",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "مني",
+     "matchedText": "مني",
+     "wordIndex": 3
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "منى حسن"
+    }
+   ],
+   "text": "قالت مني حسن",
+   "language": "ar",
+   "note": "The rest of a full name still allows the alternate spelling",
+   "matches": [
+    {
+     "phrase": "منى حسن",
+     "matchedText": "مني حسن",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "خذ مني"
+    },
+    {
+     "phrase": "علي"
+    },
+    {
+     "phrase": "على الباب"
+    }
+   ],
+   "text": "خذ مني على الباب يا علي",
+   "language": "ar",
+   "note": "Literal phrases remain available alongside the Ali exception",
+   "matches": [
+    {
+     "phrase": "خذ مني",
+     "matchedText": "خذ مني",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "على الباب",
+     "matchedText": "على الباب",
+     "wordIndex": 2
+    },
+    {
+     "phrase": "علي",
+     "matchedText": "علي",
+     "wordIndex": 5
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ريم"
+    },
+    {
+     "phrase": "كريم"
+    }
+   ],
+   "text": "ريم وكريم فكريم ثم وريم",
+   "language": "ar",
+   "note": "Karim after 'and' or 'so' belongs to the Karim alert. Reem remains a separate name",
+   "matches": [
+    {
+     "phrase": "ريم",
+     "matchedText": "ريم",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "كريم",
+     "matchedText": "وكريم",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "كريم",
+     "matchedText": "فكريم",
+     "wordIndex": 2
+    },
+    {
+     "phrase": "ريم",
+     "matchedText": "وريم",
+     "wordIndex": 4
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
      "phrase": "أحمد"
     }
    ],
