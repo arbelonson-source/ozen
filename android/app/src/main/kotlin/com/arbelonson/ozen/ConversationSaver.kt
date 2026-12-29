@@ -348,6 +348,10 @@ class ConversationSaver(
     fun switchSaving(on: Boolean): () -> Unit {
         if (on == settings().saveHistory) return {}
         val closing = closeInTurn(endedAt = currentLines.maxOfOrNull { it.lastUpdateTimestamp })
+        // Freeze the public prefix before a later final adds private words to the same line.
+        if (!on) {
+            for (line in lines()) if (!line.isSettled) privateLineIDs.add(line.id)
+        }
         // Voice checks can publish after saving resumes. Keep the screen's original
         // offsets for lookup and exclude these IDs even when other lines pass them.
         privateLineIDs.addAll(pendingLineIDs())
@@ -367,7 +371,12 @@ class ConversationSaver(
             privateLineIDs.add(tailID)
         } else if (offset > 0) {
             val index = lines().indexOfLast { it.id == headID }
-            if (index in 0 until offset && conversationOfLine(index) == null) privateLineIDs.add(tailID)
+            if (index in 0 until offset) {
+                // The closed record has the whole sentence. A late split shortens the
+                // on-screen head and puts the rest outside that record's range.
+                privateLineIDs.add(headID)
+                privateLineIDs.add(tailID)
+            }
         }
     }
 
@@ -755,7 +764,7 @@ class ConversationSaver(
      */
     fun savedConversation(index: Int): UUID? {
         if (!settings().saveHistory || writer.lastFailure != null) return null
-        return conversationOfLine(index)
+        return ownerOfLine(index, includingPublicPrefix = true)
     }
 
     /**
@@ -764,9 +773,13 @@ class ConversationSaver(
      * closed while their lines stay on screen, and asking each of them in
      * turn took a phone's word longer with every one.
      */
-    fun conversationOfLine(index: Int): UUID? {
+    fun conversationOfLine(index: Int): UUID? = ownerOfLine(index, includingPublicPrefix = false)
+
+    private fun ownerOfLine(index: Int, includingPublicPrefix: Boolean): UUID? {
         val all = lines()
-        if (index !in all.indices || (privateLineIDs.isNotEmpty() && all[index].id in privateLineIDs)) return null
+        if (index !in all.indices) return null
+        val excluded = privateLineIDs.isNotEmpty() && all[index].id in privateLineIDs
+        if (excluded && (!includingPublicPrefix || index >= offset)) return null
         if (index >= offset) return id
         val lookup = closedLines ?: ClosedLines(
             closed.map { (id, conversation) ->
@@ -774,7 +787,13 @@ class ConversationSaver(
                 id to conversation.lines
             },
         ).also { closedLines = it }
-        return lookup.at(index)
+        val owner = lookup.at(index) ?: return null
+        // Only navigation can open the saved prefix. Reports refer to the full line on screen.
+        if (excluded) {
+            val lineID = all[index].id
+            if (closed[owner]?.record?.shown?.any { it.id == lineID && it.text.isNotBlank() } != true) return null
+        }
+        return owner
     }
 
     /** Test-only: runs as the table of which conversation holds each line reads each one a long quiet closed. */
