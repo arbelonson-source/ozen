@@ -51,6 +51,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -1388,6 +1389,52 @@ class HistoryScreenDeviceTest {
         assertTrue("delete all took the rest of the journal with it", journal.entries().any { it.text == note })
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete all test", substring = true).fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithText("Delete all").assertIsNotEnabled()
+    }
+
+    @Test
+    fun deleteAllReportsABlockedProblemClipAndCanRetryWithoutSavedConversations() {
+        fun confirmDeleteAll() {
+            compose.onNodeWithText("Delete all").assertIsEnabled().performClick()
+            compose.onNode(hasText("Delete all") and hasAnyAncestor(isDialog())).performClick()
+        }
+
+        val clips = File(app.filesDir, CaptionSession.PROBLEM_AUDIO_FOLDER)
+        val blocked = File(clips, "problem-${UUID.randomUUID()}.wav")
+        val marker = File(blocked, "hold")
+        val createdFolder = clips.mkdir()
+        assertTrue(blocked.mkdir())
+        try {
+            assertTrue(marker.createNewFile())
+            seed("Blocked clip retry test" to null)
+            compose.onNodeWithText("History").performClick()
+            waitFor("Blocked clip retry test")
+            confirmDeleteAll()
+            waitFor("Deletion failed")
+            compose.onNode(hasText("Deletion failed") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+            assertTrue(marker.isFile)
+            assertTrue(store.listSummaries().isEmpty())
+            compose.onNode(hasText("Close") and hasAnyAncestor(isDialog())).performClick()
+            waitFor(HistoryTexts.emptyMessage("", app.settings.current.value.saveHistory))
+            compose.onNodeWithText("Delete all").assertIsEnabled()
+
+            assertTrue(marker.delete())
+            assertTrue(blocked.delete())
+            assertTrue(blocked.createNewFile())
+            confirmDeleteAll()
+            compose.waitUntil(5_000) { !blocked.exists() }
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText("Delete all") and isNotEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Deletion failed").assertDoesNotExist()
+            compose.onNodeWithText("Close").performClick()
+            compose.onNodeWithText("History").performClick()
+            waitFor(HistoryTexts.emptyMessage("", app.settings.current.value.saveHistory))
+            compose.onNodeWithText("Delete all").assertIsNotEnabled()
+        } finally {
+            marker.delete()
+            blocked.delete()
+            if (createdFolder) clips.delete()
+        }
     }
 
     @Test

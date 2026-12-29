@@ -773,6 +773,8 @@ class CaptionSession(
 
         override fun sizeOnDisk() = historyStore.totalSizeOnDisk()
 
+        override fun hasPendingDeletion() = problemAudio.hasPendingDeletion()
+
         override val lastSaveFailure: String? get() = conversations.lastSaveFailure
 
         // A conversation deleted is gone from the phone, so the copy last
@@ -804,11 +806,14 @@ class CaptionSession(
             conversations.deleteAll()
             forgetSharedCopy()
             deleteMarkedCaptionLines()
-            problemAudio.deleteAll()
-            lastRead = null
-            onMainThread {
-                dismissRecentConversation()
-                publish()
+            try {
+                problemAudio.deleteAll()
+            } finally {
+                lastRead = null
+                onMainThread {
+                    dismissRecentConversation()
+                    publish()
+                }
             }
         }
 

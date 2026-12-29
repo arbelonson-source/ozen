@@ -3817,6 +3817,60 @@ struct LiveCaptionViewModelDeleteConversationTests {
         #expect(history.load(id: earlier.id)?.segments.first?.speakerName == "Danna")
     }
 
+    @Test("delete all reports a blocked problem clip but retires the conversations and allows a retry")
+    func deleteAllWithBlockedProblemClip() async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent("ozen-delete-blocked-\(UUID())", isDirectory: true)
+        defer { try? files.removeItem(at: folder) }
+        let history = TranscriptHistoryStore(directoryURL: folder.appendingPathComponent("history", isDirectory: true))
+        let clips = ProblemAudioStore(directory: folder.appendingPathComponent("clips", isDirectory: true))
+        let engine = FakeEngine()
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: SettingsStore(fileURL: folder.appendingPathComponent("settings.json")),
+            pipeline: CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder()),
+            historyStore: history,
+            journal: SessionJournal(fileURL: folder.appendingPathComponent("journal.log")),
+            problemAudio: clips
+        )
+        await viewModel.finishLaunchHousekeeping()
+        await viewModel.start()
+        defer { viewModel.pipeline.stop() }
+        let now = Date().timeIntervalSince1970
+        await say("Earlier", at: now, into: engine, until: viewModel, count: 1)
+        try #require(viewModel.checkForConversationBreak(now: now + 30 * 60))
+        await say("Current", at: now + 1, into: engine, until: viewModel, count: 2)
+        viewModel.persistHistory(ended: false)
+        await viewModel.loadRecentConversation(now: now + 2)
+        viewModel.markProblem()
+        try #require(history.listSummaries().count == 2)
+        try #require(viewModel.recentConversation != nil)
+        try #require(viewModel.hasMarkedCaptionLines)
+        let live = try #require(viewModel.savedConversationID(holdingLineAt: 1))
+
+        let clip = try #require(clips.save([0.1], sampleRate: 16_000, at: Date()))
+        let blocked = clips.directory.appendingPathComponent("problem-2099-01-01-000000.wav")
+        try files.createDirectory(at: blocked, withIntermediateDirectories: true)
+        let child = blocked.appendingPathComponent("keep")
+        try Data([1]).write(to: child)
+
+        #expect(throws: (any Error).self) { try viewModel.deleteAllConversations() }
+        #expect(files.fileExists(atPath: child.path))
+        #expect(!files.fileExists(atPath: clip.path))
+        #expect(!viewModel.hasMarkedCaptionLines)
+        #expect(viewModel.recentConversation == nil)
+        #expect(!viewModel.isCurrentConversation(live))
+        #expect(viewModel.savedConversationID(holdingLineAt: 0) == nil)
+        #expect(viewModel.savedConversationID(holdingLineAt: 1) == nil)
+        viewModel.persistHistory(ended: false)
+        #expect(history.listSummaries().isEmpty)
+
+        try files.removeItem(at: blocked)
+        try Data([2]).write(to: blocked)
+        try viewModel.deleteAllConversations()
+        #expect(!files.fileExists(atPath: blocked.path))
+        #expect(history.listSummaries().isEmpty)
+    }
+
     @Test("delete all also retires the conversation in progress")
     func deleteAllIncludesLive() async throws {
         let (viewModel, engine, history) = makeViewModel()

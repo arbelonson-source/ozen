@@ -3492,11 +3492,12 @@ public final class LiveCaptionViewModel {
         ExportScratchFolder.standard.withdraw(everyConversation)
         ExportScratchFolder.standard.clear()
         recentConversation = nil
-        problemAudio?.deleteAll()
+        let audioDeletionFailed = problemAudio?.deleteAll() == false
         deleteMarkedCaptionLines()
         closedHistorySessions = []
         forgetCurrentConversation()
         refreshSavingTrouble()
+        if audioDeletionFailed { throw CocoaError(.fileWriteUnknown) }
     }
 
     /// Whether the journal still holds caption lines a marked problem kept.
@@ -3505,8 +3506,8 @@ public final class LiveCaptionViewModel {
     }
 
     /// Deletes the caption lines marked problems kept in the journal, and
-    /// nothing else in it. With saving off there is no conversation to
-    /// delete, so "Delete all" is greyed out, and it was the only way.
+    /// nothing else in it. With saving off there may be no conversation
+    /// or audio clip to delete in History.
     public func deleteMarkedCaptionLines() {
         journal?.removeEntries(where: ProblemSnapshot.isCaptionLine)
     }

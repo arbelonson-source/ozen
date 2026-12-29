@@ -15,6 +15,8 @@ struct HistoryView: View {
     @State private var sessions: [TranscriptSessionSummary] = []
     @State private var damagedDates: [TimeInterval]?
     @State private var totalSize: Int64 = 0
+    @State private var hasPendingAudioDeletion = false
+    @State private var loadGeneration = 0
     @State private var confirmingDeleteAll = false
     /// A shorter keep-for choice that would delete conversations already
     /// saved, waiting for a yes.
@@ -477,7 +479,7 @@ struct HistoryView: View {
                 } label: {
                     Label(tr("מחיקת הכול", "Delete all"), systemImage: "trash")
                 }
-                .disabled(!search.showsAll || sessions.isEmpty)
+                .disabled(!search.showsAll || (sessions.isEmpty && !hasPendingAudioDeletion))
             }
         }
         .confirmationDialog(
@@ -521,6 +523,7 @@ struct HistoryView: View {
                     viewModel.noteDeleteFailure(error)
                     deleteFailed = true
                 }
+                loadedQuery = nil
                 reload()
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
@@ -588,16 +591,22 @@ struct HistoryView: View {
     }
 
     private func reloadInBackground() async {
+        loadGeneration += 1
+        let generation = loadGeneration
         let store = viewModel.historyStore
         let text = search.query
         let protected = viewModel.protectedHistoryIDs
-        let (listing, size) = await Task.detached(priority: .userInitiated) {
-            (store.historyForDisplay(query: text, protecting: protected), text.isEmpty ? store.totalSizeOnDisk() : 0)
+        let problemAudio = viewModel.problemAudio
+        let (listing, size, pendingAudio) = await Task.detached(priority: .userInitiated) {
+            let listing = store.historyForDisplay(query: text, protecting: protected)
+            let pending = text.isEmpty && listing.summaries.isEmpty && problemAudio?.hasPendingDeletion() == true
+            return (listing, text.isEmpty ? store.totalSizeOnDisk() : 0, pending)
         }.value
         // A newer search may have finished first; only the current one wins.
-        guard !Task.isCancelled, text == search.query else { return }
+        guard !Task.isCancelled, generation == loadGeneration, text == search.query else { return }
         loadedQuery = text
         sessions = listing.summaries
+        hasPendingAudioDeletion = pendingAudio
         damagedDates = listing.damagedDates
         unreadable = listing.unreadable
         totalSize = size

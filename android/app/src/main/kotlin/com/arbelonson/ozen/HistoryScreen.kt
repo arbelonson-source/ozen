@@ -227,6 +227,8 @@ interface SavedConversations {
 
     fun sizeOnDisk(): Long
 
+    fun hasPendingDeletion(): Boolean = false
+
     val lastSaveFailure: String?
 
     fun delete(id: UUID)
@@ -325,17 +327,20 @@ fun HistoryScreen(
     // Every search reads every saved conversation, so it waits for a pause
     // in typing and runs off the main thread; a newer search cancels this one.
     LaunchedEffect(reloads, search.query) {
+        val revision = reloads
         if (searching) delay(250)
         val (summaries, damagedDates, unreadable) = conversations.historyForDisplay(search.query)
         val list = withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis() / 1_000.0
             HistoryList(
+                revision = revision,
                 query = search.query,
                 summaries = summaries,
                 unreadable = unreadable,
                 damagedDates = damagedDates,
                 now = now,
                 size = if (searching) "" else ByteSize.text(conversations.sizeOnDisk()),
+                hasDeletableItems = !searching && (summaries.isNotEmpty() || conversations.hasPendingDeletion()),
                 onThisDate = if (searching) emptyList() else OnThisDay.matches(summaries, now, ::localOffset).take(3),
             )
         }
@@ -366,12 +371,14 @@ fun HistoryScreen(
         }
         Unit
     }
+    // Keep other rows in place while waiting for the result of a deletion.
+    val canDeleteAll = search.showsAll && !deletes.busy &&
+        loaded?.let { it.revision == reloads && it.hasDeletableItems } == true
     Screen(
         title = tr("היסטוריה", "History"),
         close = tr("סגירה", "Close"),
         onClose = onClose,
         actions = {
-            val canDeleteAll = search.showsAll && loaded?.summaries?.isNotEmpty() == true && !deletes.busy
             TextButton(onClick = { confirmingDeleteAll = true }, enabled = canDeleteAll) {
                 Text(tr("מחיקת הכול", "Delete all"), color = if (canDeleteAll) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -600,7 +607,7 @@ fun HistoryScreen(
             dismissButton = { TextButton(onClick = { pendingDeletionID = null }) { Text(tr("ביטול", "Cancel")) } },
         )
     }
-    if (confirmingDeleteAll) {
+    if (confirmingDeleteAll && canDeleteAll) {
         AlertDialog(
             onDismissRequest = { confirmingDeleteAll = false },
             title = { Text(tr("למחוק את כל השיחות השמורות?", "Delete all saved conversations?")) },
@@ -620,12 +627,14 @@ fun HistoryScreen(
 }
 
 private class HistoryList(
+    val revision: Int,
     val query: String,
     val summaries: List<TranscriptSessionSummary>,
     val unreadable: Int,
     val damagedDates: List<Double>?,
     val now: Double,
     val size: String,
+    val hasDeletableItems: Boolean,
     val onThisDate: List<TranscriptSessionSummary>,
 )
 
