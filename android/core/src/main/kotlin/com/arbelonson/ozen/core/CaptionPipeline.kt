@@ -4422,7 +4422,9 @@ class CaptionPipeline(
                 if (retryAfterRecording == null) retryAfterRecording = HeldRetry(null)
                 return
             }
-            logEvent(PipelineEvent.Kind.Note("cloud unavailable, the phone's own model took over"))
+            val source = if (settingsInUse?.engine == TranscriptionEngineKind.HomeServer) "home computer" else "cloud"
+            val destination = if (onPhone.engine == TranscriptionEngineKind.HomeServer) "the home computer" else "the phone's own model"
+            logEvent(PipelineEvent.Kind.Note("$source unavailable, trying $destination"))
             prepareReplay()
             nextStartCoversCloud = true
             val homeCoversCloud = isCoveringForCloud && coveredSettings?.engine == TranscriptionEngineKind.Cloud &&
