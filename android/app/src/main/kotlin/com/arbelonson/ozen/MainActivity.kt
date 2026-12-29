@@ -11,12 +11,14 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SizeTransform
@@ -117,6 +119,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -177,7 +180,12 @@ internal var onModelFactPublished: ((String, AppSettings) -> Unit)? = null
  */
 private suspend fun <T> readAside(read: () -> T): T = withContext(Dispatchers.Main.immediate) { withContext(Dispatchers.IO) { read() } }
 
+internal class MicrophoneRequests : ViewModel() {
+    val pending = mutableMapOf<Boolean, Int>()
+}
+
 class MainActivity : ComponentActivity() {
+    private val microphoneRequests by viewModels<MicrophoneRequests>()
     private val showingSettings = mutableStateOf(false)
     private val settingsAtBackup = mutableStateOf(false)
     private val confirmingCellular = mutableStateOf(false)
@@ -206,12 +214,19 @@ class MainActivity : ComponentActivity() {
         microphoneAnswered(granted, soundsOnly = true)
     }
 
+    private fun requestMicrophone(soundsOnly: Boolean) {
+        if (soundsOnly in microphoneRequests.pending) return
+        microphoneRequests.pending[soundsOnly] = (application as OzenApplication).captions.choices
+        val launcher = if (soundsOnly) askForMicrophoneForSoundsOnly else askForMicrophone
+        launcher.launch(ListeningPermissions.wanted(Build.VERSION.SDK_INT).toTypedArray())
+    }
+
     private fun microphoneAnswered(granted: Map<String, Boolean>, soundsOnly: Boolean) {
-        if (granted[Manifest.permission.RECORD_AUDIO] == true) {
-            if (soundsOnly) ListeningService.startSoundsOnly(this) else ListeningService.start(this)
-        } else {
-            (application as OzenApplication).captions.listen()
-        }
+        val request = microphoneRequests.pending.remove(soundsOnly)
+        val captions = (application as OzenApplication).captions
+        captions.microphoneAnswered(request, granted[Manifest.permission.RECORD_AUDIO] == true, soundsOnly) { sounds ->
+            if (sounds) ListeningService.startSoundsOnly(this) else ListeningService.start(this)
+        }?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -427,7 +442,7 @@ class MainActivity : ComponentActivity() {
             askForNotificationsIfNeverAnswered()
             return
         }
-        askForMicrophoneForSoundsOnly.launch(ListeningPermissions.wanted(Build.VERSION.SDK_INT).toTypedArray())
+        requestMicrophone(soundsOnly = true)
     }
 
     private fun startListening() {
@@ -436,7 +451,7 @@ class MainActivity : ComponentActivity() {
             askForNotificationsIfNeverAnswered()
             return
         }
-        askForMicrophone.launch(ListeningPermissions.wanted(Build.VERSION.SDK_INT).toTypedArray())
+        requestMicrophone(soundsOnly = false)
     }
 
     /**

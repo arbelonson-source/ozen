@@ -1706,6 +1706,7 @@ class CaptionPipeline(
      */
     fun stopFromNotification() {
         startAfterTranscription = null
+        soundsOnlyAskedDuringCall = false
         when (phase) {
             PipelinePhase.Idle, PipelinePhase.Paused -> if (soundsOnlyChosen || isRecordingVoice) stop()
             PipelinePhase.Listening -> pause()
