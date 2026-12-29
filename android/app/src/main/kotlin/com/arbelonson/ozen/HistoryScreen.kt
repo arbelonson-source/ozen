@@ -1692,12 +1692,16 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
                 val words = savedLineStyle(captionSize)
                 val marked = remember(line.id) { MutableTransitionState(line.starred) }
                 marked.targetState = line.starred
+                val starIcon: (@Composable (Modifier) -> Unit)? = if (marked.isIdle && !line.starred) null else {
+                    { modifier -> CaptionStar(marked, starColour(), modifier) }
+                }
                 Row {
-                    if (!marked.isIdle || line.starred) {
+                    if (line.unsure) {
+                        UnsureMark(words.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant, starIcon)
+                    } else if (starIcon != null) {
                         val side = with(LocalDensity.current) { words.fontSize.toDp() }
-                        CaptionStar(marked, starColour(), Modifier.padding(top = side / 4, end = 6.dp).size(side))
+                        starIcon(Modifier.padding(top = side / 4, end = 6.dp).size(side))
                     }
-                    if (line.unsure) UnsureMark(words.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(captionText(line.text, emphasizeNumbers, numberColor = null, openPhone = openExternal, decimalComma = usesDecimalComma(line.languageCode), languageCode = line.languageCode), style = words)
                 }
             }
