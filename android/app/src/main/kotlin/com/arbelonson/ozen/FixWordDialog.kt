@@ -71,12 +71,13 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
     var typed by rememberSaveable { mutableStateOf("") }
     var written by rememberSaveable { mutableStateOf("") }
     var everyTime by rememberSaveable { mutableStateOf(false) }
-    // A refusal answers what Save was given; an edit since then makes it stale, as on the iPhone.
-    var editedSinceSave by rememberSaveable { mutableStateOf(false) }
-    val standing = refusal.takeUnless { editedSinceSave }
+    var submittedHeard by rememberSaveable { mutableStateOf<String?>(null) }
+    var submittedWritten by rememberSaveable { mutableStateOf<String?>(null) }
     val pick = FixWordForm.pick(first, last, words.size)
     val picked = pick?.let { words.subList(it.first, it.last + 1).joinToString(" ") } ?: ""
     val heard = if (pick != null) picked else typed.trim()
+    // The note describes the last attempt. Save stays available for a retry.
+    val standing = refusal.takeIf { heard == submittedHeard && written.trim() == submittedWritten }
     val preview = remember(shown, heard, written) { FixWordForm.preview(shown, heard, written) }
     val ready = preview != null
     val note = FixWordForm.note(shown, typed, heard, written)
@@ -113,7 +114,6 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
                                 val now = WordFixes.tapped(pick, index) { WordFixes.joinedBySpace(shown, it) }
                                 first = now?.first ?: -1
                                 last = now?.last ?: -1
-                                editedSinceSave = true
                             }
                         }
                     }
@@ -125,14 +125,12 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
                         first = -1
                         last = -1
                         typed = it
-                        editedSinceSave = true
                     },
                     imeAction = ImeAction.Next,
                     invalid = note == FixWordForm.Note.NotInLine,
                 )
                 WrittenCorrection(written, preview.takeIf { standing == null }, languageCode, scroll) {
                     written = it
-                    editedSinceSave = true
                 }
                 if (note == FixWordForm.Note.NowWrite) {
                     CorrectionNote(tr("עכשיו כתבו איך זה צריך להיכתב", "Now type how it should be written"))
@@ -179,7 +177,8 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
         confirmButton = {
             TextButton(
                 onClick = {
-                    editedSinceSave = false
+                    submittedHeard = heard
+                    submittedWritten = written.trim()
                     onSave(heard, written.trim(), keeps)
                 },
                 enabled = ready,
