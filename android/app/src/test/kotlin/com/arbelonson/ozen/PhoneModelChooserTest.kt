@@ -1664,6 +1664,109 @@ class PhoneModelChooserTest {
         assertTrue(fetched.isEmpty())
     }
 
+    private fun waitOnStalePart(): File {
+        val part = File(models, "ggml-base-q5_1.bin.part")
+        part.writeBytes(ByteArray(4))
+        waitForPickedModel()
+        assertTrue(part.setLastModified(System.currentTimeMillis() - 8L * 24 * 60 * 60 * 1000))
+        return part
+    }
+
+    @Test
+    fun `a restored pick whose stale partial is cleared downloads again from the start`() {
+        val part = waitOnStalePart()
+        network = NetworkConditions.wifi
+        val (reopened, _) = afterRestart()
+        scope.runCurrent()
+        assertFalse(part.exists())
+        assertTrue(reopened.waitForWrites())
+        assertEquals(listOf(0L), starts)
+        assertEquals("ggml-base-q5_1.bin", reopened.current.value.phoneModel.file)
+    }
+
+    @Test
+    fun `clearing a stale partial on mobile data keeps the pick waiting for Wi-Fi through another restart`() {
+        val part = waitOnStalePart()
+        settings.change { it.allowCellularModelDownload = true }
+        val (_, restarted) = afterRestart()
+        scope.runCurrent()
+        restarted.refreshInstalled()
+        restarted.resumeWaiting()
+        scope.runCurrent()
+        assertFalse(part.exists())
+        val (_, again) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-base-q5_1.bin"), again.switching.value)
+        assertTrue(fetched.isEmpty())
+        network = NetworkConditions.wifi
+        again.resumeWaiting()
+        scope.runCurrent()
+        assertEquals(listOf(0L), starts)
+    }
+
+    @Test
+    fun `a look at the files before the saved pick is read leaves its stale partial for the pick`() {
+        val part = waitOnStalePart()
+        network = NetworkConditions.wifi
+        val (_, restarted) = afterRestart()
+        restarted.refreshInstalled()
+        assertTrue(part.exists())
+        scope.runCurrent()
+        assertFalse(part.exists())
+        assertEquals(listOf(0L), starts)
+    }
+
+    private fun restoredPickThatGaveUp(): Pair<SettingsHolder, PhoneModelChooser> {
+        File(models, "ggml-base-q5_1.bin.part").writeBytes(ByteArray(4))
+        waitForPickedModel()
+        breaksLeft = -1
+        network = NetworkConditions.wifi
+        val reopened = afterRestart()
+        scope.runCurrent()
+        runOutTheWaits()
+        assertEquals(PhoneModelSwitch.Failed("ggml-base-q5_1.bin"), reopened.second.switching.value)
+        assertEquals(7, fetched.size)
+        breaksLeft = 0
+        network = NetworkConditions.cellular
+        return reopened
+    }
+
+    @Test
+    fun `trying again by hand after a restored pick gave up uses mobile data when it is allowed`() {
+        val (reopened, restarted) = restoredPickThatGaveUp()
+        reopened.change { it.allowCellularModelDownload = true }
+        restarted.resumeWaiting()
+        scope.runCurrent()
+        assertEquals(7, fetched.size)
+        restarted.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertTrue(reopened.waitForWrites())
+        assertEquals(8, fetched.size)
+        assertEquals("ggml-base-q5_1.bin", reopened.current.value.phoneModel.file)
+    }
+
+    @Test
+    fun `trying again by hand after a restored pick gave up waits for Wi-Fi when mobile data is off`() {
+        val (reopened, restarted) = restoredPickThatGaveUp()
+        reopened.change { it.allowCellularModelDownload = false }
+        restarted.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-base-q5_1.bin"), restarted.switching.value)
+        assertEquals(7, fetched.size)
+    }
+
+    @Test
+    fun `trying again after the partial of a restored pick was cleared does not fetch it`() {
+        val (reopened, restarted) = restoredPickThatGaveUp()
+        reopened.change { it.allowCellularModelDownload = true }
+        scope.launch { restarted.delete("ggml-base-q5_1.bin") }
+        scope.runCurrent()
+        restarted.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, restarted.switching.value)
+        assertEquals(7, fetched.size)
+    }
+
     @Test
     fun `deleting a restored partial download also forgets the pick on disk`() {
         waitForPickedModel()

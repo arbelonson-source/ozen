@@ -151,14 +151,20 @@ class PhoneModelChooser(
     private var failures = 0
     private var brokeOff: String? = null
 
-    private val waitFile by lazy { File(waitFolder(), "ozen-model-wait") }
+    private val waitFile by lazy { waitFile(waitFolder()) }
     private var savedWait: String? = null
     private var storedWait: String? = null
     private var readingWait = true
     private var restoredWait = false
 
-    private companion object {
-        val pendingWrites = mutableMapOf<File, Job>()
+    companion object {
+        private val pendingWrites = mutableMapOf<File, Job>()
+
+        internal fun waitFile(folder: File) = File(folder, "ozen-model-wait")
+
+        internal fun readWait(file: File): String? = runCatching {
+            if (!file.isFile) null else if (file.length() in 1L..256L) file.readText() else ""
+        }.getOrNull()
     }
 
     private fun waitKey(current: AppSettings, file: String) =
@@ -174,9 +180,7 @@ class PhoneModelChooser(
             current.phoneModel.file in installedState.value && file !in installedState.value &&
             PhoneModelCatalog.offered(current.spokenLanguage).any { it.file == file }
 
-    private fun readWait(): String? = runCatching {
-        if (!waitFile.isFile) null else if (waitFile.length() in 1L..256L) waitFile.readText() else ""
-    }.getOrNull()
+    private fun readWait() = readWait(waitFile)
 
     private fun restoreWait(key: String) {
         val current = settings.current.value
@@ -263,9 +267,25 @@ class PhoneModelChooser(
         }
     }
 
+    // A stale file can be downloaded again from the start. Only automatic
+    // cleanup can change the marker. Deleting the file by hand cancels it.
+    private fun removeStaleParts() {
+        synchronized(lock) {
+            PhoneModelPartialCleanup.removeStale(modelFolder, System.currentTimeMillis()) { file ->
+                if (readingWait) {
+                    !PhoneModelPartialCleanup.awaits(readWait(), file)
+                } else {
+                    val key = waitKey(settings.current.value, file)
+                    if (savedWait == "part|$key") saveWait(key)
+                    true
+                }
+            }
+        }
+    }
+
     override fun refreshInstalled() {
         looks.supersede()
-        PhoneModelPartialCleanup.removeStale(modelFolder, System.currentTimeMillis())
+        removeStaleParts()
         installedState.value = onDisk()
         partialState.value = leftovers()
     }
@@ -274,7 +294,7 @@ class PhoneModelChooser(
     override suspend fun lookAgain() = withContext(scope.coroutineContext.minusKey(Job)) {
         val newest = looks.ask()
         val (there, left) = withContext(io) {
-            PhoneModelPartialCleanup.removeStale(modelFolder, System.currentTimeMillis())
+            removeStaleParts()
             onDisk() to leftovers()
         }
         if (!newest()) return@withContext
@@ -363,7 +383,7 @@ class PhoneModelChooser(
         if (PhoneModelEstimate.fit(model, speed, totalMemory()) != PhoneModelFit.KeepsUp) settings.change { it.dismissModelFit(model.variant, device) }
     }
 
-    private fun start(file: String) {
+    private fun start(file: String, manualRetry: Boolean = false) {
         synchronized(lock) {
             val current = settings.current.value
             val model = PhoneModelCatalog.offered(current.spokenLanguage).firstOrNull { it.file == file }
@@ -376,6 +396,7 @@ class PhoneModelChooser(
                 stopQueued()
                 return
             }
+            if (manualRetry && restoredWait) saveWait(null)
             stopDownload?.set(true)
             retryJob?.cancel()
             retryJob = null
@@ -441,7 +462,8 @@ class PhoneModelChooser(
             val freshProcess = picks == 0 && state is PhoneModelSwitch.Idle && file !in installedState.value
             if (!failedHere && !freshProcess) return
             failures = 0
-            start(file)
+            // Only an explicit retry may use the current mobile data setting.
+            start(file, manualRetry = failedHere)
         }
     }
 
