@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import Observation
 import OzenKit
 
 /// Builds a view model seeded with a canned conversation, for the UI test
@@ -98,7 +99,8 @@ enum ScreenshotFixtures {
         }
         let viewModel = LiveCaptionViewModel(
             settingsStore: SettingsStore(fileURL: url),
-            openingChoiceFile: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-opening-\(UUID().uuidString).json")
+            openingChoiceFile: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-opening-\(UUID().uuidString).json"),
+            synthesizer: ProcessInfo.processInfo.arguments.contains("-uiTestHoldReply") ? HeldReplyVoice() : nil
         )
 
         switch variant {
@@ -251,6 +253,30 @@ enum ScreenshotFixtures {
 
         VoiceOverWalkFixtures.apply(to: viewModel)
         return viewModel
+    }
+}
+
+// A real utterance can finish while UI automation is still closing the composer.
+@MainActor
+@Observable
+private final class HeldReplyVoice: SpeechSynthesizing {
+    private var generation: Int?
+    var isSpeaking: Bool { generation != nil }
+    var isBusy: Bool { isSpeaking }
+    let hasHebrewVoice = true
+    @ObservationIgnored var onSpeakingChanged: (@MainActor (Bool, Int) -> Void)?
+
+    func refreshVoice() {}
+
+    func speak(_ text: String, rate: Float, generation: Int) {
+        self.generation = generation
+        onSpeakingChanged?(true, generation)
+    }
+
+    func stop() {
+        guard let generation else { return }
+        self.generation = nil
+        onSpeakingChanged?(false, generation)
     }
 }
 #endif

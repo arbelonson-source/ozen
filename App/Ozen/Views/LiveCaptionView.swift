@@ -35,6 +35,9 @@ struct LiveCaptionView: View {
     /// own, so they don't cover the newest line (see `ControlBarAutoHide`).
     @State private var controlsHidden = false
     @State private var lastTouchAt = Date().timeIntervalSince1970
+    #if DEBUG
+    @State private var delayRehideUntil: Date?
+    #endif
     /// A keyboard keeps the bar: Tab walks its buttons, and a bar that
     /// hid mid-walk took the focus with it.
     @State private var hardwareKeyboardConnected = HardwareKeyboard.isConnected
@@ -1724,6 +1727,14 @@ struct LiveCaptionView: View {
     private var showControlsButton: some View {
         Button {
             revealControls()
+            #if DEBUG
+            // A single simulator query can outlast the five idle seconds.
+            // Only extend the window after the real hide and chevron tap.
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("-uiTestScreenshots"), arguments.contains("-uiTestDelayBarRehide") {
+                delayRehideUntil = Date().addingTimeInterval(120)
+            }
+            #endif
         } label: {
             Image(systemName: "chevron.up")
                 .font(.title3.weight(.semibold))
@@ -1759,6 +1770,9 @@ struct LiveCaptionView: View {
             now: Date().timeIntervalSince1970
         )
         guard hide != controlsHidden else { return }
+        #if DEBUG
+        if hide, let delayRehideUntil, Date() < delayRehideUntil { return }
+        #endif
         if reduceMotion {
             controlsHidden = hide
         } else {
