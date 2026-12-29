@@ -161,7 +161,7 @@ class HiddenVoiceSilenceTest {
         pipeline.stop()
     }
 
-    private enum class LastWord { Reader, SavedGuest, Stranger, ShortGuest }
+    private enum class LastWord { Reader, SavedGuest, Stranger, ShortGuest, SimilarGuest, CloserGuest }
 
     @Test
     fun shortLastWordStaysHiddenWhenTheTimedFinalFollowsEveryMeasurement() {
@@ -186,6 +186,8 @@ class HiddenVoiceSilenceTest {
     @Test
     fun aShortGuestReplyIsNotHiddenByTheReadersPrecedingWords() {
         checkShortLastWord(LastWord.ShortGuest, previewFirst = false)
+        checkShortLastWord(LastWord.SimilarGuest, previewFirst = false)
+        checkShortLastWord(LastWord.CloserGuest, previewFirst = false)
     }
 
     @Test
@@ -206,9 +208,10 @@ class HiddenVoiceSilenceTest {
         val firstReading = 0.25f
         val secondReading = 0.26f
         val lastSound = if (lastWord == LastWord.Reader) 0.2f else -0.5f
-        fun voice(score: Float, axis: Int) = FloatArray(512).apply {
+        fun voice(score: Float, axis: Int, shared: Float = 0f) = FloatArray(512).apply {
             this[0] = score
-            this[axis] = kotlin.math.sqrt(1f - score * score)
+            if (shared > 0) this[2] = shared
+            this[axis] = kotlin.math.sqrt(1f - score * score - shared * shared)
         }
         var heardLastWordAlone = false
         // The answer depends only on what a window holds, never on when or how often it is asked.
@@ -221,10 +224,13 @@ class HiddenVoiceSilenceTest {
                 if (hasLast && !hasFirst && !hasSecond) heardLastWordAlone = true
                 return when {
                     hasLast && (hasFirst || hasSecond) ->
-                        if (lastWord == LastWord.Stranger) voice(0.30f, 4) else voice(0.70f, 1)
+                        if (lastWord == LastWord.Stranger) voice(0.30f, 4) else voice(0.70f, 1, 0.30f)
                     hasLast && lastWord == LastWord.ShortGuest && samples.size < 24_000 -> voice(0.07f, 4)
+                    hasLast && lastWord == LastWord.SimilarGuest -> voice(0.23f, 4, 0.50f)
+                    // Padding slightly favors the enrolled guest over the reader.
+                    hasLast && lastWord == LastWord.CloserGuest && samples.size == 24_000 -> voice(0.23f, 3, 0.94f)
                     hasLast -> voice(0.23f, if (lastWord == LastWord.SavedGuest) 3 else 2)
-                    hasSecond -> voice(0.69f, 1)
+                    hasSecond -> voice(0.69f, 1, if (samples.size < 24_000) 0.50f else 0f)
                     hasFirst -> voice(0.79f, 1)
                     else -> voice(0f, 5)
                 }

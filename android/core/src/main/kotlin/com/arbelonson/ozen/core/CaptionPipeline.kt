@@ -3557,6 +3557,7 @@ class CaptionPipeline(
                 } else null
                 var unpadded: FloatArray? = null
                 var overlap: FloatArray? = null
+                var adjacent: FloatArray? = null
                 val computed = withContext(embedderContext) {
                     if (pad) for (i in voiced until window.size) window[i] = window[i - voiced]
                     val voice = embedder.embed(window, SAMPLE_RATE)
@@ -3564,6 +3565,7 @@ class CaptionPipeline(
                         val word = window.copyOf(voiced)
                         unpadded = embedder.embed(word, SAMPLE_RATE)
                         overlap = embedder.embed(previous.copyOfRange(voiced, windowSamples) + word, SAMPLE_RATE)
+                        adjacent = embedder.embed(previous.copyOfRange(windowSamples - voiced, windowSamples), SAMPLE_RATE)
                     }
                     voice
                 }
@@ -3571,7 +3573,7 @@ class CaptionPipeline(
                 if (runID != run) throw StopLoop()
                 val endingReader = if (cam && computed != null && visibility.enabled) {
                     val full = window.takeIf { speech.end - speech.start == windowSamples.toLong() }
-                    visibility.checkedEnding(computed, speech, full, unpadded, overlap, clusterer.clusters)
+                    visibility.checkedEnding(computed, speech, full, unpadded, overlap, adjacent, clusterer.clusters)
                 } else null
                 if (visibility.enabled &&
                     !visibility.endWindow(voiceBeingRead?.line, speech, computed, checkedThrough, now(), clusterer.clusters, endingReader)

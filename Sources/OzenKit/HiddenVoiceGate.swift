@@ -26,12 +26,22 @@ struct HiddenVoiceGate: Sendable {
     ) {
         guard !profiles.isEmpty || !hiddenUntil.isEmpty || saved.contains(where: \.hidden) else { return }
         let threshold = max(HiddenVoice.hiddenFrom, minimumSimilarity)
-        guard saved != profiles || self.hiddenUntil != hiddenUntil || self.embeddingLength != embeddingLength || self.minimumSimilarity != threshold else { return }
-        reset()
+        let sameRules = self.hiddenUntil == hiddenUntil && self.embeddingLength == embeddingLength && self.minimumSimilarity == threshold
+        guard !sameRules || saved != profiles else { return }
+        let hiddenNames = Set(SavedSpeaker.grouping(saved).filter(\.isHidden).map(\.name))
+        if previous != nil {
+            // A rename can leave the voice alone or merge it with a hidden speaker.
+            let hidden = Set(SavedSpeaker.grouping(profiles).filter(\.isHidden).flatMap(\.profileIDs))
+            let sameVoices = sameRules && profiles.count == saved.count && zip(profiles, saved).allSatisfy { old, new in
+                old.id == new.id && old.embedding == new.embedding && old.hidden == new.hidden &&
+                    hidden.contains(old.id) == hiddenNames.contains(new.name)
+            }
+            if !sameVoices { breakContinuity() }
+        }
+        evidence.removeAll()
         compatible.removeAll()
         self.embeddingLength = embeddingLength
         self.minimumSimilarity = threshold
-        let hiddenNames = Set(SavedSpeaker.grouping(saved).filter(\.isHidden).map(\.name))
         self.hiddenUntil = hiddenUntil
         lastHiddenSample = hiddenNames.isEmpty ? (hiddenUntil.values.max() ?? 0) : .max
         profiles = hiddenNames.isEmpty && hiddenUntil.isEmpty ? [] : saved
@@ -55,6 +65,7 @@ struct HiddenVoiceGate: Sendable {
         let embedding: [Float]
         let hidden: Float
         let other: Float? // Strongest visible or unnamed competitor.
+        let savedGuestLeads: Bool
         let reader: UUID?
         var checkedEnding = false
 
@@ -88,7 +99,7 @@ struct HiddenVoiceGate: Sendable {
         guard let saved = compatible[embedding.count], Self.valid(embedding) else { return nil }
         var reader: UUID?
         var hidden: Float?
-        var other = unnamedScore.flatMap { $0.isFinite ? $0 : nil }
+        var other: Float?
         for profile in saved {
             let score = cosineSimilarity(embedding, profile.embedding)
             guard score.isFinite else { continue }
@@ -102,9 +113,11 @@ struct HiddenVoiceGate: Sendable {
             }
         }
         guard let hidden else { return nil }
+        let savedGuestLeads = (other ?? -.infinity) >= hidden
+        if let score = unnamedScore, score.isFinite { other = max(other ?? score, score) }
         var window = HiddenVoice.window(hidden: hidden, other: other)
         if window == .hidden && hidden < minimumSimilarity { window = .unsure }
-        return Observation(window: window, embedding: embedding, hidden: hidden, other: other, reader: reader)
+        return Observation(window: window, embedding: embedding, hidden: hidden, other: other, savedGuestLeads: savedGuestLeads, reader: reader)
     }
 
     func isReader(_ embedding: [Float], unnamedScore: Float?, at start: Int) -> Bool {
@@ -121,7 +134,14 @@ struct HiddenVoiceGate: Sendable {
         evidence[id, default: Evidence()].append(sample)
     }
 
-    private var previous: (reader: UUID, end: Int, audio: [Float]?)?
+    private struct Previous: Sendable {
+        let reader: UUID
+        let end: Int
+        let voice: [Float]
+        let earlier: [Float]?
+        let audio: [Float]?
+    }
+    private var previous: Previous?
 
     mutating func breakContinuity() { previous = nil }
 
@@ -132,7 +152,7 @@ struct HiddenVoiceGate: Sendable {
     // A short final syllable can sound unlike the reader in isolation.
     // Only two consecutive full matches to the same voice can lend it context.
     mutating func checkedEnding(
-        _ voice: [Float], speech: AudioSpan, full: [Float]?, unpadded: [Float]?, overlap: [Float]?,
+        _ voice: [Float], speech: AudioSpan, full: [Float]?, unpadded: [Float]?, overlap: [Float]?, adjacent: [Float]?,
         other: Float?, wordOther: Float?, overlapOther: Float?
     ) -> UUID? {
         let prior = previous?.end == speech.start ? previous : nil
@@ -141,20 +161,47 @@ struct HiddenVoiceGate: Sendable {
               let raw = classify(voice, unnamedScore: other, at: speech.start),
               let reader = raw.reader else { return nil }
         if let full, raw.window == .hidden, raw.favorsReader(raw.hidden) {
-            previous = (reader, speech.end, prior?.reader == reader ? full : nil)
+            let earlier = prior?.reader == reader ? prior?.voice : nil
+            previous = Previous(reader: reader, end: speech.end, voice: voice, earlier: earlier, audio: earlier == nil ? nil : full)
         }
         // The preceding speech and the padding can both sound like the
         // reader. Check the last word without either before hiding a reply.
-        guard prior?.reader == reader, prior?.audio != nil, let unpadded, let overlap,
-              raw.window != .hidden, raw.hidden >= Self.competingFrom,
+        let strong = minimumSimilarity + Self.margin
+        guard let prior, prior.reader == reader, let earlier = prior.earlier,
+              let unpadded, let overlap, let adjacent, adjacent.count == Self.camDimensions, Self.valid(adjacent),
+              raw.window != .hidden, !raw.savedGuestLeads, raw.hidden >= Self.competingFrom,
               (raw.other ?? -.infinity) < HiddenVoice.someoneElseBelow,
               (raw.other ?? -.infinity) <= raw.hidden + Self.margin,
               let word = classify(unpadded, unnamedScore: wordOther, at: speech.start),
               word.reader == reader, word.hidden >= HiddenVoice.someoneElseBelow - HiddenVoice.lead,
               (word.other ?? -.infinity) < word.hidden,
               let combined = classify(overlap, unnamedScore: overlapOther, at: speech.start),
-              combined.reader == reader, combined.hidden >= minimumSimilarity + Self.margin,
-              combined.favorsReader(combined.hidden) else { return nil }
+              combined.reader == reader, combined.hidden >= strong, combined.favorsReader(combined.hidden) else { return nil }
+
+        let floor = HiddenVoice.someoneElseBelow
+        let first = cosineSimilarity(unpadded, earlier)
+        let second = cosineSimilarity(unpadded, prior.voice)
+        let short = cosineSimilarity(unpadded, adjacent)
+        let joinedFirst = cosineSimilarity(overlap, earlier)
+        let joinedSecond = cosineSimilarity(overlap, prior.voice)
+        let joinedWord = cosineSimilarity(overlap, unpadded)
+
+        // The unpadded word must match a preceding voice directly, or
+        // stay above the guest range in both lengths and microphone views.
+        let direct = min(first, second, word.hidden) >= floor && max(first, second) >= minimumSimilarity
+        let consistent = min(raw.hidden, word.hidden, second, short) >= floor + Self.margin && first >= Self.weakest
+        if (direct || consistent), joinedFirst >= floor, joinedSecond >= minimumSimilarity,
+           joinedWord >= minimumSimilarity { return reader }
+
+        // Only blame a weak word on its length if shortening the previous
+        // voice also breaks its match, or the two short clips match directly.
+        if word.hidden < floor, short < minimumSimilarity,
+           cosineSimilarity(adjacent, prior.voice) >= minimumSimilarity { return nil }
+        guard min(joinedFirst, joinedSecond) >= strong, joinedWord >= Self.weakest,
+              short >= Self.weakest, short >= max(first, second, word.hidden) + Self.margin,
+              let neighbor = classify(adjacent, at: speech.start),
+              neighbor.reader == reader, neighbor.favorsReader(neighbor.hidden),
+              (word.hidden + neighbor.hidden) * 0.5 >= floor else { return nil }
         return reader
     }
 

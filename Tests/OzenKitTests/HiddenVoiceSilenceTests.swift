@@ -283,7 +283,7 @@ struct HiddenVoiceSilenceTests {
 
     enum ShortTail: CaseIterable, Sendable {
         case reader, previewedReader, guest, previewedGuest, savedGuest, separateGuest, shortGuest
-        case unhiddenReader, unhiddenGuest, unhiddenSeparateGuest
+        case unhiddenReader, unhiddenGuest, unhiddenSeparateGuest, similarGuest, closerGuest, renamedReader, renamedGuest
     }
 
     @Test("A short last word stays with the hidden reader unless another voice is clear",
@@ -297,14 +297,20 @@ struct HiddenVoiceSilenceTests {
             func embed(samples: [Float], sampleRate: Double) -> [Float]? {
                 var vector = [Float](repeating: 0, count: 512)
                 let savedGuest = samples.contains(-0.2), unknownGuest = samples.contains(-0.15)
-                let shortGuest = samples.contains(-0.1)
-                let ending = savedGuest || unknownGuest || shortGuest || samples.contains(0.2)
+                let shortGuest = samples.contains(-0.1), similarGuest = samples.contains(-0.08)
+                let closerGuest = samples.contains(-0.06)
+                let ending = savedGuest || unknownGuest || shortGuest || similarGuest || closerGuest || samples.contains(0.2)
                 let reader = samples.contains(0.25) || samples.contains(0.3)
                 if ending && !reader {
                     if savedGuest {
                         vector[3] = 1
                     } else if unknownGuest {
                         vector[4] = 1
+                    } else if similarGuest || (closerGuest && samples.count == 24_000) {
+                        // One guest shares a feature. Padding favors the other saved voice.
+                        vector[0] = 0.23
+                        vector[2] = similarGuest ? 0.50 : 0.94
+                        vector[similarGuest ? 4 : 3] = (1 - vector[0] * vector[0] - vector[2] * vector[2]).squareRoot()
                     } else {
                         vector[0] = shortGuest && samples.count < 24_000 ? 0.07 : 0.23
                         vector[2] = (1 - vector[0] * vector[0]).squareRoot()
@@ -312,7 +318,13 @@ struct HiddenVoiceSilenceTests {
                 } else {
                     // A full window reaching the last word still hears the reader.
                     vector[0] = ending ? (unknownGuest ? 0.23 : 0.70) : (samples.contains(0.3) ? 0.69 : 0.79)
-                    vector[1] = (1 - vector[0] * vector[0]).squareRoot()
+                    // The reader's two short excerpts have a feature in common.
+                    if ending {
+                        vector[2] = 0.30
+                    } else if samples.count < 24_000 {
+                        vector[2] = 0.50
+                    }
+                    vector[1] = (1 - vector[0] * vector[0] - vector[2] * vector[2]).squareRoot()
                 }
                 return vector
             }
@@ -333,6 +345,10 @@ struct HiddenVoiceSilenceTests {
             SpeakerProfile(name: "Reader", embedding: reader, hidden: true),
             SpeakerProfile(name: "Guest", embedding: other, hidden: false)
         ]
+        if tail == .renamedReader {
+            // A saved voice from another model must not break a name-only edit.
+            settings.speakerProfiles.append(SpeakerProfile(name: "Other", embedding: [1, 0], hidden: true))
+        }
         settings.keywordAlerts = [KeywordAlert(phrase: "Tomorrow")]
         await pipeline.start(settings: settings)
         try #require(pipeline.phase.isListening)
@@ -343,10 +359,12 @@ struct HiddenVoiceSilenceTests {
         }
         pipeline.onKeywordHits = { hits, line in if !hits.isEmpty { alerts.append(line.id) } }
 
-        let guest = tail == .guest || tail == .previewedGuest || tail == .savedGuest || tail == .shortGuest || tail == .unhiddenGuest
+        let guest = [ShortTail.guest, .previewedGuest, .savedGuest, .shortGuest, .unhiddenGuest, .similarGuest, .closerGuest, .renamedGuest].contains(tail)
         let marker: Float = switch tail {
         case .savedGuest: -0.2
         case .shortGuest, .unhiddenGuest: -0.1
+        case .similarGuest, .renamedGuest: -0.08
+        case .closerGuest: -0.06
         default: guest ? -0.15 : 0.2
         }
         let input = [Float](repeating: 0.25, count: 24_000) + [Float](repeating: 0.3, count: 24_000) +
@@ -363,6 +381,10 @@ struct HiddenVoiceSilenceTests {
 
         let id = UUID()
         try await feed(0..<48_000)
+        if tail == .renamedReader || tail == .renamedGuest {
+            settings.speakerProfiles[0].name = "Listener"
+            pipeline.setSpeakerProfiles(settings.speakerProfiles)
+        }
         if tail == .previewedReader || tail == .previewedGuest {
             pipeline.handle(token: TranscriptToken(
                 utteranceID: id, text: "Tomorrow", isFinal: false, timestamp: clock.now,

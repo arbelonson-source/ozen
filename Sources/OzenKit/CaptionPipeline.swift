@@ -3786,14 +3786,15 @@ public final class CaptionPipeline {
             let previous = cam && voiced >= minimumSpeech && voiced - speechInWindow < Self.partialWindowSilenceSamples &&
                 boundary - speech.end >= Self.partialWindowSilenceSamples
                 ? voiceGate.precedingAudio(at: speech.start) : nil
-            let (computed, unpadded, overlap) = await Task.detached(priority: .userInitiated) { () -> ([Float]?, [Float]?, [Float]?) in
+            let (computed, unpadded, overlap, adjacent) = await Task.detached(priority: .userInitiated) { () -> ([Float]?, [Float]?, [Float]?, [Float]?) in
                 let input = pad ? window.indices.map { window[$0 % voiced] } : window
                 let voice = embedder.embed(samples: input, sampleRate: sampleRate)
-                guard voice != nil, let previous else { return (voice, nil, nil) }
+                guard voice != nil, let previous else { return (voice, nil, nil, nil) }
                 let word = Array(window.prefix(voiced))
                 let ending = Array(previous.dropFirst(voiced)) + word
                 return (voice, embedder.embed(samples: word, sampleRate: sampleRate),
-                        embedder.embed(samples: ending, sampleRate: sampleRate))
+                        embedder.embed(samples: ending, sampleRate: sampleRate),
+                        embedder.embed(samples: Array(previous.suffix(voiced)), sampleRate: sampleRate))
             }.value
             if analyzingVoiceRun == run { analyzingVoiceRun = nil }
             guard runID == run else { return }
@@ -3806,7 +3807,7 @@ public final class CaptionPipeline {
                 let unnamedScore = competingGuestScore(for: embedding)
                 let ending = cam ? voiceGate.checkedEnding(
                     embedding, speech: speech, full: speech.end - speech.start == windowSamples ? window : nil,
-                    unpadded: unpadded, overlap: overlap, other: unnamedScore,
+                    unpadded: unpadded, overlap: overlap, adjacent: adjacent, other: unnamedScore,
                     wordOther: unpadded.flatMap { competingGuestScore(for: $0) },
                     overlapOther: overlap.flatMap { competingGuestScore(for: $0) }
                 ) : nil

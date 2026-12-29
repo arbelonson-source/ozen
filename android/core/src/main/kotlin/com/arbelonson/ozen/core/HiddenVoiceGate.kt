@@ -17,7 +17,10 @@ internal class HiddenVoiceGate {
         const val COMPETING_FROM = WEAKEST - HiddenVoice.LEAD
     }
 
-    private class Sample(val window: HiddenVoice.Window, val voice: FloatArray, val hidden: Float, val other: Float?, val reader: UUID?) {
+    private class Sample(
+        val window: HiddenVoice.Window, val voice: FloatArray, val hidden: Float,
+        val other: Float?, val savedGuestLeads: Boolean, val reader: UUID?,
+    ) {
         var checkedEnding = false
         fun favorsReader(score: Float): Boolean = score >= WEAKEST &&
             (other == null || other < HiddenVoice.SOMEONE_ELSE_BELOW && score - other >= HiddenVoice.LEAD)
@@ -91,7 +94,7 @@ internal class HiddenVoiceGate {
         if (!embedding.valid()) return null
         var reader: UUID? = null
         var hidden = Float.NEGATIVE_INFINITY
-        var other = unnamed?.takeIf { it.isFinite() }
+        var other: Float? = null
         for (profile in profiles) {
             val similarity = cosineSimilarity(embedding, profile.embedding)
             if (!similarity.isFinite()) continue
@@ -103,12 +106,16 @@ internal class HiddenVoiceGate {
             } else other = maxOf(other ?: similarity, similarity)
         }
         if (!hidden.isFinite()) return null
+        val savedGuestLeads = other != null && other >= hidden
+        if (unnamed != null && unnamed.isFinite()) other = maxOf(other ?: unnamed, unnamed)
         val window = HiddenVoice.window(hidden, other)
         val vote = if (window == HiddenVoice.Window.HIDDEN && hidden < hiddenFrom) HiddenVoice.Window.UNSURE else window
-        return Sample(vote, embedding, hidden, other, reader)
+        return Sample(vote, embedding, hidden, other, savedGuestLeads, reader)
     }
 
-    private class Previous(val reader: UUID, val end: Long, val audio: FloatArray?)
+    private class Previous(
+        val reader: UUID, val end: Long, val voice: FloatArray, val earlier: FloatArray?, val audio: FloatArray?,
+    )
     private var previous: Previous? = null
 
     fun breakContinuity() { previous = null }
@@ -119,7 +126,7 @@ internal class HiddenVoiceGate {
     // Only two consecutive full matches to the same voice can lend it context.
     fun checkedEnding(
         voice: FloatArray, speech: AudioSpan, full: FloatArray?, unpadded: FloatArray?, overlap: FloatArray?,
-        competitor: (FloatArray) -> Float?,
+        adjacent: FloatArray?, competitor: (FloatArray) -> Float?,
     ): UUID? {
         val prior = previous?.takeIf { it.end == speech.start }
         previous = null
@@ -127,10 +134,12 @@ internal class HiddenVoiceGate {
         val raw = match(voice, competitor(voice), speech.start) ?: return null
         val reader = raw.reader ?: return null
         if (full != null && raw.window == HiddenVoice.Window.HIDDEN && raw.favorsReader(raw.hidden)) {
-            previous = Previous(reader, speech.end, full.takeIf { prior?.reader == reader })
+            val earlier = prior?.takeIf { it.reader == reader }?.voice
+            previous = Previous(reader, speech.end, voice, earlier, full.takeIf { earlier != null })
         }
-        if (prior?.reader != reader || prior.audio == null || unpadded == null || overlap == null ||
-            raw.window == HiddenVoice.Window.HIDDEN || raw.hidden < COMPETING_FROM ||
+        if (prior?.reader != reader || prior.earlier == null || unpadded == null || overlap == null ||
+            adjacent == null || adjacent.size != 512 || !adjacent.valid() ||
+            raw.window == HiddenVoice.Window.HIDDEN || raw.savedGuestLeads || raw.hidden < COMPETING_FROM ||
             (raw.other != null && (raw.other >= HiddenVoice.SOMEONE_ELSE_BELOW || raw.other > raw.hidden + MARGIN))
         ) return null
         // Repeating a short reply or borrowing the reader's voice can both
@@ -140,8 +149,34 @@ internal class HiddenVoiceGate {
             (word.other != null && word.other >= word.hidden)
         ) return null
         val combined = match(overlap, competitor(overlap), speech.start) ?: return null
-        return if (combined.reader == reader && combined.hidden >= hiddenFrom + MARGIN &&
-            combined.favorsReader(combined.hidden)
+        val strong = hiddenFrom + MARGIN
+        if (combined.reader != reader || combined.hidden < strong || !combined.favorsReader(combined.hidden)) return null
+
+        val floor = HiddenVoice.SOMEONE_ELSE_BELOW
+        val first = cosineSimilarity(unpadded, prior.earlier)
+        val second = cosineSimilarity(unpadded, prior.voice)
+        val short = cosineSimilarity(unpadded, adjacent)
+        val joinedFirst = cosineSimilarity(overlap, prior.earlier)
+        val joinedSecond = cosineSimilarity(overlap, prior.voice)
+        val joinedWord = cosineSimilarity(overlap, unpadded)
+
+        // Look for a direct match to the previous voice or agreement
+        // across both lengths and both views of the microphone input.
+        val direct = minOf(first, second, word.hidden) >= floor && maxOf(first, second) >= hiddenFrom
+        val consistent = minOf(raw.hidden, word.hidden, second, short) >= floor + MARGIN && first >= WEAKEST
+        if ((direct || consistent) && joinedFirst >= floor && joinedSecond >= hiddenFrom && joinedWord >= hiddenFrom) {
+            return reader
+        }
+
+        // Only blame a weak word on its length if shortening the previous
+        // voice also breaks its match, or the two short clips match directly.
+        if (word.hidden < floor && short < hiddenFrom && cosineSimilarity(adjacent, prior.voice) >= hiddenFrom) return null
+        if (minOf(joinedFirst, joinedSecond) < strong || joinedWord < WEAKEST ||
+            short < WEAKEST || short < maxOf(first, second, word.hidden) + MARGIN
+        ) return null
+        val neighbor = match(adjacent, null, speech.start) ?: return null
+        return if (neighbor.reader == reader && neighbor.favorsReader(neighbor.hidden) &&
+            (word.hidden + neighbor.hidden) * 0.5f >= floor
         ) reader else null
     }
 

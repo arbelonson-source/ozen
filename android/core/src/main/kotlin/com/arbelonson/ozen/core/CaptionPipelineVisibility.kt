@@ -162,8 +162,8 @@ internal class CaptionPipelineVisibility {
 
     fun checkedEnding(
         voice: FloatArray, speech: AudioSpan, full: FloatArray?, unpadded: FloatArray?, overlap: FloatArray?,
-        clusters: List<SpeakerCluster>,
-    ): UUID? = if (reading !== speech) null else gate.checkedEnding(voice, speech, full, unpadded, overlap) {
+        adjacent: FloatArray?, clusters: List<SpeakerCluster>,
+    ): UUID? = if (reading !== speech) null else gate.checkedEnding(voice, speech, full, unpadded, overlap, adjacent) {
         competitor(it, clusters)
     }
 
