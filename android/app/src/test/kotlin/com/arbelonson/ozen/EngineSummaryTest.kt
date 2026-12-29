@@ -23,6 +23,16 @@ class EngineSummaryTest {
     }
 
     @Test
+    fun `only Hebrew captions carry the cloud accuracy warning`() = Localization.withLanguage(UILanguage.English) {
+        for (spoken in UILanguage.entries) {
+            val summary = engineSummary(TranscriptionEngineKind.Cloud, spoken)!!
+            val accuracy = if (spoken == UILanguage.Hebrew) "Hebrew captions may be less accurate" else "Accuracy varies by language and service"
+            assertTrue(accuracy in summary, "$spoken")
+            assertTrue("With your permission" in summary && "service key" in summary, "$spoken")
+        }
+    }
+
+    @Test
     fun `the summaries for another spoken language are translated, not left in English`() {
         for (kind in described) {
             val english = Localization.withLanguage(UILanguage.English) { engineSummary(kind, UILanguage.Spanish) }!!

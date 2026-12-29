@@ -368,15 +368,15 @@ struct SettingsView: View {
         case .whisperKit:
             return hebrew
                 ? tr("מודל בקוד פתוח שפועל בטלפון עצמו. עברית טובה, ואפשר לבחור את גודל המודל.", "An open-source model that runs on the phone. Good Hebrew, and you can choose the model size.")
-                : tr("מודל בקוד פתוח שפועל בטלפון עצמו. דיוק טוב, ואפשר לבחור את גודל המודל.", "An open-source model that runs on the phone. Good accuracy, and you can choose the model size.")
+                : tr("מודל בקוד פתוח שפועל בטלפון. אפשר לבחור את גודל המודל. הדיוק תלוי במודל ובשפה.", "An open-source model runs on the phone. You can choose its size. Accuracy varies by model and language.")
         case .appleSpeech:
             return hebrew
                 ? tr("מובנה ב־iOS. מהיר מאוד, אבל זיהוי עברית בתוך המכשיר לא זמין בכל הגרסאות.", "Built into iOS. Very fast, but on-device Hebrew isn’t available in every version.")
                 : tr("מובנה ב־iOS. מהיר מאוד, אבל זיהוי של השפה שלכם בתוך המכשיר לא זמין בכל הגרסאות.", "Built into iOS. Very fast, but on-device support for your language isn’t available in every version.")
         case .cloud:
             return hebrew
-                ? tr("מודל שפועל באינטרנט, לטלפון שאיטי מדי בשביל המודל הפנימי. בעברית הוא טועה יותר מהמודל שבטלפון. דרושים חיבור לאינטרנט ומפתח של שירות ענן.", "A model online, for a phone too slow for the one inside it. It gets more Hebrew wrong than the phone’s own model. Needs internet and a key for a cloud service.")
-                : tr("מודל שפועל באינטרנט, לטלפון שאיטי מדי בשביל המודל הפנימי. הוא טועה יותר מהמודל שבטלפון. דרושים חיבור לאינטרנט ומפתח של שירות ענן.", "A model online, for a phone too slow for the one inside it. It gets more words wrong than the phone’s own model. Needs internet and a key for a cloud service.")
+                ? tr("רק לאחר אישור נשלח הקול לשירות הענן שתבחרו. בעברית ייתכנו יותר טעויות מאשר במודל שבטלפון. דרושים חיבור לאינטרנט ומפתח לשירות.", "With your permission, audio is sent to the cloud service you choose. Hebrew captions may be less accurate than on the phone. Requires internet access and a service key.")
+                : tr("רק לאחר אישור נשלח הקול לשירות הענן שתבחרו. הדיוק תלוי בשפה ובשירות. דרושים חיבור לאינטרנט ומפתח לשירות.", "With your permission, audio is sent to the cloud service you choose. Accuracy varies by language and service. Requires internet access and a service key.")
         case .homeServer:
             return hebrew
                 ? tr("מחשב של המשפחה עם כרטיס מסך כותב את הכתוביות: אותו מודל עברית, מהר בהרבה, והטלפון לא מתחמם. כשאין אליו חיבור, הטלפון ממשיך לבד אם יש בו גיבוי.", "A family computer with a graphics card writes the captions: the same Hebrew model, much faster, and the phone stays cool. When it can’t be reached, the phone carries on by itself if it has the backup.")

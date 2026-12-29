@@ -899,13 +899,13 @@ internal fun engineSummary(kind: TranscriptionEngineKind, spokenLanguage: UILang
     return when (kind) {
         TranscriptionEngineKind.Cloud -> if (hebrew) {
             tr(
-                "מודל שפועל באינטרנט, לטלפון שאיטי מדי בשביל המודל הפנימי. בעברית הוא טועה יותר מהמודל שבטלפון. דרושים חיבור לאינטרנט ומפתח של שירות ענן.",
-                "A model online, for a phone too slow for the one inside it. It gets more Hebrew wrong than the phone’s own model. Needs internet and a key for a cloud service.",
+                "רק לאחר אישור נשלח הקול לשירות הענן שתבחרו. בעברית ייתכנו יותר טעויות מאשר במודל שבטלפון. דרושים חיבור לאינטרנט ומפתח לשירות.",
+                "With your permission, audio is sent to the cloud service you choose. Hebrew captions may be less accurate than on the phone. Requires internet access and a service key.",
             )
         } else {
             tr(
-                "מודל שפועל באינטרנט, לטלפון שאיטי מדי בשביל המודל הפנימי. הוא טועה יותר מהמודל שבטלפון. דרושים חיבור לאינטרנט ומפתח של שירות ענן.",
-                "A model online, for a phone too slow for the one inside it. It gets more words wrong than the phone’s own model. Needs internet and a key for a cloud service.",
+                "רק לאחר אישור נשלח הקול לשירות הענן שתבחרו. הדיוק תלוי בשפה ובשירות. דרושים חיבור לאינטרנט ומפתח לשירות.",
+                "With your permission, audio is sent to the cloud service you choose. Accuracy varies by language and service. Requires internet access and a service key.",
             )
         }
         TranscriptionEngineKind.HomeServer -> if (hebrew) {
