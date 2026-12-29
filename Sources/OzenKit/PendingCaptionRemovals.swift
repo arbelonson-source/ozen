@@ -18,7 +18,7 @@ struct PendingCaptionRemovals {
     private let pending: [Target]
     private let journal: SessionJournal
 
-    init(directory: URL, journal: SessionJournal, adding targets: [Target], endForOpenWindow: ((TimeInterval) -> TimeInterval)? = nil) throws {
+    init(directory: URL, journal: SessionJournal, adding targets: [Target], endForOpenWindow: (TimeInterval) -> TimeInterval) throws {
         self.journal = journal
         url = directory.appendingPathComponent(".pending-caption-removals")
         let saved: [Target]
@@ -27,6 +27,7 @@ struct PendingCaptionRemovals {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             saved = []
         }
+        var closedWindow = false
         pending = try saved.filter { target in
             guard UUID(uuidString: target.stem) != nil else { return false }
             do {
@@ -38,10 +39,15 @@ struct PendingCaptionRemovals {
         }.map { target in
             // An older expiry may have been the last conversation then.
             var bounded = target
-            if let start = target.start, target.end == nil { bounded.end = endForOpenWindow?(start) }
+            if let start = target.start {
+                if target.end == nil { closedWindow = true }
+                let end = target.end ?? endForOpenWindow(start)
+                bounded.end = min(end, TranscriptSessionSummary.journalTime(end))
+            }
             return bounded
         }
-        if !targets.isEmpty {
+        // Persist a legacy bound before another failed rewrite can lose it.
+        if !targets.isEmpty || closedWindow {
             try JSONEncoder().encode(pending + targets).write(to: url, options: .privateFile)
         }
     }

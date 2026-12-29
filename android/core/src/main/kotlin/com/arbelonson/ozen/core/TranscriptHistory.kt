@@ -1433,11 +1433,11 @@ class TranscriptHistoryStore(
 
     fun delete(id: UUID) = delete(id, null, 0.0) {}
 
-    private fun manualJournalWindows(id: UUID, deletedAt: Double): Map<UUID, TranscriptSessionSummary.JournalWindow> {
+    private fun manualJournalWindows(id: UUID? = null, deletedAt: Double? = null): Map<UUID, TranscriptSessionSummary.JournalWindow> {
         // An unreadable neighbour may have started partway through the
         // interval. In that case only lines identified by ID are safe.
         val files = recordFiles()
-        if (fileFor(id) !in files) return emptyMap()
+        if (id != null && fileFor(id) !in files) return emptyMap()
         val windows = mutableMapOf<UUID, TranscriptSessionSummary.JournalWindow>()
         for (file in files) {
             val summary = summaryForListing(file) ?: return emptyMap()
@@ -1473,6 +1473,7 @@ class TranscriptHistoryStore(
             val cutoff = windows[id]?.end ?: return null
             val next = windows.asSequence().filter { it.key != owner && it.value.start >= start }
                 .minOfOrNull { it.value.start }
+            if (owner == null && next == null) return null
             return TranscriptSessionSummary.JournalWindow(start, minOf(cutoff, next ?: cutoff))
         }
         val window = windows[id]?.let { bounded(it.start, id) }
@@ -1550,18 +1551,24 @@ class TranscriptHistoryStore(
         val expired = files.filter { it.expires(cutoff, onlyDamaged) && it.id !in protecting }
         val targets = mutableMapOf<File, PendingCaptionRemovals.Target>()
         val pending = journal?.let {
-            val starts = files.mapNotNull { it.summary?.startedAt }.distinct().sorted()
-            val next = starts.zipWithNext().toMap()
+            // A shared hundredth gives neither conversation an exclusive time window.
+            val starts = files.mapNotNull { it.summary?.journalWindow(false)?.start }.sorted()
+            // An unreadable neighbour could start inside any inferred window.
+            val allStartsKnown = starts.size == files.size
+            val next = mutableMapOf<Double, Double>()
+            for (i in 1 until starts.size) next.putIfAbsent(starts[i - 1], starts[i])
             for (entry in expired) {
                 val id = entry.id ?: continue
-                val summary = entry.summary?.takeIf { it.id == id }
-                val window = summary?.journalWindow(running = false, nextStartedAt = next[summary.startedAt])
+                val summary = entry.summary?.takeIf { allStartsKnown && it.id == id }
+                val window = summary?.journalWindow(running = false, nextStartedAt = cutoff)?.let {
+                    it.copy(end = next[it.start] ?: it.end)
+                }
                 targets[entry.file] = PendingCaptionRemovals.Target(entry.file.nameWithoutExtension, window)
             }
             // Reserve the retry record before deleting anything, even when
             // there may not be room for a second copy of the journal.
             try {
-                PendingCaptionRemovals(directory, journal, targets.values.toList())
+                pendingCleanup(journal, targets.values.toList())
             } catch (_: Exception) {
                 log("could not prepare journal cleanup")
                 return@synchronized 0
@@ -1587,9 +1594,17 @@ class TranscriptHistoryStore(
         deleted
     }
 
+    private fun pendingCleanup(journal: SessionJournal, adding: List<PendingCaptionRemovals.Target>): PendingCaptionRemovals {
+        // Only a legacy open window needs a scan. Without a reliable successor use the ID alone.
+        val starts by lazy { manualJournalWindows().values.map { it.start } }
+        return PendingCaptionRemovals(directory, journal, adding) { start ->
+            starts.asSequence().filter { it >= start }.minOrNull()?.let { TranscriptSessionSummary.JournalWindow(start, it) }
+        }
+    }
+
     internal fun retryJournalCleanup(journal: SessionJournal, log: (String) -> Unit) = synchronized(lock) {
         try {
-            PendingCaptionRemovals(directory, journal, emptyList()).finish(emptyList(), log)
+            pendingCleanup(journal, emptyList()).finish(emptyList(), log)
         } catch (_: Exception) {
             log("could not read pending journal cleanup")
         }

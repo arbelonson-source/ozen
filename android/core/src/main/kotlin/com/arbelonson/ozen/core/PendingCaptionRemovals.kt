@@ -18,7 +18,7 @@ internal class PendingCaptionRemovals(
     directory: File,
     private val journal: SessionJournal,
     adding: List<Target>,
-    boundOpenWindow: (Double) -> TranscriptSessionSummary.JournalWindow? = { TranscriptSessionSummary.JournalWindow(it, null) },
+    boundOpenWindow: (Double) -> TranscriptSessionSummary.JournalWindow?,
 ) {
     class Target(val stem: String, val window: TranscriptSessionSummary.JournalWindow?) {
         fun json() = buildJsonObject {
@@ -39,6 +39,7 @@ internal class PendingCaptionRemovals(
         } catch (_: NoSuchFileException) {
             JsonArray(emptyList())
         }
+        var closedWindow = false
         pending = saved.mapNotNull { element ->
             val value = element.jsonObject
             val stem = value.getValue("stem").jsonPrimitive.content
@@ -50,12 +51,18 @@ internal class PendingCaptionRemovals(
                 val window = value["start"]?.let {
                     val start = it.jsonPrimitive.double
                     val end = value["end"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.double
-                    if (end == null) boundOpenWindow(start) else TranscriptSessionSummary.JournalWindow(start, end)
+                    if (end == null) {
+                        closedWindow = true
+                        boundOpenWindow(start)
+                    } else {
+                        TranscriptSessionSummary.JournalWindow(start, end)
+                    }
                 }
                 Target(stem, window)
             }
         }
-        if (adding.isNotEmpty()) {
+        // Persist a legacy bound before another failed rewrite can lose it.
+        if (adding.isNotEmpty() || closedWindow) {
             val json = JsonArray((pending + adding).map { it.json() })
             PrivateFileWrites.write(file, json.toString().toByteArray(Charsets.UTF_8))
         }

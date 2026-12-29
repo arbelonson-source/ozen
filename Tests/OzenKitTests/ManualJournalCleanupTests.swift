@@ -78,6 +78,96 @@ struct ManualJournalCleanupTests {
         #expect(reopened.entries().map(\.text).filter(ProblemSnapshot.isCaptionLine) == ["  line (1): kept"])
     }
 
+    @Test("a previous expiry never takes the next conversation's first hundredth", arguments: ["forever", "expiry", "manual", "savedEnd"])
+    func legacyWindow(route: String) throws {
+        let journal = SessionJournal(fileURL: journalURL)
+        _ = try save(at: 150.004)
+        let queue = folder.appendingPathComponent(".pending-caption-removals")
+        let end = route == "savedEnd" ? ",\"end\":150.004" : ""
+        try Data("[{\"stem\":\"\(UUID())\",\"start\":10\(end)}]".utf8).write(to: queue)
+        journal.append(header, at: 20)
+        journal.append("  line (1): expired", at: 20)
+        journal.append(header, at: 150)
+        journal.append("  line (1): boundary", at: 150)
+        journal.append("  line (1): later", at: 160)
+        switch route {
+        case "manual": try delete(save(at: 200), journal: journal)
+        case "expiry": #expect(history.deleteConversations(inactiveBefore: 50, journal: journal) == 0)
+        default: history.retryJournalCleanup(journal, log: { _ in })
+        }
+        #expect(journal.entries().map(\.text).filter(ProblemSnapshot.isCaptionLine) == ["  line (1): boundary", "  line (1): later"])
+        #expect(!FileManager.default.fileExists(atPath: queue.path))
+    }
+
+    @Test("two starts in the same hundredth allow only identified lines to be removed", arguments: [true, false])
+    func sameHundredth(manual: Bool) throws {
+        let journal = SessionJournal(fileURL: journalURL)
+        let kept = try save(at: 100.001)
+        let deleted = try save(at: 100.004)
+        journal.append(header, at: 100)
+        journal.append("  line (1): ambiguous", at: 100)
+        journal.append("\(header) conversation \(deleted.uuidString)", at: 101)
+        journal.append("  line (1): identified", at: 101)
+        if manual {
+            try delete(deleted, journal: journal)
+        } else {
+            #expect(history.deleteConversations(inactiveBefore: 150, protecting: [kept], journal: journal) == 1)
+        }
+        #expect(history.listSummaries().map(\.id) == [kept])
+        #expect(journal.entries().map(\.text).filter(ProblemSnapshot.isCaptionLine) == ["  line (1): ambiguous"])
+    }
+
+    @Test("an unreadable neighbour makes expiry remove only identified marks")
+    func expiryWithUnreadableNeighbour() throws {
+        let journal = SessionJournal(fileURL: journalURL)
+        let expired = try save(at: 100)
+        _ = try save(at: 200)
+        let newer = folder.appendingPathComponent("\(UUID().uuidString).json")
+        try Data("{\"version\": 99}".utf8).write(to: newer)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 120)], ofItemAtPath: newer.path)
+        journal.append("\(header) conversation \(expired)", at: 110)
+        journal.append("  line (1): identified", at: 110)
+        journal.append(header, at: 130)
+        journal.append("  line (1): unknown owner", at: 130)
+
+        #expect(history.deleteConversations(inactiveBefore: 150, journal: journal) == 1)
+        #expect(history.load(id: expired) == nil)
+        #expect(FileManager.default.fileExists(atPath: newer.path))
+        #expect(journal.entries().map(\.text).filter(ProblemSnapshot.isCaptionLine) == ["  line (1): unknown owner"])
+    }
+
+    @Test("the last expiry does not replay into later marks without a saved neighbour")
+    func lastExpiry() throws {
+        let refused = SessionJournal(fileURL: journalURL, flushAfter: 600) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        _ = try save(at: 10)
+        refused.append("  line (1): expired", at: 20)
+        #expect(history.deleteConversations(inactiveBefore: 50, journal: refused) == 1)
+        let reopened = SessionJournal(fileURL: journalURL)
+        reopened.append("  line (1): later", at: 300)
+        history.retryJournalCleanup(reopened, log: { _ in })
+        #expect(reopened.entries().map(\.text) == ["  line (1): later"])
+    }
+
+    @Test("a failed retry cannot widen a previous ID-only cleanup")
+    func retryKeepsBounds() throws {
+        let refused = SessionJournal(fileURL: journalURL, flushAfter: 600) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        let id = UUID()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let queue = folder.appendingPathComponent(".pending-caption-removals")
+        try Data("[{\"stem\":\"\(id)\",\"start\":10}]".utf8).write(to: queue)
+        refused.append("\(header) conversation \(id)", at: 20)
+        refused.append("  line (1): expired", at: 20)
+        history.retryJournalCleanup(refused, log: { _ in })
+        #expect(FileManager.default.fileExists(atPath: queue.path))
+        let reopened = SessionJournal(fileURL: journalURL)
+        reopened.append(header, at: 100)
+        reopened.append("  line (1): later", at: 100)
+        _ = try save(at: 150)
+        history.retryJournalCleanup(reopened, log: { _ in })
+        #expect(reopened.entries().map(\.text).filter(ProblemSnapshot.isCaptionLine) == ["  line (1): later"])
+        #expect(!FileManager.default.fileExists(atPath: queue.path))
+    }
+
     @Test("a failed reservation keeps the conversation and the journal intact")
     func failedReservation() throws {
         let journal = SessionJournal(fileURL: journalURL)

@@ -165,6 +165,88 @@ class ConversationSaverJournalTest {
     }
 
     @Test
+    fun foreverBoundsAnOlderExpiryAtTheNextSavedHundredth() = olderExpiry(true)
+
+    @Test
+    fun anotherSweepBoundsAnOlderExpiryAtTheNextSavedHundredth() = olderExpiry(false)
+
+    private fun olderExpiry(forever: Boolean) {
+        val kept = conversation(clock - 100 + 0.004)
+        pending.writeText("""[{"stem":"${UUID.randomUUID()}","start":${clock - 300}}]""")
+        markProblem(clock - 250, "expired")
+        markProblem(clock - 101, "boundary")
+        markProblem(clock - 70, "later")
+        if (forever) {
+            retryAfterReopening()
+        } else {
+            assertEquals(0, writer.deleteExpiredNow(HistoryRetention.Week, clock, emptySet(), journal))
+        }
+        assertEquals(listOf("  line (1): boundary", "  line (1): later"), lines().filter { it.startsWith("  line") })
+        assertEquals(kept, store.load(kept)?.id)
+        assertTrue(!pending.exists())
+    }
+
+    @Test
+    fun expiryKeepsTimeOnlyMarksWhenTwoStartsRoundToTheSameHundredth() {
+        val old = clock - 30 * 86_400
+        val kept = conversation(old + 0.001)
+        val deleted = conversation(old + 0.004)
+        markProblem(old - 1, "ambiguous")
+        journal.append("PROBLEM MARKED: conversation $deleted", old + 1)
+        journal.append("  line (1): identified", old + 2)
+        assertEquals(1, writer.deleteExpiredNow(HistoryRetention.Week, clock, setOf(kept), journal))
+        assertEquals(kept, store.load(kept)?.id)
+        assertEquals(listOf("  line (1): ambiguous"), lines().filter { it.startsWith("  line") })
+    }
+
+    @Test
+    fun expiryWithUnreadableNeighbourRetriesOnlyIdentifiedMarks() {
+        val old = clock - 30 * 86_400
+        val expired = conversation(old)
+        conversation(clock - 86_400)
+        val newer = File(folder, "history/" + UUID.randomUUID().toString().uppercase() + ".json")
+        newer.writeText("""{"version": 99}""")
+        assertTrue(newer.setLastModified(((old + 120) * 1_000).toLong()))
+        journal.append("PROBLEM MARKED: conversation $expired", old + 10)
+        journal.append("  line (1): identified", old + 10)
+        markProblem(old + 130, "unknown owner")
+
+        assertEquals(1, writer.deleteExpiredNow(HistoryRetention.Week, clock, emptySet(), refusingJournal()))
+        assertNull(store.load(expired))
+        assertTrue(newer.exists())
+        assertTrue(pending.exists())
+        retryAfterReopening()
+        assertEquals(listOf("  line (1): unknown owner"), lines().filter { it.startsWith("  line") })
+    }
+
+    @Test
+    fun lastExpiryDoesNotReplayIntoLaterMarksWithoutASavedNeighbour() {
+        val old = clock - 30 * 86_400
+        conversation(old)
+        markProblem(old + 10, "expired")
+        assertEquals(1, writer.deleteExpiredNow(HistoryRetention.Week, clock, emptySet(), refusingJournal()))
+        markProblem(clock + 10, "later")
+        retryAfterReopening()
+        assertEquals(listOf("  line (1): later"), lines().filter { it.startsWith("  line") })
+    }
+
+    @Test
+    fun failedRetryCannotWidenAnIdOnlyCleanup() {
+        val id = UUID.randomUUID()
+        pending.parentFile!!.mkdirs()
+        pending.writeText("""[{"stem":"$id","start":${clock - 300}}]""")
+        journal.append("PROBLEM MARKED: conversation $id", clock - 250)
+        journal.append("  line (1): expired", clock - 250)
+        assertEquals(0, writer.deleteExpiredNow(HistoryRetention.Forever, clock, emptySet(), refusingJournal()))
+        assertTrue(pending.exists())
+        markProblem(clock - 100, "later")
+        conversation(clock - 50)
+        retryAfterReopening()
+        assertEquals(listOf("  line (1): later"), lines().filter { it.startsWith("  line") })
+        assertTrue(!pending.exists())
+    }
+
+    @Test
     fun `a failed file deletion never authorizes journal removal`() {
         val id = UUID.randomUUID()
         val record = File(folder, "history/" + id.toString().uppercase() + ".json")
