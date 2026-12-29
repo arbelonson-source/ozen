@@ -41,7 +41,11 @@ internal class HiddenVoiceSpans {
         var start = 0L
         var through = 0L
         for ((speech, measurement) in recent) {
-            if (measurement == null || !gate.isReader(measurement.embedding, measurement.unnamed, speech.start)) {
+            // A completed line already consumed its windows. Only the
+            // preceding uncaptioned speech can claim a checked ending.
+            val ending = count >= HiddenVoice.WINDOWS_IN_A_ROW && through >= speech.start &&
+                measurement?.ending?.let { it in gate.hiddenProfileIDs } == true
+            if (measurement == null || (!ending && !gate.isReader(measurement.embedding, measurement.unnamed, speech.start))) {
                 count = 0
                 continue
             }

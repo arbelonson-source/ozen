@@ -193,7 +193,16 @@ class HiddenVoiceSilenceTest {
         checkShortLastWord(LastWord.Reader, previewFirst = false, separateGuest = true)
     }
 
-    private fun checkShortLastWord(lastWord: LastWord, previewFirst: Boolean, separateGuest: Boolean = false) = runTest {
+    @Test
+    fun turningCaptionsBackOnBeforeTheLastWordArrivesKeepsOnlyTheReaderPrivate() {
+        checkShortLastWord(LastWord.Reader, previewFirst = false, unhide = true)
+        checkShortLastWord(LastWord.ShortGuest, previewFirst = false, unhide = true)
+        checkShortLastWord(LastWord.Reader, previewFirst = false, separateGuest = true, unhide = true)
+    }
+
+    private fun checkShortLastWord(
+        lastWord: LastWord, previewFirst: Boolean, separateGuest: Boolean = false, unhide: Boolean = false
+    ) = runTest {
         val firstReading = 0.25f
         val secondReading = 0.26f
         val lastSound = if (lastWord == LastWord.Reader) 0.2f else -0.5f
@@ -257,6 +266,7 @@ class HiddenVoiceSilenceTest {
         feed(48_000, input.size)
         assertContentEquals(input, engine.samplesSeen)
         assertTrue(heardLastWordAlone)
+        if (unhide) pipeline.setSpeakerProfiles(listOf(reader.copy(hidden = false), guest))
 
         val text = "Tomorrow at noon"
         val line = if (separateGuest) UUID.randomUUID() else id

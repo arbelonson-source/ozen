@@ -2916,7 +2916,11 @@ public final class CaptionPipeline {
         var count = 0, start = 0, through = 0
         for sample in voiceSamples {
             let speech = sample.speech
-            guard previous.isReader(sample.embedding, unnamedScore: sample.unnamedScore, at: speech.start) else {
+            // A checked ending belongs with the preceding uncaptioned
+            // speech. A completed line cannot lend it to a separate reply.
+            let ending = count >= HiddenVoice.windowsInARow && through >= speech.start &&
+                speech.start > nextVoiceStart && sample.ending.map(previous.hiddenProfileIDs.contains) == true
+            guard ending || previous.isReader(sample.embedding, unnamedScore: sample.unnamedScore, at: speech.start) else {
                 count = 0
                 continue
             }

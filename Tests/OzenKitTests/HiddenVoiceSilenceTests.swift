@@ -283,6 +283,7 @@ struct HiddenVoiceSilenceTests {
 
     enum ShortTail: CaseIterable, Sendable {
         case reader, previewedReader, guest, previewedGuest, savedGuest, separateGuest, shortGuest
+        case unhiddenReader, unhiddenGuest, unhiddenSeparateGuest
     }
 
     @Test("A short last word stays with the hidden reader unless another voice is clear",
@@ -342,10 +343,10 @@ struct HiddenVoiceSilenceTests {
         }
         pipeline.onKeywordHits = { hits, line in if !hits.isEmpty { alerts.append(line.id) } }
 
-        let guest = tail == .guest || tail == .previewedGuest || tail == .savedGuest || tail == .shortGuest
+        let guest = tail == .guest || tail == .previewedGuest || tail == .savedGuest || tail == .shortGuest || tail == .unhiddenGuest
         let marker: Float = switch tail {
         case .savedGuest: -0.2
-        case .shortGuest: -0.1
+        case .shortGuest, .unhiddenGuest: -0.1
         default: guest ? -0.15 : 0.2
         }
         let input = [Float](repeating: 0.25, count: 24_000) + [Float](repeating: 0.3, count: 24_000) +
@@ -370,7 +371,7 @@ struct HiddenVoiceSilenceTests {
             #expect(pipeline.segments.isEmpty)
             #expect(alerts.isEmpty)
         }
-        let separate = tail == .separateGuest
+        let separate = tail == .separateGuest || tail == .unhiddenSeparateGuest
         if separate {
             pipeline.handle(token: TranscriptToken(
                 utteranceID: id, text: "Tomorrow", isFinal: true, timestamp: clock.now,
@@ -380,6 +381,10 @@ struct HiddenVoiceSilenceTests {
             #expect(alerts.isEmpty)
         }
         try await feed(48_000..<input.count)
+        if tail == .unhiddenReader || tail == .unhiddenGuest || tail == .unhiddenSeparateGuest {
+            settings.speakerProfiles[0].hidden = false
+            pipeline.setSpeakerProfiles(settings.speakerProfiles)
+        }
 
         let words = "Tomorrow morning"
         let line = separate ? UUID() : id
