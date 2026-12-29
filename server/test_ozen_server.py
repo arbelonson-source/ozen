@@ -773,6 +773,21 @@ class StuckPass(unittest.TestCase):
             self.ask(t, np.zeros(1600, dtype=np.float32), release)
         self.assertLess(abs(time.time() - float(open(t.hang_marker).read())), 5)
 
+    def test_the_notice_for_a_second_hang_does_not_claim_a_restart(self):
+        release = threading.Event()
+        t = self.machine(lambda *a: (release.wait(1.5), ("", None, []))[1])
+        with open(t.hang_marker, "w") as marker:
+            marker.write(str(time.time() - 120))
+        folder = os.path.dirname(t.hang_marker)
+        S.watch_problems(folder)
+        self.addCleanup(S.watch_problems, "")
+        with self.assertRaises(S.PassTooSlow):
+            self.ask(t, np.zeros(1600, dtype=np.float32), release)
+        self.assertEqual(t.exits, [])
+        text = S.link_status.read_text(folder, "last-problem.txt", 1)
+        self.assertNotIn("restarted itself", text)
+        self.assertIn("took too long", text)
+
     def test_a_second_hang_within_ten_minutes_fails_the_pass_instead_of_restarting(self):
         release = threading.Event()
         t = self.machine(lambda *a: (release.wait(1.5), ("", None, []))[1])
@@ -4170,6 +4185,29 @@ class PlainProblems(unittest.TestCase):
 
             asyncio.run(run())
             self.assertNotIn(notice, self.read(page))
+
+    def test_a_good_pairing_code_reveals_a_model_failure_until_loading_succeeds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = self.page(folder)
+            S.watch_problems(folder)
+            self.addCleanup(S.watch_problems, "")
+            models = S.OnDemandTranscriber(mock.Mock(side_effect=[RuntimeError("card full"), object()]), "turbo", 5, 600)
+
+            async def run():
+                with self.assertRaises(RuntimeError):
+                    await models.loaded()
+                for token, expected, missing in [
+                    ("wrong", "wrong pairing code", "speech models could not be loaded"),
+                    ("correct", "speech models could not be loaded", "wrong pairing code"),
+                ]:
+                    ws = PhoneSocket({"type": "hello", "token": token, "purpose": "check"}, [])
+                    await S.handle(ws, models, "correct", 1.0)
+                    self.assertIn(expected, self.read(page))
+                    self.assertNotIn(missing, self.read(page))
+                await models.loaded()
+                self.assertNotIn("speech models could not be loaded", self.read(page))
+
+            asyncio.run(run())
 
     def test_a_refused_phone_is_the_newest_problem_and_a_good_phone_clears_it(self):
         with tempfile.TemporaryDirectory() as folder:
