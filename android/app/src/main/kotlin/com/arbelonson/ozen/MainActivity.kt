@@ -1379,14 +1379,15 @@ private fun CaptionScreen(
     val edge = if (shortWindow) OzenSpacing.Unit else OzenSpacing.Page
     val placement = foldPlacement(rememberFoldSplit(), edge, OzenSpacing.Page)
     val criticalAlarm = shownSound?.event?.importance == SoundEvent.Importance.Critical
+    val lineRoom = if (hasLines && placement == null && (shortWindow || criticalAlarm)) {
+        // With nonlinear font scaling the glyphs can exceed the requested line height.
+        with(density) { (linesDisplay.fontSize * 1.25).sp.toDp() } + OzenSpacing.Unit
+    } else null
+    val alarmLine = lineRoom?.takeIf { criticalAlarm }
     CaptionColumn(
         edge = edge,
-        lineHeight = if (hasLines && placement == null && (shortWindow || criticalAlarm)) {
-            // With nonlinear font scaling the glyphs can exceed the requested line height.
-            val line = with(density) { (linesDisplay.fontSize * 1.25).sp.toDp() } + OzenSpacing.Unit
-            // Let the toolbar scroll before a tall alarm crops the newest line.
-            if (criticalAlarm && !shortWindow) line / (1f - BANNER_SHARE) else line
-        } else null,
+        // Let the toolbar scroll before a tall alarm crops the newest line.
+        lineHeight = if (alarmLine == null) lineRoom else alarmLine / (1f - BANNER_SHARE),
         modifier = Modifier
             .fillMaxSize()
             .drawWithContent {
@@ -1410,8 +1411,11 @@ private fun CaptionScreen(
             // all the room and left no line of the captions: past about
             // two thirds of the room they scroll. Half cut the "Attention!"
             // line of a carbon monoxide alarm at the largest text.
-            val bannerRoom = maxHeight * BANNER_SHARE
-            val bannerRoomPixels = constraints.maxHeight * BANNER_SHARE
+            // Once Pause has its minimum height, let the alarm scroll above the newest line.
+            val limit = if (alarmLine == null) Dp.Infinity else maxOf(OzenSpacing.MinTouch, maxHeight - alarmLine)
+            val bannerRoom = minOf(maxHeight * BANNER_SHARE, limit)
+            val bannerRoomPixels = with(density) { bannerRoom.toPx() }
+            val bannerFade = if (criticalAlarm && shortWindow) OzenSpacing.Unit else DefaultScrollFade
             val compactWelcome = maxHeight < 256.dp * LocalDensity.current.fontScale
             // Only while they overflow: an empty strip that could scroll was a
             // second list on the screen, for a screen reader and for tests.
@@ -1428,7 +1432,7 @@ private fun CaptionScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = bannerRoom)
-                        .then(if (bannersOverflow) Modifier.fadeWhenMoreBelow(bannerScroll).verticalScroll(bannerScroll) else Modifier)
+                        .then(if (bannersOverflow) Modifier.fadeWhenMoreBelow(bannerScroll, bannerFade).verticalScroll(bannerScroll) else Modifier)
                         .onSizeChanged { bannersOverflow = it.height >= bannerRoomPixels - 1 },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
