@@ -3142,6 +3142,8 @@ public final class CaptionPipeline {
                 (voiceGate.hasReaderEvidence(check.id) || check.readback?.readerEvidence == true)
             // A guessed end can precede the next voice window. Keep a
             // timed reader prefix private until the actual final arrives.
+            let weakEnding = protected && answer == .show && line.isSettled && complete &&
+                !matching && !check.cutOff && !ending && voiceGate.hasWeakReaderEnding(check.id)
             let possibleReader = voiceGate.mayMatchReader(check.id)
             let readerPrefix = (line.isProvisionalCommit || (ending && unfinished.contains(check.id))) &&
                 check.end != nil && possibleReader
@@ -3155,7 +3157,7 @@ public final class CaptionPipeline {
             // change to an original reply. Let later lines pass it.
             let reference = check.readback?.shown ?? segments
             let comparedAt = check.readback?.at ?? time
-            let exactRepeat = answer == .unsure && HiddenVoice.isReadback(
+            let exactRepeat = (answer == .unsure || weakEnding) && HiddenVoice.isReadback(
                 line, shown: reference, now: comparedAt, hasReaderEvidence: readerEvidence
             )
             let cutOff = check.cutOff || (ending && (!line.isSettled || unfinished.contains(check.id)))

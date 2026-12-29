@@ -26,6 +26,9 @@ internal class HiddenVoiceGate {
             (other == null || other < HiddenVoice.SOMEONE_ELSE_BELOW && score - other >= HiddenVoice.LEAD)
     }
     private val samples = mutableMapOf<UUID, MutableList<Sample>>()
+    // A guest can be split off after the reader. Keep the endpoint,
+    // so only a line ending at that exact window can use the repeat rule.
+    private val weakEndingAt = mutableMapOf<UUID, Int>()
     private var saved = emptyList<SpeakerProfile>()
     private var hiddenUntil = emptyMap<UUID, Long>()
     private var lastHiddenSample = 0L
@@ -56,6 +59,7 @@ internal class HiddenVoiceGate {
         if (changed) {
             breakContinuity()
             samples.clear()
+            weakEndingAt.clear()
             // Preserve a run of clear matches only if all still match.
             // A later guest can finish this line or split onto the next.
             matches.entries.removeAll { (_, turn) ->
@@ -77,6 +81,13 @@ internal class HiddenVoiceGate {
         if (line.size >= MAX_WINDOWS) matches.remove(id)
         matches[id]?.add(if (window == HiddenVoice.Window.HIDDEN) Match(embedding, unnamed) else null)
         line.add(window)
+        // A guest vote still wins unless the whole line repeats a recent caption.
+        val prior = samples[id]
+        if (embedding.size == 512 && window == HiddenVoice.Window.SOMEONE_ELSE &&
+            sample.hidden >= COMPETING_FROM && (sample.other ?: Float.NEGATIVE_INFINITY) + HiddenVoice.LEAD <= sample.hidden &&
+            prior != null && prior.size in HiddenVoice.WINDOWS_IN_A_ROW until MAX_WINDOWS &&
+            prior.all { it.reader == sample.reader && it.window == HiddenVoice.Window.HIDDEN && it.hidden >= hiddenFrom + MARGIN }
+        ) weakEndingAt[id] = line.size
         // Retain references only for a short, intact CAM++ turn. Never
         // judge a longer conversation from a subset of its windows.
         if (line.size == 1 && embedding.size == 512) samples[id] = mutableListOf()
@@ -160,11 +171,15 @@ internal class HiddenVoiceGate {
         val joinedSecond = cosineSimilarity(overlap, prior.voice)
         val joinedWord = cosineSimilarity(overlap, unpadded)
 
-        // Look for a direct match to the previous voice or agreement
-        // across both lengths and both views of the microphone input.
+        // A mixed window can sound like the reader even when a guest replies.
+        // Ask the word alone to match, or to gain a clear lead when the
+        // previous voice is shortened to the same duration.
+        val durationGain = short >= word.hidden && short >= maxOf(first, second) + MARGIN
         val direct = minOf(first, second, word.hidden) >= floor && maxOf(first, second) >= hiddenFrom
         val consistent = minOf(raw.hidden, word.hidden, second, short) >= floor + MARGIN && first >= WEAKEST
-        if ((direct || consistent) && joinedFirst >= floor && joinedSecond >= hiddenFrom && joinedWord >= hiddenFrom) {
+        if ((word.window == HiddenVoice.Window.HIDDEN || durationGain) && (direct || consistent) &&
+            joinedFirst >= floor && joinedSecond >= hiddenFrom && joinedWord >= hiddenFrom
+        ) {
             return reader
         }
 
@@ -179,6 +194,8 @@ internal class HiddenVoiceGate {
             (word.hidden + neighbor.hidden) * 0.5f >= floor
         ) reader else null
     }
+
+    fun hasWeakReaderEnding(id: UUID): Boolean = weakEndingAt[id]?.let { it == windows[id]?.size } == true
 
     fun hasReaderEvidence(id: UUID): Boolean {
         val line = windows[id] ?: return false
@@ -244,9 +261,11 @@ internal class HiddenVoiceGate {
     fun split(id: UUID, tail: UUID, count: Int) {
         if (id == tail || count <= 0) return
         val line = windows[id] ?: return
+        val cut = (line.size - count).coerceAtLeast(0)
+        if ((weakEndingAt[id] ?: 0) > cut) weakEndingAt.remove(id)
+        weakEndingAt.remove(tail)
         samples.remove(id)
         samples.remove(tail)
-        val cut = (line.size - count).coerceAtLeast(0)
         val moved = line.subList(cut, line.size)
         val target = windows.getOrPut(tail) { mutableListOf() }
         val split = matches[id]?.run { subList(cut, size) }
@@ -262,6 +281,7 @@ internal class HiddenVoiceGate {
     }
 
     fun forget(id: UUID) {
+        weakEndingAt.remove(id)
         samples.remove(id)
         matches.remove(id)
         windows.remove(id)
@@ -269,6 +289,7 @@ internal class HiddenVoiceGate {
 
     fun clear() {
         breakContinuity()
+        weakEndingAt.clear()
         samples.clear()
         matches.clear()
         windows.clear()

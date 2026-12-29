@@ -161,7 +161,7 @@ class HiddenVoiceSilenceTest {
         pipeline.stop()
     }
 
-    private enum class LastWord { Reader, SavedGuest, Stranger, ShortGuest, SimilarGuest, CloserGuest }
+    private enum class LastWord { Reader, SavedGuest, Stranger, ShortGuest, SimilarGuest, CloserGuest, AmbiguousGuest }
 
     @Test
     fun shortLastWordStaysHiddenWhenTheTimedFinalFollowsEveryMeasurement() {
@@ -188,6 +188,7 @@ class HiddenVoiceSilenceTest {
         checkShortLastWord(LastWord.ShortGuest, previewFirst = false)
         checkShortLastWord(LastWord.SimilarGuest, previewFirst = false)
         checkShortLastWord(LastWord.CloserGuest, previewFirst = false)
+        checkShortLastWord(LastWord.AmbiguousGuest, previewFirst = false)
     }
 
     @Test
@@ -226,6 +227,11 @@ class HiddenVoiceSilenceTest {
                     hasLast && (hasFirst || hasSecond) ->
                         if (lastWord == LastWord.Stranger) voice(0.30f, 4) else voice(0.70f, 1, 0.30f)
                     hasLast && lastWord == LastWord.ShortGuest && samples.size < 24_000 -> voice(0.07f, 4)
+                    hasLast && lastWord == LastWord.AmbiguousGuest ->
+                        if (samples.size < 24_000) voice(0.45f, 4).apply {
+                            this[1] = 0.40f
+                            this[4] = kotlin.math.sqrt(1f - 0.45f * 0.45f - 0.40f * 0.40f)
+                        } else voice(0.42f, 4)
                     hasLast && lastWord == LastWord.SimilarGuest -> voice(0.23f, 4, 0.50f)
                     // Padding slightly favors the enrolled guest over the reader.
                     hasLast && lastWord == LastWord.CloserGuest && samples.size == 24_000 -> voice(0.23f, 3, 0.94f)

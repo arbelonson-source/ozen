@@ -587,6 +587,84 @@ class HiddenVoiceLiveTest {
         assertEquals(guests.toSet(), live.pipeline.keywordHitSegmentIDs)
     }
 
+    private val repeated = "Avi is coming tomorrow at 10:30"
+
+    private fun weakEnding(final: String, similarity: Float = 0.70f, test: (Live, TranscriptSegment, UUID) -> Unit) = runTest {
+        val live = Live(this, object : SpeakerEmbedding {
+            override val embeddingLength = 512
+            override fun embed(samples: FloatArray, sampleRate: Double) = when (samples.first()) {
+                0.5f -> voice(similarity, 0.50f, 2)
+                0.4f -> voice(0.22f, 0.45f, 3)
+                else -> voice(0f, 0f, 4)
+            }
+        })
+        live.start(hidden.copy(embedding = reader.embedding.copyOf(512)))
+        live.words(repeated, final = true)
+        live.waitMillis(4_000)
+        val guest = live.pipeline.segments.single()
+        assertTrue(guest.isSettled)
+
+        val id = UUID.randomUUID()
+        live.words(repeated, utteranceID = id)
+        live.window(0.5f)
+        live.window(0.5f)
+        live.window(0.4f)
+        live.words(final, final = true, utteranceID = id, end = 72_000)
+        live.waitMillis(4_000)
+        test(live, guest, id)
+    }
+
+    @Test
+    fun `an exact readback with a weak last window never appears or alerts`() =
+        weakEnding(repeated) { live, guest, _ ->
+            assertTrue(live.shown.all { it.id == guest.id }, "Visible during a caption callback: ${live.shown}")
+            assertEquals(listOf(guest.id), live.alerts.map { it.id })
+            assertEquals(listOf(guest.id), live.pipeline.keywordHits.map { it.segmentID })
+            assertEquals(setOf(guest.id), live.pipeline.keywordHitSegmentIDs)
+            assertEquals(listOf(guest), live.pipeline.segments)
+            assertEquals(1, live.pipeline.committedLineCount)
+        }
+
+    @Test
+    fun `a guest who only just matches the reader can repeat the same words`() =
+        weakEnding(repeated, similarity = 0.51f) { live, guest, id ->
+            val ids = listOf(guest.id, id)
+            assertEquals(ids, live.pipeline.segments.map { it.id })
+            assertEquals(ids, live.alerts.map { it.id })
+        }
+
+    @Test
+    fun `a provisional repeat with a weak ending can still change the time`() {
+        val changed = "Avi is coming tomorrow at 10:35"
+        weakEnding(changed) { live, guest, id ->
+            val ids = listOf(guest.id, id)
+            assertEquals(ids, live.shown.map { it.id }.distinct())
+            assertEquals(ids, live.alerts.map { it.id })
+            assertEquals(ids, live.pipeline.keywordHits.map { it.segmentID })
+            assertEquals(ids, live.pipeline.segments.map { it.id })
+            assertEquals(listOf(repeated, changed), live.pipeline.segments.map { it.text })
+            assertTrue(live.pipeline.segments.all { it.isSettled })
+            assertEquals(2, live.pipeline.committedLineCount)
+        }
+    }
+
+    @Test
+    fun `a guest can correct the time after a weak-ended readback`() =
+        weakEnding(repeated) { live, guest, _ ->
+            val id = UUID.randomUUID()
+            val correction = "Avi is coming tomorrow at 10:45"
+            live.words("Avi is coming", utteranceID = id)
+            live.window(-0.5f)
+            live.words(correction, final = true, utteranceID = id)
+            live.waitMillis(4_000)
+            assertEquals(guest.id, live.pipeline.segments.first().id)
+            val line = live.pipeline.segments.last()
+            assertEquals(id, line.id)
+            assertEquals(correction, line.text)
+            assertTrue(line.isSettled)
+            assertEquals(id, live.alerts.last().id)
+        }
+
     @Test
     fun `one reader window and a repeat of the guest's words never create a second caption or alert`() = runTest {
         val live = Live(this)

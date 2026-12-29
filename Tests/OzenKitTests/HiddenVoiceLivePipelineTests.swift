@@ -289,6 +289,132 @@ struct HiddenVoiceLivePipelineTests {
         #expect(pipeline.committedLineCount == 5)
     }
 
+    private struct WeakEndingVoices: SpeakerEmbedding {
+        let similarity: Float
+        var embeddingLength: Int? { 512 }
+        var recommendedSimilarityThreshold: Float { 0.5 }
+
+        func embed(samples: [Float], sampleRate: Double) -> [Float]? {
+            let (score, shared, axis): (Float, Float, Int) = switch samples.first {
+            case 0.5?: (similarity, 0.50, 2)
+            case 0.4?: (0.22, 0.45, 3)
+            default: (0, 0, 4)
+            }
+            var voice = [Float](repeating: 0, count: 512)
+            voice[0] = score
+            voice[1] = shared
+            voice[axis] = (1 - score * score - shared * shared).squareRoot()
+            return voice
+        }
+    }
+
+    private let repeated = "Avi is coming tomorrow at 10:30"
+
+    private func readAfterGuest(_ final: String, similarity: Float = 0.70) async throws -> (
+        pipeline: CaptionPipeline, audio: FakeAudioCapturer, clock: TestClock,
+        guest: UUID, reader: UUID, updates: [[UUID]], alerts: [UUID]
+    ) {
+        let audio = FakeAudioCapturer(), engine = FakeEngine(), clock = TestClock()
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { _ in engine }, embedder: WeakEndingVoices(similarity: similarity),
+            recovery: .disabled, audioWatchdog: .disabled, now: { clock.now }
+        )
+        var settings = AppSettings.default
+        let profile: [Float] = [1] + [Float](repeating: 0, count: 511)
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: profile, hidden: true)]
+        settings.keywordAlerts = [KeywordAlert(phrase: "Avi")]
+        await pipeline.start(settings: settings)
+        var updates: [[UUID]] = []
+        var alerts: [UUID] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            updates.append(pipeline?.segments.map(\.id) ?? [])
+        }
+        pipeline.onKeywordHits = { _, line in alerts.append(line.id) }
+
+        let guest = UUID()
+        pipeline.handle(token: token(guest, repeated, final: true, at: clock.now))
+        clock.advance(HiddenVoice.longestWait)
+        pipeline.commitStaleSegments()
+        try #require(pipeline.segments.map(\.id) == [guest])
+        try #require(pipeline.segments.first?.isSettled == true)
+
+        let reader = UUID()
+        pipeline.handle(token: token(reader, repeated, at: clock.now))
+        let windows: [Float] = [0.5, 0.5, 0.4]
+        for (index, sample) in windows.enumerated() {
+            audio.push(Array(repeating: sample, count: 24_000))
+            try #require(await eventually {
+                pipeline.stats.speechChunks == index + 1 && !pipeline.isReadingVoice
+            })
+        }
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: reader, text: final, isFinal: true, timestamp: clock.now,
+            speechStartSample: 0, speechEndSample: 72_000
+        ))
+        clock.advance(HiddenVoice.longestWait)
+        pipeline.commitStaleSegments()
+        return (pipeline, audio, clock, guest, reader, updates, alerts)
+    }
+
+    @Test("An exact readback with a weak last window never appears or alerts")
+    func weakEndingReadback() async throws {
+        let result = try await readAfterGuest(repeated)
+        defer { result.pipeline.stop() }
+        #expect(result.updates.allSatisfy { $0 == [result.guest] })
+        #expect(result.alerts == [result.guest])
+        #expect(result.pipeline.keywordHits.map(\.segmentID) == [result.guest])
+        #expect(result.pipeline.segments.map(\.id) == [result.guest])
+        #expect(result.pipeline.segments.map(\.text) == [repeated])
+        #expect(result.pipeline.committedLineCount == 1)
+    }
+
+    @Test("A guest who only just matches the reader can repeat the same words")
+    func guestRepeatsAfterMarginalMatches() async throws {
+        let result = try await readAfterGuest(repeated, similarity: 0.51)
+        defer { result.pipeline.stop() }
+        let ids = [result.guest, result.reader]
+        #expect(result.pipeline.segments.map(\.id) == ids)
+        #expect(result.alerts == ids)
+    }
+
+    @Test("A provisional repeat with a weak ending can still change the time")
+    func weakEndingChangedTime() async throws {
+        let changed = "Avi is coming tomorrow at 10:35"
+        let result = try await readAfterGuest(changed)
+        defer { result.pipeline.stop() }
+        let ids = [result.guest, result.reader]
+        #expect(result.updates.last == ids)
+        #expect(result.alerts == ids)
+        #expect(result.pipeline.keywordHits.map(\.segmentID) == ids)
+        #expect(result.pipeline.segments.map(\.id) == ids)
+        #expect(result.pipeline.segments.map(\.text) == [repeated, changed])
+        #expect(result.pipeline.segments.allSatisfy { $0.isSettled })
+        #expect(result.pipeline.committedLineCount == 2)
+    }
+
+    @Test("A guest can correct the time after a weak-ended readback")
+    func guestCorrectionAfterWeakEnding() async throws {
+        let result = try await readAfterGuest(repeated)
+        let pipeline = result.pipeline
+        defer { pipeline.stop() }
+        let id = UUID()
+        let correction = "Avi is coming tomorrow at 10:45"
+        pipeline.handle(token: token(id, "Avi is coming", at: result.clock.now))
+        result.audio.push(Array(repeating: -0.5, count: 24_000))
+        try #require(await eventually { pipeline.stats.speechChunks == 4 && !pipeline.isReadingVoice })
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: id, text: correction, isFinal: true, timestamp: result.clock.now,
+            speechStartSample: 72_000, speechEndSample: 96_000
+        ))
+        result.clock.advance(HiddenVoice.longestWait)
+        pipeline.commitStaleSegments()
+        #expect(pipeline.segments.first?.id == result.guest)
+        #expect(pipeline.segments.last?.id == id)
+        #expect(pipeline.segments.last?.text == correction)
+        #expect(pipeline.segments.last?.isSettled == true)
+        #expect(pipeline.keywordHits.last?.segmentID == id)
+    }
+
     @Test("An enrolled voice is visible by default, even before a voice window is ready")
     func visibleByDefault() async throws {
         let engine = FakeEngine()

@@ -315,7 +315,9 @@ internal class CaptionPipelineVisibility {
             val allowShort = unsure && (gate.hasReaderEvidence(id) || readback?.readerEvidence == true)
             val reference = readback?.shown ?: visible()
             val comparedAt = readback?.at ?: now
-            val exact = unsure && (ending || line.isCommitted) && HiddenVoiceRepeat.matches(
+            val weakEnding = protected && decision == HiddenVoice.Line.SHOW && !unfinished && !pending &&
+                !ending && gate.hasWeakReaderEnding(id)
+            val exact = (unsure || weakEnding) && (ending || line.isCommitted) && HiddenVoiceRepeat.matches(
                 line, reference, comparedAt, allowShort,
             )
             val possibleRepeat = unsure && unfinished && (item.cutOff || ending || line.isProvisionalCommit) &&

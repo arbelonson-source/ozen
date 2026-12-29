@@ -54,6 +54,7 @@ struct HiddenVoiceGate: Sendable {
     }
 
     private static let camDimensions = 512
+    private static let maxWindows = 8
     // Only a small dip below the guest cutoff is eligible. Other
     // weak syllables can fall between the guest and reader thresholds.
     private static let margin: Float = 0.05
@@ -80,9 +81,17 @@ struct HiddenVoiceGate: Sendable {
         var windows: [HiddenVoice.Window] = []
         var samples: [Observation]? = []
 
-        mutating func append(_ sample: Observation) {
+        // A guest vote still wins unless the whole line repeats a recent caption.
+        var weakEnding = false
+
+        mutating func append(_ sample: Observation, strong: Float) {
+            weakEnding = sample.embedding.count == camDimensions &&
+                sample.window == .someoneElse &&
+                sample.hidden >= competingFrom && (sample.other ?? -.infinity) + HiddenVoice.lead <= sample.hidden &&
+                (HiddenVoice.windowsInARow..<maxWindows).contains(samples?.count ?? 0) &&
+                samples?.allSatisfy { $0.reader == sample.reader && $0.window == .hidden && $0.hidden >= strong } == true
             // A long or mixed-model line cannot be judged by just its first windows.
-            if sample.embedding.count != camDimensions || samples?.count == 8 || (!sample.checkedEnding && !sample.favorsReader(sample.hidden)) {
+            if sample.embedding.count != camDimensions || samples?.count == maxWindows || (!sample.checkedEnding && !sample.favorsReader(sample.hidden)) {
                 samples = nil
             }
             samples?.append(sample)
@@ -131,7 +140,7 @@ struct HiddenVoiceGate: Sendable {
     mutating func observe(_ embedding: [Float], for id: UUID, unnamedScore: Float? = nil, at start: Int = 0, ending: UUID? = nil) {
         guard isEnabled, var sample = classify(embedding, unnamedScore: unnamedScore, at: start) else { return }
         sample.checkedEnding = ending != nil && ending == sample.reader
-        evidence[id, default: Evidence()].append(sample)
+        evidence[id, default: Evidence()].append(sample, strong: minimumSimilarity + Self.margin)
     }
 
     private struct Previous: Sendable {
@@ -186,12 +195,14 @@ struct HiddenVoiceGate: Sendable {
         let joinedSecond = cosineSimilarity(overlap, prior.voice)
         let joinedWord = cosineSimilarity(overlap, unpadded)
 
-        // The unpadded word must match a preceding voice directly, or
-        // stay above the guest range in both lengths and microphone views.
+        // A mixed window can sound like the reader even when a guest replies.
+        // Ask the word alone to match, or to gain a clear lead when the
+        // previous voice is shortened to the same duration.
+        let durationGain = short >= word.hidden && short >= max(first, second) + Self.margin
         let direct = min(first, second, word.hidden) >= floor && max(first, second) >= minimumSimilarity
         let consistent = min(raw.hidden, word.hidden, second, short) >= floor + Self.margin && first >= Self.weakest
-        if (direct || consistent), joinedFirst >= floor, joinedSecond >= minimumSimilarity,
-           joinedWord >= minimumSimilarity { return reader }
+        if word.window == .hidden || durationGain, direct || consistent,
+           joinedFirst >= floor, joinedSecond >= minimumSimilarity, joinedWord >= minimumSimilarity { return reader }
 
         // Only blame a weak word on its length if shortening the previous
         // voice also breaks its match, or the two short clips match directly.
@@ -203,6 +214,10 @@ struct HiddenVoiceGate: Sendable {
               neighbor.reader == reader, neighbor.favorsReader(neighbor.hidden),
               (word.hidden + neighbor.hidden) * 0.5 >= floor else { return nil }
         return reader
+    }
+
+    func hasWeakReaderEnding(_ id: UUID) -> Bool {
+        evidence[id]?.weakEnding == true
     }
 
     func hasReaderEvidence(_ id: UUID) -> Bool {

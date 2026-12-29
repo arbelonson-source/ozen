@@ -284,6 +284,7 @@ struct HiddenVoiceSilenceTests {
     enum ShortTail: CaseIterable, Sendable {
         case reader, previewedReader, guest, previewedGuest, savedGuest, separateGuest, shortGuest
         case unhiddenReader, unhiddenGuest, unhiddenSeparateGuest, similarGuest, closerGuest, renamedReader, renamedGuest
+        case ambiguousGuest
     }
 
     @Test("A short last word stays with the hidden reader unless another voice is clear",
@@ -298,14 +299,19 @@ struct HiddenVoiceSilenceTests {
                 var vector = [Float](repeating: 0, count: 512)
                 let savedGuest = samples.contains(-0.2), unknownGuest = samples.contains(-0.15)
                 let shortGuest = samples.contains(-0.1), similarGuest = samples.contains(-0.08)
-                let closerGuest = samples.contains(-0.06)
-                let ending = savedGuest || unknownGuest || shortGuest || similarGuest || closerGuest || samples.contains(0.2)
+                let closerGuest = samples.contains(-0.06), ambiguousGuest = samples.contains(-0.07)
+                let ending = savedGuest || unknownGuest || shortGuest || similarGuest || closerGuest || ambiguousGuest ||
+                    samples.contains(0.2)
                 let reader = samples.contains(0.25) || samples.contains(0.3)
                 if ending && !reader {
                     if savedGuest {
                         vector[3] = 1
                     } else if unknownGuest {
                         vector[4] = 1
+                    } else if ambiguousGuest {
+                        vector[0] = samples.count < 24_000 ? 0.45 : 0.42
+                        vector[1] = samples.count < 24_000 ? 0.40 : 0
+                        vector[4] = (1 - vector[0] * vector[0] - vector[1] * vector[1]).squareRoot()
                     } else if similarGuest || (closerGuest && samples.count == 24_000) {
                         // One guest shares a feature. Padding favors the other saved voice.
                         vector[0] = 0.23
@@ -359,12 +365,13 @@ struct HiddenVoiceSilenceTests {
         }
         pipeline.onKeywordHits = { hits, line in if !hits.isEmpty { alerts.append(line.id) } }
 
-        let guest = [ShortTail.guest, .previewedGuest, .savedGuest, .shortGuest, .unhiddenGuest, .similarGuest, .closerGuest, .renamedGuest].contains(tail)
+        let guest = [ShortTail.guest, .previewedGuest, .savedGuest, .shortGuest, .unhiddenGuest, .similarGuest, .closerGuest, .renamedGuest, .ambiguousGuest].contains(tail)
         let marker: Float = switch tail {
         case .savedGuest: -0.2
         case .shortGuest, .unhiddenGuest: -0.1
         case .similarGuest, .renamedGuest: -0.08
         case .closerGuest: -0.06
+        case .ambiguousGuest: -0.07
         default: guest ? -0.15 : 0.2
         }
         let input = [Float](repeating: 0.25, count: 24_000) + [Float](repeating: 0.3, count: 24_000) +
