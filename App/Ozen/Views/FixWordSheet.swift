@@ -159,8 +159,12 @@ struct FixWordSheet: View {
         FixWordForm.pickedText(range, words: words)
     }
 
-    static func wordHint(selected: Bool, in language: UILanguage = Localization.language) -> String {
-        selected ? tr("ביטול הסימון", "Remove mark", in: language) : tr("סימון המילה לתיקון", "Marks the word to fix", in: language)
+    static func wordHint(index: Int, picked: ClosedRange<Int>?, in language: UILanguage = Localization.language) -> String {
+        guard let picked, picked.contains(index) else { return tr("סימון המילה לתיקון", "Marks the word to fix", in: language) }
+        if picked.lowerBound < index, index < picked.upperBound {
+            return tr("ביטול הסימון מהמילה הזו ואילך", "Remove marks from this word onward", in: language)
+        }
+        return tr("ביטול הסימון", "Remove mark", in: language)
     }
 
     private func wordButton(_ index: Int, _ word: String) -> some View {
@@ -190,7 +194,7 @@ struct FixWordSheet: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(CaptionSpeechText.label(before: "", caption: word, languageCode: languageCode)))
-        .accessibilityHint(Self.wordHint(selected: selected))
+        .accessibilityHint(Self.wordHint(index: index, picked: picked))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
