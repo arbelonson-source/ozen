@@ -2480,10 +2480,7 @@ public final class CaptionPipeline {
         }
         // A stop or a phrase ending during enrollment had to wait for
         // the recording. Captions or sound alerts may have resumed since.
-        if releaseAfterRecording {
-            releaseAfterRecording = false
-            if !isSpeechBusy() { releaseSessionIfUnused() }
-        }
+        if releaseAfterRecording, !isSpeechBusy() { releaseSessionIfUnused() }
         return collected
     }
 
@@ -2495,6 +2492,9 @@ public final class CaptionPipeline {
         if let stream = try? audio.startCapture() { return stream }
         guard await audio.requestPermission() == .granted else { return nil }
         let preferredInput = activeSettings?.preferredInputUID ?? audio.selectedInputUID
+        // Enrollment is setting up its own session. Input selection can
+        // throw after activation, so request the hand-back before setup.
+        releaseAfterRecording = true
         guard (try? await audio.prepareSession(preferredInputUID: preferredInput)) != nil else { return nil }
         return try? audio.startCapture()
     }
@@ -4383,15 +4383,7 @@ public final class CaptionPipeline {
         pendingCover = onPhone == nil ? nil : failure
         phase = .failed(failure)
         logEvent(.failed(failure))
-        // After a microphone failure nothing listens for sounds and no
-        // cover takes over, so the session only kept other apps' music and
-        // podcasts silent, for hours of retries. Each retry takes it again.
-        switch kind {
-        case .microphonePermissionDenied, .audioSessionFailed, .noAudioInputs:
-            releaseAudioSession()
-        case .engineUnavailable, .transcriptionStopped:
-            break
-        }
+        releaseSessionAfterFailure()
         if let onPhone {
             Task { [weak self] in
                 await self?.coverForCloud(
@@ -6213,7 +6205,23 @@ public final class CaptionPipeline {
             releaseAfterRecording = true
             return
         }
+        // A stop or failed retry while enrollment waits for captions
+        // to resume also settles the pending release.
+        releaseAfterRecording = false
         audio.endSession()
+    }
+
+    private func releaseSessionAfterFailure() {
+        // A phase observer may already have stopped and released the session.
+        guard let failure = phase.failure else { return }
+        // Each microphone retry prepares its own session. An engine
+        // failure can hand the current session to sound alerts or a cover.
+        switch failure.kind {
+        case .microphonePermissionDenied, .audioSessionFailed, .noAudioInputs:
+            releaseAudioSession()
+        case .engineUnavailable, .transcriptionStopped:
+            break
+        }
     }
 
     /// The phone finished saying a phrase while captions are stopped or
@@ -6226,9 +6234,16 @@ public final class CaptionPipeline {
     }
 
     private func releaseSessionIfUnused() {
-        guard phase == .idle || phase == .paused else { return }
+        // A spoken reply can outlast the recording that prepared the session.
+        let afterRecording = releaseAfterRecording
+        releaseAfterRecording = false
         guard !soundsOnlyNeedsSession else { return }
-        releaseAudioSession()
+        if phase == .idle || phase == .paused {
+            releaseAudioSession()
+        } else if afterRecording, pendingCover == nil {
+            // A voice sample can reopen the session between microphone retries.
+            releaseSessionAfterFailure()
+        }
     }
 
     /// A start stopped while its audio session was being set up. The setup

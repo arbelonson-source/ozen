@@ -22,10 +22,11 @@ final class FakeAudioCapturer: AudioCapturing {
 
     var permissionAnswer: AudioPermission = .granted
     var prepareError: Error?
+    var inputSelectionError: Error?
     var startError: Error?
     /// Like the real session: capture can't start before one is prepared.
     var requiresPreparedSession = false
-    private var isPrepared = false
+    private(set) var isPrepared = false
     var calls: [String] = []
     /// Kept out of `calls` on purpose: tests read `calls.last` to see that
     /// capture was stopped, and handing the session back comes after that.
@@ -66,6 +67,7 @@ final class FakeAudioCapturer: AudioCapturing {
         }
         if let prepareError { throw prepareError }
         isPrepared = true
+        if let inputSelectionError { throw inputSelectionError }
         selectedInputUID = AudioRoutePolicy.resolveSelection(
             available: availableInputs, preferredUID: preferredInputUID, currentUID: selectedInputUID
         )
