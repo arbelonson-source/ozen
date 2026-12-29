@@ -7,6 +7,14 @@ import UIKit
 @Suite("Reviewing a caption correction")
 @MainActor
 struct WordCorrectionPresentationTests {
+    @Test("VoiceOver describes the next tap on a word before and after selection")
+    func wordSelectionHint() {
+        #expect(FixWordSheet.wordHint(selected: false, in: .english) == "Marks the word to fix")
+        #expect(FixWordSheet.wordHint(selected: true, in: .english) == "Remove mark")
+        #expect(FixWordSheet.wordHint(selected: false, in: .hebrew) == "סימון המילה לתיקון")
+        #expect(FixWordSheet.wordHint(selected: true, in: .hebrew) == "ביטול הסימון")
+    }
+
     @Test("The preview shows every replacement in context, even when there is no room for a permanent fix")
     func previewWithFullList() {
         let full = (0..<WordFixes.maximumFixes).map { WordFix(heard: "word\($0)", written: "other") }
