@@ -112,7 +112,10 @@ struct SoundsOnlyPresentationTests {
             #expect(screen.presentation.title == "Sound alerts paused for a call or another app")
             #expect(screen.presentation.actionLabel == "Try again")
         }
-        model.pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: false))
+        model.soundAlertPreferences.isEnabled = false
+        #expect(screen.presentation.title == ordinary.title)
+        #expect(screen.presentation.action == ordinary.action)
+        model.soundAlertPreferences.isEnabled = true
         #expect(screen.presentation.title == ordinary.title)
         #expect(screen.presentation.action == ordinary.action)
     }

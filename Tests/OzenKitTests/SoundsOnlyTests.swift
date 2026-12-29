@@ -203,17 +203,26 @@ struct SoundsOnlyTests {
         #expect(await eventually { pipeline.isListeningForSoundsOnly })
     }
 
-    @Test("sound alerts turned off during the call: nothing starts when it ends")
-    func askedDuringACallThenAlertsOff() async {
+    @Test("Turning off alerts during a call cancels the night request even if alerts come back", arguments: [false, true])
+    func askedDuringACallThenAlertsOff(reenable: Bool) async {
         let pipeline = makeSoundsPipeline()
         defer { pipeline.stop() }
         await pipeline.start(settings: .default)
         pipeline.systemInterruptionChanged(active: true)
         await pipeline.listenForSoundsOnly()
+        #expect(pipeline.soundsOnlyWaitsForCall)
         pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: false))
+        #expect(!pipeline.soundsOnlyWaitsForCall)
+        if reenable { pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: true)) }
         pipeline.systemInterruptionChanged(active: false)
         #expect(!(await eventually(within: .milliseconds(500)) { pipeline.isListeningForSoundsOnly }))
         #expect(pipeline.phase.isListening)
+        if reenable {
+            // A recording does not answer a canceled request from Settings.
+            await pipeline.listenForSoundsOnly(forRecording: true)
+            #expect(pipeline.isListeningForSoundsOnly)
+            #expect(pipeline.soundsOnlyStarts == 0)
+        }
     }
 
     @Test("captions stopped during the call: nothing starts when it ends")
