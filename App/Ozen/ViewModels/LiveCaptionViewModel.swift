@@ -3482,13 +3482,7 @@ public final class LiveCaptionViewModel {
         // Disk first: if the delete fails, the conversation on screen keeps
         // saving to the record that is still there. Nothing can queue an
         // autosave in between, since this runs on the main actor.
-        let summaries = historyStore.listSummaries()
-        let summary = summaries.first { $0.id == id }
-        try historyWriter.deleteNow(id: id)
-        if let summary {
-            let next = summaries.filter { $0.startedAt > summary.startedAt }.map(\.startedAt).min()
-            journal?.removeCaptionLines(of: summary, running: id == historySessionID, nextStartedAt: next)
-        }
+        try historyWriter.deleteNow(id: id, journal: journal)
         ExportScratchFolder.standard.withdraw([id])
         ExportScratchFolder.standard.clear(keeping: openedHistoryIDs.subtracting([id]))
         closedHistorySessions.removeAll { $0.id == id }

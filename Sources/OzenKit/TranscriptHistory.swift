@@ -493,10 +493,10 @@ public struct TranscriptSessionSummary: Codable, Sendable, Equatable, Identifiab
         languageCode ?? current
     }
 
+    static func journalTime(_ time: TimeInterval) -> TimeInterval { (time * 100).rounded() / 100 }
+
     public func journalWindow(running: Bool, nextStartedAt: TimeInterval? = nil) -> (start: TimeInterval, end: TimeInterval?) {
-        func hundredths(_ time: TimeInterval) -> Double { (time * 100).rounded() / 100 }
-        let end = running ? nil : nextStartedAt.map(hundredths)
-        return (hundredths(startedAt), end)
+        (Self.journalTime(startedAt), running ? nil : nextStartedAt.map(Self.journalTime))
     }
 }
 
@@ -1713,16 +1713,57 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     public func delete(id: UUID) throws {
+        try delete(id: id, journal: nil, log: { _ in })
+    }
+
+    func delete(id: UUID, journal: SessionJournal?, log: (String) -> Void) throws {
         lock.lock()
         defer { lock.unlock() }
         let url = fileURL(for: id)
+        let exists: Bool
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            exists = true
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            exists = false
+        }
+        var targets: [PendingCaptionRemovals.Target] = []
+        var pending: PendingCaptionRemovals?
+        if let journal, exists {
+            let summaries = manualRemovalSummaries()
+            let cutoff = TranscriptSessionSummary.journalTime(now().timeIntervalSince1970)
+            let starts = summaries.mapValues { TranscriptSessionSummary.journalTime($0.startedAt) }
+            func end(after start: TimeInterval, excluding owner: UUID? = nil) -> TimeInterval {
+                guard starts[id] != nil else { return start }
+                let next = starts.lazy.filter { $0.key != owner && $0.value >= start }.map(\.value).min()
+                return min(cutoff, next ?? (owner == nil ? start : cutoff))
+            }
+            let summary = summaries[id]
+            let next = starts[id].map { end(after: $0, excluding: id) }
+            targets = [.init(stem: id.uuidString, summary: summary, next: next)]
+            pending = try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: targets) { end(after: $0) }
+        }
         memory.forget(url)
         removeLeftoverPatches(of: id)
         encodedLines.forget(id)
         searchLines.forget(id)
         removeCaches(forRecordFile: url)
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        guard exists else { return }
         try FileManager.default.removeItem(at: url)
+        pending?.finish(deleted: targets, log: log)
+    }
+
+    // A missing start makes time-only marks ambiguous. Explicit owners
+    // still let us clean up that conversation without guessing.
+    private func manualRemovalSummaries() -> [UUID: TranscriptSessionSummary] {
+        var summaries: [UUID: TranscriptSessionSummary] = [:]
+        for file in recordFiles() {
+            guard let summary = summaryForListing(file),
+                  UUID(uuidString: file.deletingPathExtension().lastPathComponent) == summary.id,
+                  summaries[summary.id] == nil else { return [:] }
+            summaries[summary.id] = summary
+        }
+        return summaries
     }
 
     /// Deletes the conversation files that cannot be read (damaged for good,
@@ -1791,20 +1832,23 @@ public struct TranscriptHistoryStore: Sendable {
         var pending: PendingCaptionRemovals?
         var targets: [URL: PendingCaptionRemovals.Target] = [:]
         if let journal {
-            let starts = Set(files.compactMap { $0.summary?.startedAt }).sorted()
-            let next = Dictionary(uniqueKeysWithValues: zip(starts, starts.dropFirst()))
+            // A shared hundredth gives neither conversation an exclusive time window.
+            let starts = files.compactMap { $0.summary.map { TranscriptSessionSummary.journalTime($0.startedAt) } }.sorted()
+            // An unreadable neighbour could start inside any inferred window.
+            let allStartsKnown = starts.count == files.count
+            let next = Dictionary(zip(starts, starts.dropFirst()), uniquingKeysWith: min)
             for file in expired {
                 guard let id = file.id else { continue }
-                let summary = file.summary?.id == id ? file.summary : nil
+                let summary = allStartsKnown && file.summary?.id == id ? file.summary : nil
                 targets[file.url] = PendingCaptionRemovals.Target(
                     stem: file.url.deletingPathExtension().lastPathComponent,
-                    summary: summary, next: summary.flatMap { next[$0.startedAt] }
+                    summary: summary, next: summary.map { next[TranscriptSessionSummary.journalTime($0.startedAt)] ?? cutoff }
                 )
             }
             // Reserve the retry record before deleting anything, even when
             // there may not be room for a second copy of the journal.
             do {
-                pending = try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: Array(targets.values))
+                pending = try pendingCleanup(journal, adding: Array(targets.values))
             } catch {
                 log("could not prepare journal cleanup")
                 return (0, [])
@@ -1832,11 +1876,19 @@ public struct TranscriptHistoryStore: Sendable {
         return (deleted, deletedIDs)
     }
 
+    private func pendingCleanup(_ journal: SessionJournal, adding targets: [PendingCaptionRemovals.Target]) throws -> PendingCaptionRemovals {
+        // Only a legacy open window needs a scan. Without a reliable successor use the ID alone.
+        lazy var starts = manualRemovalSummaries().values.map { TranscriptSessionSummary.journalTime($0.startedAt) }
+        return try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: targets) { start in
+            starts.lazy.filter { $0 >= start }.min() ?? start
+        }
+    }
+
     func retryJournalCleanup(_ journal: SessionJournal, log: (String) -> Void) {
         lock.lock()
         defer { lock.unlock() }
         do {
-            try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: []).finish(deleted: [], log: log)
+            try pendingCleanup(journal, adding: []).finish(deleted: [], log: log)
         } catch {
             log("could not read pending journal cleanup")
         }

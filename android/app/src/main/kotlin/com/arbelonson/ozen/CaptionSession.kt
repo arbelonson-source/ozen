@@ -791,15 +791,7 @@ class CaptionSession(
         override fun noteDeleteFailure(detail: String) = note("delete failed: $detail")
 
         override fun delete(id: UUID) {
-            val summaries = historyStore.listSummaries()
-            val summary = summaries.firstOrNull { it.id == id }
-            val running = conversations.isCurrent(id)
             conversations.delete(id)
-            summary?.let { gone ->
-                val next = summaries.filter { it.startedAt > gone.startedAt }.minOfOrNull { it.startedAt }
-                journal.removeCaptionLines(gone, running, next)
-                lastRead = null
-            }
             forgetSharedCopy()
             // The caption screen is drawn on the main thread, at every word.
             onMainThread {
