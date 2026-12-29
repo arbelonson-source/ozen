@@ -553,6 +553,7 @@ public final class CaptionPipeline {
     private var correctedUtterances: Set<UUID> = []
     private let chunksArrivedCounter = ArrivalCounter()
     var chunksArrived: Int { chunksArrivedCounter.value }
+    var microphoneIsSilent: Bool { audioWatchdog.isSilent }
     /// Decides whether an embedding window holds a voice at all. Silence
     /// and background noise must not open phantom speakers or drag a real
     /// person's voice profile toward the fridge hum.
@@ -4307,10 +4308,10 @@ public final class CaptionPipeline {
         guard phase.isListening || (connectionPendingRun != nil && connectionPendingRun == runID) else { return }
         let interrupted = systemInterrupted || audio.isRecoveringSession
         let stalled = audioWatchdog.tick(chunksReceived: chunksArrived, systemInterrupted: interrupted, elapsedTicks: ticks)
-        guard stalled || (!interrupted && audioWatchdog.isSilent) else { return }
+        guard stalled || (!interrupted && microphoneIsSilent) else { return }
         stats.audioStalls += 1
         logEvent(.microphoneStalled)
-        if audioWatchdog.isSilent {
+        if microphoneIsSilent {
             // A hardware mute can send zeros. Never count it toward switching
             // microphones, even when the same pick was already lost once.
             let uid = audio.inputInUse ?? selectedInputUID
