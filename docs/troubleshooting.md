@@ -7,9 +7,10 @@ give the pronunciation of common Hebrew messages.
 
 ## iPhone and Android
 
-These steps cover the [GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
+These steps cover [App Store version 0.4.1](https://apps.apple.com/app/id6821325968)
+and the [GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
 for iPhone and iPad **0.4.1 (130)** and Android **0.4.130**.
-Store versions may differ. Open Settings **in Ozen** unless a step says
+Open Settings **in Ozen** unless a step says
 to open the phone’s settings. For a new installation, see
 [the first launch](getting-started.md#the-first-launch).
 
@@ -342,8 +343,10 @@ actual doorbell separately to check recognition.
   It filters live captions only. Recordings can still include the reader,
   and a cloud service or home computer used for captions can still receive
   their audio.
-- **Replies go missing or captions appear late.** Try turning off
-  **Don't caption this person**. Checking voices can take a few seconds.
+- **Replies go missing or captions appear late.** Tap **Pause captions**
+  before you turn off **Don't caption this person** or delete the voice.
+  Otherwise, words Ozen is still processing may appear. Tap **Continue captions**
+  to listen again. Checking voices can take a few seconds.
   Ozen can skip the reader’s replies, confuse voices or show words the
   reader said.
 - **A familiar person has a number instead of a name.** Check

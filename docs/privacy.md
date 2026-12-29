@@ -2,9 +2,9 @@
 
 This page covers the audio, captions and settings Ozen uses, how long it
 keeps them and [how to delete them](#how-to-delete-each-thing). It describes
-the [GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
+[App Store version 0.4.1](https://apps.apple.com/app/id6821325968) and the
+[GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
 of Ozen 0.4.1 (130) for iPhone and iPad and 0.4.130 for Android.
-Store versions may differ.
 
 ## The short version
 
@@ -214,8 +214,11 @@ when History is empty. Clear the search and any speaker filter first.
 **Trying again also deletes any conversations saved since the first
 attempt.**
 
-Deleting one conversation also removes its associated caption lines from
-the journal. Delete any problem clip separately. The rest of the journal
+Deleting one conversation also asks Ozen to remove its caption lines
+from the journal. In 0.4.1, if the phone cannot finish that step, the
+lines can remain in Diagnostics after the conversation disappears from
+History. Check the text before sharing a report. Delete any problem clip
+separately. The rest of the journal
 has no delete button. Deleting the app removes its files, but Keychain items
 can remain on Apple devices. Delete the keys and pairing code first.
 
