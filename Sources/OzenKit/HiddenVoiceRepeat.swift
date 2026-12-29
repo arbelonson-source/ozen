@@ -1,6 +1,26 @@
 import Foundation
 
 extension HiddenVoice {
+    private static let recentSeconds: TimeInterval = 20
+
+    struct Readback: Sendable {
+        let source: UUID
+        let at: TimeInterval
+    }
+
+    // Only a measured reader repeating the last settled sentence can keep it recent.
+    static func confirmedReadback(
+        _ line: TranscriptSegment, of source: TranscriptSegment?, began: TimeInterval, now: TimeInterval, previous: Readback?
+    ) -> Readback? {
+        guard let source, source.isSettled, source.id != line.id else { return nil }
+        let last = previous.flatMap { $0.source == source.id ? $0.at : nil } ?? source.lastUpdateTimestamp
+        let start = began >= last ? began : now
+        guard (0...recentSeconds).contains(start - last) else { return nil }
+        let words = readbackWords(line.text)
+        guard longEnoughToRepeat(words), words == readbackWords(source.text) else { return nil }
+        return Readback(source: source.id, at: now)
+    }
+
     static func isReadback(
         _ pending: TranscriptSegment, shown: [TranscriptSegment], now: TimeInterval, hasReaderEvidence: Bool = false
     ) -> Bool {
@@ -21,7 +41,7 @@ extension HiddenVoice {
         guard let last = candidate.last, allowingPrefix || longEnoughToRepeat(candidate, hasReaderEvidence: hasReaderEvidence) else { return false }
         return shown.suffix(4).contains { line in
             let age = now - line.lastUpdateTimestamp
-            guard line.isCommitted, line.id != pending.id, age >= 0, age <= 20 else { return false }
+            guard line.isCommitted, line.id != pending.id, age >= 0, age <= recentSeconds else { return false }
             let words = readbackWords(line.text)
             guard allowingPrefix else { return words == candidate }
             guard words.count >= candidate.count, words.starts(with: candidate.dropLast()),

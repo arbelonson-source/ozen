@@ -314,10 +314,11 @@ struct HiddenVoiceLivePipelineTests {
     private func readAfterGuest(
         _ final: String, similarity: Float = 0.70,
         previewAge: TimeInterval = HiddenVoice.longestWait, finalDelay: TimeInterval = 0,
-        lastSample: Float = 0.4, moveFinal: Bool = false
+        lastSample: Float = 0.4, moveFinal: Bool = false,
+        earlierReads: [TimeInterval] = [], openingSample: Float = 0.5
     ) async throws -> (
         pipeline: CaptionPipeline, audio: FakeAudioCapturer, clock: TestClock,
-        guest: UUID, reader: UUID, updates: [[UUID]], alerts: [UUID]
+        guest: UUID, reader: UUID, updates: [[UUID]], alerts: [UUID], guestUpdatedAt: TimeInterval
     ) {
         let audio = FakeAudioCapturer(), engine = FakeEngine(), clock = TestClock()
         let pipeline = CaptionPipeline(
@@ -342,21 +343,37 @@ struct HiddenVoiceLivePipelineTests {
         pipeline.commitStaleSegments()
         try #require(pipeline.segments.map(\.id) == [guest])
         try #require(pipeline.segments.first?.isSettled == true)
-        clock.advance(previewAge - HiddenVoice.longestWait)
+        let guestUpdatedAt = pipeline.segments[0].lastUpdateTimestamp
+        for (index, readAge) in earlierReads.enumerated() {
+            clock.advance(readAge - (clock.now - guestUpdatedAt))
+            let id = UUID()
+            pipeline.handle(token: token(id, repeated, at: clock.now))
+            for window in 1...2 {
+                audio.push(Array(repeating: 0.5, count: 24_000))
+                try #require(await eventually {
+                    pipeline.stats.speechChunks == index * 2 + window && !pipeline.isReadingVoice
+                })
+            }
+            pipeline.handle(token: TranscriptToken(
+                utteranceID: id, text: repeated, isFinal: true, timestamp: clock.now,
+                speechStartSample: index * 48_000, speechEndSample: (index + 1) * 48_000
+            ))
+        }
+        clock.advance(previewAge - (clock.now - guestUpdatedAt))
         let age = clock.now - pipeline.segments[0].lastUpdateTimestamp
         try #require(abs(age - previewAge) < 0.001)
 
         let reader = UUID()
-        let start = moveFinal ? 24_000 : 0
+        let start = earlierReads.count * 48_000 + (moveFinal ? 24_000 : 0)
         pipeline.handle(token: TranscriptToken(
             utteranceID: reader, text: repeated, isFinal: false, timestamp: clock.now,
             speechStartSample: moveFinal ? 0 : nil, speechEndSample: moveFinal ? start : nil
         ))
-        let windows: [Float] = (moveFinal ? [0.2] : []) + [0.5, 0.5, lastSample]
+        let windows: [Float] = (moveFinal ? [0.2] : []) + [openingSample, openingSample, lastSample]
         for (index, sample) in windows.enumerated() {
             audio.push(Array(repeating: sample, count: 24_000))
             try #require(await eventually {
-                pipeline.stats.speechChunks == index + 1 && !pipeline.isReadingVoice
+                pipeline.stats.speechChunks == earlierReads.count * 2 + index + 1 && !pipeline.isReadingVoice
             })
         }
         clock.advance(finalDelay)
@@ -366,7 +383,7 @@ struct HiddenVoiceLivePipelineTests {
         ))
         clock.advance(HiddenVoice.longestWait)
         pipeline.commitStaleSegments()
-        return (pipeline, audio, clock, guest, reader, updates, alerts)
+        return (pipeline, audio, clock, guest, reader, updates, alerts, guestUpdatedAt)
     }
 
     @Test("An exact readback with a weak last window never appears or alerts")
@@ -466,6 +483,54 @@ struct HiddenVoiceLivePipelineTests {
         #expect(pipeline.segments.last?.text == correction)
         #expect(pipeline.segments.last?.isSettled == true)
         #expect(pipeline.keywordHits.last?.segmentID == id)
+    }
+
+    @Test("A reader who keeps repeating a caption stays hidden when the last words are faint")
+    func repeatedReadbacks() async throws {
+        let result = try await readAfterGuest(repeated, previewAge: 32, earlierReads: [8, 16, 24])
+        defer { result.pipeline.stop() }
+        #expect(result.updates.allSatisfy { $0 == [result.guest] })
+        #expect(result.alerts == [result.guest])
+        #expect(result.pipeline.keywordHits.map(\.segmentID) == [result.guest])
+        #expect(result.pipeline.segments.map(\.id) == [result.guest])
+        #expect(result.pipeline.segments.map(\.text) == [repeated])
+        #expect(result.pipeline.segments.first?.lastUpdateTimestamp == result.guestUpdatedAt)
+        #expect(result.pipeline.committedLineCount == 1)
+    }
+
+    @Test("A late final can still belong to a continuous readback")
+    func repeatedBeforeDeadline() async throws {
+        let result = try await readAfterGuest(repeated, previewAge: 43, finalDelay: 2, earlierReads: [8, 16, 24])
+        defer { result.pipeline.stop() }
+        #expect(result.updates.allSatisfy { $0 == [result.guest] })
+        #expect(result.alerts == [result.guest])
+        #expect(result.pipeline.segments.map(\.id) == [result.guest])
+    }
+
+    @Test("A correction after three readbacks stays visible")
+    func correctedAfterReadbacks() async throws {
+        let changed = "Avi is coming tomorrow at 10:35"
+        let result = try await readAfterGuest(changed, previewAge: 32, earlierReads: [8, 16, 24])
+        defer { result.pipeline.stop() }
+        #expect(result.pipeline.segments.map(\.text) == [repeated, changed])
+        #expect(result.alerts == [result.guest, result.reader])
+    }
+
+    @Test("A guest or a repeat after more than 20 seconds of silence stays visible", arguments: [false, true])
+    func visibleAfterRepeatedReadbacks(guestSpeaks: Bool) async throws {
+        let result = try await readAfterGuest(
+            repeated, previewAge: guestSpeaks ? 32 : 45, lastSample: guestSpeaks ? -0.5 : 0.4,
+            earlierReads: [8, 16, 24], openingSample: guestSpeaks ? -0.5 : 0.5
+        )
+        defer { result.pipeline.stop() }
+        let ids = [result.guest, result.reader]
+        #expect(result.updates.last == ids)
+        #expect(result.alerts == ids)
+        #expect(result.pipeline.keywordHits.map(\.segmentID) == ids)
+        #expect(result.pipeline.segments.map(\.id) == ids)
+        #expect(result.pipeline.segments.map(\.text) == [repeated, repeated])
+        #expect(result.pipeline.segments.first?.lastUpdateTimestamp == result.guestUpdatedAt)
+        #expect(result.pipeline.committedLineCount == 2)
     }
 
     @Test("An enrolled voice is visible by default, even before a voice window is ready")

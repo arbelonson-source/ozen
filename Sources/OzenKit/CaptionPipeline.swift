@@ -608,6 +608,7 @@ public final class CaptionPipeline {
     @ObservationIgnored private var profileRevision = 0
     @ObservationIgnored private var editedProfiles: [SpeakerProfile] = []
     @ObservationIgnored private var voiceChecks: [VoiceCheck] = []
+    @ObservationIgnored private var lastReadback: HiddenVoice.Readback?
     @ObservationIgnored private var possibleReadbacks: [UUID: VoiceCheck] = [:]
     /// Lines already under way when saving changed. They can reach the
     /// screen after the start of the next saved conversation.
@@ -2962,6 +2963,7 @@ public final class CaptionPipeline {
     }
 
     private func configureVoiceGate(_ profiles: [SpeakerProfile]) {
+        lastReadback = nil
         voiceGate.configure(profiles, embeddingLength: embedder.embeddingLength,
                             minimumSimilarity: embedder.recommendedSimilarityThreshold, hiddenUntil: hiddenUntil)
     }
@@ -3019,6 +3021,7 @@ public final class CaptionPipeline {
         shownThrough.removeAll()
         possibleReadbacks.removeAll()
         voiceSamples.removeAll()
+        lastReadback = nil
         voiceGate.reset()
         voiceBoundary = boundary
         voiceCheckedThrough = boundary
@@ -3147,9 +3150,9 @@ public final class CaptionPipeline {
             let measuredFinal = protected && line.isSettled && complete && !matching && !check.cutOff && !ending
             let weakEnding = measuredFinal && answer == .show && voiceGate.hasWeakReaderEnding(check.id)
             // A long, exact repeat can start inside the window and finish just outside it.
-            let checkFirstPreview = measuredFinal && !check.movedToNewAudio && check.readback == nil &&
-                waited > 0 && waited <= HiddenVoice.longestWait &&
-                (weakEnding || (readerEvidence && voiceGate.beganWithReader(check.id)))
+            let confirmedReader = measuredFinal && !check.movedToNewAudio && (weakEnding ||
+                ((answer == .hide || readerEvidence) && voiceGate.beganWithReader(check.id)))
+            let checkFirstPreview = confirmedReader && check.readback == nil && waited > 0 && waited <= HiddenVoice.longestWait
             let possibleReader = voiceGate.mayMatchReader(check.id)
             let readerPrefix = (line.isProvisionalCommit || (ending && unfinished.contains(check.id))) &&
                 check.end != nil && possibleReader
@@ -3163,7 +3166,13 @@ public final class CaptionPipeline {
             // change to an original reply. Let later lines pass it.
             let reference = check.readback?.shown ?? segments
             let comparedAt = check.readback?.at ?? time
-            let exactRepeat = (answer == .unsure || weakEnding) && HiddenVoice.isReadback(
+            let discarded = discardedThrough > 0 && span.start < discardedThrough
+            let readAgain = confirmedReader && !check.wasVisible && !check.matchedBeforeEdit && !discarded
+                ? HiddenVoice.confirmedReadback(
+                    line, of: segments.last, began: checkFirstPreview ? check.began : time, now: time, previous: lastReadback
+                ) : nil
+            if line.isSettled { lastReadback = readAgain }
+            let exactRepeat = readAgain != nil || (answer == .unsure || weakEnding) && HiddenVoice.isReadback(
                 line, shown: reference, now: comparedAt, hasReaderEvidence: readerEvidence
             ) || (checkFirstPreview && HiddenVoice.isReadback(line, shown: reference, now: check.began))
             let cutOff = check.cutOff || (ending && (!line.isSettled || unfinished.contains(check.id)))
@@ -3200,7 +3209,6 @@ public final class CaptionPipeline {
             let repeated = readerPrefix || exactRepeat || (cutOff && possibleRepeat) ||
                 (check.matchedPrefix != nil && answer == .unsure)
             let previous = check.wasVisible ? segments.last { $0.id == check.id } : nil
-            let discarded = discardedThrough > 0 && span.start < discardedThrough
             guard !discarded, !interrupted, !repeated, answer == .show || answer == .unsure else {
                 if var prefix = previous, !prefix.isSettled {
                     prefix.isCommitted = true

@@ -6,6 +6,7 @@ import java.util.UUID
  * reach the public transcript, the announcer, saved history and keyword alerts. */
 internal class CaptionPipelineVisibility {
     private val gate = HiddenVoiceGate()
+    private var lastReadback: HiddenVoiceRepeat.Readback? = null
     private val voices = HiddenVoiceSpans()
     private val replay = HiddenVoiceSpans()
     private var origin = 0L
@@ -77,6 +78,7 @@ internal class CaptionPipelineVisibility {
         // that verdict across edits without combining old and new windows.
         fun pooled(id: UUID) = gate.decision(id, true, 0.0) == HiddenVoice.Line.HIDE
         val turns = held.keys.filter { it !in before && pooled(it) }
+        lastReadback = null
         gate.setSpeakerProfiles(profiles, size, threshold, hiddenUntil)
         for (id in before) {
             if (!matched(id)) held[id]?.matchedBeforeEdit = true
@@ -322,10 +324,14 @@ internal class CaptionPipelineVisibility {
             val measuredFinal = protected && !unfinished && !pending && !ending
             val weakEnding = measuredFinal && decision == HiddenVoice.Line.SHOW && gate.hasWeakReaderEnding(id)
             // A long, exact repeat can start inside the window and finish just outside it.
-            val checkFirstPreview = measuredFinal && !item.movedToNewAudio && readback == null &&
-                waited > 0 && waited <= HiddenVoice.LONGEST_WAIT &&
-                (weakEnding || (allowShort && gate.beganWithReader(id)))
-            val exact = (unsure || weakEnding) && (ending || line.isCommitted) && HiddenVoiceRepeat.matches(
+            val confirmedReader = measuredFinal && !item.movedToNewAudio &&
+                (weakEnding || ((decision == HiddenVoice.Line.HIDE || allowShort) && gate.beganWithReader(id)))
+            val checkFirstPreview = confirmedReader && readback == null && waited > 0 && waited <= HiddenVoice.LONGEST_WAIT
+            val readAgain = if (confirmedReader && !item.wasVisible && !item.earlierMatch) {
+                HiddenVoiceRepeat.confirmedReadback(line, visible().lastOrNull(), if (checkFirstPreview) item.since else now, now, lastReadback)
+            } else null
+            if (line.isSettled) lastReadback = readAgain
+            val exact = readAgain != null || (unsure || weakEnding) && (ending || line.isCommitted) && HiddenVoiceRepeat.matches(
                 line, reference, comparedAt, allowShort,
             ) || (checkFirstPreview && HiddenVoiceRepeat.matches(line, reference, item.since))
             val possibleRepeat = unsure && unfinished && (item.cutOff || ending || line.isProvisionalCommit) &&
@@ -400,6 +406,7 @@ internal class CaptionPipelineVisibility {
     // windows. Only Clear or Stop should discard the replay as well.
     fun clear() {
         held.clear()
+        lastReadback = null
         gate.clear()
         voices.clear()
         reading = null

@@ -1,10 +1,26 @@
 package com.arbelonson.ozen.core
 
 import java.text.Normalizer
+import java.util.UUID
 
 object HiddenVoiceRepeat {
     internal const val RECENT_LINES = 4
     private const val RECENT_SECONDS = 20.0
+
+    internal class Readback(val source: UUID, val at: Double)
+
+    // Only a measured reader repeating the last settled sentence can keep it recent.
+    internal fun confirmedReadback(
+        line: TranscriptSegment, source: TranscriptSegment?, began: Double, now: Double, previous: Readback?,
+    ): Readback? {
+        if (source == null || !source.isSettled || source.id == line.id) return null
+        val last = previous?.takeIf { it.source == source.id }?.at ?: source.lastUpdateTimestamp
+        val start = if (began >= last) began else now
+        if (start - last !in 0.0..RECENT_SECONDS) return null
+        val words = tokens(line.text)
+        if (!distinctive(words, false) || words != tokens(source.text)) return null
+        return Readback(source.id, now)
+    }
 
     fun matches(candidate: TranscriptSegment, segments: List<TranscriptSegment>, now: Double, allowShort: Boolean = false): Boolean {
         if (segments.isEmpty()) return false
