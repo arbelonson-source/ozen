@@ -17,6 +17,7 @@ final class FakeAudioCapturer: AudioCapturing {
     var inputInUse: String?
     var inputLevel: Float = 0
     var onInputsChanged: (@MainActor () -> Void)?
+    var onInputRemoved: (@MainActor (String) -> Void)?
     var onCaptureLost: (@MainActor () -> Void)?
     var isRecoveringSession = false
 

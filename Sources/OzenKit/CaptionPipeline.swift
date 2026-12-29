@@ -329,7 +329,7 @@ public final class CaptionPipeline {
 
     /// Running, starting, or a failure whose retry is lined up: any of
     /// these may load a speech model again on its own.
-    public var mayLoadModels: Bool { phase.isListening || phase.isTransitioning || isRecoveringByItself }
+    public var mayLoadModels: Bool { phase.isListening || phase.isTransitioning || isRecoveringByItself || checkingReplacement }
 
     /// Gives the kept speech model back for a recording being turned into
     /// text with its own copy, and holds automatic retries until
@@ -338,6 +338,7 @@ public final class CaptionPipeline {
     /// would otherwise load a second model beside it, as a voice sample
     /// holds them for the microphone.
     public func beginRecordingTranscription() {
+        unplugTicket = nil
         recordingTranscriptions += 1
         if !phase.isListening, !phase.isTransitioning { engineCache.removeAll() }
     }
@@ -773,6 +774,69 @@ public final class CaptionPipeline {
     private var lastMicrophoneChangeRetryAt: TimeInterval?
     private var microphoneChangeRetries = 0
 
+    // The picker can lag the hardware. Only attribute a run of zeros to
+    // the same listed external input that actually supplied the samples.
+    @ObservationIgnored private var silentRoute: String?
+    @ObservationIgnored private var mutedInput: String?
+    @ObservationIgnored private var unplugTicket: UUID?
+    private var checkingReplacement = false
+
+    private func removedInput(_ uid: String) {
+        guard uid == mutedInput, unplugTicket == nil, !isRecordingVoice, !isTranscribingRecording,
+              !audio.availableInputs.contains(where: { $0.uid == uid }) else { return }
+        unplugTicket = UUID()
+        checkReplacement()
+    }
+
+    private func checkReplacement() {
+        guard let uid = mutedInput, unplugTicket != nil else { return }
+        if audio.availableInputs.contains(where: { $0.uid == uid }) {
+            unplugTicket = nil
+            return
+        }
+        guard !checkingReplacement, !systemInterrupted, phase.failure?.silentInput == .externalOrUnknown else { return }
+        let ticket = UUID()
+        unplugTicket = ticket
+        let failedRun = runID
+        let wait = routingSettleWait
+        Task { @MainActor [weak self] in
+            await wait(RoutedElsewhere.settleSeconds)
+            guard let self, runID == failedRun, unplugTicket == ticket, !systemInterrupted,
+                  !checkingReplacement else { return }
+            checkingReplacement = true
+            defer {
+                self.checkingReplacement = false
+                // A call may have ended while preparation was still suspended.
+                if self.unplugTicket == ticket { self.unplugTicket = nil }
+                else if self.unplugTicket != nil { self.checkReplacement() }
+            }
+            guard !isPreparingEngine, !isCoveringForCloud, !nextStartCoversCloud, pendingCover == nil,
+                  microphoneRetryTask == nil, scheduledRetry == nil, !isRecordingVoice,
+                  !isTranscribingRecording, !audio.isRecoveringSession, let settings = activeSettings else { return }
+            audio.refreshInputs()
+            guard replacementAllowed(ticket, prepared: false) else { return }
+            await startSession(settings: settings, changingModel: false, unplug: ticket)
+        }
+    }
+
+    private func replacementAllowed(_ ticket: UUID, prepared: Bool) -> Bool {
+        guard unplugTicket == ticket, let uid = mutedInput, !systemInterrupted,
+              !isRecordingVoice, !isTranscribingRecording, !audio.isRecoveringSession,
+              !isSpeechBusy(), phase.failure?.silentInput == .externalOrUnknown,
+              !audio.availableInputs.contains(where: { $0.uid == uid }),
+              microphoneChangeRetries < 2 else { return false }
+        let at = now()
+        if let last = lastMicrophoneChangeRetryAt, at >= last, at - last < Self.microphoneChangeRetrySeconds { return false }
+        if !prepared {
+            // An inactive session can have no current input. Only preparation
+            // may proceed without one. Capture always needs the actual route.
+            return audio.availableInputs.contains { !$0.uid.isEmpty && $0.portType != .other }
+        }
+        guard let actual = audio.inputInUse, actual == audio.selectedInputUID,
+              actual != uid, !actual.isEmpty else { return false }
+        return audio.availableInputs.contains { $0.uid == actual && $0.portType != .other }
+    }
+
     private func resetMicrophoneChangeRetries() {
         lastMicrophoneChangeRetryAt = nil
         microphoneChangeRetries = 0
@@ -837,11 +901,12 @@ public final class CaptionPipeline {
         await startSession(settings: settings, changingModel: false)
     }
 
-    private func startSession(settings: AppSettings, changingModel: Bool) async {
+    private func startSession(settings: AppSettings, changingModel: Bool, unplug: UUID? = nil) async {
         let revision = profileRevision
         let restartedByCover = coverRestartPending
         coverRestartPending = false
         guard restartedByCover || (!phase.isListening && !phase.isTransitioning) else { return }
+        if let unplug, !replacementAllowed(unplug, prepared: false) || isPreparingEngine { return }
         guard !isRecordingVoice else {
             if phase == .idle || phase.failure != nil, retryAfterRecording == nil {
                 retryAfterRecording = HeldRetry(settings: settings, kind: .start)
@@ -900,6 +965,17 @@ public final class CaptionPipeline {
         soundsOnlyRetryTask = nil
         let run = UUID()
         runID = run
+        // A removed microphone gets one guarded preparation. Keep the
+        // original failure until a verified replacement actually opens.
+        if unplug == nil {
+            mutedInput = nil
+            unplugTicket = nil
+        }
+        defer {
+            if unplug != nil, runID == run, phase.failure?.silentInput == .externalOrUnknown {
+                releaseAudioSession()
+            }
+        }
         resetVoiceChecks()
         sessionAudioStart = recentAudio.totalAppended
         lastFinalHeard = nil
@@ -959,9 +1035,10 @@ public final class CaptionPipeline {
         keywordMatcher = KeywordAlertMatcher(alerts: settings.keywordAlerts, captionLanguage: settings.languageCode)
         soundPolicy.preferences = settings.soundAlerts
 
-        phase = .requestingMicrophonePermission
+        if unplug == nil { phase = .requestingMicrophonePermission }
         let permission = await audio.requestPermission()
         guard runID == run else { return }
+        if let unplug, permission != .granted || !replacementAllowed(unplug, prepared: false) { return }
         guard permission == .granted else {
             fail(.microphonePermissionDenied, detail: "AVAudioApplication record permission denied")
             return
@@ -971,6 +1048,7 @@ public final class CaptionPipeline {
         // hearing aid still connecting) left nothing to hear the aid
         // arrive, and captions stayed stopped until someone tapped Retry.
         audio.onInputsChanged = { [weak self] in self?.inputsChanged() }
+        audio.onInputRemoved = { [weak self] in self?.removedInput($0) }
         if let failingPick, failingPick != settings.preferredInputUID { endFallback() }
         do {
             try await audio.prepareSession(preferredInputUID: fallback?.inUse.uid ?? settings.preferredInputUID)
@@ -979,12 +1057,28 @@ public final class CaptionPipeline {
                 releaseSessionOfStoppedStart()
                 return
             }
-            fail(.audioSessionFailed, detail: String(describing: error))
+            if unplug == nil { fail(.audioSessionFailed, detail: String(describing: error)) }
             return
         }
         guard runID == run else {
             releaseSessionOfStoppedStart()
             return
+        }
+        let replacement = unplug == nil ? nil : audio.selectedInputUID
+        if let unplug {
+            // iOS can accept an input before the route catches up. Refresh
+            // once, keeping the requested UID even if the picker moves.
+            let actual = audio.inputInUse
+            if actual != replacement {
+                guard let replacement, !replacement.isEmpty, actual != mutedInput,
+                      replacementAllowed(unplug, prepared: false),
+                      audio.availableInputs.contains(where: { $0.uid == replacement && $0.portType != .other }) else { return }
+                await routingSettleWait(RoutedElsewhere.settleSeconds)
+                guard runID == run, activeSettings?.preferredInputUID == settings.preferredInputUID,
+                      replacementAllowed(unplug, prepared: false) else { return }
+                audio.refreshInputs()
+            }
+            guard replacementAllowed(unplug, prepared: true), audio.inputInUse == replacement else { return }
         }
         audio.onCaptureLost = { [weak self] in self?.captureLost(run: run) }
         syncInputs()
@@ -995,7 +1089,7 @@ public final class CaptionPipeline {
 
         let engine = cachedEngine(for: settings)
         activeEngineKind = engine.kind
-        phase = .preparingEngine(EnginePreparationProgress(stage: .checkingSupport))
+        if unplug == nil { phase = .preparingEngine(EnginePreparationProgress(stage: .checkingSupport)) }
         // A download that failed earlier and is starting again is timed afresh.
         downloadEstimator.reset()
         downloadQuiet?.cancel()
@@ -1003,6 +1097,7 @@ public final class CaptionPipeline {
         var allowCellular = settings.allowCellularModelDownload || cellularDownloadApproved
         let pendingDownload = await engine.pendingDownloadMegabytes()
         guard runID == run else { return }
+        if let unplug, pendingDownload != nil || !replacementAllowed(unplug, prepared: true) { return }
         if let megabytes = pendingDownload {
             // Right after launch the system may not have said yet whether
             // this is Wi-Fi; hundreds of megabytes are worth a short wait
@@ -1057,7 +1152,7 @@ public final class CaptionPipeline {
         guard runID == run else { return }
         let listenDuringLoad = isCoveringForCloud ||
             (changingModel && settings.engine == .whisperKit && pendingDownload == nil)
-        let earlySource = listenDuringLoad ? try? audio.startCapture() : nil
+        let earlySource = listenDuringLoad && unplug == nil ? try? audio.startCapture() : nil
         earlyCaptureRun = earlySource == nil ? nil : run
         // A backup already tracks reader matches in its replay. Only a new
         // phone model has this separate, unclassified microphone buffer.
@@ -1101,6 +1196,7 @@ public final class CaptionPipeline {
         }
         guard runID == run else { return abandon(earlyFan) }
         if case .unavailable(var why) = availability {
+            if unplug != nil { return }
             // Refused because the only connection left is cellular: the
             // same wait for Wi-Fi as before a download, with its "download
             // now anyway", rather than a failed download. Only while there
@@ -1125,10 +1221,21 @@ public final class CaptionPipeline {
         guard runID == run else { return abandon(earlyFan) }
         await engine.setPhoneModelCheck { [weak self] in await self?.phoneModelCanCover(run: run) ?? false }
         guard runID == run else { return abandon(earlyFan) }
+        if let unplug {
+            // Activation can change the route again. Wait for a stable route
+            // and re-read the hardware after all model and audio setup.
+            let changes = stats.inputChanges
+            await routingSettleWait(RoutedElsewhere.settleSeconds)
+            guard runID == run, unplugTicket == unplug, !systemInterrupted, stats.inputChanges == changes else { return }
+            audio.refreshInputs()
+            guard replacementAllowed(unplug, prepared: true), audio.inputInUse == replacement else { return }
+            lastMicrophoneChangeRetryAt = now()
+            microphoneChangeRetries += 1
+        }
         currentEngine = engine
         currentEngineKey = engineCacheKey(settings)
 
-        phase = .startingAudio
+        if unplug == nil { phase = .startingAudio }
         let fan: AudioFanOut
         if let earlyFan {
             fan = earlyFan
@@ -1136,9 +1243,20 @@ public final class CaptionPipeline {
             do {
                 fan = audioFanOut(try audio.startCapture(), run: run)
             } catch {
-                fail(.audioSessionFailed, detail: String(describing: error))
+                if unplug != nil {
+                    currentEngine = nil
+                    currentEngineKey = nil
+                } else {
+                    fail(.audioSessionFailed, detail: String(describing: error))
+                }
                 return
             }
+        }
+        if unplug != nil {
+            mutedInput = nil
+            unplugTicket = nil
+            phase = .startingAudio
+            guard runID == run else { return abandon(fan) }
         }
         fanOut = fan
         earlyCaptureRun = run
@@ -1330,7 +1448,13 @@ public final class CaptionPipeline {
         let task = Task { [weak self] in
             for await chunk in audio {
                 guard let self, self.runID == run, !Task.isCancelled else { break }
+                let wasQuiet = self.audioWatchdog.countingSilence
                 self.audioWatchdog.heard(chunk, systemInterrupted: self.systemInterrupted || self.audio.isRecoveringSession)
+                if self.audioWatchdog.countingSilence {
+                    let used = self.audio.inputInUse
+                    if wasQuiet && self.silentRoute != used { self.audioWatchdog.resetSilence() }
+                    self.silentRoute = used
+                }
                 continuation.yield(chunk)
             }
             continuation.finish()
@@ -2025,6 +2149,7 @@ public final class CaptionPipeline {
     private func inputsChanged() {
         stats.inputChanges += 1
         syncInputs(routeChanged: true)
+        checkReplacement()
         retryWhenMicrophonesChange()
     }
 
@@ -2056,9 +2181,12 @@ public final class CaptionPipeline {
             return
         }
         logEvent(.note("the microphones changed, trying captions again"))
+        let failedRun = runID
         microphoneRetryTask = Task { [weak self] in
-            await self?.retry()
-            self?.microphoneRetryTask = nil
+            guard let self else { return }
+            defer { self.microphoneRetryTask = nil }
+            guard runID == failedRun, !systemInterrupted, phase.failure?.silentInput == nil else { return }
+            await retry()
         }
     }
 
@@ -2416,6 +2544,7 @@ public final class CaptionPipeline {
         seconds: Double,
         onProgress: @MainActor (Double) -> Void = { _ in }
     ) async -> [Float] {
+        unplugTicket = nil
         // Still starting counts as running: torn down for the recording,
         // a start that was under way was left paused for good.
         let wasRunning = phase.isListening || phase.isTransitioning
@@ -4308,17 +4437,25 @@ public final class CaptionPipeline {
         let interrupted = systemInterrupted || audio.isRecoveringSession
         let stalled = audioWatchdog.tick(chunksReceived: chunksArrived, systemInterrupted: interrupted, elapsedTicks: ticks)
         guard stalled || (!interrupted && audioWatchdog.isSilent) else { return }
+        if audioWatchdog.isSilent, silentRoute != audio.inputInUse {
+            audioWatchdog.resetSilence()
+            return
+        }
         stats.audioStalls += 1
         logEvent(.microphoneStalled)
         if audioWatchdog.isSilent {
             // A hardware mute can send zeros. Never count it toward switching
             // microphones, even when the same pick was already lost once.
-            let uid = audio.inputInUse ?? selectedInputUID
+            let uid = silentRoute ?? selectedInputUID
             let input = availableInputs.first { $0.uid == uid }
             let builtIn = input?.portType == .builtInMic && selectedInputUID == uid && fallback == nil &&
                 (activeSettings?.preferredInputUID == nil || activeSettings?.preferredInputUID == uid)
             fail(.audioSessionFailed, detail: "the microphone delivered only silence for \(Int(audioWatchdog.silenceSeconds)) s",
                  inputName: pickInUse()?.portName, silentInput: builtIn ? .builtIn : .externalOrUnknown)
+            if let input, input.uid == silentRoute, input.uid == selectedInputUID, !input.uid.isEmpty,
+               input.portType != .builtInMic, input.portType != .other, phase.failure?.silentInput == .externalOrUnknown {
+                mutedInput = input.uid
+            }
         } else {
             fail(.audioSessionFailed, detail: "no audio from the microphone for \(Int(audioWatchdog.stallSeconds)) s", inputName: countPickFailure())
         }
@@ -4966,13 +5103,16 @@ public final class CaptionPipeline {
     /// left captions stopped with the computer or cloud healthy, because
     /// the checks waited for listening and a retry covers again.
     private var coverCanBeReplaced: Bool {
-        if case .failed = phase { return !isRecordingVoice && !systemInterrupted }
+        if case .failed(let failure) = phase {
+            return failure.silentInput != .externalOrUnknown && !isRecordingVoice && !systemInterrupted
+        }
         return phase == .listening
     }
 
     /// From a failure, through `retry` rather than `.idle`, which means
     /// stopped on purpose and would skip "captions came back".
     private func switchBack(to chosen: AppSettings) async {
+        guard phase.failure?.silentInput != .externalOrUnknown else { return }
         if case .failed = phase {
             isCoveringForCloud = false
             await retry(settings: chosen)
@@ -5340,7 +5480,7 @@ public final class CaptionPipeline {
             }
             // Read again after the wait: a name or a word added meanwhile
             // reached `coveredSettings`, not a copy taken before it.
-            if moment, pendingModelChange?.run != runID, !Task.isCancelled, isCoveringForCloud,
+            if moment, coverCanBeReplaced, pendingModelChange?.run != runID, !Task.isCancelled, isCoveringForCloud,
                let latest = coveredSettings, engineCacheKey(latest) == key {
                 waitingModelTask = nil
                 logEvent(.note("the model is ready, captions go over to it from the built-in recognition"))
@@ -5514,9 +5654,12 @@ public final class CaptionPipeline {
     }
 
     private func startNetworkRetry() {
+        let failedRun = runID
         networkRetryTask = Task { [weak self] in
-            await self?.retry()
-            self?.networkRetryTask = nil
+            guard let self else { return }
+            defer { self.networkRetryTask = nil }
+            guard runID == failedRun, !systemInterrupted, phase.failure?.silentInput == nil else { return }
+            await retry()
         }
     }
 
@@ -5534,6 +5677,7 @@ public final class CaptionPipeline {
         }
         systemInterrupted = active
         if active {
+            if unplugTicket != nil { unplugTicket = UUID() }
             if voiceGate.isEnabled {
                 if !voiceChecks.isEmpty { releaseVoiceChecks(at: now(), ending: true) }
                 let boundary = liveSamples
@@ -5555,6 +5699,8 @@ public final class CaptionPipeline {
                     await listenForSoundsOnly(retrying: true)
                 }
             }
+        } else if phase.failure?.silentInput == .externalOrUnknown, unplugTicket != nil {
+            checkReplacement()
         } else if phase.failure?.silentInput == .builtIn, let pending = scheduledRetry, retryTask == nil {
             startRetryTimer(after: max(0, pending.at - now()))
         } else if let failure = phase.failure, failure.silentInput == nil {
@@ -6148,6 +6294,8 @@ public final class CaptionPipeline {
     }
 
     private func tearDownSession() {
+        mutedInput = nil
+        unplugTicket = nil
         pendingModelChange = nil
         reconsiderReadbacks()
         if !voiceChecks.isEmpty {

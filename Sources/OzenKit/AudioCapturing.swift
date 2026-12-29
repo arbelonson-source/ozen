@@ -31,6 +31,8 @@ public protocol AudioCapturing: AnyObject {
     /// Called on the main actor whenever the system reports a route
     /// change (AirPods reconnecting, a USB mic unplugged, ...).
     var onInputsChanged: (@MainActor () -> Void)? { get set }
+    /// Only a device removal naming the previous input can confirm an unplug.
+    var onInputRemoved: (@MainActor (String) -> Void)? { get set }
     var onCaptureLost: (@MainActor () -> Void)? { get set }
     /// `true` while the capturer is itself getting the session back (after
     /// the audio system started over, or a call ended): audio is not
@@ -60,4 +62,8 @@ extension AudioCapturing {
 
 public extension AudioCapturing {
     var isRecoveringSession: Bool { false }
+    var onInputRemoved: (@MainActor (String) -> Void)? {
+        get { nil }
+        set {}
+    }
 }
