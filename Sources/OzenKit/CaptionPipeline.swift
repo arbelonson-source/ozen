@@ -2924,6 +2924,11 @@ public final class CaptionPipeline {
                             minimumSimilarity: embedder.recommendedSimilarityThreshold, hiddenUntil: hiddenUntil)
     }
 
+    private func voiceMatchInFlight(_ span: AudioSpan) -> Bool {
+        let queued = span.end > max(span.start, voiceCheckedThrough) && (fanOut?.delivered ?? 0) > voiceChunksRead
+        return queued || matchingSpeech.map { span.holds($0) } == true
+    }
+
     /// A switch can erase a confirmed match before the recognizer sends
     /// its final. Keep that decision for this ID only, through the final.
     private func preserveReaderMatches(from previous: HiddenVoiceGate) {
@@ -2936,7 +2941,12 @@ public final class CaptionPipeline {
                 voiceGate.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore, at: sample.speech.start)
             }
             let ended = stabilizer.segment(id: check.id)?.isSettled == true
-            if (check.matchedPrefix != nil || previous.decision(for: check.id, ended: ended, waited: 0) == .hide) &&
+            // An edit can erase a reader vote before the next window has finished matching.
+            // Keep the affected line private without retaining the deleted voice print.
+            let pendingReader = previous.hasReaderEvidence(check.id) && !voiceGate.hasReaderEvidence(check.id) &&
+                (voiceMatchInFlight(span) || bufferedSpeech.map { span.holds($0) } == true) &&
+                !previous.hiddenProfileIDs.isSubset(of: voiceGate.hiddenProfileIDs)
+            if (check.matchedPrefix != nil || pendingReader || previous.decision(for: check.id, ended: ended, waited: 0) == .hide) &&
                 voiceGate.decision(for: check.id, ended: ended, waited: 0) != .hide {
                 voiceChecks[index].matchedBeforeEdit = true
             }
@@ -3072,8 +3082,7 @@ public final class CaptionPipeline {
             // A slow first model load can still return the deciding voice.
             // Give work on this line one more interval, never another
             // line's speech. If it stalls, don't flash unverified words.
-            let queued = end > max(check.start, voiceCheckedThrough) && (fanOut?.delivered ?? 0) > voiceChunksRead
-            let inFlight = queued || matchingSpeech.map { span.holds($0) } == true
+            let inFlight = voiceMatchInFlight(span)
             let matching = inFlight || bufferedSpeech.map { span.holds($0) } == true
             let stalled = matching && waited >= HiddenVoice.longestWait * 2
             if protected && matching && !ending && !stalled { break }
@@ -3127,7 +3136,9 @@ public final class CaptionPipeline {
             // place a guest's reply on different audio under the same ID.
             let bufferedReader = stalled && !inFlight && (possibleReader || readerEvidence)
             let holdPreview = check.end != nil && !line.isSettled && (answer == .hide || bufferedReader)
-            if (readerPrefix || holdPreview) && !ending && (!stalled || !inFlight) {
+            // Disabling the last reader clears parked checks. Finish the
+            // guest's visible prefix now, keeping the reader's words hidden.
+            if voiceGate.isEnabled && (readerPrefix || holdPreview) && !ending && (!stalled || !inFlight) {
                 var parked = check
                 if holdPreview && parked.matchedPrefix == nil { parked.matchedPrefix = span }
                 possibleReadbacks[check.id] = parked

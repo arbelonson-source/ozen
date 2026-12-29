@@ -34,6 +34,49 @@ class HiddenVoiceGateTest {
     }
 
     @Test
+    fun unhidingWhileTheSecondWindowIsQueuedKeepsTheReaderPreviewPrivate() {
+        editWithQueuedSecondWindow(delete = false, isReader = true)
+    }
+
+    @Test
+    fun deletingWhileTheSecondWindowIsQueuedKeepsTheReaderPreviewPrivate() {
+        editWithQueuedSecondWindow(delete = true, isReader = true)
+    }
+
+    @Test
+    fun editingTheReaderWhileTheSecondWindowIsQueuedReleasesTheGuestPreview() {
+        editWithQueuedSecondWindow(delete = false, isReader = false)
+        editWithQueuedSecondWindow(delete = true, isReader = false)
+    }
+
+    private fun editWithQueuedSecondWindow(delete: Boolean, isReader: Boolean) {
+        val visibility = CaptionPipelineVisibility()
+        val shown = mutableListOf<TranscriptSegment>()
+        fun release(now: Double) = visibility.release(now, false, { shown }) { shown.add(it) }
+        val first = AudioSpan(0, 24_000)
+        val partial = TranscriptSegment(line, "Come", false, startTimestamp = 0.0, lastUpdateTimestamp = 1.5)
+        visibility.setSpeakerProfiles(listOf(profile))
+        visibility.received(first.end)
+        visibility.offer(partial, first, first.end, 1.5)
+        visibility.beginWindow(line, first)
+        assertTrue(visibility.endWindow(line, first, if (isReader) reader else guest, first.end, 1.5))
+        release(1.5)
+
+        // The preview has reached 48,000 samples. The voice worker has only read the first 24,000.
+        val preview = partial.copy(text = "Come in", lastUpdateTimestamp = 3.0)
+        visibility.offer(preview, AudioSpan(0, 48_000), 48_000, 3.0)
+        release(3.0)
+        assertTrue(shown.isEmpty())
+        assertEquals(setOf(line), visibility.pendingLineIDs())
+
+        visibility.setSpeakerProfiles(if (delete) emptyList() else listOf(profile.copy(hidden = false)))
+        release(3.0)
+        assertEquals(if (isReader) emptyList() else listOf(preview), shown)
+        assertEquals(isReader, visibility.withheld(line))
+        assertFalse(visibility.pending)
+    }
+
+    @Test
     fun disablingTheLastHiddenSpeakerRetiresATimedReaderMatchPrivately() {
         val visibility = CaptionPipelineVisibility()
         val shown = mutableListOf<TranscriptSegment>()

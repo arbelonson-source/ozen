@@ -30,6 +30,8 @@ internal class CaptionPipelineVisibility {
         var wasVisible = false
         var updated = true
         var matchedBeforeEdit = false
+        var pooledBeforeEdit = false
+        val earlierMatch: Boolean get() = matchedBeforeEdit || pooledBeforeEdit
         var matchedPrefix: AudioSpan? = null
         var cutOff = false
         var timedFinal = false
@@ -48,17 +50,35 @@ internal class CaptionPipelineVisibility {
     val pending: Boolean get() = held.isNotEmpty()
     val deadline: Double? get() = held.values.firstOrNull { it.updated }?.deadline
 
+    private fun Held.hasBufferedSpeech(): Boolean = buffered?.let { speech ->
+        span?.holds(speech) ?: (speech.end > from && (!line.isSettled || speech.start < until))
+    } == true
+
     fun setSpeakerProfiles(
         profiles: List<SpeakerProfile>, size: Int? = null, threshold: Float = HiddenVoice.HIDDEN_FROM,
         hiddenUntil: Map<UUID, Long> = emptyMap(),
     ) {
         // A rename can replace the classifier's samples before a pending
         // final arrives. Never let it erase a match already made.
-        fun matched(id: UUID) = gate.decision(id, held[id]?.line?.isSettled == true, 0.0) == HiddenVoice.Line.HIDE
-        val before = held.keys.filter(::matched)
+        fun matched(id: UUID): Boolean {
+            val item = held.getValue(id)
+            if (gate.decision(id, item.line.isSettled, 0.0) == HiddenVoice.Line.HIDE) return true
+            // As on Pause, keep a reader's earlier words private if the edit
+            // would cancel the next check on this very line.
+            val checking = reading?.let { item.span?.holds(it) ?: (readerLine == id) } == true
+            return (checking || item.queuedThrough > samplesRead || item.hasBufferedSpeech()) && gate.hasReaderEvidence(id)
+        }
+        val before = held.keys.filterTo(mutableSetOf(), ::matched)
+        // A mixed turn can already match the reader if it ends here. Keep
+        // that verdict across edits without combining old and new windows.
+        fun pooled(id: UUID) = gate.decision(id, true, 0.0) == HiddenVoice.Line.HIDE
+        val turns = held.keys.filter { it !in before && pooled(it) }
         gate.setSpeakerProfiles(profiles, size, threshold, hiddenUntil)
         for (id in before) {
             if (!matched(id)) held[id]?.matchedBeforeEdit = true
+        }
+        for (id in turns) {
+            if (!pooled(id)) held.getValue(id).pooledBeforeEdit = true
         }
         if (!enabled) {
             voices.clear()
@@ -244,9 +264,7 @@ internal class CaptionPipelineVisibility {
             if (!item.updated && !ending && enabled) continue
             val line = item.line
             val waited = now - item.since
-            val unmeasured = buffered?.let { speech ->
-                item.span?.holds(speech) ?: (speech.end > item.from && (!line.isSettled || speech.start < item.until))
-            } == true
+            val unmeasured = item.hasBufferedSpeech()
             val matching = readerLine == id || reading?.let { item.span?.holds(it) } == true || item.queuedThrough > samplesRead
             val inFlight = enabled && (unmeasured || matching)
             val missing = !item.wasVisible && item.span == null && item.until <= item.from
@@ -263,9 +281,11 @@ internal class CaptionPipelineVisibility {
             val decision = if (item.matchedPrefix != null && item.matchedPrefix == item.span) {
                 HiddenVoice.Line.HIDE
             } else if (protected) gate.decision(id, ending || line.isCommitted, waited) else HiddenVoice.Line.SHOW
+            // A new guest vote can still finish the same utterance.
+            if (protected && decision == HiddenVoice.Line.SHOW) item.pooledBeforeEdit = false
             // A later confirmed final can extend the reader's interval.
             if ((item.matchedPrefix == null || item.matchedPrefix != item.span) &&
-                (decision == HiddenVoice.Line.HIDE || item.matchedBeforeEdit)
+                (decision == HiddenVoice.Line.HIDE || item.earlierMatch)
             ) rememberReader(item)
             // A guessed end may be a prefix of an earlier caption. Leave
             // the real final free to correct it without delaying other IDs.
@@ -304,7 +324,7 @@ internal class CaptionPipelineVisibility {
                 item.deadline = null
                 break
             }
-            val hide = discarded || item.matchedBeforeEdit || exact || possibleRepeat || readerPrefix ||
+            val hide = discarded || item.earlierMatch || exact || possibleRepeat || readerPrefix ||
                 decision == HiddenVoice.Line.HIDE ||
                 (inFlight && gate.mayMatchReader(id)) ||
                 unsure && (inFlight || item.matchedPrefix != null)
@@ -340,7 +360,7 @@ internal class CaptionPipelineVisibility {
 
     fun clearing(changing: Set<UUID>) {
         for (id in changing) {
-            if (held[id]?.matchedBeforeEdit == true || gate.decision(id, true, 0.0) == HiddenVoice.Line.HIDE) {
+            if (held[id]?.earlierMatch == true || gate.decision(id, true, 0.0) == HiddenVoice.Line.HIDE) {
                 withheld.add(id)
             }
         }

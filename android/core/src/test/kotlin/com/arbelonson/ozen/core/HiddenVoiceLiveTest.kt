@@ -156,6 +156,37 @@ class HiddenVoiceLiveTest {
         }
 
     @Test
+    fun `editing another person preserves the marginal reader until a guest takes over`() {
+        for (guest in listOf(false, true)) {
+            val voices = mutableListOf(voice(0.627f, 0.50f, 5))
+            if (guest) voices.add(voice(0f, 0f, 6))
+            marginalTurn(*voices.toTypedArray()) { live ->
+                val saved = hidden.copy(embedding = reader.embedding.copyOf(512))
+                val other = SpeakerProfile(name = "Pat", embedding = voice(0f, 0f, 7), hidden = true)
+                live.pipeline.setSpeakerProfiles(listOf(saved, other))
+                live.words("Avi is coming")
+                repeat(3) { live.window(0.5f) }
+                live.waitMillis(4_000)
+                live.assertNothingPublished()
+
+                live.pipeline.setSpeakerProfiles(listOf(saved, other.copy(hidden = false)))
+                live.assertNothingPublished()
+                if (guest) live.window(-0.5f)
+                val text = "Avi is coming tomorrow"
+                live.words(text, final = true)
+                if (guest) {
+                    live.waitMillis(4_000)
+                    val line = live.pipeline.segments.single()
+                    assertEquals(text, line.text)
+                    assertTrue(line.isSettled)
+                    assertEquals(line.id, live.alerts.single().id)
+                } else live.assertNothingPublished()
+                assertTrue(live.pipeline.pendingLineIDs().isEmpty())
+            }
+        }
+    }
+
+    @Test
     fun `a guest finishing the same marginal turn after four seconds gets one caption and one alert`() =
         marginalTurn(voice(0.25f, 0.45f, 6)) { live ->
             val id = UUID.randomUUID()

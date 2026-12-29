@@ -193,6 +193,160 @@ struct HiddenVoiceLifecycleTests {
         #expect(pipeline.committedLineCount == 0)
     }
 
+    enum BufferedEdit: CaseIterable, Sendable {
+        case unhideThenPause, unhideThenStop, deleteThenPause, deleteThenStop
+    }
+
+    @Test("An edit while the next voice window is buffered keeps a reader private and a guest visible",
+          arguments: BufferedEdit.allCases, [true, false])
+    func editDuringBufferedWindow(_ edit: BufferedEdit, reader: Bool) async throws {
+        let engine = FakeEngine()
+        let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
+        var configuration = settings
+        configuration.keywordAlerts = [KeywordAlert(phrase: "Tomorrow")]
+        await pipeline.start(settings: configuration)
+        var presented = Set<UUID>()
+        var alerts: [UUID] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            presented.formUnion(pipeline?.segments.map(\.id) ?? [])
+        }
+        pipeline.onKeywordHits = { _, line in alerts.append(line.id) }
+
+        let id = UUID()
+        let text = "Tomorrow morning at nine"
+        let sample: Float = reader ? 0.5 : -0.5
+        let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
+        pipeline.handle(token: token(id, "Tomorrow"))
+        audio.push(Array(repeating: sample, count: 24_000))
+        audio.push(Array(repeating: sample, count: 8_000))
+        try #require(await eventually {
+            engine.samplesSeen.count == 32_000 && pipeline.stats.speechChunks == 2 && !pipeline.isReadingVoice
+        })
+        let scored = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } - before
+        try #require(scored == 1)
+        pipeline.handle(token: token(id, text))
+        try #require(presented.isEmpty && alerts.isEmpty)
+
+        if edit == .deleteThenPause || edit == .deleteThenStop {
+            configuration.speakerProfiles.removeAll()
+            pipeline.forgetSpeakerName("Reader")
+        } else {
+            configuration.speakerProfiles[0].hidden = false
+        }
+        pipeline.setSpeakerProfiles(configuration.speakerProfiles)
+        let expected: [UUID] = reader ? [] : [id]
+        #expect(pipeline.segments.map(\.id) == expected)
+        let pause = edit == .unhideThenPause || edit == .deleteThenPause
+        if pause { pipeline.pause() } else { pipeline.stop() }
+        #expect(pipeline.phase == (pause ? .paused : .idle))
+        #expect(presented == Set(expected))
+        #expect(alerts == expected)
+        #expect(pipeline.segments.map(\.text) == (reader ? [] : [CaptionStabilizer.markingCutOff(text)]))
+        #expect(pipeline.committedLineCount == expected.count)
+    }
+
+    @Test("Editing a reader while the next chunk is queued protects a pending final but keeps a guest",
+          arguments: [true, false], [true, false])
+    func editDuringQueuedWindow(delete: Bool, reader: Bool) async throws {
+        let audio = FakeAudioCapturer()
+        let engine = FakeEngine()
+        let embedder = GatedEmbedder(embeddingLength: 3)
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { _ in engine }, embedder: embedder,
+            recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 }
+        )
+        defer {
+            embedder.release()
+            embedder.expectNoHoldTimedOut()
+            pipeline.stop()
+        }
+        var configuration = settings
+        configuration.keywordAlerts = [KeywordAlert(phrase: "Tomorrow")]
+        await pipeline.start(settings: configuration)
+        var presented = Set<UUID>()
+        var alerts: [UUID] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            presented.formUnion(pipeline?.segments.map(\.id) ?? [])
+        }
+        pipeline.onKeywordHits = { _, line in alerts.append(line.id) }
+
+        let id = UUID()
+        let sample: Float = reader ? 0.5 : -0.5
+        pipeline.handle(token: token(id, "Tomorrow"))
+        audio.push(Array(repeating: sample, count: 24_000))
+        audio.push(Array(repeating: sample, count: 8_000))
+        try #require(await eventually { embedder.callsStarted == 1 && engine.samplesSeen.count == 32_000 })
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: id, text: "Tomorrow morning at nine", isFinal: true, timestamp: 1_000,
+            speechStartSample: 0, speechEndSample: 32_000
+        ))
+        try #require(presented.isEmpty && alerts.isEmpty)
+        if delete {
+            configuration.speakerProfiles.removeAll()
+            pipeline.forgetSpeakerName("Reader")
+        } else {
+            configuration.speakerProfiles[0].hidden = false
+        }
+
+        // The cluster update runs synchronously after the first voice sample
+        // is stored, before the voice loop can read the queued second chunk.
+        let edits = ArrivalCounter()
+        let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
+        withObservationTracking {
+            _ = pipeline.speakerClusters
+        } onChange: { [profiles = configuration.speakerProfiles] in
+            MainActor.assumeIsolated {
+                #expect(!pipeline.isReadingVoice)
+                #expect(pipeline.audioChunksHandedOut == 2)
+                #expect(pipeline.stats.audioChunksReceived == 1)
+                pipeline.setSpeakerProfiles(profiles)
+                edits.increment()
+            }
+        }
+        embedder.release()
+        try #require(await eventually { pipeline.stats.audioChunksReceived == 2 })
+        try #require(edits.value == 1)
+        try #require(pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + 1)
+        let expected: [UUID] = reader ? [] : [id]
+        #expect(pipeline.segments.map(\.id) == expected)
+        pipeline.pause()
+        #expect(presented == Set(expected))
+        #expect(alerts == expected)
+        #expect(pipeline.committedLineCount == expected.count)
+    }
+
+    @Test("An eight-thousand-sample guest reply starts exactly where the hidden reader ends")
+    func bufferedGuestAfterReader() async throws {
+        let (pipeline, audio, _) = makePipeline()
+        defer { pipeline.stop() }
+        var configuration = settings
+        await pipeline.start(settings: configuration)
+        let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
+        for _ in 0..<2 { audio.push(Array(repeating: 0.5, count: 24_000)) }
+        try #require(await eventually {
+            pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + 2
+        })
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: UUID(), text: "See you tomorrow", isFinal: false, timestamp: 1_000,
+            speechStartSample: 0, speechEndSample: 48_000
+        ))
+        audio.push(Array(repeating: -0.5, count: 8_000))
+        try #require(await eventually { pipeline.stats.speechChunks == 3 && !pipeline.isReadingVoice })
+        let guest = UUID()
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: guest, text: "Yes", isFinal: true, timestamp: 1_000,
+            speechStartSample: 48_000, speechEndSample: 56_000
+        ))
+        try #require(pipeline.segments.isEmpty)
+        configuration.speakerProfiles[0].hidden = false
+        pipeline.setSpeakerProfiles(configuration.speakerProfiles)
+        #expect(pipeline.segments.map(\.id) == [guest])
+        pipeline.pause()
+        #expect(pipeline.segments.map(\.id) == [guest])
+        #expect(pipeline.committedLineCount == 1)
+    }
+
     private struct SlowReader: SpeakerEmbedding {
         let reader = BlockingEmbedder()
         var embeddingLength: Int? { 3 }
@@ -201,6 +355,74 @@ struct HiddenVoiceLifecycleTests {
             if samples.first == 0.5 { return reader.embed(samples: samples, sampleRate: sampleRate) }
             return FakeEmbedder().embed(samples: samples, sampleRate: sampleRate)
         }
+    }
+
+    @Test("Unhiding or deleting a reader during the second match protects a pending final but keeps a guest",
+          arguments: [true, false], [true, false])
+    func editDuringSecondMatch(delete: Bool, reader: Bool) async throws {
+        let audio = FakeAudioCapturer()
+        let engine = FakeEngine()
+        let embedder = SlowReader()
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { _ in engine }, embedder: embedder,
+            recovery: .disabled, audioWatchdog: .disabled, now: { 1_000 }
+        )
+        defer {
+            embedder.reader.letGo()
+            pipeline.stop()
+        }
+        var configuration = settings
+        if !reader { configuration.speakerProfiles[0].embedding = [0, 1, 0] }
+        configuration.keywordAlerts = [KeywordAlert(phrase: "Dana")]
+        await pipeline.start(settings: configuration)
+        var presented = Set<UUID>()
+        var alerts: [UUID] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            presented.formUnion(pipeline?.segments.map(\.id) ?? [])
+        }
+        pipeline.onKeywordHits = { _, line in alerts.append(line.id) }
+
+        let id = UUID()
+        pipeline.handle(token: token(id, "Dana is coming"))
+        let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
+        audio.push(Array(repeating: 0.4, count: 24_000))
+        try #require(await eventually {
+            pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + 1
+        })
+        audio.push(Array(repeating: 0.5, count: 24_000))
+        try #require(await eventually { embedder.reader.state.started && engine.samplesSeen.count == 48_000 })
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: id, text: "Dana is coming tomorrow", isFinal: true, timestamp: 1_000,
+            speechStartSample: 0, speechEndSample: 48_000
+        ))
+        try #require(presented.isEmpty && alerts.isEmpty)
+        try #require(!embedder.reader.state.finished)
+        if delete {
+            configuration.speakerProfiles.removeAll()
+            pipeline.forgetSpeakerName("Reader")
+        } else {
+            configuration.speakerProfiles[0].hidden = false
+        }
+        pipeline.setSpeakerProfiles(configuration.speakerProfiles)
+        let expected: [UUID] = reader ? [] : [id]
+        #expect(pipeline.segments.map(\.id) == expected)
+        pipeline.pause()
+        let record = TranscriptSessionRecord.make(
+            from: pipeline.segments.filter { !pipeline.historyExcludedIDs.contains($0.id) },
+            speakerName: { _ in nil }, id: UUID(), startedAt: 1_000, endedAt: 1_003,
+            engine: .whisperKit, modelVariant: nil, inputName: nil
+        )
+        #expect(record.segments.map(\.id) == expected)
+        #expect(pipeline.committedLineCount == expected.count)
+
+        await pipeline.resume()
+        embedder.reader.letGo()
+        try #require(await eventually { embedder.reader.state.finished })
+        let next = UUID()
+        pipeline.handle(token: token(next, "Lunch is ready", final: true))
+        #expect(pipeline.segments.map(\.id) == expected + [next])
+        #expect(presented == Set(expected + [next]))
+        #expect(alerts == expected)
     }
 
     @Test("Speech queued before Clear cannot decide the next untimed line", arguments: [true, false])

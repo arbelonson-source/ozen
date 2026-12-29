@@ -19,8 +19,9 @@ class HiddenVoiceLifecycleTest {
         val shown = mutableListOf<String>()
         val reader = UUID.randomUUID()
 
+        val profile = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+
         suspend fun start() {
-            val profile = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
             pipeline.enroll(profile)
             pipeline.onCaptionsChanged = { shown.addAll(pipeline.segments.map { it.text }) }
             pipeline.start(AppSettings.default.apply { speakerProfiles = listOf(profile) })
@@ -49,9 +50,9 @@ class HiddenVoiceLifecycleTest {
             assertEquals(1, pending.size)
         }
 
-        fun bufferReaderSpeech() {
+        fun bufferSpeech(sample: Float) {
             val expected = pipeline.stats.speechChunks + 1
-            audio.push(FloatArray(8_000) { 0.5f })
+            audio.push(FloatArray(8_000) { sample })
             scope.testScheduler.runCurrent()
             assertEquals(expected, pipeline.stats.speechChunks)
             assertTrue(pending.isEmpty())
@@ -136,11 +137,37 @@ class HiddenVoiceLifecycleTest {
 
     @Test fun stopDoesNotPublishTheReaderWithSpeechStillBuffered() = listening {
         beginReader()
-        bufferReaderSpeech()
+        bufferSpeech(0.5f)
         pipeline.stop()
         assertHidden()
         finishVoices()
         assertHidden()
+    }
+
+    @Test fun unhidingWithSpeechStillBufferedKeepsOnlyTheGuestDraft() = editWhileBuffered(delete = false)
+
+    @Test fun deletingWithSpeechStillBufferedKeepsOnlyTheGuestDraft() = editWhileBuffered(delete = true)
+
+    private fun editWhileBuffered(delete: Boolean) {
+        for (isReader in listOf(false, true)) for (stop in listOf(false, true)) listening {
+            val text = "Reading aloud"
+            val sample = if (isReader) 0.5f else -0.5f
+            words(reader, text)
+            queue(sample)
+            finishVoices()
+            bufferSpeech(sample)
+            assertEquals(setOf(reader), pipeline.pendingLineIDs())
+            assertHidden()
+
+            pipeline.setSpeakerProfiles(if (delete) emptyList() else listOf(profile.copy(hidden = false)))
+            if (isReader) assertHidden()
+            if (stop) pipeline.stop() else pipeline.pause()
+            finishVoices()
+            if (isReader) assertHidden() else {
+                assertEquals(CaptionStabilizer.markingCutOff(text), pipeline.segments.single().text)
+                assertEquals(1, pipeline.committedLineCount)
+            }
+        }
     }
 
     @Test fun anUnclaimedGuestBeforeAnInterruptionCannotExposeTheReader() = listening {
@@ -195,6 +222,44 @@ class HiddenVoiceLifecycleTest {
         pipeline.pause()
 
         val expected = if (visible) listOf(original, CaptionStabilizer.markingCutOff(prefix)) else listOf(original)
+        assertEquals(expected, pipeline.segments.map { it.text })
+        assertEquals(expected.toSet(), shown.toSet())
+        assertEquals(expected.size, pipeline.committedLineCount)
+    }
+
+    @Test fun revealingTheReaderDuringTheSecondMatchKeepsEarlierWordsPrivate() =
+        revealDuringMatch(isReader = true)
+
+    @Test fun revealingTheReaderDuringAGuestMatchKeepsTheGuestVisible() =
+        revealDuringMatch(isReader = false)
+
+    @Test fun deletingTheReaderDuringTheSecondMatchKeepsEarlierWordsPrivate() =
+        revealDuringMatch(isReader = true, delete = true)
+
+    @Test fun deletingTheReaderDuringAGuestMatchKeepsTheGuestVisible() =
+        revealDuringMatch(isReader = false, delete = true)
+
+    private fun revealDuringMatch(isReader: Boolean, delete: Boolean = false) = listening {
+        val sample = if (isReader) 0.5f else -0.5f
+        val text = "Reading aloud again"
+        words(reader, "Reading aloud")
+        queue(sample)
+        finishVoices()
+        queue(sample)
+        emit(TranscriptToken(reader, text, true, scope.virtualNow(), speechStartSample = 0, speechEndSample = 48_000))
+        assertEquals(setOf(reader), pipeline.pendingLineIDs())
+        assertHidden()
+
+        pipeline.setSpeakerProfiles(if (delete) emptyList() else listOf(profile.copy(hidden = false)))
+        if (isReader) assertHidden()
+        pipeline.pause()
+        finishVoices()
+        if (isReader) assertHidden() else assertEquals(text, pipeline.segments.single().text)
+
+        pipeline.resume()
+        val reply = "Lunch is ready"
+        words(UUID.randomUUID(), reply, final = true)
+        val expected = if (isReader) listOf(reply) else listOf(text, reply)
         assertEquals(expected, pipeline.segments.map { it.text })
         assertEquals(expected.toSet(), shown.toSet())
         assertEquals(expected.size, pipeline.committedLineCount)

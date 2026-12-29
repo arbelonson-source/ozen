@@ -1267,7 +1267,9 @@ final class OzenScreenshotUITests: XCTestCase {
                            "\(control.identifier) expected \(on ? "on" : "off"), got \(String(describing: control.value))")
         }
 
-        for reopened in [false, true] {
+        let visits = [(false, "saved-speakers-default"), (true, "saved-speakers-dana-hidden"),
+                      (false, "saved-speakers-dana-shown-again")]
+        for (index, (hidden, picture)) in visits.enumerated() {
             openSettings(app, "saved speakers")
             let rows = names.map { name in
                 app.descendants(matching: .any).matching(identifier: "hideSpeakerToggle-\(name)").firstMatch
@@ -1298,13 +1300,13 @@ final class OzenScreenshotUITests: XCTestCase {
                 return control
             }
             XCTAssertFalse(rows[0].label.contains("Abrahami"))
-            check(controls[0], on: reopened)
+            check(controls[0], on: hidden)
             check(controls[1], on: false)
-            capture(app, name: reopened ? "saved-speakers-dana-hidden" : "saved-speakers-default")
-            if reopened { return }
+            capture(app, name: picture)
+            if index == visits.count - 1 { return }
 
             controls[0].tap()
-            check(controls[0], on: true)
+            check(controls[0], on: !hidden)
             check(controls[1], on: false)
             barControl(app, named: "Close").tap()
             XCTAssertTrue(form.waitForNonExistence(timeout: 10), "Settings did not close")
