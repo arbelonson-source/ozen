@@ -10,12 +10,14 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.DisplayPreferences.Theme
@@ -24,6 +26,8 @@ import com.arbelonson.ozen.core.KeywordAlert
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.UILanguage
+import com.arbelonson.ozen.core.WordFix
+import com.arbelonson.ozen.core.WordFixes
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -98,6 +102,62 @@ class ScreenReaderRecentScreensDeviceTest {
         compose.onNodeWithText("A word or name, e.g., grandma").performTextInput("medicine")
         compose.onNodeWithText("“medicine” is already in the list.")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun onlyANewSuggestionIsAnnouncedOnceInTheLanguageOfItsButton() {
+        var alerts by mutableStateOf(emptyList<KeywordAlert>())
+        val alreadyAdded = KeywordAlert(phrase = "סבתא")
+        var stored = listOf(alreadyAdded)
+        show {
+            ImportantWordsScreen(alerts, emptyList(), "he", UILanguage.Hebrew, emptyList(), onChange = { edit ->
+                alerts = edit(stored)
+                stored = edit(stored)
+            }, onClose = {})
+        }
+        compose.onNodeWithText("Add: Grandma").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(alreadyAdded), alerts)
+        assertTrue(announced.isEmpty())
+        compose.onNodeWithText("Add: Mom").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("סבתא", "אמא"), alerts.map { it.phrase })
+        assertEquals(stored, alerts)
+        assertEquals(listOf("Added: Mom"), announced.toList())
+    }
+
+    @Test
+    fun onlyAnAcceptedFixIsAnnouncedOnceWithoutReadingEitherWord() {
+        val full = (1..WordFixes.MAXIMUM_FIXES).map { WordFix("word$it", "Word number $it") }
+        var fixes by mutableStateOf(full.drop(1))
+        var stored = full
+        show {
+            WordFixesSection(fixes) { edit ->
+                fixes = edit(stored)
+                stored = edit(stored)
+            }
+        }
+        compose.onNode(hasSetTextAction() and hasText("Heard")).performTextInput("nassa")
+        compose.onNode(hasSetTextAction() and hasText("Written")).performTextInput("NASA")
+        compose.onNodeWithText("Add fix").performClick()
+        compose.waitForIdle()
+        assertEquals(full, fixes)
+        assertTrue(announced.isEmpty())
+        compose.runOnIdle {
+            stored = full.drop(1)
+            fixes = stored
+        }
+        compose.onNodeWithText("Add fix").performClick()
+        compose.waitForIdle()
+        assertEquals(WordFix("nassa", "NASA"), fixes.first())
+        assertEquals(stored, fixes)
+        assertEquals(listOf("Fix added"), announced.toList())
+
+        compose.onNode(hasSetTextAction() and hasText("Heard")).performTextInput("nassa")
+        compose.onNode(hasSetTextAction() and hasText("Written")).performTextInput("NASA")
+        compose.onNodeWithText("Add fix").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Fix added"), announced.toList())
     }
 
     @Test

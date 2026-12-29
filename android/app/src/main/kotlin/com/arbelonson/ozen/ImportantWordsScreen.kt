@@ -131,16 +131,19 @@ internal fun ImportantWordsScreen(
                 verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
             ) {
                 for (word in suggestions) {
+                    val label = AlertSuggestions.label(word, Localization.language)
                     OutlinedButton(
                         onClick = {
                             val id = UUID.randomUUID()
-                            onChange { ImportantWords.adding(word, it, id) }
+                            val watched = WatchedEdit<KeywordAlert> { ImportantWords.adding(word, it, id) }
+                            onChange(watched::apply)
+                            if (watched.accepted == true) ScreenReader.saidAdded(context, label)
                         },
                         modifier = Modifier.heightIn(min = OzenSpacing.MinTouch),
                         shape = MaterialTheme.shapes.medium,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = OzenSpacing.Unit),
                     ) {
-                        Text(tr("הוספה: %1", "Add: %1", listOf(AlertSuggestions.label(word, Localization.language))))
+                        Text(tr("הוספה: %1", "Add: %1", listOf(label)))
                     }
                 }
             }
