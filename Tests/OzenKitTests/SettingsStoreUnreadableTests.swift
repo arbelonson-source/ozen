@@ -230,6 +230,47 @@ struct SettingsStoreUnreadableTests {
         #expect(!store.isUnreadable)
     }
 
+    @Test("Only moving damaged settings aside raises a reset notice")
+    func remembersAReset() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("ozen-settings.json")
+        let store = SettingsStore(fileURL: url)
+        _ = store.load()
+        #expect(!store.wasReset)
+        try store.save(personal())
+        _ = store.load()
+        #expect(!store.wasReset)
+        try lock(url)
+        _ = store.load()
+        #expect(!store.wasReset)
+        try unlock(url)
+
+        try Data("{ not settings".utf8).write(to: url)
+        _ = store.load()
+        #expect(store.wasReset)
+        try store.save(personal())
+        _ = store.load()
+        #expect(store.wasReset)
+
+        let later = SettingsStore(fileURL: url)
+        _ = later.load()
+        #expect(FileManager.default.fileExists(atPath: later.damagedCopyURL.path))
+        #expect(!later.wasReset)
+
+        try FileManager.default.removeItem(at: later.damagedCopyURL)
+        try FileManager.default.createDirectory(at: later.damagedCopyURL, withIntermediateDirectories: false)
+        try Data("keep".utf8).write(to: later.damagedCopyURL.appendingPathComponent("sentinel"))
+        try Data("{ not settings".utf8).write(to: url)
+        let session = later.load()
+        #expect(!later.wasReset)
+        #expect(throws: SettingsFileUnreadable.self) { try later.save(session) }
+        #expect(!later.wasReset)
+        try FileManager.default.removeItem(at: later.damagedCopyURL)
+        _ = try later.saveTakingUp(session)
+        #expect(later.wasReset)
+    }
+
     @Test("while the file can't be read, the app counts as set up: no first-run guide over the captions, and no offer resting on the stand-in")
     func standInCountsAsSetUp() throws {
         let dir = try folder()

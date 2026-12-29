@@ -778,20 +778,21 @@ public struct SettingsStore: Sendable {
     /// can't be moved aside is treated the same way until it can be.
     public func load() -> AppSettings {
         standInBox.withLock { (state: inout StandInBox.State) -> AppSettings in
-            state = StandInBox.State()
+            state = StandInBox.State(wasReset: state.wasReset)
             switch read() {
             case .missing:
                 return .default
             case .unreadable:
-                state = StandInBox.State(settings: Self.unreadableStandIn, unreadable: true)
+                state = StandInBox.State(settings: Self.unreadableStandIn, unreadable: true, wasReset: state.wasReset)
                 return Self.unreadableStandIn
             case .read(let data):
                 if let settings = decoded(data) { return settings }
                 do {
                     try setAside()
+                    state.wasReset = true
                     return .default
                 } catch {
-                    state = StandInBox.State(settings: Self.unreadableStandIn, unreadable: true)
+                    state = StandInBox.State(settings: Self.unreadableStandIn, unreadable: true, wasReset: state.wasReset)
                     return Self.unreadableStandIn
                 }
             }
@@ -806,6 +807,12 @@ public struct SettingsStore: Sendable {
     /// It stays so until a later `save` or `load` finds the file readable.
     public var isUnreadable: Bool {
         standInBox.withLock { $0.unreadable }
+    }
+
+    /// Whether this store has moved a damaged file aside, at a `load` or a
+    /// later `save`. It stays so for as long as the store lives.
+    public var wasReset: Bool {
+        standInBox.withLock { $0.wasReset }
     }
 
     /// What stands in for a file that is there but can't be read: the
@@ -885,6 +892,7 @@ public struct SettingsStore: Sendable {
                     } else {
                         do {
                             try setAside()
+                            state.wasReset = true
                         } catch {
                             state.unreadable = true
                             throw SettingsFileUnreadable(underlying: error)
@@ -981,6 +989,8 @@ private final class StandInBox: @unchecked Sendable {
         /// The stand-in's answers a caller took up in place of the file's
         /// no (see `saveTakingUp`): written as no while the caller's stay.
         var keptNo: [WritableKeyPath<AppSettings, Bool>] = []
+        /// A damaged file was moved aside (see `wasReset`).
+        var wasReset = false
     }
 
     private let lock = NSLock()

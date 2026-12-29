@@ -3432,7 +3432,8 @@ public final class LiveCaptionViewModel {
         next.update(
             settingsFailed: settingsFailed,
             historyFailed: settings.saveHistory && historySaveFailure != nil,
-            settingsUnreadable: settingsStore.isUnreadable
+            settingsUnreadable: settingsStore.isUnreadable,
+            settingsWereReset: settingsStore.wasReset
         )
         // Only a real change redraws the caption screen.
         if next != savingTrouble { savingTrouble = next }

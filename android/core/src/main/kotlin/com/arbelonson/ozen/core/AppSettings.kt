@@ -935,6 +935,14 @@ class SettingsStore(private val file: File) {
         private set
 
     /**
+     * Whether this store has moved a damaged file aside, at a [load] or a
+     * later [save]. It stays so for as long as the store lives.
+     */
+    @Volatile
+    var wasReset: Boolean = false
+        private set
+
+    /**
      * The saved settings, or the defaults when there are none or the file
      * can't be read as settings at all. A damaged file is moved aside
      * first (see [damagedCopy]): the next save would otherwise write
@@ -959,6 +967,7 @@ class SettingsStore(private val file: File) {
         decoded(data)?.let { return it }
         return try {
             setAside()
+            wasReset = true
             AppSettings.default
         } catch (_: Exception) {
             standInForUnreadable()
@@ -1075,6 +1084,7 @@ class SettingsStore(private val file: File) {
                 if (saved == null) {
                     try {
                         setAside()
+                        wasReset = true
                     } catch (error: Exception) {
                         isUnreadable = true
                         throw SettingsFileUnreadableException(error)

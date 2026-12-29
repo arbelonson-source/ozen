@@ -207,6 +207,44 @@ class SettingsStoreUnreadableTest {
     }
 
     @Test
+    fun `Only moving damaged settings aside raises a reset notice`() {
+        val store = SettingsStore(file)
+        store.load()
+        assertFalse(store.wasReset)
+        store.save(personal())
+        store.load()
+        assertFalse(store.wasReset)
+        lock()
+        store.load()
+        assertFalse(store.wasReset)
+        unlock()
+
+        file.writeText("{ not settings")
+        store.load()
+        assertTrue(store.wasReset)
+        store.save(personal())
+        store.load()
+        assertTrue(store.wasReset)
+
+        val later = SettingsStore(file)
+        later.load()
+        assertTrue(later.damagedCopy.exists())
+        assertFalse(later.wasReset)
+
+        assertTrue(later.damagedCopy.delete())
+        assertTrue(later.damagedCopy.mkdir())
+        File(later.damagedCopy, "sentinel").writeText("keep")
+        file.writeText("{ not settings")
+        val session = later.load()
+        assertFalse(later.wasReset)
+        assertFailsWith<SettingsFileUnreadableException> { later.save(session) }
+        assertFalse(later.wasReset)
+        assertTrue(later.damagedCopy.deleteRecursively())
+        later.saveTakingUp(session)
+        assertTrue(later.wasReset)
+    }
+
+    @Test
     fun `while the file can't be read, the app counts as set up - no first-run guide over the captions, and no offer resting on the stand-in`() {
         SettingsStore(file).save(personal())
         lock()

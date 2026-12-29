@@ -159,6 +159,51 @@ class SavingTroubleNoticeTest {
     }
 
     @Test
+    fun `Dismissing a settings reset keeps later saving alerts visible`() {
+        Localization.withLanguage(UILanguage.English) {
+            val notice = SavingTroubleNotice()
+            notice.update(settingsFailed = false, historyFailed = false, settingsWereReset = true)
+            assertTrue(notice.shouldShow)
+            assertFalse(notice.isFailing)
+            assertEquals("Settings were reset", notice.shownTitle)
+            assertEquals(
+                "Ozen couldn’t open your saved settings. Check voices and alerts. Hidden voices may appear in captions again.",
+                notice.shownDetail,
+            )
+
+            notice.update(settingsFailed = true, historyFailed = false, settingsWereReset = true)
+            assertEquals(SavingTroubleNotice.title, notice.shownTitle)
+            assertEquals(SavingTroubleNotice.detail, notice.shownDetail)
+            notice.update(settingsFailed = false, historyFailed = false, settingsUnreadable = true, settingsWereReset = true)
+            assertEquals(SavingTroubleNotice.unreadableSettingsTitle, notice.shownTitle)
+            assertEquals(SavingTroubleNotice.unreadableSettingsDetail, notice.shownDetail)
+            notice.dismiss()
+            assertFalse(notice.shouldShow)
+
+            notice.update(settingsFailed = false, historyFailed = false, settingsWereReset = true)
+            assertTrue(notice.shouldShow)
+            assertEquals(SavingTroubleNotice.resetTitle, notice.shownTitle)
+            notice.dismiss()
+            assertFalse(notice.shouldShow)
+            notice.update(settingsFailed = false, historyFailed = false, settingsSavesThatWorked = 1, settingsWereReset = true)
+            assertFalse(notice.shouldShow)
+
+            notice.update(settingsFailed = true, historyFailed = false, settingsSavesThatWorked = 1, settingsWereReset = true)
+            assertTrue(notice.shouldShow)
+            assertEquals(SavingTroubleNotice.title, notice.shownTitle)
+            notice.update(settingsFailed = false, historyFailed = false, settingsSavesThatWorked = 2, settingsWereReset = true)
+            assertFalse(notice.shouldShow)
+        }
+        Localization.withLanguage(UILanguage.Hebrew) {
+            assertEquals("ההגדרות אופסו", SavingTroubleNotice.resetTitle)
+            assertEquals(
+                "לא ניתן היה לפתוח את ההגדרות השמורות. כדאי לבדוק את הקולות וההתראות. ייתכן ששוב יופיעו כתוביות של קולות שהוסתרו.",
+                SavingTroubleNotice.resetDetail,
+            )
+        }
+    }
+
+    @Test
     fun `the reason for settings that can't be read is said in Hebrew too`() {
         Localization.withLanguage(UILanguage.Hebrew) {
             assertTrue(SavingTroubleNotice.unreadableSettingsDetail.contains("לקרוא"))

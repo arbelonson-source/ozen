@@ -956,7 +956,7 @@ class CaptionSession(
         started.speakerProfiles.forEach(pipeline::enroll)
         pipeline.setSpeakerProfiles(started.speakerProfiles)
         note("APP STARTED: ${appVersion()} Android ${Build.VERSION.RELEASE} engine ${started.engine.rawValue} model ${started.modelDescription(started.engine) ?: "-"} ${deviceState()}")
-        scope.launch { combine(settings.current, settings.saveFailed, settings.settingsUnreadable, settings.savesThatWorked) { _, _, _, _ -> }.collect { refreshSavingTrouble() } }
+        scope.launch { combine(settings.current, settings.saveFailed, settings.settingsUnreadable, settings.savesThatWorked, settings.settingsWereReset) { _, _, _, _, _ -> }.collect { refreshSavingTrouble() } }
         scope.launch { settings.takenUp.collect(::settingsTakenUp) }
         scope.launch {
             settings.current.map { it.flashCameraLight }.distinctUntilChanged().collect { on ->
@@ -1925,8 +1925,9 @@ class CaptionSession(
             historyFailed = settings.current.value.saveHistory && conversations.lastSaveFailure != null,
             settingsUnreadable = settings.settingsUnreadable.value,
             settingsSavesThatWorked = settings.savesThatWorked.value,
+            settingsWereReset = settings.settingsWereReset.value,
         )
-        CaptionState.savingTrouble(savingTrouble.shouldShow, savingTrouble.settingsUnreadable, savingTrouble.onlyUnreadable)
+        CaptionState.savingTrouble(savingTrouble.shouldShow, savingTrouble.settingsUnreadable, savingTrouble.onlyUnreadable, savingTrouble.showsReset)
     }
 
     /** What was said since the last autosave is written first, so a conversation opened from the captions has every line. */
