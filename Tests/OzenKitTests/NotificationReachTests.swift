@@ -20,7 +20,8 @@ struct NotificationReachTests {
             ("allowed, but no banners and no lock screen", setup(.authorized, banners: false, lockScreen: false), .hidden, false),
             ("allowed, only Notification Center", setup(.authorized, banners: false, lockScreen: false, center: true, sound: true), .hidden, false),
             ("allowed, nothing shown at all", setup(.authorized, banners: false, lockScreen: false, center: false, sound: false), .hidden, false),
-            ("banners on, lock screen off", setup(.authorized, lockScreen: false), .full, true),
+            ("banners on, lock screen off", setup(.authorized, lockScreen: false), .unlockedOnly, true),
+            ("quiet banners only", setup(.authorized, lockScreen: false, sound: false), .quietUnlockedOnly, true),
             ("lock screen on, banners off", setup(.authorized, banners: false), .full, true),
             ("shown, but no sound", setup(.authorized, sound: false), .quiet, true),
             ("provisional, delivered quietly", setup(.provisional, banners: false, lockScreen: false, sound: false), .provisional, false),
@@ -31,6 +32,22 @@ struct NotificationReachTests {
         for (label, input, reach, allowed) in rows {
             #expect(NotificationReach(input) == reach, "\(label)")
             #expect(NotificationReach(input).allowed == allowed, "\(label) allowed")
+        }
+    }
+
+    @Test("banners still work, but they do not make alerts visible on the Lock Screen")
+    func bannersWhileUnlocked() {
+        Localization.$override.withValue(.english) {
+            for sound in [true, false] {
+                let reach = NotificationReach(setup(.authorized, lockScreen: false, sound: sound))
+                #expect(reach.allowed == true)
+                #expect(reach.limitedDelivery)
+                #expect(OnboardingNotificationAdvice.message(reach).contains("Lock Screen"))
+                #expect(AwayAlertsNotice.detail(for: reach).contains("Lock Screen"))
+                #expect(NotificationReachText.summary(reach, working: true).contains("Lock Screen"))
+                #expect(NotificationReachText.summary(reach, working: false).contains("Last one failed"))
+                if !sound { #expect(AwayAlertsNotice.detail(for: reach).contains("quietly")) }
+            }
         }
     }
 

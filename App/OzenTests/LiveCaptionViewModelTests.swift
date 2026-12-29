@@ -2192,9 +2192,13 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         reach = .full
         viewModel.refreshNotificationsAllowed()
         #expect(await eventually { !viewModel.showsAwayAlertsWarning })
-        reach = .quiet
-        viewModel.refreshNotificationsAllowed()
-        #expect(await eventually { viewModel.showsAwayAlertsWarning })
+        for limited in [NotificationReach.unlockedOnly, .quietUnlockedOnly, .quiet] {
+            reach = limited
+            viewModel.refreshNotificationsAllowed()
+            #expect(await eventually { viewModel.notificationReach == limited })
+            #expect(viewModel.showsAwayAlertsWarning)
+            #expect(!viewModel.awayAlertsBlocked)
+        }
         #expect(viewModel.claimAwayAlertsWarningAnnouncement())
         viewModel.notifyWhenInBackground = false
         #expect(!viewModel.showsAwayAlertsWarning)
