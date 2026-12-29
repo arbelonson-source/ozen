@@ -833,9 +833,40 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
     /// written, which comes again at every word, isn't taken apart at all.
     private var hasEnabledAlert: Bool { alerts.contains(where: \.isEnabled) }
 
+    // Keep a pause on the word before it. Only letters on both sides
+    // make a break, leaving numbers and single dots in abbreviations alone.
+    fileprivate static func followsPause(_ text: String, at index: String.Index) -> Bool {
+        guard index > text.startIndex else { return false }
+        var start = text.index(before: index)
+        switch text[start] {
+        case ",", "\u{060C}", "…": break
+        case ".":
+            guard text[index] != "." else { return false }
+            while start > text.startIndex && text[text.index(before: start)] == "." {
+                text.formIndex(before: &start)
+            }
+            guard text.distance(from: start, to: index) >= 3 else { return false }
+        default: return false
+        }
+        return start > text.startIndex && text[text.index(before: start)].isLetter && text[index].isLetter
+    }
+
+    private static func captionWords(_ text: String) -> [Substring] {
+        let line = HebrewText.separatingJoiners(HebrewText.removingDirectionMarks(text))
+        var words: [Substring] = []
+        for raw in line.split(whereSeparator: \.isWhitespace) {
+            var start = raw.startIndex
+            for index in raw.indices.dropFirst() where followsPause(line, at: index) {
+                words.append(line[start..<index])
+                start = index
+            }
+            words.append(line[start..<raw.endIndex])
+        }
+        return words
+    }
+
     static func droppingCutOffWord(_ text: String) -> String {
-        var words = HebrewText.separatingJoiners(HebrewText.removingDirectionMarks(text))
-            .split(whereSeparator: { $0.isWhitespace })
+        var words = captionWords(text)
         guard let last = words.last, last.hasSuffix("...") || last.hasSuffix("…") else { return text }
         while let word = words.last, HebrewText.normalize(String(word)).isEmpty { words.removeLast() }
         if !words.isEmpty { words.removeLast() }
@@ -847,10 +878,9 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
     /// and "savta" written as "sav", a mark and "ta" stayed silent.
     public func matches(in text: String) -> [KeywordMatch] {
         guard hasEnabledAlert else { return [] }
-        let captionRaw = HebrewText.separatingJoiners(HebrewText.removingDirectionMarks(text))
-            .split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let captionRaw = Self.captionWords(text)
         var plans: [ExactText: Plan] = [:]
-        return matching(captionRaw.map { CaptionWord(raw: $0) }) { phrase in
+        return matching(captionRaw.map { CaptionWord(raw: String($0)) }) { phrase in
             if let plan = plans[ExactText(phrase)] { return plan }
             let plan = Plan(phrase: phrase)
             plans[ExactText(phrase)] = plan
@@ -885,7 +915,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
         let raw: String
         let normalized: String
         let trimmed: String
-        let endsSentence: Bool
+        let blocksNameJoin: Bool
         /// Read with `HebrewText.normalize`, as `droppingCutOffWord` reads
         /// the words after a cut-off one.
         private(set) lazy var isBlank: Bool = HebrewText.normalize(raw).isEmpty
@@ -896,7 +926,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
             normalized = HebrewText.normalizeCaptionWord(raw)
             trimmed = KeywordAlertMatcher.trimmingEdgePunctuation(raw)
             let last = raw.last { !"\"'”’»›)]}\u{05F3}\u{05F4}".contains($0) }
-            endsSentence = last.map { ".!?\u{2026}".contains($0) } ?? false
+            blocksNameJoin = last.map { ".!?\u{2026},\u{060C}".contains($0) } ?? false
         }
 
         func reading(for phrase: String, _ plan: Plan, language: String) -> Reading {
@@ -963,7 +993,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
     }
 
     /// The matches among `caption`, the line's words split at spaces and
-    /// word joiners, with direction marks taken out.
+    /// word joiners or pauses, with direction marks taken out.
     func matching(_ caption: [CaptionWord], plan planFor: (String) -> Plan) -> [KeywordMatch] {
         // One entry per caption word, even one of pure punctuation that
         // normalizes to the empty string, so a word's index always means
@@ -1050,7 +1080,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
                     guard !word.normalized.isEmpty, !next.normalized.isEmpty,
                           !HebrewText.wordsThatTakeNoName.contains(word.normalized),
                           !HebrewText.wordsThatNeverEndAName.contains(next.normalized),
-                          !caption[index].endsSentence,
+                          !caption[index].blocksNameJoin,
                           word.gluesWith(next) else { continue }
                     let matchedText = caption[index].trimmed + " " + caption[index + 1].trimmed
                     let match = KeywordMatch(alertID: alert.id, phrase: alert.phrase, matchedText: matchedText, wordIndex: index)
@@ -1216,7 +1246,12 @@ final class KeywordAlertReader {
                 start = nil
             } else {
                 for scalar in scalars.dropFirst() where HebrewText.wordJoiners.contains(scalar) { return nil }
-                if start == nil { start = index }
+                if let from = start, KeywordAlertMatcher.followsPause(text, at: index) {
+                    words.append(word(text, from..<index, at: words.count))
+                    start = index
+                } else if start == nil {
+                    start = index
+                }
             }
             index = next
         }
