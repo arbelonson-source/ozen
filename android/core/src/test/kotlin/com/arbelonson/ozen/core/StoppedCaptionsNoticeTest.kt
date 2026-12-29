@@ -116,10 +116,10 @@ class StoppedCaptionsNoticeTest {
 
     @Test
     fun `sound alerts alone, which leave the phase idle or paused, are told about when another app or a stuck call has the microphone`() {
-        assertEquals(StoppedCaptionsNotice.Cause.OtherAppHasMicrophone, cause(PipelinePhase.Idle, interrupted = true, soundsOnly = true))
-        assertEquals(StoppedCaptionsNotice.Cause.OtherAppHasMicrophone, cause(PipelinePhase.Paused, interrupted = true, soundsOnly = true))
+        assertEquals(StoppedCaptionsNotice.Cause.SoundAlertsPausedByAnotherApp, cause(PipelinePhase.Idle, interrupted = true, soundsOnly = true))
+        assertEquals(StoppedCaptionsNotice.Cause.SoundAlertsPausedByAnotherApp, cause(PipelinePhase.Paused, interrupted = true, soundsOnly = true))
         assertNull(cause(PipelinePhase.Idle, interrupted = true, byCall = true, soundsOnly = true))
-        assertEquals(StoppedCaptionsNotice.Cause.CallEnded, cause(PipelinePhase.Idle, interrupted = true, byCall = true, callEnded = true, soundsOnly = true))
+        assertEquals(StoppedCaptionsNotice.Cause.SoundAlertsStoppedAfterCall, cause(PipelinePhase.Idle, interrupted = true, byCall = true, callEnded = true, soundsOnly = true))
         assertNull(cause(PipelinePhase.Idle, interrupted = true))
     }
 

@@ -29,6 +29,8 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         case callEnded
         /// Something other than a call has the microphone.
         case otherAppHasMicrophone
+        case soundAlertsPausedByAnotherApp
+        case soundAlertsStoppedAfterCall
         /// Sound alerts are on, but the classifier keeps failing.
         case soundAlertsNotWorking
         case soundAlertsMicrophoneSilent
@@ -160,8 +162,9 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
             // A failure during the call is retried once the call gives the
             // microphone back, so what matters is only whether it did.
             guard phase.isListening || phase.failure != nil || soundsOnlyChosen else { return nil }
-            if callEndedDuringInterruption { return .callEnded }
-            return interruptedByCall ? nil : .otherAppHasMicrophone
+            if callEndedDuringInterruption { return soundsOnlyChosen ? .soundAlertsStoppedAfterCall : .callEnded }
+            if interruptedByCall { return nil }
+            return soundsOnlyChosen ? .soundAlertsPausedByAnotherApp : .otherAppHasMicrophone
         }
         if soundsOnlyStopped { return .soundAlertsStopped }
         let warning: Cause = soundAlertsMicrophoneSilent ? .soundAlertsMicrophoneSilent : .soundAlertsNotWorking
@@ -268,7 +271,7 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
     }
 
     private static func isDelayed(_ cause: Cause) -> Bool {
-        cause == .otherAppHasMicrophone || cause.isSoundWarning || cause.isMicrophoneRetry
+        cause == .otherAppHasMicrophone || cause == .soundAlertsPausedByAnotherApp || cause.isSoundWarning || cause.isMicrophoneRetry
     }
 
     /// The minute of sound alerts not working is counted over the last
@@ -359,7 +362,8 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         case .soundAlertsNotWorking, .soundAlertsMicrophoneSilent: return soundAlertsNotWorkingTitle
         case .failed(let failure, _) where failure.soundsOnlyRetry != nil:
             fallthrough
-        case .soundAlertsStopped: return tr("ההתראות על צלילים נעצרו", "Sound alerts stopped")
+        case .soundAlertsStopped, .soundAlertsStoppedAfterCall: return tr("ההתראות על צלילים נעצרו", "Sound alerts stopped")
+        case .soundAlertsPausedByAnotherApp: return tr("ההתראות על צלילים מושהות", "Sound alerts paused")
         case .otherAppHasMicrophone: return tr("הכתוביות מושהות", "Captions paused")
         default: return tr("הכתוביות נעצרו", "Captions stopped")
         }
@@ -374,6 +378,16 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
             return tr(
                 "המיקרופון הפסיק לפעול ולא חזר. פתחו את אוזן כדי להפעיל שוב את ההתראות על צלילים.",
                 "The microphone stopped and didn’t come back. Open Ozen to turn sound alerts on again."
+            )
+        case .soundAlertsPausedByAnotherApp:
+            return tr(
+                "אפליקציה אחרת משתמשת במיקרופון. פתחו את אוזן כדי לחדש את ההתראות על צלילים.",
+                "Another app is using the microphone. Open Ozen to resume sound alerts."
+            )
+        case .soundAlertsStoppedAfterCall:
+            return tr(
+                "ההתראות על צלילים לא חזרו אחרי השיחה. פתחו את אוזן כדי להמשיך.",
+                "Sound alerts didn’t resume after the call. Open Ozen to continue."
             )
         case .otherAppHasMicrophone:
             return tr(

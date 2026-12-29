@@ -2567,13 +2567,15 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
     private func makeViewModel(
         phone: Phone,
         engine: FakeEngine = FakeEngine(),
-        recovery: AutoRecoveryPolicy = .disabled
+        recovery: AutoRecoveryPolicy = .disabled,
+        soundDetector: FakeSoundDetector? = nil
     ) -> LiveCaptionViewModel {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-stopped-\(UUID())", isDirectory: true)
         let pipeline = CaptionPipeline(
             audio: FakeAudioCapturer(),
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
+            soundDetector: soundDetector,
             recovery: recovery,
             audioWatchdog: .disabled
         )
@@ -2878,6 +2880,49 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         #expect(await eventually { viewModel.isInterruptedBySystem == false })
         #expect(phone.posted.count == 1)
         #expect(phone.withdrawn == [StoppedCaptionsNotice.identifier])
+    }
+
+    @Test("sounds only waiting for a call is named in the stuck notice, unless sound alerts were turned off", .timeLimit(.minutes(1)), arguments: [true, false])
+    func tellsWhenWaitingSoundsAreStuck(alertsEnabled: Bool) async throws {
+        let phone = Phone(reclaimAnswer: false)
+        let viewModel = makeViewModel(phone: phone, soundDetector: FakeSoundDetector())
+        defer { viewModel.pipeline.stop() }
+        viewModel.soundAlertPreferences.isEnabled = true
+        viewModel.notifyWhenInBackground = true
+        await viewModel.start()
+        viewModel.sceneActivityChanged(isActive: true)
+        viewModel.systemInterruptionChanged(began: true)
+        viewModel.phoneCallsChanged(inProgress: true)
+        await viewModel.listenForSoundsOnly()
+        try #require(viewModel.pipeline.soundsOnlyWaitsForCall && viewModel.phase.isListening)
+        viewModel.soundAlertPreferences.isEnabled = alertsEnabled
+        viewModel.sceneActivityChanged(isActive: false)
+        #expect(phone.posted.isEmpty)
+        #expect(phone.scheduled.isEmpty)
+
+        viewModel.phoneCallsChanged(inProgress: false)
+        await viewModel.finishReclaimAfterCall()
+
+        let cause: StoppedCaptionsNotice.Cause = alertsEnabled ? .soundAlertsStoppedAfterCall : .callEnded
+        #expect(phone.posted == [StoppedCaptionsNotice.content(for: cause)])
+    }
+
+    @Test("another app holding the microphone while sounds only waits is told as sound alerts paused", arguments: [false, true])
+    func otherAppWhileSoundsWait(captionsRunning: Bool) async throws {
+        let phone = Phone(reclaimAnswer: false)
+        let viewModel = makeViewModel(phone: phone, soundDetector: FakeSoundDetector())
+        defer { viewModel.pipeline.stop() }
+        viewModel.soundAlertPreferences.isEnabled = true
+        viewModel.notifyWhenInBackground = true
+        if captionsRunning { await viewModel.start() }
+        viewModel.sceneActivityChanged(isActive: true)
+        viewModel.systemInterruptionChanged(began: true)
+        await viewModel.listenForSoundsOnly()
+        try #require(viewModel.pipeline.soundsOnlyWaitsForCall)
+        viewModel.sceneActivityChanged(isActive: false)
+
+        #expect(phone.scheduled.map(\.content) == [StoppedCaptionsNotice.content(for: .soundAlertsPausedByAnotherApp)])
+        #expect(phone.posted.isEmpty)
     }
 
     @Test("another app taking the microphone with the phone put away schedules one notice for a minute later, and the microphone coming back cancels it")
