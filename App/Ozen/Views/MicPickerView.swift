@@ -10,11 +10,7 @@ struct MicPickerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorSchemeContrast) private var contrast
-    /// The microphone last tapped; the warning follows whether the phone
-    /// is recording from it (see `MicSwitchCheck`).
-    @State private var tapped: AudioInputDescriptor?
-    @State private var tapNumber = 0
-    @State private var settleAt = ContinuousClock.now
+    @State private var attempt = SwitchAttempt()
     @State private var settled: SwitchCheck?
 
     var microphoneActive: Bool {
@@ -24,16 +20,40 @@ struct MicPickerView: View {
     struct SwitchCheck: Equatable {
         let tapNumber: Int
         let selectedUID: String?
-        let message: String
+        let message: String?
 
         func warning(ifCurrent current: Self?) -> String? {
             self == current ? message : nil
         }
     }
 
+    struct SwitchAttempt {
+        private var tapped: AudioInputDescriptor?
+        private var tapNumber = 0
+        private(set) var settleAt = ContinuousClock.now
+
+        mutating func tap(_ input: AudioInputDescriptor, now: ContinuousClock.Instant = .now) {
+            tapNumber += 1
+            settleAt = now + .seconds(RoutedElsewhere.settleSeconds)
+            tapped = input
+        }
+
+        // A matching check mark can be provisional until Bluetooth finishes connecting.
+        func check(selected: AudioInputDescriptor?, selectedUID: String?, listening: Bool) -> SwitchCheck? {
+            guard let tapped else { return nil }
+            let message = MicPickerView.warning(tapped: tapped, selected: selected, listening: listening)
+            return SwitchCheck(tapNumber: tapNumber, selectedUID: selectedUID, message: message)
+        }
+
+        mutating func settle(_ check: SwitchCheck, now: ContinuousClock.Instant = .now) -> String? {
+            guard tapped != nil, check.tapNumber == tapNumber, now >= settleAt else { return nil }
+            if check.message == nil { tapped = nil }
+            return check.message
+        }
+    }
+
     private var switchCheck: SwitchCheck? {
-        guard let message = Self.warning(tapped: tapped, selected: viewModel.selectedInput, listening: microphoneActive) else { return nil }
-        return SwitchCheck(tapNumber: tapNumber, selectedUID: viewModel.selectedInputUID, message: message)
+        attempt.check(selected: viewModel.selectedInput, selectedUID: viewModel.selectedInputUID, listening: microphoneActive)
     }
 
     static func warning(tapped: AudioInputDescriptor?, selected: AudioInputDescriptor?, listening: Bool) -> String? {
@@ -105,11 +125,11 @@ struct MicPickerView: View {
             .task(id: check) {
                 settled = nil
                 guard let check else { return }
-                do { try await Task.sleep(until: settleAt, clock: .continuous) } catch { return }
+                do { try await Task.sleep(until: attempt.settleAt, clock: .continuous) } catch { return }
                 guard !Task.isCancelled, check == switchCheck else { return }
                 // The route callback and this timer can arrive together.
                 if microphoneActive { viewModel.refreshInputs() }
-                guard let warning = check.warning(ifCurrent: switchCheck) else { return }
+                guard check == switchCheck, let warning = attempt.settle(check) else { return }
                 settled = check
                 Announcement.post(warning)
             }
@@ -135,9 +155,7 @@ struct MicPickerView: View {
         let isSelected = input.uid == viewModel.selectedInputUID
         return VStack(alignment: .leading, spacing: 12) {
             Button {
-                tapNumber += 1
-                settleAt = .now + .seconds(RoutedElsewhere.settleSeconds)
-                tapped = input
+                attempt.tap(input)
                 viewModel.selectInput(uid: input.uid)
             } label: {
                 InputRow(input: input, isSelected: isSelected)
