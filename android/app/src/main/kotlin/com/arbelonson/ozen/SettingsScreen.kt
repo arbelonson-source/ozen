@@ -84,6 +84,8 @@ import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.ui.BesideOrUnder
 import com.arbelonson.ozen.ui.Chevron
 import com.arbelonson.ozen.ui.DialogText
+import com.arbelonson.ozen.ui.LocalOzenHighContrast
+import com.arbelonson.ozen.ui.OzenColors
 import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.OzenSlider
 import com.arbelonson.ozen.ui.OzenTopBar
@@ -2168,13 +2170,15 @@ internal fun Caution(text: String) {
     Text(text, color = cautionOrange())
 }
 
-// On a white screen these give way to the iPhone's deeper shades of the
-// same hues, which stay above 5:1 there; the light ones fall to about 2:1.
+// Use a deeper green on light screens to keep the saved status legible.
 @Composable
 internal fun savedGreen() = if (onLightScreen()) Color(red = 0f, green = 0.45f, blue = 0.15f) else Color(0xFF81C784)
 
 @Composable
-internal fun cautionOrange() = if (onLightScreen()) Color(red = 0.7f, green = 0.3f, blue = 0f) else Color(0xFFFFB74D)
+internal fun cautionOrange(): Color {
+    val dark = !onLightScreen()
+    return if (LocalOzenHighContrast.current) OzenColors.onWarningContainer(dark) else OzenColors.statusWarn(dark)
+}
 
 @Composable
 internal fun onLightScreen() = MaterialTheme.colorScheme.background.luminance() > 0.5f

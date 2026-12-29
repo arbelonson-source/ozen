@@ -95,6 +95,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -104,6 +105,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -1358,7 +1360,7 @@ private fun CaptionScreen(
     }
     // Asked again at every word and every second, the screen composed
     // again only when the answer changes.
-    val autoHide = display.autoHideControls
+    val autoHide = display.autoHideControls && LocalInputModeManager.current.inputMode != InputMode.Keyboard
     val pointerAccess = pointerAccessOn()
     val hidden by remember(screen, autoHide, talkBack, pointerAccess) {
         derivedStateOf {
