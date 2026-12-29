@@ -53,6 +53,33 @@ class SettingsStoreUnreadableTest {
     }
 
     @Test
+    fun `a blocked recovery preserves the damaged settings and retries on save`() {
+        val original = "{ not settings".toByteArray()
+        file.writeBytes(original)
+        val store = SettingsStore(file)
+        assertTrue(store.damagedCopy.mkdir())
+        val sentinel = File(store.damagedCopy, "sentinel").apply { writeText("keep") }
+
+        val session = store.load().copy()
+        assertTrue(store.isUnreadable)
+        assertContentEquals(original, file.readBytes())
+        assertEquals("keep", sentinel.readText())
+
+        session.speechRate = 0.5f
+        assertFailsWith<SettingsFileUnreadableException> { store.save(session) }
+        assertFailsWith<SettingsFileUnreadableException> { store.saveTakingUp(session) }
+        assertTrue(store.isUnreadable)
+        assertContentEquals(original, file.readBytes())
+        assertEquals("keep", sentinel.readText())
+
+        assertTrue(store.damagedCopy.deleteRecursively())
+        store.save(session)
+        assertFalse(store.isUnreadable)
+        assertContentEquals(original, store.damagedCopy.readBytes())
+        assertEquals(0.5f, SettingsStore(file).load().speechRate)
+    }
+
+    @Test
     fun `changes made while the file couldn't be read join it once it can, and the saved voices, names and fixes stay`() {
         SettingsStore(file).save(personal())
         lock()

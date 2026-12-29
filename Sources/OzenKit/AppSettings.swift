@@ -774,7 +774,8 @@ public struct SettingsStore: Sendable {
     /// A file that is there but can't be read right now (a read error, or
     /// iOS keeping it locked until the first unlock after a restart) isn't
     /// damaged and stays where it is: `unreadableStandIn` only stands in
-    /// for it, and `save` never writes that over it.
+    /// for it, and `save` never writes that over it. A damaged file that
+    /// can't be moved aside is treated the same way until it can be.
     public func load() -> AppSettings {
         standInBox.withLock { (state: inout StandInBox.State) -> AppSettings in
             state = StandInBox.State()
@@ -786,8 +787,13 @@ public struct SettingsStore: Sendable {
                 return Self.unreadableStandIn
             case .read(let data):
                 if let settings = decoded(data) { return settings }
-                setAside()
-                return .default
+                do {
+                    try setAside()
+                    return .default
+                } catch {
+                    state = StandInBox.State(settings: Self.unreadableStandIn, unreadable: true)
+                    return Self.unreadableStandIn
+                }
             }
         }
     }
@@ -795,7 +801,8 @@ public struct SettingsStore: Sendable {
     /// Whether the file is there but couldn't be read at the last `load`,
     /// or at the last `save` that had to read it first: the settings in use
     /// then stand in for it, and the caption screen says so before anything
-    /// is saved. A missing file (a first run) or a damaged one is not that.
+    /// is saved. A missing file (a first run) or a damaged one that was
+    /// moved aside is not that.
     /// It stays so until a later `save` or `load` finds the file readable.
     public var isUnreadable: Bool {
         standInBox.withLock { $0.unreadable }
@@ -876,7 +883,12 @@ public struct SettingsStore: Sendable {
                     if let saved = decoded(data) {
                         written = try SettingsJSON.merged(base: base, mine: settings, theirs: saved)
                     } else {
-                        setAside()
+                        do {
+                            try setAside()
+                        } catch {
+                            state.unreadable = true
+                            throw SettingsFileUnreadable(underlying: error)
+                        }
                     }
                 }
             } else {
@@ -939,9 +951,12 @@ public struct SettingsStore: Sendable {
         try? JSONDecoder().decode(AppSettings.self, from: data)
     }
 
-    private func setAside() {
-        try? FileManager.default.removeItem(at: damagedCopyURL)
-        try? FileManager.default.moveItem(at: fileURL, to: damagedCopyURL)
+    /// POSIX `rename` replaces an older copy in one step and refuses to
+    /// put a file where a folder is, so nothing is deleted beforehand.
+    private func setAside() throws {
+        guard rename(fileURL.path, damagedCopyURL.path) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
     }
 }
 

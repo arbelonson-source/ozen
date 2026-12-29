@@ -50,6 +50,37 @@ struct SettingsStoreUnreadableTests {
         #expect(store.load() == saved)
     }
 
+    @Test("a blocked recovery preserves the damaged settings and retries on save")
+    func damagedFileThatCannotBeSetAsideIsKept() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("ozen-settings.json")
+        let original = Data("{ not settings".utf8)
+        try original.write(to: url)
+        let store = SettingsStore(fileURL: url)
+        try FileManager.default.createDirectory(at: store.damagedCopyURL, withIntermediateDirectories: false)
+        let sentinel = store.damagedCopyURL.appendingPathComponent("sentinel")
+        try Data("keep".utf8).write(to: sentinel)
+
+        var session = store.load()
+        #expect(store.isUnreadable)
+        #expect(try Data(contentsOf: url) == original)
+        #expect(try Data(contentsOf: sentinel) == Data("keep".utf8))
+
+        session.speechRate = 0.5
+        #expect(throws: SettingsFileUnreadable.self) { try store.save(session) }
+        #expect(throws: SettingsFileUnreadable.self) { try store.saveTakingUp(session) }
+        #expect(store.isUnreadable)
+        #expect(try Data(contentsOf: url) == original)
+        #expect(try Data(contentsOf: sentinel) == Data("keep".utf8))
+
+        try FileManager.default.removeItem(at: store.damagedCopyURL)
+        try store.save(session)
+        #expect(!store.isUnreadable)
+        #expect(try Data(contentsOf: store.damagedCopyURL) == original)
+        #expect(SettingsStore(fileURL: url).load().speechRate == 0.5)
+    }
+
     @Test("changes made while the file couldn't be read join it once it can, and the saved voices, names and fixes stay")
     func changesJoinTheFileOnceReadable() throws {
         let dir = try folder()

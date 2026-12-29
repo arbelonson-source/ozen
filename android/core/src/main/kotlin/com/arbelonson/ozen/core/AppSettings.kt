@@ -925,8 +925,8 @@ class SettingsStore(private val file: File) {
      * Whether the file is there but couldn't be read at the last [load], or
      * at the last [save] that had to read it first: the settings in use then
      * stand in for it, and the caption screen says so before anything is
-     * saved. A missing file (a first run) or a damaged one is not that. It
-     * stays so until a later [save] or [load] finds the file readable.
+     * saved. A missing file (a first run) or a damaged one that was moved
+     * aside is not that. It stays so until a later [save] or [load] finds the file readable.
      * With [saveTakingUp] the caller still holds defaults until the write
      * succeeds and it can take up the recovered settings.
      */
@@ -943,7 +943,8 @@ class SettingsStore(private val file: File) {
      *
      * A file that is there but can't be read right now (a read error) isn't
      * damaged and stays where it is: [unreadableStandIn] only stands in for
-     * it, and [save] never writes that over it.
+     * it, and [save] never writes that over it. A damaged file that can't
+     * be moved aside is treated the same way until it can be.
      */
     @Synchronized
     fun load(): AppSettings {
@@ -952,16 +953,22 @@ class SettingsStore(private val file: File) {
         isUnreadable = false
         val data = when (val read = read()) {
             FileRead.Missing -> return AppSettings.default
-            is FileRead.Unreadable -> {
-                isUnreadable = true
-                standIn = settingsJson(unreadableStandIn())
-                return unreadableStandIn()
-            }
+            is FileRead.Unreadable -> return standInForUnreadable()
             is FileRead.Bytes -> read.data
         }
         decoded(data)?.let { return it }
-        setAside()
-        return AppSettings.default
+        return try {
+            setAside()
+            AppSettings.default
+        } catch (_: Exception) {
+            standInForUnreadable()
+        }
+    }
+
+    private fun standInForUnreadable(): AppSettings {
+        isUnreadable = true
+        standIn = settingsJson(unreadableStandIn())
+        return unreadableStandIn()
     }
 
     /**
@@ -1066,7 +1073,12 @@ class SettingsStore(private val file: File) {
             is FileRead.Bytes -> {
                 val saved = decoded(read.data)
                 if (saved == null) {
-                    setAside()
+                    try {
+                        setAside()
+                    } catch (error: Exception) {
+                        isUnreadable = true
+                        throw SettingsFileUnreadableException(error)
+                    }
                     mine
                 } else {
                     val merged = mergedSettingsJson(base, mine, settingsJson(saved)) ?: mine
@@ -1123,12 +1135,13 @@ class SettingsStore(private val file: File) {
         null
     }
 
+    /**
+     * An atomic move is a plain rename: it replaces an older copy in one
+     * step and refuses to put a file where a folder is. Without it,
+     * replacing deletes the destination first, an empty folder included.
+     */
     private fun setAside() {
-        try {
-            damagedCopy.delete()
-            Files.move(file.toPath(), damagedCopy.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: Exception) {
-        }
+        Files.move(file.toPath(), damagedCopy.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 }
 
