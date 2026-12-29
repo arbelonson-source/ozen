@@ -42,6 +42,7 @@ internal class CaptionPipelineVisibility {
     private class Readback(val shown: List<TranscriptSegment>, val at: Double, val readerEvidence: Boolean)
 
     val enabled: Boolean get() = gate.enabled
+    val hiddenProfileIDs: Set<UUID> get() = gate.hiddenProfileIDs
     fun withheld(id: UUID): Boolean = id in withheld
     fun pendingLineIDs(): Set<UUID> = held.keys.toSet()
     val pending: Boolean get() = held.isNotEmpty()
@@ -234,6 +235,7 @@ internal class CaptionPipelineVisibility {
         now: Double,
         ending: Boolean,
         visible: () -> List<TranscriptSegment>,
+        shouldDiscard: (UUID, AudioSpan?) -> Boolean = { _, _ -> false },
         publish: (TranscriptSegment) -> Unit,
     ) {
         val iterator = held.entries.iterator()
@@ -248,7 +250,9 @@ internal class CaptionPipelineVisibility {
             val matching = readerLine == id || reading?.let { item.span?.holds(it) } == true || item.queuedThrough > samplesRead
             val inFlight = enabled && (unmeasured || matching)
             val missing = !item.wasVisible && item.span == null && item.until <= item.from
-            val protected = gate.checks(item.span?.start ?: item.from)
+            // A deleted voice can leave a final queued before the decoder's cutoff took effect.
+            val discarded = shouldDiscard(id, item.span)
+            val protected = !discarded && gate.checks(item.span?.start ?: item.from)
             val pending = protected && (inFlight || item.until > through || missing)
             val expired = waited >= HiddenVoice.LONGEST_WAIT
             if (!ending && protected && !expired && (!line.isCommitted || pending)) break
@@ -300,7 +304,8 @@ internal class CaptionPipelineVisibility {
                 item.deadline = null
                 break
             }
-            val hide = item.matchedBeforeEdit || exact || possibleRepeat || readerPrefix || decision == HiddenVoice.Line.HIDE ||
+            val hide = discarded || item.matchedBeforeEdit || exact || possibleRepeat || readerPrefix ||
+                decision == HiddenVoice.Line.HIDE ||
                 (inFlight && gate.mayMatchReader(id)) ||
                 unsure && (inFlight || item.matchedPrefix != null)
             if (hide) {

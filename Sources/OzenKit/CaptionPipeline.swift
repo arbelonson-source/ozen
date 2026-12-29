@@ -2869,13 +2869,15 @@ public final class CaptionPipeline {
             }
         }
         if !voiceChecks.isEmpty { releaseVoiceChecks(at: now()) }
-        if !voiceGate.isEnabled && wasEnabled {
-            // A backup gives replayed words a new ID. Once it cannot check
-            // the reader's voice, keep that audio out of its input.
+        if wasEnabled && !previousGate.hiddenProfileIDs.isSubset(of: voiceGate.hiddenProfileIDs) {
+            // A backup gives replayed words a new ID. Keep confirmed matches
+            // private even when another reader still needs voice checks.
             excludedReaderAudio.formUnion(matchedReaderAudio)
             matchedReaderAudio.removeAll()
             pruneReaderAudio()
             excludeReaderFromReplay()
+        }
+        if !voiceGate.isEnabled && wasEnabled {
             replayVoices.removeAll()
             resetVoiceChecks()
         }
@@ -3138,7 +3140,8 @@ public final class CaptionPipeline {
             let repeated = readerPrefix || exactRepeat || (cutOff && possibleRepeat) ||
                 (check.matchedPrefix != nil && answer == .unsure)
             let previous = check.wasVisible ? segments.last { $0.id == check.id } : nil
-            guard !interrupted, !repeated, answer == .show || answer == .unsure else {
+            let discarded = discardedThrough > 0 && span.start < discardedThrough
+            guard !discarded, !interrupted, !repeated, answer == .show || answer == .unsure else {
                 if var prefix = previous, !prefix.isSettled {
                     prefix.isCommitted = true
                     prefix.isProvisionalCommit = false
@@ -3934,6 +3937,8 @@ public final class CaptionPipeline {
             give(embedding, clusterID: cluster, toLine: line)
             return true
         }
+        // A late voice result must not give discarded words a fresh caption ID.
+        if discardedThrough > 0, (lineSpans[line]?.start ?? 0) < discardedThrough { return false }
         let engineID = splitRouteOwner[line] ?? line
         guard clearedUtterances[engineID] == nil, clearedUtterances[line] == nil, let before = stabilizer.segment(id: line) else { return false }
         let engineText = incomingText[line]

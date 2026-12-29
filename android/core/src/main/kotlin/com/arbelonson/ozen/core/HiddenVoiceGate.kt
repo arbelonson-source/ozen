@@ -29,6 +29,7 @@ internal class HiddenVoiceGate {
     private var bySize = emptyMap<Int, List<SpeakerProfile>>()
     private var hiddenFrom = HiddenVoice.HIDDEN_FROM
     val enabled: Boolean get() = bySize.isNotEmpty()
+    val hiddenProfileIDs: Set<UUID> get() = saved.mapNotNullTo(mutableSetOf()) { if (it.hidden) it.id else null }
 
     fun setSpeakerProfiles(
         profiles: List<SpeakerProfile>, size: Int? = null, threshold: Float = HiddenVoice.HIDDEN_FROM,

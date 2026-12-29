@@ -14,6 +14,10 @@ struct HiddenVoiceGate: Sendable {
 
     var isEnabled: Bool { !compatible.isEmpty }
 
+    var hiddenProfileIDs: Set<UUID> {
+        Set(compatible.values.joined().filter(\.hidden).map(\.id))
+    }
+
     mutating func configure(
         _ saved: [SpeakerProfile],
         embeddingLength: Int? = nil,

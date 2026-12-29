@@ -137,6 +137,202 @@ struct PhoneModelPauseTests {
         #expect(pipeline.segments.map(\.text) == ["Meet at noon"])
     }
 
+    @Test("Deleting a reader while a buffered final awaits its voice check keeps only the next guest", arguments: [false, true])
+    func deleteAfterBufferedFinal(revealFirst: Bool) async throws {
+        let audio = FakeAudioCapturer()
+        let current = FakeEngine()
+        let replacement = FakeEngine()
+        let preparation = PrepareGate()
+        replacement.prepareGate = preparation
+        replacement.reportsSpeechPositions = true
+        let voices = GatedEmbedder()
+        let clock = TestClock()
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { $0.whisperModelVariant == "replacement" ? replacement : current },
+            embedder: voices, recovery: .disabled, audioWatchdog: .disabled, now: { clock.now }
+        )
+        var settings = AppSettings.default
+        settings.engine = .whisperKit
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        settings.keywordAlerts = [KeywordAlert(phrase: "Meet")]
+        var shown = Set<UUID>()
+        var alerts: [UUID] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in shown.formUnion(pipeline?.segments.map(\.id) ?? []) }
+        pipeline.onKeywordHits = { _, line in alerts.append(line.id) }
+        await pipeline.start(settings: settings)
+        settings.whisperModelVariant = "replacement"
+        let switching = Task { await pipeline.restart(settings: settings) }
+        defer {
+            switching.cancel()
+            pipeline.stop()
+            for _ in 0..<4 { voices.release() }
+            voices.expectNoHoldTimedOut()
+        }
+        #expect(await eventually { replacement.heldPrepares == 1 && audio.isCapturing })
+        for _ in 0..<2 { audio.push(Array(repeating: 0.5, count: 24_000)) }
+        #expect(await eventually { pipeline.recentAudioSamples.count == 48_000 })
+        if revealFirst {
+            var visible = settings.speakerProfiles
+            visible[0].hidden = false
+            pipeline.setSpeakerProfiles(visible)
+        }
+        await preparation.open()
+        try #require(await eventually {
+            pipeline.phase == .listening && replacement.samplesSeen.count == 48_000 && voices.callsStarted == 1
+        })
+        let reader = UUID(), guest = UUID()
+        let before = pipeline.stats.tokensReceived
+        replacement.emit(TranscriptToken(
+            utteranceID: reader, text: "Meet by the door", isFinal: true, timestamp: clock.now,
+            speechStartSample: 0, speechEndSample: 48_000
+        ))
+        try #require(await eventually { pipeline.stats.tokensReceived == before + 1 && pipeline.isReadingVoice })
+        // A settled final can enter this snapshot only if its voice check is still pending.
+        try #require(!pipeline.historyExcludedIDs.contains(reader))
+        pipeline.excludePendingFromHistory()
+        try #require(pipeline.historyExcludedIDs.contains(reader))
+        try #require(shown.isEmpty && alerts.isEmpty && pipeline.segments.isEmpty)
+        pipeline.setSpeakerProfiles([])
+        #expect(shown.isEmpty && alerts.isEmpty && pipeline.segments.isEmpty)
+        #expect(pipeline.committedLineCount == 0)
+
+        for _ in 0..<4 { voices.release() }
+        for _ in 0..<2 { audio.push(Array(repeating: -0.5, count: 24_000)) }
+        try #require(await eventually { replacement.samplesSeen.count == 96_000 && !pipeline.isReadingVoice })
+        replacement.emit(TranscriptToken(
+            utteranceID: guest, text: "Meet after lunch", isFinal: true, timestamp: clock.now,
+            speechStartSample: 48_000, speechEndSample: 96_000
+        ))
+        try #require(await eventually { pipeline.stats.tokensReceived == before + 2 })
+        clock.advance(HiddenVoice.longestWait + 0.1)
+        pipeline.commitStaleSegments()
+        pipeline.stop()
+        #expect(shown == [guest])
+        #expect(pipeline.segments.map(\.id) == [guest])
+        #expect(pipeline.committedLineCount == 1)
+        #expect(alerts == [guest])
+        #expect(pipeline.keywordHits.map(\.segmentID) == [guest])
+    }
+
+    @Test("A late speaker split respects the deleted reader's audio boundary", arguments: [false, true])
+    func splitAfterReaderDeletion(afterBoundary: Bool) async throws {
+        let audio = FakeAudioCapturer()
+        let current = FakeEngine()
+        let replacement = FakeEngine()
+        let preparation = PrepareGate()
+        replacement.prepareGate = preparation
+        replacement.reportsSpeechPositions = true
+        let voices = GatedEmbedder(embeddingLength: 3)
+        let clock = TestClock()
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { $0.whisperModelVariant == "replacement" ? replacement : current },
+            embedder: voices, recovery: .disabled, audioWatchdog: .disabled, now: { clock.now }
+        )
+        let reader = SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)
+        var settings = AppSettings.default
+        settings.engine = .whisperKit
+        settings.speakerProfiles = [reader]
+        settings.keywordAlerts = [KeywordAlert(phrase: "Dana")]
+        var shown = Set<String>()
+        var alerts: [UUID] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in shown.formUnion(pipeline?.segments.map(\.text) ?? []) }
+        pipeline.onKeywordHits = { _, line in alerts.append(line.id) }
+        pipeline.enroll(profile: reader)
+        await pipeline.start(settings: settings)
+        settings.whisperModelVariant = "replacement"
+        let switching = Task { await pipeline.restart(settings: settings) }
+        defer {
+            switching.cancel()
+            pipeline.stop()
+            for _ in 0..<6 { voices.release() }
+            voices.expectNoHoldTimedOut()
+        }
+        func push(_ sample: Float) {
+            for _ in 0..<2 { audio.push(Array(repeating: sample, count: 24_000)) }
+        }
+        let start = afterBoundary ? 48_000 : 0
+        #expect(await eventually { replacement.heldPrepares == 1 && audio.isCapturing })
+        if afterBoundary {
+            push(0)
+        } else {
+            push(-0.5)
+            push(0.5)
+        }
+        let buffered = afterBoundary ? 48_000 : 96_000
+        #expect(await eventually { pipeline.recentAudioSamples.count == buffered })
+        await preparation.open()
+        try #require(await eventually { pipeline.phase == .listening && replacement.samplesSeen.count == buffered })
+        if afterBoundary {
+            try #require(await eventually { pipeline.stats.audioChunksReceived == 2 })
+            pipeline.setSpeakerProfiles([])
+            push(-0.5)
+            push(0.5)
+        }
+        let id = UUID()
+        let question = "are you coming tonight"
+        let reply = "yes I will bring Dana tomorrow"
+        @MainActor func say(_ text: String, through end: Int, final: Bool = false) async throws {
+            let before = pipeline.stats.tokensReceived
+            replacement.emit(TranscriptToken(
+                utteranceID: id, text: text, isFinal: final, timestamp: clock.now,
+                speechStartSample: start, speechEndSample: start + end
+            ))
+            try #require(await eventually { pipeline.stats.tokensReceived == before + 1 })
+        }
+        try #require(await eventually { voices.callsStarted == 1 && replacement.samplesSeen.count == start + 96_000 })
+        try await say(question, through: 48_000)
+        voices.release()
+        voices.release()
+        try #require(await eventually { voices.callsStarted == 3 })
+        clock.advance(HiddenVoice.longestWait)
+        pipeline.commitStaleSegments()
+        try #require(pipeline.segments.map(\.text) == [question])
+        try #require(pipeline.segments.first?.isCommitted == false)
+        try await say(question + " yes I will", through: 72_000)
+        voices.release()
+        try #require(await eventually { voices.callsStarted == 4 })
+        try await say(question + " " + reply, through: 96_000)
+        if !afterBoundary {
+            try #require(shown == [question] && alerts.isEmpty)
+            pipeline.setSpeakerProfiles([])
+            try #require(pipeline.segments.map(\.text) == [question] && alerts.isEmpty)
+        }
+        voices.release()
+        try #require(await eventually { !pipeline.isReadingVoice })
+        if afterBoundary {
+            try #require(pipeline.segments.map(\.text) == [question, reply])
+            let tail = try #require(pipeline.segments.last?.id)
+            #expect(tail != id)
+            try await say(question + " " + reply, through: 96_000, final: true)
+            pipeline.stop()
+            #expect(pipeline.segments.map(\.id) == [id, tail])
+            #expect(pipeline.keywordHits.map(\.segmentID) == [tail])
+            #expect(alerts.count == 1)
+            return
+        }
+        #expect(shown == [question])
+        #expect(alerts.isEmpty && pipeline.keywordHits.isEmpty)
+        let guest = UUID()
+        let fresh = "Dana is waiting outside"
+        push(-0.5)
+        voices.release()
+        voices.release()
+        try #require(await eventually { voices.callsStarted == 6 && !pipeline.isReadingVoice })
+        replacement.emit(TranscriptToken(
+            utteranceID: guest, text: fresh, isFinal: true, timestamp: clock.now,
+            speechStartSample: 96_000, speechEndSample: 144_000
+        ))
+        try #require(await eventually { pipeline.segments.last?.id == guest })
+        pipeline.stop()
+        #expect(shown == [question, fresh])
+        #expect(pipeline.segments.map(\.id) == [id, guest])
+        #expect(pipeline.segments.map(\.text) == [question, fresh])
+        #expect(pipeline.segments.allSatisfy { $0.isSettled })
+        #expect(pipeline.committedLineCount == 2)
+        #expect(alerts == [guest])
+        #expect(pipeline.keywordHits.map(\.segmentID) == [guest])
+    }
+
     enum ReaderChange: CaseIterable { case hidden, reveal, revealAfterStart, deleteAfterReveal, deleteAfterStart }
 
     @Test("Edits through the first late caption keep buffered reader speech private", arguments: ReaderChange.allCases)

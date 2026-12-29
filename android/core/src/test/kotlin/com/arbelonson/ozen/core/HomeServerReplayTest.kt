@@ -196,15 +196,30 @@ class HomeServerReplayTest {
         disableDuringHandover(duringPreparation = false, guestFinal = true, waitForPreview = false)
     }
 
+    @Test
+    fun deletingOneOfTwoHiddenReadersBeforeHomeLossKeepsTheGuestAndHidesTheReader() = runTest {
+        disableDuringHandover(duringPreparation = false, anotherReader = true, deleteReader = true)
+    }
+
+    @Test
+    fun unhidingOneOfTwoReadersWhileThePhoneLoadsKeepsTheGuestAtTheSameOffset() = runTest {
+        disableDuringHandover(duringPreparation = true, anotherReader = true)
+    }
+
     private suspend fun TestScope.disableDuringHandover(
         duringPreparation: Boolean,
         guestFinal: Boolean = false,
         waitForPreview: Boolean = true,
+        anotherReader: Boolean = false,
+        deleteReader: Boolean = false,
     ) {
         val rig = rig()
         val reader = SpeakerProfile(name = "Reader", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+        val second = if (anotherReader) {
+            SpeakerProfile(name = "Second", embedding = floatArrayOf(0f, 0f, 1f), hidden = true)
+        } else null
         val settings = homeSettings().apply {
-            speakerProfiles = listOf(reader)
+            speakerProfiles = listOfNotNull(reader, second)
             keywordAlerts = listOf(KeywordAlert(phrase = "Avi"))
         }
         val shown = mutableListOf<String>()
@@ -235,7 +250,8 @@ class HomeServerReplayTest {
                 testScheduler.runCurrent()
                 assertEquals(listOf(reply), rig.lines())
             }
-            disableAndLose(rig, reader, duringPreparation)
+            val first = if (deleteReader) null else reader.copy(hidden = false)
+            disableAndLose(rig, listOfNotNull(first, second), duringPreparation)
 
             rig.audio.push(FloatArray(1_600) { 0.125f })
             assertTrue(eventually { rig.phone.samplesSeen.any { it == 0.125f } })
@@ -260,14 +276,14 @@ class HomeServerReplayTest {
         }
     }
 
-    private suspend fun disableAndLose(rig: Rig, reader: SpeakerProfile, duringPreparation: Boolean) {
+    private suspend fun disableAndLose(rig: Rig, profiles: List<SpeakerProfile>, duringPreparation: Boolean) {
         val gate = if (duringPreparation) PrepareGate() else null
         if (gate != null) {
             rig.phone.prepareGate = gate
             rig.home.endStream(throwing = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, "gone"))
             assertTrue(eventually { gate.entered })
         }
-        rig.captions.setSpeakerProfiles(listOf(reader.copy(hidden = false)))
+        rig.captions.setSpeakerProfiles(profiles)
         if (gate != null) {
             gate.open()
             assertTrue(eventually { rig.captions.isCoveringForCloud && rig.captions.phase == PipelinePhase.Listening })
@@ -321,7 +337,7 @@ class HomeServerReplayTest {
             assertTrue(rig.lines().isEmpty())
             window(-0.5f)
             assertEquals(96_000, rig.home.samplesSeen.size)
-            disableAndLose(rig, reader, duringPreparation)
+            disableAndLose(rig, listOf(reader.copy(hidden = false)), duringPreparation)
             rig.audio.push(FloatArray(1_600) { 0.125f })
             assertTrue(eventually { rig.phone.samplesSeen.any { it == 0.125f } })
             val replay = rig.phone.samplesSeen.takeWhile { it != 0.125f }

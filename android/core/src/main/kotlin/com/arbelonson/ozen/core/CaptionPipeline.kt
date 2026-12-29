@@ -3017,6 +3017,7 @@ class CaptionPipeline(
         settingsInUse?.speakerProfiles = profiles
         coveredSettings?.speakerProfiles = profiles
         val wasEnabled = visibility.enabled
+        val previousReaders = visibility.hiddenProfileIDs
         if (profiles.any { it.hidden } || hiddenUntil.isNotEmpty()) {
             visibility.setSpeakerProfiles(profiles, embedder.embeddingLength, embedder.recommendedSimilarityThreshold, hiddenUntil)
         } else {
@@ -3032,7 +3033,7 @@ class CaptionPipeline(
             }
         }
         if (visibility.pending) releaseCaptions()
-        if (wasEnabled && !visibility.enabled) {
+        if (wasEnabled && !visibility.hiddenProfileIDs.containsAll(previousReaders)) {
             visibility.hiddenReplay.protect(recentAudio.totalAppended)
         }
     }
@@ -3809,6 +3810,8 @@ class CaptionPipeline(
             giveVoice(embedding, cluster, line)
             return true
         }
+        // A late voice result must not give discarded words a fresh caption ID.
+        if (discardedLine(line)) return false
         val engineID = lineSplitOwners[line] ?: line
         if (clearedUtterances[engineID] != null || clearedUtterances[line] != null) return false
         val shown = stabilizer.line(line) ?: return false
@@ -3986,8 +3989,12 @@ class CaptionPipeline(
         if (!countFirst) noteFinished(line, previous)
     }
 
+    // A split can have the parent's audio timing before it gets its own final.
+    private fun discardedLine(id: UUID, span: AudioSpan? = null): Boolean =
+        discardedThrough > 0 && (span?.start ?: lineSpans[id]?.start ?: 0L) < discardedThrough
+
     private fun releaseCaptions(timestamp: Double = now(), ending: Boolean = false) {
-        visibility.release(timestamp, ending, { segments }) { raw ->
+        visibility.release(timestamp, ending, { segments }, ::discardedLine) { raw ->
             val speaker = utteranceClusterAssignments[raw.id] ?: raw.speakerClusterID
             val line = if (speaker == raw.speakerClusterID) raw else raw.copy(speakerClusterID = speaker)
             noteFinished(line, segments.lastOrNull { it.id == line.id })

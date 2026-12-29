@@ -1,9 +1,11 @@
 package com.arbelonson.ozen.core
 
 import java.util.UUID
+import java.util.concurrent.Executor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -239,6 +241,78 @@ class PhoneModelPauseTest {
 
     @Test
     fun deletingARevealedReaderDoesNotReleaseTheEarlierPrivateLine() = checkReaderEdit(false, true)
+
+    @Test
+    fun deletingTheReaderWhileVoiceChecksArePendingKeepsOnlyTheGuestAndTheirAlert() = runTest {
+        val audio = FakeAudioCapturer()
+        val current = FakeEngine()
+        val gate = PrepareGate()
+        val ready = FakeEngine().apply {
+            prepareGate = gate
+            reportsSpeechPositions = true
+        }
+        val voices = ArrayDeque<Runnable>()
+        val pipeline = captionPipeline(
+            audio, { if (it.whisperModelVariant == "small") ready else current },
+            audioWatchdog = AudioStallWatchdog.disabled,
+            embedderContext = Executor { voices.addLast(it) }.asCoroutineDispatcher(),
+        )
+        val settings = AppSettings.default.apply {
+            whisperModelVariant = "base"
+            speakerProfiles = listOf(SpeakerProfile(name = "Reader", embedding = floatArrayOf(1f, 0f, 0f), hidden = true))
+            keywordAlerts = listOf(KeywordAlert(phrase = "Avi"), KeywordAlert(phrase = "Dana"))
+        }
+        val shown = mutableSetOf<String>()
+        val alerts = mutableListOf<String>()
+        pipeline.onCaptionsChanged = { shown.addAll(pipeline.segments.map { it.text }) }
+        pipeline.onKeywordHits = { _, line -> alerts.add(line.text) }
+        fun finishVoices() {
+            testScheduler.runCurrent()
+            while (voices.isNotEmpty()) {
+                voices.removeFirst().run()
+                testScheduler.runCurrent()
+            }
+        }
+        try {
+            pipeline.setSpeakerProfiles(settings.speakerProfiles)
+            pipeline.start(settings)
+            val changed = settings.copy().apply { whisperModelVariant = "small" }
+            val switching = launch { pipeline.phoneModelChanged("small", null) { changed } }
+            assertTrue(eventually { ready.heldPrepares == 1 && audio.isCapturing })
+            repeat(2) { audio.push(FloatArray(24_000) { 0.5f }) }
+            testScheduler.runCurrent()
+            assertEquals(48_000, pipeline.recentAudioSamples.size)
+            gate.open()
+            switching.join()
+            testScheduler.runCurrent()
+            assertEquals(1, voices.size)
+            repeat(2) { audio.push(FloatArray(24_000) { -0.5f }) }
+            testScheduler.runCurrent()
+            assertEquals(96_000, ready.samplesSeen.size)
+            val reader = UUID.randomUUID()
+            val guest = UUID.randomUUID()
+            val reply = "Dana came home"
+            ready.emit(TranscriptToken(reader, "Avi reads aloud", true, virtualNow(),
+                speechStartSample = 0, speechEndSample = 48_000))
+            ready.emit(TranscriptToken(guest, reply, true, virtualNow(),
+                speechStartSample = 48_000, speechEndSample = 96_000))
+            testScheduler.runCurrent()
+            assertEquals(setOf(reader, guest), pipeline.pendingLineIDs())
+            assertTrue(shown.isEmpty() && alerts.isEmpty())
+            pipeline.setSpeakerProfiles(emptyList())
+            finishVoices()
+            assertTrue(pipeline.activeSettings?.speakerProfiles?.isEmpty() == true)
+            assertTrue(pipeline.pendingLineIDs().isEmpty())
+            pipeline.stop()
+            assertEquals(setOf(reply), shown)
+            assertEquals(listOf(reply), alerts)
+            assertEquals(listOf(reply), pipeline.segments.map { it.text })
+        } finally {
+            gate.open()
+            pipeline.stop()
+            finishVoices()
+        }
+    }
 
     private fun checkReaderEdit(afterStart: Boolean, delete: Boolean) = runTest {
         val audio = FakeAudioCapturer()

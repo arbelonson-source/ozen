@@ -454,6 +454,10 @@ struct TestError: Error {}
 final class GatedEmbedder: SpeakerEmbedding, @unchecked Sendable {
     static let longestHold: DispatchTimeInterval = .seconds(30)
     private let gate = DispatchSemaphore(value: 0)
+    let embeddingLength: Int?
+
+    init(embeddingLength: Int? = nil) { self.embeddingLength = embeddingLength }
+
     private let lock = NSLock()
     private var entered = 0
     private var gaveUp = 0
