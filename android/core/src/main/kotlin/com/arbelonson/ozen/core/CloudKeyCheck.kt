@@ -19,9 +19,15 @@ enum class CloudKeyCheck {
         }
 
     companion object {
+        private val formatMarks = Regex("\\p{Cf}")
+
+        fun cleanedKey(text: String): String? =
+            text.replace(formatMarks, "").trim().takeIf { it.isNotEmpty() }
+
         suspend fun result(provider: CloudProvider, key: String, http: CloudHTTP): CloudKeyCheck {
+            val cleaned = cleanedKey(key) ?: return Rejected
             val response = try {
-                http.send(provider.keyCheckRequest(key))
+                http.send(provider.keyCheckRequest(cleaned))
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
