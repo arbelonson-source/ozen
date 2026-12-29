@@ -562,7 +562,7 @@ internal fun NameAlertForm(settings: AppSettings, draft: MutableState<String>, a
             singleLine = true,
             textStyle = MaterialTheme.typography.titleMedium,
             shape = MaterialTheme.shapes.medium,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { addTyped() }),
             modifier = modifier,
         )
