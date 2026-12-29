@@ -1123,7 +1123,7 @@ public struct TranscriptHistoryStore: Sendable {
             guard let name else { return "" }
             let key = Array(name.utf8)
             if let known = seen[key] { return known }
-            let made = TranscriptHistoryStore.normalizedForSearch(name)
+            let made = TranscriptSessionSummary.isGenericLabel(name) ? "" : TranscriptHistoryStore.normalizedForSearch(name)
             seen[key] = made
             return made
         }
@@ -1366,27 +1366,30 @@ public struct TranscriptHistoryStore: Sendable {
         }
     }
 
-    private enum LineMatch { case none, partial, all }
+    private enum LineMatch: Int { case none, variantPartial, partial, variant, all }
 
     private static func lineMatch(_ words: [SearchWord], in text: String, allowPartial: Bool) -> LineMatch {
-        var hit = false
+        var typed = false
+        var variant = false
         var miss = false
         for word in words {
             if word.found(in: text) {
-                hit = true
+                if word.hasVariants && !text.contains(word.asTyped) { variant = true }
+                else { typed = true }
             } else if allowPartial {
                 miss = true
             } else {
                 return .none
             }
-            if hit && miss { return .partial }
+            if typed && miss { return .partial }
         }
-        return hit ? .all : .none
+        if miss { return variant ? .variantPartial : .none }
+        return variant ? .variant : .all
     }
 
-    /// The lines of a conversation that a search for `query` found, in
-    /// order, by the words of the line and the name of who said it: those
-    /// holding every word, or when no line does, those holding any.
+    /// Lines holding every word as typed come first, followed by lines
+    /// needing a variant, in spoken order within each group. If no line
+    /// holds every word, use the same order for partial matches.
     /// Opening a search result jumps to these.
     public static func matchingSegmentIDs(in record: TranscriptSessionRecord, query: String) -> [UUID] {
         matchingSegmentIDs(in: record, query: query, isCancelled: { false }) ?? []
@@ -1398,36 +1401,44 @@ public struct TranscriptHistoryStore: Sendable {
         let words = searchWords(query)
         guard !words.isEmpty else { return [] }
         var holdingAll: [UUID] = []
+        var variants: [UUID] = []
         var holdingAny: [UUID] = []
+        var partialVariants: [UUID] = []
         var names = NormalizedNames()
         for (index, segment) in record.segments.enumerated() {
             if index % 64 == 0, isCancelled() { return nil }
             let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
-            switch lineMatch(words, in: text, allowPartial: holdingAll.isEmpty) {
+            switch lineMatch(words, in: text, allowPartial: holdingAll.isEmpty && variants.isEmpty) {
             case .all: holdingAll.append(segment.id)
+            case .variant: variants.append(segment.id)
             case .partial: holdingAny.append(segment.id)
+            case .variantPartial: partialVariants.append(segment.id)
             case .none: break
             }
         }
-        return holdingAll.isEmpty ? holdingAny : holdingAll
+        holdingAll.append(contentsOf: variants)
+        if !holdingAll.isEmpty { return holdingAll }
+        holdingAny.append(contentsOf: partialVariants)
+        return holdingAny
     }
 
     /// The first of `matchingSegmentIDs`, found without reading past it
-    /// when a line holds every word.
+    /// when a line holds every word as typed.
     public static func firstMatchingSegmentID(in record: TranscriptSessionRecord, query: String) -> UUID? {
         let words = searchWords(query)
         guard !words.isEmpty else { return nil }
-        var firstHoldingAny: UUID?
+        var best = LineMatch.none
+        var first: UUID?
         var names = NormalizedNames()
         for segment in record.segments {
             let text = normalizedForSearch(segment.text) + "\n" + names.normalized(segment.speakerName)
-            switch lineMatch(words, in: text, allowPartial: firstHoldingAny == nil) {
-            case .all: return segment.id
-            case .partial: firstHoldingAny = segment.id
-            case .none: break
-            }
+            let match = lineMatch(words, in: text, allowPartial: best.rawValue < LineMatch.partial.rawValue)
+            guard match.rawValue > best.rawValue else { continue }
+            if match == .all { return segment.id }
+            best = match
+            first = segment.id
         }
-        return firstHoldingAny
+        return first
     }
 
     public func listSummaries() -> [TranscriptSessionSummary] {
@@ -1522,20 +1533,20 @@ public struct TranscriptHistoryStore: Sendable {
             .map { $0.summary }
     }
 
-    /// The first line (see `searchableText`) that holds every word of
-    /// the query — or, when none does, the first that holds any, matching
-    /// the same fallback `search` itself uses — as it was said, truncated
-    /// like a normal preview. Read from the prepared search text, so a
+    /// Preview the first line of the best match, as it was said and
+    /// truncated like a normal preview. Read from prepared search text so a
     /// search never reads a conversation back off disk to build it.
     private static func matchingSnippet(for words: [SearchWord], in prepared: PreparedSearch) -> (text: String, languageCode: String?)? {
         var searchable = PreparedSearch.Lines(remaining: prepared.words[...])
         var said = prepared.said
         var languages = PreparedSearch.Lines(remaining: prepared.languageText)
+        var best = LineMatch.none
         var selected: (text: Substring, language: Substring)?
         while let line = searchable.next(), let text = said.next(), let language = languages.next() {
             guard !line.isEmpty else { continue }
-            let match = lineMatch(words, in: String(line), allowPartial: selected == nil)
-            guard match != .none else { continue }
+            let match = lineMatch(words, in: String(line), allowPartial: best.rawValue < LineMatch.partial.rawValue)
+            guard match.rawValue > best.rawValue else { continue }
+            best = match
             selected = (text, language)
             if match == .all { break }
         }

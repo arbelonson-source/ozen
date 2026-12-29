@@ -378,6 +378,40 @@ class TranscriptHistoryTest {
     }
 
     @Test
+    fun historyNamesPreferTypedLine() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            val lines = listOf("למה", "שלמה הגיע", "למה מחר", "שלמה שואל").map { segment(text = it) }
+            val saved = record(startedAt = 100.0, segments = lines)
+            store.save(saved, updateSearchCaches = false)
+            repeat(2) {
+                assertEquals(lines[1].text, store.search("שלמה").single().preview)
+            }
+            assertEquals(lines[1].id, TranscriptHistoryStore.firstMatchingSegmentID(saved, "שלמה"))
+            val jumps = TranscriptHistoryStore.matchingSegmentIDs(saved, "שלמה")
+            assertEquals(listOf(lines[1].id, lines[3].id, lines[0].id, lines[2].id), jumps)
+            assertEquals(lines[2].text, store.search("שלמה מחר").single().preview)
+            assertEquals(lines[2].id, TranscriptHistoryStore.firstMatchingSegmentID(saved, "שלמה מחר"))
+        }
+    }
+
+    @Test
+    fun historyNamesPreferTypedPartial() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            val lines = listOf(segment(text = "למה", speakerName = "Speaker 2"), segment(text = "שלמה הגיע"), segment(text = "מחר ב-2"))
+            val saved = record(startedAt = 100.0, segments = lines)
+            store.save(saved)
+            for ((query, order) in listOf("שלמה מחר" to listOf(1, 2, 0), "2" to listOf(2))) {
+                val ids = order.map { lines[it].id }
+                assertEquals(lines[order.first()].text, store.search(query).single().preview)
+                assertEquals(ids.first(), TranscriptHistoryStore.firstMatchingSegmentID(saved, query))
+                assertEquals(ids, TranscriptHistoryStore.matchingSegmentIDs(saved, query))
+            }
+        }
+    }
+
+    @Test
     fun historyNamesRankLiteralMatchesBeforeWholeWordFallbacksAcrossDays() {
         withHistoryDirectory("ozen-history") { dir ->
             val store = TranscriptHistoryStore(dir)

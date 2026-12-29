@@ -347,6 +347,40 @@ struct TranscriptHistoryTests {
         #expect(store.search("דבר").count == 2)
     }
 
+    @Test("a typed name leads the preview and jumps even when a shorter word came first")
+    func historyNamesPreferTypedLine() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let lines = ["למה", "שלמה הגיע", "למה מחר", "שלמה שואל"].map { segment(text: $0) }
+        let saved = record(startedAt: 100, segments: lines)
+        try store.save(saved, updateSearchCaches: false)
+        for _ in 0..<2 {
+            #expect(store.search("שלמה").first?.preview == lines[1].text)
+        }
+        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: saved, query: "שלמה") == lines[1].id)
+        let jumps = TranscriptHistoryStore.matchingSegmentIDs(in: saved, query: "שלמה")
+        #expect(jumps == [lines[1].id, lines[3].id, lines[0].id, lines[2].id])
+        #expect(store.search("שלמה מחר").first?.preview == lines[2].text)
+        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: saved, query: "שלמה מחר") == lines[2].id)
+    }
+
+    @Test("a partial match prefers the typed name and skips automatic speaker numbers")
+    func historyNamesPreferTypedPartial() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let lines = [segment(text: "למה", speakerName: "Speaker 2"), segment(text: "שלמה הגיע"), segment(text: "מחר ב-2")]
+        let saved = record(startedAt: 100, segments: lines)
+        try store.save(saved)
+        for (query, order) in [("שלמה מחר", [1, 2, 0]), ("2", [2])] {
+            let ids = order.map { lines[$0].id }
+            #expect(store.search(query).first?.preview == lines[order[0]].text)
+            #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: saved, query: query) == ids.first)
+            #expect(TranscriptHistoryStore.matchingSegmentIDs(in: saved, query: query) == ids)
+        }
+    }
+
     @Test("typed words rank ahead of a bare stem on the first search and with cached search text")
     func searchRanksTypedNamesFirst() throws {
         let dir = makeTempDirectory()

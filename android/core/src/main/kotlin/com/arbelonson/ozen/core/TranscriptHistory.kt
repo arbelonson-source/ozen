@@ -1967,28 +1967,30 @@ class TranscriptHistoryStore(
             return words.map { SearchWord(it) }
         }
 
-        private enum class LineMatch { NONE, PARTIAL, ALL }
+        private enum class LineMatch { NONE, VARIANT_PARTIAL, PARTIAL, VARIANT, ALL }
 
         private fun lineMatch(words: List<SearchWord>, text: String, allowPartial: Boolean): LineMatch {
-            var hit = false
+            var typed = false
+            var variant = false
             var miss = false
             for (word in words) {
                 if (word.found(text)) {
-                    hit = true
+                    if (word.needsVariant(text)) variant = true else typed = true
                 } else if (allowPartial) {
                     miss = true
                 } else {
                     return LineMatch.NONE
                 }
-                if (hit && miss) return LineMatch.PARTIAL
+                if (typed && miss) return LineMatch.PARTIAL
             }
-            return if (hit) LineMatch.ALL else LineMatch.NONE
+            if (miss) return if (variant) LineMatch.VARIANT_PARTIAL else LineMatch.NONE
+            return if (variant) LineMatch.VARIANT else LineMatch.ALL
         }
 
         /**
-         * The lines of a conversation that a search for [query] found, in
-         * order, by the words of the line and the name of who said it: those
-         * holding every word, or when no line does, those holding any.
+         * Lines holding every word as typed come first, followed by lines
+         * needing a variant, in spoken order within each group. If no line
+         * holds every word, use the same order for partial matches.
          * Opening a search result jumps to these.
          */
         fun matchingSegmentIDs(record: TranscriptSessionRecord, query: String): List<UUID> =
@@ -2002,50 +2004,62 @@ class TranscriptHistoryStore(
             val words = searchWords(query)
             if (words.isEmpty()) return emptyList()
             val holdingAll = ArrayList<UUID>()
+            val variants = ArrayList<UUID>()
             val holdingAny = ArrayList<UUID>()
+            val partialVariants = ArrayList<UUID>()
             val names = HashMap<String, String>()
             for ((index, segment) in record.segments.withIndex()) {
                 if (index % 64 == 0 && !keepGoing()) return null
                 val text = searchableLine(segment, names)
-                when (lineMatch(words, text, allowPartial = holdingAll.isEmpty())) {
+                when (lineMatch(words, text, allowPartial = holdingAll.isEmpty() && variants.isEmpty())) {
                     LineMatch.ALL -> holdingAll.add(segment.id)
+                    LineMatch.VARIANT -> variants.add(segment.id)
                     LineMatch.PARTIAL -> holdingAny.add(segment.id)
+                    LineMatch.VARIANT_PARTIAL -> partialVariants.add(segment.id)
                     LineMatch.NONE -> Unit
                 }
             }
-            return holdingAll.ifEmpty { holdingAny }
+            if (variants.isNotEmpty()) holdingAll.addAll(variants)
+            if (holdingAll.isNotEmpty()) return holdingAll
+            if (partialVariants.isNotEmpty()) holdingAny.addAll(partialVariants)
+            return holdingAny
         }
 
-        private fun searchableLine(segment: SavedSegment, names: MutableMap<String, String>): String =
-            normalizedForSearch(segment.text) + "\n" + (segment.speakerName?.let { names.getOrPut(it) { normalizedForSearch(it) } } ?: "")
+        private fun searchableLine(segment: SavedSegment, names: MutableMap<String, String>): String {
+            val text = normalizedForSearch(segment.text)
+            val name = segment.speakerName ?: return text
+            val speaker = names.getOrPut(name) {
+                if (TranscriptSessionSummary.isGenericLabel(name)) "" else normalizedForSearch(name)
+            }
+            return "$text\n$speaker"
+        }
 
         /**
          * The first of [matchingSegmentIDs], found without preparing the
-         * lines after it when a line holds every word, so a long
+         * lines after it when a line holds every word as typed, so a long
          * conversation opened from a search can jump before the rest are
          * looked at.
          */
         fun firstMatchingSegmentID(record: TranscriptSessionRecord, query: String): UUID? {
             val words = searchWords(query)
             if (words.isEmpty()) return null
-            var holdingAny: UUID? = null
+            var best = LineMatch.NONE
+            var first: UUID? = null
             val names = HashMap<String, String>()
             for (segment in record.segments) {
                 val line = searchableLine(segment, names)
-                when (lineMatch(words, line, allowPartial = holdingAny == null)) {
-                    LineMatch.ALL -> return segment.id
-                    LineMatch.PARTIAL -> holdingAny = segment.id
-                    LineMatch.NONE -> Unit
-                }
+                val match = lineMatch(words, line, allowPartial = best < LineMatch.PARTIAL)
+                if (match <= best) continue
+                if (match == LineMatch.ALL) return segment.id
+                best = match
+                first = segment.id
             }
-            return holdingAny
+            return first
         }
 
         /**
-         * The first line (see [searchableText]) that holds every word of
-         * the query - or, when none does, the first that holds any, matching
-         * the same fallback [search] itself uses - as it was said, truncated
-         * like a normal preview. Read from the prepared search text, so a
+         * Preview the first line of the best match, as it was said and
+         * truncated like a normal preview. Read from prepared search text so a
          * search never reads a conversation back off disk to build it.
          */
         internal class Snippet(val text: String, val languageCode: String?)
@@ -2054,12 +2068,14 @@ class TranscriptHistoryStore(
             val searchable = PreparedSearch.Lines(prepared.words)
             val said = prepared.said
             val languages = prepared.languages
+            var best = LineMatch.NONE
             var fallback: Snippet? = null
             while (searchable.advance() && said.advance() && languages.advance()) {
                 val line = searchable.current()
                 if (line.isEmpty()) continue
-                val match = lineMatch(words, line, allowPartial = fallback == null)
-                if (match == LineMatch.NONE) continue
+                val match = lineMatch(words, line, allowPartial = best < LineMatch.PARTIAL)
+                if (match <= best) continue
+                best = match
                 val snippet = Snippet(TranscriptSessionSummary.truncatedForPreview(said.current()), languages.current().ifEmpty { null })
                 if (match == LineMatch.ALL) return snippet
                 fallback = snippet
