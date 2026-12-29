@@ -511,7 +511,8 @@ class Transcriber:
                 # Restarting again would loop: the phone sends the same
                 # speech and it hangs the same way. Fail this pass instead.
                 log.critical("a pass has run for over its allowance, but the server restarted for a hang less than "
-                             "%d minutes ago; NOT restarting again, failing this pass", self.restart_pause_seconds // 60)
+                             "%d minutes ago; NOT restarting again, failing this pass", self.restart_pause_seconds // 60,
+                             extra={"pairing_notice": "Transcription took too long. Ozen skipped this attempt. Try again in a moment."})
                 work.add_done_callback(lambda finished: finished.cancelled() or finished.exception())
                 self.stuck = work
                 self.stuck_watch = asyncio.ensure_future(self.restart_if_still_stuck(work))
@@ -759,8 +760,7 @@ class OnDemandTranscriber:
             error.models_unavailable = True
             failed_loads.add(id(self))
             log.error("could not load the speech models (%s); the phone uses its own model until they can", error)
-            note_problem("The speech models could not be loaded, so phones use their own model. The graphics card may be "
-                         "out of memory or its driver too old. Ozen tries again when the next phone connects.", "models")
+            note_problem(MODELS_UNAVAILABLE, "models")
             raise
         if self._loading is loading:
             self._loaded, self._loading = transcriber, None
@@ -1187,6 +1187,8 @@ class OwnerOnlyRotatingFileHandler(logging.handlers.RotatingFileHandler):
 
 
 failed_loads = set()
+MODELS_UNAVAILABLE = ("The speech models could not be loaded, so phones use their own model. The graphics card may be "
+                      "out of memory or its driver too old. Ozen tries again when the next phone connects.")
 
 
 def note_problem(text, kind):
@@ -1196,13 +1198,16 @@ def note_problem(text, kind):
 
 def problem_gone(*kinds):
     if problem_dir:
-        link_status.clear_problem(problem_dir, *kinds)
+        # A phone can pair successfully while a speech model is still unavailable.
+        fallback = (MODELS_UNAVAILABLE, "models") if failed_loads else None
+        link_status.clear_problem(problem_dir, *kinds, fallback=fallback)
 
 
 class ProblemNote(logging.Handler):
     def emit(self, record):
         try:
-            note_problem(f"Ozen hit a serious problem and restarted itself: {record.getMessage()[:200]}", "critical")
+            notice = getattr(record, "pairing_notice", None)
+            note_problem(notice or f"Ozen hit a serious problem. {record.getMessage()[:200]}", "critical")
         except Exception:
             pass
 
