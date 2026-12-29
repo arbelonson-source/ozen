@@ -2649,7 +2649,14 @@ public final class LiveCaptionViewModel {
     /// drop what doesn't fit, and the word just added is the one the family
     /// is waiting to see spelled right.
     public func addVocabularyTerm(_ term: String) {
-        let cleaned = VocabularyHints.normalized([term] + settings.vocabulary)
+        // A correction or name alert can promote a saved hint. At the limit,
+        // keep the spelling the reader chose and never displace another term.
+        var hint = term
+        if settings.vocabulary.count >= VocabularyHints.maximumTerms {
+            guard let saved = VocabularyHints.listedEntry(matching: term, in: settings.vocabulary) else { return }
+            hint = saved
+        }
+        let cleaned = VocabularyHints.normalized([hint] + settings.vocabulary)
         guard cleaned != settings.vocabulary else { return }
         settings.vocabulary = cleaned
         vocabularyChanged()

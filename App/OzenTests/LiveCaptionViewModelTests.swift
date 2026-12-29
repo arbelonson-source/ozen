@@ -3497,6 +3497,41 @@ struct LiveCaptionViewModelDeleteConversationTests {
         #expect(store.load().wordFixes == full)
     }
 
+    @Test("A full vocabulary keeps every entry when a word is corrected or a name alert is added")
+    func fullVocabularyKeepsTermsAfterFixAndNameAlert() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-terms-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SettingsStore(fileURL: directory.appendingPathComponent("settings.json"))
+        var saved = AppSettings.default
+        let full = (1..<VocabularyHints.maximumTerms).map { "Term \($0)" } + ["C#"]
+        saved.vocabulary = full
+        try store.save(saved)
+        let (viewModel, engine, pipeline, _) = makeFixingViewModel(in: directory)
+        await viewModel.start()
+        await say("I saw aval today", at: Date().timeIntervalSince1970, into: engine, until: viewModel, count: 1)
+        pipeline.commitStaleSegments(now: Date().timeIntervalSince1970 + 1_000_000)
+        let line = try #require(viewModel.segments.first)
+        let fix = WordFix(heard: "aval", written: "Avi")
+        #expect(viewModel.applyWordFix(fix, always: true, toLine: line))
+        #expect(viewModel.wordFixes.contains(fix))
+        #expect(viewModel.vocabulary == full)
+
+        viewModel.addKeywordAlert(phrase: "Noa")
+        viewModel.addVocabularyTerm("Noa")
+        #expect(viewModel.listedKeywordAlert(matching: "Noa")?.isEnabled == true)
+        #expect(store.load().vocabulary == full)
+
+        let last = try #require(full.last)
+        viewModel.addVocabularyTerm("C")
+        #expect(viewModel.vocabulary.first == "C#")
+        viewModel.addVocabularyTerm(last + ";")
+        #expect(viewModel.vocabulary == [last] + Array(full.dropLast()))
+        viewModel.removeVocabulary(at: IndexSet(integer: 0))
+        viewModel.addVocabularyTerm("Noa")
+        #expect(store.load().vocabulary == ["Noa"] + Array(full.dropLast()))
+    }
+
     private func makeFixingViewModel(in directory: URL = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-fixword-\(UUID())", isDirectory: true)) -> (LiveCaptionViewModel, FakeEngine, CaptionPipeline, TranscriptHistoryStore) {
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder())
