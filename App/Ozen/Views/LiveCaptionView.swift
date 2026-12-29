@@ -156,7 +156,7 @@ struct LiveCaptionView: View {
         return expiresAt
     }
 
-    private var presentation: PhasePresentation {
+    var presentation: PhasePresentation {
         PhasePresentation(
             phase: viewModel.phase,
             engine: viewModel.pipeline.activeEngineKind,
@@ -173,6 +173,7 @@ struct LiveCaptionView: View {
             spokenLanguage: viewModel.settings.spokenLanguage,
             network: viewModel.pipeline.observedNetwork,
             soundsOnly: viewModel.isListeningForSoundsOnly,
+            soundsOnlyRequested: soundsOnlyRequested,
             builtInOffered: builtInOffered,
             modelGettingReady: viewModel.pipeline.waitingModelGettingReady,
             starterCover: viewModel.pipeline.coversWithStarter,
@@ -180,6 +181,10 @@ struct LiveCaptionView: View {
             pausedForRecording: viewModel.captionsHeldForRecording,
             soundAlertsPaused: viewModel.soundAlertsPausedForRecording
         )
+    }
+
+    private var soundsOnlyRequested: Bool {
+        viewModel.pipeline.soundsOnlyShown || viewModel.pipeline.soundsOnlyWaitsForCall
     }
 
     /// Apple's recognizer can caption while the model waits for Wi-Fi.
@@ -1282,14 +1287,14 @@ struct LiveCaptionView: View {
         return fits ? option : nil
     }
 
-    private var welcomeMode: CaptionWelcome {
+    var welcomeMode: CaptionWelcome {
         // A call can leave the phase on listening while the microphone is unavailable.
         CaptionWelcome(
             phase: viewModel.phase,
             interrupted: viewModel.isInterruptedBySystem,
             heldForSpeech: viewModel.captionsHeldForSpeech,
             heldForRecording: viewModel.captionsHeldForRecording,
-            soundsOnly: viewModel.isListeningForSoundsOnly
+            soundsOnly: soundsOnlyRequested || viewModel.isListeningForSoundsOnly
         )
     }
 
@@ -2317,7 +2322,7 @@ struct LiveCaptionView: View {
             : tr("להוריד עכשיו", "Download now")
     }
 
-    private func perform(_ action: PhasePresentation.Action) {
+    func perform(_ action: PhasePresentation.Action) {
         switch action {
         case .none:
             break
@@ -2328,10 +2333,26 @@ struct LiveCaptionView: View {
             if viewModel.isInterruptedBySystem {
                 viewModel.reclaimMicrophoneAfterCall()
             } else {
-                Task { await viewModel.togglePause() }
+                Task {
+                    // Capture may have stopped between the tap and this task.
+                    guard !soundsOnlyRequested || viewModel.isListeningForSoundsOnly else { return }
+                    await viewModel.togglePause()
+                }
             }
         case .stopSpeaking:
             viewModel.stopSpeaking()
+        case .retrySounds:
+            Task {
+                guard soundsOnlyRequested, !viewModel.isListeningForSoundsOnly,
+                      !viewModel.captionsHeldForSpeech, !viewModel.captionsHeldForRecording,
+                      !viewModel.pipeline.isRecordingVoice else { return }
+                if viewModel.isInterruptedBySystem {
+                    await viewModel.reclaimMicrophone()
+                } else if viewModel.pipeline.soundsOnlyShown {
+                    // A temporary refusal must keep the night and its retries.
+                    await viewModel.listenForSoundsOnly(broughtBack: true)
+                }
+            }
         case .retry:
             Task { await viewModel.retry() }
         case .openSystemSettings:

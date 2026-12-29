@@ -16,6 +16,7 @@ struct PhasePresentation {
         /// Cut the phone off mid-phrase; captions then come back by themselves.
         case stopSpeaking
         case retry
+        case retrySounds
         case openSystemSettings
         case openEngineSettings
         /// Settings, opened where the phone's own backup model is offered.
@@ -55,6 +56,7 @@ struct PhasePresentation {
         case .resume: tr("המשך כתוביות", "Continue captions")
         case .start: tr("התחלת כתוביות", "Start captions")
         case .stopSpeaking: tr("עצירת הדיבור", "Stop speaking")
+        case .retrySounds: tr("נסו שוב", "Try again")
         default: nil
         }
     }
@@ -104,6 +106,7 @@ struct PhasePresentation {
         spokenLanguage: UILanguage = .hebrew,
         network: NetworkConditions? = nil,
         soundsOnly: Bool = false,
+        soundsOnlyRequested: Bool = false,
         builtInOffered: Bool = false,
         modelGettingReady: Bool = false,
         starterCover: Bool = false,
@@ -111,6 +114,25 @@ struct PhasePresentation {
         pausedForRecording: Bool = false,
         soundAlertsPaused: Bool = false
     ) {
+        // A night chosen during a call can still have the old listening
+        // phase. The choice survives a lost microphone, too. Only actual
+        // capture earns the green listening state below.
+        if soundsOnlyRequested, !soundsOnly, !pausedForSpeech, !pausedForRecording,
+           phase == .idle || phase == .paused || phase.isListening {
+            self.init(
+                title: interruptedBySystem
+                    ? tr("ההתראות על צלילים מושהות בגלל שיחה או אפליקציה אחרת", "Sound alerts paused for a call or another app")
+                    : tr("ההתראות על צלילים מופעלות מחדש", "Sound alerts are starting again"),
+                detail: interruptedBySystem
+                    ? tr("הן ימשיכו לבד כשהמיקרופון יתפנה", "They’ll continue on their own once the microphone is free")
+                    : nil,
+                systemImage: interruptedBySystem ? "phone.fill" : "arrow.clockwise",
+                tint: .orange,
+                action: .retrySounds
+            )
+            return
+        }
+
         // Only captions the call interrupted come back when it ends: ones
         // she paused or stopped herself stay that way, and saying they
         // would continue on their own was false. So was it over a failure
