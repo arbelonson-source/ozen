@@ -62,6 +62,7 @@ struct SettingsView: View {
     @State private var isCheckingHomeServer = false
     @State private var confirmingHomeServerCodeDelete = false
     @State private var confirmingCloudKeyDelete = false
+    @State private var credentialDeletionError: String?
     @State private var askingCloudConsent = false
     /// The better model, tapped while captions listen: switching would stop
     /// them for its download, so it waits for a yes, as in the model list.
@@ -160,6 +161,15 @@ struct SettingsView: View {
             .headerProminence(.increased)
             .accessibilityIdentifier("settingsScreen")
             .asksBeforeSwitchingModel($pendingBetterModel, viewModel: viewModel)
+            .alert(
+                tr("המחיקה נכשלה", "Deletion failed"),
+                isPresented: Binding(get: { credentialDeletionError != nil }, set: { if !$0 { credentialDeletionError = nil } }),
+                presenting: credentialDeletionError
+            ) { _ in
+                Button(tr("אישור", "OK"), role: .cancel) {}
+            } message: { message in
+                Text(message)
+            }
             .alert(SavingTroubleNotice.title, isPresented: $entriesNotKeptAlert) {
                 Button(tr("נסו שוב", "Try again")) {
                     if keyAlsoNotKept {
@@ -565,7 +575,11 @@ struct SettingsView: View {
                 }
                 .confirmationDialog(tr("למחוק את מפתח הענן?", "Delete the cloud key?"), isPresented: $confirmingCloudKeyDelete, titleVisibility: .visible) {
                     Button(tr("למחוק", "Delete"), role: .destructive) {
-                        CloudKeyStore.remove(for: viewModel.settings.cloudProvider)
+                        guard CloudKeyStore.remove(for: viewModel.settings.cloudProvider) else {
+                            credentialDeletionError = tr("המפתח לא נמחק מהטלפון. נסו שוב.", "The key wasn’t deleted from the phone. Try again.")
+                            return
+                        }
+                        cloudKeyCheckGeneration += 1
                         hasCloudKey = false
                         cloudKeyCheck = nil
                         Task { await viewModel.cloudKeyChanged() }
@@ -780,7 +794,10 @@ struct SettingsView: View {
                 }
                 .confirmationDialog(tr("למחוק את קוד המחשב?", "Delete the computer’s code?"), isPresented: $confirmingHomeServerCodeDelete, titleVisibility: .visible) {
                     Button(tr("למחוק", "Delete"), role: .destructive) {
-                        HomeServerCodeStore.remove()
+                        guard HomeServerCodeStore.remove() else {
+                            credentialDeletionError = tr("הקוד לא נמחק מהטלפון. נסו שוב.", "The code wasn’t deleted from the phone. Try again.")
+                            return
+                        }
                         hasHomeServerCode = false
                         forgetHomeServerCheck()
                         Task { await viewModel.homeServerCodeChanged() }
