@@ -11,7 +11,7 @@ class HiddenVoiceSpansTest {
     private val guest = floatArrayOf(0f, 1f)
 
     private fun HiddenVoiceSpans.consume(span: AudioSpan): List<FloatArray> = buildList {
-        consume(span) { embedding, _ -> add(embedding) }
+        consume(span) { embedding, _, _ -> add(embedding) }
     }
 
     @Test
@@ -23,7 +23,7 @@ class HiddenVoiceSpansTest {
         spans.add(reader, AudioSpan(0, 100), unnamed = 0.12f)
         val scores = mutableListOf<Float?>()
         repeat(2) {
-            spans.consume(AudioSpan(-200, 100)) { embedding, unnamed ->
+            spans.consume(AudioSpan(-200, 100)) { embedding, unnamed, _ ->
                 assertContentEquals(if (scores.isEmpty()) guest else reader, embedding)
                 scores.add(unnamed)
             }

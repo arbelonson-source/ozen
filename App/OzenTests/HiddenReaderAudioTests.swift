@@ -28,9 +28,10 @@ struct HiddenReaderAudioTests {
         return clip.map { $0 * (0.5 / peak) }
     }
 
-    @Test("A reading starting 35 ms into a microphone buffer stays private between two real guest turns")
+    @Test("A hidden reader stays private between two guest turns at different offsets",
+          arguments: [false, true])
     @MainActor
-    func guestAroundOffsetReader() async throws {
+    func guestAroundOffsetReader(newWords: Bool) async throws {
         let audio = FakeAudioCapturer()
         let engine = FakeEngine()
         let clock = TestClock()
@@ -39,9 +40,13 @@ struct HiddenReaderAudioTests {
             audio: audio, engineFactory: { _ in engine }, embedder: embedder,
             recovery: .disabled, audioWatchdog: .disabled, now: { clock.now }
         )
-        let reader = try Self.hebrewClip("01.wav")
+        let recording = try Self.hebrewClip("01.wav")
+        try #require(recording.count == 135_360)
+        let enrollment = newWords ? Array(recording.prefix(72_000)) : recording
+        let reader = newWords ? Array(recording.dropFirst(72_000)) : recording
         let guest = try Self.hebrewClip("02.wav")
-        let voice = try #require(pipeline.embedding(forEnrollmentSamples: reader))
+        try #require(guest.count == 88_320)
+        let voice = try #require(pipeline.embedding(forEnrollmentSamples: enrollment))
         let profile = SpeakerProfile(name: "Reader", embedding: voice, hidden: true)
         pipeline.enroll(profile: profile)
         var settings = AppSettings.default
@@ -64,11 +69,11 @@ struct HiddenReaderAudioTests {
         room(475)
         let firstStart = input.count
         input += guest
-        room(1_440)
+        room(newWords ? 2_075 : 1_440)
         let readerStart = input.count
-        try #require(readerStart % 1_600 == 560)
+        try #require(readerStart % 1_600 == (newWords ? 1_120 : 560))
         input += reader
-        room(2_075)
+        room(newWords ? 1_525 : 2_075)
         let lastStart = input.count
         input += guest
         room(2_000)
@@ -103,12 +108,16 @@ struct HiddenReaderAudioTests {
         let reply = "Dana is waiting outside"
         try await play(through: firstStart + guest.count + 12_800)
         say(first, reply, firstStart, firstStart + guest.count)
-        // The preview and final use the measured speech bounds at this offset.
-        try await play(through: readerStart + 114_640)
+        // The full reading keeps its measured speech bounds. The new words
+        // use fixed replay points and the end of their recorded slice.
+        let speechStart = readerStart + (newWords ? 0 : 128)
+        let previewEnd = readerStart + (newWords ? 48_000 : 114_640)
+        let finalEnd = readerStart + (newWords ? reader.count : 135_648)
+        try await play(through: previewEnd)
         #expect(pipeline.segments.map(\.id) == [first])
-        say(middle, "Please call Dana", readerStart + 128, readerStart + 114_640, final: false)
+        say(middle, "Please call Dana", speechStart, previewEnd, final: false)
         try await play(through: readerStart + reader.count + 12_800)
-        say(middle, "Please call Dana tomorrow", readerStart + 128, readerStart + 135_648)
+        say(middle, "Please call Dana tomorrow", speechStart, finalEnd)
         try await play(through: lastStart + guest.count + 12_800)
         say(last, reply, lastStart, lastStart + guest.count)
         try await play(through: input.count)

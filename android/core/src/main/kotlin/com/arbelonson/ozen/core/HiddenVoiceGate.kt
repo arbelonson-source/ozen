@@ -17,7 +17,8 @@ internal class HiddenVoiceGate {
         const val COMPETING_FROM = WEAKEST - HiddenVoice.LEAD
     }
 
-    private class Sample(val window: HiddenVoice.Window, val voice: FloatArray, val hidden: Float, val other: Float?) {
+    private class Sample(val window: HiddenVoice.Window, val voice: FloatArray, val hidden: Float, val other: Float?, val reader: UUID?) {
+        var checkedEnding = false
         fun favorsReader(score: Float): Boolean = score >= WEAKEST &&
             (other == null || other < HiddenVoice.SOMEONE_ELSE_BELOW && score - other >= HiddenVoice.LEAD)
     }
@@ -50,6 +51,7 @@ internal class HiddenVoiceGate {
         bySize = saved.groupBy { it.embedding.size }
             .filterValues { group -> group.any { it.hidden } }
         if (changed) {
+            breakContinuity()
             samples.clear()
             // Preserve a run of clear matches only if all still match.
             // A later guest can finish this line or split onto the next.
@@ -63,8 +65,9 @@ internal class HiddenVoiceGate {
     private fun SpeakerProfile.sameVoice(other: SpeakerProfile): Boolean =
         id == other.id && hidden == other.hidden && embedding.contentEquals(other.embedding)
 
-    fun heard(id: UUID, embedding: FloatArray, unnamed: Float? = null, start: Long = 0L) {
+    fun heard(id: UUID, embedding: FloatArray, unnamed: Float? = null, start: Long = 0L, ending: UUID? = null) {
         val sample = match(embedding, unnamed, start) ?: return
+        sample.checkedEnding = ending != null && ending == sample.reader
         val window = sample.window
         val line = windows.getOrPut(id) { mutableListOf() }
         if (line.isEmpty()) matches[id] = mutableListOf()
@@ -74,7 +77,7 @@ internal class HiddenVoiceGate {
         // Retain references only for a short, intact CAM++ turn. Never
         // judge a longer conversation from a subset of its windows.
         if (line.size == 1 && embedding.size == 512) samples[id] = mutableListOf()
-        if (line.size > MAX_WINDOWS || embedding.size != 512 || !sample.favorsReader(sample.hidden)) samples.remove(id)
+        if (line.size > MAX_WINDOWS || embedding.size != 512 || (!sample.checkedEnding && !sample.favorsReader(sample.hidden))) samples.remove(id)
         samples[id]?.add(sample)
     }
 
@@ -86,19 +89,60 @@ internal class HiddenVoiceGate {
     private fun match(embedding: FloatArray, unnamed: Float?, start: Long = 0L): Sample? {
         val profiles = bySize[embedding.size] ?: return null
         if (!embedding.valid()) return null
+        var reader: UUID? = null
         var hidden = Float.NEGATIVE_INFINITY
         var other = unnamed?.takeIf { it.isFinite() }
         for (profile in profiles) {
             val similarity = cosineSimilarity(embedding, profile.embedding)
             if (!similarity.isFinite()) continue
             if (profile.hidden && start < (hiddenUntil[profile.id] ?: Long.MAX_VALUE)) {
-                hidden = maxOf(hidden, similarity)
+                if (similarity > hidden) {
+                    hidden = similarity
+                    reader = profile.id
+                }
             } else other = maxOf(other ?: similarity, similarity)
         }
         if (!hidden.isFinite()) return null
         val window = HiddenVoice.window(hidden, other)
         val vote = if (window == HiddenVoice.Window.HIDDEN && hidden < hiddenFrom) HiddenVoice.Window.UNSURE else window
-        return Sample(vote, embedding, hidden, other)
+        return Sample(vote, embedding, hidden, other, reader)
+    }
+
+    private class Previous(val reader: UUID, val end: Long, val audio: FloatArray?)
+    private var previous: Previous? = null
+
+    fun breakContinuity() { previous = null }
+
+    fun precedingAudio(start: Long): FloatArray? = previous?.takeIf { it.end == start }?.audio
+
+    // A short final syllable can sound unlike the reader in isolation.
+    // Only two consecutive full matches to the same voice can lend it context.
+    fun checkedEnding(
+        voice: FloatArray, speech: AudioSpan, full: FloatArray?, unpadded: FloatArray?, overlap: FloatArray?,
+        competitor: (FloatArray) -> Float?,
+    ): UUID? {
+        val prior = previous?.takeIf { it.end == speech.start }
+        previous = null
+        if (voice.size != 512 || (full == null && overlap == null)) return null
+        val raw = match(voice, competitor(voice), speech.start) ?: return null
+        val reader = raw.reader ?: return null
+        if (full != null && raw.window == HiddenVoice.Window.HIDDEN && raw.favorsReader(raw.hidden)) {
+            previous = Previous(reader, speech.end, full.takeIf { prior?.reader == reader })
+        }
+        if (prior?.reader != reader || prior.audio == null || unpadded == null || overlap == null ||
+            raw.window == HiddenVoice.Window.HIDDEN || raw.hidden < COMPETING_FROM ||
+            (raw.other != null && (raw.other >= HiddenVoice.SOMEONE_ELSE_BELOW || raw.other > raw.hidden + MARGIN))
+        ) return null
+        // Repeating a short reply or borrowing the reader's voice can both
+        // make it sound like the reader. The word itself must also agree.
+        val word = match(unpadded, competitor(unpadded), speech.start) ?: return null
+        if (word.reader != reader || word.hidden < HiddenVoice.SOMEONE_ELSE_BELOW - HiddenVoice.LEAD ||
+            (word.other != null && word.other >= word.hidden)
+        ) return null
+        val combined = match(overlap, competitor(overlap), speech.start) ?: return null
+        return if (combined.reader == reader && combined.hidden >= hiddenFrom + MARGIN &&
+            combined.favorsReader(combined.hidden)
+        ) reader else null
     }
 
     fun hasReaderEvidence(id: UUID): Boolean {
@@ -114,6 +158,12 @@ internal class HiddenVoiceGate {
         val answer = HiddenVoice.line(votes, ended, waited)
         val turn = samples[id] ?: return answer
         if (answer == HiddenVoice.Line.HIDE) return answer
+        // The extra check can only confirm a whole turn. If the ending is
+        // a separate reply, its own unmodified vote decides that line.
+        val last = turn.lastOrNull()
+        if (last?.checkedEnding == true && turn.size >= 3 &&
+            turn.dropLast(1).all { it.window == HiddenVoice.Window.HIDDEN && it.reader == last.reader }
+        ) return HiddenVoice.Line.HIDE
         // A marginal syllable can still be followed by a clear reader
         // match or a guest. Don't publish the partial and lose its evidence.
         if (!ended && waited >= HiddenVoice.LONGEST_WAIT && mayMatchReader(id)) return HiddenVoice.Line.UNSURE
@@ -183,6 +233,7 @@ internal class HiddenVoiceGate {
     }
 
     fun clear() {
+        breakContinuity()
         samples.clear()
         matches.clear()
         windows.clear()

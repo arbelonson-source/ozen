@@ -1,16 +1,18 @@
 package com.arbelonson.ozen.core
 
+import java.util.UUID
+
 internal class HiddenVoiceSpans {
-    private class Measurement(val embedding: FloatArray, val unnamed: Float?)
+    private class Measurement(val embedding: FloatArray, val unnamed: Float?, val ending: UUID?)
 
     private val recent = LinkedHashMap<AudioSpan, Measurement?>()
     private var latest = 0L
 
-    fun add(embedding: FloatArray, speech: AudioSpan, unnamed: Float? = null) {
+    fun add(embedding: FloatArray, speech: AudioSpan, unnamed: Float? = null, ending: UUID? = null) {
         if (speech.end <= speech.start) return
         advance(speech.end)
         if (speech.end < latest - HISTORY || speech in recent) return
-        recent[speech] = Measurement(embedding.copyOf(), unnamed)
+        recent[speech] = Measurement(embedding.copyOf(), unnamed, ending)
         if (recent.size > LIMIT) recent.remove(recent.keys.first())
     }
 
@@ -19,7 +21,7 @@ internal class HiddenVoiceSpans {
         val replay = AudioSpan(end - samples, end)
         for ((speech, measurement) in source.recent) {
             if (measurement == null || speech.end > end || !replay.holds(speech)) continue
-            add(measurement.embedding, AudioSpan(speech.start - end, speech.end - end), measurement.unnamed)
+            add(measurement.embedding, AudioSpan(speech.start - end, speech.end - end), measurement.unnamed, measurement.ending)
         }
     }
 
@@ -56,14 +58,14 @@ internal class HiddenVoiceSpans {
         return matches
     }
 
-    fun consume(span: AudioSpan, receive: (FloatArray, Float?) -> Unit) {
+    fun consume(span: AudioSpan, receive: (FloatArray, Float?, UUID?) -> Unit) {
         if (recent.isEmpty() || span.end <= span.start) return
         advance(span.end)
         for (entry in recent.entries) {
             val measurement = entry.value ?: continue
             if (span.holds(entry.key)) {
                 entry.setValue(null)
-                receive(measurement.embedding, measurement.unnamed)
+                receive(measurement.embedding, measurement.unnamed, measurement.ending)
             }
         }
     }

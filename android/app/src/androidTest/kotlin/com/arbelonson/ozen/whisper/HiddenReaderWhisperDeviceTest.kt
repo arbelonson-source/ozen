@@ -79,6 +79,16 @@ class HiddenReaderWhisperDeviceTest {
 
     @Test
     fun aHebrewGuestBeforeAndAfterTheReaderKeepsBothCaptions() = runBlocking {
+        hebrewGuestAroundReader(newWords = false)
+    }
+
+    @Test
+    fun newReaderWordsStayHiddenBetweenHebrewGuests() = runBlocking {
+        // Train on the first 4.5 s, then play only the part the voice print has not heard.
+        hebrewGuestAroundReader(newWords = true)
+    }
+
+    private suspend fun hebrewGuestAroundReader(newWords: Boolean) {
         assumeTrue("Put ${model.name} in ${context.filesDir.path}", model.isFile)
         fun clip(name: String): FloatArray {
             val audio = DeviceClips.asset(name)
@@ -87,25 +97,25 @@ class HiddenReaderWhisperDeviceTest {
             return audio
         }
         val guest = clip("02.wav")
-        val reader = clip("01.wav")
-        // Keep turns 0, 10 and 11. Removing 22 lots of 4.3 s preserves both
-        // 1,600-sample microphone and 688-sample speech detector boundaries.
-        val gaps = listOf(475, 1_440, 2_075)
+        val recording = clip("01.wav")
+        val enrollment = if (newWords) recording.copyOf(72_000) else recording
+        val reader = if (newWords) recording.copyOfRange(72_000, recording.size) else recording
+        val gaps = if (newWords) listOf(475, 2_075, 1_525) else listOf(475, 1_440, 2_075)
         val turns = listOf(guest, reader, guest)
         val input = FloatArray(turns.sumOf { it.size } + gaps.sum() * 16)
         val room = Random(ClipAudio.ROOM_SEED)
         var cursor = 0
         val readings = turns.mapIndexed { index, samples ->
-            // Advance over the 18.46 s of room noise cut with nine readings.
-            if (index == 1) repeat(18_460 * 16) { room.nextFloat() }
+            // Skip the original nine intervening readings' room noise for the full clip.
+            if (index == 1 && !newWords) repeat(18_460 * 16) { room.nextFloat() }
             repeat(gaps[index] * 16) { input[cursor++] = (room.nextFloat() * 2 - 1) * ClipAudio.ROOM_PEAK }
             val start = cursor
             samples.copyInto(input, cursor)
             cursor += samples.size
             start until cursor
         }
-        assertEquals(560, readings[1].first % ClipAudio.CHUNK)
-        listen(reader, input, hidden = true, readings = readings, language = UILanguage.Hebrew,
+        assertEquals(if (newWords) 1_120 else 560, readings[1].first % ClipAudio.CHUNK)
+        listen(enrollment, input, hidden = true, readings = readings, language = UILanguage.Hebrew,
             expectShown = true, visibleReadings = setOf(0, 2))
     }
 

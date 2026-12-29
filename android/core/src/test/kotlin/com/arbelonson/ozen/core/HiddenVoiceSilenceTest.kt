@@ -161,6 +161,123 @@ class HiddenVoiceSilenceTest {
         pipeline.stop()
     }
 
+    private enum class LastWord { Reader, SavedGuest, Stranger, ShortGuest }
+
+    @Test
+    fun shortLastWordStaysHiddenWhenTheTimedFinalFollowsEveryMeasurement() {
+        checkShortLastWord(LastWord.Reader, previewFirst = false)
+    }
+
+    @Test
+    fun shortLastWordStaysHiddenWhenTheTimedFinalFollowsAnUnsettledPrefix() {
+        checkShortLastWord(LastWord.Reader, previewFirst = true)
+    }
+
+    @Test
+    fun savedGuestOnTheShortLastWordStaysVisible() {
+        for (previewFirst in listOf(false, true)) checkShortLastWord(LastWord.SavedGuest, previewFirst)
+    }
+
+    @Test
+    fun differentVoiceOnTheShortLastWordStaysVisible() {
+        for (previewFirst in listOf(false, true)) checkShortLastWord(LastWord.Stranger, previewFirst)
+    }
+
+    @Test
+    fun aShortGuestReplyIsNotHiddenByTheReadersPrecedingWords() {
+        checkShortLastWord(LastWord.ShortGuest, previewFirst = false)
+    }
+
+    @Test
+    fun separateGuestLineAfterTheHiddenReaderStaysVisible() {
+        checkShortLastWord(LastWord.Reader, previewFirst = false, separateGuest = true)
+    }
+
+    private fun checkShortLastWord(lastWord: LastWord, previewFirst: Boolean, separateGuest: Boolean = false) = runTest {
+        val firstReading = 0.25f
+        val secondReading = 0.26f
+        val lastSound = if (lastWord == LastWord.Reader) 0.2f else -0.5f
+        fun voice(score: Float, axis: Int) = FloatArray(512).apply {
+            this[0] = score
+            this[axis] = kotlin.math.sqrt(1f - score * score)
+        }
+        var heardLastWordAlone = false
+        // The answer depends only on what a window holds, never on when or how often it is asked.
+        val voices = object : SpeakerEmbedding {
+            override val embeddingLength = 512
+            override fun embed(samples: FloatArray, sampleRate: Double): FloatArray {
+                val hasLast = samples.any { it == lastSound }
+                val hasSecond = samples.any { it == secondReading }
+                val hasFirst = samples.any { it == firstReading }
+                if (hasLast && !hasFirst && !hasSecond) heardLastWordAlone = true
+                return when {
+                    hasLast && (hasFirst || hasSecond) ->
+                        if (lastWord == LastWord.Stranger) voice(0.30f, 4) else voice(0.70f, 1)
+                    hasLast && lastWord == LastWord.ShortGuest && samples.size < 24_000 -> voice(0.07f, 4)
+                    hasLast -> voice(0.23f, if (lastWord == LastWord.SavedGuest) 3 else 2)
+                    hasSecond -> voice(0.69f, 1)
+                    hasFirst -> voice(0.79f, 1)
+                    else -> voice(0f, 5)
+                }
+            }
+        }
+        val audio = FakeAudioCapturer()
+        val engine = FakeEngine()
+        val pipeline = captionPipeline(audio, { engine }, voices, audioWatchdog = AudioStallWatchdog.disabled)
+        val alerts = mutableListOf<UUID>()
+        pipeline.onKeywordHits = { _, line -> alerts.add(line.id) }
+        val reader = SpeakerProfile(name = "Reader", embedding = voice(1f, 1), hidden = true)
+        val guest = SpeakerProfile(name = "Guest", embedding = FloatArray(512).apply { this[3] = 1f })
+        pipeline.start(AppSettings.default.apply {
+            speakerProfiles = listOf(reader, guest)
+            keywordAlerts = listOf(KeywordAlert(phrase = "Tomorrow"))
+        })
+        testScheduler.runCurrent()
+
+        val input = FloatArray(24_000) { firstReading } + FloatArray(24_000) { secondReading } +
+            FloatArray(11_200) { lastSound } + FloatArray(12_800) { 0.0004f }
+        fun feed(from: Int, to: Int) {
+            for (start in from until to step 1_600) audio.push(input.copyOfRange(start, start + 1_600))
+            testScheduler.runCurrent()
+        }
+        val id = UUID.randomUUID()
+        feed(0, 48_000)
+        if (previewFirst) {
+            engine.emit(TranscriptToken(id, "Tomorrow", false, virtualNow(), speechStartSample = 0, speechEndSample = 48_000))
+            testScheduler.runCurrent()
+            assertTrue(pipeline.segments.isEmpty())
+            assertTrue(alerts.isEmpty())
+        }
+        if (separateGuest) {
+            engine.emit(TranscriptToken(id, "Tomorrow", true, virtualNow(), speechStartSample = 0, speechEndSample = 48_000))
+            testScheduler.runCurrent()
+            assertTrue(pipeline.segments.isEmpty())
+            assertTrue(alerts.isEmpty())
+        }
+        feed(48_000, input.size)
+        assertContentEquals(input, engine.samplesSeen)
+        assertTrue(heardLastWordAlone)
+
+        val text = "Tomorrow at noon"
+        val line = if (separateGuest) UUID.randomUUID() else id
+        val start = if (separateGuest) 48_000 else 0
+        engine.emit(TranscriptToken(line, text, true, virtualNow(), speechStartSample = start, speechEndSample = 59_200))
+        testScheduler.runCurrent()
+        val visible = lastWord != LastWord.Reader || separateGuest
+        val expectedText = if (visible) listOf(text) else emptyList()
+        val expectedAlerts = if (visible) listOf(line) else emptyList()
+        val case = "$lastWord, preview first: $previewFirst, separate guest: $separateGuest"
+        assertEquals(expectedText, pipeline.segments.map { it.text }, case)
+        assertEquals(expectedAlerts, alerts, case)
+        assertTrue(pipeline.pendingLineIDs().isEmpty(), case)
+
+        pipeline.stop()
+        testScheduler.runCurrent()
+        assertEquals(expectedText, pipeline.segments.map { it.text }, case)
+        assertEquals(expectedAlerts, alerts, case)
+        assertEquals(expectedText.size, pipeline.committedLineCount, case)
+    }
+
     @Test
     fun `a guest followed by a mostly quiet window still counts as one voice sample`() = runTest {
         val audio = FakeAudioCapturer()

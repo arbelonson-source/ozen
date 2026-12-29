@@ -131,7 +131,7 @@ internal class CaptionPipelineVisibility {
                 AudioSpan(maxOf(unclaimedFrom, lastSpeech - FRESH_SAMPLES), lastSpeech)
             else -> null
         }
-        if (own != null) voices.consume(own) { voice, other -> gate.heard(line.id, voice, other, own.start) }
+        if (own != null) voices.consume(own) { voice, other, ending -> gate.heard(line.id, voice, other, own.start, ending) }
         if (line.isCommitted) unclaimedFrom = maxOf(unclaimedFrom, item.until)
     }
 
@@ -143,22 +143,7 @@ internal class CaptionPipelineVisibility {
             ?: held.values.firstOrNull { !it.line.isProvisionalCommit && it.span == null && it.until == it.from }?.line?.id
     }
 
-    fun endWindow(
-        id: UUID?,
-        speech: AudioSpan,
-        embedding: FloatArray?,
-        end: Long,
-        now: Double,
-        clusters: List<SpeakerCluster> = emptyList(),
-    ): Boolean {
-        if (reading !== speech) return false
-        through = maxOf(through, end)
-        // The previous preview can finish while the next turn is being
-        // measured. Only discard its late window if it owned that speech.
-        val candidate = id?.takeUnless { it in withheld } ?: readerLine
-        reading = null
-        readerLine = null
-        if (embedding == null || !enabled) return true
+    private fun competitor(embedding: FloatArray, clusters: List<SpeakerCluster>): Float? {
         // Measure before the current window is added to a centroid. An
         // unnamed cluster can be the reader too, so only a clear guest
         // competes with the saved voices.
@@ -170,7 +155,37 @@ internal class CaptionPipelineVisibility {
                 other = score
             }
         }
-        replay.add(embedding, AudioSpan(origin + speech.start, origin + speech.end), other)
+        return other
+    }
+
+    fun precedingAudio(start: Long) = gate.precedingAudio(start)
+
+    fun checkedEnding(
+        voice: FloatArray, speech: AudioSpan, full: FloatArray?, unpadded: FloatArray?, overlap: FloatArray?,
+        clusters: List<SpeakerCluster>,
+    ): UUID? = if (reading !== speech) null else gate.checkedEnding(voice, speech, full, unpadded, overlap) {
+        competitor(it, clusters)
+    }
+
+    fun endWindow(
+        id: UUID?,
+        speech: AudioSpan,
+        embedding: FloatArray?,
+        end: Long,
+        now: Double,
+        clusters: List<SpeakerCluster> = emptyList(),
+        ending: UUID? = null,
+    ): Boolean {
+        if (reading !== speech) return false
+        through = maxOf(through, end)
+        // The previous preview can finish while the next turn is being
+        // measured. Only discard its late window if it owned that speech.
+        val candidate = id?.takeUnless { it in withheld } ?: readerLine
+        reading = null
+        readerLine = null
+        if (embedding == null || !enabled) return true
+        val other = competitor(embedding, clusters)
+        replay.add(embedding, AudioSpan(origin + speech.start, origin + speech.end), other, ending)
         // A final can trim the next speaker off a reader's partial.
         // Leave new measurements unclaimed until we have its revised bounds.
         val matching = held.values.firstOrNull { it.span != it.matchedPrefix && it.span?.holds(speech) == true }
@@ -178,10 +193,10 @@ internal class CaptionPipelineVisibility {
         val target = matching ?: candidate?.let { held[it] }?.takeIf { it.span == null }
             ?: held.values.firstOrNull { it.span == null && it.until >= speech.end }
         if (target != null) {
-            gate.heard(target.line.id, embedding, other, speech.start)
+            gate.heard(target.line.id, embedding, other, speech.start, ending)
             unclaimedFrom = maxOf(unclaimedFrom, speech.end)
         } else {
-            voices.add(embedding, speech, other)
+            voices.add(embedding, speech, other, ending)
             lastSpeech = speech.end
             recentAt = now
         }
@@ -230,6 +245,7 @@ internal class CaptionPipelineVisibility {
     }
 
     fun startAt(samples: Long) {
+        gate.breakContinuity()
         replay.clear()
         ignoreThrough = maxOf(0L, samples)
         unclaimedFrom = ignoreThrough
@@ -237,6 +253,7 @@ internal class CaptionPipelineVisibility {
     }
 
     fun passed(end: Long): Boolean {
+        gate.breakContinuity()
         buffered = null
         received(end)
         val was = through

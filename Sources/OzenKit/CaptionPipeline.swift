@@ -615,7 +615,7 @@ public final class CaptionPipeline {
     @ObservationIgnored private var untimedReplayOpen = false
     @ObservationIgnored private var shownThrough: [UUID: Int] = [:]
     @ObservationIgnored private var withheldLines: Set<UUID> = []
-    private typealias VoiceSample = (speech: AudioSpan, embedding: [Float], unnamedScore: Float?)
+    private typealias VoiceSample = (speech: AudioSpan, embedding: [Float], unnamedScore: Float?, ending: UUID?)
     @ObservationIgnored private var voiceSamples: [VoiceSample] = []
     @ObservationIgnored private var replayVoices: [VoiceSample] = []
     @ObservationIgnored private var voiceCheckedThrough = 0
@@ -931,7 +931,7 @@ public final class CaptionPipeline {
                 let speech = AudioSpan(start: sample.speech.start - sessionAudioStart,
                                        end: sample.speech.end - sessionAudioStart)
                 guard speech.start >= voiceBoundary, speech.end <= 0 else { return nil }
-                return (speech, sample.embedding, sample.unnamedScore)
+                return (speech, sample.embedding, sample.unnamedScore, sample.ending)
             }
         }
         isCoveringForCloud = nextStartCoversCloud
@@ -2949,7 +2949,7 @@ public final class CaptionPipeline {
         var gate = priorGate ?? voiceGate
         var latest = span.start
         for sample in voiceSamples where span.holds(sample.speech) {
-            gate.observe(sample.embedding, for: id, unnamedScore: sample.unnamedScore, at: sample.speech.start)
+            gate.observe(sample.embedding, for: id, unnamedScore: sample.unnamedScore, at: sample.speech.start, ending: sample.ending)
             latest = max(latest, sample.speech.end)
         }
         guard latest > (prefix ?? span.start), gate.decision(for: id, ended: false, waited: 0) == .hide else { return }
@@ -2974,8 +2974,8 @@ public final class CaptionPipeline {
             let check = voiceChecks[index]
             let span = AudioSpan(start: check.start, end: check.end ?? liveSamples)
             for sample in voiceSamples where span.holds(sample.speech) {
-                previous.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore, at: sample.speech.start)
-                voiceGate.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore, at: sample.speech.start)
+                previous.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore, at: sample.speech.start, ending: sample.ending)
+                voiceGate.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore, at: sample.speech.start, ending: sample.ending)
             }
             let ended = stabilizer.segment(id: check.id)?.isSettled == true
             // An edit can erase a reader vote before the next window has finished matching.
@@ -3124,7 +3124,7 @@ public final class CaptionPipeline {
             let stalled = matching && waited >= HiddenVoice.longestWait * 2
             if protected && matching && !ending && !stalled { break }
             for sample in voiceSamples where span.holds(sample.speech) {
-                voiceGate.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore, at: sample.speech.start)
+                voiceGate.observe(sample.embedding, for: check.id, unnamedScore: sample.unnamedScore, at: sample.speech.start, ending: sample.ending)
             }
             // A guest can overlap the preview. Only new final bounds
             // can assign that voice to this line.
@@ -3682,6 +3682,7 @@ public final class CaptionPipeline {
             // Keep the sample clock running through a pause, but start
             // the reader's voice window with the first sound of speech.
             if voiceGate.isEnabled && speechSamples == 0 {
+                voiceGate.breakContinuity()
                 leadingQuiet = min(windowSamples, leadingQuiet + chunk.count)
                 voiceCheckedThrough = heardSamples
                 if !voiceChecks.isEmpty { releaseVoiceChecks(at: now()) }
@@ -3727,7 +3728,8 @@ public final class CaptionPipeline {
                 lineVoices[openLine.id, default: LineVoice()].boundaryWords = wordsNow
                 lineVoices[openLine.id]?.boundaryText = Self.comparableWords(incomingText[openLine.id] ?? openLine.text)
             }
-            let speechFraction = Double(speechSamples - (isSpeech ? extra : 0)) / Double(window.count)
+            let speechInWindow = speechSamples - (isSpeech ? extra : 0)
+            let speechFraction = Double(speechInWindow) / Double(window.count)
             buffer.removeAll(keepingCapacity: true)
             silentSamples = 0
             let speech = AudioSpan(start: speechFrom ?? boundary, end: min(speechTo, boundary))
@@ -3749,7 +3751,10 @@ public final class CaptionPipeline {
                     if !voiceChecks.isEmpty { releaseVoiceChecks(at: now()) }
                 }
             }
-            guard speechFraction >= Self.minimumSpeechFractionForEmbedding else { continue }
+            guard speechFraction >= Self.minimumSpeechFractionForEmbedding else {
+                voiceGate.breakContinuity()
+                continue
+            }
 
             // A few hundred spectrum frames per window: real work, done off
             // the main thread so the caption screen stays smooth while
@@ -3773,9 +3778,18 @@ public final class CaptionPipeline {
             let voiced = window.count - (boundary - speech.end)
             let pad = voiceGate.isEnabled && embedder.embeddingLength == 512 &&
                 window.count == windowSamples && voiced > 0 && voiced * 2 <= window.count
-            let computed = await Task.detached(priority: .userInitiated) {
+            let cam = voiceGate.isEnabled && embedder.embeddingLength == 512 && window.count <= windowSamples
+            let previous = cam && voiced >= minimumSpeech && voiced - speechInWindow < Self.partialWindowSilenceSamples &&
+                boundary - speech.end >= Self.partialWindowSilenceSamples
+                ? voiceGate.precedingAudio(at: speech.start) : nil
+            let (computed, unpadded, overlap) = await Task.detached(priority: .userInitiated) { () -> ([Float]?, [Float]?, [Float]?) in
                 let input = pad ? window.indices.map { window[$0 % voiced] } : window
-                return embedder.embed(samples: input, sampleRate: sampleRate)
+                let voice = embedder.embed(samples: input, sampleRate: sampleRate)
+                guard voice != nil, let previous else { return (voice, nil, nil) }
+                let word = Array(window.prefix(voiced))
+                let ending = Array(previous.dropFirst(voiced)) + word
+                return (voice, embedder.embed(samples: word, sampleRate: sampleRate),
+                        embedder.embed(samples: ending, sampleRate: sampleRate))
             }.value
             if analyzingVoiceRun == run { analyzingVoiceRun = nil }
             guard runID == run else { return }
@@ -3786,8 +3800,19 @@ public final class CaptionPipeline {
             guard let embedding = computed, embedding.allSatisfy(\.isFinite) else { continue }
             if voiceGate.isEnabled {
                 let unnamedScore = competingGuestScore(for: embedding)
-                voiceSamples.append((speech, embedding, unnamedScore))
+                let ending = cam ? voiceGate.checkedEnding(
+                    embedding, speech: speech, full: speech.end - speech.start == windowSamples ? window : nil,
+                    unpadded: unpadded, overlap: overlap, other: unnamedScore,
+                    wordOther: unpadded.flatMap { competingGuestScore(for: $0) },
+                    overlapOther: overlap.flatMap { competingGuestScore(for: $0) }
+                ) : nil
+                voiceSamples.append((speech, embedding, unnamedScore, ending))
                 if voiceSamples.count > 128 { voiceSamples.removeFirst() }
+                // Borrowed words are not a new voice sample for naming a speaker.
+                if ending != nil {
+                    voiceBeingRead = nil
+                    continue
+                }
             }
             let clusterID = clusterer.assign(embedding: embedding)
             let opened = clusterer.lastWindowOpened
@@ -4436,7 +4461,7 @@ public final class CaptionPipeline {
                 let speech = AudioSpan(start: sessionAudioStart + sample.speech.start,
                                        end: sessionAudioStart + sample.speech.end)
                 guard speech.start >= oldest else { return nil }
-                return (speech, sample.embedding, sample.unnamedScore)
+                return (speech, sample.embedding, sample.unnamedScore, sample.ending)
             }
         }
         tearDownSession()

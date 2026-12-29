@@ -281,6 +281,125 @@ struct HiddenVoiceSilenceTests {
         }
     }
 
+    enum ShortTail: CaseIterable, Sendable {
+        case reader, previewedReader, guest, previewedGuest, savedGuest, separateGuest, shortGuest
+    }
+
+    @Test("A short last word stays with the hidden reader unless another voice is clear",
+          arguments: ShortTail.allCases)
+    func shortLastWord(tail: ShortTail) async throws {
+        // Sample values mark who is speaking: 0.25 and 0.3 are the reader's
+        // two full windows, 0.2 the reader's last word, negative a guest.
+        struct Voices: SpeakerEmbedding {
+            var embeddingLength: Int? { 512 }
+            var recommendedSimilarityThreshold: Float { 0.5 }
+            func embed(samples: [Float], sampleRate: Double) -> [Float]? {
+                var vector = [Float](repeating: 0, count: 512)
+                let savedGuest = samples.contains(-0.2), unknownGuest = samples.contains(-0.15)
+                let shortGuest = samples.contains(-0.1)
+                let ending = savedGuest || unknownGuest || shortGuest || samples.contains(0.2)
+                let reader = samples.contains(0.25) || samples.contains(0.3)
+                if ending && !reader {
+                    if savedGuest {
+                        vector[3] = 1
+                    } else if unknownGuest {
+                        vector[4] = 1
+                    } else {
+                        vector[0] = shortGuest && samples.count < 24_000 ? 0.07 : 0.23
+                        vector[2] = (1 - vector[0] * vector[0]).squareRoot()
+                    }
+                } else {
+                    // A full window reaching the last word still hears the reader.
+                    vector[0] = ending ? (unknownGuest ? 0.23 : 0.70) : (samples.contains(0.3) ? 0.69 : 0.79)
+                    vector[1] = (1 - vector[0] * vector[0]).squareRoot()
+                }
+                return vector
+            }
+        }
+
+        let audio = FakeAudioCapturer(), engine = FakeEngine(), clock = TestClock()
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { _ in engine }, embedder: Voices(),
+            recovery: .disabled, audioWatchdog: .disabled, now: { clock.now }
+        )
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        var reader = [Float](repeating: 0, count: 512)
+        reader[0] = 1
+        var other = [Float](repeating: 0, count: 512)
+        other[3] = 1
+        settings.speakerProfiles = [
+            SpeakerProfile(name: "Reader", embedding: reader, hidden: true),
+            SpeakerProfile(name: "Guest", embedding: other, hidden: false)
+        ]
+        settings.keywordAlerts = [KeywordAlert(phrase: "Tomorrow")]
+        await pipeline.start(settings: settings)
+        try #require(pipeline.phase.isListening)
+        var shown: [[String]] = []
+        var alerts: [UUID] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            if let texts = pipeline?.segments.map(\.text), !texts.isEmpty { shown.append(texts) }
+        }
+        pipeline.onKeywordHits = { hits, line in if !hits.isEmpty { alerts.append(line.id) } }
+
+        let guest = tail == .guest || tail == .previewedGuest || tail == .savedGuest || tail == .shortGuest
+        let marker: Float = switch tail {
+        case .savedGuest: -0.2
+        case .shortGuest: -0.1
+        default: guest ? -0.15 : 0.2
+        }
+        let input = [Float](repeating: 0.25, count: 24_000) + [Float](repeating: 0.3, count: 24_000) +
+            [Float](repeating: marker, count: 10_080) + [Float](repeating: 0.0002, count: 13_920)
+        func feed(_ range: Range<Int>) async throws {
+            for start in stride(from: range.lowerBound, to: range.upperBound, by: 1_600) {
+                audio.push(Array(input[start..<(start + 1_600)]))
+            }
+            try #require(await eventually {
+                pipeline.stats.audioChunksReceived == audio.chunksPushed && !pipeline.isReadingVoice &&
+                    engine.samplesSeen.count == range.upperBound
+            })
+        }
+
+        let id = UUID()
+        try await feed(0..<48_000)
+        if tail == .previewedReader || tail == .previewedGuest {
+            pipeline.handle(token: TranscriptToken(
+                utteranceID: id, text: "Tomorrow", isFinal: false, timestamp: clock.now,
+                speechStartSample: 0, speechEndSample: 48_000
+            ))
+            #expect(pipeline.segments.isEmpty)
+            #expect(alerts.isEmpty)
+        }
+        let separate = tail == .separateGuest
+        if separate {
+            pipeline.handle(token: TranscriptToken(
+                utteranceID: id, text: "Tomorrow", isFinal: true, timestamp: clock.now,
+                speechStartSample: 0, speechEndSample: 48_000
+            ))
+            #expect(pipeline.segments.isEmpty)
+            #expect(alerts.isEmpty)
+        }
+        try await feed(48_000..<input.count)
+
+        let words = "Tomorrow morning"
+        let line = separate ? UUID() : id
+        let visible = guest || separate
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: line, text: words, isFinal: true, timestamp: clock.now,
+            speechStartSample: separate ? 48_000 : 0, speechEndSample: 58_080
+        ))
+        try #require(await eventually { !pipeline.isReadingVoice })
+        #expect(shown.first == (visible ? [words] : nil))
+        #expect(pipeline.segments.map(\.text) == (visible ? [words] : []))
+        #expect(alerts == (visible ? [line] : []))
+
+        pipeline.stop()
+        #expect(shown.first == (visible ? [words] : nil))
+        #expect(pipeline.segments.map(\.text) == (visible ? [words] : []))
+        #expect(alerts == (visible ? [line] : []))
+        if separate { #expect(pipeline.committedLineCount == 1) }
+    }
+
     @Test("A small rise or a changing voice before a loud word cannot be trimmed as room noise")
     func quietVoice() {
         var detector = EnergyVoiceDetector()

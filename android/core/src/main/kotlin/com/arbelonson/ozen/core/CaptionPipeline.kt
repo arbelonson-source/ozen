@@ -3512,7 +3512,8 @@ class CaptionPipeline(
                     lineVoice.boundaryText = comparableWords(incomingText[openLine.id] ?: openLine.text)
                     lineVoice.boundaryWords = wordList(incomingText[openLine.id] ?: openLine.text).size
                 }
-                val speechFraction = (speechSamples - if (isSpeech) extra else 0).toDouble() / window.size
+                val speechInWindow = speechSamples - if (isSpeech) extra else 0
+                val speechFraction = speechInWindow.toDouble() / window.size
                 buffer = FloatList()
                 val speech = AudioSpan(speechFrom ?: boundary, minOf(speechTo, boundary))
                 leadingQuiet = 0
@@ -3548,14 +3549,32 @@ class CaptionPipeline(
                 val voiced = window.size - (boundary - speech.end).toInt()
                 val pad = visibility.enabled && embedder.embeddingLength == 512 &&
                     window.size == windowSamples && voiced > 0 && voiced * 2 <= window.size
+                val cam = visibility.enabled && embedder.embeddingLength == 512 && window.size <= windowSamples
+                val previous = if (cam && voiced >= minimumSpeech && voiced - speechInWindow < PARTIAL_WINDOW_SILENCE_SAMPLES &&
+                    boundary - speech.end >= PARTIAL_WINDOW_SILENCE_SAMPLES
+                ) {
+                    visibility.precedingAudio(speech.start)
+                } else null
+                var unpadded: FloatArray? = null
+                var overlap: FloatArray? = null
                 val computed = withContext(embedderContext) {
                     if (pad) for (i in voiced until window.size) window[i] = window[i - voiced]
-                    embedder.embed(window, SAMPLE_RATE)
+                    val voice = embedder.embed(window, SAMPLE_RATE)
+                    if (voice != null && previous != null) {
+                        val word = window.copyOf(voiced)
+                        unpadded = embedder.embed(word, SAMPLE_RATE)
+                        overlap = embedder.embed(previous.copyOfRange(voiced, windowSamples) + word, SAMPLE_RATE)
+                    }
+                    voice
                 }
                 if (analyzingVoiceRun == run) analyzingVoiceRun = null
                 if (runID != run) throw StopLoop()
+                val endingReader = if (cam && computed != null && visibility.enabled) {
+                    val full = window.takeIf { speech.end - speech.start == windowSamples.toLong() }
+                    visibility.checkedEnding(computed, speech, full, unpadded, overlap, clusterer.clusters)
+                } else null
                 if (visibility.enabled &&
-                    !visibility.endWindow(voiceBeingRead?.line, speech, computed, checkedThrough, now(), clusterer.clusters)
+                    !visibility.endWindow(voiceBeingRead?.line, speech, computed, checkedThrough, now(), clusterer.clusters, endingReader)
                 ) {
                     voiceBeingRead = null
                     return@collect
@@ -3563,6 +3582,13 @@ class CaptionPipeline(
                 // A glitched buffer can make NaNs; one NaN centroid would never
                 // match anything again and open a new "speaker" every window.
                 if (computed == null || !computed.all { it.isFinite() }) {
+                    if (visibility.pending) releaseCaptions()
+                    return@collect
+                }
+                // A contextual match borrows the previous words. It is not an
+                // independent voice sample for naming or updating a speaker.
+                if (endingReader != null) {
+                    voiceBeingRead = null
                     if (visibility.pending) releaseCaptions()
                     return@collect
                 }

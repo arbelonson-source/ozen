@@ -55,6 +55,8 @@ struct HiddenVoiceGate: Sendable {
         let embedding: [Float]
         let hidden: Float
         let other: Float? // Strongest visible or unnamed competitor.
+        let reader: UUID?
+        var checkedEnding = false
 
         func favorsReader(_ score: Float) -> Bool {
             guard score >= weakest else { return false }
@@ -69,7 +71,7 @@ struct HiddenVoiceGate: Sendable {
 
         mutating func append(_ sample: Observation) {
             // A long or mixed-model line cannot be judged by just its first windows.
-            if sample.embedding.count != camDimensions || samples?.count == 8 || !sample.favorsReader(sample.hidden) {
+            if sample.embedding.count != camDimensions || samples?.count == 8 || (!sample.checkedEnding && !sample.favorsReader(sample.hidden)) {
                 samples = nil
             }
             samples?.append(sample)
@@ -84,13 +86,17 @@ struct HiddenVoiceGate: Sendable {
 
     private func classify(_ embedding: [Float], unnamedScore: Float? = nil, at start: Int = 0) -> Observation? {
         guard let saved = compatible[embedding.count], Self.valid(embedding) else { return nil }
+        var reader: UUID?
         var hidden: Float?
         var other = unnamedScore.flatMap { $0.isFinite ? $0 : nil }
         for profile in saved {
             let score = cosineSimilarity(embedding, profile.embedding)
             guard score.isFinite else { continue }
             if profile.hidden && start < (hiddenUntil[profile.id] ?? .max) {
-                hidden = max(hidden ?? score, score)
+                if score > (hidden ?? -.infinity) {
+                    hidden = score
+                    reader = profile.id
+                }
             } else {
                 other = max(other ?? score, score)
             }
@@ -98,7 +104,7 @@ struct HiddenVoiceGate: Sendable {
         guard let hidden else { return nil }
         var window = HiddenVoice.window(hidden: hidden, other: other)
         if window == .hidden && hidden < minimumSimilarity { window = .unsure }
-        return Observation(window: window, embedding: embedding, hidden: hidden, other: other)
+        return Observation(window: window, embedding: embedding, hidden: hidden, other: other, reader: reader)
     }
 
     func isReader(_ embedding: [Float], unnamedScore: Float?, at start: Int) -> Bool {
@@ -109,9 +115,47 @@ struct HiddenVoiceGate: Sendable {
         classify(embedding)?.window == .someoneElse
     }
 
-    mutating func observe(_ embedding: [Float], for id: UUID, unnamedScore: Float? = nil, at start: Int = 0) {
-        guard isEnabled, let sample = classify(embedding, unnamedScore: unnamedScore, at: start) else { return }
+    mutating func observe(_ embedding: [Float], for id: UUID, unnamedScore: Float? = nil, at start: Int = 0, ending: UUID? = nil) {
+        guard isEnabled, var sample = classify(embedding, unnamedScore: unnamedScore, at: start) else { return }
+        sample.checkedEnding = ending != nil && ending == sample.reader
         evidence[id, default: Evidence()].append(sample)
+    }
+
+    private var previous: (reader: UUID, end: Int, audio: [Float]?)?
+
+    mutating func breakContinuity() { previous = nil }
+
+    func precedingAudio(at start: Int) -> [Float]? {
+        previous?.end == start ? previous?.audio : nil
+    }
+
+    // A short final syllable can sound unlike the reader in isolation.
+    // Only two consecutive full matches to the same voice can lend it context.
+    mutating func checkedEnding(
+        _ voice: [Float], speech: AudioSpan, full: [Float]?, unpadded: [Float]?, overlap: [Float]?,
+        other: Float?, wordOther: Float?, overlapOther: Float?
+    ) -> UUID? {
+        let prior = previous?.end == speech.start ? previous : nil
+        previous = nil
+        guard voice.count == Self.camDimensions, full != nil || overlap != nil,
+              let raw = classify(voice, unnamedScore: other, at: speech.start),
+              let reader = raw.reader else { return nil }
+        if let full, raw.window == .hidden, raw.favorsReader(raw.hidden) {
+            previous = (reader, speech.end, prior?.reader == reader ? full : nil)
+        }
+        // The preceding speech and the padding can both sound like the
+        // reader. Check the last word without either before hiding a reply.
+        guard prior?.reader == reader, prior?.audio != nil, let unpadded, let overlap,
+              raw.window != .hidden, raw.hidden >= Self.competingFrom,
+              (raw.other ?? -.infinity) < HiddenVoice.someoneElseBelow,
+              (raw.other ?? -.infinity) <= raw.hidden + Self.margin,
+              let word = classify(unpadded, unnamedScore: wordOther, at: speech.start),
+              word.reader == reader, word.hidden >= HiddenVoice.someoneElseBelow - HiddenVoice.lead,
+              (word.other ?? -.infinity) < word.hidden,
+              let combined = classify(overlap, unnamedScore: overlapOther, at: speech.start),
+              combined.reader == reader, combined.hidden >= minimumSimilarity + Self.margin,
+              combined.favorsReader(combined.hidden) else { return nil }
+        return reader
     }
 
     func hasReaderEvidence(_ id: UUID) -> Bool {
@@ -126,6 +170,12 @@ struct HiddenVoiceGate: Sendable {
         guard isEnabled else { return .show }
         let line = HiddenVoice.line(evidence[id]?.windows ?? [], ended: ended, waited: waited)
         if line != .hide, let samples = evidence[id]?.samples {
+            // Only a whole turn can use the extra check. A separate reply
+            // keeps its own unmodified vote when the recognizer splits it off.
+            if samples.count >= 3, let last = samples.last, last.checkedEnding,
+               samples.dropLast().allSatisfy({ $0.window == .hidden && $0.reader == last.reader }) {
+                return .hide
+            }
             if ended, samples.count >= 3, let saved = compatible[Self.camDimensions],
                saved.contains(where: { $0.hidden && matches($0.embedding, samples: samples) }) {
                 return .hide
@@ -183,6 +233,7 @@ struct HiddenVoiceGate: Sendable {
     }
 
     mutating func reset() {
+        breakContinuity()
         evidence.removeAll()
     }
 
