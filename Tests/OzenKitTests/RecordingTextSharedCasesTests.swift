@@ -45,7 +45,11 @@ struct RecordingTextSharedCasesTests {
             #expect(zip(record.segments, expected).allSatisfy { abs($0.startTimestamp - (start + Self.number($1[0]))) < 1e-6 }, "\(note): offsets")
             let back = FileTranscriptRecord.lines(of: record)
             #expect(back.map(\.text) == expected.map { $0[1] as! String }, "\(note): lines back")
-            #expect(zip(back, expected).allSatisfy { abs($0.startSeconds - Self.number($1[0])) < 1e-6 && $0.endSeconds == $0.startSeconds }, "\(note): lines back offsets")
+            for (line, want) in zip(back, expected) {
+                let offset = Self.number(want[0])
+                #expect(abs(line.startSeconds - offset) < 1e-6, "\(note): line start")
+                #expect(line.endSeconds == lines.first { $0.startSeconds == offset }?.endSeconds, "\(note): line end")
+            }
         }
     }
 

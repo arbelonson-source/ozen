@@ -6,6 +6,25 @@ import Testing
 struct HistorySubtitlesSharedCasesTests {
     private static let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/logic/history-subtitles.json")
 
+    @Test("History keeps recording end times, stops at the next line and limits gaps only when untimed")
+    func recordingCueEnds() throws {
+        let lines = [
+            TranscribedLine(startSeconds: 0, endSeconds: 0, text: "No end"),
+            TranscribedLine(startSeconds: 12.25, endSeconds: 24.75, text: "A long sentence before a pause"),
+            TranscribedLine(startSeconds: 30, endSeconds: 45, text: "Overlapping speech"),
+            TranscribedLine(startSeconds: 41, endSeconds: 42.25, text: "Short reply"),
+            TranscribedLine(startSeconds: 50, endSeconds: 61.5, text: "A long final sentence"),
+        ]
+        let saved = FileTranscriptRecord.make(fileName: nil, lines: lines, finishedAt: 1_075, recordingSeconds: 75, modelVariant: nil)
+        let record = try JSONDecoder().decode(TranscriptSessionRecord.self, from: JSONEncoder().encode(saved))
+        #expect(FileTranscriptRecord.lines(of: record) == lines)
+        var expected = lines
+        expected[0].endSeconds = 7
+        expected[2].endSeconds = 41
+        #expect(HistorySubtitles.lines(of: record) == expected)
+        #expect(HistorySubtitles.srt(record, languageCode: "en") == TranscriptFormats.srt(expected, languageCode: "en"))
+    }
+
     @Test("every case in the shared table gives the same subtitles on this platform")
     func sharedTable() throws {
         let table = try JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as! [String: Any]
