@@ -25,6 +25,7 @@ internal class CaptionPipelineVisibility {
 
     private class Held(var line: TranscriptSegment, var since: Double, var from: Long) {
         var span: AudioSpan? = null
+        var movedToNewAudio = false
         var until = 0L
         var queuedThrough = 0L
         var wasVisible = false
@@ -116,7 +117,10 @@ internal class CaptionPipelineVisibility {
         item.updated = true
         // A timeout or Stop can reuse cached preview bounds. Only a
         // final with its own timing can move a confirmed reader match.
-        if (span != null && (item.matchedPrefix == null || timedFinal)) item.span = span
+        if (span != null && (item.matchedPrefix == null || timedFinal)) {
+            if (item.span?.shared(span) == 0L) item.movedToNewAudio = true
+            item.span = span
+        }
         item.until = item.span?.end ?: maxOf(item.until, samples)
         item.queuedThrough = maxOf(item.queuedThrough, minOf(samples, item.until))
         val active = reading
@@ -315,11 +319,15 @@ internal class CaptionPipelineVisibility {
             val allowShort = unsure && (gate.hasReaderEvidence(id) || readback?.readerEvidence == true)
             val reference = readback?.shown ?: visible()
             val comparedAt = readback?.at ?: now
-            val weakEnding = protected && decision == HiddenVoice.Line.SHOW && !unfinished && !pending &&
-                !ending && gate.hasWeakReaderEnding(id)
+            val measuredFinal = protected && !unfinished && !pending && !ending
+            val weakEnding = measuredFinal && decision == HiddenVoice.Line.SHOW && gate.hasWeakReaderEnding(id)
+            // A long, exact repeat can start inside the window and finish just outside it.
+            val checkFirstPreview = measuredFinal && !item.movedToNewAudio && readback == null &&
+                waited > 0 && waited <= HiddenVoice.LONGEST_WAIT &&
+                (weakEnding || (allowShort && gate.beganWithReader(id)))
             val exact = (unsure || weakEnding) && (ending || line.isCommitted) && HiddenVoiceRepeat.matches(
                 line, reference, comparedAt, allowShort,
-            )
+            ) || (checkFirstPreview && HiddenVoiceRepeat.matches(line, reference, item.since))
             val possibleRepeat = unsure && unfinished && (item.cutOff || ending || line.isProvisionalCommit) &&
                 (exact || HiddenVoiceRepeat.isPossiblePrefix(line, reference, comparedAt, allowShort))
             // A guessed end can precede the next voice window. Keep a

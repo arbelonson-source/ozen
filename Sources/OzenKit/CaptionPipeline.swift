@@ -599,6 +599,7 @@ public final class CaptionPipeline {
         var splitStart: Int?
         var wasVisible = false
         var matchedBeforeEdit = false
+        var movedToNewAudio = false
         var cutOff = false
         var matchedPrefix: AudioSpan?
         var readback: (at: TimeInterval, shown: [TranscriptSegment], readerEvidence: Bool)?
@@ -3067,6 +3068,7 @@ public final class CaptionPipeline {
         guard check.readback == nil else { return }
         if let span, let priorEnd = check.end, !check.matchedBeforeEdit {
             let previous = AudioSpan(start: check.start, end: priorEnd)
+            if previous.shared(span) == 0 { check.movedToNewAudio = true }
             if check.matchedPrefix == nil && span != previous {
                 rememberReaderIfConfirmed(previous, id: check.id)
             } else if let prefix = check.matchedPrefix, !segment.isSettled,
@@ -3142,8 +3144,12 @@ public final class CaptionPipeline {
                 (voiceGate.hasReaderEvidence(check.id) || check.readback?.readerEvidence == true)
             // A guessed end can precede the next voice window. Keep a
             // timed reader prefix private until the actual final arrives.
-            let weakEnding = protected && answer == .show && line.isSettled && complete &&
-                !matching && !check.cutOff && !ending && voiceGate.hasWeakReaderEnding(check.id)
+            let measuredFinal = protected && line.isSettled && complete && !matching && !check.cutOff && !ending
+            let weakEnding = measuredFinal && answer == .show && voiceGate.hasWeakReaderEnding(check.id)
+            // A long, exact repeat can start inside the window and finish just outside it.
+            let checkFirstPreview = measuredFinal && !check.movedToNewAudio && check.readback == nil &&
+                waited > 0 && waited <= HiddenVoice.longestWait &&
+                (weakEnding || (readerEvidence && voiceGate.beganWithReader(check.id)))
             let possibleReader = voiceGate.mayMatchReader(check.id)
             let readerPrefix = (line.isProvisionalCommit || (ending && unfinished.contains(check.id))) &&
                 check.end != nil && possibleReader
@@ -3159,7 +3165,7 @@ public final class CaptionPipeline {
             let comparedAt = check.readback?.at ?? time
             let exactRepeat = (answer == .unsure || weakEnding) && HiddenVoice.isReadback(
                 line, shown: reference, now: comparedAt, hasReaderEvidence: readerEvidence
-            )
+            ) || (checkFirstPreview && HiddenVoice.isReadback(line, shown: reference, now: check.began))
             let cutOff = check.cutOff || (ending && (!line.isSettled || unfinished.contains(check.id)))
             let possibleRepeat = answer == .unsure && (line.isProvisionalCommit || cutOff) &&
                 (exactRepeat || HiddenVoice.isPossiblePrefix(

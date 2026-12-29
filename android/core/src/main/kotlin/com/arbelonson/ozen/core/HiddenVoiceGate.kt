@@ -197,6 +197,14 @@ internal class HiddenVoiceGate {
 
     fun hasWeakReaderEnding(id: UUID): Boolean = weakEndingAt[id]?.let { it == windows[id]?.size } == true
 
+    fun beganWithReader(id: UUID): Boolean {
+        val turn = samples[id] ?: return false
+        val reader = turn.firstOrNull()?.reader ?: return false
+        return turn.size >= HiddenVoice.WINDOWS_IN_A_ROW && turn.take(HiddenVoice.WINDOWS_IN_A_ROW).all {
+            it.reader == reader && it.window == HiddenVoice.Window.HIDDEN && it.hidden >= hiddenFrom + MARGIN
+        }
+    }
+
     fun hasReaderEvidence(id: UUID): Boolean {
         val line = windows[id] ?: return false
         return HiddenVoice.Window.HIDDEN in line && HiddenVoice.Window.SOMEONE_ELSE !in line

@@ -34,9 +34,9 @@ class HiddenVoiceLiveTest {
             pipeline.start(settings)
         }
 
-        fun words(text: String, final: Boolean = false, utteranceID: UUID = id, end: Int? = null) {
+        fun words(text: String, final: Boolean = false, utteranceID: UUID = id, end: Int? = null, start: Int = 0) {
             engine.emit(TranscriptToken(utteranceID, text, final, scope.virtualNow(),
-                speechStartSample = end?.let { 0 }, speechEndSample = end))
+                speechStartSample = end?.let { start }, speechEndSample = end))
             scope.testScheduler.runCurrent()
             assertEquals(++sent, pipeline.stats.tokensReceived)
             if (final && utteranceID == id) id = UUID.randomUUID()
@@ -589,12 +589,17 @@ class HiddenVoiceLiveTest {
 
     private val repeated = "Avi is coming tomorrow at 10:30"
 
-    private fun weakEnding(final: String, similarity: Float = 0.70f, test: (Live, TranscriptSegment, UUID) -> Unit) = runTest {
+    private fun weakEnding(
+        final: String, similarity: Float = 0.70f, previewAgeMillis: Long = 4_000, finalDelayMillis: Long = 0,
+        lastSample: Float = 0.4f, moveFinal: Boolean = false,
+        test: (Live, TranscriptSegment, UUID) -> Unit,
+    ) = runTest {
         val live = Live(this, object : SpeakerEmbedding {
             override val embeddingLength = 512
             override fun embed(samples: FloatArray, sampleRate: Double) = when (samples.first()) {
                 0.5f -> voice(similarity, 0.50f, 2)
                 0.4f -> voice(0.22f, 0.45f, 3)
+                0.3f -> voice(0.42f, 0f, 3)
                 else -> voice(0f, 0f, 4)
             }
         })
@@ -603,13 +608,18 @@ class HiddenVoiceLiveTest {
         live.waitMillis(4_000)
         val guest = live.pipeline.segments.single()
         assertTrue(guest.isSettled)
+        live.waitMillis(previewAgeMillis - 4_000)
+        assertEquals(previewAgeMillis / 1_000.0, virtualNow() - guest.lastUpdateTimestamp, 0.001)
 
         val id = UUID.randomUUID()
-        live.words(repeated, utteranceID = id)
+        val start = if (moveFinal) 24_000 else 0
+        live.words(repeated, utteranceID = id, end = if (moveFinal) start else null)
+        if (moveFinal) live.window(0.5f)
         live.window(0.5f)
         live.window(0.5f)
-        live.window(0.4f)
-        live.words(final, final = true, utteranceID = id, end = 72_000)
+        live.window(lastSample)
+        live.waitMillis(finalDelayMillis)
+        live.words(final, final = true, utteranceID = id, end = start + 72_000, start = start)
         live.waitMillis(4_000)
         test(live, guest, id)
     }
@@ -626,11 +636,64 @@ class HiddenVoiceLiveTest {
         }
 
     @Test
+    fun `a readback that starts within 20 seconds stays hidden when its final lands later`() =
+        weakEnding(repeated, previewAgeMillis = 19_000, finalDelayMillis = 2_000) { live, guest, _ ->
+            assertTrue(live.shown.all { it.id == guest.id }, "Visible during a caption callback: ${live.shown}")
+            assertEquals(listOf(guest.id), live.alerts.map { it.id })
+            assertEquals(listOf(guest.id), live.pipeline.keywordHits.map { it.segmentID })
+            assertEquals(listOf(guest), live.pipeline.segments)
+            assertEquals(1, live.pipeline.committedLineCount)
+        }
+
+    @Test
+    fun `an uncertain ending after two strong matches keeps a recent readback hidden`() =
+        weakEnding(repeated, previewAgeMillis = 19_000, finalDelayMillis = 2_000, lastSample = 0.3f) { live, guest, _ ->
+            assertTrue(live.shown.all { it.id == guest.id })
+            assertEquals(listOf(guest.id), live.alerts.map { it.id })
+            assertEquals(listOf(guest), live.pipeline.segments)
+        }
+
+    @Test
+    fun `a late final on different audio cannot use the preview's time`() =
+        weakEnding(repeated, previewAgeMillis = 19_000, finalDelayMillis = 2_000, moveFinal = true) { live, guest, id ->
+            val ids = listOf(guest.id, id)
+            assertEquals(ids, live.pipeline.segments.map { it.id })
+            assertEquals(ids, live.alerts.map { it.id })
+        }
+
+    @Test
+    fun `a marginal match cannot extend the readback window`() =
+        weakEnding(repeated, 0.51f, 19_000, 2_000, lastSample = 0.3f) { live, guest, id ->
+            val ids = listOf(guest.id, id)
+            assertEquals(ids, live.pipeline.segments.map { it.id })
+            assertEquals(ids, live.alerts.map { it.id })
+        }
+
+    @Test
+    fun `a repeat that starts more than 20 seconds later is kept`() =
+        weakEnding(repeated, previewAgeMillis = 21_000, finalDelayMillis = 2_000) { live, guest, id ->
+            val ids = listOf(guest.id, id)
+            assertEquals(ids, live.pipeline.segments.map { it.id })
+            assertEquals(listOf(repeated, repeated), live.pipeline.segments.map { it.text })
+            assertEquals(ids, live.alerts.map { it.id })
+            assertEquals(2, live.pipeline.committedLineCount)
+        }
+
+    @Test
     fun `a guest who only just matches the reader can repeat the same words`() =
         weakEnding(repeated, similarity = 0.51f) { live, guest, id ->
             val ids = listOf(guest.id, id)
             assertEquals(ids, live.pipeline.segments.map { it.id })
             assertEquals(ids, live.alerts.map { it.id })
+        }
+
+    @Test
+    fun `a late final can still correct the time`() =
+        weakEnding("Avi is coming tomorrow at 10:35", previewAgeMillis = 19_000, finalDelayMillis = 2_000) { live, guest, id ->
+            val ids = listOf(guest.id, id)
+            assertEquals(ids, live.alerts.map { it.id })
+            assertEquals(ids, live.pipeline.segments.map { it.id })
+            assertEquals("Avi is coming tomorrow at 10:35", live.pipeline.segments.last().text)
         }
 
     @Test

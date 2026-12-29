@@ -216,6 +216,14 @@ struct HiddenVoiceGate: Sendable {
         return reader
     }
 
+    func beganWithReader(_ id: UUID) -> Bool {
+        guard let samples = evidence[id]?.samples, samples.count >= HiddenVoice.windowsInARow,
+              let reader = samples.first?.reader else { return false }
+        return samples.prefix(HiddenVoice.windowsInARow).allSatisfy {
+            $0.reader == reader && $0.window == .hidden && $0.hidden >= minimumSimilarity + Self.margin
+        }
+    }
+
     func hasWeakReaderEnding(_ id: UUID) -> Bool {
         evidence[id]?.weakEnding == true
     }

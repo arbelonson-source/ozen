@@ -298,6 +298,7 @@ struct HiddenVoiceLivePipelineTests {
             let (score, shared, axis): (Float, Float, Int) = switch samples.first {
             case 0.5?: (similarity, 0.50, 2)
             case 0.4?: (0.22, 0.45, 3)
+            case 0.3?: (0.42, 0, 3)
             default: (0, 0, 4)
             }
             var voice = [Float](repeating: 0, count: 512)
@@ -310,7 +311,11 @@ struct HiddenVoiceLivePipelineTests {
 
     private let repeated = "Avi is coming tomorrow at 10:30"
 
-    private func readAfterGuest(_ final: String, similarity: Float = 0.70) async throws -> (
+    private func readAfterGuest(
+        _ final: String, similarity: Float = 0.70,
+        previewAge: TimeInterval = HiddenVoice.longestWait, finalDelay: TimeInterval = 0,
+        lastSample: Float = 0.4, moveFinal: Bool = false
+    ) async throws -> (
         pipeline: CaptionPipeline, audio: FakeAudioCapturer, clock: TestClock,
         guest: UUID, reader: UUID, updates: [[UUID]], alerts: [UUID]
     ) {
@@ -337,19 +342,27 @@ struct HiddenVoiceLivePipelineTests {
         pipeline.commitStaleSegments()
         try #require(pipeline.segments.map(\.id) == [guest])
         try #require(pipeline.segments.first?.isSettled == true)
+        clock.advance(previewAge - HiddenVoice.longestWait)
+        let age = clock.now - pipeline.segments[0].lastUpdateTimestamp
+        try #require(abs(age - previewAge) < 0.001)
 
         let reader = UUID()
-        pipeline.handle(token: token(reader, repeated, at: clock.now))
-        let windows: [Float] = [0.5, 0.5, 0.4]
+        let start = moveFinal ? 24_000 : 0
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: reader, text: repeated, isFinal: false, timestamp: clock.now,
+            speechStartSample: moveFinal ? 0 : nil, speechEndSample: moveFinal ? start : nil
+        ))
+        let windows: [Float] = (moveFinal ? [0.2] : []) + [0.5, 0.5, lastSample]
         for (index, sample) in windows.enumerated() {
             audio.push(Array(repeating: sample, count: 24_000))
             try #require(await eventually {
                 pipeline.stats.speechChunks == index + 1 && !pipeline.isReadingVoice
             })
         }
+        clock.advance(finalDelay)
         pipeline.handle(token: TranscriptToken(
             utteranceID: reader, text: final, isFinal: true, timestamp: clock.now,
-            speechStartSample: 0, speechEndSample: 72_000
+            speechStartSample: start, speechEndSample: start + 72_000
         ))
         clock.advance(HiddenVoice.longestWait)
         pipeline.commitStaleSegments()
@@ -368,6 +381,46 @@ struct HiddenVoiceLivePipelineTests {
         #expect(result.pipeline.committedLineCount == 1)
     }
 
+    @Test("A late final keeps a recent readback hidden", arguments: [Float(0.3), 0.4])
+    func readbackStartingBeforeAgeLimit(last: Float) async throws {
+        let result = try await readAfterGuest(repeated, previewAge: 19, finalDelay: 2, lastSample: last)
+        defer { result.pipeline.stop() }
+        #expect(result.updates.allSatisfy { $0 == [result.guest] })
+        #expect(result.alerts == [result.guest])
+        #expect(result.pipeline.keywordHits.map(\.segmentID) == [result.guest])
+        #expect(result.pipeline.segments.map(\.id) == [result.guest])
+        #expect(result.pipeline.committedLineCount == 1)
+    }
+
+    @Test("A late final on different audio cannot use the preview's time")
+    func readbackOnNewAudio() async throws {
+        let result = try await readAfterGuest(repeated, previewAge: 19, finalDelay: 2, moveFinal: true)
+        defer { result.pipeline.stop() }
+        let ids = [result.guest, result.reader]
+        #expect(result.pipeline.segments.map(\.id) == ids)
+        #expect(result.alerts == ids)
+    }
+
+    @Test("A marginal match cannot extend the readback window")
+    func lateGuestRepeat() async throws {
+        let result = try await readAfterGuest(repeated, similarity: 0.51, previewAge: 19, finalDelay: 2, lastSample: 0.3)
+        defer { result.pipeline.stop() }
+        let ids = [result.guest, result.reader]
+        #expect(result.pipeline.segments.map(\.id) == ids)
+        #expect(result.alerts == ids)
+    }
+
+    @Test("A repeat that starts more than 20 seconds later is kept")
+    func repeatStartingAfterAgeLimit() async throws {
+        let result = try await readAfterGuest(repeated, previewAge: 21, finalDelay: 2)
+        defer { result.pipeline.stop() }
+        let ids = [result.guest, result.reader]
+        #expect(result.pipeline.segments.map(\.id) == ids)
+        #expect(result.pipeline.segments.map(\.text) == [repeated, repeated])
+        #expect(result.alerts == ids)
+        #expect(result.pipeline.committedLineCount == 2)
+    }
+
     @Test("A guest who only just matches the reader can repeat the same words")
     func guestRepeatsAfterMarginalMatches() async throws {
         let result = try await readAfterGuest(repeated, similarity: 0.51)
@@ -377,10 +430,10 @@ struct HiddenVoiceLivePipelineTests {
         #expect(result.alerts == ids)
     }
 
-    @Test("A provisional repeat with a weak ending can still change the time")
-    func weakEndingChangedTime() async throws {
+    @Test("A provisional repeat with a weak ending can still change the time", arguments: [false, true])
+    func weakEndingChangedTime(late: Bool) async throws {
         let changed = "Avi is coming tomorrow at 10:35"
-        let result = try await readAfterGuest(changed)
+        let result = try await readAfterGuest(changed, previewAge: late ? 19 : 4, finalDelay: late ? 2 : 0)
         defer { result.pipeline.stop() }
         let ids = [result.guest, result.reader]
         #expect(result.updates.last == ids)
