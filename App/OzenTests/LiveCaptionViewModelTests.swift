@@ -2132,6 +2132,76 @@ struct LiveCaptionViewModelSpeakerTests {
 @Suite("LiveCaptionViewModel notifications in the background")
 @MainActor
 struct LiveCaptionViewModelBackgroundAlertTests {
+    enum NoticePath: CaseIterable, Sendable {
+        case sound, keyword, battery, urgentInQuietHours, quietHours, foreground, disabled, quiet, blocked
+        case awaitingFirstCheck, notAsked
+    }
+
+    @Test("Only an audible away notification guards against a phone ring, and a later ring still counts", arguments: NoticePath.allCases)
+    func ownNotificationRing(_ path: NoticePath) async throws {
+        let detector = FakeSoundDetector()
+        let clock = TestClock()
+        let (pipeline, audio, _) = makePipeline(soundDetector: detector, now: { clock.now })
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-ring-\(UUID()).json")
+        let reach: NotificationReach = switch path {
+        case .quiet: .quiet
+        case .blocked: .off
+        case .notAsked: .notAsked
+        case .keyword: .unlockedOnly
+        default: .full
+        }
+        var posted: [AlertNotificationContent] = []
+        let model = LiveCaptionViewModel(
+            settingsStore: SettingsStore(fileURL: file), pipeline: pipeline,
+            postNotification: { posted.append($0) }, readNotificationReach: { reach }
+        )
+        model.notifyWhenInBackground = path != .disabled
+        model.quietHours = QuietHours(isEnabled: path == .quietHours || path == .urgentInQuietHours, startHour: 0, endHour: 0)
+        await model.start()
+        defer { pipeline.stop() }
+        audio.push([Float](repeating: 0.1, count: 1_024))
+        try #require(await eventually { detector.chunksSeen > 0 })
+        model.sceneActivityChanged(isActive: path == .foreground)
+        if path == .awaitingFirstCheck {
+            // Post on this same main-actor turn, before the settings task can answer.
+            try #require(model.notificationReach == nil)
+        } else {
+            try #require(await eventually { model.notificationReach == reach })
+        }
+        switch path {
+        case .keyword:
+            let hit = KeywordHit(
+                segmentID: UUID(), match: KeywordMatch(alertID: UUID(), phrase: "Dana", matchedText: "Dana", wordIndex: 0),
+                timestamp: clock.now
+            )
+            let line = TranscriptSegment(id: hit.segmentID, text: "Dana", isCommitted: true, speakerClusterID: nil, startTimestamp: clock.now, lastUpdateTimestamp: clock.now)
+            model.pipeline.onKeywordHits?([hit], line)
+        case .battery:
+            model.batteryWarningRaised(.low(percent: 20))
+        default:
+            let event = try #require(SoundEventCatalog.event(for: path == .urgentInQuietHours ? "smoke_detector" : "door_bell"))
+            model.pipeline.onSoundAlert?(SoundAlert(event: event, confidence: 0.95, timestamp: clock.now))
+        }
+        let sent = path != .foreground && path != .disabled && path != .quietHours
+        #expect(posted.count == (sent ? 1 : 0))
+        #expect(pipeline.mayBuzz(.low))
+        pipeline.onSoundAlert = nil // The probe sounds must not post further notifications.
+        let first = clock.now + 0.5
+        let later = clock.now + 2
+        for id in ["telephone_bell_ringing", "ringtone", "telephone", "knock", "door_bell", "smoke_detector"] {
+            detector.push(SoundObservation(identifier: id, confidence: 0.95, timestamp: first))
+        }
+        detector.push(SoundObservation(identifier: "telephone_bell_ringing", confidence: 0.95, timestamp: later))
+        detector.push(SoundObservation(identifier: "baby_crying", confidence: 0.95, timestamp: later))
+        try #require(await eventually { pipeline.soundAlerts.last?.event.identifier == "baby_crying" })
+        let guarded = sent && path != .quiet && path != .blocked && path != .notAsked
+        let rings = pipeline.soundAlerts.filter { $0.event.identifier == "telephone_bell_ringing" }
+        #expect(rings.map(\.timestamp) == [guarded ? later : first])
+        let others = pipeline.soundAlerts.map(\.event.identifier).filter { $0 != "telephone_bell_ringing" }
+        let genuine = ["knock", "door_bell", "smoke_detector", "baby_crying"]
+        #expect(others == (guarded ? genuine : ["telephone"] + genuine))
+    }
+
     @Test("a keyword heard while the app is in the background posts one notification; in front it posts none")
     func keywordNotification() async {
         let engine = FakeEngine()

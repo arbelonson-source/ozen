@@ -253,6 +253,46 @@ struct SoundEventsTests {
         #expect(unrelatedLater == nil)
     }
 
+    @Test("A notification leaves other sounds active and does not spend the phone cooldown")
+    func notificationRingWindow() {
+        var policy = SoundEventPolicy()
+        policy.ignoreNotificationRing(at: 100, for: 1.5)
+        for id in ["telephone_bell_ringing", "ringtone", "telephone"] {
+            #expect(policy.evaluate(reading(id, at: 100)) == nil)
+        }
+        for id in ["door_bell", "knock", "alarm_clock", "smoke_detector", "carbon_monoxide_alarm", "siren"] {
+            #expect(policy.evaluate(reading(id, at: 100.5)) != nil)
+        }
+        #expect(policy.evaluate(reading("ringtone", at: 101.49)) == nil)
+        #expect(policy.evaluate(reading("telephone_bell_ringing", at: 101.5)) != nil)
+        #expect(policy.evaluate(reading("ringtone", at: 101.6)) == nil)
+        #expect(policy.evaluate(reading("telephone", at: 101.6)) != nil)
+    }
+
+    @Test("Overlapping notifications cover late reports of both buzzes and leave an earlier ring alone")
+    func overlappingNotificationRings() {
+        var policy = SoundEventPolicy()
+        policy.ignoreNotificationRing(at: 100, for: 1.5)
+        policy.ignoreNotificationRing(at: 101, for: 1.5)
+        #expect(policy.evaluate(reading("telephone", at: 99.9)) != nil)
+        #expect(policy.evaluate(reading("telephone_bell_ringing", at: 100.2)) == nil)
+        #expect(policy.evaluate(reading("ringtone", at: 102.4)) == nil)
+        #expect(policy.evaluate(reading("ringtone", at: 102.5)) != nil)
+    }
+
+    @Test("A queued ring from the first of two separate notifications stays filtered and the gap stays audible")
+    func separateNotificationRings() {
+        var policy = SoundEventPolicy()
+        policy.ignoreNotificationRing(at: 100, for: 1.5)
+        let queued = reading("telephone_bell_ringing", at: 101.49)
+        policy.ignoreNotificationRing(at: 101.75, for: 1.5)
+        #expect(policy.evaluate(queued) == nil)
+        #expect(policy.evaluate(reading("telephone", at: 101.5)) != nil)
+        #expect(policy.evaluate(reading("ringtone", at: 101.75)) == nil)
+        #expect(policy.evaluate(reading("door_bell", at: 102)) != nil)
+        #expect(policy.evaluate(reading("telephone_bell_ringing", at: 103.25)) != nil)
+    }
+
     @Test("the same sound is not re-alerted within the cooldown, but a different sound is")
     func cooldown() {
         var policy = SoundEventPolicy(cooldownSeconds: 20)
