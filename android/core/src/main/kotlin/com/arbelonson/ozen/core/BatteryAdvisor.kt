@@ -75,7 +75,8 @@ class BatteryAdvisor(
          */
         fun watches(phase: PipelinePhase, soundsOnly: Boolean = false): Boolean = when (phase) {
             PipelinePhase.Idle, PipelinePhase.Paused -> soundsOnly
-            PipelinePhase.RequestingMicrophonePermission, is PipelinePhase.PreparingEngine, PipelinePhase.StartingAudio, PipelinePhase.Listening, is PipelinePhase.Failed -> true
+            PipelinePhase.RequestingMicrophonePermission, is PipelinePhase.PreparingEngine, PipelinePhase.StartingAudio, PipelinePhase.Listening -> true
+            is PipelinePhase.Failed -> phase.reason.kind != PipelineFailure.Kind.MicrophonePermissionDenied
         }
     }
 }
