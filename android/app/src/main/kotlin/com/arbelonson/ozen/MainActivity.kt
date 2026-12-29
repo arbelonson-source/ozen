@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.absolutePadding
@@ -1347,7 +1348,12 @@ private fun CaptionScreen(
     val shortWindow = windowHeight - bars <= SHORT_WINDOW_DP.dp
     val edge = if (shortWindow) OzenSpacing.Unit else OzenSpacing.Page
     val placement = foldPlacement(rememberFoldSplit(), edge, OzenSpacing.Page)
-    Column(
+    CaptionColumn(
+        edge = edge,
+        lineHeight = if (hasLines && shortWindow && placement == null) {
+            // With nonlinear font scaling the glyphs can exceed the requested line height.
+            with(density) { (linesDisplay.fontSize * 1.25).sp.toDp() } + OzenSpacing.Unit
+        } else null,
         modifier = Modifier
             .fillMaxSize()
             .drawWithContent {
@@ -1364,10 +1370,8 @@ private fun CaptionScreen(
                     lastTouchAt = secondsNow()
                 }
             }
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = OzenSpacing.Page, vertical = edge),
-        verticalArrangement = Arrangement.spacedBy(edge),
-    ) {
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    ) { controlsRoom ->
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().captionContentPadding(placement)) {
             // A few banners at once, at large text on a small phone, took
             // all the room and left no line of the captions: past about
@@ -1581,7 +1585,7 @@ private fun CaptionScreen(
                 // tools below the progress message at large text sizes.
                 val preparing = !hasLines && state.status.isBusy && !shortWindow
                 val limit = windowHeight * if (preparing) 0.6f else 0.5f
-                val barRoom = placement?.slot?.let { minOf(limit, it) } ?: limit
+                val barRoom = minOf(limit, placement?.slot ?: controlsRoom)
                 val barRoomPixels = with(density) { barRoom.toPx() }
                 var barOverflows by remember { mutableStateOf(false) }
                 val barScroll = rememberScrollState()
@@ -1655,6 +1659,29 @@ private fun CaptionScreen(
                 dismissButton = { TextButton(onClick = { askingToClear = false }) { Text(tr("ביטול", "Cancel")) } },
             )
         }
+    }
+}
+
+// Measure after the system bars. In a short window, give up margin before
+// cutting into the newest caption or the Pause button and its padding.
+@Composable
+private fun CaptionColumn(
+    modifier: Modifier,
+    edge: Dp,
+    lineHeight: Dp?,
+    content: @Composable ColumnScope.(Dp) -> Unit,
+) {
+    BoxWithConstraints(modifier) {
+        val gap = if (lineHeight == null) edge else with(LocalDensity.current) {
+            val button = STATUS_BUTTON_HEIGHT + OzenSpacing.Unit * 2
+            val spare = constraints.maxHeight - lineHeight.roundToPx() - button.roundToPx()
+            minOf(edge, (spare.coerceAtLeast(0) / 3).toDp())
+        }
+        val controlsRoom = lineHeight?.let { maxOf(STATUS_BUTTON_HEIGHT, maxHeight - it - gap * 3) } ?: Dp.Infinity
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = OzenSpacing.Page, vertical = gap),
+            verticalArrangement = Arrangement.spacedBy(gap),
+        ) { content(controlsRoom) }
     }
 }
 
