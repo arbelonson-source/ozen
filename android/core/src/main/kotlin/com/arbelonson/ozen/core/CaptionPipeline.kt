@@ -1060,9 +1060,19 @@ class CaptionPipeline(
     private var startAfterTranscription: AppSettings? = null
     private var restartAfterRecording: AppSettings? = null
 
-    /** The person said this session's model may download over cellular. */
-    var cellularDownloadApproved = false
-        private set
+    private class CellularApproval(settings: AppSettings?) {
+        private val file = settings?.phoneModel?.file
+
+        fun matches(settings: AppSettings): Boolean =
+            settings.engine == TranscriptionEngineKind.WhisperKit && settings.phoneModel.file == file
+    }
+
+    private var cellularApproval: CellularApproval? = null
+    val cellularDownloadApproved: Boolean get() = cellularApproval != null
+
+    private fun allowsCellularDownload(settings: AppSettings): Boolean =
+        settings.allowCellularModelDownload || cellularApproval?.matches(settings) == true
+
     private var lastNetwork: NetworkConditions? = null
     private var networkRetryTask: Job? = null
     private var microphoneRetryTask: Job? = null
@@ -1171,6 +1181,8 @@ class CaptionPipeline(
         pendingReplayDedupe = emptyList()
         pendingReplayedLines = emptySet()
         homeSilentUntil.clear()
+        // A temporary recognizer keeps the original choice of model.
+        if (!nextStartCoversCloud && cellularApproval?.matches(settings) == false) cellularApproval = null
         val starting = settings.copy()
         settingsInUse = starting
         applySpeakerProfiles(savedProfiles ?: starting.speakerProfiles)
@@ -1241,7 +1253,7 @@ class CaptionPipeline(
         downloadEstimator.reset()
         downloadQuiet?.cancel()
         downloadSecondsRemaining = null
-        var allowCellular = settings.allowCellularModelDownload || cellularDownloadApproved
+        var allowCellular = allowsCellularDownload(settings)
         val megabytes = engine.pendingDownloadMegabytes()
         if (megabytes != null) {
             if (runID != run) return
@@ -1275,7 +1287,7 @@ class CaptionPipeline(
             // The switch may have been turned off during the file and free-space
             // checks above, which a start covering the chosen model (Base)
             // doesn't refresh its settings for: asked again, as it is now.
-            allowCellular = (settingsInUse?.allowCellularModelDownload ?: allowCellular) || cellularDownloadApproved
+            allowCellular = allowsCellularDownload(settingsInUse ?: settings)
             if (refuseDownload(megabytes, allowCellular)) return
             if (builtInCoversFirstDownload && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit &&
                 coverDownloadWithBuiltIn(settings, run)
@@ -1286,12 +1298,12 @@ class CaptionPipeline(
             // download goes on as without a cover, on the permission and
             // connection as they are after the wait, not as they were.
             if (builtInCoversFirstDownload && settings.engine == TranscriptionEngineKind.WhisperKit && !isCoveringForCloud) {
-                allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
+                allowCellular = allowsCellularDownload(settingsInUse ?: settings)
                 if (refuseDownload(megabytes, allowCellular)) return
             }
             if (starterCoversFirstDownload && !starterGivenUp && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit) {
                 if (coverDownloadWithStarter(settings, megabytes, neededMegabytes, run)) return
-                allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
+                allowCellular = allowsCellularDownload(settingsInUse ?: settings)
                 if (refuseDownload(megabytes, allowCellular)) return
             }
         }
@@ -1359,7 +1371,7 @@ class CaptionPipeline(
             if (why.kind == EngineUnavailability.Kind.ModelDownloadFailed) {
                 val pending = engine.pendingDownloadMegabytes()
                 if (runID != run) return abandon(earlyFan)
-                val allowCellularNow = (settingsInUse?.allowCellularModelDownload ?: allowCellular) || cellularDownloadApproved
+                val allowCellularNow = allowsCellularDownload(settingsInUse ?: settings)
                 if (pending != null &&
                     ModelDownloadGate.decide(network?.current, allowCellularNow) == ModelDownloadGate.Decision.WaitForWiFi
                 ) {
@@ -1374,6 +1386,7 @@ class CaptionPipeline(
             fail(PipelineFailure.Kind.EngineUnavailable, why.detail, why)
             return
         }
+        if (cellularApproval?.matches(settings) == true) cellularApproval = null
         val sentVocabulary = settingsInUse?.vocabulary ?: settings.vocabulary
         engine.setVocabulary(primedVocabulary(sentVocabulary))
         if (runID != run) return abandon(earlyFan)
@@ -1548,6 +1561,7 @@ class CaptionPipeline(
     }
 
     fun stop() {
+        cellularApproval = null
         stopCount += 1
         forgetCloudWaitRestart()
         soundsOnlyAskedDuringCall = false
@@ -1836,6 +1850,7 @@ class CaptionPipeline(
      */
     fun settingsChangedWhilePaused() {
         if (phase != PipelinePhase.Paused) return
+        cellularApproval = null
         restartCount += 1
         restartAfterRecording = null
         if (settingsAfterVoiceSample == null) retryAfterRecording = null
@@ -2973,6 +2988,7 @@ class CaptionPipeline(
             restart(restartWith(), latest = restartWith)
             return
         }
+        cellularApproval = null
         coveredSettings?.whisperModelVariant = variant
         coveredSettings?.phoneModelFile = file
         if (isCoveringForCloud && phase !is PipelinePhase.Failed) return
@@ -4870,9 +4886,9 @@ class CaptionPipeline(
                 return false
             }
         }
-        val starterNeeds = probe.pendingInstallMegabytes() ?: 0
+        val starterNeeds = probe.pendingInstallMegabytes()
         if (runID != run) return true
-        val noRoomForBoth = storageShortfall(starterNeeds + chosenNeedsMegabytes) != null
+        val noRoomForBoth = storageShortfall((starterNeeds ?: 0) + chosenNeedsMegabytes) != null
         if (runID != run) return true
         if (noRoomForBoth) {
             logEvent(PipelineEvent.Kind.Note("no room for both Base and the chosen model, the chosen model downloads first"))
@@ -4882,6 +4898,7 @@ class CaptionPipeline(
         // Base gets ready also reaches the fallback to the chosen model.
         val latest = (settingsInUse ?: settings).copy()
         val starter = StarterModel.settingsFor(latest) ?: return false
+        if (starterNeeds != null && !latest.allowCellularModelDownload && cellularApproval?.matches(latest) == true) return false
         logEvent(PipelineEvent.Kind.Note("the Base starter model captions while the chosen model downloads"))
         tearDownSession()
         coverRestartPending = true
@@ -4900,7 +4917,7 @@ class CaptionPipeline(
         if (failure != null) {
             logEvent(PipelineEvent.Kind.Note("the Base starter model didn't get ready, the chosen model downloads first: ${failure.reason.detail}"))
             cancelScheduledRetry()
-            val canDownload = ModelDownloadGate.decide(network?.current, latest.allowCellularModelDownload || cellularDownloadApproved) == ModelDownloadGate.Decision.Proceed
+            val canDownload = ModelDownloadGate.decide(network?.current, allowsCellularDownload(latest)) == ModelDownloadGate.Decision.Proceed
             val connectionBack = connectionBackDuringStarter
             connectionBackDuringStarter = false
             // Only a download refused or stopped for want of a connection
@@ -4966,7 +4983,7 @@ class CaptionPipeline(
         val chosen = coveredSettings?.copy() ?: return
         if (!isCoveringForCloud || coverReason != EngineUnavailability.Kind.WaitingForWiFi || phase == PipelinePhase.Idle) return
         if (waitingModelJob != null || waitingModelReady || isPreparingEngine || isTranscribingRecording || starterStarting > 0) return
-        val allowCellular = chosen.allowCellularModelDownload || cellularDownloadApproved
+        val allowCellular = allowsCellularDownload(chosen)
         if (ModelDownloadGate.decide(conditions ?: network?.current, allowCellular) != ModelDownloadGate.Decision.Proceed) return
         val held = waitingModelHeldUntil
         if (held != null) {
@@ -5052,7 +5069,7 @@ class CaptionPipeline(
 
     private fun liveCellularPermission(fallback: Boolean): Boolean {
         val covered = coveredSettings ?: return fallback
-        return covered.allowCellularModelDownload || cellularDownloadApproved
+        return allowsCellularDownload(covered)
     }
 
     private suspend fun waitingModelPrepared(availability: EngineAvailability, engine: TranscriptionEngine, key: String) {
@@ -5073,6 +5090,7 @@ class CaptionPipeline(
             if (!waitingModelLacksRoom) retryWaitingModelLater()
             return
         }
+        cellularApproval = null
         // A recording being transcribed loads a model of its own and waited
         // for this load to end, so that two are never in memory at once:
         // kept, this one stayed loaded beside it. It loads again, from the
@@ -5163,9 +5181,15 @@ class CaptionPipeline(
         waitingModelGettingReady = false
     }
 
-    /** "Download now anyway": this session's model may use cellular data. */
+    private val downloadingSettings: AppSettings?
+        get() = if (starterCover && starterStarting > 0 && waitingModelJob == null) settingsInUse else coveredSettings ?: settingsInUse
+
     suspend fun approveCellularDownload() {
-        cellularDownloadApproved = true
+        val covering = phase != PipelinePhase.Idle && isCoveringForCloud &&
+            coverReason == EngineUnavailability.Kind.WaitingForWiFi && !waitingModelReady
+        // A late tap can close the dialog, but cannot authorize a future download.
+        if (!isWaitingForWiFi && !covering && cellularApproval != null) return
+        cellularApproval = CellularApproval(downloadingSettings.takeIf { isWaitingForWiFi || covering })
         getWaitingModelReadyIfAllowed()
         if (!isWaitingForWiFi) return
         retry()
@@ -5173,12 +5197,13 @@ class CaptionPipeline(
 
     /** The Settings switch for downloading over cellular changed. */
     suspend fun setAllowCellularModelDownload(allowed: Boolean) {
+        if (!allowed) cellularApproval = null
         settingsInUse?.allowCellularModelDownload = allowed
         coveredSettings?.allowCellularModelDownload = allowed
         // A model already downloading (behind the built-in recognition, or
         // for a start) took the earlier answer with it, and kept using the
         // phone plan after cellular downloads were turned off.
-        preparing?.engine?.setCellularDownloadAllowed(allowed || cellularDownloadApproved)
+        preparing?.engine?.setCellularDownloadAllowed(allowed)
         getWaitingModelReadyIfAllowed()
         if (!allowed || !isWaitingForWiFi) return
         retry()
@@ -5333,7 +5358,7 @@ class CaptionPipeline(
         get() = settingUpWait || retryTask?.isActive == true || homeServerRecheck?.isActive == true || cloudRecheck?.isActive == true
 
     private val allowsCellularDownload: Boolean
-        get() = (settingsInUse?.allowCellularModelDownload ?: false) || cellularDownloadApproved
+        get() = downloadingSettings?.let { allowsCellularDownload(it) } == true
 
     private fun startNetworkRetry() {
         networkRetryTask = scope.launch {

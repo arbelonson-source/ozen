@@ -756,8 +756,12 @@ public final class CaptionPipeline {
     /// recording; it is, when the recording ends, unless captions came back.
     private var releaseAfterRecording = false
     private let network: (any NetworkMonitoring)?
-    /// The person said this session's model may download over cellular.
-    private var cellularDownloadApproved = false
+    private var approvedCellularVariant: String?
+
+    private func allowsCellularDownload(for settings: AppSettings) -> Bool {
+        settings.allowCellularModelDownload ||
+            (settings.engine == .whisperKit && settings.whisperModelVariant == approvedCellularVariant)
+    }
     private var lastNetwork: NetworkConditions?
     private(set) var networkRetryTask: Task<Void, Never>?
     @ObservationIgnored private var deferredNetworkReturn: Task<Void, Never>?
@@ -918,6 +922,10 @@ public final class CaptionPipeline {
         pendingReplayedLines = []
         homeSilentUntil = [:]
         let settings = updatingProfiles(in: settings, since: revision)
+        // A temporary recognizer keeps the original choice of model.
+        if !nextStartCoversCloud, settings.engine != .whisperKit || settings.whisperModelVariant != approvedCellularVariant {
+            approvedCellularVariant = nil
+        }
         activeSettings = settings
         configureVoiceGate(settings.speakerProfiles)
         if voiceGate.isEnabled && !selectedReplay.isEmpty {
@@ -1000,7 +1008,7 @@ public final class CaptionPipeline {
         downloadEstimator.reset()
         downloadQuiet?.cancel()
         downloadSecondsRemaining = nil
-        var allowCellular = settings.allowCellularModelDownload || cellularDownloadApproved
+        var allowCellular = allowsCellularDownload(for: settings)
         let pendingDownload = await engine.pendingDownloadMegabytes()
         guard runID == run else { return }
         if let megabytes = pendingDownload {
@@ -1032,7 +1040,7 @@ public final class CaptionPipeline {
             // The switch may have been turned off during the file and free-space
             // checks above, which a start covering the chosen model (the
             // starter) doesn't refresh its settings for: asked again, as it is now.
-            allowCellular = (activeSettings?.allowCellularModelDownload ?? allowCellular) || cellularDownloadApproved
+            allowCellular = allowsCellularDownload(for: activeSettings ?? settings)
             if refuseDownload(megabytes: megabytes, allowCellular: allowCellular) { return }
             if builtInCoversFirstDownload, !isCoveringForCloud, settings.engine == .whisperKit,
                await coverDownloadWithBuiltIn(settings, run: run) {
@@ -1047,7 +1055,7 @@ public final class CaptionPipeline {
             // permission and connection as they are after the wait, not as
             // they were.
             if builtInCoversFirstDownload || starterCoversFirstDownload, settings.engine == .whisperKit, !isCoveringForCloud {
-                allowCellular = (activeSettings?.allowCellularModelDownload ?? settings.allowCellularModelDownload) || cellularDownloadApproved
+                allowCellular = allowsCellularDownload(for: activeSettings ?? settings)
                 if refuseDownload(megabytes: megabytes, allowCellular: allowCellular) { return }
             }
         }
@@ -1112,7 +1120,7 @@ public final class CaptionPipeline {
             if why.kind == .modelDownloadFailed {
                 let megabytes = await engine.pendingDownloadMegabytes()
                 guard runID == run else { return abandon(earlyFan) }
-                let allowCellularNow = (activeSettings?.allowCellularModelDownload ?? allowCellular) || cellularDownloadApproved
+                let allowCellularNow = allowsCellularDownload(for: activeSettings ?? settings)
                 if let megabytes, ModelDownloadGate.decide(network: network?.current, allowCellular: allowCellularNow) == .waitForWiFi {
                     why = EngineUnavailability(kind: .waitingForWiFi, detail: "cellular or Low Data Mode after: \(why.detail)", downloadMegabytes: megabytes,
                                               modelWasRemoved: why.modelWasRemoved, connectionLost: why.connectionLost)
@@ -1120,6 +1128,9 @@ public final class CaptionPipeline {
             }
             fail(.engineUnavailable, detail: why.detail, engineUnavailability: why)
             return
+        }
+        if settings.engine == .whisperKit, settings.whisperModelVariant == approvedCellularVariant {
+            approvedCellularVariant = nil
         }
         await engine.setVocabulary(primedVocabulary(userVocabulary: settings.vocabulary))
         guard runID == run else { return abandon(earlyFan) }
@@ -1346,6 +1357,7 @@ public final class CaptionPipeline {
     }
 
     public func stop() {
+        approvedCellularVariant = nil
         stopCount += 1
         soundsOnlyRequestPending = false
         forgetCloudWaitRestart()
@@ -1518,6 +1530,7 @@ public final class CaptionPipeline {
     /// kept, the recording's end started captions in the old language.
     public func settingsChangedWhilePaused() {
         guard phase == .paused else { return }
+        approvedCellularVariant = nil
         restartCount += 1
         restartAfterRecording = nil
         guard isCoveringForCloud else { return }
@@ -2765,6 +2778,7 @@ public final class CaptionPipeline {
     /// download may never have fetched, and a model still to download is
     /// never started behind her back, so captions stopped instead.
     public func setWhisperModelVariant(_ variant: String) {
+        if variant != approvedCellularVariant { approvedCellularVariant = nil }
         activeSettings?.whisperModelVariant = variant
         coveredSettings?.whisperModelVariant = variant
     }
@@ -5145,13 +5159,14 @@ public final class CaptionPipeline {
                 return false
             }
         }
-        let starterNeeds = await probe.pendingInstallMegabytes() ?? 0
+        let starterNeeds = await probe.pendingInstallMegabytes()
         guard runID == run else { return true }
         // Read again after the probe: a switch changed meanwhile reached
         // `activeSettings`, not the copy this start was handed.
         let latest = activeSettings ?? settings
         guard let starter = StarterModel.settingsFor(latest) else { return false }
-        if storageShortfall(forDownloadOf: starterNeeds + chosenNeedsMegabytes) != nil {
+        if starterNeeds != nil, !latest.allowCellularModelDownload, approvedCellularVariant == latest.whisperModelVariant { return false }
+        if storageShortfall(forDownloadOf: (starterNeeds ?? 0) + chosenNeedsMegabytes) != nil {
             logEvent(.note("no room for both the starter and the chosen model, the chosen model downloads first"))
             return false
         }
@@ -5170,7 +5185,7 @@ public final class CaptionPipeline {
             logEvent(.note("the Base starter model didn't get ready, the chosen model downloads first: \(why.detail)"))
             cancelScheduledRetry()
             let fallback = coveredSettings ?? latest
-            let canDownload = ModelDownloadGate.decide(network: network?.current, allowCellular: fallback.allowCellularModelDownload || cellularDownloadApproved) == .proceed
+            let canDownload = ModelDownloadGate.decide(network: network?.current, allowCellular: allowsCellularDownload(for: fallback)) == .proceed
             let connectionBack = connectionBackDuringStarter
             connectionBackDuringStarter = false
             // Only a download refused or stopped for want of a connection
@@ -5233,7 +5248,7 @@ public final class CaptionPipeline {
               waitingModelTask == nil, !waitingModelReady, !isPreparingEngine, starterStarting == 0, !isTranscribingRecording,
               let chosen = coveredSettings
         else { return }
-        let allowCellular = chosen.allowCellularModelDownload || cellularDownloadApproved
+        let allowCellular = allowsCellularDownload(for: chosen)
         guard ModelDownloadGate.decide(network: conditions ?? network?.current, allowCellular: allowCellular) == .proceed else { return }
         waitingModelRetry?.cancel()
         waitingModelRetry = nil
@@ -5287,7 +5302,7 @@ public final class CaptionPipeline {
 
     private func liveCellularPermission(fallback: Bool) -> Bool {
         guard let covered = coveredSettings else { return fallback }
-        return covered.allowCellularModelDownload || cellularDownloadApproved
+        return allowsCellularDownload(for: covered)
     }
 
     private func waitingModelPrepared(_ availability: EngineAvailability, engine: any TranscriptionEngine, key: String) async {
@@ -5311,6 +5326,7 @@ public final class CaptionPipeline {
             if !waitingModelLacksRoom { retryWaitingModelLater() }
             return
         }
+        approvedCellularVariant = nil
         // A recording being transcribed loads a model of its own and waited
         // for this load to end, so that two are never in memory at once:
         // kept, this one stayed loaded beside it. It loads again, from the
@@ -5377,9 +5393,15 @@ public final class CaptionPipeline {
         waitingModelLacksRoom = false
     }
 
-    /// "Download now anyway": this session's model may use cellular data.
+    private var downloadingSettings: AppSettings? {
+        if starterCover, starterStarting > 0, waitingModelTask == nil { return activeSettings }
+        return coveredSettings ?? activeSettings
+    }
+
     public func approveCellularDownload() async {
-        cellularDownloadApproved = true
+        let covering = phase != .idle && isCoveringForCloud && coverReason == .waitingForWiFi && !waitingModelReady
+        guard isWaitingForWiFi || covering, let chosen = downloadingSettings, chosen.engine == .whisperKit else { return }
+        approvedCellularVariant = chosen.whisperModelVariant
         getWaitingModelReadyIfAllowed()
         guard isWaitingForWiFi else { return }
         await retry()
@@ -5387,6 +5409,7 @@ public final class CaptionPipeline {
 
     /// The Settings switch for downloading over cellular changed.
     public func setAllowCellularModelDownload(_ allowed: Bool) async {
+        if !allowed { approvedCellularVariant = nil }
         activeSettings?.allowCellularModelDownload = allowed
         coveredSettings?.allowCellularModelDownload = allowed
         if !allowed { await stopDownloadOnMobileData(network?.current, because: "mobile data was turned off") }
@@ -5510,7 +5533,8 @@ public final class CaptionPipeline {
     }
 
     private var allowsCellularDownload: Bool {
-        (activeSettings?.allowCellularModelDownload ?? false) || cellularDownloadApproved
+        guard let downloadingSettings else { return false }
+        return allowsCellularDownload(for: downloadingSettings)
     }
 
     private func startNetworkRetry() {
