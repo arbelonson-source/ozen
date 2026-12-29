@@ -1,9 +1,9 @@
 import XCTest
 
 extension OzenScreenshotUITests {
-    func testEmptyHistorySearchReturnsToAllSpeakersAndConversations() throws {
+    private func openHistory(step: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "english", "-uiTestWalk", "longHistory", "-uiTestPaused"]
+        app.launchArguments = ["-uiTestScreenshots", "english", "-uiTestWalk", step, "-uiTestPaused"]
         app.launch()
         let settings = app.buttons["settingsButton"]
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
@@ -18,7 +18,32 @@ extension OzenScreenshotUITests {
         let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: history)
         XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed)
         history.tap()
+        return app
+    }
 
+    func testDeleteAllAsksBeforeRemovingAnUnreadableConversation() {
+        let app = openHistory(step: "unreadableHistory")
+        let warning = app.staticTexts["1 conversation could not be read"].firstMatch
+        if !warning.waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertTrue(warning.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Share all conversations"].firstMatch.exists)
+        let delete = app.buttons["Delete all"].firstMatch
+        guard delete.exists && delete.isEnabled else {
+            XCTFail("Delete all must be available for the unreadable conversation.")
+            return
+        }
+        delete.tap()
+        let notice = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'newer version' AND label CONTAINS 'can’t be undone'")).firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        app.buttons["Cancel"].firstMatch.tap()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: notice)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed)
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        XCTAssertTrue(delete.isEnabled)
+    }
+
+    func testEmptyHistorySearchReturnsToAllSpeakersAndConversations() throws {
+        let app = openHistory(step: "longHistory")
         let speaker = app.buttons["Dana"].firstMatch
         XCTAssertTrue(speaker.waitForExistence(timeout: 10))
         speaker.tap()

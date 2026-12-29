@@ -147,8 +147,10 @@ struct HistoryView: View {
 
     /// Said before Delete all: it takes the conversations the footer promises
     /// to keep, and can't be undone.
-    static func deleteAllMessage() -> String {
-        tr("כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. גם קטעי קול ושורות כתוביות שנשמרו בסימון בעיה יימחקו. אי אפשר לבטל את זה.", "This deletes every saved conversation, including those with a starred line or a name, and the current one. It also deletes sound clips and caption lines from marked problems. This can’t be undone.")
+    static func deleteAllMessage(unreadable: Int = 0) -> String {
+        let message = tr("כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. גם קטעי קול ושורות כתוביות שנשמרו בסימון בעיה יימחקו. אי אפשר לבטל את זה.", "This deletes every saved conversation, including those with a starred line or a name, and the current one. It also deletes sound clips and caption lines from marked problems. This can’t be undone.")
+        guard unreadable > 0 else { return message }
+        return tr("גם שיחות שלא ניתן לקרוא יימחקו, כולל שיחות שנשמרו בגרסה חדשה יותר.", "Unreadable conversations will be deleted, even those saved by a newer version.") + "\n\n" + message
     }
 
     /// Right under the switch, so with the switch off it must not say
@@ -479,7 +481,7 @@ struct HistoryView: View {
                 } label: {
                     Label(tr("מחיקת הכול", "Delete all"), systemImage: "trash")
                 }
-                .disabled(!search.showsAll || (sessions.isEmpty && !hasPendingAudioDeletion))
+                .disabled(!search.showsAll || (sessions.isEmpty && unreadable == 0 && !hasPendingAudioDeletion))
             }
         }
         .confirmationDialog(
@@ -528,7 +530,7 @@ struct HistoryView: View {
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
         } message: {
-            Text(HistoryView.deleteAllMessage())
+            Text(HistoryView.deleteAllMessage(unreadable: unreadable))
         }
     }
 

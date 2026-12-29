@@ -1167,23 +1167,37 @@ class HistoryScreenDeviceTest {
         }
     }
 
-    private fun seedDamagedConversation() {
+    private fun seedDamagedConversation(contents: String = "{}"): File {
         val folder = File(app.filesDir, CaptionSession.HISTORY_FOLDER)
         folder.mkdirs()
         val id = UUID.randomUUID()
         seeded += id
-        File(folder, id.toString().uppercase() + ".json").writeText("{}")
+        return File(folder, id.toString().uppercase() + ".json").apply { writeText(contents) }
     }
 
     @Test
     fun historyReportsWhenEveryConversationIsDamaged() {
         store.listSummaries().forEach { store.delete(it.id) }
-        seedDamagedConversation()
-        seedDamagedConversation()
+        val damaged = seedDamagedConversation("{")
+        val unsupported = seedDamagedConversation()
         compose.onNodeWithText("History").performClick()
         waitFor("2 conversations could not be read")
         compose.onNodeWithText("2 conversations could not be read").assertIsDisplayed()
         compose.onNodeWithText("Share all conversations").assertDoesNotExist()
+        compose.onNodeWithText("Delete all").assertIsEnabled().performClick()
+        compose.onNodeWithText("Delete all saved conversations?").assertExists()
+        compose.onNode(hasText("newer version", substring = true) and hasText("can’t be undone", substring = true) and hasAnyAncestor(isDialog())).assertExists()
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+        compose.waitForIdle()
+        assertEquals("{", damaged.readText())
+        assertEquals("{}", unsupported.readText())
+
+        compose.onNodeWithText("Delete all").performClick()
+        compose.onNode(hasText("Delete all") and hasAnyAncestor(isDialog())).performClick()
+        waitFor(HistoryTexts.emptyMessage("", app.settings.current.value.saveHistory))
+        assertFalse(damaged.exists())
+        assertFalse(unsupported.exists())
+        compose.onNodeWithText("Delete all").assertIsNotEnabled()
     }
 
     @Test

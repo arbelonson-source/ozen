@@ -340,7 +340,7 @@ fun HistoryScreen(
                 damagedDates = damagedDates,
                 now = now,
                 size = if (searching) "" else ByteSize.text(conversations.sizeOnDisk()),
-                hasDeletableItems = !searching && (summaries.isNotEmpty() || conversations.hasPendingDeletion()),
+                hasDeletableItems = !searching && (summaries.isNotEmpty() || unreadable > 0 || conversations.hasPendingDeletion()),
                 onThisDate = if (searching) emptyList() else OnThisDay.matches(summaries, now, ::localOffset).take(3),
             )
         }
@@ -611,7 +611,7 @@ fun HistoryScreen(
         AlertDialog(
             onDismissRequest = { confirmingDeleteAll = false },
             title = { Text(tr("למחוק את כל השיחות השמורות?", "Delete all saved conversations?")) },
-            text = { DialogText(HistoryTexts.deleteAllMessage()) },
+            text = { DialogText(HistoryTexts.deleteAllMessage(list?.unreadable ?: 0)) },
             confirmButton = {
                 TextButton(
                     onClick = {
