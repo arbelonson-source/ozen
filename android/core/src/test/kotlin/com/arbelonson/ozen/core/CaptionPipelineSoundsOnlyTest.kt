@@ -159,6 +159,41 @@ class CaptionPipelineSoundsOnlyTest {
     }
 
     @Test
+    fun `notification Stop during a call keeps sounds off until a fresh tap`() = runTest {
+        val (pipeline, audio, _) = makePipeline(soundDetector = FakeSoundDetector())
+        pipeline.systemInterruptionChanged(true)
+        pipeline.listenForSoundsOnly(AppSettings.default)
+        assertTrue(pipeline.soundsOnlyWaitsForCall)
+
+        pipeline.stopFromNotification()
+        pipeline.systemInterruptionChanged(false)
+        testScheduler.runCurrent()
+
+        assertEquals(0, audio.captures())
+        assertFalse(pipeline.soundsOnlyChosen)
+        pipeline.listenForSoundsOnly(AppSettings.default)
+        assertEquals(1, audio.captures())
+        assertTrue(pipeline.isListeningForSoundsOnly)
+    }
+
+    @Test
+    fun `notification Stop cancels a queued switch to sounds only as the call ends`() = runTest {
+        val (pipeline, audio, _) = makePipeline(soundDetector = FakeSoundDetector())
+        pipeline.start(AppSettings.default)
+        pipeline.systemInterruptionChanged(true)
+        pipeline.listenForSoundsOnly()
+        assertTrue(pipeline.soundsOnlyWaitsForCall)
+
+        pipeline.systemInterruptionChanged(false)
+        pipeline.stopFromNotification()
+        testScheduler.runCurrent()
+
+        assertEquals(1, audio.captures())
+        assertEquals(PipelinePhase.Paused, pipeline.phase)
+        assertFalse(pipeline.soundsOnlyChosen)
+    }
+
+    @Test
     fun `captions stopped during the call leave nothing to start when it ends`() = runTest {
         val (pipeline, _, _) = makePipeline(soundDetector = FakeSoundDetector())
         pipeline.start(AppSettings.default)

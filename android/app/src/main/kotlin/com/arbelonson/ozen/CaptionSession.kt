@@ -407,6 +407,7 @@ class CaptionSession(
      * not open then is tried again and does not end the choice.
      */
     private var soundsOnlyComingBack = false
+    private var soundsDeniedAfterChoice: Int? = null
 
     /**
      * Kept on the phone, so captions paused for a private talk are not
@@ -418,6 +419,8 @@ class CaptionSession(
         soundsOnlyComingBack = false
         handPause.pause(System.currentTimeMillis())
         stopFromNotification()
+        // An explicit Stop cancels even a queued or failed automatic restore.
+        if (soundsOnlyChoice.chosen) soundsOnlyChoice.chosen = false
     }
 
     private fun forgetHandPause() = handPause.forget()
@@ -656,7 +659,11 @@ class CaptionSession(
      * she should not have to tap. A full phone waits for room instead.
      */
     val retriesOnReturn: Boolean
-        get() = pipeline.phase.failure.let { it != null && it.engineUnavailability?.kind != EngineUnavailability.Kind.NotEnoughStorage }
+        get() {
+            val failure = pipeline.phase.failure ?: return false
+            if (failure.kind == PipelineFailure.Kind.MicrophonePermissionDenied && soundsDeniedAfterChoice == choices) return false
+            return failure.engineUnavailability?.kind != EngineUnavailability.Kind.NotEnoughStorage
+        }
 
     /** Whether the caption screen is in front: set as MainActivity starts and stops. */
     @Volatile var appIsActive = false
@@ -1036,6 +1043,23 @@ class CaptionSession(
     /** A transcribed recording goes into History like a conversation, unless the reader has turned saving off. */
     internal fun saveRecording(record: TranscriptSessionRecord): HistorySave = conversations.saveRecording(record)
 
+    internal fun microphoneAnswered(request: Int?, granted: Boolean, soundsOnly: Boolean, start: (Boolean) -> Unit): String? {
+        if (request != choices) return null
+        if (!granted) return microphoneDenied(soundsOnly)
+        start(soundsOnly)
+        return null
+    }
+
+    internal fun microphoneDenied(soundsOnly: Boolean): String? {
+        if (!soundsOnly) {
+            listen()
+            return null
+        }
+        soundsOnlyComingBack = false
+        soundsDeniedAfterChoice = choices
+        return tr("התראות על צלילים", "Sound alerts") + " · " + tr("אין גישה למיקרופון", "No microphone access")
+    }
+
     /** For the night: captions stop and the speech model is let go, while sound alerts keep listening. */
     fun listenForSoundsOnly() {
         val comingBack = soundsOnlyComingBack
@@ -1047,7 +1071,15 @@ class CaptionSession(
         replies.userTookControl()
         dropRecordingHandover()
         choices += 1
-        scope.launch { pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = comingBack) }
+        postSoundsOnly(broughtBack = comingBack)
+    }
+
+    private fun postSoundsOnly(broughtBack: Boolean) {
+        val asked = choices
+        scope.launch {
+            if (asked != choices || (broughtBack && !soundsOnlyChoice.chosen)) return@launch
+            pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = broughtBack)
+        }
     }
 
     /** [afterRestart]: the phone started the service again after ending the app; a night of sounds only comes back as that. */
@@ -1062,7 +1094,7 @@ class CaptionSession(
         CaptionState.startRefused(false)
         replies.userTookControl()
         if (ServiceRestart.soundsOnlyAfterRestart(afterRestart, soundsOnlyChoice.chosen)) {
-            scope.launch { pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = true) }
+            postSoundsOnly(broughtBack = true)
             return
         }
         choices += 1
