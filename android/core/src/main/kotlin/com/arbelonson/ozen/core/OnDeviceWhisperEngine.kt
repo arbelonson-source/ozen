@@ -462,6 +462,8 @@ class OnDeviceWhisperEngine(
         var lastShownText = ""
         var lastShownConfidence: Float? = null
         var previewsSkipped = false
+        var waitingAt = -1
+        var waitingSince = timeSource.markNow()
 
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -508,9 +510,22 @@ class OnDeviceWhisperEngine(
             val tooLong = total >= maxSamples
             val isFinal = pauseReached || tooLong || status.finished
             val stillTalkingAtCap = tooLong && !pauseReached && !status.finished
-            if (isFinal && !stillTalkingAtCap &&
-                intake.holdForQuietVoice(lineEndAtPause ?: speechEnd, padSamples, quietVoiceMostSamples)
-            ) continue
+            if (isFinal && !stillTalkingAtCap) {
+                // A voice score needs at most 256 ms of new audio. Give a
+                // stalled microphone half a second, then finish with what we have.
+                if (waitingAt != gone + total) {
+                    waitingAt = gone + total
+                    waitingSince = timeSource.markNow()
+                }
+                if (intake.holdForQuietVoice(
+                        lineEndAtPause ?: speechEnd, padSamples, quietVoiceMostSamples,
+                        waitForMore = waitingSince.elapsedNow().inWholeMilliseconds < 500,
+                    )
+                ) {
+                    if (!status.finished) delay(50)
+                    continue
+                }
+            }
             val interval = secondsBetweenLivePasses(lastLivePassSeconds)
             val enoughNewAudio = total - samplesAtLastPass >= (interval * sampleRate).toInt()
             val speechSoFar = speechEnd - (status.firstSpeechStart ?: speechEnd)
