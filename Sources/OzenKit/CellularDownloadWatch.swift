@@ -48,7 +48,7 @@ public final class CellularDownloadPolicy: @unchecked Sendable {
         current.forEach { $0() }
     }
 
-    func observe(since mark: Int, _ revoked: @escaping @Sendable () -> Void) -> UUID {
+    public func observe(since mark: Int, _ revoked: @escaping @Sendable () -> Void) -> UUID {
         let id = UUID()
         let missed = lock.withLock {
             observers[id] = revoked
@@ -58,7 +58,7 @@ public final class CellularDownloadPolicy: @unchecked Sendable {
         return id
     }
 
-    func stopObserving(_ id: UUID) {
+    public func stopObserving(_ id: UUID) {
         lock.withLock { observers[id] = nil }
     }
 }

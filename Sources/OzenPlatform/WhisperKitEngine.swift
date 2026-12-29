@@ -197,12 +197,16 @@ public actor WhisperKitEngine: TranscriptionEngine {
 
         let variant = modelVariant
         let allowCellular = cellularDownloadAllowed
+        // Taken with the permission: a repair download starts after a load,
+        // and a switch-off in between must still count against it.
+        let mark = store.cellularPolicy.mark
         let owner = ObjectIdentifier(self)
         let downloadAndReport: @Sendable () async throws -> URL = { [store] in
             progress(EnginePreparationProgress(stage: .downloadingModel, fraction: 0, detail: variant))
             return try await store.download(
                 variant: variant,
                 allowCellular: allowCellular,
+                since: mark,
                 owner: owner,
                 checking: { progress(EnginePreparationProgress(stage: .checkingModel, detail: variant)) }
             ) { fraction in
@@ -263,7 +267,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     // asked for whatever is missing and tried once more.
                     guard let plan = LoadFailurePlan.after(loadFailureOf: store.state(of: variant), fetchedThisTime: fetchedThisTime) else { throw error }
                     if plan.checksFiles {
-                        removedDamaged = await store.removeIfDamaged(variant: variant, allowCellular: allowCellular)
+                        let stillAllowed = allowCellular && !store.cellularPolicy.isRevoked(since: mark)
+                        removedDamaged = await store.removeIfDamaged(variant: variant, allowCellular: stillAllowed)
                     }
                     guard removedDamaged || plan.refetchesWhenIntact else { throw error }
                     loadingMarker.settle(loadingNote)

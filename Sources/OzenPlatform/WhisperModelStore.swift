@@ -287,7 +287,12 @@ public struct WhisperModelStore: Sendable {
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
         let mark = mark ?? cellularPolicy.mark
-        return try await DownloadCoordinator.shared.run(for: folder(for: variant), owner: owner, progress: progress, checking: checking) { [self] report, reportChecking in
+        let permitted: @Sendable () -> Bool = { [cellularPolicy] in
+            allowCellular && !cellularPolicy.isRevoked(since: mark)
+        }
+        return try await DownloadCoordinator.shared.run(
+            for: folder(for: variant), owner: owner, permitted: permitted, progress: progress, checking: checking
+        ) { [self] report, reportChecking in
             try await performDownload(variant: variant, allowCellular: allowCellular, since: mark, checking: reportChecking, progress: report)
         }
     }
@@ -338,8 +343,8 @@ public struct WhisperModelStore: Sendable {
                 since: mark,
                 network: { PathConditionStream.make() }
             ) {
-                let stillAllowed = allowCellular && !cellularPolicy.isRevoked(since: mark)
-                return try await ReleaseModelDownloader(fetcher: URLSessionReleaseFileFetcher(allowsCellular: stillAllowed))
+                let fetcher = URLSessionReleaseFileFetcher(allowCellular: allowCellular, policy: cellularPolicy, since: mark)
+                return try await ReleaseModelDownloader(fetcher: fetcher)
                     .download(tag: tag, into: release, checking: checking) { progress($0 * 0.95) }
             }
             // The compile moves the bar on, one package at a time, rather

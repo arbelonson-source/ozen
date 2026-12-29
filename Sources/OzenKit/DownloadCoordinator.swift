@@ -3,15 +3,29 @@ import Foundation
 public actor DownloadCoordinator {
     public static let shared = DownloadCoordinator()
 
+    private typealias Operation = @Sendable (@escaping @Sendable (Double) -> Void, @escaping @Sendable () -> Void) async throws -> URL
+
     private struct Running {
         let id = UUID()
         let task: Task<URL, any Error>
         let listeners: ProgressFanOut
-        var wanting: [(id: UUID, owner: AnyHashable?)]
+        /// Whether this transfer may use mobile data, as of now.
+        let permitted: @Sendable () -> Bool
+        /// Ended for want of a permitted caller; those left start again.
+        var handedOver = false
+    }
+
+    private struct Caller {
+        let owner: AnyHashable?
+        let permitted: @Sendable () -> Bool
+        let progress: @Sendable (Double) -> Void
+        let checking: @Sendable () -> Void
+        let operation: Operation
+        let continuation: CheckedContinuation<URL, any Error>
     }
 
     private var inFlight: [URL: Running] = [:]
-    private var waiting: [UUID: [UUID: (owner: AnyHashable?, continuation: CheckedContinuation<URL, any Error>)]] = [:]
+    private var waiting: [UUID: [UUID: Caller]] = [:]
     private(set) var joinCount = 0
 
     public init() {}
@@ -32,58 +46,97 @@ public actor DownloadCoordinator {
     /// nothing. A caller that names itself with `owner` can leave later
     /// with `withdraw`, which ends the download only when no other caller
     /// still wants it.
+    ///
+    /// `permitted` says whether this caller's `operation` may use mobile
+    /// data now. A transfer may use mobile data while at least one caller
+    /// allows it. When the last such caller leaves, it ends and those
+    /// left start again with their own operation. A permitted caller that
+    /// joined a restricted transfer does the same when that one is stopped.
     public func run(
         for url: URL,
         owner: (any Hashable & Sendable)? = nil,
+        permitted: @escaping @Sendable () -> Bool = { true },
         progress: @escaping @Sendable (Double) -> Void,
         checking: @escaping @Sendable () -> Void,
         _ operation: @escaping @Sendable (@escaping @Sendable (Double) -> Void, @escaping @Sendable () -> Void) async throws -> URL
     ) async throws -> URL {
         try Task.checkCancellation()
-        let caller = UUID()
         let owner = owner.map { AnyHashable($0) }
-        if var existing = inFlight[url] {
-            joinCount += 1
-            existing.wanting.append((caller, owner))
-            inFlight[url] = existing
-            existing.listeners.add(progress, checking: checking)
-            return try await wait(caller, owner: owner, on: existing.id)
+        return try await withCheckedThrowingContinuation { continuation in
+            let caller = Caller(
+                owner: owner, permitted: permitted, progress: progress,
+                checking: checking, operation: operation, continuation: continuation
+            )
+            if let existing = inFlight[url] {
+                joinCount += 1
+                waiting[existing.id, default: [:]][UUID()] = caller
+                existing.listeners.add(progress, checking: checking)
+            } else {
+                start([UUID(): caller], for: url)
+            }
         }
-        let listeners = ProgressFanOut(progress, checking: checking)
-        let task = Task { try await operation({ listeners.report($0) }, { listeners.reportChecking() }) }
-        let created = Running(task: task, listeners: listeners, wanting: [(caller, owner)])
-        inFlight[url] = created
-        Task { [id = created.id] in await self.finished(id, url: url, result: await task.result) }
-        return try await wait(caller, owner: owner, on: created.id)
     }
 
-    private func wait(_ caller: UUID, owner: AnyHashable?, on runID: UUID) async throws -> URL {
-        try await withCheckedThrowingContinuation { continuation in
-            waiting[runID, default: [:]][caller] = (owner, continuation)
+    /// Runs one transfer for `callers`, with a permitted caller's operation
+    /// when there is one.
+    private func start(_ callers: [UUID: Caller], for url: URL) {
+        guard let lead = callers.first(where: { $0.value.permitted() }) ?? callers.first else { return }
+        let listeners = ProgressFanOut(lead.value.progress, checking: lead.value.checking)
+        for (key, caller) in callers where key != lead.key {
+            listeners.add(caller.progress, checking: caller.checking)
         }
+        let operation = lead.value.operation
+        let task = Task { try await operation({ listeners.report($0) }, { listeners.reportChecking() }) }
+        let created = Running(task: task, listeners: listeners, permitted: lead.value.permitted)
+        inFlight[url] = created
+        waiting[created.id] = callers
+        Task { [id = created.id] in self.finished(id, url: url, result: await task.result) }
     }
 
     private func finished(_ id: UUID, url: URL, result: Result<URL, any Error>) {
-        if let running = inFlight[url], running.id == id { inFlight[url] = nil }
-        let callers = waiting.removeValue(forKey: id) ?? [:]
+        var callers = waiting.removeValue(forKey: id) ?? [:]
+        // An explicit cancel has already forgotten its run, so nothing of it
+        // starts again.
+        if let running = inFlight[url], running.id == id {
+            inFlight[url] = nil
+            if case .failure(let error) = result {
+                let refused = Self.isRefusal(error) && !running.permitted()
+                let again = callers.filter { running.handedOver || (refused && $0.value.permitted()) }
+                again.keys.forEach { callers[$0] = nil }
+                start(again, for: url)
+            }
+        }
         callers.values.forEach { $0.continuation.resume(with: result) }
+    }
+
+    private static func isRefusal(_ error: any Error) -> Bool {
+        if error is CellularDownloadStopped { return true }
+        let code = (error as? URLError)?.code
+        return code == .notConnectedToInternet || code == .dataNotAllowed
     }
 
     /// The owner stops wanting this download. Its own wait ends at once
     /// with a cancellation; the download goes on for any caller that still
     /// wants it, including one that never named itself, and ends when the
-    /// last one leaves.
+    /// last one leaves. See `run` for a transfer left with no caller that
+    /// allows what it may spend.
     public func withdraw(for url: URL, owner: some Hashable & Sendable) async {
-        guard var running = inFlight[url] else { return }
+        guard let running = inFlight[url] else { return }
         let owner = AnyHashable(owner)
-        running.wanting.removeAll { $0.owner == owner }
-        inFlight[url] = running
-        for (caller, entry) in waiting[running.id] ?? [:] where entry.owner == owner {
-            waiting[running.id]?[caller] = nil
-            entry.continuation.resume(throwing: CancellationError())
+        for (key, caller) in waiting[running.id] ?? [:] where caller.owner == owner {
+            waiting[running.id]?[key] = nil
+            caller.continuation.resume(throwing: CancellationError())
         }
-        guard running.wanting.isEmpty else { return }
-        await cancel(for: url)
+        let left = waiting[running.id] ?? [:]
+        if left.isEmpty {
+            await cancel(for: url)
+        } else if running.permitted(), !left.values.contains(where: { $0.permitted() }) {
+            // Kept in flight until it has ended, so the next transfer does
+            // not write the same files beside it.
+            inFlight[url]?.handedOver = true
+            running.task.cancel()
+            _ = await running.task.result
+        }
     }
 
     public func isChecking(for url: URL) -> Bool {
