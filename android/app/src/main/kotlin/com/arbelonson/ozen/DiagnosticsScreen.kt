@@ -1,7 +1,6 @@
 package com.arbelonson.ozen
 
 import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -415,7 +414,7 @@ private fun clipSheet(context: Context, clip: File): Intent {
 }
 
 private fun copyReport(context: Context, report: String) {
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(tr("דוח אבחון של אוזן", "Ozen diagnostics report"), report))
+    context.copySensitiveText(tr("דוח אבחון של אוזן", "Ozen diagnostics report"), report)
 }
 
 private fun format(pattern: String, value: Double): String = String.format(Locale.ROOT, pattern, value)

@@ -1010,9 +1010,11 @@ class HistoryScreenDeviceTest {
         val copy = row("bring 3 forms").fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Copy" }
         compose.runOnUiThread { copy.action() }
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("Numbers row test bring 3 forms") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
         row("at 10:30 on Sunday").performTouchInput { longClick() }
         compose.onNodeWithText("Copy").performClick()
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("Numbers row test at 10:30 on Sunday") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
     }
 
     @Test
@@ -2015,9 +2017,11 @@ class HistoryScreenDeviceTest {
         older.performTouchInput { longClick() }
         compose.onNodeWithText("Copy").performClick()
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("Starred list test call the pharmacy") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
         val copy = newer.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Copy" }
         compose.runOnUiThread { copy.action() }
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("Starred list test two pills after dinner") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
 
         newer.performClick()
         compose.waitUntil(5_000) { shownLine("Marked as important. Starred list test two pills after dinner") }
@@ -2961,11 +2965,13 @@ class HistoryScreenDeviceTest {
         lineNode("תתקשרי למרפאה 050 123 4567").performTouchInput { longClick() }
         compose.onNodeWithText("Copy").performClick()
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("תתקשרי למרפאה 050 123 4567") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
 
         val address = compose.onNodeWithContentDescription("The address is 12 Herzl Street", substring = true).fetchSemanticsNode()
         val copy = address.config[SemanticsActions.CustomActions].single { it.label == "Copy" }
         compose.runOnUiThread { copy.action() }
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("The address is 12 Herzl Street") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
     }
 
     @Test

@@ -1,7 +1,6 @@
 package com.arbelonson.ozen
 
 import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.view.View
@@ -1600,7 +1599,7 @@ private fun NumbersSection(numbers: NumbersMentioned, languageOf: (SavedSegment)
         // where the doubt matters most.
         for (said in numbers.listed) key(said.id) {
             val unsure = isUncertain(said)
-            val copyLine = { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(copy, CaptionLayout.copiedText(said.text))) }
+            val copyLine = { context.copySensitiveText(copy, CaptionLayout.copiedText(said.text)) }
             var menu by remember { mutableStateOf(false) }
             Column(
                 modifier = Modifier
@@ -1655,7 +1654,7 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
     val fix = tr("תיקון מילה", "Fix a word")
     val context = LocalContext.current
     // A phone number or an address said, to paste somewhere else.
-    val copyLine = { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(copy, line.copied)) }
+    val copyLine = { context.copySensitiveText(copy, line.copied) }
     val openExternal = rememberOpenExternal()
     val calls = line.phones.mapIndexed { at, phone ->
         CustomAccessibilityAction(tr("להתקשר ל־%1", "Call %1", listOf(line.phonesSpoken.getOrElse(at) { phone.dialable }))) { openExternal(phone.url) }
