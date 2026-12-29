@@ -102,6 +102,7 @@ internal fun SoundAlertBanner(alert: SoundAlert, onDismiss: () -> Unit) {
         Modifier
             .dismissSound(onDismiss)
             .semantics { contentDescription = tr("התראה: %1", "Alert: %1", listOf(alert.event.name)) },
+        promoteDetail = critical,
     ) { Icon(Icons.Rounded.Close, contentDescription = null) }
 }
 
@@ -146,6 +147,7 @@ internal fun NoticeBanner(
     title: String,
     detail: String,
     modifier: Modifier = Modifier,
+    promoteDetail: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -179,8 +181,9 @@ internal fun NoticeBanner(
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 WholeWordsText(title, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), content)
-                if (detail.isNotBlank()) WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
+                if (!promoteDetail && detail.isNotBlank()) WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
             }
+            if (promoteDetail) WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
             if (trailing != null) {
                 Box(Modifier.size(OzenSpacing.MinTouch), contentAlignment = Alignment.Center) {
                     CompositionLocalProvider(LocalContentColor provides content) { trailing() }
@@ -193,8 +196,8 @@ internal fun NoticeBanner(
             val top = OzenSpacing.Unit.roundToPx()
             val badge = children[0].measure(Constraints(maxWidth = width))
             val words = children[1]
-            val action = children.getOrNull(2)?.measure(Constraints(maxWidth = width))
-            val controlsHeight = maxOf(badge.height, action?.height ?: 0)
+            val prompt = if (promoteDetail) children[2] else null
+            val action = if (trailing != null) children.last().measure(Constraints(maxWidth = width)) else null
             val textStart = page + badge.width + 12.dp.roundToPx()
             val textEnd = if (action == null) page else action.width + 2 * inset
             val inlineWidth = width - textStart - textEnd
@@ -205,21 +208,32 @@ internal fun NoticeBanner(
             } else {
                 words.minIntrinsicWidth(Constraints.Infinity)
             }
-            val stacked = required > inlineWidth
-            val room = if (stacked) width - 2 * page else inlineWidth
-            val text = words.measure(Constraints(maxWidth = room.coerceAtLeast(0)))
+            val promptWidth = prompt?.maxIntrinsicWidth(Constraints.Infinity) ?: 0
+            val stacked = maxOf(required, promptWidth) > inlineWidth
+            val room = (if (stacked) width - 2 * page else inlineWidth).coerceAtLeast(0)
+            val text = words.measure(Constraints(maxWidth = room))
+            // On a tall alarm, use the empty space beside the icon for
+            // “Attention!” to keep it away from the scroll fade.
+            val besideIcon = stacked && prompt != null && promptWidth <= inlineWidth
+            val cue = prompt?.measure(Constraints(maxWidth = if (besideIcon) inlineWidth else room))
+            val controlsHeight = maxOf(badge.height, action?.height ?: 0, cue?.takeIf { besideIcon }?.height ?: 0)
+            val gap = 2.dp.roundToPx()
+            val wordsHeight = text.height + if (cue != null && !besideIcon) gap + cue.height else 0
             val height = if (stacked) {
-                top + controlsHeight + inset + text.height + 12.dp.roundToPx()
+                top + controlsHeight + inset + wordsHeight + 12.dp.roundToPx()
             } else {
-                2 * top + maxOf(controlsHeight, text.height)
+                2 * top + maxOf(controlsHeight, wordsHeight)
             }
             layout(width, constraints.constrainHeight(height)) {
                 badge.placeRelative(page, top + (controlsHeight - badge.height) / 2)
                 action?.let { it.placeRelative(width - inset - it.width, top + (controlsHeight - it.height) / 2) }
-                if (stacked) {
-                    text.placeRelative(page, top + controlsHeight + inset)
+                val x = if (stacked) page else textStart
+                val y = if (stacked) top + controlsHeight + inset else top + ((controlsHeight - wordsHeight) / 2).coerceAtLeast(0)
+                text.placeRelative(x, y)
+                if (cue != null && besideIcon) {
+                    cue.placeRelative(textStart, top + (controlsHeight - cue.height) / 2)
                 } else {
-                    text.placeRelative(textStart, top + ((controlsHeight - text.height) / 2).coerceAtLeast(0))
+                    cue?.placeRelative(x, y + text.height + gap)
                 }
             }
         }

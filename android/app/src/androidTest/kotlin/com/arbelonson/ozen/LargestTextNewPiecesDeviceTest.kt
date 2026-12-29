@@ -225,6 +225,8 @@ class LargestTextNewPiecesDeviceTest {
             val attention = compose.onAllNodes(hasText(tr("שימו לב!", "Attention!")), useUnmergedTree = true).fetchSemanticsNodes()
             assertTrue("$prefix: the carbon monoxide banner has no \"Attention!\" line", attention.isNotEmpty())
             assertTrue("$prefix: the carbon monoxide banner's \"Attention!\" line is cut off without scrolling: size ${attention[0].size}, shown ${attention[0].boundsInRoot}", checks.wholly(attention[0]))
+            val title = compose.onNode(hasText(event.name), useUnmergedTree = true).fetchSemanticsNode()
+            assertTrue("$prefix: the alert prompt is below the title in the scroll fade", attention[0].boundsInRoot.bottom <= title.boundsInRoot.top)
             compose.runOnUiThread { CaptionState.sound(null) }
             click(tr("הגדרות", "Settings"))
             click(tr("צלילים בבית", "Sounds at home"))

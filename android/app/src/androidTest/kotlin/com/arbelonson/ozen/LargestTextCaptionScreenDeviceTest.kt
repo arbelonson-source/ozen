@@ -310,6 +310,22 @@ class LargestTextCaptionScreenDeviceTest {
     }
 
     @Test
+    fun aCriticalAlarmLeavesTheNewestCaptionVisibleAtTheLargestText() {
+        app.settings.change { it.display = it.display.copy(fontSize = DisplayPreferences.maximumFontSize) }
+        atTheLargestText("720x1280")
+        showCaptions()
+        val alarm = SoundEventCatalog.event("carbon_monoxide_alarm")!!
+        compose.runOnUiThread {
+            CaptionState.sound(SoundAlert(event = alarm, confidence = 0.9, timestamp = System.currentTimeMillis() / 1_000.0))
+        }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(alarm.name), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        val title = compose.onNode(hasText(alarm.name), useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("alarm name cut off: size ${title.size}, shown ${title.boundsInRoot}", wholly(title))
+        assertTheNewestLineShowsAndEveryButtonCanBeReached("during a carbon monoxide alert")
+    }
+
+    @Test
     fun warningTitlesAndThePauseButtonKeepWholeWordsAtTheLargestText() {
         for (language in listOf(AppLanguage.German, AppLanguage.Russian, AppLanguage.Hebrew, AppLanguage.Arabic)) {
             atTheLargestText("720x1280", language = language)
