@@ -623,7 +623,9 @@ struct ScreenWordingTests {
 
     @Test("delete all warns that starred and named conversations and the current one go too, for good")
     func deleteAllMessage() {
+        #expect(HistoryView.separateClipsNote().contains("הגדרות ← אבחון"))
         let message = HistoryView.deleteAllMessage()
+        #expect(message.contains("קטעי קול ושורות כתוביות"))
         #expect(message.contains("שורה מסומנת או עם שם"))
         #expect(message.contains("השיחה הנוכחית"))
         #expect(message.contains("אי אפשר לבטל"))

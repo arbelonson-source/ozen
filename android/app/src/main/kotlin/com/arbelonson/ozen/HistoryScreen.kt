@@ -585,7 +585,10 @@ fun HistoryScreen(
         AlertDialog(
             onDismissRequest = { pendingDeletionID = null },
             title = { Text(tr("למחוק את השיחה הזו?", "Delete this conversation?")) },
-            text = { DialogText(session.title ?: CaptionLayout.directed(session.preview, session.languageCode(languageCode))) },
+            text = {
+                val name = session.title ?: CaptionLayout.directed(session.preview, session.languageCode(languageCode))
+                DialogText(name + "\n\n" + HistoryTexts.separateClipsNote())
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1347,6 +1350,7 @@ internal fun ConversationScreen(
         AlertDialog(
             onDismissRequest = { confirmingDelete = false },
             title = { Text(tr("למחוק את השיחה הזו?", "Delete this conversation?")) },
+            text = { DialogText(HistoryTexts.separateClipsNote()) },
             confirmButton = {
                 TextButton(
                     onClick = {

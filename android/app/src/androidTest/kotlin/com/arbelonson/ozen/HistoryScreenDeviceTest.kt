@@ -1401,6 +1401,7 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("Delete").performClick()
         compose.onNodeWithText("Delete this conversation?").assertExists()
         compose.onNode(hasText("Row delete test held", substring = true) and hasAnyAncestor(isDialog())).assertExists()
+        compose.onNode(hasText("Settings → Diagnostics", substring = true) and hasAnyAncestor(isDialog())).assertExists()
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
         compose.waitForIdle()
         assertNotNull(store.load(held))
@@ -3131,6 +3132,7 @@ class HistoryScreenDeviceTest {
         // doesn't wait for: its buttons appear once it has been read.
         openConversationAction("Delete")
         compose.onNodeWithText("Delete this conversation?").assertExists()
+        compose.onNode(hasText("Settings → Diagnostics", substring = true) and hasAnyAncestor(isDialog())).assertExists()
         compose.onNodeWithText("Cancel").performClick()
         assertNotNull(store.load(id))
 

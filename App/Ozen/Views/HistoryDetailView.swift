@@ -556,6 +556,8 @@ struct HistoryDetailView: View {
                 }
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(HistoryView.separateClipsNote())
         }
         .task(id: readTries) {
             await load()
