@@ -745,10 +745,13 @@ class CaptionScreenDeviceTest {
 
     @Test
     fun leavingTheAppForAWhileMarksTheLinesSaidMeanwhileOnComingBack() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val shell = { command: String -> ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).use { it.readBytes() } }
         val before = said("Before we left", at = System.currentTimeMillis() / 1_000.0 - 60)
         showLines(listOf(before))
         try {
-            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            shell("input keyevent KEYCODE_HOME")
+            waitForScenarioState(Lifecycle.State.CREATED)
             val left = System.currentTimeMillis() / 1_000.0
             val missed = listOf(said("Missed one", at = left + 1), said("Missed two", at = left + 2))
             compose.runOnUiThread {
@@ -756,7 +759,8 @@ class CaptionScreenDeviceTest {
             }
             Thread.sleep(16_000)
         } finally {
-            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            shell("am start --activity-reorder-to-front -n ${app.packageName}/.MainActivity")
+            waitForScenarioState(Lifecycle.State.RESUMED)
         }
         compose.waitForIdle()
         compose.onNodeWithContentDescription("From here, what was said while the app wasn’t on the screen: 2 lines").assertIsDisplayed()
