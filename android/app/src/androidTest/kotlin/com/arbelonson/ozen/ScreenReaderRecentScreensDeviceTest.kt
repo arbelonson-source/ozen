@@ -157,6 +157,6 @@ class ScreenReaderRecentScreensDeviceTest {
         compose.onNode(hasText("Test that an alert arrives when the phone is locked")).performClick()
         compose.waitUntil(5_000) { announced.isNotEmpty() }
         compose.waitForIdle()
-        assertEquals(listOf("Sent. Lock the phone, and it will arrive within 10 seconds"), announced.toList())
+        assertEquals(listOf("Lock the phone now. In about 10 seconds, check for the test alert."), announced.toList())
     }
 }

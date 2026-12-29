@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import android.media.AudioManager
 import android.os.SystemClock
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AppLanguage
@@ -182,6 +184,59 @@ class CardsWaitForAlertsDeviceTest {
             compose.onNodeWithText(blocked).assertIsDisplayed()
             compose.onNodeWithText(off).assertDoesNotExist()
         } finally {
+            AlertNotifier.allowed = allowedBefore
+            AlertNotifier.alarmsAllowed = alarmsBefore
+            AlertNotifier.alarmsOverrideDoNotDisturb = throughBefore
+            AlertNotifier.emergencyWarning = warningBefore
+            app.settings.change { it.notifyWhenInBackground = awayBefore }
+        }
+    }
+
+    @Test
+    fun anOpenNightCardSaysOnlyTheNewRingerWarningAndWaitsForAlerts() {
+        val awayBefore = app.settings.current.value.notifyWhenInBackground
+        val allowedBefore = AlertNotifier.allowed
+        val alarmsBefore = AlertNotifier.alarmsAllowed
+        val throughBefore = AlertNotifier.alarmsOverrideDoNotDisturb
+        val warningBefore = AlertNotifier.emergencyWarning
+        val ringerBefore = NightAlerts.ringerMode
+        val silent = NightStartCheck.text(NightStartCheck.Problem.PhoneSilent)
+        val unknown = NightStartCheck.text(NightStartCheck.Problem.CheckRinger)
+        fun resumeWith(mode: Int?) {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            NightAlerts.ringerMode = { mode }
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitForIdle()
+        }
+        try {
+            NightAlerts.batteryExempt = { false }
+            AlertNotifier.allowed = { true }
+            AlertNotifier.alarmsAllowed = { true }
+            AlertNotifier.alarmsOverrideDoNotDisturb = { true }
+            AlertNotifier.emergencyWarning = { _, _, _ -> EmergencyChannelNotice.Warning.None }
+            NightAlerts.ringerMode = { AudioManager.RINGER_MODE_NORMAL }
+            app.settings.change { it.notifyWhenInBackground = true }
+            NightStartCheck.latch.nightStart(false)
+            announced.clear()
+            compose.runOnUiThread { compose.activity.setContent { NightStartCard(soundsOnly = true) } }
+            compose.waitUntil(8_000) { announced.any { it.second.startsWith(NightStartCheck.title()) } }
+            announced.clear()
+
+            resumeWith(AudioManager.RINGER_MODE_SILENT)
+            compose.onNodeWithText(silent).assertExists()
+            compose.waitUntil(8_000) { announced.any { it.second == silent } }
+            resumeWith(AudioManager.RINGER_MODE_SILENT)
+            assertEquals(listOf(silent), announced.map { it.second })
+
+            AnnouncementHold.holdFor(3_000)
+            val holdEnds = AnnouncementHold.heldUntil
+            resumeWith(null)
+            compose.onNodeWithText(unknown).assertExists()
+            compose.waitUntil(8_000) { announced.any { it.second == unknown } }
+            assertTrue(announced.first { it.second == unknown }.first >= holdEnds)
+            assertEquals(listOf(silent, unknown), announced.map { it.second })
+        } finally {
+            NightAlerts.ringerMode = ringerBefore
             AlertNotifier.allowed = allowedBefore
             AlertNotifier.alarmsAllowed = alarmsBefore
             AlertNotifier.alarmsOverrideDoNotDisturb = throughBefore

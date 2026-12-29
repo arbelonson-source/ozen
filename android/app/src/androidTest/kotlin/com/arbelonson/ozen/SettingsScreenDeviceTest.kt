@@ -1505,7 +1505,7 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText(BLOCKED).assertDoesNotExist()
             compose.onNodeWithText("Test that an alert arrives when the phone is locked").performScrollTo().performClick()
-            compose.onNodeWithText("Sent. Lock the phone, and it will arrive within 10 seconds").assertExists()
+            compose.onNodeWithText("Lock the phone now. In about 10 seconds, check for the test alert.").assertExists()
             Thread.sleep(8_000)
             assertTrue(tests().isEmpty())
             val until = System.currentTimeMillis() + 6_000
@@ -1516,7 +1516,7 @@ class SettingsScreenDeviceTest {
 
             compose.onNode(hasText("Alert on phone when the screen is off") and isToggleable()).performScrollTo().performClick()
             compose.waitUntil(5_000) { !app.settings.current.value.notifyWhenInBackground }
-            compose.onNodeWithText("Sent. Lock the phone, and it will arrive within 10 seconds").assertDoesNotExist()
+            compose.onNodeWithText("Lock the phone now. In about 10 seconds, check for the test alert.").assertDoesNotExist()
         } finally {
             manager.cancel("test-alert", 0)
         }
@@ -2561,6 +2561,44 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun theNightSmokeTestFollowsTheEmergencyChannelEvenWhenItIsSilent() {
+        val allowedBefore = AlertNotifier.allowed
+        val alarmsBefore = AlertNotifier.alarmsAllowed
+        val postableBefore = AlertNotifier.alarmsPostable
+        val test = "Test that an alert arrives when the phone is locked"
+        app.settings.change { it.notifyWhenInBackground = true }
+        try {
+            AlertNotifier.allowed = { true }
+            AlertNotifier.alarmsAllowed = { false }
+            AlertNotifier.alarmsPostable = { false }
+            AlertNotifier.alarmsOverrideDoNotDisturb = { false }
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Alerts through the night").performScrollTo().performClick()
+            compose.onNodeWithText("Emergency alerts are turned off in the phone", substring = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(test).assertDoesNotExist()
+
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            AlertNotifier.allowed = { false }
+            AlertNotifier.alarmsPostable = { true }
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(test).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Emergency alerts are set to silent", substring = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Ozen’s notifications are turned off", substring = true).assertDoesNotExist()
+            compose.onNodeWithText(test).performScrollTo().assertIsDisplayed()
+
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            AlertNotifier.alarmsPostable = { false }
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Ozen’s notifications are turned off", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(test).assertDoesNotExist()
+        } finally {
+            AlertNotifier.allowed = allowedBefore
+            AlertNotifier.alarmsAllowed = alarmsBefore
+            AlertNotifier.alarmsPostable = postableBefore
+        }
+    }
+
+    @Test
     fun theNightPageNamesEmergencyAlertsTurnedOffAndPutsNotificationsTurnedOffAboveTheSteps() {
         val allowedBefore = AlertNotifier.allowed
         val alarmsBefore = AlertNotifier.alarmsAllowed
@@ -2618,7 +2656,7 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText(batteryAdvice).performScrollTo().assertExists()
         compose.onNodeWithText("Open the battery list").performScrollTo().performClick()
         compose.waitUntil(5_000) { opened.get() == 1 }
-        compose.onNodeWithText("On silent, alerts don’t vibrate either", substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText("Silent mode can mute vibrations too.", substring = true).performScrollTo().assertExists()
         compose.onNodeWithText("Test that an alert arrives when the phone is locked").performScrollTo().assertExists()
 
         exempt.set(true)
