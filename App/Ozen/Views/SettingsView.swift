@@ -245,6 +245,7 @@ struct SettingsView: View {
                 isPresented: Binding(get: { renamingProfile != nil }, set: { if !$0 { renamingProfile = nil } })
             ) {
                 TextField(tr("שם", "Name"), text: $renameText)
+                    .autocorrectionDisabled()
                 Button(tr("שמירה", "Save")) {
                     if let profile = renamingProfile {
                         if let target = viewModel.mergeTarget(id: profile.id, renamingTo: renameText) {
