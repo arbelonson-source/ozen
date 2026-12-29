@@ -55,6 +55,7 @@ struct LiveCaptionView: View {
     @State private var lineCountWhenUnpinned = 0
     /// The line VoiceOver is on (see `CaptionLayout.readsBack`).
     @AccessibilityFocusState private var focusedLine: UUID?
+    @State private var readingFocus = CaptionLayout.ReadingFocus()
     @State private var speechResume = SpeechResume()
     /// Advanced every half minute, so a long quiet can let the phone lock
     /// (see `ScreenAwakePolicy`) and the install-expiry warning appears on
@@ -917,8 +918,10 @@ struct LiveCaptionView: View {
                           new.newestID == old.newestID, new.words == old.words,
                           new.size.width == old.size.width, new.bottomSpace == old.bottomSpace,
                           new.fontSize == old.fontSize, new.typeSize == old.typeSize,
-                          !scrolledByTheReaderJustNow,
-                          !CaptionLayout.readsBack(focusedLineID: focusedLine, newestLineID: new.newestID),
+                          readingFocus.followsGrowth(
+                              pinned: isPinnedToBottom, readerScrolled: scrolledByTheReaderJustNow,
+                              focusedLineID: focusedLine, newestLineID: new.newestID
+                          ),
                           stack.frame(in: .named(transcriptViewportSpace)).maxY > transcriptViewportHeight + 2 else { return }
                     scrollToLatestIfPinned()
                 }
@@ -1004,7 +1007,9 @@ struct LiveCaptionView: View {
                 // it back. Here rather than on the screen's long chain, which
                 // the compiler could no longer type-check.
                 .onChange(of: focusedLine) { _, line in
-                    guard isPinnedToBottom, CaptionLayout.readsBack(focusedLineID: line, newestLineID: viewModel.segments.last?.id) else { return }
+                    let newest = viewModel.segments.last?.id
+                    readingFocus.moved(to: line, newestLineID: newest)
+                    guard isPinnedToBottom, CaptionLayout.readsBack(focusedLineID: line, newestLineID: newest) else { return }
                     lineCountWhenUnpinned = viewModel.segments.count
                     withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = false }
                 }
