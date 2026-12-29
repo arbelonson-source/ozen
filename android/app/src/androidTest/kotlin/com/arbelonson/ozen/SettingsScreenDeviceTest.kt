@@ -122,6 +122,7 @@ import com.arbelonson.ozen.core.SoundObservation
 import com.arbelonson.ozen.core.RecordingImport
 import com.arbelonson.ozen.core.SavedSpeaker
 import com.arbelonson.ozen.core.SpeakerProfile
+import com.arbelonson.ozen.ui.OzenColors
 import androidx.compose.ui.test.assertIsEnabled
 import java.io.File
 import java.io.IOException
@@ -1152,10 +1153,10 @@ class SettingsScreenDeviceTest {
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("Computer address").performScrollTo().performTextInput("ws://10.0.2.2:9")
         keyboardAway()
-        assertReadableOnWhite("Pairing code saved on the phone")
+        assertReadableOnCard("Pairing code saved on the phone")
         compose.onNodeWithText("Test connection").performScrollTo().performClick()
         waitForNoAnswerFromTheComputer()
-        assertReadableOnWhite("No answer from the computer")
+        assertReadableOnCard("No answer from the computer")
     }
 
     private fun vocabularyField() =
@@ -3086,11 +3087,16 @@ class SettingsScreenDeviceTest {
      */
     private fun keyboardAway() = hideKeyboardAndWait(compose, compose.activity.window)
 
-    private fun assertReadableOnWhite(text: String) {
+    private fun assertReadableOnCard(text: String) {
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText(text, substring = true).performScrollTo().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val colour = layouts.single().layoutInput.style.color
-        val ratio = ContrastRatio.ratio(Triple(colour.red.toDouble(), colour.green.toDouble(), colour.blue.toDouble()), colour.alpha.toDouble(), Triple(1.0, 1.0, 1.0))
+        val card = OzenColors.scheme(dark = false).surfaceContainer
+        val ratio = ContrastRatio.ratio(
+            Triple(colour.red.toDouble(), colour.green.toDouble(), colour.blue.toDouble()),
+            colour.alpha.toDouble(),
+            Triple(card.red.toDouble(), card.green.toDouble(), card.blue.toDouble()),
+        )
         assertTrue("$text: $ratio to 1", ratio >= 4.5)
     }
 
