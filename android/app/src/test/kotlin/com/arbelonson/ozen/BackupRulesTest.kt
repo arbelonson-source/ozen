@@ -48,6 +48,7 @@ class BackupRulesTest {
 
     private val forwardingCall = Regex("""\bcontext\s*\.\s*getSharedPreferences\s*\(\s*name\s*,\s*Context\.MODE_PRIVATE\s*\)""")
     private val opening = Regex("""\bget(?:Shared|DefaultShared)?Preferences\b|\bPreferencesOpening\b\s*(?:(?:\.|::)\s*(\w+)\b|as\b)""")
+    private val openingAlias = Regex("""\btypealias\s+\w+\s*=\s*(?:\w+\s*\.\s*)*PreferencesOpening\b""")
     private val directName = Regex("""\s*\(\s*([^,()]+),""")
     private val deferredName = Regex("""\s*\(\s*(?:context\s*=\s*)?[\w.]+\s*,\s*(?:name\s*=\s*)?([^,()]+),""")
     private val alreadyOpen = Regex("""\s*\(\s*preferences\s*\)""")
@@ -56,6 +57,7 @@ class BackupRulesTest {
 
     private fun preferenceFiles(source: String, path: String): Set<String> {
         if ("Preferences" !in source) return emptySet()
+        check(!openingAlias.containsMatchIn(source)) { "Review preference alias in $path" }
         val code = if (path == forwardingPath) {
             check(forwardingCall.findAll(source).count() == 1) { "Review preference forwarding in $path" }
             source.replaceFirst(forwardingCall, "")
@@ -103,6 +105,8 @@ class BackupRulesTest {
             """PreferencesOpening.other(context, "unreviewed", KEY)""",
             "val read = context::getSharedPreferences",
             "import com.arbelonson.ozen.PreferencesOpening as Store",
+            "typealias Store = PreferencesOpening\nStore.aside(context, \"ozen-new\", KEY)",
+            "private typealias Store = com.arbelonson.ozen.PreferencesOpening",
         )) {
             val failure = assertFailsWith<IllegalStateException>(source) { preferenceFiles(source, "NewStore.kt") }
             assertTrue("NewStore.kt" in failure.message.orEmpty())
