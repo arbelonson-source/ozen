@@ -354,6 +354,7 @@ class CaptionSession(
 
     /** The last 30 seconds of sound kept with each marked problem; the app has no backups for it to leak into. */
     private val problemAudio = ProblemAudioStore(problemAudioFolder)
+    private val problemWrites = Dispatchers.IO.limitedParallelism(1)
 
     /**
      * Whether this run of the app has started the captions on its own yet.
@@ -1799,11 +1800,7 @@ class CaptionSession(
         )
     }
 
-    override suspend fun markProblem(): Boolean {
-        val note = noteProblem(heldLine = null)
-        if (note.sound.isEmpty()) return note.keep()
-        return withContext(NonCancellable + Dispatchers.IO) { note.keep() }
-    }
+    override suspend fun markProblem(): Boolean = markProblem(heldLine = null)
 
     override fun checkBuiltInRecognition() = BuiltInRecognition.check(context, listOf("he", settings.current.value.languageCode))
 
@@ -1815,7 +1812,11 @@ class CaptionSession(
     }
 
     /** From a line's hold menu: that line goes in the report too, marked as the one held. */
-    fun markProblem(heldLine: UUID?): Boolean = noteProblem(heldLine).keep()
+    suspend fun markProblem(heldLine: UUID?): Boolean {
+        val note = noteProblem(heldLine)
+        if (note.sound.isEmpty()) return note.keep()
+        return withContext(NonCancellable + problemWrites) { note.keep() }
+    }
 
     private class ProblemNote(val sound: FloatArray, val keep: () -> Boolean)
 

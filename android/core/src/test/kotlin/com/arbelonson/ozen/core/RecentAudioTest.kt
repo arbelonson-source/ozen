@@ -3,6 +3,8 @@ package com.arbelonson.ozen.core
 import java.io.File
 import java.nio.file.Files
 import java.time.Instant
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -108,6 +110,22 @@ class RecentAudioTest {
             assertNotNull(store.save(floats(0.1f), 16_000, at(1_790_000_000.0 + second)))
         }
         store.deleteAll()
+        assertTrue(store.clips().isEmpty())
+    }
+
+    @Test
+    fun anEmptyMarkReturnsWithoutWaitingForAnotherClipToFinishWriting() {
+        val store = ProblemAudioStore(newClipDirectory())
+        val empty = FutureTask<File?> { store.pendingSave(floats(), 16_000, at(0.0))() }
+        val worker = Thread(empty)
+        try {
+            synchronized(store) {
+                worker.start()
+                assertNull(empty.get(5, TimeUnit.SECONDS))
+            }
+        } finally {
+            worker.join(5_000)
+        }
         assertTrue(store.clips().isEmpty())
     }
 

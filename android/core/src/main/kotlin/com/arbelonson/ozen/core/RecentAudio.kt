@@ -77,6 +77,7 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
     // Mark on the UI thread, write on the worker. Delete all either removes
     // a completed write or prevents an older mark from recreating the clip.
     fun pendingSave(samples: FloatArray, sampleRate: Int, at: Instant): () -> File? {
+        if (samples.isEmpty()) return { null }
         val atMark = deletions
         return {
             synchronized(this) {
