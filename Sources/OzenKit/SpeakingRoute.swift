@@ -28,6 +28,14 @@ public enum SpeakingRoute {
         tr("שימוש ברמקול של הטלפון", "Use the phone’s speaker")
     }
 
+    public static func speakerControl(pending: Bool) -> (label: String, hint: String) {
+        guard pending else { return (speakerButton, "") }
+        return (
+            tr("הרמקול של הטלפון נבחר להקראת התשובה הבאה", "Phone speaker requested for the next spoken reply"),
+            tr("הקשה כפולה נוספת תבטל את הבחירה.", "Double-tap again to cancel this choice.")
+        )
+    }
+
     public static var speakerChosenAnnouncement: String {
         tr("התשובות יושמעו ברמקול של הטלפון", "Replies will play on the phone’s speaker")
     }

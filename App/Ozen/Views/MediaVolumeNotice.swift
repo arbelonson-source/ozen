@@ -46,6 +46,7 @@ struct SpeakingRouteNotice: View {
     let useSpeaker: () -> Void
 
     var body: some View {
+        let control = SpeakingRoute.speakerControl(pending: pending)
         VStack(alignment: .leading, spacing: 4) {
             Label(notice, systemImage: "headphones")
                 .font(.footnote)
@@ -54,15 +55,17 @@ struct SpeakingRouteNotice: View {
                 .accessibilityIdentifier("speakingRouteNotice")
             Button(action: useSpeaker) {
                 HStack {
-                    Image(systemName: pending ? "checkmark.circle.fill" : "circle")
+                    Image(systemName: pending ? "clock" : "circle")
                         .accessibilityHidden(true)
-                    Text(SpeakingRoute.speakerButton)
+                    Text(control.label)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.subheadline.weight(.semibold))
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .accessibilityAddTraits(pending ? .isSelected : [])
+            .accessibilityLabel(control.label)
+            .accessibilityHint(control.hint)
             .accessibilityIdentifier("useSpeakerButton")
         }
     }

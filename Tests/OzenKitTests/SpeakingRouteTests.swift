@@ -50,6 +50,34 @@ struct SpeakingRouteTests {
 
 @Suite("What a screen reader hears about the speaker choice")
 struct SpeakingRouteScreenReaderTests {
+    @Test("the pending button names the next reply and tells VoiceOver how to cancel")
+    func pendingSpeakerChoice() {
+        Localization.$override.withValue(.english) {
+            let idle = SpeakingRoute.speakerControl(pending: false)
+            #expect(idle.label == "Use the phone’s speaker")
+            #expect(idle.hint.isEmpty)
+            let pending = SpeakingRoute.speakerControl(pending: true)
+            #expect(pending.label == "Phone speaker requested for the next spoken reply")
+            #expect(pending.hint == "Double-tap again to cancel this choice.")
+            #expect(pending.label != SpeakingRoute.speakerChosenAnnouncement)
+        }
+    }
+
+    @Test("the pending label and cancellation hint are translated", arguments: UILanguage.allCases)
+    func pendingSpeakerTranslation(_ language: UILanguage) {
+        Localization.$override.withValue(language) {
+            let pending = SpeakingRoute.speakerControl(pending: true)
+            #expect(!pending.label.isEmpty)
+            #expect(!pending.hint.isEmpty)
+            #expect(pending.label != SpeakingRoute.speakerButton)
+            #expect(pending.label != SpeakingRoute.speakerChosenAnnouncement)
+            if language != .english {
+                #expect(pending.label != "Phone speaker requested for the next spoken reply")
+                #expect(pending.hint != "Double-tap again to cancel this choice.")
+            }
+        }
+    }
+
     @Test("choosing the phone's speaker is announced")
     func chosenAnnouncement() {
         Localization.$override.withValue(.english) {
