@@ -118,10 +118,10 @@ struct StoppedCaptionsNoticeTests {
 
     @Test("sound alerts alone, which leave the phase idle or paused, are told about when another app or a stuck call has the microphone")
     func soundsOnlyInterrupted() {
-        #expect(cause(.idle, interrupted: true, soundsOnly: true) == .otherAppHasMicrophone)
-        #expect(cause(.paused, interrupted: true, soundsOnly: true) == .otherAppHasMicrophone)
+        #expect(cause(.idle, interrupted: true, soundsOnly: true) == .soundAlertsPausedByAnotherApp)
+        #expect(cause(.paused, interrupted: true, soundsOnly: true) == .soundAlertsPausedByAnotherApp)
         #expect(cause(.idle, interrupted: true, byCall: true, soundsOnly: true) == nil)
-        #expect(cause(.idle, interrupted: true, byCall: true, callEnded: true, soundsOnly: true) == .callEnded)
+        #expect(cause(.idle, interrupted: true, byCall: true, callEnded: true, soundsOnly: true) == .soundAlertsStoppedAfterCall)
         #expect(cause(.idle, interrupted: true) == nil)
     }
 
