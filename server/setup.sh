@@ -423,7 +423,12 @@ else
     touch "$home_dir/.setup-complete"
     token_python="$home_dir/venv/bin/python"
 fi
-cp "$here/ozen_server.py" "$here/try_server.py" "$here/pairing.py" "$here/lan_tls.py" "$here/link_status.py" "$here/download_models.py" "$here/wait_ready.py" "$home_dir/"
+cp "$here/ozen_server.py" "$here/enhance.py" "$here/try_server.py" "$here/pairing.py" "$here/lan_tls.py" "$here/link_status.py" "$here/download_models.py" "$here/wait_ready.py" "$home_dir/"
+if [[ -f "$here/LICENSE" ]]; then
+    cp "$here/LICENSE" "$home_dir/"
+elif [[ ${here##*/} == server && -d "$here/../Sources/OzenKit" && -f "$here/../LICENSE" ]]; then
+    cp "$here/../LICENSE" "$home_dir/"
+fi
 # What the server tells the phone it runs. Asked of git only when this file
 # belongs to that repository, not to one that merely holds this folder.
 release=""
