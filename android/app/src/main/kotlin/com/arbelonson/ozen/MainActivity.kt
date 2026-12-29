@@ -151,6 +151,7 @@ import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.RecordingIntent
 import com.arbelonson.ozen.core.SavedSpeaker
 import com.arbelonson.ozen.core.SoundAlert
+import com.arbelonson.ozen.core.SoundEvent
 import com.arbelonson.ozen.core.SpeakerProfile
 import com.arbelonson.ozen.core.SpokenLanguageNote
 import com.arbelonson.ozen.core.UILanguage
@@ -1348,11 +1349,14 @@ private fun CaptionScreen(
     val shortWindow = windowHeight - bars <= SHORT_WINDOW_DP.dp
     val edge = if (shortWindow) OzenSpacing.Unit else OzenSpacing.Page
     val placement = foldPlacement(rememberFoldSplit(), edge, OzenSpacing.Page)
+    val criticalAlarm = shownSound?.event?.importance == SoundEvent.Importance.Critical
     CaptionColumn(
         edge = edge,
-        lineHeight = if (hasLines && shortWindow && placement == null) {
+        lineHeight = if (hasLines && placement == null && (shortWindow || criticalAlarm)) {
             // With nonlinear font scaling the glyphs can exceed the requested line height.
-            with(density) { (linesDisplay.fontSize * 1.25).sp.toDp() } + OzenSpacing.Unit
+            val line = with(density) { (linesDisplay.fontSize * 1.25).sp.toDp() } + OzenSpacing.Unit
+            // Let the toolbar scroll before a tall alarm crops the newest line.
+            if (criticalAlarm && !shortWindow) line / (1f - BANNER_SHARE) else line
         } else null,
         modifier = Modifier
             .fillMaxSize()
@@ -1377,8 +1381,8 @@ private fun CaptionScreen(
             // all the room and left no line of the captions: past about
             // two thirds of the room they scroll. Half cut the "Attention!"
             // line of a carbon monoxide alarm at the largest text.
-            val bannerRoom = maxHeight * 0.65f
-            val bannerRoomPixels = constraints.maxHeight * 0.65f
+            val bannerRoom = maxHeight * BANNER_SHARE
+            val bannerRoomPixels = constraints.maxHeight * BANNER_SHARE
             val compactWelcome = maxHeight < 256.dp * LocalDensity.current.fontScale
             // Only while they overflow: an empty strip that could scroll was a
             // second list on the screen, for a screen reader and for tests.
@@ -1761,6 +1765,7 @@ internal const val LARGEST_ORDINARY_FONT_SCALE = 1.5f
 private const val TOOLBAR_FONT_SCALE = 1.3f
 
 private const val SHORT_WINDOW_DP = 480
+private const val BANNER_SHARE = 0.65f
 
 @Composable
 internal fun screenReaderOn(): Boolean {
