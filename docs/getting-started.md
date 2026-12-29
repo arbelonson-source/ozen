@@ -404,8 +404,10 @@ Allow microphone access if asked. Once recording starts, have only the
 reader speak naturally for the full 30 seconds.
 
 Under the reader’s name, turn on **Don't caption this person**. It’s off
-by default for each person. If the switch is dimmed or Ozen often misses
-the reader’s voice, choose **Add speaker** again and use the same name.
+by default for each person. If Ozen says it cannot recognize the voice,
+the reader’s words may still appear even with the switch on. Choose
+**Add speaker** and use the same name to record a new sample. Do the
+same if the switch is dimmed or Ozen often misses the reader’s voice.
 A second sample in the room where you use captions can help.
 
 The switch filters live captions only. It can hide the reader’s own replies.

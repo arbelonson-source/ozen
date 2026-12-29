@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -231,6 +232,9 @@ private fun SavedSpeakerControls(
     val name = speaker.name
     // A valid old print and an empty current print cannot stand in for one usable current print.
     val needsRecording = usablePrints.profileIDs.isEmpty() || speakers.needsNewRecording(usablePrints)
+    val hiddenWarning = if (needsRecording && speaker.isHidden) {
+        tr("הקול הזה לא מזוהה. המילים עדיין עשויות להופיע בכתוביות. בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.")
+    } else null
     val largeText = LocalDensity.current.fontScale > LARGEST_ORDINARY_FONT_SCALE
     val deleteWho = tr("מחיקת %1", "Delete %1", listOf(name))
     val delete: @Composable () -> Unit = {
@@ -254,15 +258,18 @@ private fun SavedSpeakerControls(
             ) {
                 Text(name, style = MaterialTheme.typography.titleMedium)
                 if (needsRecording) {
-                    Text(
-                        if (speakers.needsNewRecording(speaker)) {
-                            tr("נשמר בגרסה ישנה ולכן לא מזוהה. כדי לתקן, בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "Saved by an older version and not recognized. To fix: “Add speaker” with the same name.")
-                        } else {
-                            tr("כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.", "To be recognized by name again, their voice needs to be recorded again.")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cautionOrange(),
-                    )
+                    // The switch reads the warning with its state. Leave it out of the Rename label.
+                    Box(if (hiddenWarning == null) Modifier else Modifier.clearAndSetSemantics {}) {
+                        Text(
+                            hiddenWarning ?: if (speakers.needsNewRecording(speaker)) {
+                                tr("נשמר בגרסה ישנה ולכן לא מזוהה. כדי לתקן, בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "Saved by an older version and not recognized. To fix: “Add speaker” with the same name.")
+                            } else {
+                                tr("כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.", "To be recognized by name again, their voice needs to be recorded again.")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cautionOrange(),
+                        )
+                    }
                 }
             }
             if (!largeText) delete()
@@ -275,7 +282,10 @@ private fun SavedSpeakerControls(
             onCheckedChange = { hidden ->
                 if (!hidden || !needsRecording) speakers.setSpeakerHidden(name, hidden)
             },
-            modifier = Modifier.testTag("hideSpeaker:$name").semantics { contentDescription = "\u2068$name\u2069 — $hide" },
+            modifier = Modifier.testTag("hideSpeaker:$name").semantics {
+                val label = "\u2068$name\u2069 — $hide"
+                contentDescription = if (hiddenWarning == null) label else "$label. $hiddenWarning"
+            },
             enabled = !needsRecording || speaker.isHidden,
         )
     }

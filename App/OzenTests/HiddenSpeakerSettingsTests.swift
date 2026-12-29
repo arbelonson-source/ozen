@@ -18,6 +18,35 @@ struct HiddenSpeakerSettingsTests {
         return LiveCaptionViewModel(settingsStore: SettingsStore(fileURL: file), pipeline: pipeline)
     }
 
+    @Test("An unusable hidden voice warns that words can still appear until a matching recording is added")
+    func hiddenVoiceNeedsRecording() throws {
+        defer { try? FileManager.default.removeItem(at: file) }
+        var settings = AppSettings.default
+        // The test embedder produces three values. Two cannot match any incoming voice.
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0], hidden: true)]
+        try SettingsStore(fileURL: file).save(settings)
+        let model = openModel()
+        let screen = SettingsView(viewModel: model)
+        func speaker() throws -> SavedSpeaker {
+            try #require(SavedSpeaker.grouping(model.settings.speakerProfiles).first)
+        }
+        let warning = "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name."
+        try Localization.$override.withValue(.english) {
+            let original = try speaker()
+            try #require(original.isHidden)
+            #expect(screen.speakerRecordingNote(for: original) == warning)
+            model.setSpeakerHidden(false, named: "Reader")
+            let visible = try speaker()
+            #expect(!visible.isHidden)
+            #expect(screen.speakerRecordingNote(for: visible) != warning)
+            model.setSpeakerHidden(true, named: "Reader")
+            try #require(model.enroll(name: "Reader", samples: [Float](repeating: 0.25, count: 96_000)))
+            let updated = try speaker()
+            #expect(updated.isHidden)
+            #expect(screen.speakerRecordingNote(for: updated) == nil)
+        }
+    }
+
     @Test("Hiding starts off, covers every recording of just one speaker and survives reopening in both directions")
     func switchSurvivesReopening() throws {
         defer { try? FileManager.default.removeItem(at: file) }

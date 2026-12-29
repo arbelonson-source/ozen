@@ -357,6 +357,11 @@ actual doorbell separately to check recognition.
   different rooms. If a voice says **Saved by an older version and not
   recognized**, record it again under the same name. Ozen keeps a numeric
   voiceprint and discards the sample audio.
+- **The reader’s words still appear with “Don't caption this person” on.**
+  Check the note under the name in **Settings → Saved speakers**. If
+  Ozen cannot recognize the voice, choose **Add speaker** and record
+  the reader again under the same name. Then check the switch and
+  [try a short exchange](getting-started.md#when-someone-reads-the-captions-aloud).
 - **A rename asks to merge speakers.** That name already belongs to a
   saved speaker. Confirm only if both names describe the same person.
   Renaming updates earlier saved conversations as well. If the two names

@@ -1459,13 +1459,16 @@ struct SettingsView: View {
         tr("כשהאפשרות מופעלת, הכתוביות מתעכבות מעט בזמן זיהוי הקול. הזיהוי עלול לטעות.", "When this is on, captions wait briefly for a voice match. Ozen can mistake one voice for another.")
     }
 
-    private func speakerRecordingNote(for speaker: SavedSpeaker) -> String? {
+    func speakerRecordingNote(for speaker: SavedSpeaker) -> String? {
         // HiddenVoiceGate requires the same print to have both the current
         // model's dimensions and a finite, nonzero squared length.
         for profile in viewModel.settings.speakerProfiles where profile.name == speaker.name {
             guard viewModel.pipeline.canRecognize(profile) else { continue }
             let squaredLength = profile.embedding.reduce(Float.zero) { $0 + $1 * $1 }
             if squaredLength > 0 && squaredLength.isFinite { return nil }
+        }
+        if speaker.isHidden {
+            return tr("הקול הזה לא מזוהה. המילים עדיין עשויות להופיע בכתוביות. בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.")
         }
         if viewModel.needsNewRecording(speaker) {
             return tr("נשמר בגרסה ישנה ולכן לא מזוהה. כדי לתקן, בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "Saved by an older version and not recognized. To fix: “Add speaker” with the same name.")
