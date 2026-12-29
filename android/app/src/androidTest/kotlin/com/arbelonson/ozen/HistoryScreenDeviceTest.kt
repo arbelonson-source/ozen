@@ -1739,8 +1739,23 @@ class HistoryScreenDeviceTest {
     fun starringAnUncertainHebrewLineKeepsItsLargeWordsInPlace() =
         checkUncertainStar("ניפגש ליד הכניסה אחרי שהרכבת תגיע", "he")
 
-    private fun checkUncertainStar(words: String, language: String) {
-        val conversation = RacingConversation(words, confidence = 0.05f)
+    @Test
+    fun aSingleStarJumpKeepsItsFullLabelAndTargetAtLargeText() {
+        val target = "Meet me by the fountain"
+        val conversation = RacingConversation(*(List(16) { "Keep walking past the station" } + target).toTypedArray())
+        conversation.star(16)
+        showLargeConversation(conversation, "en")
+        val jump = compose.onNode(hasText(SearchMatches.starredTitle(0, 1, jumped = false)) and hasClickAction())
+        val bounds = jump.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(bounds.right - bounds.left >= 48.dp)
+        assertTrue(bounds.bottom - bounds.top >= 48.dp)
+        assertFalse(shownLine(target))
+        jump.performClick()
+        compose.waitUntil(5_000) { shownLine(target) }
+        compose.onNode(hasText(SearchMatches.starredTitle(0, 1, jumped = true)) and hasClickAction()).assertIsDisplayed()
+    }
+
+    private fun showLargeConversation(conversation: RacingConversation, language: String) {
         compose.runOnUiThread {
             compose.activity.setContent {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.5f)) {
@@ -1752,6 +1767,10 @@ class HistoryScreenDeviceTest {
             }
         }
         waitFor(tr("סיכום", "Summary"))
+    }
+
+    private fun checkUncertainStar(words: String, language: String) {
+        showLargeConversation(RacingConversation(words, confidence = 0.05f), language)
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(spokenLine(words))
         val text = compose.onNode(
             hasText(words, substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
@@ -1779,6 +1798,8 @@ class HistoryScreenDeviceTest {
             val after = text.getUnclippedBoundsInRoot()
             assertEquals(before.left, after.left)
             assertEquals(before.right, after.right)
+            assertEquals(before.top, after.top)
+            assertEquals(before.bottom, after.bottom)
             assertEquals(breaks, wrapping())
             unsure.assertExists()
             if (action == mark) {
