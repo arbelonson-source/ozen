@@ -1639,7 +1639,7 @@ class CaptionSession(
     /** The Settings switch: models may download over cellular data, and one waiting for Wi-Fi starts now. */
     fun allowCellularModelDownload(allowed: Boolean) {
         settings.change { it.allowCellularModelDownload = allowed }
-        if (allowed) phoneModels.resumeWaiting()
+        if (allowed) phoneModels.cellularDownloadsEnabled()
         scope.launch { pipeline.setAllowCellularModelDownload(allowed) }
     }
 
@@ -2624,6 +2624,7 @@ class CaptionSession(
             device = Build.MODEL.orEmpty(),
             totalMemory = ::totalMemory,
             downloadStarted = ::keepModelDownloadGoing,
+            waitFolder = { context.noBackupFilesDir },
         ).also { chooser -> network.alsoOnChange = { chooser.resumeWaiting() } }
     }
 

@@ -70,8 +70,12 @@ interface PhoneModels {
     /** The connection or the cellular switch changed: a model waiting for Wi-Fi or a connection starts now if it can. */
     fun resumeWaiting()
 
+    fun cellularDownloadsEnabled() = resumeWaiting()
+
     /** Stops the download or the wait in progress; an unfinished file stays for the next try to carry on from. */
     fun cancelDownload() {}
+
+    suspend fun awaitWaitSaved() {}
 
     /**
      * Starts again the named model's download that gave up, on the same terms as choosing it: the Wi-Fi and mobile data setting still decides.
@@ -107,6 +111,7 @@ class PhoneModelChooser(
     private val remove: (File) -> Boolean = { it.delete() },
     private val device: String = "",
     private val downloadStarted: () -> Unit = {},
+    waitFolder: () -> File = { modelFolder },
 ) : PhoneModels {
     private val lock = Any()
 
@@ -146,6 +151,99 @@ class PhoneModelChooser(
     private var failures = 0
     private var brokeOff: String? = null
 
+    private val waitFile by lazy { File(waitFolder(), "ozen-model-wait") }
+    private var savedWait: String? = null
+    private var storedWait: String? = null
+    private var readingWait = true
+    private var restoredWait = false
+
+    private companion object {
+        val pendingWrites = mutableMapOf<File, Job>()
+    }
+
+    private fun waitKey(current: AppSettings, file: String) =
+        "${current.phoneModel.file}|$file"
+
+    private fun matchesWait(current: AppSettings, file: String): Boolean {
+        val key = waitKey(current, file)
+        return savedWait == key || (savedWait == "part|$key" && file in partialState.value)
+    }
+
+    private fun canWait(current: AppSettings, file: String): Boolean =
+        current.hasCompletedOnboarding && !settings.settingsUnreadable.value &&
+            current.phoneModel.file in installedState.value && file !in installedState.value &&
+            PhoneModelCatalog.offered(current.spokenLanguage).any { it.file == file }
+
+    private fun readWait(): String? = runCatching {
+        if (!waitFile.isFile) null else if (waitFile.length() in 1L..256L) waitFile.readText() else ""
+    }.getOrNull()
+
+    private fun restoreWait(key: String) {
+        val current = settings.current.value
+        savedWait = key
+        storedWait = key
+        val model = PhoneModelCatalog.all.firstOrNull { matchesWait(current, it.file) }
+        if (model == null || !canWait(current, model.file)) {
+            saveWait(null)
+            return
+        }
+        restoredWait = true
+        pickedByHand = true
+        picks += 1
+        switchState.value = PhoneModelSwitch.WaitingForWiFi(model.file)
+        resumeWaiting()
+    }
+
+    private fun saveWait(key: String?) {
+        if (key == null) restoredWait = false
+        savedWait = key
+        storeWait(key)
+    }
+
+    // A session can close right after Stop. Its last write must finish before
+    // a new chooser reads the same directory, even when the old scope is gone.
+    private fun storeWait(key: String?) {
+        if (!readingWait && key == storedWait) return
+        readingWait = false
+        storedWait = key
+        val write = synchronized(pendingWrites) {
+            val previous = pendingWrites[modelFolder]
+            CoroutineScope(io).launch {
+                previous?.join()
+                if (synchronized(lock) { storedWait != key }) return@launch
+                try {
+                    if (key == null) waitFile.delete() else waitFile.writeText(key)
+                } catch (_: IOException) {
+                    waitFile.delete()
+                }
+            }.also { pendingWrites[modelFolder] = it }
+        }
+        write.invokeOnCompletion {
+            synchronized(pendingWrites) {
+                if (pendingWrites[modelFolder] === write) pendingWrites.remove(modelFolder)
+            }
+        }
+    }
+
+    override suspend fun awaitWaitSaved() {
+        synchronized(pendingWrites) { pendingWrites[modelFolder] }?.join()
+    }
+
+    private fun waitForWiFi(file: String) {
+        val current = settings.current.value
+        if (pickedByHand && replaced == null && canWait(current, file)) {
+            val key = waitKey(current, file)
+            saveWait(if (file in partialState.value) "part|$key" else key)
+        }
+        switchState.value = PhoneModelSwitch.WaitingForWiFi(file)
+    }
+
+    private fun connectionDecision(wifiOnly: Boolean): ModelDownloadGate.Decision {
+        val connection = network()
+        if (wifiOnly && connection?.isConnected != true) return ModelDownloadGate.Decision.WaitForWiFi
+        return ModelDownloadGate.decide(connection, !wifiOnly && settings.current.value.allowCellularModelDownload)
+    }
+
     private fun onDisk(): Set<String> = PhoneModelCatalog.all.filter { File(modelFolder, it.file).isFile }.map { it.file }.toSet()
 
     private fun leftovers(): Map<String, Long> = PhoneModelShelf.partials(PhoneModelStorage(modelFolder, "").list())
@@ -153,6 +251,17 @@ class PhoneModelChooser(
     // A look read off the main thread is published only while nothing newer
     // was asked for: a model deleted meanwhile would come back on the list.
     private val looks = Latest()
+
+    private val restoring = scope.launch {
+        if (synchronized(lock) { !readingWait }) return@launch
+        awaitWaitSaved()
+        val key = withContext(io) { readWait() }
+        synchronized(lock) {
+            if (!readingWait) return@launch
+            readingWait = false
+            if (key != null) restoreWait(key)
+        }
+    }
 
     override fun refreshInstalled() {
         looks.supersede()
@@ -186,6 +295,7 @@ class PhoneModelChooser(
         following = false
         failures = 0
         synchronized(lock) {
+            saveWait(null)
             replaced = null
             replacedOnceSaved = null
         }
@@ -216,6 +326,7 @@ class PhoneModelChooser(
     }
 
     private fun stopQueued() {
+        saveWait(null)
         queuedForLanguage = null
         stopDownload?.set(true)
         stopDownload = null
@@ -232,6 +343,7 @@ class PhoneModelChooser(
         following = false
         failures = 0
         synchronized(lock) {
+            saveWait(null)
             replaced = settings.current.value.phoneModel.file.takeIf { it != file }
             replacedOnceSaved = null
         }
@@ -260,6 +372,10 @@ class PhoneModelChooser(
                 return
             }
             refreshInstalled()
+            if (savedWait != null && (!canWait(current, file) || (restoredWait && !matchesWait(current, file)))) {
+                stopQueued()
+                return
+            }
             stopDownload?.set(true)
             retryJob?.cancel()
             retryJob = null
@@ -269,6 +385,7 @@ class PhoneModelChooser(
             // was then refused as captions started; it stays unchosen, and
             // the model in use stays.
             if (!model.runsIn(totalMemory())) {
+                saveWait(null)
                 switchState.value = PhoneModelSwitch.TooLittleMemory(model.file)
                 return
             }
@@ -285,18 +402,40 @@ class PhoneModelChooser(
     override fun resumeWaiting() {
         synchronized(lock) {
             val file = switchState.value.waitingFile ?: switchState.value.retryableFile(brokeOff) ?: return
-            if (ModelDownloadGate.decide(network(), settings.current.value.allowCellularModelDownload) == ModelDownloadGate.Decision.Proceed) start(file)
+            if (connectionDecision(restoredWait) == ModelDownloadGate.Decision.Proceed) start(file)
+        }
+    }
+
+    override fun cellularDownloadsEnabled() {
+        synchronized(lock) {
+            if (readingWait) {
+                scope.launch {
+                    restoring.join()
+                    cellularDownloadsEnabled()
+                }
+                return
+            }
+            if (settings.current.value.allowCellularModelDownload) restoredWait = false
+            resumeWaiting()
         }
     }
 
     override fun cancelDownload() {
         synchronized(lock) {
-            if (switchState.value.runningFile != null) stopQueued()
+            if (readingWait) picks += 1
+            if (readingWait || switchState.value.runningFile != null) stopQueued()
         }
     }
 
     override fun retryDownload(file: String) {
         synchronized(lock) {
+            if (readingWait) {
+                scope.launch {
+                    restoring.join()
+                    retryDownload(file)
+                }
+                return
+            }
             val state = switchState.value
             val failedHere = state is PhoneModelSwitch.Failed && state.file == file
             val freshProcess = picks == 0 && state is PhoneModelSwitch.Idle && file !in installedState.value
@@ -315,8 +454,10 @@ class PhoneModelChooser(
                     } else {
                         PhoneModelDeletion(modelFolder, settings.current.value.phoneModel.file, remove).delete(file).also { freed ->
                             val state = switchState.value
-                            if (freed is PhoneModelDeletion.Result.Freed && (state is PhoneModelSwitch.NotEnoughRoom || state.waitingFile == file || state.retryingFile == file)) switchState.value = PhoneModelSwitch.Idle
-                            if (freed is PhoneModelDeletion.Result.Freed && state.retryingFile == file) retryJob?.cancel()
+                            if (freed is PhoneModelDeletion.Result.Freed && (state.waitingFile == file || state.retryingFile == file ||
+                                (readingWait && readWait()?.substringAfterLast('|') == file))
+                            ) stopQueued()
+                            if (freed is PhoneModelDeletion.Result.Freed && state is PhoneModelSwitch.NotEnoughRoom) switchState.value = PhoneModelSwitch.Idle
                             if (freed is PhoneModelDeletion.Result.Freed && brokeOff == file) brokeOff = null
                         }
                     }
@@ -328,6 +469,7 @@ class PhoneModelChooser(
     }
 
     private fun use(model: PhoneModel) {
+        saveWait(null)
         val before = settings.current.value.phoneModel
         if (queuedForLanguage == model.file) queuedForLanguage = null
         synchronized(lock) {
@@ -379,13 +521,14 @@ class PhoneModelChooser(
         val downloader = PhoneModelDownloader(File(modelFolder, model.file), model.source, fetcher())
         val room = downloader.shortfallMegabytes(freeSpace())
         if (room != null) {
+            saveWait(null)
             switchState.value = PhoneModelSwitch.NotEnoughRoom(model.file, room)
             return
         }
-        val allowCellular = settings.current.value.allowCellularModelDownload
-        when (ModelDownloadGate.decide(network(), allowCellular)) {
+        val wifiOnly = restoredWait
+        when (connectionDecision(wifiOnly)) {
             ModelDownloadGate.Decision.Offline -> return run { switchState.value = PhoneModelSwitch.Offline(model.file) }
-            ModelDownloadGate.Decision.WaitForWiFi -> return run { switchState.value = PhoneModelSwitch.WaitingForWiFi(model.file) }
+            ModelDownloadGate.Decision.WaitForWiFi -> return waitForWiFi(model.file)
             ModelDownloadGate.Decision.Proceed -> Unit
         }
         val stopped = AtomicBoolean(false)
@@ -404,7 +547,7 @@ class PhoneModelChooser(
                         }
                     }) { fraction ->
                         if (stopped.get()) throw IOException("stopped: another model was chosen")
-                        if (ModelDownloadGate.decide(network(), settings.current.value.allowCellularModelDownload) == ModelDownloadGate.Decision.WaitForWiFi) {
+                        if (connectionDecision(wifiOnly) == ModelDownloadGate.Decision.WaitForWiFi) {
                             lostWiFi = true
                             throw IOException("Wi-Fi went, and downloads on cellular data are off")
                         }
@@ -429,7 +572,9 @@ class PhoneModelChooser(
                 val current = settings.current.value
                 // A download can finish after the spoken language changes. Keep the file
                 // for later without switching to it or retrying it in the new language.
-                if (model !in PhoneModelCatalog.offered(current.spokenLanguage)) {
+                val stale = restoredWait && (!current.hasCompletedOnboarding || settings.settingsUnreadable.value ||
+                    current.phoneModel.file !in installedState.value || savedWait?.removePrefix("part|") != waitKey(current, model.file))
+                if (stale || model !in PhoneModelCatalog.offered(current.spokenLanguage)) {
                     stopQueued()
                 } else if (outcome.isSuccess) {
                     switchState.value = PhoneModelSwitch.Idle
@@ -437,7 +582,7 @@ class PhoneModelChooser(
                     removeReplaced(model)
                     removeStrayParts(model)
                 } else if (lostWiFi) {
-                    switchState.value = PhoneModelSwitch.WaitingForWiFi(model.file)
+                    waitForWiFi(model.file)
                     resumeWaiting()
                 } else if (ModelDownloadGate.decide(network(), current.allowCellularModelDownload) == ModelDownloadGate.Decision.Offline) {
                     switchState.value = PhoneModelSwitch.Offline(model.file)
@@ -458,10 +603,12 @@ class PhoneModelChooser(
                 val model = PhoneModelCatalog.byFile(file)
                 val left = model?.let { PhoneModelDownloader(File(modelFolder, file), it.source, fetcher()).pendingMegabytes() } ?: 0
                 val missing = StorageSpaceGate.shortfallMegabytes(left, freeSpace()) ?: StorageSpaceGate.requiredMegabytes(left)
+                saveWait(null)
                 switchState.value = PhoneModelSwitch.NotEnoughRoom(file, missing)
                 return
             }
             if (error is PhoneModelDownloader.ChecksumMismatch) {
+                saveWait(null)
                 switchState.value = PhoneModelSwitch.Failed(file)
                 return
             }
@@ -469,6 +616,8 @@ class PhoneModelChooser(
             failures += 1
             val seconds = ModelDownloadRetry.delaySeconds(failures)
             if (seconds == null) {
+                // A new connection can still retry this request in this process.
+                if (restoredWait) storeWait(null) else saveWait(null)
                 switchState.value = PhoneModelSwitch.Failed(file)
                 return
             }
@@ -525,6 +674,7 @@ class PhoneModelChooser(
     override fun followTheTest(): Boolean {
         if (checkState.value !is PhoneCheckState.Running) return false
         following = true
+        synchronized(lock) { saveWait(null) }
         pickedByHand = false
         forgetHandPick()
         return true
