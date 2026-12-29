@@ -36,6 +36,66 @@ struct SoundsOnlyPreparationTests {
         #expect(audio.endSessionCalls == releases + 1)
     }
 
+    enum NextAction: Sendable {
+        case none, stop, newAlerts, newCaptions
+    }
+
+    @Test("An input selection failure after activation gives audio back unless a new listener owns it",
+          .timeLimit(.minutes(2)), arguments: [NextAction.none, .stop, .newAlerts, .newCaptions])
+    func partialActivation(_ action: NextAction) async {
+        let audio = FakeAudioCapturer()
+        let engine = FakeEngine()
+        let gate = PrepareGate()
+        engine.prepareGate = gate
+        let pipeline = make(audio, engine)
+        defer { pipeline.stop() }
+        let captions = Task { await pipeline.start(settings: .default) }
+        #expect(await eventually { engine.heldPrepares == 1 })
+        audio.holdPrepare = true
+        let opening = Task { await pipeline.listenForSoundsOnly() }
+        #expect(await eventually { audio.isHoldingPrepare })
+        audio.holdPrepare = false
+        await gate.open()
+        await captions.value
+        #expect(engine.streamsStarted == 0)
+        if action != .none { pipeline.stop() }
+        if action == .newAlerts { await pipeline.listenForSoundsOnly() }
+        if action == .newCaptions { await pipeline.start(settings: .default) }
+        let releases = audio.endSessionCalls
+        audio.inputSelectionError = TestError()
+        audio.releasePrepare()
+        await opening.value
+
+        let newOwner = action == .newAlerts || action == .newCaptions
+        #expect(audio.endSessionCalls == releases + (newOwner ? 0 : 1))
+        #expect(audio.endSessionWhileCapturing == 0)
+        #expect(audio.isPrepared == newOwner)
+        #expect(audio.isCapturing == newOwner)
+        #expect(pipeline.phase.isListening == (action == .newCaptions))
+        #expect(pipeline.soundsOnlyChosen == (action == .newAlerts))
+        #expect(pipeline.isListeningForSoundsOnly == (action == .newAlerts))
+        #expect(pipeline.soundsOnlyStarts == (action == .newAlerts ? 1 : 0))
+    }
+
+    @Test("A retry selects the microphone again after selection failed on an active session",
+          .timeLimit(.minutes(1)))
+    func retryAfterPartialActivation() async {
+        let audio = FakeAudioCapturer()
+        let pipeline = make(audio, FakeEngine())
+        defer { pipeline.stop() }
+        let gate = PrepareGate()
+        pipeline.soundsOnlyRetryWait = { _ in await gate.wait() }
+        audio.inputSelectionError = TestError()
+        await pipeline.listenForSoundsOnly(broughtBack: true)
+        #expect(pipeline.soundsOnlyChosen && !pipeline.isListeningForSoundsOnly)
+        #expect(!audio.isPrepared && !audio.isCapturing)
+        audio.inputSelectionError = nil
+        await gate.open()
+        #expect(await eventually { pipeline.isListeningForSoundsOnly && audio.isCapturing })
+        #expect(audio.preparedFor.count == 2)
+        #expect(audio.endSessionWhileCapturing == 0)
+    }
+
     @Test("A call beginning during the switch to sound alerts delays capture unless stopped",
           .timeLimit(.minutes(2)), arguments: [false, true])
     func interruptedSoundsSetup(stop: Bool) async throws {

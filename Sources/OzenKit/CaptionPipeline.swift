@@ -5748,13 +5748,14 @@ public final class CaptionPipeline {
             let preferredInput = activeSettings?.preferredInputUID ?? audio.selectedInputUID
             let prepared = (try? await audio.prepareSession(preferredInputUID: preferredInput)) != nil
             guard runID == run, soundPolicy.preferences.isEnabled, !systemInterrupted, !isRecordingVoice else {
-                if prepared {
-                    if runID == run { releaseAudioSession() } else { releaseSessionOfStoppedStart() }
-                }
+                if runID == run { releaseAudioSession() } else { releaseSessionOfStoppedStart() }
                 return
             }
             guard prepared else {
+                // Selecting the microphone can throw after activation. A retry
+                // must prepare it again. Giving up already releases the session.
                 soundsOnlyFailedToStart(run: run, retrying: retrying)
+                if runID == run, !soundsOnlyStoppedByItself { releaseAudioSession() }
                 return
             }
             source = try? audio.startCapture()
