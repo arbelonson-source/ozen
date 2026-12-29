@@ -6,6 +6,20 @@ import Testing
 struct HistorySubtitlesSharedCasesTests {
     private static let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/logic/history-subtitles.json")
 
+    @Test("A decoder that accepts nonfinite end times still leaves a line safe to save",
+          arguments: ["NaN", "Infinity", "-Infinity"])
+    func nonfiniteRecordingEnd(_ token: String) throws {
+        let decoder = JSONDecoder()
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(
+            positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN"
+        )
+        let json = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","text":"Hello","startTimestamp":1,"isCommitted":true,"recordingEndSeconds":"\#(token)"}"#
+        let line = try decoder.decode(SavedSegment.self, from: Data(json.utf8))
+        #expect(line.recordingEndSeconds == nil)
+        let saved = try JSONEncoder().encode(line)
+        #expect(try JSONDecoder().decode(SavedSegment.self, from: saved).text == "Hello")
+    }
+
     @Test("History keeps recording end times, stops at the next line and limits gaps only when untimed")
     func recordingCueEnds() throws {
         let lines = [

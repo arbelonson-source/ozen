@@ -71,7 +71,7 @@ public struct SavedSegment: Codable, Sendable, Equatable, Identifiable {
         speakerName = container.lenient(String.self, forKey: .speakerName)
         speakerClusterID = container.lenient(Int.self, forKey: .speakerClusterID)
         startTimestamp = try container.decode(TimeInterval.self, forKey: .startTimestamp)
-        recordingEndSeconds = container.lenient(TimeInterval.self, forKey: .recordingEndSeconds)
+        recordingEndSeconds = container.lenient(TimeInterval.self, forKey: .recordingEndSeconds).flatMap { $0.isFinite ? $0 : nil }
         isCommitted = try container.decode(Bool.self, forKey: .isCommitted)
         isStarred = container.lenient(Bool.self, forKey: .isStarred) ?? false
         confidence = container.lenient(Float.self, forKey: .confidence).flatMap { $0.isFinite ? $0 : nil }
