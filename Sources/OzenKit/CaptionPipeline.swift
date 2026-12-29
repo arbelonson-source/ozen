@@ -2700,11 +2700,13 @@ public final class CaptionPipeline {
 
     /// One more finished line on a seeded conversation, as if just said:
     /// for the UI test that reads back while lines keep coming.
-    public func addLineForScreenshots(_ text: String) {
+    public func addLineForScreenshots(_ text: String, newSpeaker: Bool = false) {
         let now = Date().timeIntervalSince1970
+        let speaker = newSpeaker ? clusterer.assign(embedding: [0, 0, 1]) : nil
+        if newSpeaker { speakerClusters = clusterer.clusters }
         segments.append(TranscriptSegment(
             id: UUID(), text: text,
-            isCommitted: true, speakerClusterID: nil,
+            isCommitted: true, speakerClusterID: speaker,
             startTimestamp: now, lastUpdateTimestamp: now, confidence: 0.9
         ))
         committedLineCount = segments.count
