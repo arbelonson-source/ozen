@@ -1307,30 +1307,32 @@ class CaptionPipeline(
             preparing = Preparing(settings.whisperModelVariant, engine)
         }
         val slowLoad = if (loadsModelOnPhone) scope.launch { sayLoadIsSlow(run) } else null
-        // Checked above only as the download starts: without this, a
-        // download that began on Wi-Fi went on over the phone plan when
-        // Wi-Fi dropped between two of the model's files.
-        engine.setCellularDownloadAllowed(allowCellular)
-        val availability = engine.prepare(settings.languageCode) { progress ->
-            scope.launch {
-                // Abandoned, with a later start waiting for it to finish.
-                if (runID != run && showToWaitingStart(progress)) return@launch
-                val current = phase
-                if (runID != run || current !is PipelinePhase.PreparingEngine) return@launch
-                val time = now()
-                if (!progress.isNews(current.progress, progressShownAt, time)) return@launch
-                progressShownAt = time
-                phase = PipelinePhase.PreparingEngine(progress)
-                trackDownload(progress, time)
+        val availability = try {
+            // Checked above only as the download starts: without this, a
+            // download that began on Wi-Fi went on over the phone plan when
+            // Wi-Fi dropped between two of the model's files.
+            engine.setCellularDownloadAllowed(allowCellular)
+            engine.prepare(settings.languageCode) { progress ->
+                scope.launch {
+                    // Abandoned, with a later start waiting for it to finish.
+                    if (runID != run && showToWaitingStart(progress)) return@launch
+                    val current = phase
+                    if (runID != run || current !is PipelinePhase.PreparingEngine) return@launch
+                    val time = now()
+                    if (!progress.isNews(current.progress, progressShownAt, time)) return@launch
+                    progressShownAt = time
+                    phase = PipelinePhase.PreparingEngine(progress)
+                    trackDownload(progress, time)
+                }
             }
-        }
-        slowLoad?.cancel()
-        if (loadsModelOnPhone) {
-            isPreparingEngine = false
-            preparing = null
-            val waiting = preparationWaiters.toList()
-            preparationWaiters.clear()
-            waiting.forEach { it.complete(Unit) }
+        } catch (error: Throwable) {
+            // An abandoned load can fail after a different engine has started.
+            if (runID == run || error is CancellationException) throw error
+            noteUnrelatedError(error)
+            return abandon(earlyFan)
+        } finally {
+            slowLoad?.cancel()
+            if (loadsModelOnPhone) finishPreparing(engine)
         }
         if (runID != run) return abandon(earlyFan)
         if (availability is EngineAvailability.Unavailable) {
@@ -1634,6 +1636,16 @@ class CaptionPipeline(
             startAfterTranscription = null
             if (!phase.isListening && !phase.isTransitioning) start(requested)
         }
+    }
+
+    // A cancelled or failed load must also release starts and recordings waiting for it.
+    private fun finishPreparing(engine: TranscriptionEngine) {
+        if (preparing?.engine !== engine) return
+        isPreparingEngine = false
+        preparing = null
+        val waiters = preparationWaiters.toList()
+        preparationWaiters.clear()
+        waiters.forEach { it.complete(Unit) }
     }
 
     /**
@@ -4941,19 +4953,16 @@ class CaptionPipeline(
                     availability = engine.prepare(chosen.languageCode) { progress -> scope.launch { showToWaitingStart(progress) } }
                 }
             } finally {
-                if (preparing?.engine === engine) {
-                    isPreparingEngine = false
-                    preparing = null
-                    val waiters = preparationWaiters.toList()
-                    preparationWaiters.clear()
-                    waiters.forEach { it.complete(Unit) }
-                }
+                // A throw skips waitingModelPrepared. Let the next connection change retry.
+                if (availability == null && waitingModelJob === coroutineContext[Job]) waitingModelJob = null
+                finishPreparing(engine)
                 if (waitingModelEngine === engine) {
                     waitingModelGettingReady = false
                 } else if (engineCache.values.none { it === engine }) {
                     engine.release()
                 }
             }
+            ensureActive()
             waitingModelPrepared(availability ?: return@launch, engine, key)
         }
     }
