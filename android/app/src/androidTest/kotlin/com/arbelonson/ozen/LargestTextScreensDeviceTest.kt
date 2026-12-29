@@ -128,7 +128,8 @@ class LargestTextScreensDeviceTest {
         assertNothingCutOrOverlapping()
         assertEveryControlIsAFingerBig()
         reach("Silent mode and charging")
-        reach("On silent, alerts", substring = true)
+        val problem = NightStartCheck.ringerProblem(NightAlerts.ringerMode(app))
+        reach(problem?.let { NightStartCheck.text(it) } ?: "Silent mode can mute vibrations too.", substring = true)
         reach("Test that an alert arrives when the phone is locked")
     }
 
