@@ -35,6 +35,11 @@ page and sends it to the phone on connection. Linux setup uses the Git
 description when available. A copy without version information shows
 `dev`. Build 129 has no version line on the pairing page.
 
+**After build 130**, Linux setup can also read the version from the name
+of a release’s **Source code** folder. Keep the `ozen-X.Y.Z` folder name
+until setup finishes. A Git checkout or a supplied `server/VERSION` file
+takes precedence. Renaming the folder can change the version shown.
+
 ## Running it on Windows
 
 Use Windows 10 or 11 with the NVIDIA driver and a GTX 16-series or
