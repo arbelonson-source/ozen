@@ -176,6 +176,8 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -723,6 +725,7 @@ private fun CaptionThemeChoice(
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
+    val name = CaptionTheme.name(theme)
     val selected = display.theme == theme
     val amount by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
@@ -739,9 +742,10 @@ private fun CaptionThemeChoice(
         modifier.clip(shape)
             .background(lerp(scheme.surfaceContainer, scheme.primaryContainer, amount))
             .border((1f + 2f * amount).dp, lerp(scheme.outlineVariant, scheme.primary, amount), shape)
-            .selectable(selected, role = Role.RadioButton, onClick = onClick),
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .clearAndSetSemantics { text = AnnotatedString(name) },
     ) {
-        Column(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
+        Column(Modifier.fillMaxWidth()) {
             Text(
                 tr("היום", "Today"),
                 modifier = Modifier.fillMaxWidth().background(look.background).padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
@@ -772,7 +776,7 @@ private fun CaptionThemeChoice(
             horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
         ) {
             Text(
-                CaptionTheme.name(theme),
+                name,
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
                 modifier = Modifier.weight(1f),
@@ -895,13 +899,13 @@ internal fun engineSummary(kind: TranscriptionEngineKind, spokenLanguage: UILang
     return when (kind) {
         TranscriptionEngineKind.Cloud -> if (hebrew) {
             tr(
-                "מודל שפועל באינטרנט, לטלפון שאיטי מדי בשביל המודל הפנימי. בעברית הוא טועה יותר מהמודל שבטלפון. דרושים חיבור לאינטרנט ומפתח של שירות ענן.",
-                "A model online, for a phone too slow for the one inside it. It gets more Hebrew wrong than the phone’s own model. Needs internet and a key for a cloud service.",
+                "רק לאחר אישור נשלח הקול לשירות הענן שתבחרו. בעברית ייתכנו יותר טעויות מאשר במודל שבטלפון. דרושים חיבור לאינטרנט ומפתח לשירות.",
+                "With your permission, audio is sent to the cloud service you choose. Hebrew captions may be less accurate than on the phone. Requires internet access and a service key.",
             )
         } else {
             tr(
-                "מודל שפועל באינטרנט, לטלפון שאיטי מדי בשביל המודל הפנימי. הוא טועה יותר מהמודל שבטלפון. דרושים חיבור לאינטרנט ומפתח של שירות ענן.",
-                "A model online, for a phone too slow for the one inside it. It gets more words wrong than the phone’s own model. Needs internet and a key for a cloud service.",
+                "רק לאחר אישור נשלח הקול לשירות הענן שתבחרו. הדיוק תלוי בשפה ובשירות. דרושים חיבור לאינטרנט ומפתח לשירות.",
+                "With your permission, audio is sent to the cloud service you choose. Accuracy varies by language and service. Requires internet access and a service key.",
             )
         }
         TranscriptionEngineKind.HomeServer -> if (hebrew) {
@@ -1357,6 +1361,7 @@ internal fun backupMessage(status: BackupModelStatus): String? = when (status) {
     BackupModelStatus.Offline -> tr("אין חיבור לאינטרנט, ולכן אי אפשר להוריד את הגיבוי עכשיו.", "There’s no internet, so the backup can’t be downloaded now.")
     is BackupModelStatus.NotEnoughRoom -> tr("אין מספיק מקום בטלפון לגיבוי. צריך לפנות עוד %1.", "Not enough room on the phone for the backup. %1 more needs to be freed up.", listOf(PhasePresentation.sizeText(status.megabytes)))
     BackupModelStatus.Failed -> tr("הורדת הגיבוי נעצרה. נסו שוב.", "The backup download stopped. Try again.")
+    BackupModelStatus.HeldAfterCrash -> tr("אוזן נסגרה בזמן טעינת הגיבוי. הטלפון לא יעבור אליו אוטומטית.", "Ozen closed while loading the backup. The phone won’t switch to it automatically.")
     BackupModelStatus.TooLittleMemory -> CaptionProblemText.notEnoughMemory()
 }
 
@@ -1380,6 +1385,7 @@ private fun PhoneBackupContent(status: BackupModelStatus, onDownload: () -> Unit
             BackupDownloadButton(null, onDownload)
             Text(tr("הורדת הגיבוי נעצרה. נסו שוב.", "The backup download stopped. Try again."), color = cautionOrange())
         }
+        BackupModelStatus.HeldAfterCrash -> BackupNote(requireNotNull(backupMessage(status)))
         BackupModelStatus.TooLittleMemory -> {
             Text(CaptionProblemText.notEnoughMemory(), color = cautionOrange())
             BackupNote(tr("בלי הגיבוי, הכתוביות נעצרות כשאין חיבור למחשב.", "Without the backup, captions stop when the computer can’t be reached."))
@@ -1541,10 +1547,9 @@ private fun AlertsSection(
     var blocked by remember { mutableStateOf(!AlertNotifier.allowed(context)) }
     var sent by remember { mutableStateOf(false) }
     var toCheck by remember(sounds.isEnabled) { mutableIntStateOf(nightItemsToCheck(context, sounds.isEnabled)) }
-    LifecycleResumeEffect(sounds.isEnabled) {
+    NightAlertChecks(watchRinger = notifyInBackground, soundsOn = sounds.isEnabled) {
         blocked = !AlertNotifier.allowed(context)
         toCheck = nightItemsToCheck(context, sounds.isEnabled)
-        onPauseOrDispose { }
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         blocked = !AlertNotifier.allowed(context)
@@ -1643,7 +1648,7 @@ private fun AlertsSection(
 @Composable
 internal fun TestAlertButton(sent: Boolean, content: AlertNotificationContent = BackgroundAlertPolicy.testNotification, onSent: () -> Unit) {
     val context = LocalContext.current
-    val sentText = tr("ההתראה נשלחה. נעלו את הטלפון, והיא תגיע תוך 10 שניות", "Sent. Lock the phone, and it will arrive within 10 seconds")
+    val sentText = tr("נעלו את הטלפון עכשיו. בעוד כ־10 שניות בדקו אם הגיעה התראת הבדיקה.", "Lock the phone now. In about 10 seconds, check for the test alert.")
     TextButton(onClick = { AlertNotifier(context.applicationContext).postTest(content); onSent(); ScreenReader.said(context, sentText) }) {
         Text(
             if (sent) {
@@ -1659,7 +1664,14 @@ internal fun TestAlertButton(sent: Boolean, content: AlertNotificationContent = 
 // alert with the screen off: the night row said "All set" right under the
 // warning that says so. As on the iPhone, that is one more to check.
 private fun nightItemsToCheck(context: android.content.Context, soundsOn: Boolean): Int =
-    NightAlerts.openItems(NightAlerts.batteryExempt(context), AlertNotifier.alarmsOverrideDoNotDisturb(context), soundsOn, AlertNotifier.allowed(context), AlertNotifier.emergencyWarning(context, true, false) != EmergencyChannelNotice.Warning.NoBuzz)
+    NightAlerts.openItems(
+        NightAlerts.batteryExempt(context),
+        AlertNotifier.alarmsOverrideDoNotDisturb(context),
+        soundsOn,
+        AlertNotifier.allowed(context),
+        AlertNotifier.emergencyWarning(context, true, false) != EmergencyChannelNotice.Warning.NoBuzz,
+        NightAlerts.ringerMode(context),
+    )
 
 internal fun openNotificationSettings(context: android.content.Context) {
     context.startActivity(

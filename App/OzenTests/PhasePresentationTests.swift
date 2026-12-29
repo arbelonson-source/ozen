@@ -567,6 +567,22 @@ struct PhasePresentationTests {
         #expect(hebrew.action == .openEngineSettings)
     }
 
+    @Test("only Hebrew captions carry the cloud accuracy warning")
+    func cloudAccuracyBySpokenLanguage() {
+        Localization.$override.withValue(.english) {
+            for language in UILanguage.allCases {
+                let cloud = SettingsView.engineSummary(.cloud, spokenLanguage: language)
+                let accuracy = language == .hebrew ? "Hebrew captions may be less accurate" : "Accuracy varies by language and service"
+                #expect(cloud.contains(accuracy), "\(language)")
+                #expect(cloud.contains("With your permission") && cloud.contains("service key"), "\(language)")
+                if language != .hebrew {
+                    let phone = SettingsView.engineSummary(.whisperKit, spokenLanguage: language)
+                    #expect(phone.contains("Accuracy varies by model and language"), "\(language)")
+                }
+            }
+        }
+    }
+
     @Test("the engine descriptions only claim Hebrew for Hebrew")
     func engineSummariesFollowTheLanguage() {
         for kind in TranscriptionEngineKind.allCases {
@@ -623,7 +639,9 @@ struct ScreenWordingTests {
 
     @Test("delete all warns that starred and named conversations and the current one go too, for good")
     func deleteAllMessage() {
+        #expect(HistoryView.separateClipsNote().contains("הגדרות ← אבחון"))
         let message = HistoryView.deleteAllMessage()
+        #expect(message.contains("קטעי קול ושורות כתוביות"))
         #expect(message.contains("שורה מסומנת או עם שם"))
         #expect(message.contains("השיחה הנוכחית"))
         #expect(message.contains("אי אפשר לבטל"))

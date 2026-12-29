@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.ui.OzenTheme
 import com.arbelonson.ozen.ui.OzenTopBar
 import org.junit.Assert.assertEquals
@@ -56,14 +57,29 @@ class SettingsSectionsDeviceTest {
 
     @Test
     fun theMenuJumpsToMaintenanceAndBackToDisplayWithoutScrollingThePageByHand() {
-        compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Diagnostics").assertIsNotDisplayed()
-        jumpTo("Maintenance")
-        compose.onNodeWithText("Diagnostics").assertIsDisplayed()
-        compose.onNode(hasText("Diagnostics") and isFocused()).assertDoesNotExist()
-        compose.onNodeWithText("Close").assertIsNotDisplayed()
-        jumpTo("Display")
-        compose.onNodeWithText("Close").assertIsDisplayed()
+        // Compose dispatches test taps directly to the view. They can
+        // leave Android in keyboard mode even for this touch-only jump.
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        fun inTouchMode() = compose.runOnUiThread { compose.activity.window.decorView.isInTouchMode }
+        fun setTouchMode(enabled: Boolean) {
+            instrumentation.setInTouchMode(enabled)
+            compose.waitUntil(5_000) { inTouchMode() == enabled }
+        }
+        val before = inTouchMode()
+        try {
+            setTouchMode(true)
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Diagnostics").assertIsNotDisplayed()
+            jumpTo("Maintenance")
+            compose.waitUntil(5_000) { compose.runOnUiThread { compose.activity.hasWindowFocus() } }
+            compose.onNodeWithText("Diagnostics").assertIsDisplayed()
+            compose.onNode(hasText("Diagnostics") and isFocused()).assertDoesNotExist()
+            compose.onNodeWithText("Close").assertIsNotDisplayed()
+            jumpTo("Display")
+            compose.onNodeWithText("Close").assertIsDisplayed()
+        } finally {
+            setTouchMode(before)
+        }
     }
 
     @Test
@@ -89,9 +105,14 @@ class SettingsSectionsDeviceTest {
             val menu = compose.onNodeWithText("Settings sections")
             menu.performSemanticsAction(SemanticsActions.RequestFocus)
             menu.assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
-            val item = compose.onNode(hasText("Maintenance") and hasClickAction())
+            val choice = hasText("Maintenance") and hasClickAction()
+            val item = compose.onNode(choice)
             item.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
             item.assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(choice).fetchSemanticsNodes().isEmpty() &&
+                    compose.runOnUiThread { compose.activity.hasWindowFocus() }
+            }
             val first = compose.onNodeWithText("Diagnostics")
             first.assertIsDisplayed().assertIsFocused()
             compose.runOnIdle { focus.moveFocus(FocusDirection.Previous) }

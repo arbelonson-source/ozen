@@ -163,6 +163,57 @@ struct URLSessionReleaseFileFetcherTests {
         #expect(sorted.cancel == [1])
     }
 
+    @Test("a change of mobile data choice replaces an old task and skips its resume data")
+    func changedNetworkChoice() async throws {
+        let session = downloads()
+        var destination = placement(try file("model.bin"), from: 3)
+        let url = StubReleaseServer.serve(status: 206, body: Data(), holdOpen: true)
+        destination.source = url.absoluteString
+        func pending(_ allow: Bool) async -> URLSessionDownloadTask {
+            var request = URLRequest(url: url)
+            request.allowsExpensiveNetworkAccess = allow
+            request.allowsConstrainedNetworkAccess = allow
+            request.setValue("bytes=3-", forHTTPHeaderField: "Range")
+            let task = await session.start(request, placement: destination, received: { _ in })
+            if task.state == .suspended { task.resume() }
+            return task
+        }
+
+        let wifi = await pending(false)
+        defer { wifi.cancel() }
+        let wifiKey = try #require(ReleaseDownloadSession.placement(of: wifi))
+        let legacy = ReleaseDownloadSession.sort([(destination, true)], for: wifiKey)
+        #expect(legacy.join == nil)
+        #expect(legacy.cancel == [0])
+        try #require(await StubReleaseServer.hasHeld(url, requests: 1))
+        #expect(wifi.state == .running)
+        let same = await pending(false)
+        defer { same.cancel() }
+        #expect(same.taskIdentifier == wifi.taskIdentifier)
+        let mobile = await pending(true)
+        defer { mobile.cancel() }
+        let mobileKey = try #require(ReleaseDownloadSession.placement(of: mobile))
+        #expect(mobile.taskIdentifier != wifi.taskIdentifier)
+        #expect(mobileKey != wifiKey)
+        try #require(await StubReleaseServer.hasHeld(url, requests: 2))
+        #expect(mobile.state == .running)
+        let sameMobile = await pending(true)
+        defer { sameMobile.cancel() }
+        #expect(sameMobile.taskIdentifier == mobile.taskIdentifier)
+        let next = await pending(false)
+        defer { next.cancel() }
+        #expect(next.taskIdentifier != mobile.taskIdentifier)
+        let resume = Data("resume".utf8)
+        session.keep(resumeData: resume, for: wifiKey)
+        #expect(session.takeResumeData(for: mobileKey) == nil)
+        #expect(session.takeResumeData(for: wifiKey)?.0 == resume)
+        var whole = mobileKey
+        whole.offset = 0
+        session.keep(resumeData: resume, for: whole)
+        #expect(session.takeResumeData(for: wifiKey) == nil)
+        #expect(session.takeResumeData(for: mobileKey)?.0 == resume)
+    }
+
     @Test("the checksum is the file's SHA-256")
     func checksum() throws {
         let checked = try file("tokenizer.json", holding: "abc")
@@ -188,16 +239,26 @@ final class StubReleaseServer: URLProtocol {
     private struct Reply {
         let status: Int
         let body: Data
+        let holdOpen: Bool
+        var started = 0
     }
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var replies: [String: Reply] = [:]
     nonisolated(unsafe) private static var ranges: [String: String] = [:]
 
-    static func serve(status: Int, body: Data) -> URL {
+    static func serve(status: Int, body: Data, holdOpen: Bool = false) -> URL {
         let url = URL(string: "https://release.invalid/\(UUID().uuidString)")!
-        lock.withLock { replies[url.absoluteString] = Reply(status: status, body: body) }
+        lock.withLock { replies[url.absoluteString] = Reply(status: status, body: body, holdOpen: holdOpen) }
         return url
+    }
+
+    static func hasHeld(_ url: URL, requests: Int) async -> Bool {
+        for _ in 0..<250 {
+            if lock.withLock({ replies[url.absoluteString]?.started == requests }) { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
     }
 
     static func rangeAsked(for url: URL) -> String? {
@@ -210,6 +271,10 @@ final class StubReleaseServer: URLProtocol {
     override func startLoading() {
         guard let url = request.url, let reply = Self.lock.withLock({ Self.replies[url.absoluteString] }) else {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        if reply.holdOpen {
+            Self.lock.withLock { Self.replies[url.absoluteString]?.started += 1 }
             return
         }
         if let range = request.value(forHTTPHeaderField: "Range") {

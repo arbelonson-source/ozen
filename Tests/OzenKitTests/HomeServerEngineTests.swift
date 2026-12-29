@@ -163,8 +163,9 @@ private final class HeardReleases: @unchecked Sendable {
     var all: [HeardRelease] { lock.withLock { list } }
 }
 
-private func text(_ utterance: Int, _ words: String, final: Bool) -> String {
-    #"{"type":"text","utterance":\#(utterance),"text":"\#(words)","final":\#(final),"confidence":0.9}"#
+private func text(_ utterance: Int, _ words: String, final: Bool, endSeconds: Double? = nil) -> String {
+    let end = endSeconds.map { #","end_s":\#($0)"# } ?? ""
+    return #"{"type":"text","utterance":\#(utterance),"text":"\#(words)","final":\#(final),"confidence":0.9\#(end)}"#
 }
 
 /// A server that answers is never waited out, so a long handshake limit
@@ -839,6 +840,53 @@ struct HomeServerEngineTests {
         #expect((garbage as? EngineUnavailability)?.kind == .homeServerUnreachable)
     }
 
+    @Test("a fan turning up in a quiet room is not speech the computer failed to answer", .timeLimit(.minutes(1)))
+    func louderFanIsNotUnansweredSpeech() async throws {
+        let socket = ScriptedSocket(helloReply: ready)
+        let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: answeredSeconds, stallSeconds: 2)
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        let tokens = server.stream(languageCode: "he", audio: audio)
+        // Six quiet seconds, six in which the fan gets 12 dB louder, four at
+        // that level, in pieces the size some Bluetooth microphones give.
+        for index in 0..<160 {
+            let level = 0.0008 * pow(10, Double(min(max(index - 60, 0), 60)) * 0.2 / 20)
+            feed.yield([Float](repeating: Float(level), count: 1600))
+        }
+        feed.finish()
+        for try await _ in tokens {}
+        #expect(await socket.sentBytes == 160 * 3200)
+    }
+
+    @Test("only voiced blocks on the wire count toward the stall limit", .timeLimit(.minutes(1)))
+    func unansweredSpeechOnTheWire() async {
+        func send(_ sample: (Int) -> Float) async -> (Error?, Int) {
+            let socket = ScriptedSocket(helloReply: ready)
+            let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: answeredSeconds, stallSeconds: 2)
+            let (audio, feed) = AsyncStream<[Float]>.makeStream()
+            let tokens = server.stream(languageCode: "he", audio: audio)
+            for index in 0..<45 {
+                feed.yield((0..<1600).map { sample(index * 1600 + $0) })
+            }
+            feed.finish()
+            do {
+                for try await _ in tokens {}
+                return (nil, await socket.sentBytes)
+            } catch {
+                return (error, await socket.sentBytes)
+            }
+        }
+
+        let burst = await send { $0 < 688 ? 0.3 : 0 }
+        #expect(burst.0 == nil)
+        #expect(burst.1 == 45 * 3200)
+        let quiet = await send { $0.isMultiple(of: 2) ? 33.0 / 32768 : -33.0 / 32768 }
+        #expect(quiet.0 == nil)
+        #expect(quiet.1 == 45 * 3200)
+        let stuck = await send { ($0 / 688).isMultiple(of: 2) ? 0.3 : 0 }
+        #expect((stuck.0 as? EngineUnavailability)?.kind == .homeServerUnreachable)
+        #expect(stuck.1 == 40 * 3200)
+    }
+
     @Test("a computer that says why it closed after ready is told apart from one that cannot be reached, and is still retried")
     func closeReasonIsNamed() async {
         for code in ["transcription_failed", "models_unavailable"] {
@@ -1065,6 +1113,50 @@ struct HomeServerEngineTests {
         #expect(dropped.summary == DroppedLines().summary)
     }
 
+    @Test("Delayed home captions follow final audio boundaries even across empty and filtered lines", .timeLimit(.minutes(1)))
+    func delayedSpeechBounds() async throws {
+        let socket = ScriptedSocket(helloReply: ready, afterEnd: [
+            text(0, "See you tomorrow", final: false, endSeconds: 3.5),
+            text(0, "", final: true, endSeconds: 3.3),
+            text(1, "", final: true, endSeconds: 4),
+            text(2, "תודה שצפיתם", final: true, endSeconds: 5.125),
+            text(2, "Too late", final: true, endSeconds: 6),
+            text(3, "Please call me", final: false, endSeconds: 7.5),
+        ])
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        let tokens = engine(socket).stream(languageCode: "he", audio: audio)
+        feed.yield(Array(repeating: 0.1, count: 119_992))
+        feed.finish()
+        var heard: [TranscriptToken] = []
+        for try await token in tokens { heard.append(token) }
+        #expect(heard.map(\.text) == ["See you tomorrow", "See you tomorrow", "Please call me", CaptionStabilizer.markingCutOff("Please call me")])
+        #expect(heard.map(\.speechStartSample) == [0, 0, 82_000, 82_000])
+        #expect(heard.map(\.speechEndSample) == [56_000, 52_800, 119_992, 119_992])
+    }
+
+    @Test("An unknown, backwards or future final loses timing until the next valid boundary", .timeLimit(.minutes(1)))
+    func unreliableSpeechBounds() async throws {
+        let ends: [Double?] = [2, 1, 1.5, 3, 4, nil, 5, 6, 8.001, 7, 8]
+        let frames = ends.enumerated().map { text($0.offset, "Please call me", final: true, endSeconds: $0.element) }
+        let socket = ScriptedSocket(helloReply: ready, afterEnd: frames)
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        let tokens = engine(socket).stream(languageCode: "he", audio: audio)
+        feed.yield(Array(repeating: 0.1, count: 128_000))
+        feed.finish()
+        var heard: [TranscriptToken] = []
+        for try await token in tokens { heard.append(token) }
+        #expect(heard.map(\.speechStartSample) == [0, nil, nil, nil, 48_000, nil, nil, 80_000, nil, nil, 112_000])
+        #expect(heard.map(\.speechEndSample) == [32_000, nil, nil, nil, 64_000, nil, nil, 96_000, nil, nil, 128_000])
+    }
+
+    @Test("Invalid optional home timing never discards the words")
+    func invalidEndSeconds() {
+        for value in ["null", "true", #""1.2""#, "0", "-1", "1e30", "1e308"] {
+            let frame = #"{"type":"text","utterance":0,"text":"Hello","final":true,"end_s":\#(value)}"#
+            #expect(HomeServerMessage(json: frame) == .text(utterance: 0, text: "Hello", isFinal: true, confidence: nil, segments: nil))
+        }
+    }
+
     @Test("after a long conversation, a late frame for a line just finished still isn't shown again", .timeLimit(.minutes(1)))
     func lateFrameAfterManyLines() async throws {
         let socket = ScriptedSocket(helloReply: ready)
@@ -1090,18 +1182,19 @@ struct HomeServerEngineTests {
     @Test("a text frame's sureness, which marks an unsure line, and its per-segment numbers are read; a frame without them still parses")
     func segmentsParse() {
         let frame = #"{"type":"text","utterance":2,"text":"כן","final":true,"confidence":0.8,"segments":[{"text":"כן","no_speech":0.1,"logprob":-0.3,"compression":1.2}]}"#
-        guard case .text(_, _, _, let confidence, let segments)? = HomeServerMessage(json: frame) else {
+        guard case .text(_, _, _, let confidence, let segments, _)? = HomeServerMessage(json: frame) else {
             Issue.record("not a text frame")
             return
         }
         #expect(confidence == 0.8)
         #expect(segments == [WhisperSegmentSummary(text: "כן", noSpeechProb: 0.1, avgLogprob: -0.3, compressionRatio: 1.2)])
-        guard case .text(_, _, _, let unscored, let none)? = HomeServerMessage(json: #"{"type":"text","utterance":0,"text":"כן","final":true}"#) else {
+        guard case .text(_, _, _, let unscored, let none, let end)? = HomeServerMessage(json: #"{"type":"text","utterance":0,"text":"כן","final":true}"#) else {
             Issue.record("not a text frame")
             return
         }
         #expect(unscored == nil)
         #expect(none == nil)
+        #expect(end == nil)
     }
 
     @Test("the first frame says hello as the server reads it: version, token, language, the names list, why the phone came and which phone, the beam only when picked")
@@ -1129,7 +1222,7 @@ struct HomeServerEngineTests {
     @Test("a segment missing no_speech, logprob or compression falls back to defaults instead of being dropped")
     func segmentMissingNumbersFallBack() {
         let frame = #"{"type":"text","utterance":0,"text":"כן","final":true,"segments":[{"text":"כן"}]}"#
-        guard case .text(_, _, _, _, let segments)? = HomeServerMessage(json: frame) else {
+        guard case .text(_, _, _, _, let segments, _)? = HomeServerMessage(json: frame) else {
             Issue.record("not a text frame")
             return
         }

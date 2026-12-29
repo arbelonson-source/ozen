@@ -21,6 +21,8 @@ struct CaptionRow: View {
     var onAskToRepeat: (() -> Void)?
     @Environment(\.openURL) private var openURL
     @ScaledMetric(relativeTo: .subheadline) private var nameSize: Double = 16
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var starPulse = false
 
     // The scroll view gives each side 20 points. Keep the speaker dot
     // and pending stroke on the same axis inside the leading margin.
@@ -45,6 +47,7 @@ struct CaptionRow: View {
         if isStarred {
             Image(systemName: "star.fill")
                 .foregroundStyle(Color.yellow.readable(on: theme.colorScheme))
+                .symbolEffect(.bounce, value: starPulse)
         }
         if isKeywordHit {
             Image(systemName: "bell.fill")
@@ -149,6 +152,9 @@ struct CaptionRow: View {
         .padding(.leading, -Self.margin)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
+        .onChange(of: isStarred) { _, starred in
+            if starred && !reduceMotion { starPulse.toggle() }
+        }
         // Each line reads the way its own words do, whatever language the
         // buttons around it are in: Hebrew from the right, English from
         // the left.
@@ -204,19 +210,48 @@ struct NameSpeakerSheet: View {
         segment.speakerClusterID.flatMap { id in viewModel.pipeline.speakerClusters.first(where: { $0.id == id })?.name }
     }
 
-    private var trimmedName: String { SavedPersonMerge.submitted(name, savedNames: savedNames) }
+    private var savedSpeakers: [SavedSpeaker] { SavedSpeaker.grouping(viewModel.settings.speakerProfiles) }
+    private var trimmedName: String { SavedPersonMerge.submitted(name, savedNames: savedSpeakers.map(\.name)) }
     private var canSave: Bool { !trimmedName.isEmpty && segment.speakerClusterID != nil }
+
+    private var hiddenStatus: String {
+        tr("לא להציג בכתוביות את המילים של האדם הזה", "Don't caption this person") + " — " + tr("פעיל", "On")
+    }
 
     /// Someone already saved, split off as a new "speaker 3": one tap puts
     /// the right name in the field instead of typing it again. It used to
     /// save and close at once, and a near-miss on the next row filed this
     /// voice under the wrong person, with deleting that person the only way
     /// back; Save still commits it.
-    private var savedNames: [String] {
-        SavedSpeaker.grouping(viewModel.settings.speakerProfiles).map(\.name)
+    private func savedChoice<Title: View>(_ speaker: SavedSpeaker, @ViewBuilder title: () -> Title) -> some View {
+        Button {
+            name = speaker.name
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                title()
+                if speaker.isHidden {
+                    Text(hiddenStatus)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .multilineTextAlignment(.leading)
+        }
+        .accessibilityLabel(Text(verbatim: speaker.name))
+        .accessibilityValue(Text(verbatim: speaker.isHidden ? hiddenStatus : ""))
     }
 
     var body: some View {
+        let speakers = savedSpeakers
+        let current = currentName
+        let chosenName = SavedPersonMerge.destination(renaming: current, to: trimmedName, savedNames: speakers.map(\.name))
+        // A spelling change like Dana to dana keeps the current person's
+        // setting unless Save would land on a different saved person.
+        let target = speakers.first { $0.name == chosenName }
+        let hidden = target?.isHidden ?? speakers.contains {
+            $0.name == current && $0.isHidden && SavedPersonMerge.isSamePerson($0.name, name)
+        }
         NavigationStack {
             Form {
                 Section {
@@ -243,19 +278,21 @@ struct NameSpeakerSheet: View {
                         Text(tooOldText)
                             .font(.body)
                             .foregroundStyle(.readable(.orange))
+                    } else if segment.speakerClusterID == nil {
+                        Text(tr("עדיין לא זוהה קול לשורה הזו. נסו שוב אחרי שהאדם ידבר עוד קצת.", "No voice has been identified for this line yet. Try again after the person talks a bit more."))
+                    } else if hidden {
+                        Text(hiddenStatus)
+                            .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text(segment.speakerClusterID == nil
-                             ? tr("עדיין לא זוהה קול לשורה הזו. נסו שוב אחרי שהאדם ידבר עוד קצת.", "No voice has been identified for this line yet. Try again after the person talks a bit more.")
-                             : tr("מעכשיו כל מה שהקול הזה יגיד יופיע עם השם הזה.", "From now on, everything this voice says will show with this name."))
+                        Text(tr("מעכשיו כל מה שהקול הזה יגיד יופיע עם השם הזה.", "From now on, everything this voice says will show with this name."))
                     }
                 }
-                if segment.speakerClusterID != nil, !savedNames.isEmpty {
+                if segment.speakerClusterID != nil, !speakers.isEmpty {
                     Section(tr("דוברים שמורים", "Saved speakers")) {
-                        ForEach(savedNames, id: \.self) { saved in
-                            let chosen = SavedPersonMerge.isChosen(saved, typed: name, savedNames: savedNames, renaming: currentName)
-                            Button {
-                                name = saved
-                            } label: {
+                        ForEach(speakers) { speaker in
+                            let saved = speaker.name
+                            let chosen = saved == chosenName
+                            savedChoice(speaker) {
                                 Label(saved, systemImage: chosen ? "checkmark.circle.fill" : "person.wave.2")
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -289,7 +326,7 @@ struct NameSpeakerSheet: View {
             // Focus asked for while the sheet is still sliding up is often
             // dropped: wait for it to settle.
             try? await Task.sleep(for: .milliseconds(400))
-            typing = segment.speakerClusterID != nil && savedNames.isEmpty
+            typing = segment.speakerClusterID != nil && savedSpeakers.isEmpty
         }
     }
 
@@ -376,13 +413,7 @@ struct SoundAlertBanner: View {
                 .symbolEffect(.bounce, value: rung)
                 .onAppear { if !reduceMotion, heardAt == nil { rung = true } }
             VStack(alignment: .leading, spacing: 4) {
-                if dynamicTypeSize.isAccessibilitySize {
-                    BannerTitle(alert.event.name)
-                } else {
-                    Text(alert.event.name)
-                        .font(.title3.weight(.bold))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                BannerTitle(alert.event.name, style: .sound)
                 Text(heardWhileAway ?? (alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)

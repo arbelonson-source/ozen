@@ -26,6 +26,44 @@ struct LiveCaptionViewModelTests {
         )
     }
 
+    @Test("backup readiness follows the offered model's tokenizer even after relaunch")
+    func backupNeedsMatchingTokenizer() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-backup-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = WhisperModelStore(downloadBase: base)
+        let settings = SettingsStore(fileURL: base.appendingPathComponent("settings.json"))
+        var saved = AppSettings.default
+        saved.engine = .homeServer
+        saved.whisperModelVariant = "base"
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        try settings.save(saved)
+        let viewModel = LiveCaptionViewModel(settingsStore: settings, pipeline: fakePipeline(), modelStore: store)
+        let variant = try #require(viewModel.backupModelOption?.variant)
+        for name in ModelFolderInspector.requiredBundles {
+            let bundle = store.folder(for: variant).appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+            try Data([1]).write(to: bundle.appendingPathComponent("coremldata.bin"))
+        }
+        store.markComplete(variant: variant)
+        #expect(store.isInstalled(variant))
+        #expect(viewModel.backupOfferMegabytes == 3)
+        #expect(viewModel.backupModelStatus != .ready)
+        if case .missing(let size) = viewModel.backupModelStatus { #expect(size == 3) }
+        let tokenizer = try #require(BackupTokenizer(variant: variant, cache: base, model: store.folder(for: variant)))
+        let folder = base.appendingPathComponent("models/openai/whisper-\(tokenizer.family)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["tokenizer.json", "tokenizer_config.json"] {
+            try Data("{}".utf8).write(to: folder.appendingPathComponent(name))
+        }
+        #expect(viewModel.backupModelStatus != .ready)
+        try tokenizer.markPrepared()
+        let reopened = LiveCaptionViewModel(settingsStore: settings, pipeline: fakePipeline(), modelStore: store)
+        #expect(reopened.backupModelStatus == .ready)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("tokenizer_config.json"))
+        #expect(reopened.backupModelStatus != .ready)
+        #expect(reopened.backupOfferMegabytes == 3)
+    }
+
     @Test("on a device that can't vibrate, the buzz for her name or for talk resuming becomes a flash every screen shows; a sound flashes by itself, and a device that buzzes gets none")
     func flashInsteadOfBuzz() throws {
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
@@ -1404,11 +1442,16 @@ struct LiveCaptionViewModelOnboardingTests {
     @Test("a Siri start / stop drives the pipeline like the buttons do")
     func appActions() async {
         let (viewModel, _) = makeViewModel()
+        #expect(!viewModel.captionsAskedToFront)
         await viewModel.perform(.startCaptions)
         #expect(viewModel.phase.isListening)
-        // Starting again while listening is a no-op, not a restart.
+        #expect(viewModel.captionsAskedToFront)
+        viewModel.captionsAskedToFront = false
+        // Starting again while listening is a no-op, not a restart, but
+        // still brings the captions to the front.
         await viewModel.perform(.startCaptions)
         #expect(viewModel.phase.isListening)
+        #expect(viewModel.captionsAskedToFront)
         await viewModel.perform(.stopCaptions)
         #expect(viewModel.phase == .idle)
         // Without a synthesizer wired in, "say" is harmless.
@@ -2131,6 +2174,33 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         #expect(viewModel.claimAttentionForNewKeywordHits() != nil)
     }
 
+    @Test("Quiet alerts stay visible and warn once until notification sound returns")
+    func quietAwayAlerts() async {
+        var reach = NotificationReach.quiet
+        let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-quiet-\(UUID()).json"))
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: store,
+            pipeline: CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder()),
+            readNotificationReach: { reach }
+        )
+        viewModel.notifyWhenInBackground = true
+        viewModel.refreshNotificationsAllowed()
+        #expect(await eventually { viewModel.showsAwayAlertsWarning })
+        #expect(!viewModel.awayAlertsBlocked)
+        #expect(viewModel.claimAwayAlertsWarningAnnouncement())
+        #expect(!viewModel.claimAwayAlertsWarningAnnouncement())
+        reach = .full
+        viewModel.refreshNotificationsAllowed()
+        #expect(await eventually { !viewModel.showsAwayAlertsWarning })
+        reach = .quiet
+        viewModel.refreshNotificationsAllowed()
+        #expect(await eventually { viewModel.showsAwayAlertsWarning })
+        #expect(viewModel.claimAwayAlertsWarningAnnouncement())
+        viewModel.notifyWhenInBackground = false
+        #expect(!viewModel.showsAwayAlertsWarning)
+        #expect(!viewModel.claimAwayAlertsWarningAnnouncement())
+    }
+
     @Test("an older answer about the notification permission, arriving last, does not undo a newer one")
     func staleNotificationPermissionAnswerIsIgnored() async {
         var asked = 0
@@ -2506,6 +2576,45 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         viewModel.sceneActivityChanged(isActive: false)
         viewModel.sceneActivityChanged(isActive: true)
         #expect(phone.withdrawn.count == count)
+    }
+
+    @Test("the first recovery clears a previous run's stopped notice once, even while away", arguments: [true, false], [true, false])
+    func clearsOldStopAfterRecovery(notificationsEnabled: Bool, active: Bool) async {
+        let phone = Phone(reclaimAnswer: true)
+        let viewModel = makeViewModel(phone: phone)
+        viewModel.notifyWhenInBackground = notificationsEnabled
+        #expect(viewModel.takeFirstAppearance())
+        viewModel.sceneActivityChanged(isActive: true)
+        viewModel.sceneActivityChanged(isActive: active)
+        #expect(phone.cancelled.isEmpty)
+
+        await viewModel.start()
+        #expect(await eventually { phone.cancelled == [StoppedCaptionsNotice.identifier] })
+        viewModel.sceneActivityChanged(isActive: true)
+        viewModel.sceneActivityChanged(isActive: false)
+        #expect(phone.cancelled == [StoppedCaptionsNotice.identifier])
+        #expect(phone.posted.isEmpty)
+        #expect(phone.scheduled.isEmpty)
+    }
+
+    @Test("a stop posted before the first recovery stays under the current run's control")
+    func keepsCurrentStopUntilRecovery() async {
+        let phone = Phone(reclaimAnswer: true)
+        let engine = FakeEngine(availability: .unavailable(.modelDownloadFailed, "offline"))
+        let viewModel = makeViewModel(phone: phone, engine: engine)
+        #expect(viewModel.takeFirstAppearance())
+        viewModel.sceneActivityChanged(isActive: false)
+        await viewModel.start()
+        #expect(await eventually { phone.posted.first?.identifier == StoppedCaptionsNotice.identifier })
+        #expect(phone.withdrawn.isEmpty)
+        #expect(phone.cancelled.isEmpty)
+
+        engine.availability = .available
+        await viewModel.start()
+        #expect(viewModel.phase.isListening)
+        #expect(await eventually { phone.withdrawn == [StoppedCaptionsNotice.identifier] })
+        viewModel.sceneActivityChanged(isActive: true)
+        #expect(phone.cancelled.isEmpty)
     }
 
     @Test("coming back also sweeps alerts an earlier run of the app left, even when this run posted none")
@@ -3745,6 +3854,60 @@ struct LiveCaptionViewModelDeleteConversationTests {
 
         #expect(viewModel.vocabulary == ["Danna"])
         #expect(history.load(id: earlier.id)?.segments.first?.speakerName == "Danna")
+    }
+
+    @Test("delete all reports a blocked problem clip but retires the conversations and allows a retry")
+    func deleteAllWithBlockedProblemClip() async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent("ozen-delete-blocked-\(UUID())", isDirectory: true)
+        defer { try? files.removeItem(at: folder) }
+        let history = TranscriptHistoryStore(directoryURL: folder.appendingPathComponent("history", isDirectory: true))
+        let clips = ProblemAudioStore(directory: folder.appendingPathComponent("clips", isDirectory: true))
+        let engine = FakeEngine()
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: SettingsStore(fileURL: folder.appendingPathComponent("settings.json")),
+            pipeline: CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder()),
+            historyStore: history,
+            journal: SessionJournal(fileURL: folder.appendingPathComponent("journal.log")),
+            problemAudio: clips
+        )
+        await viewModel.finishLaunchHousekeeping()
+        await viewModel.start()
+        defer { viewModel.pipeline.stop() }
+        let now = Date().timeIntervalSince1970
+        await say("Earlier", at: now, into: engine, until: viewModel, count: 1)
+        try #require(viewModel.checkForConversationBreak(now: now + 30 * 60))
+        await say("Current", at: now + 1, into: engine, until: viewModel, count: 2)
+        viewModel.persistHistory(ended: false)
+        await viewModel.loadRecentConversation(now: now + 2)
+        viewModel.markProblem()
+        try #require(history.listSummaries().count == 2)
+        try #require(viewModel.recentConversation != nil)
+        try #require(viewModel.hasMarkedCaptionLines)
+        let live = try #require(viewModel.savedConversationID(holdingLineAt: 1))
+
+        let clip = try #require(clips.save([0.1], sampleRate: 16_000, at: Date()))
+        let blocked = clips.directory.appendingPathComponent("problem-2099-01-01-000000.wav")
+        try files.createDirectory(at: blocked, withIntermediateDirectories: true)
+        let child = blocked.appendingPathComponent("keep")
+        try Data([1]).write(to: child)
+
+        #expect(throws: (any Error).self) { try viewModel.deleteAllConversations() }
+        #expect(files.fileExists(atPath: child.path))
+        #expect(!files.fileExists(atPath: clip.path))
+        #expect(!viewModel.hasMarkedCaptionLines)
+        #expect(viewModel.recentConversation == nil)
+        #expect(!viewModel.isCurrentConversation(live))
+        #expect(viewModel.savedConversationID(holdingLineAt: 0) == nil)
+        #expect(viewModel.savedConversationID(holdingLineAt: 1) == nil)
+        viewModel.persistHistory(ended: false)
+        #expect(history.listSummaries().isEmpty)
+
+        try files.removeItem(at: blocked)
+        try Data([2]).write(to: blocked)
+        try viewModel.deleteAllConversations()
+        #expect(!files.fileExists(atPath: blocked.path))
+        #expect(history.listSummaries().isEmpty)
     }
 
     @Test("delete all also retires the conversation in progress")

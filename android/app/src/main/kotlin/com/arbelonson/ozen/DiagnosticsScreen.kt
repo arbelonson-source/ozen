@@ -107,6 +107,9 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
     var sendingHome by remember { mutableStateOf(false) }
     var sentHome by remember { mutableStateOf<Boolean?>(null) }
     var marked by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    // Taken as the problem is marked: [now] is up to two seconds old, and
+    // the answer must say what was kept, not what the last refresh saw.
+    var markedWithCaptions by rememberSaveable { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
     val report = suspend { DiagnosticsReport.text(source.diagnostics(withContext(Dispatchers.IO) { source.readJournal() })) }
     // A write the person asked for is finished even if the screen closes first.
@@ -241,6 +244,7 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
             tr("לסמן בעיה עכשיו", "Mark a problem now"),
             onClick = {
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    markedWithCaptions = source.diagnostics(source.lastJournal()).settings.saveHistory
                     marked = source.markProblem()
                     reread += 1
                 }
@@ -248,7 +252,7 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
             icon = Icons.Rounded.Flag,
             modifier = Modifier.align(Alignment.Start),
         )
-        marked?.let { keptSound -> ProblemMarkedDialog(keptSound, now.settings.saveHistory, onDismiss = { marked = null }) }
+        marked?.let { keptSound -> ProblemMarkedDialog(keptSound, markedWithCaptions, onDismiss = { marked = null }) }
         SectionHeader(tr("יומן, כולל הפעלות קודמות", "Journal, previous runs included"))
         SettingsGroup {
             item { LogLines(now.journal, JOURNAL_LINES, DIAGNOSTICS_JOURNAL) }

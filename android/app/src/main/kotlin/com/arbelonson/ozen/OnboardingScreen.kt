@@ -87,6 +87,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -97,11 +99,13 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -197,13 +201,17 @@ internal fun OnboardingScreen(
     val pager = rememberPagerState(pageCount = { pages.size })
     val turning = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val input = LocalInputModeManager.current
+    val advance = remember { FocusRequester() }
     val still = ReducedMotion.isOn()
     var finishing by remember { mutableStateOf(false) }
     // Let go of the name field before moving: a focused field can
     // pull the pager back to itself as the keyboard closes.
     fun turnTo(target: Int) {
         if (finishing || target !in pages.indices) return
-        focusManager.clearFocus()
+        // In keyboard mode clearing focus puts it back on the first control in the pager.
+        // Keep it on the button outside the pager so the old page is not brought back into view.
+        if (input.inputMode == InputMode.Keyboard) advance.requestFocus() else focusManager.clearFocus()
         turning.launch {
             if (still) pager.scrollToPage(target) else pager.animateScrollToPage(target)
         }
@@ -321,6 +329,7 @@ internal fun OnboardingScreen(
                 pager,
                 pages.size,
                 enabled = !finishing,
+                advance = advance,
                 microphoneDenied = microphone == false,
                 onNext = { turnTo(pager.currentPage + 1) },
                 // On a phone in another language, Skip before the language
@@ -553,7 +562,7 @@ internal fun NameAlertForm(settings: AppSettings, draft: MutableState<String>, a
             singleLine = true,
             textStyle = MaterialTheme.typography.titleMedium,
             shape = MaterialTheme.shapes.medium,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { addTyped() }),
             modifier = modifier,
         )
@@ -967,7 +976,7 @@ private fun PageProgress(pager: PagerState, count: Int) {
 }
 
 @Composable
-private fun Footer(pager: PagerState, count: Int, enabled: Boolean, microphoneDenied: Boolean, onNext: () -> Unit, onSkip: () -> Unit, onFinish: () -> Unit) {
+private fun Footer(pager: PagerState, count: Int, enabled: Boolean, advance: FocusRequester, microphoneDenied: Boolean, onNext: () -> Unit, onSkip: () -> Unit, onFinish: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth().padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit),
@@ -987,7 +996,7 @@ private fun Footer(pager: PagerState, count: Int, enabled: Boolean, microphoneDe
                         tr("הבא", "Next"),
                         onClick = onNext,
                         enabled = enabled,
-                        modifier = Modifier.widthIn(min = 120.dp),
+                        modifier = Modifier.focusRequester(advance).widthIn(min = 120.dp),
                     )
                 },
             )
@@ -995,7 +1004,7 @@ private fun Footer(pager: PagerState, count: Int, enabled: Boolean, microphoneDe
             PrimaryButton(
                 if (microphoneDenied) tr("סיום", "Done") else tr("התחלה", "Start"),
                 onFinish,
-                Modifier.fillMaxWidth(),
+                Modifier.focusRequester(advance).fillMaxWidth(),
                 icon = if (microphoneDenied) Icons.Rounded.Check else Icons.Rounded.PlayArrow,
                 enabled = enabled,
             )

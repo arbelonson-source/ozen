@@ -70,9 +70,13 @@ public struct WhisperModelStore: Sendable {
     /// beside the models: excluded from backup, same base folder.
     public var tokenizerBase: URL { downloadBase }
 
-    /// Whether any Whisper tokenizer has been cached yet. Without one the
-    /// first model load needs the internet, which is worth saying plainly
-    /// when it fails offline.
+    /// A first load can fail before it writes the ready marker. Check the
+    /// selected family's two files directly, even on that first attempt.
+    public func hasCachedTokenizer(for variant: String) -> Bool {
+        BackupTokenizer(variant: variant, cache: downloadBase, model: folder(for: variant))?.hasCachedFiles() == true
+    }
+
+    /// Whether any Whisper tokenizer has been cached yet.
     ///
     /// A tokenizer fetch interrupted mid-write (a dropped connection, the
     /// app backgrounded) leaves the file present but unparsable. Reporting
@@ -88,12 +92,7 @@ public struct WhisperModelStore: Sendable {
         var foundValid = false
         for name in names {
             let path = openai.appendingPathComponent(name).appendingPathComponent("tokenizer.json")
-            guard let data = try? Data(contentsOf: path) else { continue }
-            if (try? JSONSerialization.jsonObject(with: data)) != nil {
-                foundValid = true
-            } else {
-                try? FileManager.default.removeItem(at: path)
-            }
+            if BackupTokenizer.hasCachedJSON(at: path) { foundValid = true }
         }
         return foundValid
     }
@@ -169,6 +168,37 @@ public struct WhisperModelStore: Sendable {
 
     public func isInstalled(_ variant: String) -> Bool {
         installedFolder(for: variant) != nil
+    }
+
+    public func isBackupReady(_ variant: String) -> Bool {
+        guard isInstalled(variant) else { return false }
+        return BackupTokenizer(variant: variant, cache: downloadBase, model: folder(for: variant))?.ready == true
+    }
+
+    /// Prepare the same tokenizer the engine will use on its first offline
+    /// start. Loading the entire model here would compete with live captions.
+    public func prepareBackup(
+        variant: String, allowCellular: Bool, progress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        guard let tokenizer = BackupTokenizer(variant: variant, cache: downloadBase, model: folder(for: variant)) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        if !isInstalled(variant) {
+            _ = try await download(variant: variant, allowCellular: allowCellular) { progress($0 * 0.99) }
+        }
+        try Task.checkCancellation()
+        if !tokenizer.ready {
+            try await GuardedDownload.run(allowCellular: allowCellular, network: { PathConditionStream.make() }) { [self] in
+                guard let family = ModelVariant.allCases.first(where: { $0.description == tokenizer.family }) else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                _ = try await ModelUtilities.loadTokenizer(for: family, tokenizerFolder: tokenizerBase)
+                try Task.checkCancellation()
+                try tokenizer.markPrepared()
+            }
+        }
+        guard isBackupReady(variant) else { throw CocoaError(.fileReadCorruptFile) }
+        progress(1)
     }
 
     public func installedVariants() -> [String] {

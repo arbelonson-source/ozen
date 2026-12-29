@@ -48,7 +48,7 @@ struct DiagnosticsView: View {
                 .disabled(!report.canShare)
                 Button {
                     refreshReport()
-                    UIPasteboard.general.string = report.text
+                    PrivateClipboard.copy(report.text)
                     copied = true
                 } label: {
                     Label(copied ? tr("הועתק", "Copied") : tr("העתקת הדוח", "Copy report"), systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -309,7 +309,7 @@ struct DiagnosticsView: View {
 
     private func loadLocalChecks() {
         report.modelState = store.state(of: viewModel.settings.whisperModelVariant)
-        report.tokenizerCached = store.hasCachedTokenizer()
+        report.tokenizerCached = store.hasCachedTokenizer(for: viewModel.settings.whisperModelVariant)
     }
 
     private func assembleReport() {

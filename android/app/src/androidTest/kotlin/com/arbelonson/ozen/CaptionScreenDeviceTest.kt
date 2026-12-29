@@ -451,6 +451,26 @@ class CaptionScreenDeviceTest {
     // TalkBack, a braille display and a keyboard move the list through its
     // accessibility actions, not a finger's scroll.
     @Test
+    fun aScreenReaderCanMoveBackWhileANewLineWaitsForLayout() {
+        val lines = (1..30).map { committed("Line $it here") }
+        showLines(lines)
+        assertTrue(displayed("Line 30 here"))
+        compose.mainClock.autoAdvance = false
+        try {
+            showLines(lines + committed("Line 31 here"))
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNode(hasScrollToIndexAction()).performScrollToIndex(5)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+        assertTrue(displayed("Line 6 here"))
+        assertFalse(displayed("Line 31 here"))
+        showLines(lines + (31..32).map { committed("Line $it here") })
+        assertTrue(displayed("Line 6 here"))
+    }
+
+    @Test
     fun rereadingWithAScreenReaderKeepsThePlaceToo() {
         val lines = (1..30).map { committed("Line $it here") }
         fun inSight() = (1..32).filter { displayed("Line $it here") }
@@ -1137,6 +1157,7 @@ class CaptionScreenDeviceTest {
             ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
         }
         val languageBefore = app.settings.current.value.appLanguage
+        val uiBefore = Localization.language
         val autoRotateBefore = shell("settings get system accelerometer_rotation").trim()
         val userRotationBefore = shell("settings get system user_rotation").trim()
         // Swiping instead of buttons (GitHub's emulator) leaves nothing at the
@@ -1203,7 +1224,14 @@ class CaptionScreenDeviceTest {
                 shell("cmd overlay enable-exclusive --category $overlay")
                 runCatching { compose.waitUntil(10_000) { navigation() == navigationBefore } }
             }
-            app.settings.change { it.appLanguage = languageBefore }
+            // Rotation and navigation changes can recreate the activity.
+            // Restore both the saved choice and the active language on its thread.
+            compose.runOnUiThread {
+                app.settings.change { it.appLanguage = languageBefore }
+                StartCaptionsRequest.applyAppLanguage(app.settings)
+            }
+            compose.waitForIdle()
+            assertEquals(uiBefore, Localization.language)
         }
         assertTrue(problems.joinToString("; "), problems.isEmpty())
     }
@@ -2444,10 +2472,10 @@ class CaptionScreenDeviceTest {
     fun withAnimationsOffASafetySoundHoldsTheEdgeRedSteadilyInsteadOfFlashing() {
         val motion = ReducedMotion.isOn
         ReducedMotion.isOn = { true }
-        compose.runOnUiThread { CaptionState.clear() }
-        compose.onNodeWithText("History").assertExists()
-        compose.mainClock.autoAdvance = false
         try {
+            compose.runOnUiThread { CaptionState.clear() }
+            compose.onNodeWithText("History").assertExists()
+            compose.mainClock.autoAdvance = false
             val edge = edgeAfterSmoke()
             assertEquals("lit stretches: $edge", 1, litStretches(edge))
             assertTrue("lit for only ${edge.count { it }} of every 150 ms: $edge", edge.count { it } >= 24)

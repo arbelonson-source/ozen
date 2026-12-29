@@ -7,8 +7,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 
@@ -24,6 +27,7 @@ class BuiltInWhileWaitingPipelineTest {
         built: Built = Built(),
         soundDetector: FakeSoundDetector? = null,
         storage: FakeStorage? = null,
+        scope: CoroutineScope = backgroundScope,
     ): CaptionPipeline {
         val pipeline = captionPipeline(
             audio = FakeAudioCapturer(),
@@ -34,6 +38,7 @@ class BuiltInWhileWaitingPipelineTest {
             soundDetector = soundDetector,
             recovery = AutoRecoveryPolicy.disabled(),
             network = network,
+            scope = scope,
             availableStorageBytes = storage?.let { { it.available() } },
         )
         pipeline.networkFirstReportWaitSeconds = 0.3
@@ -203,6 +208,44 @@ class BuiltInWhileWaitingPipelineTest {
         network.change(NetworkConditions.wifi)
         assertTrue(eventually { pipeline.activeEngineKind == TranscriptionEngineKind.WhisperKit && pipeline.phase == PipelinePhase.Listening })
         assertEquals(1, pipeline.builtInHandOvers)
+    }
+
+    @Test
+    fun aBackgroundLoadThatThrowsWhilePausedCanRetryWhenWiFiReturns() = runTest {
+        val network = FakeNetworkMonitor(NetworkConditions.cellular)
+        val model = waitingModel()
+        model.duringPrepare = {
+            if (model.prepareCount == 1) throw OutOfMemoryError("the model did not fit")
+            model.pendingDownload = null
+        }
+        lateinit var captions: CaptionPipeline
+        val guarded = errorGuardedScope(StandardTestDispatcher(testScheduler)) { captions.unexpectedError(it) }
+        captions = pipeline(network, model, builtInEngine(), scope = guarded)
+        try {
+            onBuiltIn(captions)
+            captions.pause()
+            network.change(NetworkConditions.wifi)
+            testScheduler.runCurrent()
+            assertEquals(1, model.prepareCount)
+            assertFalse(captions.waitingModelGettingReady)
+            assertEquals(PipelinePhase.Paused, captions.phase)
+            assertTrue(captions.isCoveringForCloud)
+
+            network.change(NetworkConditions.cellular)
+            network.change(NetworkConditions.wifi)
+            testScheduler.runCurrent()
+            assertEquals(2, model.prepareCount)
+            assertFalse(captions.waitingModelGettingReady)
+            assertEquals(PipelinePhase.Paused, captions.phase)
+
+            captions.resume(chosen)
+            assertEquals(PipelinePhase.Listening, captions.phase)
+            assertEquals(chosen.engine, captions.activeEngineKind)
+            assertFalse(captions.isCoveringForCloud)
+        } finally {
+            captions.stop()
+            guarded.cancel()
+        }
     }
 
     @Test

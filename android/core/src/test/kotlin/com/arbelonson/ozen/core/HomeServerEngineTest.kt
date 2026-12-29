@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.core
 
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,6 +15,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -381,6 +383,49 @@ class HomeServerEngineTest {
     }
 
     @Test
+    fun `a fan turning up in a quiet room is not speech the computer failed to answer`() = runTest {
+        val socket = socket(READY)
+        val server = engineWith(socket, stallSeconds = 2.0)
+        val feed = AudioFeed()
+        val collected = collecting(server.stream("he", feed.flow))
+        // Six quiet seconds, six in which the fan gets 12 dB louder, four at that level.
+        for (index in 0 until 160) {
+            val level = 0.0008 * 10.0.pow((index - 60).coerceIn(0, 60) * 0.2 / 20)
+            feed.add(listOf(FloatArray(1600) { level.toFloat() }))
+        }
+        feed.finish()
+        collected.job.join()
+        assertNull(collected.error)
+        assertEquals(160 * 3200, socket.sentBytes)
+    }
+
+    @Test
+    fun `only voiced blocks on the wire count toward the stall limit`() = runTest {
+        suspend fun send(sample: (Int) -> Float): Pair<Throwable?, Int> {
+            val connection = socket(READY)
+            val feed = AudioFeed()
+            val stream = engineWith(connection, stallSeconds = 2.0).stream("he", feed.flow)
+            val collected = collecting(stream)
+            repeat(45) { index ->
+                feed.add(listOf(FloatArray(1600) { sample(index * 1600 + it) }))
+            }
+            feed.finish()
+            collected.job.join()
+            return collected.error to connection.sentBytes
+        }
+
+        val burst = send { if (it < 688) 0.3f else 0f }
+        assertNull(burst.first)
+        assertEquals(45 * 3200, burst.second)
+        val quiet = send { if (it % 2 == 0) 33f / 32768f else -33f / 32768f }
+        assertNull(quiet.first)
+        assertEquals(45 * 3200, quiet.second)
+        val stuck = send { if (it / 688 % 2 == 0) 0.3f else 0f }
+        assertEquals(EngineUnavailability.Kind.HomeServerUnreachable, (stuck.first as? EngineUnavailability)?.kind)
+        assertEquals(40 * 3200, stuck.second)
+    }
+
+    @Test
     fun `a diagnostics report goes to the server, which says it kept it, a server that doesn't answer is a failure`() = runTest {
         val saving = socket(READY)
         saving.setReportReply("""{"type":"report_saved","name":"20260926-2100.txt"}""")
@@ -507,6 +552,50 @@ class HomeServerEngineTest {
         assertEquals(listOf("שלום", "שלום"), collected.tokens.map { it.text })
         assertTrue(collected.tokens.last().isFinal)
         assertEquals(DroppedLines().summary, dropped.summary)
+    }
+
+    @Test
+    fun delayedHomeRepliesUseFinalBoundariesOnlyWhenHidingVoices() = runTest {
+        val replies = listOf(
+            """{"type":"text","utterance":0,"text":"first words","final":false,"end_s":3.5}""",
+            """{"type":"text","utterance":0,"text":"","final":true,"end_s":3.3}""",
+            """{"type":"text","utterance":1,"text":"","final":true,"end_s":4}""",
+            """{"type":"text","utterance":2,"text":"next words","final":false,"end_s":7.8}""",
+        )
+        for (enabled in listOf(false, true)) {
+            val server = engine(socket(READY, replies))
+            if (enabled) server.includeSpeechBounds = true
+            val heard = listen(server, flowOf(FloatArray(124_792)))
+            assertNull(heard.error)
+            assertEquals(listOf("first words", "first words", "next words", "next words" + CaptionStabilizer.CUT_OFF_MARK), heard.tokens.map { it.text })
+            assertTrue(heard.tokens.last().isCutOff)
+            val spans = heard.tokens.map { it.speechStartSample to it.speechEndSample }
+            if (enabled) {
+                // A final trims silence. The last timestamp rounds up by half a millisecond.
+                assertEquals(listOf(0 to 56_000, 0 to 52_800, 64_000 to 124_792, 64_000 to 124_792), spans)
+            } else {
+                assertTrue(spans.all { it.first == null && it.second == null })
+            }
+        }
+    }
+
+    @Test
+    fun invalidOrAbsentHomeTimingKeepsTextAndResumesAfterTheNextValidFinal() = runTest {
+        for (time in listOf(null, "\"2\"", "1e400", "-1", "0.5", "1", "4.001")) {
+            val invalid = time?.let { ""","end_s":$it""" }.orEmpty()
+            val replies = listOf(
+                """{"type":"text","utterance":0,"text":"one","final":true,"end_s":1}""",
+                """{"type":"text","utterance":1,"text":"two","final":true$invalid}""",
+                """{"type":"text","utterance":2,"text":"three","final":true,"end_s":3}""",
+                """{"type":"text","utterance":3,"text":"four","final":true,"end_s":4}""",
+            )
+            val server = engine(socket(READY, replies)).apply { includeSpeechBounds = true }
+            val heard = listen(server, flowOf(FloatArray(64_000)))
+            assertNull(heard.error)
+            assertEquals(listOf("one", "two", "three", "four"), heard.tokens.map { it.text })
+            assertEquals(listOf(0, null, null, 48_000), heard.tokens.map { it.speechStartSample }, invalid)
+            assertEquals(listOf(16_000, null, null, 64_000), heard.tokens.map { it.speechEndSample }, invalid)
+        }
     }
 
     @Test

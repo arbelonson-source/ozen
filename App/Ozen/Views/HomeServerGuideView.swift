@@ -102,7 +102,7 @@ private struct SetupDownloadLinks: View {
             .buttonStyle(.bordered)
             .accessibilityIdentifier("shareSetupLink")
             Button {
-                UIPasteboard.general.string = url.absoluteString
+                PrivateClipboard.copy(url.absoluteString)
                 copyID = UUID()
                 Announcement.post(copied)
             } label: {

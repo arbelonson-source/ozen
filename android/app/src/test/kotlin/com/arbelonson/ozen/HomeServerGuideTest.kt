@@ -7,6 +7,24 @@ import kotlin.test.assertTrue
 
 class HomeServerGuideTest {
     @Test
+    fun `the guide puts scanning and checking the computer before manual entry`() = Localization.withLanguage(UILanguage.English) {
+        val (heading, body) = HomeServerGuide.steps[3]
+        assertTrue(heading.startsWith("Scan the QR code"), heading)
+        val scan = body.indexOf("camera or QR scanner")
+        val check = body.indexOf("connect only if the name or address matches")
+        val typing = body.indexOf("Typing a plain home address sends sound without encryption")
+        assertTrue(scan >= 0 && check > scan && typing > check, body)
+        assertTrue("Ozen - pair a phone" in body, body)
+    }
+
+    @Test
+    fun `the Hebrew guide offers the camera and warns about typing the address`() = Localization.withLanguage(UILanguage.Hebrew) {
+        val (heading, body) = HomeServerGuide.steps[3]
+        assertTrue("לסרוק" in heading, heading)
+        assertTrue("המצלמה" in body && "בלי הצפנה" in body, body)
+    }
+
+    @Test
     fun `the setup step says its questions are in English and what to answer, as on the iPhone`() = Localization.withLanguage(UILanguage.English) {
         val setup = HomeServerGuide.steps[2].second
         assertTrue(setup.startsWith("It first checks that the graphics card is good enough"), setup)

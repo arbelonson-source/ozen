@@ -350,6 +350,8 @@ public struct StarredLine: Sendable, Equatable, Identifiable {
     public let utcOffsetSeconds: Int?
     /// See `TranscriptSessionRecord.timeZoneIdentifier`.
     public let timeZoneIdentifier: String?
+    public let fromRecording: Bool
+    public var recordingPosition: TimeInterval? { fromRecording ? segment.startTimestamp - sessionStartedAt : nil }
     public var id: UUID { segment.id }
 
     /// See `TranscriptSessionRecord.utcOffsetSeconds(at:)`.
@@ -368,8 +370,9 @@ public struct StarredLine: Sendable, Equatable, Identifiable {
         CaptionConfidence.isUncertain(segment, engine: engine, model: model)
     }
 
-    public init(sessionID: UUID, sessionStartedAt: TimeInterval, segment: SavedSegment, sessionTitle: String? = nil, engine: TranscriptionEngineKind = .whisperKit, model: String? = nil, languageCode: String? = nil, utcOffsetSeconds: Int? = nil, timeZoneIdentifier: String? = nil) {
+    public init(sessionID: UUID, sessionStartedAt: TimeInterval, segment: SavedSegment, sessionTitle: String? = nil, engine: TranscriptionEngineKind = .whisperKit, model: String? = nil, languageCode: String? = nil, utcOffsetSeconds: Int? = nil, timeZoneIdentifier: String? = nil, fromRecording: Bool = false) {
         self.sessionID = sessionID
+        self.fromRecording = fromRecording
         self.sessionStartedAt = sessionStartedAt
         self.segment = segment
         self.sessionTitle = sessionTitle
@@ -609,6 +612,11 @@ extension TranscriptSessionSummary {
     }
 }
 
+/// An atomic replace of one file by another.
+private func moveOverFile(_ from: String, _ to: String) -> Bool {
+    rename(from, to) == 0
+}
+
 /// Reads and writes `TranscriptSessionRecord`s as one JSON file per session
 /// in a caller-supplied directory. Kept file-based and pointed at an
 /// injected URL, like `SettingsStore`, purely so tests can use a temp
@@ -633,6 +641,10 @@ public struct TranscriptHistoryStore: Sendable {
     /// write, to let a test land another writer in that gap.
     var betweenPatchReadAndWrite: (@Sendable () -> Void)?
 
+    /// Test-only: runs at each step of a patched save ("copied", "patched",
+    /// "verified"); throwing there stands in for a failure at that step.
+    var patchStepHook: (@Sendable (String) throws -> Void)?
+
     /// How many conversations' last saves are remembered (see `save`).
     static let rememberedConversations = 8
     /// The longest an open conversation's History caches wait between
@@ -644,6 +656,8 @@ public struct TranscriptHistoryStore: Sendable {
     var conversationReads: Int { memory.reads }
     var cacheRefreshes: Int { memory.refreshes }
     var linesEncoded: Int { encodedLines.encodes }
+    /// Bytes the conversation file's saves have written, for tests.
+    var conversationBytesWritten: Int { memory.writtenBytes }
     /// Times a load, a listing or a search read a whole conversation file.
     var recordFileReads: Int { memory.recordReads }
 
@@ -739,9 +753,10 @@ public struct TranscriptHistoryStore: Sendable {
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let url = fileURL(for: record.id)
         let record = try keepingSavedDetails(of: record, at: url)
+        let onDisk = memory.remembered(url) != nil ? encodedLines.lastOutput(of: record.id) : nil
         memory.forget(url)
         let data = try encodedLines.encode(record)
-        try data.write(to: url, options: .privateFile)
+        try writeConversation(data, to: url, replacing: onDisk)
         memory.remember(record, at: url)
         guard updateSearchCaches else { return true }
         if throttleCaches, !memory.cacheRefreshDue(url, at: now()) { return true }
@@ -753,6 +768,78 @@ public struct TranscriptHistoryStore: Sendable {
         writeSummary(TranscriptSessionSummary(summarizing: record), forRecordFile: url, recordModifiedAt: written)
         writeSearchText(searchLines.searchableText(of: record), forRecordFile: url, recordModifiedAt: written)
         return true
+    }
+
+    /// Writes the conversation file. When the file is known to hold `onDisk`
+    /// and the new bytes start the same way (an autosave that added lines
+    /// at the end), a copy of the file (a clone on iPhone: no data is
+    /// written for it) is patched from where the bytes first differ and
+    /// moved over the file, so the swap stays atomic and only the changed
+    /// end of a megabytes-long file is written. Any trouble writes the
+    /// whole file as before.
+    private func writeConversation(_ data: Data, to url: URL, replacing onDisk: Data?) throws {
+        if let onDisk, data.count >= Self.patchFloor, let written = patch(url, from: onDisk, to: data) {
+            memory.countWritten(written)
+            return
+        }
+        try data.write(to: url, options: .privateFile)
+        memory.countWritten(data.count)
+    }
+
+    static let patchFloor = 64 * 1024
+
+    private func patchURL(for url: URL) -> URL {
+        url.appendingPathExtension("patch")
+    }
+
+    private func patch(_ url: URL, from old: Data, to new: Data) -> Int? {
+        let common = old.withUnsafeBytes { a in
+            new.withUnsafeBytes { b in
+                var index = 0
+                let limit = min(a.count, b.count)
+                while index < limit, a[index] == b[index] { index += 1 }
+                return index
+            }
+        }
+        let temporary = patchURL(for: url)
+        let manager = FileManager.default
+        try? manager.removeItem(at: temporary)
+        do {
+            try manager.copyItem(at: url, to: temporary)
+            try patchStepHook?("copied")
+            let handle = try FileHandle(forWritingTo: temporary)
+            defer { try? handle.close() }
+            guard try handle.seekToEnd() >= UInt64(common) else { throw CocoaError(.fileWriteUnknown) }
+            try handle.seek(toOffset: UInt64(common))
+            try handle.write(contentsOf: new[(new.startIndex + common)...])
+            try handle.truncate(atOffset: UInt64(new.count))
+            try handle.synchronize()
+            try patchStepHook?("patched")
+            if let attributes = privateFileAttributes { try? manager.setAttributes(attributes, ofItemAtPath: temporary.path) }
+            guard try Data(contentsOf: temporary, options: .alwaysMapped) == new else { throw CocoaError(.fileWriteUnknown) }
+            try patchStepHook?("verified")
+            guard moveOverFile(temporary.path, url.path) else { throw CocoaError(.fileWriteUnknown) }
+            return new.count - common
+        } catch {
+            try? manager.removeItem(at: temporary)
+            return nil
+        }
+    }
+
+    /// A patched save that a crash cut short leaves its copy beside the
+    /// conversation: a whole conversation's words, never a record. Nothing
+    /// reads it, and anything that deletes conversations or lists them
+    /// removes it. The folder's lock must be held, so a patch in progress
+    /// is never taken for a leftover.
+    private func removeLeftoverPatches(of id: UUID? = nil) {
+        let manager = FileManager.default
+        if let id {
+            try? manager.removeItem(at: patchURL(for: fileURL(for: id)))
+            return
+        }
+        for name in (try? manager.contentsOfDirectory(atPath: directoryURL.path)) ?? [] where name.hasSuffix(".json.patch") {
+            try? manager.removeItem(at: directoryURL.appendingPathComponent(name))
+        }
     }
 
     /// `record` as `save` writes it: without a title it takes the one the
@@ -874,6 +961,7 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     public func load(id: UUID) -> TranscriptSessionRecord? {
+        sweepLeftoverPatch(of: id)
         memory.countRecordRead()
         guard let data = try? Data(contentsOf: fileURL(for: id)) else { return nil }
         return Self.decodeRecord(from: data)
@@ -885,6 +973,7 @@ public struct TranscriptHistoryStore: Sendable {
     /// that the line is gone, and the conversation open there stays on
     /// screen. Nil when there is no such file, or it is damaged for good.
     public func loadThrowing(id: UUID) throws -> TranscriptSessionRecord? {
+        sweepLeftoverPatch(of: id)
         let data: Data
         memory.countRecordRead()
         do {
@@ -895,8 +984,18 @@ public struct TranscriptHistoryStore: Sendable {
         return Self.decodeRecord(from: data)
     }
 
+    private func sweepLeftoverPatch(of id: UUID) {
+        guard lock.try() else { return }
+        defer { lock.unlock() }
+        removeLeftoverPatches(of: id)
+    }
+
     /// The conversation files in the directory, without reading them.
     private func recordFiles() -> [URL] {
+        if lock.try() {
+            removeLeftoverPatches()
+            lock.unlock()
+        }
         guard let urls = try? FileManager.default.contentsOfDirectory(
             at: directoryURL,
             includingPropertiesForKeys: [.contentModificationDateKey]
@@ -1433,7 +1532,7 @@ public struct TranscriptHistoryStore: Sendable {
             .flatMap { record in
                 record.segments
                     .filter(\.isStarred)
-                    .map { StarredLine(sessionID: record.id, sessionStartedAt: record.startedAt, segment: $0, sessionTitle: record.title, engine: record.engine, model: record.modelVariant, languageCode: record.languageCode, utcOffsetSeconds: record.utcOffsetSeconds, timeZoneIdentifier: record.timeZoneIdentifier) }
+                    .map { StarredLine(sessionID: record.id, sessionStartedAt: record.startedAt, segment: $0, sessionTitle: record.title, engine: record.engine, model: record.modelVariant, languageCode: record.languageCode, utcOffsetSeconds: record.utcOffsetSeconds, timeZoneIdentifier: record.timeZoneIdentifier, fromRecording: record.fromRecording) }
             }
     }
 
@@ -1618,6 +1717,7 @@ public struct TranscriptHistoryStore: Sendable {
         defer { lock.unlock() }
         let url = fileURL(for: id)
         memory.forget(url)
+        removeLeftoverPatches(of: id)
         encodedLines.forget(id)
         searchLines.forget(id)
         removeCaches(forRecordFile: url)
@@ -1748,6 +1848,7 @@ public struct TranscriptHistoryStore: Sendable {
         memory.forgetAll()
         encodedLines.forget()
         searchLines.forget()
+        removeLeftoverPatches()
         for url in recordFiles() {
             try FileManager.default.removeItem(at: url)
         }
@@ -1993,7 +2094,8 @@ public struct TranscriptHistoryStore: Sendable {
                 block = [namedHeading(title: line.sessionTitle, date: date) ?? date]
                 currentSession = line.sessionID
             }
-            let time = formattedClockTime(line.segment.startTimestamp, utcOffsetSeconds: line.utcOffsetSeconds(at: line.segment.startTimestamp) ?? offset(line.segment.startTimestamp))
+            let time = line.recordingPosition.map(TranscriptFormats.clock)
+                ?? formattedClockTime(line.segment.startTimestamp, utcOffsetSeconds: line.utcOffsetSeconds(at: line.segment.startTimestamp) ?? offset(line.segment.startTimestamp))
             let said = CaptionLayout.isolatingNumbers(line.segment.text)
             let warning = marksUncertain && line.isUncertain ? tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") : ""
             let name = line.segment.speakerName.flatMap { TranscriptSessionSummary.isGenericLabel($0) ? nil : $0 }

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -u
 cd "$(dirname "$0")/.." || exit 1
+if ! command -v jq >/dev/null; then
+    echo "Install jq before running local checks. See CONTRIBUTING.md." >&2
+    exit 1
+fi
 failed=()
 step() {
     local name=$1; shift
@@ -24,6 +28,8 @@ step android-regex-test python3 scripts/test_check_android_regex.py
 step unfinished-tests bash scripts/test-unfinished-tests.sh
 step run-tests-with-watchdog bash scripts/test-run-tests-with-watchdog.sh
 step verify-tests-ran bash scripts/test-verify-tests-ran.sh
+step iphone-job-plan bash scripts/test-iphone-job-plan.sh
+step report-nightly bash scripts/test-report-nightly.sh
 step run-on-emulator bash scripts/test-run-on-emulator.sh
 step release-scripts python3 -m unittest discover -s scripts/model-release -p "test_*.py"
 step cloud-trial python3 -m unittest discover -s scripts/cloud-trial -p "test_*.py"
@@ -36,4 +42,5 @@ if [ ${#failed[@]} -gt 0 ]; then
     echo "${#failed[@]} failed: ${failed[*]}"
     exit 1
 fi
-echo "all portable CI checks pass (the iOS build runs only on CI)"
+echo "Local checks passed. The Android debug APK was built and checked."
+echo "Android lint, release APK checks, device tests, setup tests and the iOS build run separately."

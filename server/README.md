@@ -25,14 +25,12 @@ has measurements for other cards.
 
 ## Which version are you using?
 
-[Build 129 (v0.4.129)](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
-includes the Windows installer and its server ZIP. For Linux use the
-`server` folder from the source code, since the server ZIP omits
-`setup.sh`. Steps marked **current source** use newer files in this
-repository. To install those changes on Windows, run `setup-windows.ps1`
-directly. The `.cmd` file in the source tree downloads the latest release.
+[Build 130 (v0.4.130)](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
+includes the changes marked **current source** in this guide. On Windows,
+use the installer from that release. On Linux, download its source code
+and open the `server` folder. The Windows server ZIP omits `setup.sh`.
 
-The current source shows the server version at the bottom of the pairing
+Build 130 shows the server version at the bottom of the pairing
 page and sends it to the phone on connection. Linux setup uses the Git
 description when available. A copy without version information shows
 `dev`. Build 129 has no version line on the pairing page.
@@ -71,9 +69,10 @@ Setup makes a pairing code once (`C:\ozen\pairing-code`), lets the phone in
 through the firewall on home networks, and registers a task that starts
 the server when Windows starts, before anyone logs in, and restarts it if it
 stops (also when three passes in a row fail, as after a graphics-driver
-fault). Running setup again keeps the code. If Windows only allowed the
-server to start at sign-in, subsequent installs keep that setting. The
-server log is `C:\ozen\server.log`.
+fault). Running setup again keeps the code but replaces `run.cmd`.
+[Save any custom options before updating](../docs/home-computer.md#keeping-it-updated).
+If Windows only allowed the server to start at sign-in, subsequent
+installs keep that setting. The server log is `C:\ozen\server.log`.
 
 ### When the phone can't reach it
 
@@ -128,9 +127,11 @@ to the phone's own model.
 
 ## Running it on Linux
 
-Use Linux or Ubuntu through WSL. For graphics acceleration use the NVIDIA
-driver on the host. On Windows the regular Windows driver makes the card
-available to WSL. Both Linux options need Python 3 with `venv` and `ensurepip`
+For home Wi-Fi on Windows, use the [Windows installer](#running-it-on-windows).
+Under WSL, the QR code may give the phone an internal address it can't reach.
+
+On Linux, use the NVIDIA driver for graphics acceleration. Both Linux
+options need Python 3 with `venv` and `ensurepip`
 (`sudo apt install python3-venv` on Ubuntu).
 
 From the source tree's `server` folder run **one** of these commands.
@@ -148,9 +149,13 @@ Keep the code private.
 **Current source** checks disk space on first install and checks the
 graphics card unless you use `--cpu`. It downloads the Hebrew Turbo
 model, starts the server in the background and waits up to five minutes
-for an answer. The setup log is `~/ozen-server/setup.log`. To update,
-get the newer source files and run setup again with the same options,
-including `--service` if you chose [start at boot](#starting-with-the-computer).
+for an answer. The setup log is `~/ozen-server/setup.log`.
+
+Setup replaces `run.sh`, and `--service` also replaces `ozen-server.service`.
+Keep service options in a [separate override](#starting-with-the-computer).
+To [update](../docs/home-computer.md#keeping-it-updated), get the newer
+source files and run setup again with the same options, including
+`--service` if you chose to start at boot.
 
 **Build 129** only prepares the server. Start it yourself after setup.
 Use the same command for a manual start after a restart if you have no
@@ -426,9 +431,12 @@ with your actual Funnel address.
   too. The app turns it into `wss://`. Or [regenerate the pairing page](#pairing-the-phone).
   While a Funnel reaches port 8765 at its root (or a server started with
   `--port`, given to `pairing.py` the same way) the QR code carries that
-  address, and otherwise the home Wi-Fi one. Only someone with the pairing code
-  gets captions. Away from Wi-Fi the phone uses about 120 MB of mobile data
-  an hour.
+  address, and otherwise the home Wi-Fi one. A phone paired with the Funnel
+  address keeps using it on the home network. Both devices then need internet
+  access for captions from this computer, even at home. For a direct home
+  connection, regenerate the [pairing page](#pairing-the-phone) with
+  `--lan` and scan the new QR code. Only someone with the pairing code gets
+  captions. Away from Wi-Fi the phone uses about 120 MB of mobile data an hour.
 
 ## Security notes
 

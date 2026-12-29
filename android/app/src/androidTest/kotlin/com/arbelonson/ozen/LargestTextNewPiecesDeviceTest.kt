@@ -225,6 +225,8 @@ class LargestTextNewPiecesDeviceTest {
             val attention = compose.onAllNodes(hasText(tr("שימו לב!", "Attention!")), useUnmergedTree = true).fetchSemanticsNodes()
             assertTrue("$prefix: the carbon monoxide banner has no \"Attention!\" line", attention.isNotEmpty())
             assertTrue("$prefix: the carbon monoxide banner's \"Attention!\" line is cut off without scrolling: size ${attention[0].size}, shown ${attention[0].boundsInRoot}", checks.wholly(attention[0]))
+            val title = compose.onNode(hasText(event.name), useUnmergedTree = true).fetchSemanticsNode()
+            assertTrue("$prefix: the alert prompt is below the title in the scroll fade", attention[0].boundsInRoot.bottom <= title.boundsInRoot.top)
             compose.runOnUiThread { CaptionState.sound(null) }
             click(tr("הגדרות", "Settings"))
             click(tr("צלילים בבית", "Sounds at home"))
@@ -305,6 +307,9 @@ class LargestTextNewPiecesDeviceTest {
             inEnglishAndHebrew {
                 click(tr("היסטוריה", "History"))
                 click(title, substring = true)
+                val more = tr("עוד", "More")
+                reach(more)
+                click(more)
                 reach(tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"))
                 checks.assertNothingCutOrOverlapping("the conversation actions in $prefix")
                 checks.assertEveryControlIsAFingerBig("the conversation actions in $prefix")
@@ -410,8 +415,12 @@ class LargestTextNewPiecesDeviceTest {
             Thread.sleep(1_200)
         }
         val body = tr("ההורדה נכשלה. כדי לנסות שוב, בחרו את המודל מחדש בהגדרות.", "The download failed. To try again, choose the model again in Settings.")
-        val deadline = System.currentTimeMillis() + 5_000
-        while (!shadeShows(body) && System.currentTimeMillis() < deadline) Thread.sleep(300)
+        val deadline = System.currentTimeMillis() + 15_000
+        // Another notification can fill this small screen: Android's own "Set a screen lock" stands above Ozen's on a fresh emulator.
+        while (!shadeShows(body) && System.currentTimeMillis() < deadline) {
+            shell("input swipe 360 1000 360 700 300")
+            Thread.sleep(1_000)
+        }
         if (!shadeShows(body)) {
             picture("stuck-no-ozen-notification")
             error("$prefix: no Ozen notification is visible in the notification shade")

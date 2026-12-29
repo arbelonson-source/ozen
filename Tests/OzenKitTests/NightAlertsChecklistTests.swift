@@ -5,7 +5,7 @@ import Testing
 struct NightAlertsChecklistTests {
     @Test("notifications that were allowed, with alerts on or not reported, are done and read All set")
     func allowed() {
-        for authorization in [NightAlertsChecklist.Authorization.authorized, .provisional, .ephemeral] {
+        for authorization in [NightAlertsChecklist.Authorization.authorized, .ephemeral] {
             for alerts in [NightAlertsChecklist.Setting.enabled, .notSupported] {
                 #expect(NightAlertsChecklist.notificationsAllowed(authorization: authorization, alerts: alerts))
                 #expect(NightAlertsChecklist.summary(authorization: authorization, alerts: alerts) == .allSet)
@@ -34,7 +34,16 @@ struct NightAlertsChecklistTests {
         #expect(NightAlertsChecklist.notifications(authorization: .denied, alerts: .enabled) == .off)
         #expect(NightAlertsChecklist.notifications(authorization: .authorized, alerts: .disabled) == .off)
         #expect(NightAlertsChecklist.notifications(authorization: .authorized, alerts: .enabled) == .allowed)
-        #expect(NightAlertsChecklist.notifications(authorization: .provisional, alerts: .notSupported) == .allowed)
+    }
+
+    @Test("Notification Center alone does not make alerts ready for the night")
+    func provisional() {
+        for alerts in [NightAlertsChecklist.Setting.enabled, .disabled, .notSupported] {
+            #expect(!NightAlertsChecklist.notificationsAllowed(authorization: .provisional, alerts: alerts))
+            #expect(NightAlertsChecklist.notifications(authorization: .provisional, alerts: alerts) == .provisional)
+            #expect(NightAlertsChecklist.summary(authorization: .provisional, alerts: alerts) == .checkNotifications)
+        }
+        #expect(NightAlertsChecklist.notifications(authorization: .provisional, alerts: .enabled, ozenAlerts: false) == .offInOzen)
     }
 
     @Test("notifications hidden on the lock screen cannot reach a locked phone, and say so apart from turned off")
@@ -44,6 +53,16 @@ struct NightAlertsChecklistTests {
         #expect(NightAlertsChecklist.notifications(authorization: .authorized, alerts: .enabled, lockScreen: .disabled) == .hiddenWhenLocked)
         #expect(NightAlertsChecklist.notifications(authorization: .denied, alerts: .enabled, lockScreen: .disabled) == .off)
         #expect(NightAlertsChecklist.notifications(authorization: .authorized, alerts: .enabled, lockScreen: .notSupported) == .allowed)
+    }
+
+    @Test("notifications without sound or vibration are not All set, and say so apart from hidden and turned off")
+    func quiet() {
+        #expect(NightAlertsChecklist.notifications(authorization: .authorized, alerts: .enabled, sound: .disabled) == .quiet)
+        #expect(NightAlertsChecklist.summary(authorization: .authorized, alerts: .enabled, sound: .disabled) == .checkNotifications)
+        #expect(NightAlertsChecklist.notifications(authorization: .authorized, alerts: .enabled, sound: .notSupported) == .allowed)
+        #expect(NightAlertsChecklist.notifications(authorization: .authorized, alerts: .enabled, lockScreen: .disabled, sound: .disabled) == .hiddenWhenLocked)
+        #expect(NightAlertsChecklist.notifications(authorization: .denied, alerts: .enabled, sound: .disabled) == .off)
+        #expect(NightAlertsChecklist.notifications(authorization: .authorized, alerts: .enabled, sound: .disabled, ozenAlerts: false) == .offInOzen)
     }
 
     @Test("Ozen's own alert on the phone turned off is not All set, even with every phone setting allowed")

@@ -180,6 +180,7 @@ data class CaptionScreenState(
     val coveredByStarterModel: Boolean = false,
     /** The language she speaks, which a failure naming what the engine lacks says. */
     val spokenLanguage: UILanguage = UILanguage.Hebrew,
+    val soundAlertsStopped: Boolean = false,
 ) {
     val status: PhasePresentation
         get() = PhasePresentation(
@@ -187,7 +188,7 @@ data class CaptionScreenState(
             coveringForCloud, coveredEngine, coverReason, offerBackup, network, soundsOnly,
             builtInOffered, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, pausedForRecording, soundAlertsPaused, coveredByStarterModel,
             soundAlertsNotWorking, soundsOnlyStartingAgain,
-        )
+        ).withSoundWarning(phase is PipelinePhase.Failed && soundAlertsStopped)
 
     /** The first sound heard while away, the most important: the one a single banner showed before every different sound got its own. */
     val missedSound: MissedSound? get() = missedSounds.firstOrNull()
@@ -302,6 +303,7 @@ object CaptionState {
         spokenLanguage: UILanguage = UILanguage.Hebrew,
         coveredByStarterModel: Boolean = false,
         soundsOnlyStartingAgain: Boolean = false,
+        soundAlertsStopped: Boolean = false,
     ) {
         val resumed = speechResume.noteCaptions(segments, now)
         // Cleared captions come as an empty list, not through clear(): no
@@ -348,6 +350,7 @@ object CaptionState {
             network = network,
             soundsOnly = soundsOnly,
             soundsOnlyStartingAgain = soundsOnlyStartingAgain,
+            soundAlertsStopped = soundAlertsStopped,
             builtInOffered = builtInOffered,
             modelGettingReady = modelGettingReady,
             modelJustReady = modelJustReady,
@@ -601,8 +604,11 @@ object CaptionState {
         state.value = state.value.copy(speaking = on)
     }
 
-    fun soundAlertsNotWorking(notWorking: Boolean, microphoneSilent: Boolean = false) {
-        state.value = state.value.copy(soundAlertsNotWorking = notWorking, soundAlertsMicrophoneSilent = notWorking && microphoneSilent)
+    fun soundAlertsNotWorking(notWorking: Boolean, microphoneSilent: Boolean = false, stopped: Boolean = false) {
+        state.value = state.value.copy(
+            soundAlertsNotWorking = notWorking, soundAlertsMicrophoneSilent = notWorking && microphoneSilent,
+            soundAlertsStopped = stopped,
+        )
     }
 
     fun startRefused(refused: Boolean) {

@@ -36,6 +36,9 @@ public final class ReleaseDownloadSession: NSObject, URLSessionDownloadDelegate,
         var source: String
         var destination: String
         var offset: Int64
+        // Older tasks have no policy. They still identify the destination
+        // to cancel, but cannot be joined under either network choice.
+        var allowsCellular: Bool?
     }
 
     private final class Transfer {
@@ -89,6 +92,8 @@ public final class ReleaseDownloadSession: NSObject, URLSessionDownloadDelegate,
     /// Joins a download of the same file still running from before, or
     /// carries on from what a cut-off one fetched, or starts afresh.
     func start(_ request: URLRequest, placement: Placement, received: @escaping @Sendable (Int64) -> Void) async -> URLSessionDownloadTask {
+        var placement = placement
+        placement.allowsCellular = request.allowsExpensiveNetworkAccess
         let running = await withCheckedContinuation { (continuation: CheckedContinuation<[URLSessionTask], Never>) in
             session.getAllTasks { continuation.resume(returning: $0) }
         }
@@ -96,7 +101,6 @@ public final class ReleaseDownloadSession: NSObject, URLSessionDownloadDelegate,
         let (joined, stale) = Self.sort(downloads.map { (Self.placement(of: $0), $0.state != .completed && $0.state != .canceling) }, for: placement)
         stale.forEach { downloads[$0].cancel() }
         let task: URLSessionDownloadTask
-        var placement = placement
         if let joined {
             task = downloads[joined]
         } else if let (data, resumed) = takeResumeData(for: placement) {

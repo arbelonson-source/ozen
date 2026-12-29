@@ -152,7 +152,10 @@ class BigTextLayoutDeviceTest {
     @Test
     fun bothLinesOfAFlippedMessageAreCentredAtTheChosenSize() {
         show(UILanguage.Hebrew, 1f, canSpeak = false)
-        compose.onNodeWithText("היפוך").performClick()
+        // The keyboard can move Flip during a tap. Check that the read-only
+        // message has replaced the editor before measuring the same words.
+        compose.onNodeWithText("היפוך").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
         val layout = layoutOf(message)
         assertEquals(64.sp, layout.layoutInput.style.fontSize)
         assertEquals(2, layout.lineCount)

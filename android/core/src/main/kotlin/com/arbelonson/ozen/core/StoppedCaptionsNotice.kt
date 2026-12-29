@@ -32,6 +32,7 @@ class StoppedCaptionsNotice {
             val spokenLanguage: UILanguage = UILanguage.Hebrew,
             /** The address she typed for the home computer, carried only for a computer that did not answer. */
             val homeServerAddress: String? = null,
+            val soundAlertsStopped: Boolean = false,
         ) : Cause()
 
         /** The call is over, but the microphone didn't come back. */
@@ -330,8 +331,24 @@ class StoppedCaptionsNotice {
             engine: TranscriptionEngineKind? = null,
             spokenLanguage: UILanguage = UILanguage.Hebrew,
             homeServerAddress: String? = null,
+            soundAlertsEnabled: Boolean = false,
+            listeningForSoundsOnly: Boolean = false,
         ): Cause? {
             val stop = stopCause(phase, retryScheduled, systemInterrupted, callEndedDuringInterruption, soundsOnlyStopped, interruptedByCall, soundsOnlyChosen, engine, spokenLanguage, homeServerAddress)
+            if (stop is Cause.Failed && soundAlertsEnabled && !listeningForSoundsOnly &&
+                stop.failure.kind == PipelineFailure.Kind.EngineUnavailable
+            ) {
+                when (stop.failure.engineUnavailability?.kind) {
+                    EngineUnavailability.Kind.CloudKeyNeeded,
+                    EngineUnavailability.Kind.CloudOutOfCredit,
+                    EngineUnavailability.Kind.CloudLanguageNotCovered,
+                    EngineUnavailability.Kind.HomeServerRejected,
+                    EngineUnavailability.Kind.ModelLoadFailed,
+                    EngineUnavailability.Kind.LanguageNotSupportedOnDevice,
+                    -> return stop.copy(soundAlertsStopped = true)
+                    else -> Unit
+                }
+            }
             if (stop == null && soundAlertsNotWorking && !systemInterrupted) {
                 return if (soundAlertsMicrophoneSilent) Cause.SoundAlertsMicrophoneSilent else Cause.SoundAlertsNotWorking
             }
@@ -369,15 +386,19 @@ class StoppedCaptionsNotice {
         internal fun content(cause: Cause): AlertNotificationContent = AlertNotificationContent(
             identifier = IDENTIFIER,
             title = when (cause) {
-                Cause.SoundAlertsStopped -> tr("ההתראות על צלילים נעצרו", "Sound alerts stopped")
+                Cause.SoundAlertsStopped -> soundAlertsStoppedTitle()
                 Cause.SoundAlertsNotWorking, Cause.SoundAlertsMicrophoneSilent -> soundAlertsNotWorkingTitle()
                 Cause.OtherAppHasMicrophone -> tr("הכתוביות מושהות", "Captions paused")
                 else -> tr("הכתוביות נעצרו", "Captions stopped")
             },
-            body = body(cause),
+            body = if (cause is Cause.Failed && cause.soundAlertsStopped) withSoundWarning(body(cause)) else body(cause),
             threadIdentifier = "status",
             isUrgent = true,
         )
+
+        private fun soundAlertsStoppedTitle(): String = tr("ההתראות על צלילים נעצרו", "Sound alerts stopped")
+
+        fun withSoundWarning(detail: String?): String = listOfNotNull(soundAlertsStoppedTitle(), detail).joinToString(" · ")
 
         fun soundAlertsNotWorkingTitle(): String = tr("ההתראות על צלילים לא פועלות", "Sound alerts aren’t working")
 

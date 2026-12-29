@@ -126,6 +126,116 @@ class CaptionPipelineEnrollmentTest {
     }
 
     @Test
+    fun `a start during a voice sample waits for the full sample and uses the requested language once`() = runTest {
+        val (pipeline, audio, _) = makePipeline()
+        val recording = async { pipeline.captureEnrollmentSamples(0.5) }
+        assertTrue(eventually { pipeline.isRecordingVoice && audio.isCapturing })
+        val requested = AppSettings.default.apply { languageCode = "fr" }
+        pipeline.start(requested)
+        requested.languageCode = "de"
+        assertEquals(PipelinePhase.Idle, pipeline.phase)
+        assertEquals(1, audio.startCaptures())
+        audio.push(FloatArray(8_000) { 0.1f })
+        assertEquals(8_000, recording.await().size)
+        assertEquals(PipelinePhase.Listening, pipeline.phase)
+        assertEquals("fr", pipeline.activeSettings?.languageCode)
+        assertEquals(2, audio.startCaptures())
+    }
+
+    @Test
+    fun `a resume while recording a voice from pause uses the latest request and never reaches another sample`() = runTest {
+        val (pipeline, audio, _) = makePipeline()
+        pipeline.start(AppSettings.default)
+        pipeline.pause()
+        val first = async { pipeline.captureEnrollmentSamples(0.5) }
+        assertTrue(eventually { pipeline.isRecordingVoice && audio.isCapturing })
+        pipeline.resume(AppSettings.default.apply { languageCode = "fr" })
+        pipeline.resume(AppSettings.default.apply { languageCode = "de" })
+        assertEquals(PipelinePhase.Paused, pipeline.phase)
+        audio.push(FloatArray(8_000) { 0.1f })
+        assertEquals(8_000, first.await().size)
+        assertEquals(PipelinePhase.Listening, pipeline.phase)
+        assertEquals("de", pipeline.activeSettings?.languageCode)
+        assertEquals(3, audio.startCaptures())
+
+        pipeline.pause()
+        val second = async { pipeline.captureEnrollmentSamples(0.5) }
+        assertTrue(eventually { pipeline.isRecordingVoice && audio.isCapturing })
+        audio.push(FloatArray(8_000) { 0.1f })
+        assertEquals(8_000, second.await().size)
+        assertEquals(PipelinePhase.Paused, pipeline.phase)
+        assertFalse(audio.isCapturing)
+    }
+
+    @Test
+    fun `a resume without settings after a cancelled sample uses the paused language`() = runTest {
+        val (pipeline, audio, _) = makePipeline()
+        pipeline.start(AppSettings.default.apply { languageCode = "fr" })
+        pipeline.pause()
+        val recording = launch { pipeline.captureEnrollmentSamples(0.5) }
+        assertTrue(eventually { pipeline.isRecordingVoice && audio.isCapturing })
+        pipeline.resume()
+        recording.cancel()
+        recording.join()
+        assertEquals(PipelinePhase.Listening, pipeline.phase)
+        assertEquals("fr", pipeline.activeSettings?.languageCode)
+    }
+
+    @Test
+    fun `a stop cancels requests held for a voice sample even when the notification sees paused or idle`() = runTest {
+        for (paused in listOf(false, true)) {
+            for (notification in listOf(false, true)) {
+                val (pipeline, audio, _) = makePipeline()
+                if (paused) {
+                    pipeline.start(AppSettings.default)
+                    pipeline.pause()
+                }
+                val recording = async { pipeline.captureEnrollmentSamples(0.5) }
+                assertTrue(eventually { pipeline.isRecordingVoice && audio.isCapturing })
+                val captures = audio.startCaptures()
+                if (paused) pipeline.resume() else pipeline.start(AppSettings.default)
+                if (notification) pipeline.stopFromNotification() else pipeline.stop()
+                audio.push(FloatArray(8_000) { 0.1f })
+                recording.await()
+                assertEquals(PipelinePhase.Idle, pipeline.phase)
+                assertEquals(captures, audio.startCaptures())
+                assertFalse(audio.isCapturing)
+            }
+        }
+    }
+
+    @Test
+    fun `stop during voice sample setup keeps the microphone closed after preparation finishes`() = runTest {
+        val (pipeline, audio, _) = makePipeline()
+        audio.requiresPreparedSession = true
+        audio.holdPrepare = true
+        val recording = async { pipeline.captureEnrollmentSamples(0.5) }
+        assertTrue(eventually { pipeline.isRecordingVoice && audio.isHoldingPrepare })
+        pipeline.start(AppSettings.default)
+        pipeline.stop()
+        audio.releasePrepare()
+        assertTrue(recording.await().isEmpty())
+        assertEquals(1, audio.startCaptures())
+        assertEquals(PipelinePhase.Idle, pipeline.phase)
+        assertFalse(audio.isCapturing)
+    }
+
+    @Test
+    fun `a settings change while paused discards a held cloud resume with no current settings`() = runTest {
+        val (pipeline, audio, _) = makePipeline()
+        pipeline.start(AppSettings.default)
+        pipeline.pause()
+        val recording = async { pipeline.captureEnrollmentSamples(0.5) }
+        assertTrue(eventually { pipeline.isRecordingVoice && audio.isCapturing })
+        pipeline.resume(AppSettings.default.apply { engine = TranscriptionEngineKind.Cloud })
+        pipeline.settingsChangedWhilePaused()
+        audio.push(FloatArray(8_000) { 0.1f })
+        assertEquals(8_000, recording.await().size)
+        assertEquals(PipelinePhase.Paused, pipeline.phase)
+        assertFalse(audio.isCapturing)
+    }
+
+    @Test
     fun `a voice recorded while captions are still starting brings them back afterwards instead of leaving them paused`() = runTest {
         val slow = FakeEngine()
         val gate = PrepareGate()

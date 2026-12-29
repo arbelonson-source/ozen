@@ -221,7 +221,9 @@ private object FixesBefore {
             if (word.letters.size <= n) return null
             if (word.letters[n - 1].toChar() !in PREFIX_LETTERS) return null
             if (word.key.substring(n) != heard) continue
-            return if ((0 until n).any { word.key.substring(it) in everyday }) null else word.at[n]
+            val phrase = !lone && n == 1 && word.key in setOf("לגבי", "מדינה", "במתן")
+            if (!phrase && (0 until n).any { word.key.substring(it) in everyday }) return null
+            return word.at[n]
         }
         return null
     }
