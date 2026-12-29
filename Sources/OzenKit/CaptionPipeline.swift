@@ -5817,6 +5817,9 @@ public final class CaptionPipeline {
         }
         guard let source else { return }
         beginSoundsOnly(from: source)
+        // An automatic retry has no caller in the view model to recheck
+        // stopped notices, and opening the microphone leaves the phase alone.
+        if retrying, !asked { onSoundAlertsAvailabilityChange?() }
     }
 
     /// Sounds-only that could not get the microphone (no permission, a

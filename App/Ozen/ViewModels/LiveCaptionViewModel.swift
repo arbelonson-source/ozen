@@ -289,6 +289,8 @@ public final class LiveCaptionViewModel {
     }
     /// Tells her when captions stop while the phone is put away.
     private var stoppedCaptions = StoppedCaptionsNotice()
+    /// Once this run owns the identifier, only its notice policy may clear it.
+    @ObservationIgnored private var handledStopNotice = false
     /// Keeps a small record on disk while captions listen, so a launch
     /// after iOS ended the app can say that listening was cut off. Nil in
     /// tests that don't look at it.
@@ -952,7 +954,14 @@ public final class LiveCaptionViewModel {
             for: cause, appIsActive: isAppActive, isEnabled: settings.notifyWhenInBackground,
             soundAlertsMeantToRun: pipeline.soundAlertsMeantToRun, starting: pipeline.phase.isTransitioning
         ) {
+            handledStopNotice = true
             apply(update)
+        } else if hasHandledLaunch, !handledStopNotice, cause == nil, !isInterruptedBySystem,
+                  pipeline.phase.isListening || (pipeline.soundsOnlyShown && pipeline.isListeningForSoundsOnly) {
+            // A fresh policy cannot see an earlier run's timer or delivered
+            // notice. Cancel both only once listening has actually resumed.
+            handledStopNotice = true
+            apply(.cancelScheduled(identifier: StoppedCaptionsNotice.identifier))
         }
         updateListeningRecord(stopped: cause)
     }

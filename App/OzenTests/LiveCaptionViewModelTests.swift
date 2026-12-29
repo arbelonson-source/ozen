@@ -2578,6 +2578,45 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         #expect(phone.withdrawn.count == count)
     }
 
+    @Test("the first recovery clears a previous run's stopped notice once, even while away", arguments: [true, false], [true, false])
+    func clearsOldStopAfterRecovery(notificationsEnabled: Bool, active: Bool) async {
+        let phone = Phone(reclaimAnswer: true)
+        let viewModel = makeViewModel(phone: phone)
+        viewModel.notifyWhenInBackground = notificationsEnabled
+        #expect(viewModel.takeFirstAppearance())
+        viewModel.sceneActivityChanged(isActive: true)
+        viewModel.sceneActivityChanged(isActive: active)
+        #expect(phone.cancelled.isEmpty)
+
+        await viewModel.start()
+        #expect(await eventually { phone.cancelled == [StoppedCaptionsNotice.identifier] })
+        viewModel.sceneActivityChanged(isActive: true)
+        viewModel.sceneActivityChanged(isActive: false)
+        #expect(phone.cancelled == [StoppedCaptionsNotice.identifier])
+        #expect(phone.posted.isEmpty)
+        #expect(phone.scheduled.isEmpty)
+    }
+
+    @Test("a stop posted before the first recovery stays under the current run's control")
+    func keepsCurrentStopUntilRecovery() async {
+        let phone = Phone(reclaimAnswer: true)
+        let engine = FakeEngine(availability: .unavailable(.modelDownloadFailed, "offline"))
+        let viewModel = makeViewModel(phone: phone, engine: engine)
+        #expect(viewModel.takeFirstAppearance())
+        viewModel.sceneActivityChanged(isActive: false)
+        await viewModel.start()
+        #expect(await eventually { phone.posted.first?.identifier == StoppedCaptionsNotice.identifier })
+        #expect(phone.withdrawn.isEmpty)
+        #expect(phone.cancelled.isEmpty)
+
+        engine.availability = .available
+        await viewModel.start()
+        #expect(viewModel.phase.isListening)
+        #expect(await eventually { phone.withdrawn == [StoppedCaptionsNotice.identifier] })
+        viewModel.sceneActivityChanged(isActive: true)
+        #expect(phone.cancelled.isEmpty)
+    }
+
     @Test("coming back also sweeps alerts an earlier run of the app left, even when this run posted none")
     func sweepsLeftoverAlertsOnReturn() async {
         let phone = Phone(reclaimAnswer: true)
