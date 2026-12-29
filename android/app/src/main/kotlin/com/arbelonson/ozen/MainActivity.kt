@@ -75,9 +75,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -1504,8 +1506,15 @@ private fun CaptionScreen(
                     }
                     ArrivingBanner(repeatSilentNotice) { SilentRepeatBanner(it, onDismissRepeatSilent) }
                     ArrivingBanner(Unit.takeIf { state.phoneSoundStopped }) { PhoneSoundStoppedBanner(onDismissPhoneSoundStopped) }
-                    ArrivingBanner(state.battery) {
-                        BatteryBanner(it, onDismissBattery, state.announceBattery, visible = state.battery != null)
+                    ArrivingBanner(state.battery) { warning ->
+                        val id = state.batteryAnnouncement
+                        key(id) {
+                            // Keep the first live region through acknowledgement. Later percentages
+                            // are quiet while an already queued announcement reads the latest text.
+                            val announce = remember(warning) { state.announceBattery }
+                            if (id != null && state.announceBattery) SideEffect { CaptionState.batteryBannerShown(id) }
+                            BatteryBanner(warning, onDismissBattery, announce, visible = state.battery != null)
+                        }
                     }
                 }
                 Box(
