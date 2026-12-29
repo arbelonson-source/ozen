@@ -38,6 +38,15 @@ be-shartei apel) in Settings lets it send audio to Apple when the device
 cannot recognize the chosen language locally. If local recognition is
 available, Ozen still uses it.
 
+### Captions for sound from other apps on Android
+
+On Android 10 or later, **Sound playing on this phone** asks for screen
+sharing permission. Ozen takes only the audio. Calls and some apps block
+capture. The same captioning choice applies as for your microphone. With
+the phone's own model, audio stays on the phone. If you use cloud captions
+or your home computer, that service or computer receives the audio from
+the other app too. Stop captions to end capture.
+
 ### Speaking a reply on Android
 
 Android builds 128 and 129 can use an online voice to read a reply

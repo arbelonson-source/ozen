@@ -454,7 +454,7 @@ struct SettingsView: View {
         } header: {
             heading(.engineOptions(.appleSpeech))
         } footer: {
-            Text(tr("כבוי: הכול נשאר בטלפון. אם זיהוי עברית בתוך המכשיר לא זמין, המנוע פשוט לא יעבוד, והאפליקציה תציע חלופה. מופעל: כשאין במכשיר מודל עברית, הקול נשלח לזיהוי בשרתים של אפל. זו בחירה שלכם בנושא פרטיות — האפליקציה לעולם לא עושה את זה מעצמה.", "Off: everything stays on the phone. If on-device Hebrew isn’t available, the engine simply won’t work and an alternative will be suggested. On: when there’s no on-device Hebrew model, the audio is sent to Apple’s servers for recognition. This is your privacy choice — the app never does this on its own."))
+            Text(tr("כשהאפשרות כבויה, זיהוי הדיבור של אפל פועל רק במכשיר. אם מפעילים אותה, הקול יכול להישלח לשרתי אפל כשהמכשיר לא יכול לזהות בעצמו את השפה שנבחרה.", "When this is off, Apple’s speech recognition works only on this device. If you turn it on, audio can go to Apple’s servers when this device can’t recognize the selected language on its own."))
         }
     }
 

@@ -465,7 +465,8 @@ actual doorbell separately to check recognition.
   or later, **Sound playing on this phone** uses Android’s screen-sharing
   prompt to capture audio only. Calls and some apps block it. If a video
   gives no captions, play it and check **Input level**. Stopping captions
-  ends this choice.
+  ends this choice. If you use cloud captions or your home computer,
+  [that service or computer also receives the audio](privacy.md#captions-for-sound-from-other-apps-on-android).
 - **People farther away aren’t captioned, or lines stop mid-sentence.**
   Put the microphone closer to the speaker and farther from the noise.
   In Diagnostics, **Sound levels (dBFS)** (ramot kol) shows quiet, middle and
