@@ -1325,6 +1325,11 @@ class CaptionPipeline(
                     trackDownload(progress, time)
                 }
             }
+        } catch (error: Throwable) {
+            // An abandoned load can fail after a different engine has started.
+            if (runID == run || error is CancellationException) throw error
+            noteUnrelatedError(error)
+            return abandon(earlyFan)
         } finally {
             slowLoad?.cancel()
             if (loadsModelOnPhone) finishPreparing(engine)

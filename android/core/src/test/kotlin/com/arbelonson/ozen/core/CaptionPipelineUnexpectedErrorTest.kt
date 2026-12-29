@@ -6,6 +6,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -132,6 +133,49 @@ class CaptionPipelineUnexpectedErrorTest {
         assertTrue(eventually { audio.calls.count { it == "stopCapture" } >= 1 })
         assertTrue(pipeline.soundsOnlyChosen)
         assertTrue(eventually { pipeline.isListeningForSoundsOnly && audio.calls.count { it == "prepareSession" } > opened })
+    }
+
+    @Test
+    fun aStoppedPhoneLoadFailingLateLeavesHomeCaptionsRunning() = runTest {
+        val gate = PrepareGate()
+        var threw = false
+        val phone = FakeEngine().apply {
+            prepareGate = gate
+            duringPrepare = {
+                threw = true
+                throw OutOfMemoryError("the old phone model did not fit")
+            }
+        }
+        val home = FakeEngine(kind = TranscriptionEngineKind.HomeServer)
+        lateinit var pipeline: CaptionPipeline
+        val guarded = errorGuardedScope(StandardTestDispatcher(testScheduler)) { pipeline.unexpectedError(it) }
+        val audio = FakeAudioCapturer()
+        pipeline = makePipeline(
+            audio = audio,
+            engines = mapOf(phone.kind to phone, home.kind to home),
+            recovery = AutoRecoveryPolicy(glitchDelays = listOf(1.0), downloadDelays = emptyList()),
+            scope = guarded,
+        ).pipeline
+        try {
+            val loading = guarded.launch { pipeline.start(AppSettings.default) }
+            assertTrue(eventually { phone.heldPrepares == 1 })
+            pipeline.stop()
+            pipeline.start(AppSettings.default.apply { engine = home.kind })
+            assertEquals(PipelinePhase.Listening, pipeline.phase)
+            assertEquals(1, home.streamsStarted)
+
+            gate.open()
+            loading.join()
+            runCurrent()
+            assertTrue(threw)
+            assertEquals(PipelinePhase.Listening, pipeline.phase)
+            assertFalse(pipeline.eventLog.events.any { it.kind is PipelineEvent.Kind.Failed || it.kind is PipelineEvent.Kind.RetryScheduled })
+            assertEquals(1, home.streamsStarted)
+            assertTrue(audio.isCapturing)
+        } finally {
+            pipeline.stop()
+            guarded.cancel()
+        }
     }
 
     @Test
