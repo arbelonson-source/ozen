@@ -38,6 +38,29 @@ class StoppedCaptionsNoticeTest {
     private fun failed(failure: PipelineFailure) = StoppedCaptionsNotice.Cause.Failed(failure)
 
     @Test
+    fun `a terminal caption error also names enabled alerts that stopped`() = Localization.withLanguage(UILanguage.English) {
+        for (kind in listOf(
+            EngineUnavailability.Kind.CloudKeyNeeded, EngineUnavailability.Kind.CloudOutOfCredit,
+            EngineUnavailability.Kind.CloudLanguageNotCovered, EngineUnavailability.Kind.HomeServerRejected,
+            EngineUnavailability.Kind.ModelLoadFailed, EngineUnavailability.Kind.LanguageNotSupportedOnDevice,
+        )) {
+            val failure = engineFailure(kind)
+            fun notice(enabled: Boolean, listening: Boolean, retry: Boolean = false) = StoppedCaptionsNotice.cause(
+                PipelinePhase.Failed(failure), retryScheduled = retry, systemInterrupted = false,
+                callEndedDuringInterruption = false, soundAlertsEnabled = enabled, listeningForSoundsOnly = listening,
+            )
+            val original = failed(failure)
+            assertEquals(original, notice(enabled = false, listening = false))
+            assertEquals(original, notice(enabled = true, listening = true))
+            assertNull(notice(enabled = true, listening = false, retry = true))
+            val stopped = assertIs<StoppedCaptionsNotice.Cause.Failed>(notice(enabled = true, listening = false))
+            val text = StoppedCaptionsNotice.content(original)
+            assertEquals(text.title, StoppedCaptionsNotice.content(stopped).title)
+            assertEquals("Sound alerts stopped · " + text.body, StoppedCaptionsNotice.content(stopped).body)
+        }
+    }
+
+    @Test
     fun `a failure nothing will retry is a stop, one with a retry lined up is not`() {
         assertEquals(failed(glitch), cause(PipelinePhase.Failed(glitch)))
         assertNull(cause(PipelinePhase.Failed(glitch), retryScheduled = true))

@@ -96,6 +96,11 @@ class PhasePresentation private constructor(
     val isBusy: Boolean = false,
     val action: Action = Action.None,
 ) {
+    fun withSoundWarning(stopped: Boolean): PhasePresentation =
+        if (!stopped) this else PhasePresentation(
+            title, StoppedCaptionsNotice.withSoundWarning(detail), systemImage, tint, progress, isBusy, action,
+        )
+
     enum class Action {
         None,
         Start,

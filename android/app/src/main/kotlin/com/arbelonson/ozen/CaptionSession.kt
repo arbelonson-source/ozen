@@ -910,8 +910,12 @@ class CaptionSession(
             if ((it as? PipelinePhase.Failed)?.reason?.engineUnavailability?.kind == EngineUnavailability.Kind.HomeServerUnreachable) refreshBackup()
         }
         pipeline.onSoundAlertsAvailabilityChange = {
-            CaptionState.soundAlertsNotWorking(pipeline.soundAlertsNotWorking, pipeline.soundAlertsMicrophoneSilent)
-            checkCaptionsStillRunning()
+            val stopped = stoppedCause()
+            CaptionState.soundAlertsNotWorking(
+                pipeline.soundAlertsNotWorking, pipeline.soundAlertsMicrophoneSilent,
+                stopped = (stopped as? StoppedCaptionsNotice.Cause.Failed)?.soundAlertsStopped == true,
+            )
+            checkCaptionsStillRunning(stopped)
         }
         pipeline.onPreparationProgress = phaseChanges::preparationProgressed
         pipeline.onCaptionsChanged = ::publish
@@ -1328,6 +1332,8 @@ class CaptionSession(
                 soundsOnlyChosen = pipeline.soundsOnlyChosen,
                 soundAlertsNotWorking = pipeline.soundAlertsNotWorking,
                 soundAlertsMicrophoneSilent = pipeline.soundAlertsMicrophoneSilent,
+                soundAlertsEnabled = settings.current.value.soundAlerts.isEnabled,
+                listeningForSoundsOnly = pipeline.isListeningForSoundsOnly,
                 engine = pipeline.activeEngineKind,
                 spokenLanguage = (pipeline.activeSettings ?: chosenSettings()).spokenLanguage,
                 homeServerAddress = (pipeline.activeSettings ?: chosenSettings()).homeServerAddress,
@@ -1462,6 +1468,7 @@ class CaptionSession(
             network = pipeline.networkConditions,
             soundsOnly = pipeline.soundsOnlyShown,
             soundsOnlyStartingAgain = pipeline.soundsOnlyStartingAgain,
+            soundAlertsStopped = (stopped as? StoppedCaptionsNotice.Cause.Failed)?.soundAlertsStopped == true,
             builtInOffered = builtInWhileWaitingOffer == BuiltInWhileWaiting.Offer.BuiltInOrCellularDownload,
             modelGettingReady = pipeline.waitingModelGettingReady,
             modelJustReady = SystemClock.elapsedRealtime() < modelReadyShownUntil,
@@ -1492,7 +1499,8 @@ class CaptionSession(
 
     private fun stoppedText(phase: PipelinePhase): String {
         val status = PhasePresentation(phase, pipeline.activeEngineKind, interruptedBySystem, pipeline.scheduledRetry, spokenLanguage = chosenSettings().spokenLanguage)
-        return CaptionsStopAnnouncer.stoppedText(status.title, status.detail)
+        val warning = (stoppedCause() as? StoppedCaptionsNotice.Cause.Failed)?.soundAlertsStopped == true
+        return CaptionsStopAnnouncer.stoppedText(status.title, status.withSoundWarning(warning).detail)
     }
 
     private val microphoneOn: Boolean get() = BatteryAdvisor.watches(pipeline.phase, pipeline.soundsOnlyChosen)

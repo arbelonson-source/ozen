@@ -1140,6 +1140,13 @@ class CaptionSessionDeviceTest {
             assertNotNull(withTimeoutOrNull(30_000) { CaptionState.screen.first { it.phase.failure?.engineUnavailability?.kind == EngineUnavailability.Kind.CloudKeyNeeded } })
             assertNotNull("never posted", withTimeoutOrNull(5_000) { while (notices().isEmpty()) delay(100) })
             assertEquals("Captions stopped", notices().single().notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            val body = notices().single().notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+            assertTrue(body.startsWith("Sound alerts stopped"))
+            assertTrue(body.contains("cloud transcription key"))
+            val status = withContext(Dispatchers.Main) { CaptionState.screen.value.status }
+            assertTrue(status.stateDetail.orEmpty().startsWith("Sound alerts stopped"))
+            assertEquals(PhasePresentation.Action.OpenEngineSettings, status.action)
+            assertFalse(withContext(Dispatchers.Main) { session.pipeline.isListeningForSoundsOnly })
             assertTrue("not tried again on coming back", withContext(Dispatchers.Main) { session.retriesOnReturn })
 
             withContext(Dispatchers.Main) { session.appIsActive = true }
@@ -1147,6 +1154,11 @@ class CaptionSessionDeviceTest {
             withContext(Dispatchers.Main) { session.appIsActive = false }
             delay(1_000)
             assertTrue("posted again after she saw it", notices().isEmpty())
+            withContext(Dispatchers.Main) { session.setSoundAlerts(settings.current.value.soundAlerts.copy(isEnabled = false)) }
+            val withoutAlerts = CaptionState.screen.value.status
+            assertEquals(status.title, withoutAlerts.title)
+            assertEquals(status.action, withoutAlerts.action)
+            assertEquals("Sound alerts stopped · " + withoutAlerts.detail, status.detail)
         } finally {
             withContext(Dispatchers.Main) {
                 session.close()
