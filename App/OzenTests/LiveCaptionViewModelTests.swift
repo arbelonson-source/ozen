@@ -27,7 +27,7 @@ struct LiveCaptionViewModelTests {
     }
 
     @Test("backup readiness follows the offered model's tokenizer even after relaunch")
-    func backupNeedsMatchingTokenizer() throws {
+    func backupNeedsMatchingTokenizer() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-backup-\(UUID())")
         defer { try? FileManager.default.removeItem(at: base) }
         let store = WhisperModelStore(downloadBase: base)
@@ -59,6 +59,11 @@ struct LiveCaptionViewModelTests {
         try tokenizer.markPrepared()
         let reopened = LiveCaptionViewModel(settingsStore: settings, pipeline: fakePipeline(), modelStore: store)
         #expect(reopened.backupModelStatus == .ready)
+        store.loadingMarker.begin(variant)
+        let guarded = LiveCaptionViewModel(settingsStore: settings, pipeline: fakePipeline(), modelStore: store)
+        await guarded.launch(pending: .stopCaptions)
+        #expect(guarded.backupModelStatus == .heldAfterCrash)
+        #expect(guarded.phase == .idle)
         try FileManager.default.removeItem(at: folder.appendingPathComponent("tokenizer_config.json"))
         #expect(reopened.backupModelStatus != .ready)
         #expect(reopened.backupOfferMegabytes == 3)
@@ -5161,6 +5166,102 @@ struct LiveCaptionViewModelModelLoadCrashTests {
             embedder: FakeEmbedder()
         )
         return LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, synthesizer: FakeSynthesizer(), modelLoadingMarker: marker)
+    }
+
+    @Test("relaunch waits for a choice even if the phone has no lighter model")
+    func smallestCrashedModelWaits() async throws {
+        let (store, marker) = try makeSaved()
+        var saved = store.load()
+        saved.whisperModelVariant = "tiny"
+        saved.handPickedWhisperVariant = "tiny"
+        try store.save(saved)
+        marker.begin("tiny")
+        let first = launched(store, marker)
+        await first.launch(pending: nil)
+        #expect(first.phase == .idle)
+        #expect(first.visibleModelLoadCrash == "tiny")
+        #expect(first.modelLoadCrashOffer == nil)
+        let second = launched(store, marker)
+        defer { second.pipeline.stop() }
+        await second.launch(pending: nil)
+        #expect(second.phase == .idle)
+        #expect(second.visibleModelLoadCrash == "tiny")
+        await second.retryCrashedModel("tiny")
+        #expect(second.phase.isListening)
+        #expect(second.visibleModelLoadCrash == nil)
+    }
+
+    @Test("choosing the phone while the backup is on hold waits for an explicit retry", arguments: [false, true])
+    func changingToHeldPhoneModel(paused: Bool) async throws {
+        let (store, marker) = try makeSaved()
+        var saved = store.load()
+        saved.engine = .homeServer
+        try store.save(saved)
+        let phone = FakeEngine(kind: .whisperKit)
+        let remote = FakeEngine(kind: .homeServer)
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(),
+            engineFactory: { $0.engine == .whisperKit ? phone : remote },
+            embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled
+        )
+        let model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, modelLoadingMarker: marker)
+        defer { pipeline.stop() }
+        await model.launch(pending: nil)
+        try #require(await eventually { model.phase.isListening })
+        if paused { pipeline.pause() }
+        await model.setEngine(.whisperKit)
+        #expect(model.phase == .idle)
+        #expect(phone.prepareCount == 0)
+        #expect(model.visibleModelLoadCrash == heavy)
+        await model.retryCrashedModel(heavy)
+        #expect(await eventually { model.phase.isListening && pipeline.activeEngineKind == .whisperKit })
+        #expect(phone.prepareCount > 0)
+    }
+
+    @Test("remote captions keep a crashed backup on hold across launch and retry until its own Try again")
+    func backupCrashAcrossLaunches() async throws {
+        for kind in [TranscriptionEngineKind.homeServer, .cloud] {
+            let (store, marker) = try makeSaved()
+            var saved = store.load()
+            saved.engine = kind
+            try store.save(saved)
+            let phone = FakeEngine(kind: .whisperKit)
+            @MainActor func opening(_ remote: FakeEngine) -> LiveCaptionViewModel {
+                let pipeline = CaptionPipeline(
+                    audio: FakeAudioCapturer(),
+                    engineFactory: { $0.engine == .whisperKit ? phone : remote },
+                    embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled
+                )
+                return LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, modelLoadingMarker: marker)
+            }
+            let working = FakeEngine(kind: kind)
+            let first = opening(working)
+            await first.launch(pending: nil)
+            #expect(await eventually { first.phase.isListening && first.pipeline.activeEngineKind == kind })
+            #expect(first.modelLoadCrashOffer == nil)
+            if kind == .cloud { #expect(await working.askPhoneModelCheck() == false) }
+            first.pipeline.stop()
+            marker.setAside()
+
+            let failure: EngineUnavailability.Kind = kind == .cloud ? .cloudKeyNeeded : .homeServerRejected
+            let remote = FakeEngine(kind: kind, availability: .unavailable(failure, "test"))
+            let next = opening(remote)
+            defer { next.pipeline.stop() }
+            await next.launch(pending: nil)
+            #expect(await eventually { !next.pipeline.isRecoveringByItself })
+            #expect(next.phase.failure?.engineUnavailability?.kind == failure)
+            await next.retry()
+            #expect(await eventually { !next.pipeline.isRecoveringByItself })
+            #expect(next.phase.failure?.engineUnavailability?.kind == failure)
+            #expect(phone.prepareCount == 0)
+            #expect(next.visibleModelLoadCrash == heavy)
+            await next.retryCrashedModel("another model")
+            #expect(next.visibleModelLoadCrash == heavy)
+            await next.retryCrashedModel(heavy)
+            #expect(await eventually { next.phase.isListening && next.pipeline.activeEngineKind == .whisperKit })
+            #expect(phone.prepareCount > 0)
+            #expect(!marker.takeAtLaunch(current: heavy))
+        }
     }
 
     @Test("iOS ending the app while the card waits brings the card back at the next launch, not another load of that model")
