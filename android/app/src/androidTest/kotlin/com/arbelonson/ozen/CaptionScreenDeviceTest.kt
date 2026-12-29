@@ -2810,6 +2810,49 @@ class CaptionScreenDeviceTest {
     }
 
     @Test
+    fun aBatteryWarningUpdatedBeforeTheFirstFrameWaitsAndSpeaksOnce() {
+        val clock = compose.mainClock
+        val before = AnnouncementHold.now
+        val readerBefore = ScreenReader.isOn
+        val announceBefore = ScreenReader.announce
+        val spoken = CopyOnWriteArrayList<Pair<Long, String>>()
+        val watch = BatteryWatch(show = CaptionState::battery, warned = {})
+        compose.waitForIdle()
+        clock.autoAdvance = false
+        try {
+            ScreenReader.isOn = { true }
+            ScreenReader.announce = { _, text -> if (text.startsWith("Battery at")) spoken += clock.currentTime to text }
+            AnnouncementHold.now = { clock.currentTime }
+            AnnouncementHold.heldUntil = 0L
+            AnnouncementHold.holdFor(3_000)
+            val holdEnds = AnnouncementHold.heldUntil
+            compose.runOnUiThread {
+                // Both readings reach the live screen before Compose can draw either one.
+                watch.reading(0.10f, pluggedIn = false, listening = true)
+                watch.reading(0.09f, pluggedIn = false, listening = true)
+            }
+            clock.advanceTimeBy(2_500)
+            compose.onNodeWithText("Battery at 9%").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            assertTrue(spoken.isEmpty())
+            clock.advanceTimeBy(1_000)
+            assertEquals(1, spoken.size)
+            assertTrue(spoken.single().first >= holdEnds)
+            assertTrue(spoken.single().second.startsWith("Battery at 9%"))
+
+            compose.runOnUiThread { watch.reading(0.08f, pluggedIn = false, listening = true) }
+            clock.advanceTimeBy(10_000)
+            compose.onNodeWithText("Battery at 8%").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            assertEquals(1, spoken.size)
+        } finally {
+            ScreenReader.isOn = readerBefore
+            ScreenReader.announce = announceBefore
+            AnnouncementHold.now = before
+            AnnouncementHold.heldUntil = 0L
+            clock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun aLowBatteryShowsABannerThatSaysHowUrgentItIsAndGoesWithItsCloseButton() {
         try {
             compose.runOnUiThread {
@@ -2829,6 +2872,9 @@ class CaptionScreenDeviceTest {
             compose.onNodeWithText("Battery at 9%").assertExists()
             compose.onNodeWithText("The phone might shut down mid-conversation. Plug in a charger.").assertExists()
             compose.onNodeWithText("Consider plugging in a charger.").assertDoesNotExist()
+
+            compose.runOnUiThread { CaptionState.battery(BatteryWarning.Critical(5), announce = false) }
+            compose.onNodeWithText("Battery at 5%").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         } finally {
             compose.runOnUiThread { CaptionState.clear() }
         }

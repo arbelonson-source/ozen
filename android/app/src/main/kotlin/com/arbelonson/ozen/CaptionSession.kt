@@ -1574,7 +1574,7 @@ class CaptionSession(
         }
     }
 
-    fun dismissBatteryWarning() = CaptionState.battery(null)
+    fun dismissBatteryWarning() = batteryWatch.dismiss()
 
     /**
      * Finished lines reach TalkBack (speech or a braille display) by

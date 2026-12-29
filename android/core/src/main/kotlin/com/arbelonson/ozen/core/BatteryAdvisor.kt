@@ -45,24 +45,24 @@ class BatteryAdvisor(
 ) {
     private var warnedLow = false
     private var warnedCritical = false
+    var current: BatteryWarning? = null
+        private set
 
     fun update(level: Float?, isPluggedIn: Boolean): BatteryWarning? {
+        current = null
         if (level == null || level < 0) return null
         if (level > lowThreshold + rearmMargin) warnedLow = false
         if (level > criticalThreshold + rearmMargin) warnedCritical = false
-        if (isPluggedIn) return null
+        val critical = level <= criticalThreshold
+        if (isPluggedIn || (!critical && level > lowThreshold)) return null
 
         val percent = (level * 100).roundToInt()
-        if (level <= criticalThreshold && !warnedCritical) {
-            warnedCritical = true
-            warnedLow = true
-            return BatteryWarning.Critical(percent)
-        }
-        if (level <= lowThreshold && !warnedLow) {
-            warnedLow = true
-            return BatteryWarning.Low(percent)
-        }
-        return null
+        current = if (critical) BatteryWarning.Critical(percent) else BatteryWarning.Low(percent)
+        val alreadyWarned = if (critical) warnedCritical else warnedLow
+        if (alreadyWarned) return null
+        if (critical) warnedCritical = true
+        warnedLow = true
+        return current
     }
 
     companion object {
