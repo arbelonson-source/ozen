@@ -506,9 +506,10 @@ struct CaptionPipelineHomeLossTests {
         #expect(matches)
     }
 
-    @Test("Clear while the phone sets up decoding cancels the selected replay before the first read",
-          arguments: [true, false])
-    func clearDuringDecodeProgressSetup(clear: Bool) async throws {
+    enum ReplayEdit: CaseIterable { case keep, clear, deleteReader }
+
+    @Test("Live audio survives a change to the replay during decoder setup", arguments: ReplayEdit.allCases)
+    func clearDuringDecodeProgressSetup(edit: ReplayEdit) async throws {
         let (pipeline, audio, home, phone) = rig()
         defer { pipeline.stop() }
         await listen(pipeline, audio, home)
@@ -518,12 +519,16 @@ struct CaptionPipelineHomeLossTests {
         let gate = PrepareGate()
         phone.reportsDecoding = true
         phone.decodeProgressGate = gate
+        if edit == .deleteReader {
+            pipeline.setSpeakerProfiles([SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)])
+        }
         home.endStream(throwing: EngineUnavailability(kind: .homeServerUnreachable, detail: "gone"))
         // With no early mic chunks, the first suspension in startingAudio
         // is setDecodeProgress. Clear cannot rely on the sample count changing.
         #expect(await eventually { pipeline.isCoveringForCloud && pipeline.phase == .startingAudio })
         #expect(phone.samplesSeen.isEmpty)
-        if clear { pipeline.clearTranscript() }
+        if edit == .clear { pipeline.clearTranscript() }
+        if edit == .deleteReader { pipeline.setSpeakerProfiles([]) }
         let guest = [Float](repeating: -0.5, count: 24_000)
         audio.push(guest)
         #expect(await eventually { pipeline.recentAudioSamples.last == -0.5 })
@@ -533,7 +538,8 @@ struct CaptionPipelineHomeLossTests {
         let live = [Float](repeating: 0.75, count: 1_600)
         audio.push(live)
         try #require(await eventually { phone.samplesSeen.last == 0.75 })
-        let expected = (clear ? [] : home.samplesSeen) + guest + live
+        // The replay is guest audio captured before the reader was added.
+        let expected = (edit == .clear ? [] : home.samplesSeen) + guest + live
         let heard = phone.samplesSeen
         #expect(heard.count == expected.count)
         let matches = heard.elementsEqual(expected)

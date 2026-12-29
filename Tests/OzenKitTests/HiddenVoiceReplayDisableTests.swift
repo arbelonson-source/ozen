@@ -3,10 +3,11 @@ import Testing
 @testable import OzenKit
 
 @MainActor
-@Suite("Turning off the last hidden voice before a replay")
+@Suite("Turning off a hidden voice before a replay")
 struct HiddenVoiceReplayDisableTests {
     enum Edit: CaseIterable, Sendable {
         case beforeLoss, afterGuest, duringSetup, beforeRead, reassigned, earlyReassignment, sameWords
+        case deleteOneReader, unhideOneReader
     }
 
     @Test("The backup gets the guest but cannot caption the reader under a new ID", arguments: Edit.allCases)
@@ -22,6 +23,9 @@ struct HiddenVoiceReplayDisableTests {
         var settings = AppSettings.default
         settings.engine = .homeServer
         settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        if edit == .deleteOneReader || edit == .unhideOneReader {
+            settings.speakerProfiles.append(SpeakerProfile(name: "Second", embedding: [0, 0, 1], hidden: true))
+        }
         settings.keywordAlerts = [KeywordAlert(phrase: "Avi")]
         var shown: [String] = []
         var alerts: [String] = []
@@ -49,7 +53,11 @@ struct HiddenVoiceReplayDisableTests {
             pipeline.commitStaleSegments()
         }
         try #require(shown.isEmpty && alerts.isEmpty)
-        settings.speakerProfiles[0].hidden = false
+        if edit == .deleteOneReader {
+            settings.speakerProfiles.removeFirst()
+        } else {
+            settings.speakerProfiles[0].hidden = false
+        }
         let guest = [Float](repeating: -0.5, count: 24_000)
         if edit != .beforeLoss && edit != .sameWords {
             audio.push(guest)
