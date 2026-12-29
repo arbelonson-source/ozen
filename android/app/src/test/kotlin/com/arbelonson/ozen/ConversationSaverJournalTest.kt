@@ -165,6 +165,35 @@ class ConversationSaverJournalTest {
     }
 
     @Test
+    fun `another deletion cannot extend an older cleanup to the new deletion time`() {
+        val gone = conversation(clock - 500)
+        conversation(clock - 400)
+        val id = UUID.randomUUID()
+        pending.writeText("""[{"stem":"$id","start":${clock - 300}}]""")
+        journal.append("  line (held, conversation $id): tagged", clock - 280)
+        markProblem(clock - 250, "later")
+        saver.delete(gone)
+        assertNull(store.load(gone))
+        assertEquals(listOf("  line (1): later"), lines().filter { it.startsWith("  line") })
+    }
+
+    @Test
+    fun `legacy retry keeps marks with no owner when two starts round to the same hundredth`() {
+        val kept = conversation(clock - 300 + 0.001)
+        conversation(clock - 100)
+        val deleted = UUID.randomUUID()
+        pending.writeText("""[{"stem":"$deleted","start":${clock - 300}}]""")
+        markProblem(clock - 250, "ambiguous")
+        journal.append("  line (held, conversation $deleted): identified", clock - 240)
+        journal.append("  line (held, conversation $kept): neighbour", clock - 230)
+        retryAfterReopening()
+        assertEquals(
+            listOf("  line (1): ambiguous", "  line (held, conversation $kept): neighbour"),
+            lines().filter { it.startsWith("  line") },
+        )
+    }
+
+    @Test
     fun foreverBoundsAnOlderExpiryAtTheNextSavedHundredth() = olderExpiry(true)
 
     @Test
