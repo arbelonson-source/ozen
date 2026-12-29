@@ -1291,11 +1291,12 @@ struct SettingsView: View {
                     openNotificationSettingsButton
                 }
             }
-            if viewModel.notifyWhenInBackground && !notificationsBlocked && notificationReach == .quiet {
+            if viewModel.notifyWhenInBackground, !notificationsBlocked, let notificationReach, notificationReach.limitedDelivery {
+                let warning = AwayAlertsNotice.detail(for: notificationReach)
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(NotificationReachText.quiet, systemImage: "bell.badge.slash")
+                    Label(warning, systemImage: "bell.badge.slash")
                         .foregroundStyle(.readable(.orange))
-                        .announcing(NotificationReachText.quiet, whenTurningTrue: notificationReach == .quiet, alsoWhenFirstShown: true)
+                        .announcingEachChange(of: warning, alsoWhenFirstShown: true)
                     openNotificationSettingsButton
                 }
             }

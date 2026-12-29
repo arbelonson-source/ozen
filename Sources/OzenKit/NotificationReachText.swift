@@ -22,6 +22,10 @@ public enum NotificationReachText {
         )
     }
 
+    public static var hiddenWhenLocked: String {
+        tr("בהגדרות הטלפון, ההתראות של אוזן לא מוצגות במסך הנעילה, ולכן כשהטלפון נעול לא תראו אותן.", "In the phone’s settings, Ozen’s notifications are hidden on the Lock Screen, so you won’t see them while the phone is locked.")
+    }
+
     public static var quiet: String {
         tr(
             "ההתראות של אוזן מגיעות בשקט, בלי צליל ורטט, ולכן קל לפספס התראה כשהמסך כבוי.",
@@ -35,6 +39,9 @@ public enum NotificationReachText {
         case .off?: return tr("כבויות בהגדרות של iOS", "Turned off in iOS Settings")
         case .hidden?:
             let status = tr("מאושרות, אבל לא מוצגות במסך הנעילה ובבאנרים", "Allowed, but not shown on the lock screen or as banners")
+            return working ? status : status + " · " + failed
+        case .unlockedOnly?, .quietUnlockedOnly?:
+            let status = reach == .quietUnlockedOnly ? hiddenWhenLocked + " " + quiet : hiddenWhenLocked
             return working ? status : status + " · " + failed
         case .provisional?, .quiet?:
             let status = reach == .provisional ? provisional : tr("מאושרות, אבל מגיעות בשקט", "Allowed, but arrive quietly")

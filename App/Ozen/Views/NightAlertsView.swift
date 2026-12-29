@@ -31,7 +31,7 @@ struct NightAlertsView: View {
         case .off:
             tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off.")
         case .hiddenWhenLocked:
-            tr("בהגדרות הטלפון, ההתראות של אוזן לא מוצגות במסך הנעילה, ולכן כשהטלפון נעול לא תראו אותן.", "In the phone’s settings, Ozen’s notifications are hidden on the Lock Screen, so you won’t see them while the phone is locked.")
+            NotificationReachText.hiddenWhenLocked
         case .quiet:
             NotificationReachText.quiet
         case .provisional:
