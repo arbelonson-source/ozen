@@ -794,6 +794,19 @@ struct LiveCaptionViewModelTests {
         #expect(store.load().speakerProfiles.isEmpty)
     }
 
+    @Test("A saved speaker can be added from an Ogg Opus voice note")
+    func enrollFromOpusVoiceNote() async throws {
+        let url = try SpeakerFixtureLoading.url(named: "voice-note.opus")
+        let store = temporaryStore()
+        let viewModel = LiveCaptionViewModel(settingsStore: store, pipeline: fakePipeline())
+
+        let result = await viewModel.enroll(recordings: [url])
+
+        #expect(result.unusable.isEmpty)
+        #expect(result.added == ["voice-note": 1])
+        #expect(store.load().speakerProfiles.map(\.name) == ["voice-note"])
+    }
+
     @Test("recordings opened from Files become one voice print each, under the name in the file name")
     func enrollFromRecordings() async {
         let store = temporaryStore()
