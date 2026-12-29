@@ -56,6 +56,20 @@ class HistoryDaysTest {
     }
 
     @Test
+    fun searchKeepsDirectHitsInOrderWhenOneDateAppearsThreeTimes() {
+        val late = mondayNoonUTC + 11.5 * 3_600
+        val hits = listOf(0, 0, 3_600, 0, 3_600, 0).mapIndexed { index, offset ->
+            summary(late - index * 300).copy(utcOffsetSeconds = offset)
+        }
+        val days = HistoryDays.grouped(hits, now = late, preserveOrder = true) { 0 }
+        assertEquals(hits, days.flatMap { it.sessions })
+        assertEquals(listOf(2, 1, 1, 1, 1), days.map { it.sessions.size })
+        assertEquals(days.size, days.map { it.id }.distinct().size)
+        val ordinary = HistoryDays.grouped(hits, now = late) { 0 }
+        assertEquals(listOf(4, 2), ordinary.map { it.sessions.size })
+    }
+
+    @Test
     fun `each conversation's day is taken at its own offset from UTC, so a clock change doesn't move it`() {
         val yesterdayLate = summary(mondayNoonUTC - 14 * 3_600 - 1_800)
         val days = Localization.withLanguage(UILanguage.Hebrew) {

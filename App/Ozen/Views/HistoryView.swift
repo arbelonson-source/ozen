@@ -342,7 +342,10 @@ struct HistoryView: View {
     }
 
     private var sessionDays: [HistoryDay] {
-        HistoryDays.grouped(filteredSessions, now: Date().timeIntervalSince1970, utcOffsetSeconds: HistoryDays.localOffset)
+        HistoryDays.grouped(
+            filteredSessions, now: Date().timeIntervalSince1970,
+            preservingOrder: !search.query.isEmpty, utcOffsetSeconds: HistoryDays.localOffset
+        )
     }
 
     private func sessionLink(_ session: TranscriptSessionSummary, showsDate: Bool = false) -> some View {

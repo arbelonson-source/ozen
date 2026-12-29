@@ -328,6 +328,44 @@ struct TranscriptHistoryTests {
         #expect(store.search("למחר").count == 1)
     }
 
+    @Test("shortening a Hebrew name never matches the middle or end of another word")
+    func searchLimitsShortenedNames() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let unrelated = segment(text: "לילה, הרים ודברים")
+        let name = segment(text: "מחר", speakerName: "מרים")
+        let visit = record(startedAt: 100, segments: [unrelated, name])
+        try store.save(visit)
+        try store.save(record(startedAt: 200, segments: [unrelated]))
+
+        #expect(store.search("הילה").isEmpty)
+        #expect(store.search("מרים").map(\.id) == [visit.id])
+        #expect(store.search("מרים").first?.preview == "מרים")
+        #expect(TranscriptHistoryStore.matchingSegmentIDs(in: visit, query: "מרים") == [name.id])
+        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: visit, query: "מרים") == name.id)
+        #expect(store.search("דבר").count == 2)
+    }
+
+    @Test("typed words rank ahead of a bare stem on the first search and with cached search text")
+    func searchRanksTypedNamesFirst() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let older = record(startedAt: 100, segments: [segment(text: "שלמה הגיע")])
+        let newer = record(startedAt: 86_500, segments: [segment(text: "הגיע שלמה")])
+        let fallback = record(startedAt: 86_600, segments: [segment(text: "למה הגיע?")])
+        for saved in [older, newer, fallback] { try store.save(saved, updateSearchCaches: false) }
+
+        for _ in 0..<2 {
+            let hits = store.search("שלמה הגיע")
+            #expect(hits.map(\.id) == [newer.id, older.id, fallback.id])
+            let days = HistoryDays.grouped(hits, now: 86_700, preservingOrder: true) { _ in 0 }
+            #expect(days.flatMap(\.sessions).map(\.id) == hits.map(\.id))
+            #expect(Set(days.map(\.id)).count == 3)
+        }
+    }
+
     @Test("a word finds its plural and its 'of' form, and a plural finds the word, though the ending changes")
     func searchFindsNumberForms() throws {
         let dir = makeTempDirectory()

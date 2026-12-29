@@ -1274,6 +1274,9 @@ public struct TranscriptHistoryStore: Sendable {
     /// "sha'alti", I asked). A word of two letters is left as it is.
     struct SearchWord {
         let forms: [String]
+        let asTyped: String
+        private let shortened: [String]
+        var hasVariants: Bool { forms.count > 1 || !shortened.isEmpty }
 
         /// Longest first, so a two-letter stack is tried whole before its
         /// first letter alone is tried on top of it.
@@ -1283,12 +1286,18 @@ public struct TranscriptHistoryStore: Sendable {
         ]
 
         init(_ word: String) {
-            var forms = [word]
+            asTyped = word
+            forms = Self.expanded([word])
+            var stems: [String] = []
             for prefix in Self.attachedPrefixes where word.hasPrefix(prefix) {
                 let stem = String(word.dropFirst(prefix.count))
-                guard stem.count >= 3, !forms.contains(stem) else { continue }
-                forms.append(stem)
+                if stem.count >= 3 { stems.append(stem) }
             }
+            shortened = Self.expanded(stems)
+        }
+
+        private static func expanded(_ words: [String]) -> [String] {
+            var forms = words
             for form in forms {
                 for other in Self.lastLetterForms(of: form) where !forms.contains(other) {
                     forms.append(other)
@@ -1299,7 +1308,7 @@ public struct TranscriptHistoryStore: Sendable {
                     forms.append(other)
                 }
             }
-            self.forms = forms
+            return forms
         }
 
         /// The word with its last letter in the other form: a name that ends
@@ -1342,7 +1351,18 @@ public struct TranscriptHistoryStore: Sendable {
         }
 
         func found(in text: String) -> Bool {
-            forms.contains(where: text.contains)
+            if forms.contains(where: text.contains) { return true }
+            guard shortened.contains(where: text.contains) else { return false }
+            // A name may start with what looks like a prefix. Match a shortened
+            // form as a whole word. Longer stems also allow a different prefix
+            // on the saved word, as in "the doctor" and "to the doctor".
+            return text.split(whereSeparator: \.isWhitespace).contains { token in
+                shortened.contains { stem in
+                    if token == stem { return true }
+                    guard stem.count >= 4, token.hasSuffix(stem) else { return false }
+                    return Self.attachedPrefixes.contains(String(token.dropLast(stem.count)))
+                }
+            }
         }
     }
 
@@ -1468,36 +1488,38 @@ public struct TranscriptHistoryStore: Sendable {
         let words = Self.searchWords(query)
         guard !words.isEmpty else { return listSummaries() }
 
+        let expanded = words.filter(\.hasVariants)
+        typealias Hit = (summary: TranscriptSessionSummary, asTyped: Bool)
+        func hit(_ summary: TranscriptSessionSummary, in prepared: PreparedSearch) -> Hit {
+            var result = summary
+            if let snippet = Self.matchingSnippet(for: words, in: prepared) {
+                result.preview = snippet.text
+                result.languageCode = snippet.languageCode
+            }
+            return (result, expanded.allSatisfy { prepared.words.contains($0.asTyped) })
+        }
+
         return recordFiles()
-            .compactMap { url -> TranscriptSessionSummary? in
+            .compactMap { url -> Hit? in
                 // Fast path: the conversation's prepared search text says
                 // no, or says yes and its summary is ready.
                 if let prepared = cachedSearchText(forRecordFile: url).flatMap(Self.preparedSearch) {
                     guard words.allSatisfy({ $0.found(in: prepared.words) }) else { return nil }
-                    if var summary = cachedSummary(forRecordFile: url) {
-                        if let snippet = Self.matchingSnippet(for: words, in: prepared) {
-                            summary.preview = snippet.text
-                            summary.languageCode = snippet.languageCode
-                        }
-                        return summary
-                    }
+                    if let summary = cachedSummary(forRecordFile: url) { return hit(summary, in: prepared) }
                 }
                 // Slow path, once per conversation: read it whole and write
                 // the files that make the next search fast.
                 let read = Self.modificationDate(of: url)
                 guard let record = decodeRecord(at: url) else { return nil }
-                var summary = TranscriptSessionSummary(summarizing: record)
+                let summary = TranscriptSessionSummary(summarizing: record)
                 let text = Self.searchableText(of: record)
                 writeSummary(summary, forRecordFile: url, recordModifiedAt: read)
                 writeSearchText(text, forRecordFile: url, recordModifiedAt: read)
                 guard let prepared = Self.preparedSearch(text), words.allSatisfy({ $0.found(in: prepared.words) }) else { return nil }
-                if let snippet = Self.matchingSnippet(for: words, in: prepared) {
-                    summary.preview = snippet.text
-                    summary.languageCode = snippet.languageCode
-                }
-                return summary
+                return hit(summary, in: prepared)
             }
-            .sorted { $0.startedAt > $1.startedAt }
+            .sorted { $0.asTyped == $1.asTyped ? $0.summary.startedAt > $1.summary.startedAt : $0.asTyped }
+            .map { $0.summary }
     }
 
     /// The first line (see `searchableText`) that holds every word of

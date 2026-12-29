@@ -475,6 +475,8 @@ data class TranscriptSessionSummary(
     val languageCode: String? = null,
     /** See [TranscriptSessionRecord.utcOffsetSeconds]. */
     val utcOffsetSeconds: Int? = null,
+    /** Only on search results, never written to the summary cache. */
+    internal val searchFallback: Boolean = false,
 ) {
     /**
      * Up to the last line when the conversation was never closed: the
@@ -1203,6 +1205,15 @@ class TranscriptHistoryStore(
         val words = searchWords(query)
         if (words.isEmpty()) return listSummaries()
 
+        fun result(summary: TranscriptSessionSummary, prepared: PreparedSearch): TranscriptSessionSummary {
+            val snippet = matchingSnippet(words, prepared)
+            return summary.copy(
+                preview = snippet?.text ?: summary.preview,
+                languageCode = if (snippet == null) summary.languageCode else snippet.languageCode,
+                searchFallback = words.any { it.needsVariant(prepared.words) },
+            )
+        }
+
         return recordFiles()
             .mapNotNull { file ->
                 // Fast path: the conversation's prepared search text says
@@ -1211,10 +1222,7 @@ class TranscriptHistoryStore(
                 if (prepared != null) {
                     if (!words.all { it.found(prepared.words) }) return@mapNotNull null
                     val cached = cachedSummary(file)
-                    if (cached != null) {
-                        val snippet = matchingSnippet(words, prepared)
-                        return@mapNotNull if (snippet != null) cached.copy(preview = snippet.text, languageCode = snippet.languageCode) else cached
-                    }
+                    if (cached != null) return@mapNotNull result(cached, prepared)
                 }
                 // Slow path, once per conversation: read it whole and write
                 // the files that make the next search fast.
@@ -1226,10 +1234,9 @@ class TranscriptHistoryStore(
                 writeSearchText(text, file, read)
                 val made = preparedSearch(text) ?: return@mapNotNull null
                 if (!words.all { it.found(made.words) }) return@mapNotNull null
-                val snippet = matchingSnippet(words, made)
-                if (snippet != null) summary.copy(preview = snippet.text, languageCode = snippet.languageCode) else summary
+                result(summary, made)
             }
-            .sortedByDescending { it.startedAt }
+            .sortedWith(compareBy<TranscriptSessionSummary> { it.searchFallback }.thenByDescending { it.startedAt })
     }
 
     /**
@@ -1585,7 +1592,10 @@ class TranscriptHistoryStore(
      * for with that prefix stripped, so "la-rofe" or "ve-ha-rofe" (typed
      * with the prefix, as people naturally do) also finds a bare "rofe".
      * Only stripped when three letters or more remain underneath, so a
-     * short name is not cut down to something found everywhere.
+     * short name is not cut down to something found everywhere. Unlike
+     * the typed word, a stripped Hebrew form must fill a word. Only a
+     * longer stem can take another prefix, since three letters after a
+     * common prefix can just as easily belong to an unrelated word.
      *
      * Each of those is also looked for with the other number's ending,
      * which changes the word's last letter so "contains" can't reach it:
@@ -1600,29 +1610,53 @@ class TranscriptHistoryStore(
      */
     internal class SearchWord(word: String) {
         val forms: List<String>
+        private val stripped = HashSet<String>()
 
         init {
-            val collected = arrayListOf(word)
+            val collected = variants(word)
             for (prefix in attachedPrefixes) {
                 if (!word.startsWith(prefix)) continue
                 val stem = word.substring(prefix.length)
-                if (historyGraphemes(stem).size < 3 || stem in collected) continue
-                collected.add(stem)
-            }
-            for (form in ArrayList(collected)) {
-                for (other in lastLetterForms(form)) {
-                    if (other !in collected) collected.add(other)
-                }
-            }
-            for (form in ArrayList(collected)) {
-                for (other in numberForms(form)) {
-                    if (other !in collected) collected.add(other)
+                if (historyGraphemes(stem).size < 3) continue
+                for (form in variants(stem)) {
+                    if (form in collected) continue
+                    collected.add(form)
+                    stripped.add(form)
                 }
             }
             forms = collected
         }
 
-        fun found(text: String): Boolean = forms.any { text.contains(it) }
+        private fun variants(word: String): MutableList<String> {
+            val result = arrayListOf(word)
+            result.addAll(lastLetterForms(word))
+            for (form in result.toList()) {
+                for (other in numberForms(form)) if (other !in result) result.add(other)
+            }
+            return result
+        }
+
+        fun needsVariant(text: String) = forms.size > 1 && !text.contains(forms.first())
+
+        fun found(text: String): Boolean = forms.any { form ->
+            if (form in stripped) wholeWord(text, form) else text.contains(form)
+        }
+
+        private fun wholeWord(text: String, form: String): Boolean {
+            fun boundary(index: Int) = index !in text.indices || isSearchWhitespace(text[index].code)
+            var start = text.indexOf(form)
+            while (start >= 0) {
+                if (boundary(start + form.length)) {
+                    if (boundary(start - 1)) return true
+                    if (form.length > 3 && attachedPrefixes.any { prefix ->
+                            val from = start - prefix.length
+                            from >= 0 && boundary(from - 1) && text.startsWith(prefix, from)
+                        }) return true
+                }
+                start = text.indexOf(form, start + 1)
+            }
+            return false
+        }
 
         companion object {
             /**
