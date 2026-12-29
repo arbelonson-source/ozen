@@ -1554,7 +1554,7 @@ class CaptionSession(
         return CaptionsStopAnnouncer.stoppedText(status.title, status.withSoundWarning(warning).detail)
     }
 
-    private val microphoneOn: Boolean get() = BatteryAdvisor.watches(pipeline.phase, pipeline.soundsOnlyChosen, pipeline.phase.isListening || microphoneGranted())
+    private val microphoneOn: Boolean get() = BatteryAdvisor.watches(pipeline.phase, pipeline.soundsOnlyChosen) && (pipeline.phase.isListening || microphoneGranted())
 
     private fun readBattery(intent: Intent) {
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
