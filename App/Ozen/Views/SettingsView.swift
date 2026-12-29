@@ -981,7 +981,7 @@ struct SettingsView: View {
     }
 
     private var hasUnsavedCloudKey: Bool {
-        !cloudKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        CloudKeyCheck.cleanedKey(cloudKeyDraft) != nil
     }
 
     /// A key pasted but not saved with Return or the button can't be kept
@@ -1024,8 +1024,7 @@ struct SettingsView: View {
     }
 
     private func saveCloudKey() -> Bool {
-        let key = cloudKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return false }
+        guard let key = CloudKeyCheck.cleanedKey(cloudKeyDraft) else { return false }
         let saved = CloudKeyStore.save(key, for: viewModel.settings.cloudProvider)
         cloudKeySaveFailed = !saved
         guard saved else { return false }

@@ -349,7 +349,7 @@ fun SettingsScreen(
     // Settings closed: she believed the cloud was set up. She is asked first.
     var askingBeforeClosing by rememberSaveable { mutableStateOf(false) }
     val close: () -> Unit = {
-        if (cloudKeyDraft.value.isNotBlank() && !engineSettings.cloudSoundAcknowledged()) askingBeforeClosing = true else finishClosing(true)
+        if (CloudKeyCheck.cleanedKey(cloudKeyDraft.value) != null && !engineSettings.cloudSoundAcknowledged()) askingBeforeClosing = true else finishClosing(true)
     }
     if (askingBeforeClosing) {
         CloudConsentDialog(
@@ -955,6 +955,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
     val keyCheck by engineSettings.cloudKeyCheck.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var draft by keyDraft
+    fun hasDraft() = CloudKeyCheck.cleanedKey(draft) != null
     var saveFailed by remember(service) { mutableStateOf(false) }
     val deleteFailedFor by engineSettings.cloudKeyDeleteFailed.collectAsStateWithLifecycle()
     val keyRow = CredentialRowState(service in keysHeld, service in deleteFailedFor)
@@ -964,7 +965,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
     val openExternal = rememberOpenExternal()
     LaunchedEffect(service) { engineSettings.checkSavedKeyIfUnchecked() }
     val saveNow = {
-        if (draft.isNotBlank()) {
+        if (hasDraft()) {
             val typed = draft
             scope.launch {
                 val saved = engineSettings.saveCloudKey(typed)
@@ -974,7 +975,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
         }
     }
     val save = {
-        if (draft.isNotBlank()) {
+        if (hasDraft()) {
             if (current.cloudProvider in current.cloudSoundAcknowledged) saveNow() else askingConsent = true
         }
     }
@@ -1028,7 +1029,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
                     keyboardActions = KeyboardActions(onDone = { save() }),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (draft.isNotBlank()) PrimaryButton(tr("שמירת המפתח", "Save key"), onClick = save, modifier = Modifier.fillMaxWidth())
+                if (hasDraft()) PrimaryButton(tr("שמירת המפתח", "Save key"), onClick = save, modifier = Modifier.fillMaxWidth())
                 if (saveFailed) Warning(tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again."))
                 keyCheck?.takeIf { keyRow.showSaved && !refused }?.let { KeyCheckLine(it) }
                 if (keyRow.showDelete) {

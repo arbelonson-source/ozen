@@ -871,6 +871,26 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun pastingOnlyDirectionMarksDoesNotAskForConsentOnDoneOrClose() {
+        val service = CloudProvider.Deepgram
+        app.settings.change { it.cloudSoundAcknowledged = emptySet() }
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
+        compose.onNodeWithText(service.displayName).performScrollTo().performClick()
+        val field = compose.onNodeWithText("Paste your " + service.displayName + " key here")
+        field.performScrollTo().performTextInput("\u2067 \u200F\u2069")
+        compose.onNodeWithText("Save key").assertDoesNotExist()
+        field.performImeAction()
+        compose.onNodeWithText("Send the audio to " + service.displayName + "?").assertDoesNotExist()
+        compose.onNodeWithText("Close").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Close").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("Send the audio to " + service.displayName + "?").assertDoesNotExist()
+        compose.onNodeWithText("The key wasn’t saved. Try again.").assertDoesNotExist()
+        assertTrue(app.settings.current.value.cloudSoundAcknowledged.isEmpty())
+        assertFalse(app.cloudKeys.hasKey(service))
+    }
+
+    @Test
     fun aKeyTypedForAServiceNeverAgreedToIsNotSavedWhenSettingsCloseAndNothingIsSent() {
         app.settings.change { it.cloudSoundAcknowledged = emptySet() }
         compose.onNodeWithText("Settings").performClick()

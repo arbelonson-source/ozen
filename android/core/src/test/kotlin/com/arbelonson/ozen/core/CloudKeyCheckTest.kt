@@ -24,6 +24,22 @@ class CloudKeyCheckTest {
         }
     }
 
+    @Test
+    fun `a pasted key keeps its contents but loses direction marks before the check`() = runBlocking<Unit> {
+        for (service in CloudProvider.entries) {
+            val http = FakeCloudHTTP(keyChecks = listOf(status(401)))
+            CloudKeyCheck.result(service, "\u2067 \tTe\u200Bst+\u2060\uFEFF9/\u200F_-\u061C.=\u202A~:Z\u202C \n\u2069", http)
+            assertTrue(http.requests == listOf(service.keyCheckRequest("Test+9/_-.=~:Z")))
+        }
+    }
+
+    @Test
+    fun `a key with only direction marks and whitespace makes no request`() = runBlocking<Unit> {
+        val http = FakeCloudHTTP(keyChecks = listOf(status(200)))
+        assertEquals(CloudKeyCheck.Rejected, CloudKeyCheck.result(CloudProvider.entries.first(), "\u200F \u200B\u2060\uDB40\uDC01\uFEFF\u2066\u2069", http))
+        assertTrue(http.requests.isEmpty())
+    }
+
     private fun check(provider: CloudProvider, answer: FakeCloudHTTP.Answer): CloudKeyCheck =
         runBlocking { CloudKeyCheck.result(provider, "fake-key", FakeCloudHTTP(keyChecks = listOf(answer))) }
 
