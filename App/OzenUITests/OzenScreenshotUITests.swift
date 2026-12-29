@@ -1587,9 +1587,11 @@ final class OzenScreenshotUITests: XCTestCase {
 
     func testCaptionControlsKeepTheirPlacesDuringAReply() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", "english", "-uiTestPaused"]
+        app.launchArguments = ["-uiTestScreenshots", "english", "-uiTestPaused",
+                               "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
         app.launch()
-        let controls = ["micPickerButton", "typeToSpeakButton", "clearButton", "settingsButton"]
+        let replyID = "typeToSpeakButton"
+        let controls = ["micPickerButton", replyID, "clearButton", "settingsButton"]
             .map { app.descendants(matching: .any)[$0] }
         let say = controls[1]
         XCTAssertTrue(say.waitForExistence(timeout: 15))
@@ -1612,7 +1614,8 @@ final class OzenScreenshotUITests: XCTestCase {
         field.typeText(String(repeating: "Please give me a moment to read the rest of your message. ", count: 4))
         app.buttons["Play"].tap()
         barControl(app, named: "Close").tap()
-        let stop = app.buttons.matching(NSPredicate(format: "label == %@", "Stop speaking")).firstMatch
+        let stop = app.buttons.matching(identifier: replyID)
+            .matching(NSPredicate(format: "label == %@", "Stop speaking")).firstMatch
         XCTAssertTrue(stop.waitForExistence(timeout: 5))
         XCTAssertEqual(controls.map(\.frame), before)
         capture(app, name: "reply-controls-speaking")
