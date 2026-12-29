@@ -2971,13 +2971,11 @@ public final class LiveCaptionViewModel {
             heardItAll = fraction >= 1
             onProgress(fraction)
         }
-        // Stopped midway: the part recorded isn't kept as the voice. Once
-        // the whole of it is in, closing the screen keeps it, as on
-        // Android: Cancel while the voiceprint was being made threw away
-        // a finished recording.
-        guard heardItAll || !Task.isCancelled else { return false }
-        guard let embedding = await pipeline.embeddingInBackground(forEnrollmentSamples: samples),
-              heardItAll || !Task.isCancelled
+        // A stalled microphone can end the stream without cancelling the task.
+        // Once the full sample arrived, closing the screen during processing
+        // still keeps the finished recording.
+        guard heardItAll,
+              let embedding = await pipeline.embeddingInBackground(forEnrollmentSamples: samples)
         else { return false }
         return saveRecording(name: name, embedding: embedding, original: original) != nil
     }
