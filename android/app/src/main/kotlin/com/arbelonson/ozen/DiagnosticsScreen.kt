@@ -67,6 +67,7 @@ import com.arbelonson.ozen.ui.SettingsGroup
 import com.arbelonson.ozen.ui.SettingsGroupScope
 import com.arbelonson.ozen.ui.TonalButton
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.roundToInt
@@ -113,13 +114,19 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val report = suspend { DiagnosticsReport.text(source.diagnostics(withContext(Dispatchers.IO) { source.readJournal() })) }
     // A write the person asked for is finished even if the screen closes first.
+    var deleteFailed by rememberSaveable { mutableStateOf(false) }
     val change = { write: () -> Unit ->
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable + Dispatchers.IO) { write() }
+            try {
+                withContext(NonCancellable + Dispatchers.IO) { write() }
+            } catch (_: IOException) {
+                deleteFailed = true
+            }
             reread += 1
         }
         Unit
     }
+    if (deleteFailed) DeletionFailed(onClose = { deleteFailed = false })
     val context = LocalContext.current
     val stats = now.stats
     SettingsPageFrame(tr("אבחון", "Diagnostics"), onClose = onClose, closeLabel = tr("חזרה", "Back")) {

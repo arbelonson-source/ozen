@@ -435,6 +435,37 @@ struct LiveCaptionViewModelTests {
         #expect(viewModel.problemAudio?.clips().isEmpty == true)
     }
 
+    @Test("a failed journal rewrite keeps Delete All available and another try clears the marked lines")
+    func failedJournalDeleteAll() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-journal-retry-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let history = TranscriptHistoryStore(directoryURL: folder.appendingPathComponent("history"))
+        let url = folder.appendingPathComponent("journal.log")
+        let blocked = SessionJournal(fileURL: url, flushAfter: 600) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: temporaryStore(), pipeline: fakePipeline(), historyStore: history, journal: blocked
+        )
+        await viewModel.finishLaunchHousekeeping()
+        let now = Date().timeIntervalSince1970
+        let record = TranscriptSessionRecord(
+            id: UUID(), startedAt: now, endedAt: now, engine: .whisperKit, modelVariant: nil, inputName: nil,
+            segments: [SavedSegment(id: UUID(), text: "Before retry", speakerName: nil, speakerClusterID: nil, startTimestamp: now, isCommitted: true)]
+        )
+        _ = try history.save(record)
+        blocked.append("  line (1): marked", at: now)
+        #expect(throws: (any Error).self) { try viewModel.deleteAllConversations() }
+        #expect(history.load(id: record.id) != nil)
+        #expect(viewModel.hasMarkedCaptionLines)
+
+        let retry = LiveCaptionViewModel(
+            settingsStore: temporaryStore(), pipeline: fakePipeline(), historyStore: history, journal: SessionJournal(fileURL: url)
+        )
+        await retry.finishLaunchHousekeeping()
+        try retry.deleteAllConversations()
+        #expect(history.listSummaries().isEmpty)
+        #expect(!retry.hasMarkedCaptionLines)
+    }
+
     @Test("delete all also takes out the caption lines a marked problem kept, and leaves the rest of the journal")
     func deleteAllRemovesMarkedLines() async throws {
         let engine = FakeEngine()

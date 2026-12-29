@@ -110,7 +110,8 @@ public final class SessionJournal: @unchecked Sendable {
 
     /// Takes out every kept line `shouldRemove` picks, whether still
     /// buffered or on disk; the rest stay, in order.
-    public func removeEntries(where shouldRemove: (String) -> Bool) {
+    @discardableResult
+    public func removeEntries(where shouldRemove: (String) -> Bool) -> Bool {
         remove { _, text in shouldRemove(text) }
     }
 

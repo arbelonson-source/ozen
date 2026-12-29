@@ -3497,12 +3497,13 @@ public final class LiveCaptionViewModel {
     /// Deletes every saved conversation, including the one in progress.
     public func deleteAllConversations() throws {
         let everyConversation = Set(historyStore.listSummaries().map(\.id)).union(openedHistoryIDs).union([historySessionID])
+        // Keep History available for a retry if the journal cannot be cleared.
+        guard deleteMarkedCaptionLines() else { throw CocoaError(.fileWriteUnknown) }
         try historyWriter.deleteAllNow()
         ExportScratchFolder.standard.withdraw(everyConversation)
         ExportScratchFolder.standard.clear()
         recentConversation = nil
         let audioDeletionFailed = problemAudio?.deleteAll() == false
-        deleteMarkedCaptionLines()
         closedHistorySessions = []
         forgetCurrentConversation()
         refreshSavingTrouble()
@@ -3517,8 +3518,9 @@ public final class LiveCaptionViewModel {
     /// Deletes the caption lines marked problems kept in the journal, and
     /// nothing else in it. With saving off there may be no conversation
     /// or audio clip to delete in History.
-    public func deleteMarkedCaptionLines() {
-        journal?.removeEntries(where: ProblemSnapshot.isCaptionLine)
+    @discardableResult
+    public func deleteMarkedCaptionLines() -> Bool {
+        journal?.removeEntries(where: ProblemSnapshot.isCaptionLine) ?? true
     }
 
     private func forgetCurrentConversation() {

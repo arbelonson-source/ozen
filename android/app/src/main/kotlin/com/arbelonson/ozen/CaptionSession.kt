@@ -812,9 +812,10 @@ class CaptionSession(
         // of what she asked to delete: the caption lines leave the journal
         // (the rest of it stays) and the clips go.
         override fun deleteAll() {
+            // Keep History available for a retry if the journal cannot be cleared.
+            deleteMarkedCaptionLines()
             conversations.deleteAll()
             forgetSharedCopy()
-            deleteMarkedCaptionLines()
             try {
                 problemAudio.deleteAll()
             } finally {
@@ -1866,8 +1867,9 @@ class CaptionSession(
     }
 
     override fun deleteMarkedCaptionLines() {
-        journal.removeEntries(ProblemSnapshot::isCaptionLine)
+        val removed = journal.removeEntries(ProblemSnapshot::isCaptionLine)
         lastRead = null
+        if (!removed) throw IOException("Could not remove marked caption lines")
     }
 
     override fun deleteProblemClip(clip: File) {
