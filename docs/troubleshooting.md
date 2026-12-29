@@ -236,8 +236,11 @@ and check that the status reads **Listening for sounds only**. On iPhone
 or iPad, you can also do this if a caption error says **Sound alerts
 stopped**.
 
-If iPhone notifications arrive quietly or only in Notification Center,
-check **Sounds** and **Lock Screen** in Ozen’s notification settings.
+On iPhone, you can see banners while the phone is unlocked even if
+notifications are hidden on the Lock Screen. In the phone’s notification
+settings for Ozen, check **Lock Screen** if alerts are missing when the
+phone is locked or appear only in Notification Center. Check **Sounds**
+if they arrive quietly.
 
 Sleep or Do Not Disturb can hold back iPhone alerts, including alarms.
 In the phone’s **Settings → Focus**, open each Focus you use at night.
@@ -521,11 +524,12 @@ actual doorbell separately to check recognition.
 
   On iPhone, Ozen’s own **Flash the camera light** switch under
   **Settings → Alerts → Sounds at home** is off by default. It covers
-  emergencies and name alerts while Ozen is open. For doorbell
-  notifications, open the phone’s **Settings → Accessibility → Audio &
-  Visual**. Look for **Flash for Alerts → LED Flash**, or **LED Flash
-  for Alerts** on iOS 17 and 18. This system option applies to other
-  notifications too. On either phone, place it face down to see the
+  emergencies and name alerts only while the phone is unlocked and Ozen
+  is on screen. For a flash with doorbell notifications or while the phone
+  is locked, open the phone’s **Settings → Accessibility → Audio & Visual**.
+  Look for **Flash for Alerts → LED Flash**, or **LED Flash for Alerts**
+  on iOS 17 and 18. This system option applies to other notifications
+  too. On either phone, place it face down to see the
   camera light. If Android’s system flash is already on, one flash
   setting is enough.
 - **Alerts don’t vibrate.** Try Settings → Alerts → Sounds at home →
