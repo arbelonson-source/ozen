@@ -834,6 +834,30 @@ struct LiveCaptionViewModelTests {
         #expect(store.load().speakerProfiles.isEmpty)
     }
 
+    @Test("A microphone that stops early leaves no saved voice even after enough speech for a voiceprint", .timeLimit(.minutes(2)))
+    func enrollStreamEndsEarly() async throws {
+        let store = temporaryStore()
+        let audio = FakeAudioCapturer()
+        let viewModel = LiveCaptionViewModel(settingsStore: store, pipeline: fakePipeline(audio: audio))
+        let samples = [Float](repeating: 0.5, count: 96_000)
+        try #require(viewModel.pipeline.embedding(forEnrollmentSamples: samples) != nil)
+        var heard = 0.0
+        let recording = Task { @MainActor in
+            await viewModel.enroll(name: "Reader", seconds: 30) { heard = $0 }
+        }
+        defer { recording.cancel() }
+        try #require(await eventually { audio.isCapturing })
+        audio.push(samples)
+        try #require(await eventually { heard > 0 })
+        #expect(heard == 0.2)
+        audio.stopCapture()
+
+        #expect(await recording.value == false)
+        #expect(!recording.isCancelled)
+        #expect(viewModel.settings.speakerProfiles.isEmpty)
+        #expect(store.load().speakerProfiles.isEmpty)
+    }
+
     @Test("a voice recording closed while its voiceprint is being made, all of it heard, is still saved", .timeLimit(.minutes(1)))
     func enrollClosedWhileSaving() async {
         let store = temporaryStore()
