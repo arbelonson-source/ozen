@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,6 +35,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -68,6 +71,9 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
     var typed by rememberSaveable { mutableStateOf("") }
     var written by rememberSaveable { mutableStateOf("") }
     var everyTime by rememberSaveable { mutableStateOf(false) }
+    // A refusal answers what Save was given; an edit since then makes it stale, as on the iPhone.
+    var editedSinceSave by rememberSaveable { mutableStateOf(false) }
+    val standing = refusal.takeUnless { editedSinceSave }
     val pick = FixWordForm.pick(first, last, words.size)
     val picked = pick?.let { words.subList(it.first, it.last + 1).joinToString(" ") } ?: ""
     val heard = if (pick != null) picked else typed.trim()
@@ -85,7 +91,7 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
     AlertDialog(
         onDismissRequest = onDismiss,
         text = {
-            CorrectionForm(missing = note == FixWordForm.Note.NotInLine) {
+            CorrectionForm(missing = note == FixWordForm.Note.NotInLine) { scroll ->
                 Text(
                     tr("הקישו על המילים שנכתבו לא נכון", "Tap the words that came out wrong"),
                     style = MaterialTheme.typography.titleSmall,
@@ -107,6 +113,7 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
                                 val now = WordFixes.tapped(pick, index) { WordFixes.joinedBySpace(shown, it) }
                                 first = now?.first ?: -1
                                 last = now?.last ?: -1
+                                editedSinceSave = true
                             }
                         }
                     }
@@ -118,11 +125,15 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
                         first = -1
                         last = -1
                         typed = it
+                        editedSinceSave = true
                     },
                     imeAction = ImeAction.Next,
                     invalid = note == FixWordForm.Note.NotInLine,
                 )
-                WrittenCorrection(written, preview.takeIf { refusal == null }, languageCode) { written = it }
+                WrittenCorrection(written, preview.takeIf { standing == null }, languageCode, scroll) {
+                    written = it
+                    editedSinceSave = true
+                }
                 if (note == FixWordForm.Note.NowWrite) {
                     CorrectionNote(tr("עכשיו כתבו איך זה צריך להיכתב", "Now type how it should be written"))
                 }
@@ -138,7 +149,7 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
                 // and History said to try again when that could not help.
                 // Trying again helps only when History couldn't read the
                 // conversation just now, and that note says so.
-                refusal?.note?.let { message ->
+                standing?.note?.let { message ->
                     val notice = remember { BringIntoViewRequester() }
                     LaunchedEffect(message) {
                         withFrameNanos {}
@@ -165,7 +176,15 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
                 keepNote?.let { CorrectionNote(it) }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(heard, written.trim(), keeps) }, enabled = ready) { Text(tr("שמירה", "Save")) } },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    editedSinceSave = false
+                    onSave(heard, written.trim(), keeps)
+                },
+                enabled = ready,
+            ) { Text(tr("שמירה", "Save")) }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text(tr("ביטול", "Cancel")) } },
     )
 }
@@ -173,10 +192,11 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
 // Leave the reason beside Save while the keyboard or large text shortens the form.
 // The title scrolls with the choices so the active field still has room.
 @Composable
-private fun CorrectionForm(missing: Boolean, content: @Composable () -> Unit) {
+private fun CorrectionForm(missing: Boolean, content: @Composable (ScrollState) -> Unit) {
+    val scroll = rememberScrollState()
     Column {
         Column(
-            modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            modifier = Modifier.weight(1f, fill = false).verticalScroll(scroll),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -185,7 +205,7 @@ private fun CorrectionForm(missing: Boolean, content: @Composable () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.semantics { heading() },
             )
-            content()
+            content(scroll)
         }
         if (missing) {
             CorrectionNote(tr("המילה הזו לא מופיעה בשורה", "This word is not in the line"), Modifier.padding(top = 8.dp), error = true)
@@ -194,11 +214,15 @@ private fun CorrectionForm(missing: Boolean, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun WrittenCorrection(written: String, preview: String?, languageCode: String, onChange: (String) -> Unit) {
+private fun WrittenCorrection(written: String, preview: String?, languageCode: String, scroll: ScrollState, onChange: (String) -> Unit) {
     val target = remember { BringIntoViewRequester() }
     var focused by remember { mutableStateOf(false) }
     var revealed by remember { mutableStateOf(false) }
-    Column(Modifier.bringIntoViewRequester(target), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    var height by remember { mutableIntStateOf(0) }
+    Column(
+        modifier = Modifier.bringIntoViewRequester(target).onSizeChanged { height = it.height },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         WordFixField(
             label = tr("איך זה צריך להיכתב", "How it should be written"),
             value = written,
@@ -215,7 +239,7 @@ private fun WrittenCorrection(written: String, preview: String?, languageCode: S
                 if (focused && !revealed) {
                     revealed = true
                     withFrameNanos {}
-                    target.bringIntoView()
+                    if (height in 1..scroll.viewportSize) target.bringIntoView()
                 }
             }
             Text(tr("מה שייכתב", "Written"), style = MaterialTheme.typography.labelLarge)

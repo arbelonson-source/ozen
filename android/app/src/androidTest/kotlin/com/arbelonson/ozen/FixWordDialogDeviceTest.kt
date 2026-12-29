@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.tr
 import java.util.Locale
 import org.junit.Assert.assertEquals
@@ -128,6 +129,70 @@ class FixWordDialogDeviceTest {
         heard().performTextReplacement("river")
         reason.assertDoesNotExist()
         save.assertIsEnabled()
+    }
+
+    @Test
+    fun aRefusalGivesWayToThePreviewOnAnEditAndReturnsOnTheNextSave() {
+        var refusal by mutableStateOf<WordFixResult?>(null)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                FixWordDialog("by the see", "en", emptyList(), refusal, onSave = { _, _, _ -> refusal = WordFixResult.LineChanged }, onDismiss = {})
+            }
+        }
+        heard().performTextInput("see")
+        written().performTextInput("sea")
+        val reason = compose.onNodeWithText(WordFixResult.LineChanged.note!!)
+        val save = compose.onNodeWithText(tr("שמירה", "Save"))
+        fun refused(preview: String) {
+            save.performClick()
+            reason.assertExists()
+            compose.onNodeWithText(preview).assertDoesNotExist()
+        }
+        fun edited(preview: String) {
+            reason.assertDoesNotExist()
+            compose.onNodeWithText(preview).assertExists()
+            save.assertIsEnabled()
+        }
+        refused("by the sea")
+        written().performTextReplacement("seat")
+        edited("by the seat")
+        refused("by the seat")
+        heard().performTextReplacement("the")
+        edited("by seat see")
+        refused("by seat see")
+        compose.onNodeWithContentDescription("by").performScrollTo().performClick()
+        edited("seat the see")
+    }
+
+    @Test
+    fun aPreviewTallerThanTheFormLeavesTheWrittenFieldInViewAtDoubleText() {
+        val start = "along the river ".repeat(145)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                    FixWordDialog(start + "bridge", "en", emptyList(), onSave = { _, _, _ -> }, onDismiss = {})
+                }
+            }
+        }
+        heard().performScrollTo().performClick().performTextInput("bridge")
+        heard().performImeAction()
+        written().assertIsFocused()
+        val view = (written().fetchSemanticsNode().root as ViewRootForTest).view
+        compose.waitUntil(5_000) {
+            compose.runOnUiThread {
+                listOf(view, compose.activity.window.decorView).any {
+                    ViewCompat.getRootWindowInsets(it)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                }
+            }
+        }
+        written().performTextInput("pier")
+        compose.waitForIdle()
+        val preview = compose.onNodeWithText(start + "pier").fetchSemanticsNode()
+        val saveTop = compose.onNodeWithText(tr("שמירה", "Save")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Preview height ${preview.size.height} should exceed the space above Save ($saveTop)", preview.size.height > saveTop)
+        val field = written().assertIsFocused().assertIsDisplayed().fetchSemanticsNode()
+        assertTrue("The written field moved behind Save", field.boundsInRoot.bottom <= saveTop)
+        assertEquals("The written field was clipped", field.size.height.toFloat(), field.boundsInRoot.height, 1f)
     }
 
     @Test
