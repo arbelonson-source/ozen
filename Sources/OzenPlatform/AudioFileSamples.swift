@@ -4,7 +4,22 @@ public enum AudioFileSamples {
     public static let maximumSeconds = 600.0
 
     public static func load(_ url: URL, sampleRate: Double = 16_000) -> [Float]? {
-        load(url, sampleRate: sampleRate, chunkSeconds: 1) { file, buffer, count in
+        if sampleRate == RecordingAudioReader.sampleRate,
+           let reader = try? RecordingAudioReader.openOgg(url, chunkSeconds: 1) {
+            let limit = Int(maximumSeconds * sampleRate)
+            var samples: [Float] = []
+            do {
+                while samples.count < limit {
+                    try Task.checkCancellation()
+                    guard let chunk = try reader.nextChunk() else { break }
+                    samples.append(contentsOf: chunk.prefix(limit - samples.count))
+                }
+            } catch {
+                return nil
+            }
+            return samples.isEmpty || Task.isCancelled ? nil : samples
+        }
+        return load(url, sampleRate: sampleRate, chunkSeconds: 1) { file, buffer, count in
             try file.read(into: buffer, frameCount: count)
         }
     }
