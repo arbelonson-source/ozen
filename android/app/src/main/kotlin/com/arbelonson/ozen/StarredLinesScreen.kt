@@ -1,7 +1,5 @@
 package com.arbelonson.ozen
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
@@ -308,7 +306,7 @@ private fun StarredLineView(
     val copy = tr("העתקה", "Copy")
     val unstar = tr("הסרת הסימון", "Remove the star")
     val context = LocalContext.current
-    val copyLine = { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(copy, line.copied)) }
+    val copyLine = { context.copySensitiveText(copy, line.copied) }
     var menu by remember { mutableStateOf(false) }
     val caption = remember(line.text, line.languageCode, emphasizeNumbers) {
         captionText(line.text, emphasizeNumbers, numberColor = null, decimalComma = usesDecimalComma(line.languageCode), languageCode = line.languageCode)

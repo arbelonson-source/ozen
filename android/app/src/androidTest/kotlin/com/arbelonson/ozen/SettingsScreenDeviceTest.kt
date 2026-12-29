@@ -1760,19 +1760,23 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText("Stage").assertExists()
             compose.onNodeWithText(DiagnosticsReport.stage(app.captions.pipeline.phase)).assertExists()
             val events = hasAnyAncestor(hasTestTag(DIAGNOSTICS_EVENTS))
-            val givenBack = compose.onAllNodes(hasText("audio given back", substring = true) and events).fetchSemanticsNodes().minOf { it.positionInRoot.y }
-            val taken = compose.onAllNodes(hasText("audio taken by a call or another app", substring = true) and events).fetchSemanticsNodes().minOf { it.positionInRoot.y }
-            assertTrue("the newest event is not at the top", givenBack < taken)
-            val calls = { compose.onAllNodes(hasText("audio taken by a call or another app", substring = true) and events).fetchSemanticsNodes().size }
-            val before = calls()
+            fun latest(text: String) = compose.onAllNodes(hasText(text, substring = true) and events)
+                .fetchSemanticsNodes().minOf { it.positionInRoot.y }
+            val givenBack = "audio given back"
+            val taken = "audio taken by a call or another app"
+            assertTrue("the newest event is not at the top", latest(givenBack) < latest(taken))
             compose.runOnUiThread { app.captions.pipeline.systemInterruptionChanged(true) }
-            compose.waitUntil(5_000) { calls() == before + 1 }
+            // The page refreshes every two seconds on the Compose clock.
+            compose.mainClock.advanceTimeBy(2_000)
+            // Adding a call can push an earlier one out of the twelve shown.
+            compose.waitUntil(5_000) { latest(taken) < latest(givenBack) }
             compose.runOnUiThread { app.captions.pipeline.systemInterruptionChanged(false) }
 
             compose.onNodeWithText("Copy report").performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Copied").fetchSemanticsNodes().isNotEmpty() }
             var copied = ""
             copied = copiedText().toString()
+            compose.runOnUiThread { assertSensitiveClipboard("Ozen diagnostics report") }
             assertTrue(copied, copied.startsWith("Ozen diagnostics\nphase: "))
             assertTrue(copied, copied.contains("home server: 192.168.1.20:8765 code saved: true"))
             val eventsInReport = copied.substringBefore("journal, previous runs included")

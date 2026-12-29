@@ -804,6 +804,13 @@ class CaptionScreenDeviceTest {
         compose.onNodeWithText("תתקשרי", substring = true).performTouchInput { longClick() }
         compose.onNodeWithText("Copy").performClick()
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("תתקשרי למרפאה 050 123 4567") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
+
+        val pillsLine = compose.onNodeWithText("Take two pills after dinner", substring = true).fetchSemanticsNode()
+        val copy = pillsLine.config[SemanticsActions.CustomActions].single { it.label == "Copy" }
+        compose.runOnUiThread { copy.action() }
+        compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("Take two pills after dinner") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
     }
 
     @Test
