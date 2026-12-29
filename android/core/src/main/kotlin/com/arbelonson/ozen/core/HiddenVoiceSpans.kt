@@ -23,6 +23,39 @@ internal class HiddenVoiceSpans {
         }
     }
 
+    // A reader can be identified before the recognizer sends any words.
+    // Replay offsets are negative. Keep only the ranges, joining them over
+    // pauses only when every retained sample is below the speech floor.
+    fun readerRanges(gate: HiddenVoiceGate, origin: Long, audio: RecentAudio, floor: Float): List<AudioSpan> {
+        if (recent.isEmpty()) return emptyList()
+        val samples = audio.samples()
+        val first = audio.totalAppended - samples.size - origin
+        fun quiet(position: Long): Boolean {
+            val index = position - first
+            return index >= 0 && index < samples.size && kotlin.math.abs(samples[index.toInt()]) < floor
+        }
+        val matches = mutableListOf<AudioSpan>()
+        var count = 0
+        var start = 0L
+        var through = 0L
+        for ((speech, measurement) in recent) {
+            if (measurement == null || !gate.isReader(measurement.embedding, measurement.unnamed, speech.start)) {
+                count = 0
+                continue
+            }
+            if (count == 0 || through < speech.start) {
+                start = speech.start
+                while (quiet(start - 1)) start--
+                count = 0
+            }
+            count++
+            through = speech.end
+            while (quiet(through)) through++
+            if (count >= HiddenVoice.WINDOWS_IN_A_ROW) matches.add(AudioSpan(origin + start, origin + through))
+        }
+        return matches
+    }
+
     fun consume(span: AudioSpan, receive: (FloatArray, Float?) -> Unit) {
         if (recent.isEmpty() || span.end <= span.start) return
         advance(span.end)

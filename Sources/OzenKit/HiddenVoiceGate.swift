@@ -101,6 +101,10 @@ struct HiddenVoiceGate: Sendable {
         return Observation(window: window, embedding: embedding, hidden: hidden, other: other)
     }
 
+    func isReader(_ embedding: [Float], unnamedScore: Float?, at start: Int) -> Bool {
+        classify(embedding, unnamedScore: unnamedScore, at: start)?.window == .hidden
+    }
+
     func isGuest(_ embedding: [Float]) -> Bool {
         classify(embedding)?.window == .someoneElse
     }

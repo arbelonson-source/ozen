@@ -67,6 +67,124 @@ struct HiddenVoiceLifecycleTests {
         #expect(pipeline.committedLineCount == 1)
     }
 
+    @Test("A delayed first final after unhiding or deleting a reader respects who spoke before the edit",
+          arguments: [true, false], [true, false])
+    func editBeforeFirstFinal(delete: Bool, readerFirst: Bool) async throws {
+        for (timed, padding) in [(true, 0), (true, 3_200), (false, 0)] {
+            try await checkFirstFinal(delete: delete, readerFirst: readerFirst, timed: timed, padding: padding)
+        }
+    }
+
+    private func checkFirstFinal(delete: Bool, readerFirst: Bool, timed: Bool, padding: Int) async throws {
+        let clock = TestClock()
+        let engine = FakeEngine()
+        engine.reportsSpeechPositions = timed
+        let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine], now: { clock.now })
+        defer { pipeline.stop() }
+        var configuration = settings
+        configuration.keywordAlerts = ["Dana", "Lunch", "Train"].map { KeywordAlert(phrase: $0) }
+        await pipeline.start(settings: configuration)
+        try #require(pipeline.phase == .listening)
+        var presented = Set<String>()
+        var alerts: [UUID] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            presented.formUnion(pipeline?.segments.map(\.text) ?? [])
+        }
+        pipeline.onKeywordHits = { _, line in alerts.append(line.id) }
+
+        let words = ["Dana is coming tomorrow", "Lunch is ready", "Train tickets are here"]
+        let voices: [Float] = [readerFirst ? 0.5 : -0.5, -0.5, 0.5]
+        var expected: [String] = []
+        var expectedAlerts: [UUID] = []
+        for turn in words.indices {
+            let start = turn * 48_000 + (turn == 0 ? 0 : padding)
+            let end = (turn + 1) * 48_000 + padding
+            let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
+            for _ in 0..<2 { audio.push(Array(repeating: voices[turn], count: 24_000)) }
+            if turn == 0 && padding > 0 { audio.push(Array(repeating: 0, count: padding)) }
+            try #require(await eventually {
+                engine.samplesSeen.count == end && !pipeline.isReadingVoice &&
+                    pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + 2
+            })
+            clock.advance(3)
+            if turn == 0 {
+                try #require(pipeline.stats.tokensReceived == 0)
+                try #require(presented.isEmpty && alerts.isEmpty)
+                if delete {
+                    configuration.speakerProfiles.removeAll()
+                    pipeline.forgetSpeakerName("Reader")
+                } else {
+                    configuration.speakerProfiles[0].hidden = false
+                }
+                pipeline.setSpeakerProfiles(configuration.speakerProfiles)
+            }
+
+            let id = UUID()
+            engine.emit(TranscriptToken(
+                utteranceID: id, text: words[turn], isFinal: true, timestamp: clock.now,
+                speechStartSample: timed ? start : nil, speechEndSample: timed ? end : nil
+            ))
+            try #require(await eventually { pipeline.stats.tokensReceived == turn + 1 })
+            if turn != 0 || !readerFirst {
+                expected.append(words[turn])
+                expectedAlerts.append(id)
+            }
+            #expect(pipeline.segments.map(\.text) == expected)
+            #expect(presented == Set(expected))
+            #expect(alerts == expectedAlerts)
+        }
+        pipeline.pause()
+        let record = TranscriptSessionRecord.make(
+            from: pipeline.segments.filter { !pipeline.historyExcludedIDs.contains($0.id) },
+            speakerName: { _ in nil }, id: UUID(), startedAt: 1_000, endedAt: clock.now,
+            engine: .whisperKit, modelVariant: nil, inputName: nil
+        )
+        #expect(record.segments.map(\.text) == expected)
+        #expect(pipeline.committedLineCount == expected.count)
+        #expect(presented == Set(expected))
+        #expect(alerts == expectedAlerts)
+    }
+
+    @Test("Clear and a guest starting cannot undo a reader match while the first words are in flight",
+          arguments: [true, false])
+    func delayedReaderFinal(clear: Bool) async throws {
+        let engine = FakeEngine()
+        engine.reportsSpeechPositions = clear
+        let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
+        var shown = Set<String>()
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            shown.formUnion(pipeline?.segments.map(\.text) ?? [])
+        }
+        let original = settings
+        await pipeline.start(settings: original)
+        let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
+        for _ in 0..<2 { audio.push(Array(repeating: 0.5, count: 24_000)) }
+        try #require(await eventually {
+            pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + 2
+        })
+        var reader = original.speakerProfiles[0]
+        reader.hidden = false
+        pipeline.setSpeakerProfiles([reader])
+        let id = UUID()
+        if clear {
+            pipeline.clearTranscript()
+        } else {
+            pipeline.handle(token: token(id, "Dana is coming"))
+            #expect(shown.isEmpty)
+        }
+        audio.push(Array(repeating: -0.5, count: 24_000))
+        try #require(await eventually { engine.samplesSeen.count == 72_000 })
+        pipeline.handle(token: TranscriptToken(
+            utteranceID: id, text: "Dana is coming tomorrow", isFinal: true, timestamp: 1_001,
+            speechStartSample: clear ? 0 : nil, speechEndSample: clear ? 48_000 : nil
+        ))
+        #expect(shown.isEmpty)
+        pipeline.handle(token: token(UUID(), "Lunch is ready", final: true, at: 1_002))
+        #expect(shown == ["Lunch is ready"])
+        #expect(pipeline.segments.map(\.text) == ["Lunch is ready"])
+    }
+
     @Test("Turning hiding off keeps an identified reader's unfinished line private through its final")
     func disableBeforeFinal() async throws {
         let (pipeline, audio, _) = makePipeline()

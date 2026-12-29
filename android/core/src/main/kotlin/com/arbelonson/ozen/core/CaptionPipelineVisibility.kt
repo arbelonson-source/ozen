@@ -47,12 +47,15 @@ internal class CaptionPipelineVisibility {
     val hiddenProfileIDs: Set<UUID> get() = gate.hiddenProfileIDs
     fun withheld(id: UUID): Boolean = id in withheld
     fun pendingLineIDs(): Set<UUID> = held.keys.toSet()
+    fun pending(id: UUID): Boolean = id in held
     val pending: Boolean get() = held.isNotEmpty()
     val deadline: Double? get() = held.values.firstOrNull { it.updated }?.deadline
 
     private fun Held.hasBufferedSpeech(): Boolean = buffered?.let { speech ->
         span?.holds(speech) ?: (speech.end > from && (!line.isSettled || speech.start < until))
     } == true
+
+    fun readerRanges(audio: RecentAudio, floor: Float) = voices.readerRanges(gate, origin, audio, floor)
 
     fun setSpeakerProfiles(
         profiles: List<SpeakerProfile>, size: Int? = null, threshold: Float = HiddenVoice.HIDDEN_FROM,
@@ -195,9 +198,9 @@ internal class CaptionPipelineVisibility {
         hiddenReplay.confirm(origin + start, origin + minOf(span?.end ?: through, through))
     }
 
+    // Clear leaves the decoder running. Keep only its exclusions until Stop.
     fun discardReplay() {
         replay.clear()
-        hiddenReplay.clear()
     }
 
     fun startRun(start: Long, replayed: Long, now: () -> Double) {

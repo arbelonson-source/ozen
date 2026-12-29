@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.core
 
+import java.nio.file.Files
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.test.Test
@@ -113,6 +114,66 @@ class HomeServerReplayTest {
         assertTrue(shown.isNotEmpty() && shown.all { it == guest })
         assertTrue(alerts.isEmpty())
         assertEquals(1, rig.captions.committedLineCount)
+    }
+
+    @Test
+    fun unhidingBeforeTheFirstReplayWordsKeepsOnlyTheGuest() = editBeforeReplayWords(delete = false)
+
+    @Test
+    fun deletingBeforeTheFirstReplayWordsKeepsOnlyTheGuest() = editBeforeReplayWords(delete = true)
+
+    private fun editBeforeReplayWords(delete: Boolean) = runTest {
+        val rig = rig()
+        val reader = SpeakerProfile(name = "Reader", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+        val shown = mutableSetOf<String>()
+        val alerts = mutableListOf<UUID>()
+        rig.captions.onCaptionsChanged = { shown.addAll(rig.lines()) }
+        rig.captions.onKeywordHits = { _, segment -> alerts.add(segment.id) }
+        rig.phone.reportsSpeechPositions = true
+        rig.phone.reportsDecoding = true
+        val directory = Files.createTempDirectory("ozen-replay").toFile()
+        try {
+            val started = virtualNow()
+            rig.captions.start(homeSettings().apply {
+                speakerProfiles = listOf(reader)
+                keywordAlerts = listOf(KeywordAlert(phrase = "Avi"))
+            })
+            for (level in listOf(0.5f, 0.5f, -0.5f)) {
+                rig.audio.push(FloatArray(24_000) { level })
+                testScheduler.runCurrent()
+            }
+            assertEquals(3, rig.captions.stats.speechChunks)
+            assertEquals(72_000, rig.home.samplesSeen.size)
+            rig.lose()
+            assertTrue(eventually { rig.phone.samplesSeen.size == 72_000 })
+            assertTrue(rig.phone.samplesSeen.contentEquals(rig.home.samplesSeen))
+            rig.phone.reportDecoded(24_000)
+            assertEquals(0, rig.captions.stats.tokensReceived)
+            if (delete) rig.captions.forgetSpeakerName(reader.name)
+            rig.captions.setSpeakerProfiles(if (delete) emptyList() else listOf(reader.copy(hidden = false)))
+
+            rig.phone.emit(line("Avi reads aloud").copy(speechStartSample = 0, speechEndSample = 48_000))
+            val guest = line("We saw Avi yesterday").copy(speechStartSample = 48_000, speechEndSample = 72_000)
+            rig.phone.emit(guest)
+            testScheduler.runCurrent()
+            assertEquals(2, rig.captions.stats.tokensReceived)
+            assertEquals(setOf(guest.text), shown)
+            assertEquals(listOf(guest.text), rig.lines())
+            assertEquals(1, rig.captions.committedLineCount)
+            assertEquals(listOf(guest.utteranceID), alerts)
+            assertEquals(alerts, rig.captions.keywordHits.map { it.segmentID })
+
+            val record = TranscriptSessionRecord.make(
+                from = rig.captions.segments, speakerName = { null }, id = UUID.randomUUID(),
+                startedAt = started, endedAt = virtualNow(), engine = rig.phone.kind, modelVariant = null, inputName = null,
+            )
+            assertTrue(TranscriptHistoryStore(directory).save(record))
+            val saved = checkNotNull(TranscriptHistoryStore(directory).load(record.id))
+            assertEquals(listOf(guest.text), saved.segments.map { it.text })
+        } finally {
+            rig.captions.stop()
+            directory.deleteRecursively()
+        }
     }
 
     @Test

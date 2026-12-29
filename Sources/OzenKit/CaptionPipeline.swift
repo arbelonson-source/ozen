@@ -570,6 +570,8 @@ public final class CaptionPipeline {
     /// capture delivered means talk may be waiting unheard.
     private var voiceChunksRead = 0
     private var finalsHandled = 0
+    @ObservationIgnored private var firstUtterance: UUID?
+    @ObservationIgnored private var excludedPreview: UUID?
     private var silencePhraseGuard = SilencePhraseGuard()
     /// The speaker of the most recent window that held speech while no line
     /// was open. A short reply ("ken" — "yes") is often over before its
@@ -1171,6 +1173,8 @@ public final class CaptionPipeline {
         }
         lastCloudNetworkReturn = nil
         finalsHandled = 0
+        firstUtterance = nil
+        excludedPreview = nil
         // Clear can replace the unopened microphone buffers during either
         // engine call above, even when no new samples have arrived.
         earlyCaptureRun = nil
@@ -1230,7 +1234,7 @@ public final class CaptionPipeline {
                     self.confirmConnection(run: run)
                     // The home server estimates word timing for voice
                     // filtering only. Keep its usual untimed path otherwise.
-                    if self.activeSettings?.engine == .homeServer && !self.voiceGate.isEnabled {
+                    if self.activeSettings?.engine == .homeServer && !self.voiceGate.isEnabled && !self.excludesReader(token) {
                         token.speechStartSample = nil
                         token.speechEndSample = nil
                     }
@@ -1355,6 +1359,8 @@ public final class CaptionPipeline {
         if starterCover, waitingModelTask == nil, let starting = preparing?.engine { Task { await starting.cancelDownload() } }
         starterCover = false
         recentAudio.clear()
+        excludedReaderAudio.removeAll()
+        excludedPreview = nil
         discardReplay()
         homeServerRecheck?.cancel()
         homeServerRecheck = nil
@@ -2872,6 +2878,7 @@ public final class CaptionPipeline {
         if wasEnabled && !previousGate.hiddenProfileIDs.isSubset(of: voiceGate.hiddenProfileIDs) {
             // A backup gives replayed words a new ID. Keep confirmed matches
             // private even when another reader still needs voice checks.
+            rememberUncaptionedReader(using: previousGate)
             excludedReaderAudio.formUnion(matchedReaderAudio)
             matchedReaderAudio.removeAll()
             pruneReaderAudio()
@@ -2893,6 +2900,36 @@ public final class CaptionPipeline {
         expired.remove(integersIn: replayWindow)
         matchedReaderAudio.subtract(expired)
         excludedReaderAudio.subtract(expired)
+    }
+
+    // A reader can be identified before the recognizer sends any words.
+    // Replayed windows have negative offsets. Keep only the ranges, joining
+    // them across pauses only if every retained sample is below the speech floor.
+    private func rememberUncaptionedReader(using previous: HiddenVoiceGate) {
+        guard !voiceSamples.isEmpty else { return }
+        let (audio, end) = recentAudio.tailAndEnd(since: replayFloor, maxSamples: Int(Self.replayMaxSeconds * Self.sampleRate))
+        let first = end - audio.count - sessionAudioStart
+        func quiet(_ position: Int) -> Bool {
+            let index = position - first
+            return audio.indices.contains(index) && abs(audio[index]) < embeddingVoiceDetector.absoluteThreshold
+        }
+        var count = 0, start = 0, through = 0
+        for sample in voiceSamples {
+            let speech = sample.speech
+            guard previous.isReader(sample.embedding, unnamedScore: sample.unnamedScore, at: speech.start) else {
+                count = 0
+                continue
+            }
+            if count == 0 || through < speech.start {
+                start = speech.start
+                while quiet(start - 1) { start -= 1 }
+                count = 0
+            }
+            count += 1
+            through = speech.end
+            while quiet(through) { through += 1 }
+            if count >= HiddenVoice.windowsInARow { rememberReaderAudio(AudioSpan(start: start, end: through)) }
+        }
     }
 
     private func rememberReaderAudio(_ span: AudioSpan) {
@@ -3284,22 +3321,38 @@ public final class CaptionPipeline {
         stats.hasOpenLine = stabilizer.hasOpenLine
     }
 
+    // Late words can describe live audio or a replay. Without timestamps
+    // the whole possible interval must belong to the reader, including
+    // everything the microphone has heard since the edit.
+    private func excludesReader(_ token: TranscriptToken) -> Bool {
+        // A guest can start before the decoder finishes the same private preview.
+        if token.utteranceID == excludedPreview && token.speechStartSample == nil { return true }
+        // A held preview still needs its final to finish the voice check.
+        guard !excludedReaderAudio.isEmpty, !voiceChecks.contains(where: { $0.id == token.utteranceID }) else { return false }
+        if token.speechStartSample == nil && token.speechEndSample == nil,
+           let firstUtterance, token.utteranceID != firstUtterance { return false }
+        let start = token.speechStartSample ?? 0
+        let replay = start < replayedSamples
+        let origin = replay && !replayWindow.isEmpty ? replayOrigin : sessionAudioStart - replayedSamples
+        let latest = recentAudio.totalAppended - origin
+        let end = token.speechEndSample ?? latest
+        guard start >= 0, start < end, end <= (replay ? replayedSamples : latest) else { return false }
+        return excludedReaderAudio.contains(integersIn: (origin + start)..<(origin + end))
+    }
+
     func handle(token incoming: TranscriptToken) {
         defer {
             if !voiceChecks.isEmpty { releaseVoiceChecks(at: now()) }
             finishCrossedOverlap()
         }
         stats.tokensReceived += 1
+        if firstUtterance == nil { firstUtterance = incoming.utteranceID }
         if discardedThrough > 0, (incoming.speechStartSample ?? 0) < replayedSamples + discardedThrough { return }
         if incoming.isFinal, let owed = replayOwedUntil, let end = incoming.speechEndSample, end >= owed - Int(Self.sampleRate) / 2 {
             replayOwedUntil = nil
         }
-        // The backup can have read the audio before hiding was turned
-        // off. Only a result wholly inside an excluded interval is private.
-        if replayedSamples > 0, !excludedReaderAudio.isEmpty,
-           let start = incoming.speechStartSample, let end = incoming.speechEndSample,
-           start >= 0, start < end, end <= replayedSamples,
-           excludedReaderAudio.contains(integersIn: (replayOrigin + start)..<(replayOrigin + end)) {
+        if excludesReader(incoming) {
+            if !incoming.isFinal { excludedPreview = incoming.utteranceID }
             return
         }
         // ivrit.ai's model starts some lines with an invisible direction
@@ -4629,7 +4682,7 @@ public final class CaptionPipeline {
         replayVoices.removeAll()
         replayFloor = recentAudio.totalAppended
         matchedReaderAudio.removeAll()
-        excludedReaderAudio.removeAll()
+        // Clear leaves the decoder running. Keep only its exclusions until Stop.
         replayWindow = 0..<0
         activeReplayReader = nil
         replaySpeech.removeAll()

@@ -134,6 +134,77 @@ struct CaptionPipelineHomeLossTests {
         #expect(pipeline.committedLineCount == 1)
     }
 
+    @Test("Editing a reader before the first home or backup words keeps both guest turns",
+          arguments: [true, false], [true, false])
+    func editDuringReplayBeforeFirstWords(delete: Bool, replay: Bool) async throws {
+        let (pipeline, audio, home, phone) = rig()
+        defer { pipeline.stop() }
+        phone.reportsSpeechPositions = true
+        let gate = PrepareGate()
+        let received = ArrivalCounter()
+        phone.afterChunk = { chunk in
+            received.increment(by: chunk.count)
+            if received.value == 48_000 { await gate.wait() }
+        }
+        var settings = homeSettings
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        settings.keywordAlerts = [KeywordAlert(phrase: "Meet")]
+        var shown = Set<String>()
+        var alerts: [String] = []
+        pipeline.onCaptionsChanged = { [weak pipeline] in
+            shown.formUnion(pipeline?.segments.map(\.text) ?? [])
+        }
+        pipeline.onKeywordHits = { _, line in alerts.append(line.text) }
+        await pipeline.start(settings: settings)
+        let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
+        for level: Float in [0.5, 0.5, -0.5] { audio.push(Array(repeating: level, count: 24_000)) }
+        try #require(await eventually {
+            home.samplesSeen.count == 72_000 && !pipeline.isReadingVoice &&
+                pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } == before + 3
+        })
+        try #require(pipeline.stats.tokensReceived == 0)
+        if replay { await lose(home, pipeline) }
+        let held = replay ? await eventually { received.value == 48_000 } : true
+        #expect(pipeline.stats.tokensReceived == 0)
+        if delete {
+            settings.speakerProfiles.removeAll()
+            pipeline.forgetSpeakerName("Reader")
+        } else {
+            settings.speakerProfiles[0].hidden = false
+        }
+        pipeline.setSpeakerProfiles(settings.speakerProfiles)
+        await gate.open()
+        try #require(held)
+        let engine = replay ? phone : home
+        try #require(await eventually { engine.samplesSeen.count == 72_000 })
+        if replay {
+            let intact = phone.samplesSeen.elementsEqual(home.samplesSeen)
+            try #require(intact)
+        }
+
+        // The phone counts from zero. Its first 48,000 samples are -72,000 ..< -24,000 on the live clock.
+        let guest = "Meet at noon", live = "Meet at the station"
+        func finish(_ text: String, _ start: Int, _ end: Int) {
+            engine.emit(TranscriptToken(
+                utteranceID: UUID(), text: text, isFinal: true, timestamp: Date().timeIntervalSince1970,
+                speechStartSample: start, speechEndSample: end
+            ))
+        }
+        finish("Meet tomorrow", 0, 48_000)
+        finish(guest, 48_000, 72_000)
+        try #require(await eventually { pipeline.stats.tokensReceived == 2 })
+        #expect(pipeline.segments.map(\.text) == [guest])
+        audio.push(Array(repeating: -0.5, count: 24_000))
+        try #require(await eventually { engine.samplesSeen.count == 96_000 })
+        finish(live, 72_000, 96_000)
+        try #require(await eventually { pipeline.stats.tokensReceived == 3 })
+        pipeline.pause()
+        #expect(pipeline.segments.map(\.text) == [guest, live])
+        #expect(shown == [guest, live])
+        #expect(alerts == [guest, live])
+        #expect(pipeline.committedLineCount == 2)
+    }
+
     @Test("A guest's repeated prefix cannot identify the next speaker in a merged backup line",
           arguments: [true, false], [1, 18])
     func mergedReplayChecksOnlyNewSpeech(reader: Bool, guestWindows: Int) async throws {

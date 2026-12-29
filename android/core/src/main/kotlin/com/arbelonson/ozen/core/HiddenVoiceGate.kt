@@ -78,6 +78,9 @@ internal class HiddenVoiceGate {
         samples[id]?.add(sample)
     }
 
+    fun isReader(embedding: FloatArray, unnamed: Float?, start: Long): Boolean =
+        match(embedding, unnamed, start)?.window == HiddenVoice.Window.HIDDEN
+
     fun isGuest(embedding: FloatArray): Boolean = match(embedding, null)?.window == HiddenVoice.Window.SOMEONE_ELSE
 
     private fun match(embedding: FloatArray, unnamed: Float?, start: Long = 0L): Sample? {

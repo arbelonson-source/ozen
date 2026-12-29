@@ -17,6 +17,8 @@ internal class HiddenVoiceReplay {
         }
     }
 
+    val hasProtectedAudio: Boolean get() = protectedThrough > 0 && (spans.isNotEmpty() || delivered.isNotEmpty())
+
     fun covers(start: Long, end: Long): Boolean =
         end <= protectedThrough && (delivered.any { it.start <= start && it.end >= end } || skip(start) >= end)
 

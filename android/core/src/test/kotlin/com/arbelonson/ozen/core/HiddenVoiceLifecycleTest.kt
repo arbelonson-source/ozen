@@ -21,7 +21,8 @@ class HiddenVoiceLifecycleTest {
 
         val profile = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
 
-        suspend fun start() {
+        suspend fun start(timed: Boolean) {
+            engine.reportsSpeechPositions = timed
             pipeline.enroll(profile)
             pipeline.onCaptionsChanged = { shown.addAll(pipeline.segments.map { it.text }) }
             pipeline.start(AppSettings.default.apply { speakerProfiles = listOf(profile) })
@@ -48,6 +49,11 @@ class HiddenVoiceLifecycleTest {
             audio.push(FloatArray(24_000) { sample })
             scope.testScheduler.runCurrent()
             assertEquals(1, pending.size)
+        }
+
+        fun silence(count: Int) {
+            if (count > 0) audio.push(FloatArray(count))
+            scope.testScheduler.runCurrent()
         }
 
         fun bufferSpeech(sample: Float) {
@@ -84,10 +90,10 @@ class HiddenVoiceLifecycleTest {
         }
     }
 
-    private fun listening(body: suspend Room.() -> Unit) = runTest {
+    private fun listening(timed: Boolean = false, body: suspend Room.() -> Unit) = runTest {
         val room = Room(this)
         try {
-            room.start()
+            room.start(timed)
             room.body()
         } finally {
             room.finishVoices()
@@ -123,6 +129,78 @@ class HiddenVoiceLifecycleTest {
         if (guest) assertEquals(second, pipeline.segments.single().id) else assertHidden()
         pipeline.stop()
         if (guest) assertEquals(second, pipeline.segments.single().id) else assertHidden()
+    }
+
+    @Test fun unhidingBeforeTheFirstWordsKeepsEarlierReaderSpeechPrivate() = editBeforeWords(delete = false)
+
+    @Test fun deletingBeforeTheFirstWordsKeepsEarlierReaderSpeechPrivate() = editBeforeWords(delete = true)
+
+    private fun editBeforeWords(delete: Boolean) {
+        for ((timed, padding) in listOf(true to 0, true to 3_200, false to 0)) for (readerFirst in listOf(false, true)) listening(timed) {
+            val alerts = mutableListOf<String>()
+            pipeline.setKeywordAlerts(listOf(KeywordAlert(phrase = "Avi")), reprime = false)
+            pipeline.onKeywordHits = { _, line -> alerts.add(line.text) }
+            fun speak(level: Float) = repeat(2) {
+                queue(level)
+                finishVoices()
+            }
+            fun finalWords(text: String, start: Int) {
+                emit(TranscriptToken(UUID.randomUUID(), text, true, scope.virtualNow(),
+                    speechStartSample = start.takeIf { timed },
+                    speechEndSample = (start + 48_000 + (if (start == 0) padding else 0)).takeIf { timed }))
+            }
+            fun checkVisible(expected: List<String>) {
+                assertEquals(expected.toSet(), shown.toSet())
+                assertEquals(expected, pipeline.segments.map { it.text })
+                assertEquals(expected.size, pipeline.committedLineCount)
+                assertEquals(expected, alerts)
+                assertEquals(pipeline.segments.map { it.id }, pipeline.keywordHits.map { it.segmentID })
+            }
+
+            speak(if (readerFirst) 0.5f else -0.5f)
+            silence(padding)
+            assertEquals(48_000 + padding, pipeline.recentAudioSamples.size)
+            assertEquals(0, pipeline.stats.tokensReceived)
+            assertHidden()
+            if (delete) pipeline.forgetSpeakerName(profile.name)
+            val profiles = if (delete) emptyList() else listOf(profile.copy(hidden = false))
+            pipeline.setSpeakerProfiles(profiles)
+            assertEquals(profiles, pipeline.activeSettings?.speakerProfiles)
+
+            val first = if (readerFirst) "Avi reads aloud" else "We saw Avi yesterday"
+            val earlier = if (readerFirst) emptyList() else listOf(first)
+            finalWords(first, 0)
+            checkVisible(earlier)
+            speak(-0.5f)
+            val guest = "The train is here Avi"
+            finalWords(guest, 48_000 + padding)
+            checkVisible(earlier + guest)
+            speak(0.5f)
+            val reply = "Send Avi a message"
+            finalWords(reply, 96_000 + padding)
+            checkVisible(earlier + guest + reply)
+            pipeline.stop()
+            checkVisible(earlier + guest + reply)
+        }
+    }
+
+    @Test fun clearKeepsTheInFlightReaderMatch() = delayedReaderFinal(clear = true)
+
+    @Test fun guestSpeechDoesNotUnhideAnEarlierUntimedPreview() = delayedReaderFinal(clear = false)
+
+    private fun delayedReaderFinal(clear: Boolean) = listening(timed = clear) {
+        repeat(2) { queue(0.5f); finishVoices() }
+        pipeline.setSpeakerProfiles(listOf(profile.copy(hidden = false)))
+        if (clear) pipeline.clearTranscript() else words(reader, "Dana is coming")
+        assertHidden()
+        queue(-0.5f)
+        finishVoices()
+        emit(TranscriptToken(reader, "Dana is coming tomorrow", true, scope.virtualNow(),
+            speechStartSample = if (clear) 0 else null, speechEndSample = if (clear) 48_000 else null))
+        assertHidden()
+        words(UUID.randomUUID(), "Lunch is ready", final = true)
+        assertEquals(setOf("Lunch is ready"), shown.toSet())
+        assertEquals("Lunch is ready", pipeline.segments.single().text)
     }
 
     @Test fun stopNeverCommitsAHeldPartial() = listening {

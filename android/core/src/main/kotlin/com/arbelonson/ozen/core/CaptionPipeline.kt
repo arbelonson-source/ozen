@@ -1455,7 +1455,9 @@ class CaptionPipeline(
         lineSpans.clear()
         awaitedVoices = null
         finalsHandled = 0
-        (engine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0
+        firstUtterance = null
+        excludedPreview = null
+        (engine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0 || visibility.hiddenReplay.hasProtectedAudio
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.taggedOutputs[1]
         val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
@@ -1558,6 +1560,8 @@ class CaptionPipeline(
         starterCover = false
         endWaitingModel()
         recentAudio.clear()
+        visibility.hiddenReplay.clear()
+        excludedPreview = null
         discardReplay()
         homeServerRecheck?.cancel()
         homeServerRecheck = null
@@ -3031,12 +3035,14 @@ class CaptionPipeline(
         coveredSettings?.speakerProfiles = profiles
         val wasEnabled = visibility.enabled
         val previousReaders = visibility.hiddenProfileIDs
+        val readerRanges = if (wasEnabled) visibility.readerRanges(recentAudio, embeddingVoiceDetector.absoluteThreshold) else emptyList()
         if (profiles.any { it.hidden } || hiddenUntil.isNotEmpty()) {
             visibility.setSpeakerProfiles(profiles, embedder.embeddingLength, embedder.recommendedSimilarityThreshold, hiddenUntil)
         } else {
             visibility.setSpeakerProfiles(profiles)
         }
-        (currentEngine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0
+        // An outstanding home result can still belong to a reader after the switch is off.
+        if (visibility.enabled) (currentEngine as? HomeServerEngine)?.includeSpeechBounds = true
         if (!wasEnabled && visibility.enabled) {
             val samples = recentAudio.totalAppended - sessionAudioStart
             visibility.startAt(samples)
@@ -3047,6 +3053,7 @@ class CaptionPipeline(
         }
         if (visibility.pending) releaseCaptions()
         if (wasEnabled && !visibility.hiddenProfileIDs.containsAll(previousReaders)) {
+            for (range in readerRanges) visibility.hiddenReplay.confirm(range.start, range.end)
             visibility.hiddenReplay.protect(recentAudio.totalAppended)
         }
     }
@@ -3152,18 +3159,37 @@ class CaptionPipeline(
         return start >= replayedSamples
     }
 
+    // With no timing, only a run made up entirely of confirmed reader
+    // audio can be withheld. Live guest speech ends that protection.
+    private fun excludesReader(token: TranscriptToken): Boolean {
+        // A guest can start before the decoder finishes the same private preview.
+        if (token.utteranceID == excludedPreview && token.speechStartSample == null) return true
+        // A held preview still needs its final to finish the voice check.
+        if (!visibility.hiddenReplay.hasProtectedAudio || visibility.pending(token.utteranceID)) return false
+        val origin = sessionAudioStart - replayedSamples
+        if (token.speechStartSample == null && token.speechEndSample == null && firstUtterance != token.utteranceID) return false
+        val start = token.speechStartSample?.toLong() ?: 0L
+        val latest = recentAudio.totalAppended - origin
+        val end = token.speechEndSample?.toLong() ?: latest
+        return start >= 0 && start < end && end <= latest &&
+            visibility.hiddenReplay.covers(origin + start, origin + end)
+    }
+
     private fun handleTokenInner(arrived: TranscriptToken) {
         var incoming = arrived
         statsData.tokensReceived += 1
+        if (firstUtterance == null) firstUtterance = arrived.utteranceID
         if (discardedThrough > 0 && (arrived.speechStartSample ?: 0) < replayedSamples + discardedThrough) return
         val owed = replayOwedUntil
         val end = arrived.speechEndSample
         if (arrived.isFinal && owed != null && end != null && end >= owed - (SAMPLE_RATE / 2).toInt()) replayOwedUntil = null
-        // The switch can change after the replacement has heard the replay.
-        val start = arrived.speechStartSample
-        if (start != null && end != null && start < replayedSamples && start < end) {
-            val origin = sessionAudioStart - replayedSamples
-            if (visibility.hiddenReplay.covers(origin + start, origin + end)) return
+        if (excludesReader(arrived)) {
+            if (!arrived.isFinal) excludedPreview = arrived.utteranceID
+            return
+        }
+        // Keep the home estimates for filtering only when the switch just changed.
+        if (currentEngine is HomeServerEngine && !visibility.enabled && historyResumedAt == 0L && end != null) {
+            incoming = arrived.copy(speechStartSample = null, speechEndSample = null)
         }
         // ivrit.ai's model starts some lines with an invisible direction
         // mark; kept, it would travel into saved conversations and search.
@@ -4753,6 +4779,8 @@ class CaptionPipeline(
 
     private var starterCover = false
     private var finalsHandled = 0
+    private var firstUtterance: UUID? = null
+    private var excludedPreview: UUID? = null
     private var starterGivenUp = false
     // Base was given up only because its download was cut off. It is tried
     // again once the connection returns or the person taps Retry, not at
