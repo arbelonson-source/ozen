@@ -112,6 +112,24 @@ class RecentAudioTest {
     }
 
     @Test
+    fun `a mark waiting for disk cannot put sound back after delete all`() {
+        val store = ProblemAudioStore(newClipDirectory())
+        val now = at(1_790_000_000.0)
+        val pending = store.pendingSave(floats(0.4f), 16_000, now)
+        val delayed = store.pendingSave(floats(0.2f), 16_000, now)
+
+        store.deleteAll()
+        assertNull(pending())
+        assertTrue(store.clips().isEmpty())
+
+        // A fresh mark can use the same filename within the same second.
+        val fresh = assertNotNull(store.pendingSave(floats(0.8f), 16_000, now)())
+        val saved = fresh.readBytes()
+        assertNull(delayed())
+        assertContentEquals(saved, fresh.readBytes())
+    }
+
+    @Test
     fun `deleting everything also removes a clip a save cut short left behind`() {
         val store = ProblemAudioStore(newClipDirectory(), keep = 5)
         assertNotNull(store.save(floats(0.1f), 16_000, at(1_790_000_000.0)))

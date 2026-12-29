@@ -1840,8 +1840,9 @@ class CaptionSession(
         lines.forEach { journal.append(it, now) }
         // With saving conversations off, the room's sound isn't kept either.
         val sound = if (settings.current.value.saveHistory) pipeline.recentAudioSamples else FloatArray(0)
+        val saveAudio = problemAudio.pendingSave(sound, SAMPLE_RATE, Instant.ofEpochMilli((now * 1_000).toLong()))
         return ProblemNote(sound) {
-            val clip = problemAudio.save(sound, SAMPLE_RATE, Instant.ofEpochMilli((now * 1_000).toLong()))
+            val clip = saveAudio()
             clip?.let { journal.append("  sound saved: ${it.name}", now) }
             scope.launch { pipeline.engineDiagnostics()?.let { journal.append("  engine: $it", now) } }
             clip != null
