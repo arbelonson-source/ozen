@@ -44,6 +44,74 @@ private final class WaitLog: @unchecked Sendable {
 @Suite("Sound alerts only")
 @MainActor
 struct SoundsOnlyTests {
+    @Test("An explicit sounds-only tap takes over a held caption load and respects Stop", arguments: [true, false], [true, false])
+    func manualSoundsTapDuringHeldCaptionLoad(loadFails: Bool, stop: Bool) async throws {
+        let engine = FakeEngine(availability: loadFails ? .unavailable(.modelLoadFailed, "load failed") : .available)
+        let gate = PrepareGate()
+        engine.prepareGate = gate
+        let detector = FakeSoundDetector()
+        let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine], soundDetector: detector)
+        defer { pipeline.stop() }
+        audio.requiresPreparedSession = true
+        var settings = AppSettings.default
+        settings.engine = .whisperKit
+        let starting = Task { await pipeline.start(settings: settings) }
+        #expect(await eventually { engine.heldPrepares == 1 && pipeline.phase.isTransitioning })
+        #expect(!audio.isCapturing && !pipeline.isListeningForSoundsOnly && pipeline.soundsOnlyStarts == 0)
+
+        await pipeline.listenForSoundsOnly(settings: settings)
+        #expect(engine.heldPrepares == 1)
+        #expect(pipeline.phase == .idle && pipeline.soundsOnlyChosen && pipeline.isListeningForSoundsOnly)
+        #expect(audio.isCapturing && pipeline.soundsOnlyStarts == 1)
+        if stop { pipeline.stop() }
+        await gate.open()
+        await starting.value
+
+        #expect(pipeline.phase == .idle && !pipeline.isRecoveringByItself)
+        #expect(engine.streamsStarted == 0)
+        #expect(pipeline.soundsOnlyStarts == 1)
+        #expect(audio.endSessionWhileCapturing == 0)
+        if stop {
+            #expect(!pipeline.soundsOnlyChosen && !pipeline.isListeningForSoundsOnly && !audio.isCapturing)
+        } else {
+            try await checkManualSoundCapture(pipeline, audio, detector)
+        }
+    }
+
+    @Test("A terminal caption failure leaves capture off until an explicit sounds-only tap")
+    func manualSoundsTapAfterTerminalCaptionFailure() async throws {
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.cloudKeyNeeded, "key refused"))
+        let phone = FakeEngine()
+        phone.pendingDownload = 800
+        let detector = FakeSoundDetector()
+        let (pipeline, audio, _) = makePipeline(engines: [.cloud: cloud, .whisperKit: phone], soundDetector: detector)
+        defer { pipeline.stop() }
+        audio.requiresPreparedSession = true
+        var settings = AppSettings.default
+        settings.engine = .cloud
+        await pipeline.start(settings: settings)
+        try #require(await eventually { phone.pendingDownloadChecks > 0 && !pipeline.isRecoveringByItself })
+        try #require(pipeline.phase.failure?.engineUnavailability?.kind == .cloudKeyNeeded)
+        try #require(!audio.calls.contains("startCapture") && !pipeline.isListeningForSoundsOnly)
+        #expect(!pipeline.soundsOnlyChosen && pipeline.soundsOnlyStarts == 0)
+
+        await pipeline.listenForSoundsOnly(settings: settings)
+        #expect(pipeline.phase == .idle && !pipeline.isRecoveringByItself)
+        #expect(cloud.prepareCount == 1 && phone.prepareCount == 0)
+        try await checkManualSoundCapture(pipeline, audio, detector)
+    }
+
+    private func checkManualSoundCapture(
+        _ pipeline: CaptionPipeline, _ audio: FakeAudioCapturer, _ detector: FakeSoundDetector
+    ) async throws {
+        try #require(pipeline.soundsOnlyChosen && pipeline.isListeningForSoundsOnly && audio.isCapturing)
+        #expect(pipeline.soundsOnlyStarts == 1 && pipeline.stats.soundDetectionRunning)
+        audio.push(pushed)
+        try #require(await eventually { detector.chunksSeen == 1 })
+        detector.push(SoundObservation(identifier: "smoke_detector", confidence: 0.9, timestamp: 100))
+        #expect(await eventually { pipeline.soundAlerts.map(\.event.identifier) == ["smoke_detector"] })
+    }
+
     @Test("from listening: the engine is let go, sounds keep running and a smoke alarm still raises the alert")
     func fromListening() async {
         let built = BuiltEngines()
@@ -600,6 +668,28 @@ struct SoundsOnlyTests {
         #expect(audio.calls.last == "stopCapture")
         pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: true))
         #expect(await eventually { pipeline.isListeningForSoundsOnly })
+    }
+
+    @Test("Stop cancels the microphone restart queued by turning alerts back on", arguments: [false, true])
+    func stopAsAlertsAreReenabled(requiresPreparedSession: Bool) async throws {
+        let audio = FakeAudioCapturer()
+        audio.requiresPreparedSession = requiresPreparedSession
+        let pipeline = makeSoundsPipeline(audio: audio)
+        defer { pipeline.stop() }
+        await pipeline.listenForSoundsOnly()
+        try #require(audio.isCapturing)
+        pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: false))
+        try #require(pipeline.soundsOnlyChosen && !audio.isCapturing)
+
+        pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled: true))
+        pipeline.stop()
+        let afterStop = audio.calls.count
+        #expect(!(await eventually(within: .milliseconds(500)) {
+            audio.calls.dropFirst(afterStop).contains("startCapture")
+        }))
+        #expect(!audio.isCapturing)
+        #expect(!pipeline.isListeningForSoundsOnly)
+        #expect(!pipeline.soundsOnlyChosen)
     }
 
     @Test("an opening left behind by Stop does not keep the next choice from resuming after a lost microphone", .timeLimit(.minutes(1)))

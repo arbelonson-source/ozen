@@ -183,6 +183,13 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     var downloadWait: (@Sendable () async throws -> Void)?
     /// Runs when `cancelDownload` is asked, like a store withdrawing.
     var onCancelDownload: (@Sendable () async -> Void)?
+    var duringFitMeasurement: (@MainActor @Sendable () async -> Void)?
+
+    func fitPassMeasurement() async -> LivePassMeasurement? {
+        await duringFitMeasurement?()
+        return nil
+    }
+
     private var reporter: (@Sendable (EnginePreparationProgress) -> Void)?
     /// Sends a progress report through the callback of the latest
     /// `prepare`, even after that preparation has returned, like a download

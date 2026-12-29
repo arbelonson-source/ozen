@@ -2883,6 +2883,32 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         #expect(viewModel.phase == .paused)
     }
 
+    @Test("A refused cloud key keeps the reason and warns only about enabled sound alerts", arguments: [true, false])
+    func rejectedKeyAndSoundAlerts(enabled: Bool) async throws {
+        let phone = Phone(reclaimAnswer: true)
+        let engine = FakeEngine()
+        let viewModel = makeViewModel(phone: phone, engine: engine)
+        viewModel.soundAlertPreferences.isEnabled = enabled
+        viewModel.notifyWhenInBackground = true
+        await viewModel.start()
+        viewModel.sceneActivityChanged(isActive: false)
+        engine.endStream(throwing: CloudSpeechError.keyRejected)
+
+        #expect(await eventually { phone.posted.count == 1 })
+        let notice = try #require(phone.posted.first)
+        let failure = try #require(viewModel.phase.failure)
+        #expect(failure.engineUnavailability?.kind == .cloudKeyNeeded)
+        let original = StoppedCaptionsNotice.content(for: .failed(failure))
+        let warning = StoppedCaptionsNotice.content(for: .soundAlertsStopped).title
+        #expect(notice.title == original.title)
+        #expect(notice.body == (enabled ? warning + " · " + original.body : original.body))
+        #expect(!viewModel.isListeningForSoundsOnly)
+        await viewModel.stopCaptions(byHand: true)
+        #expect(viewModel.phase == .idle)
+        #expect(phone.withdrawn.contains(StoppedCaptionsNotice.identifier))
+        #expect(!viewModel.isListeningForSoundsOnly)
+    }
+
     @Test("a failure nothing will retry, while the app is in the background, posts one notice")
     func failureInBackground() async {
         let phone = Phone(reclaimAnswer: true)

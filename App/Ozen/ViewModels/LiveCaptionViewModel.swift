@@ -929,12 +929,8 @@ public final class LiveCaptionViewModel {
         }
     }
 
-    /// Posts or withdraws the "captions stopped" notification to match what
-    /// the pipeline is doing now (see `StoppedCaptionsNotice`).
-    private func checkCaptionsStillRunning() {
-        observeWarnings()
-        if !BatteryAdvisor.watches(pipeline.phase, soundsOnly: pipeline.soundsOnlyShown) { batteryCleared() }
-        let cause = StoppedCaptionsNotice.cause(
+    var stoppedCaptionCause: StoppedCaptionsNotice.Cause? {
+        StoppedCaptionsNotice.cause(
             phase: pipeline.phase,
             retryScheduled: pipeline.isRecoveringByItself,
             systemInterrupted: isInterruptedBySystem,
@@ -944,10 +940,20 @@ public final class LiveCaptionViewModel {
             soundAlertsNotWorking: pipeline.soundAlertsNotWorking,
             soundAlertsMicrophoneSilent: pipeline.soundsOnlyMicrophoneSilent,
             soundsOnlyStopped: pipeline.soundsOnlyStoppedByItself,
+            soundAlertsEnabled: settings.soundAlerts.isEnabled,
+            listeningForSoundsOnly: pipeline.isListeningForSoundsOnly,
             engine: pipeline.activeEngineKind,
             spokenLanguage: (pipeline.activeSettings ?? settings).spokenLanguage,
             homeServerAddress: (pipeline.activeSettings ?? settings).homeServerAddress
         )
+    }
+
+    /// Posts or withdraws the "captions stopped" notification to match what
+    /// the pipeline is doing now (see `StoppedCaptionsNotice`).
+    private func checkCaptionsStillRunning() {
+        observeWarnings()
+        if !BatteryAdvisor.watches(pipeline.phase, soundsOnly: pipeline.soundsOnlyShown) { batteryCleared() }
+        let cause = stoppedCaptionCause
         if let update = stoppedCaptions.update(
             for: cause, appIsActive: isAppActive, isEnabled: settings.notifyWhenInBackground,
             soundAlertsMeantToRun: pipeline.soundAlertsMeantToRun, starting: pipeline.phase.isTransitioning
@@ -1543,18 +1549,30 @@ public final class LiveCaptionViewModel {
 
     public var soundsOnlyStarts: Int { pipeline.soundsOnlyStarts }
 
+    var canChooseSoundsOnly: Bool {
+        soundAlertPreferences.isEnabled && !pipeline.isRecordingVoice &&
+            !pipeline.soundsOnlyChosen && !pipeline.soundsOnlyWaitsForCall
+    }
+
     /// For the night: captions stop and the speech model is let go, while
     /// sound alerts keep listening (see `CaptionPipeline.listenForSoundsOnly`).
     /// `broughtBack`: the saved night choice coming back at the first
     /// opening after iOS ended the app, not a tap: a microphone that will
     /// not open is tried again and does not end the choice.
     public func listenForSoundsOnly(forRecording: Bool = false, broughtBack: Bool = false) async {
+        let manual = !forRecording && !broughtBack
+        guard !manual || canChooseSoundsOnly else { return }
         if !forRecording {
             captionsHeldForRecording = false
             forgetHandPause()
         }
         speechPause.userTookControl()
-        if pipeline.phase.isListening { await saveFitMeasurementIfReady() }
+        if pipeline.phase.isListening {
+            // Checking model speed can span a Stop and a new start.
+            let step = stepsReachedCount
+            await saveFitMeasurementIfReady()
+            if manual, step != stepsReachedCount || !pipeline.phase.isListening || !canChooseSoundsOnly { return }
+        }
         await pipeline.listenForSoundsOnly(settings: settings, broughtBack: broughtBack, forRecording: forRecording)
         keepOpeningChoice()
         historySessionDidChangePhase()
