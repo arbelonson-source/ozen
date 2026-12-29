@@ -1713,16 +1713,56 @@ public struct TranscriptHistoryStore: Sendable {
     }
 
     public func delete(id: UUID) throws {
+        try delete(id: id, journal: nil, log: { _ in })
+    }
+
+    func delete(id: UUID, journal: SessionJournal?, log: (String) -> Void) throws {
         lock.lock()
         defer { lock.unlock() }
         let url = fileURL(for: id)
+        let exists: Bool
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            exists = true
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            exists = false
+        }
+        var targets: [PendingCaptionRemovals.Target] = []
+        var pending: PendingCaptionRemovals?
+        if let journal, exists {
+            let summaries = manualRemovalSummaries()
+            let cutoff = (now().timeIntervalSince1970 * 100).rounded() / 100
+            func end(after start: TimeInterval, excluding owner: UUID? = nil) -> TimeInterval {
+                guard summaries[id] != nil else { return start }
+                let next = summaries.values.lazy.filter { $0.id != owner && $0.startedAt >= start }.map(\.startedAt).min()
+                return min(cutoff, next ?? cutoff)
+            }
+            let summary = summaries[id]
+            let next = summary.map { end(after: $0.startedAt, excluding: id) }
+            targets = [.init(stem: id.uuidString, summary: summary, next: next)]
+            pending = try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: targets) { end(after: $0) }
+        }
         memory.forget(url)
         removeLeftoverPatches(of: id)
         encodedLines.forget(id)
         searchLines.forget(id)
         removeCaches(forRecordFile: url)
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        guard exists else { return }
         try FileManager.default.removeItem(at: url)
+        pending?.finish(deleted: targets, log: log)
+    }
+
+    // A missing start makes time-only marks ambiguous. Explicit owners
+    // still let us clean up that conversation without guessing.
+    private func manualRemovalSummaries() -> [UUID: TranscriptSessionSummary] {
+        var summaries: [UUID: TranscriptSessionSummary] = [:]
+        for file in recordFiles() {
+            guard let summary = summaryForListing(file),
+                  UUID(uuidString: file.deletingPathExtension().lastPathComponent) == summary.id,
+                  summaries[summary.id] == nil else { return [:] }
+            summaries[summary.id] = summary
+        }
+        return summaries
     }
 
     /// Deletes the conversation files that cannot be read (damaged for good,

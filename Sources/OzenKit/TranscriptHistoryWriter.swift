@@ -385,12 +385,12 @@ public final class TranscriptHistoryWriter: Sendable {
 
     /// Deletes a conversation after any autosave of it already queued, so
     /// that autosave can't write it back a moment after it was deleted.
-    public func deleteNow(id: UUID) throws {
-        try queue.sync { [store, failure, lastWritten, pendingRenames, pendingSaves] in
+    public func deleteNow(id: UUID, journal: SessionJournal? = nil) throws {
+        try queue.sync { [store, failure, lastWritten, pendingRenames, pendingSaves, log] in
+            try store.delete(id: id, journal: journal, log: log)
             lastWritten.record = nil
             pendingSaves.records[id] = nil
             pendingRenames.texts.removeAll { $0.sessionID == id }
-            try store.delete(id: id)
             // Deleting the one conversation that could not be written left
             // the warning up until the next save, while captions were stopped
             // for good.

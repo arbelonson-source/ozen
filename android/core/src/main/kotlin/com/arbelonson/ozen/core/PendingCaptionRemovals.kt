@@ -14,7 +14,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-internal class PendingCaptionRemovals(directory: File, private val journal: SessionJournal, adding: List<Target>) {
+internal class PendingCaptionRemovals(
+    directory: File,
+    private val journal: SessionJournal,
+    adding: List<Target>,
+    boundOpenWindow: (Double) -> TranscriptSessionSummary.JournalWindow? = { TranscriptSessionSummary.JournalWindow(it, null) },
+) {
     class Target(val stem: String, val window: TranscriptSessionSummary.JournalWindow?) {
         fun json() = buildJsonObject {
             put("stem", JsonPrimitive(stem))
@@ -43,7 +48,9 @@ internal class PendingCaptionRemovals(directory: File, private val journal: Sess
                 return@mapNotNull null
             } catch (_: NoSuchFileException) {
                 val window = value["start"]?.let {
-                    TranscriptSessionSummary.JournalWindow(it.jsonPrimitive.double, value["end"]?.takeUnless { end -> end is JsonNull }?.jsonPrimitive?.double)
+                    val start = it.jsonPrimitive.double
+                    val end = value["end"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.double
+                    if (end == null) boundOpenWindow(start) else TranscriptSessionSummary.JournalWindow(start, end)
                 }
                 Target(stem, window)
             }

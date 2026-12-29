@@ -4,7 +4,7 @@ struct PendingCaptionRemovals {
     struct Target: Codable {
         let stem: String
         let start: TimeInterval?
-        let end: TimeInterval?
+        var end: TimeInterval?
 
         init(stem: String, summary: TranscriptSessionSummary?, next: TimeInterval?) {
             self.stem = stem
@@ -18,7 +18,7 @@ struct PendingCaptionRemovals {
     private let pending: [Target]
     private let journal: SessionJournal
 
-    init(directory: URL, journal: SessionJournal, adding targets: [Target]) throws {
+    init(directory: URL, journal: SessionJournal, adding targets: [Target], endForOpenWindow: ((TimeInterval) -> TimeInterval)? = nil) throws {
         self.journal = journal
         url = directory.appendingPathComponent(".pending-caption-removals")
         let saved: [Target]
@@ -35,6 +35,11 @@ struct PendingCaptionRemovals {
             } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
                 return true
             }
+        }.map { target in
+            // An older expiry may have been the last conversation then.
+            var bounded = target
+            if let start = target.start, target.end == nil { bounded.end = endForOpenWindow?(start) }
+            return bounded
         }
         if !targets.isEmpty {
             try JSONEncoder().encode(pending + targets).write(to: url, options: .privateFile)

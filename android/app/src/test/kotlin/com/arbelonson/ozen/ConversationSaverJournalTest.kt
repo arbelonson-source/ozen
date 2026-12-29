@@ -17,6 +17,8 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
@@ -25,7 +27,8 @@ import kotlinx.coroutines.test.runCurrent
 class ConversationSaverJournalTest {
     private val folder = Files.createTempDirectory("ozen-saver-journal").toFile()
     private val store = TranscriptHistoryStore(File(folder, "history"))
-    private val writer = TranscriptHistoryWriter(store)
+    private val messages = mutableListOf<String>()
+    private val writer = TranscriptHistoryWriter(store, log = { messages.add(it) })
     private val journal = SessionJournal(File(folder, "journal.log"))
     private val scope = TestScope()
     private val settings = AppSettings.default
@@ -74,6 +77,163 @@ class ConversationSaverJournalTest {
     }
 
     private fun lines() = journal.entries().map { it.text }
+
+    private val pending get() = File(folder, "history/.pending-caption-removals")
+
+    private fun refusingJournal() = SessionJournal(File(folder, "journal.log"), rewrite = { _, _ ->
+        throw IOException("no room")
+    })
+
+    private fun retryAfterReopening() {
+        val reopened = TranscriptHistoryWriter(TranscriptHistoryStore(File(folder, "history")))
+        val fresh = SessionJournal(File(folder, "journal.log"))
+        assertEquals(0, reopened.deleteExpiredNow(HistoryRetention.Forever, clock + 600, emptySet(), fresh))
+    }
+
+    @Test
+    fun `manual deletion retries after reopening and respects line owners and the next saved start`() {
+        val old = conversation(clock - 500)
+        val next = conversation(clock - 100)
+        val header = "PROBLEM MARKED: engine whisperKit model - lang he microphone -"
+        val guest = "  line (held, conversation $next): keep this"
+        val held = "  line (held, conversation $old): old held words"
+        journal.append("$header conversation $old", clock - 480)
+        journal.append("  line (1): old words", clock - 479)
+        journal.append(guest, clock - 478)
+        markProblem(clock - 300, "old words after silence")
+        markProblem(clock - 101, "at next start")
+        journal.append("$header conversation $next", clock - 90)
+        journal.append(held, clock - 89)
+        journal.append("  line (1): next words", clock - 88)
+        val before = lines()
+
+        saver(refusingJournal()).delete(old)
+        assertNull(store.load(old))
+        assertEquals(before, lines())
+        assertTrue(pending.isFile)
+        assertTrue("words" !in pending.readText())
+        assertTrue("journal cleanup will retry" in messages)
+        assertEquals(1, changed)
+
+        retryAfterReopening()
+        assertEquals(
+            listOf(
+                "$header conversation $old", guest, header, header, "  line (1): at next start",
+                "$header conversation $next", "  line (1): next words",
+            ),
+            lines(),
+        )
+        assertEquals(next, store.load(next)?.id)
+        assertTrue(!pending.exists())
+    }
+
+    @Test
+    fun `manual retry for the last saved conversation stops at deletion even before another was saved`() {
+        val old = conversation(clock - 200)
+        markProblem(clock - 30, "before deletion")
+        saver(refusingJournal()).delete(old)
+        val next = conversation(clock)
+        markProblem(clock - 1, "at deletion")
+        markProblem(clock + 10, "after deletion")
+
+        settings.historyRetention = HistoryRetention.Forever
+        assertEquals(0, runBlocking { saver.deleteExpired(clock + 120) })
+        assertEquals(listOf("  line (1): at deletion", "  line (1): after deletion"), lines().filter { it.startsWith("  line") })
+        assertEquals(next, store.load(next)?.id)
+        assertEquals(2, changed)
+    }
+
+    @Test
+    fun `a manual retry bounds an earlier expiry that had no following conversation`() {
+        settings.historyRetention = HistoryRetention.Week
+        val old = clock - 30 * 86_400
+        conversation(old)
+        markProblem(old + 10, "expired")
+        val refusing = saver(refusingJournal())
+        assertEquals(1, runBlocking { refusing.deleteExpired(clock - 1_000) })
+        assertTrue(pending.isFile)
+
+        val kept = conversation(clock - 600)
+        markProblem(clock - 570, "kept")
+        val deleted = conversation(clock - 300)
+        markProblem(clock - 270, "deleted")
+        refusing.delete(deleted)
+        retryAfterReopening()
+
+        assertEquals(kept, store.load(kept)?.id)
+        assertEquals(listOf("  line (1): kept"), lines().filter { it.startsWith("  line") })
+    }
+
+    @Test
+    fun `a failed file deletion never authorizes journal removal`() {
+        val id = UUID.randomUUID()
+        val record = File(folder, "history/" + id.toString().uppercase() + ".json")
+        assertTrue(record.mkdirs())
+        File(record, "child").writeText("prevent removal")
+        val waiting = requireNotNull(store.load(conversation(clock - 600))).copy(id = id)
+        assertTrue(!writer.saveNow(waiting))
+        journal.append("PROBLEM MARKED: conversation $id", clock - 10)
+        journal.append("  line (1): still present", clock - 9)
+        val before = lines()
+
+        assertFailsWith<IOException> { saver.delete(id) }
+        assertEquals(waiting, writer.loadNow(id))
+        assertTrue(pending.isFile)
+        assertEquals(before, lines())
+        retryAfterReopening()
+        assertEquals(before, lines())
+        assertTrue(!pending.exists())
+    }
+
+    @Test
+    fun `a restored conversation keeps its marked words on retry`() {
+        val id = conversation(clock - 300)
+        val record = requireNotNull(store.load(id))
+        markProblem(clock - 250, "restored")
+        val before = lines()
+        saver(refusingJournal()).delete(id)
+        assertTrue(pending.isFile)
+        assertTrue(store.save(record))
+
+        retryAfterReopening()
+        assertEquals(before, lines())
+        assertTrue(!pending.exists())
+    }
+
+    @Test
+    fun `if cleanup cannot be scheduled the conversation stays available for another attempt`() {
+        val old = conversation(clock - 300)
+        markProblem(clock - 250, "old words")
+        val before = lines()
+        assertTrue(pending.mkdir())
+
+        assertFailsWith<IOException> { saver(refusingJournal()).delete(old) }
+        assertEquals(old, store.load(old)?.id)
+        assertEquals(before, lines())
+        assertTrue(pending.isDirectory)
+    }
+
+    @Test
+    fun `an unreadable cleanup queue cannot be replaced by a manual deletion`() {
+        val old = conversation(clock - 300)
+        pending.writeText("unreadable")
+        assertFailsWith<IOException> { saver.delete(old) }
+        assertEquals(old, store.load(old)?.id)
+        assertEquals("unreadable", pending.readText())
+    }
+
+    @Test
+    fun `an unreadable neighbour makes only identified marks safe to remove`() {
+        val old = conversation(clock - 300)
+        File(folder, "history/" + UUID.randomUUID().toString().uppercase() + ".json").writeText("damaged")
+        markProblem(clock - 100, "unknown owner")
+        journal.append("PROBLEM MARKED: conversation $old", clock - 90)
+        journal.append("  line (1): identified", clock - 89)
+
+        saver(refusingJournal()).delete(old)
+        retryAfterReopening()
+        assertEquals(listOf("  line (1): unknown owner"), lines().filter { it.startsWith("  line") })
+    }
 
     @Test
     fun `automatic deletion takes the marked caption lines of the expired conversation from the journal`() {

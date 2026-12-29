@@ -1431,15 +1431,61 @@ class TranscriptHistoryStore(
         }
     }
 
-    fun delete(id: UUID): Unit = synchronized(lock) {
+    fun delete(id: UUID) = delete(id, null, 0.0) {}
+
+    private fun manualJournalWindows(id: UUID, deletedAt: Double): Map<UUID, TranscriptSessionSummary.JournalWindow> {
+        // An unreadable neighbour may have started partway through the
+        // interval. In that case only lines identified by ID are safe.
+        val files = recordFiles()
+        if (fileFor(id) !in files) return emptyMap()
+        val windows = mutableMapOf<UUID, TranscriptSessionSummary.JournalWindow>()
+        for (file in files) {
+            val summary = summaryForListing(file) ?: return emptyMap()
+            if (!summary.id.toString().equals(file.nameWithoutExtension, ignoreCase = true)) return emptyMap()
+            if (summary.id in windows) return emptyMap()
+            windows[summary.id] = summary.journalWindow(running = false, nextStartedAt = deletedAt)
+        }
+        return windows
+    }
+
+    internal fun delete(id: UUID, journal: SessionJournal?, deletedAt: Double, log: (String) -> Unit): Unit = synchronized(lock) {
         sweepIfPending()
         removeOldTemporaries()
+        val file = fileFor(id)
+        val exists = try {
+            Files.getLastModifiedTime(file.toPath())
+            true
+        } catch (_: NoSuchFileException) {
+            false
+        }
+        val windows = if (journal != null && exists) manualJournalWindows(id, deletedAt) else emptyMap()
         forget(id)
         encodedLines.forget(id)
-        val file = fileFor(id)
         removeCaches(file)
-        if (!file.exists()) return
+        if (!exists) return
+        if (journal == null) {
+            Files.delete(file.toPath())
+            return
+        }
+        // The queue may include an earlier expiry that had no next
+        // conversation at the time. Bound that one too before retrying.
+        fun bounded(start: Double, owner: UUID? = null): TranscriptSessionSummary.JournalWindow? {
+            val cutoff = windows[id]?.end ?: return null
+            val next = windows.asSequence().filter { it.key != owner && it.value.start >= start }
+                .minOfOrNull { it.value.start }
+            return TranscriptSessionSummary.JournalWindow(start, minOf(cutoff, next ?: cutoff))
+        }
+        val window = windows[id]?.let { bounded(it.start, id) }
+        val target = PendingCaptionRemovals.Target(file.nameWithoutExtension, window)
+        // As with expiry, reserve the retry before removing the record.
+        // A broken queue or a full disk must leave an item the user can retry.
+        val pending = try {
+            PendingCaptionRemovals(directory, journal, listOf(target)) { start -> bounded(start) }
+        } catch (error: Exception) {
+            throw IOException("Could not prepare journal cleanup", error)
+        }
         Files.delete(file.toPath())
+        pending.finish(listOf(target), log)
     }
 
     /**
