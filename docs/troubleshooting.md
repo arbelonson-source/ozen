@@ -56,10 +56,13 @@ or [home computer](home-computer.md) for captions.
 - **Mark a problem now** in Diagnostics puts a note in the journal. With
   **History → Save conversations** on, it can include the last four caption
   lines. Choosing **Captions not good? Mark a problem** from a line’s
-  menu can also include that line. During captioning Ozen
-  keeps the last 30 seconds of sound in memory. Marking a problem with
-  saving on can store that audio in a separate clip. With saving off,
-  marking adds neither new caption lines nor a clip.
+  menu can also include that line if it’s older.
+- While captioning, Ozen keeps the last 30 seconds of sound in memory,
+  or less if you just started. Marking a problem with saving on can
+  save that sound as a separate clip. If you turned saving back on
+  before marking, both the lines and the clip can include speech from
+  when saving was off. With saving off when you mark the problem, Ozen
+  adds neither new caption lines nor a clip.
 - **Sound from marked problems** holds up to five clips, excluded from
   backups. Tap one to share it separately. To delete one, swipe it on
   iPhone or press and hold it on Android and choose **Delete**.
@@ -227,18 +230,25 @@ shows which steps Ozen can verify.
   urgent sounds in Do Not Disturb. Keep the phone charging nearby on
   vibrate. Silent mode can suppress vibration too.
 
-To listen overnight without captioning, choose **Sound alerts only,
-without captions** under **Sounds at home**. Check that the status reads
-**Listening for sounds only**.
+To listen without captions, turn on **Sound alerts** under **Settings →
+Alerts → Sounds at home**. Choose **Sound alerts only, without captions**
+and check that the status reads **Listening for sounds only**. On iPhone
+or iPad, you can also do this if a caption error says **Sound alerts
+stopped**.
+
+If iPhone notifications arrive quietly or only in Notification Center,
+check **Sounds** and **Lock Screen** in Ozen’s notification settings.
 
 Sleep or Do Not Disturb can hold back iPhone alerts, including alarms.
 In the phone’s **Settings → Focus**, open each Focus you use at night.
 Under **Apps → Allow Notifications From**, add Ozen and test again.
 
-On Android, **Before you sleep** can appear when you start sound alerts
-alone. Listening starts even if the card flags a problem. Tapping **OK**
-dismisses that warning, without changing any phone settings. A new
-problem can bring it back.
+On Android, **Before you sleep** can appear when you start listening for
+sounds only. It can also appear if you switch to Silent while Ozen is
+open or turn off **Alert on phone when the screen is off**. If Ozen
+can’t check Silent mode, check whether the phone is set to vibrate or
+ring. **Close** dismisses the warning without changing any phone settings.
+Listening continues.
 
 - **Emergency alerts are muted** can mean notifications are blocked, the
   channel is disabled or its settings make the alerts silent.
