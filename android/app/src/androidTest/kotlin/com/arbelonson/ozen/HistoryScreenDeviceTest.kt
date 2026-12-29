@@ -63,6 +63,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -80,6 +81,7 @@ import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.WordFixes
 import com.arbelonson.ozen.core.deleteConversations
+import com.arbelonson.ozen.core.tr
 import java.io.File
 import java.io.IOException
 import java.time.Instant
@@ -1730,6 +1732,64 @@ class HistoryScreenDeviceTest {
     // the phone's body size, a quarter of that. The iPhone draws it at seven
     // tenths of the caption size, never below the body size.
     @Test
+    fun starringAnUncertainEnglishLineKeepsItsLargeWordsInPlace() =
+        checkUncertainStar("Meet me at the entrance after the train arrives", "en")
+
+    @Test
+    fun starringAnUncertainHebrewLineKeepsItsLargeWordsInPlace() =
+        checkUncertainStar("ניפגש ליד הכניסה אחרי שהרכבת תגיע", "he")
+
+    private fun checkUncertainStar(words: String, language: String) {
+        val conversation = RacingConversation(words, confidence = 0.05f)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.5f)) {
+                    ConversationScreen(
+                        conversation, conversation.id, query = "", marksUncertain = true, emphasizeNumbers = false,
+                        captionSize = DisplayPreferences.maximumFontSize, onClose = {}, languageCode = language,
+                    )
+                }
+            }
+        }
+        waitFor(tr("סיכום", "Summary"))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(spokenLine(words))
+        val text = compose.onNode(
+            hasText(words, substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
+            useUnmergedTree = true,
+        )
+        fun wrapping(): Pair<Int, List<Int>> {
+            val results = mutableListOf<TextLayoutResult>()
+            text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            val layout = results.single()
+            assertTrue(layout.lineCount > 1)
+            return layout.layoutInput.constraints.maxWidth to (0 until layout.lineCount).map(layout::getLineStart)
+        }
+        val before = text.getUnclippedBoundsInRoot()
+        val breaks = wrapping()
+        val mark = tr("סימון כחשובה", "Mark as important")
+        val remove = tr("הסרת הסימון", "Remove the star")
+        val unsure = compose.onNodeWithContentDescription(tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim(), useUnmergedTree = true)
+        val star = compose.onNodeWithContentDescription(tr("מסומנת כחשובה. ", "Marked as important. ").trim(), useUnmergedTree = true)
+        unsure.assertExists()
+        star.assertDoesNotExist()
+        for ((action, next) in listOf(mark to remove, remove to mark)) {
+            val toggle = lineNode(words).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == action }
+            compose.runOnUiThread { toggle.action() }
+            compose.waitUntil(5_000) { lineNode(words).fetchSemanticsNode().config[SemanticsActions.CustomActions].any { it.label == next } }
+            val after = text.getUnclippedBoundsInRoot()
+            assertEquals(before.left, after.left)
+            assertEquals(before.right, after.right)
+            assertEquals(breaks, wrapping())
+            unsure.assertExists()
+            if (action == mark) {
+                assertTrue(star.getUnclippedBoundsInRoot().bottom < unsure.getUnclippedBoundsInRoot().top)
+            } else {
+                star.assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test
     fun aSavedLineGrowsWithTheCaptionSizeInItsConversationAndInStarredLines() {
         val said = "Size test please bring the blue folder"
         val startedAt = System.currentTimeMillis() / 1_000.0 - 60
@@ -2362,7 +2422,11 @@ class HistoryScreenDeviceTest {
     // it is saved. Stars, names and fixes are kept here; each reading that
     // comes back, and each check of whether it is still being captioned,
     // is counted.
-    private class RacingConversation(vararg said: String, private val current: Boolean = false) : SavedConversations {
+    private class RacingConversation(
+        vararg said: String,
+        private val current: Boolean = false,
+        private val confidence: Float? = null,
+    ) : SavedConversations {
         class Hold {
             val begun = CountDownLatch(1)
             val gate = CountDownLatch(1)
@@ -2410,7 +2474,9 @@ class HistoryScreenDeviceTest {
                     engine = TranscriptionEngineKind.HomeServer,
                     modelVariant = "home server",
                     inputName = null,
-                    segments = lines.mapIndexed { index, line -> SavedSegment(line, texts.getValue(line), null, null, startedAt + index, true, isStarred = line in starred) },
+                    segments = lines.mapIndexed { index, line ->
+                        SavedSegment(line, texts.getValue(line), null, null, startedAt + index, true, isStarred = line in starred, confidence = confidence)
+                    },
                     title = title,
                 )
                 holdOn(nextRead.getAndSet(null))

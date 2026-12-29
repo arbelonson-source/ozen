@@ -545,8 +545,8 @@ private fun LineMarks(line: CaptionLine, display: DisplayPreferences, look: Capt
 }
 
 @Composable
-internal fun UnsureMark(fontSize: Double, colour: Color) {
-    CaptionMarks(fontSize, unsure = colour)
+internal fun UnsureMark(fontSize: Double, colour: Color, star: (@Composable (Modifier) -> Unit)? = null) {
+    CaptionMarks(fontSize, star = star, unsure = colour)
 }
 
 @Composable
