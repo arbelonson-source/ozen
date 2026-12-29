@@ -30,6 +30,7 @@ struct AlertPhraseEntry: View {
                 .accessibilityHidden(true)
             layout {
                 TextField("", text: $text)
+                    .autocorrectionDisabled()
                     .accessibilityLabel(title)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.large)
