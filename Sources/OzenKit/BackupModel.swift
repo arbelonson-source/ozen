@@ -1,6 +1,7 @@
 public enum BackupModelStatus: Sendable, Equatable {
     case notNeeded
     case ready
+    case heldAfterCrash
     case missing(megabytes: Int)
     case downloading(fraction: Double)
     case waitingForWiFi

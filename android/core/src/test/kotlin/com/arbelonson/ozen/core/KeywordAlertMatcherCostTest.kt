@@ -80,7 +80,9 @@ class KeywordAlertMatcherCostTest {
     private fun gluedBefore(word: String, stem: String): Boolean {
         if (word == stem) return true
         if (HebrewText.everydayWordsNotNames[stem]?.contains(word) == true) return false
-        if (HebrewText.attachedPrefixes.any { word == it + stem }) return true
+        if (HebrewText.attachedPrefixes.any { word == it + stem }) {
+            return HebrewText.everydayWordsNotNames[stem].orEmpty().none { word.endsWith(it) }
+        }
         if (arabicStemBefore(stem)) {
             if (HebrewText.arabicAttachedPrefixes.any { word == it + stem }) return true
             if (stem !in HebrewText.arabicNamesThatAreWords && HebrewText.arabicArticlePrefixes.any { word == it + stem }) return true

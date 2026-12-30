@@ -39,20 +39,34 @@ data class ConversationRow(
     val duration: String?,
     val speakers: String?,
     val preview: String,
+    val previewLanguage: String,
+    val previewRightToLeft: Boolean,
     val lines: String,
     val starred: Int = 0,
     val starredSpoken: String? = null,
 ) {
     companion object {
-        fun of(summary: TranscriptSessionSummary, zone: ZoneId = ZoneId.systemDefault(), languageCode: String) = ConversationRow(
+        fun of(
+            summary: TranscriptSessionSummary,
+            zone: ZoneId = ZoneId.systemDefault(),
+            languageCode: String,
+            anniversaryAsOf: Double? = null,
+        ) = ConversationRow(
             id = summary.id,
-            title = summary.title,
-            time = clockTime(summary.startedAt, ownZone(summary.utcOffsetSeconds, zone)),
+            // A title hit can be the preview itself. Compare before adding direction marks.
+            title = summary.title?.takeUnless { it == summary.preview },
+            time = if (anniversaryAsOf == null) {
+                clockTime(summary.startedAt, ownZone(summary.utcOffsetSeconds, zone))
+            } else {
+                conversationHeading(summary.startedAt, anniversaryAsOf, zone, summary.utcOffsetSeconds)
+            },
             duration = summary.durationSeconds?.let { ConversationStats.minutesText(it) },
             speakers = summary.speakerNames.takeIf { it.isNotEmpty() }?.let { names ->
                 names.take(3).joinToString(", ") + if (names.size > 3) tr(" ועוד", " and more") else ""
             },
-            preview = CaptionLayout.directed(summary.preview, summary.languageCode(languageCode)),
+            preview = if (summary.preview.isBlank()) "" else CaptionLayout.directed(summary.preview, summary.languageCode(languageCode)),
+            previewLanguage = summary.languageCode(languageCode),
+            previewRightToLeft = CaptionLayout.readsRightToLeft(summary.preview, summary.languageCode(languageCode)),
             lines = ConversationStats.linesText(summary.segmentCount),
             starred = summary.starredCount,
             starredSpoken = summary.starredCount.takeIf { it > 0 }?.let {
@@ -163,7 +177,9 @@ data class SavedLine(
         ): SavedLine {
             val segment = line.segment
             val language = line.languageCode(languageCode)
-            val time = clockTime(segment.startTimestamp, ownZone(line.utcOffsetSeconds, zone, line.timeZoneId))
+            val time = line.recordingPosition?.let(TranscriptFormats::clock)
+                ?: clockTime(segment.startTimestamp, ownZone(line.utcOffsetSeconds, zone, line.timeZoneId))
+            val spokenTime = line.recordingPosition?.let { ConversationStats.spokenDuration(it) } ?: time
             val speaker = segment.speakerName?.takeUnless { it.isBlank() || TranscriptSessionSummary.isGenericLabel(it) }
             val unsure = markUncertain && line.isUncertain
             return SavedLine(
@@ -171,7 +187,7 @@ data class SavedLine(
                 time = time,
                 speaker = speaker,
                 text = CaptionLayout.displayText(segment.text, language),
-                spoken = SavedLineSpeech.label(segment.copy(speakerName = speaker, isStarred = false), time, uncertain = unsure),
+                spoken = SavedLineSpeech.label(segment.copy(speakerName = speaker, isStarred = false), spokenTime, uncertain = unsure),
                 starred = true,
                 unsure = unsure,
                 copied = CaptionLayout.copiedText(segment.text),
@@ -259,10 +275,15 @@ object HistoryTexts {
         else -> ConversationStats.oldConversationsDeletedText(count)
     }
 
+    fun separateClipsNote(): String = tr(
+        "אפשר למחוק בנפרד קטעי קול שנשמרו בסימון בעיה דרך הגדרות ← אבחון.",
+        "You can delete sound clips from marked problems separately in Settings → Diagnostics.",
+    )
+
     /** Said before Delete all: it takes the conversations the footer promises to keep, and can't be undone. */
     fun deleteAllMessage(): String = tr(
-        "כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. אי אפשר לבטל את זה.",
-        "Every saved conversation is deleted, including those with a starred line or a name, and the current one. This can’t be undone.",
+        "כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. גם קטעי קול ושורות כתוביות שנשמרו בסימון בעיה יימחקו. אי אפשר לבטל את זה.",
+        "This deletes every saved conversation, including those with a starred line or a name, and the current one. It also deletes sound clips and caption lines from marked problems. This can’t be undone.",
     )
 
     /**
@@ -301,6 +322,16 @@ object HistoryTexts {
 }
 
 object SearchMatches {
+    fun step(current: Int?, count: Int, backwards: Boolean): Int {
+        require(count > 0)
+        if (current == null || current !in 0 until count) return if (backwards) count - 1 else 0
+        return if (backwards) {
+            if (current == 0) count - 1 else current - 1
+        } else {
+            if (current == count - 1) 0 else current + 1
+        }
+    }
+
     fun nextTitle(current: Int, count: Int): String =
         tr("התוצאה הבאה (%1 מתוך %2)", "Next match (%1 of %2)", listOf("${current + 1}", "$count"))
 
@@ -405,13 +436,13 @@ internal class OpenConversation(
             slots: SpeakerColorSlots = SavedLine.slotsOf(record?.segments.orEmpty()),
         ): OpenConversation {
             val searching = record != null && query.isNotBlank()
-            val firstMatch = if (searching && !withExtras) TranscriptHistoryStore.firstMatchingSegmentID(record!!, query) else null
+            val firstMatch = if (searching && !withExtras) TranscriptHistoryStore.firstMatchingSegmentID(record, query) else null
             return OpenConversation(
                 record = record,
                 lines = record?.let { SavedLine.of(it, markUncertain = marksUncertain, languageCode = languageCode, slots = slots) } ?: emptyList(),
                 matches = when {
                     !searching -> emptyList()
-                    withExtras -> TranscriptHistoryStore.matchingSegmentIDs(record!!, query)
+                    withExtras -> TranscriptHistoryStore.matchingSegmentIDs(record, query)
                     else -> listOfNotNull(firstMatch)
                 },
                 starred = record?.takeIf { query.isBlank() }?.segments?.filter { it.isStarred }?.map { it.id } ?: emptyList(),

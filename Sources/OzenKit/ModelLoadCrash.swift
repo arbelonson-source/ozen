@@ -50,11 +50,15 @@ public struct ModelLoadingMarker: Sendable {
         }
     }
 
-    public func takeAtLaunch(current: String) -> Bool {
+    public func takeAtLaunch(current: String, keepingMatch: Bool = false) -> Bool {
         let held = folder.appendingPathComponent(Self.heldName)
         let found = (notes() + [held]).contains { (try? String(contentsOf: $0, encoding: .utf8)) == current }
+        if found && keepingMatch {
+            hold(current)
+        } else {
+            try? FileManager.default.removeItem(at: held)
+        }
         setAside()
-        try? FileManager.default.removeItem(at: held)
         return found
     }
 

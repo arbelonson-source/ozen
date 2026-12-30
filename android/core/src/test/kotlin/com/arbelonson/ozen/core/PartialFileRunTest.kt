@@ -24,8 +24,28 @@ class PartialFileRunTest {
         val saved = mutableListOf<List<TranscribedLine>>()
         val id = UUID.randomUUID()
         val shown = run(lines, saved, HistorySave.Saved(id))
-        assertEquals(FileTranscription.Done("talk.m4a", UILanguage.English, model, lines, HistorySave.Saved(id), endMissing = true), shown)
+        assertEquals(
+            FileTranscription.Done(
+                "talk.m4a", UILanguage.English, model, lines, HistorySave.Saved(id),
+                endMissing = true, stoppedBy = FileTranscriptionProblem.Unexpected,
+            ),
+            shown,
+        )
         assertEquals(listOf(lines), saved)
+    }
+
+    @Test
+    fun aModelFailureAfterSpeechAnnouncesThePartialTextAndCause() = Localization.withLanguage(UILanguage.English) {
+        val problem = FileTranscriptionProblem.ModelFailed
+        val history = HistorySave.Saved(UUID.randomUUID())
+        val shown = PartialFileRun.result("talk.m4a", UILanguage.English, model, lines, problem) { history }
+        val working = FileTranscription.Working(
+            "talk.m4a", UILanguage.English, model, FileTranscription.Working.Stage.Transcribing, 0.5f, null, lines,
+        )
+        assertEquals(
+            "Only part of the recording was turned into text. Turning the recording into text stopped partway, so the text ends early. ${problem.message} ${history.message}",
+            shown.announcement(working),
+        )
     }
 
     @Test
@@ -39,6 +59,12 @@ class PartialFileRunTest {
     @Test
     fun withHistorySavingOffTheThreeLinesAreStillShown() {
         val shown = run(lines, mutableListOf(), HistorySave.Off)
-        assertEquals(FileTranscription.Done("talk.m4a", UILanguage.English, model, lines, HistorySave.Off, endMissing = true), shown)
+        assertEquals(
+            FileTranscription.Done(
+                "talk.m4a", UILanguage.English, model, lines, HistorySave.Off,
+                endMissing = true, stoppedBy = FileTranscriptionProblem.Unexpected,
+            ),
+            shown,
+        )
     }
 }

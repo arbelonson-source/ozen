@@ -1,5 +1,5 @@
 {
- "about": "Cases for CloudSpeech.turns, a cloud transcript split into one caption line per speaker turn, read by both OzenKitTests (CloudSpeechSharedCasesTests, Swift) and core CloudSpeechSharedCasesTest (Kotlin): speaker labels (A:, Speaker 1:, דובר 1:) start a turn and are dropped, the same speaker twice is one line, sound annotations and the filter's hallucinated sign-offs go, and a colon in a time or a sentence is kept.",
+ "about": "Cases for CloudSpeech.turns, a cloud transcript split into one caption line per speaker turn, read by both OzenKitTests (CloudSpeechSharedCasesTests, Swift) and core CloudSpeechSharedCasesTest (Kotlin): speaker labels (A:, Speaker 1:, דובר 1:) start a turn and are dropped, the same speaker twice is one line, sound annotations and the filter's hallucinated sign-offs go, and a colon in a time or a sentence is kept. language is the language spoken, whose own invented lines go and whose real words stay (the plain filter when absent).",
  "cases": [
   {"transcript": "A: hello\nB: hi there", "turns": ["hello", "hi there"]},
   {"transcript": "Speaker 1: שלום\nSpeaker 2: מה נשמע", "turns": ["שלום", "מה נשמע"]},
@@ -66,6 +66,17 @@
   {"transcript": "A: כן [צְחוֹק]", "turns": ["כן"]},
   {"transcript": "A: привет [смех]", "turns": ["привет"]},
   {"transcript": "A: مرحبا [موسيقى]", "turns": ["مرحبا"]},
-  {"transcript": "[10:30] A: hello", "turns": ["[10:30] A: hello"]}
+  {"transcript": "[10:30] A: hello", "turns": ["[10:30] A: hello"]},
+  {"language": "en", "transcript": "You.", "turns": ["You."]},
+  {"language": "en", "transcript": "A: Who's cooking tonight?\nB: You.", "turns": ["Who's cooking tonight?", "You."]},
+  {"language": "en", "transcript": "Music.", "turns": ["Music."]},
+  {"language": "en", "transcript": "[MUSIC]", "turns": []},
+  {"language": "en", "transcript": "Thanks for watching!", "turns": []},
+  {"language": "he", "transcript": "You.", "turns": []},
+  {"language": "he", "transcript": "כתוביות.", "turns": ["כתוביות."]},
+  {"language": "he", "transcript": "תודה שצפיתם", "turns": []},
+  {"language": "de", "transcript": "Untertitelung des ZDF", "turns": []},
+  {"language": "de", "transcript": "A: Guten Morgen\nB: Untertitelung des ZDF", "turns": ["Guten Morgen"]},
+  {"language": "ru", "transcript": "Продолжение следует...", "turns": []}
  ]
 }

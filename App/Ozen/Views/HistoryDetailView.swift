@@ -19,13 +19,14 @@ struct HistoryDetailView: View {
     let onHistoryChanged: () -> Void
     @State private var record: TranscriptSessionRecord?
     @State private var stats: ConversationStats?
-    @State private var matches: [UUID] = []
+    @State private var lineIndex = HistoryDetailIndex()
+    private var matches: [UUID] { lineIndex.matches }
     @State private var timeMarks: Set<UUID> = []
-    /// Lines with a time, an amount or a phone number in them, in order.
-    @State private var numberLineIDs: [UUID] = []
-    @State private var currentMatch = 0
-    @State private var hasJumped = false
-    @State private var scrollRequest = 0
+    @State private var selectedMatch: Int?
+    private var currentMatch: Int { selectedMatch ?? 0 }
+    @State private var previousSteps = 0
+    @State private var nextSteps = 0
+    private var scrollRequest: Int { previousSteps + nextSteps }
     @State private var hasLoaded = false
     /// The rest of what the screen shows, worked out after the lines are
     /// on screen; a newer reading or the screen closing stops it.
@@ -45,6 +46,7 @@ struct HistoryDetailView: View {
     @State private var rereading: Task<Void, Never>?
     /// The line this was opened at, lit up for a moment once scrolled to.
     @State private var arrivedLineID: UUID?
+    @State private var arrivalTask: Task<Void, Never>?
     /// VoiceOver is moved onto a line jumped to; the flash alone left it
     /// reading from where the jump was made.
     @AccessibilityFocusState private var focusedLineID: UUID?
@@ -68,7 +70,6 @@ struct HistoryDetailView: View {
     @State private var fixingLine: SavedSegment?
     @State private var newTitle = ""
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
     /// The jumps to a line land without a long animated scroll, as on the
     /// caption screen.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -102,28 +103,28 @@ struct HistoryDetailView: View {
         !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private static let listedNumberLines = 12
     private static let listSpace = "historyList"
 
     /// "What time was the appointment again?": every line with a number in
     /// it, gathered at the top, each one a tap away from where it was said.
     private func numbersSection(_ record: TranscriptSessionRecord, proxy: ScrollViewProxy) -> some View {
-        let wanted = Set(numberLineIDs.prefix(Self.listedNumberLines))
-        let lines = record.segments.filter { wanted.contains($0.id) }
-        return Section {
+        HistorySection(title: tr("מספרים שנאמרו", "Numbers mentioned"), disclosureID: "historyNumbersDisclosure") {
             // Numbered rather than by line: the transcript below already
             // uses the line IDs, and a second view with the same ID would
             // be the one a tap scrolls to.
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, segment in
+            ForEach(Array(lineIndex.numberLines.enumerated()), id: \.offset) { _, segment in
                 let line = NumberLineLabel(
                     segment: segment,
                     isUncertain: viewModel.display.markUncertainLines
                         && CaptionConfidence.isUncertain(segment, engine: record.engine, model: record.modelVariant),
-                    languageCode: record.languageCode(of: segment, orCurrent: viewModel.settings.languageCode)
+                    languageCode: record.languageCode(of: segment, orCurrent: viewModel.settings.languageCode),
+                    slots: lineIndex.slots
                 )
                 Button {
-                    withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(segment.id, anchor: .center) }
-                    focusLine(segment.id)
+                    if !isSearch {
+                        selectedMatch = Self.starPosition(afterJumpTo: segment.id, in: matches, from: selectedMatch)
+                    }
+                    jump(to: segment.id, proxy: proxy)
                 } label: {
                     line
                 }
@@ -132,20 +133,30 @@ struct HistoryDetailView: View {
                 .contextMenu { copyButton(segment.text) }
                 .accessibilityActions { copyButton(segment.text) }
             }
-            if numberLineIDs.count > Self.listedNumberLines {
-                Text(tr("ועוד %1 עם מספרים בהמשך השיחה", "Plus %1 with numbers later in the conversation", args: ["\(ConversationStats.linesText(numberLineIDs.count - Self.listedNumberLines))"]))
+            if lineIndex.moreNumberLines > 0 {
+                Text(tr("ועוד %1 עם מספרים בהמשך השיחה", "Plus %1 with numbers later in the conversation", args: ["\(ConversationStats.linesText(lineIndex.moreNumberLines))"]))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-        } header: {
-            Text(tr("מספרים שנאמרו", "Numbers mentioned"))
         } footer: {
             Text(tr("שעות, כמויות ומספרי טלפון מהשיחה. הקישו על שורה כדי לעבור אליה.", "Times, amounts, and phone numbers from the conversation. Tap a line to jump to it."))
         }
     }
 
+    static func showsSpeaker(for segment: SavedSegment, in index: HistoryDetailIndex) -> Bool {
+        let previous = index.previous(before: segment.id)
+        // A jump can land far from the start of the turn. Repeat the name
+        // only on the first of several adjacent stars or search results.
+        if let previous, (index.isMatch(segment.id) && !index.isMatch(previous.id)) ||
+            (segment.isStarred && !previous.isStarred && !index.isMatch(segment.id)) {
+            return CaptionLayout.showsSpeakerLabel(for: segment, after: nil)
+        }
+        return CaptionLayout.showsSpeakerLabel(for: segment, after: previous)
+    }
+
     private func transcriptList(_ record: TranscriptSessionRecord) -> some View {
-        let slots = SpeakerColorSlots(record.segments.map { (clusterID: $0.speakerClusterID, name: $0.speakerName) })
+        let currentID = selectedMatch.flatMap { matches.indices.contains($0) ? matches[$0] : nil }
+        let selectedID = arrivedLineID ?? currentID
         return ScrollViewReader { proxy in
             List {
                 if record.cutShort {
@@ -155,19 +166,20 @@ struct HistoryDetailView: View {
                     }
                 }
                 if let stats, stats.totalWords > 0 {
-                    ConversationSummarySection(stats: stats, slots: slots)
+                    ConversationSummarySection(stats: stats, slots: lineIndex.slots)
                 }
-                if !isSearch, !numberLineIDs.isEmpty {
+                if !lineIndex.numberLines.isEmpty {
                     numbersSection(record, proxy: proxy)
                 }
                 Section {
-                    ForEach(Array(record.segments.enumerated()), id: \.element.id) { index, segment in
-                        let isMatch = isSearch && matches.contains(segment.id)
+                    ForEach(record.segments) { segment in
+                        let isMatch = lineIndex.isMatch(segment.id)
+                        let isSelected = segment.id == selectedID
                         SavedLineRow(
                             segment: segment,
-                            previous: index > 0 ? record.segments[index - 1] : nil,
-                            slots: slots,
-                            showsTime: timeMarks.contains(segment.id),
+                            showsSpeaker: Self.showsSpeaker(for: segment, in: lineIndex),
+                            slots: lineIndex.slots,
+                            showsTime: isMatch || segment.isStarred || timeMarks.contains(segment.id),
                             recordingStart: record.fromRecording ? record.startedAt : nil,
                             utcOffsetSeconds: record.utcOffsetSeconds(at: segment.startTimestamp),
                             markUncertain: viewModel.display.markUncertainLines,
@@ -181,12 +193,14 @@ struct HistoryDetailView: View {
                         // The caption screen's highlight yellow, drawn solid so the
                         // speaker colours keep their contrast on it whatever the
                         // list draws behind (colour-contrast.json, found.* rows).
-                        .listRowBackground(isMatch || segment.id == arrivedLineID ? Color(rgb: CaptionColors.highlightField(onDark: colorScheme == .dark)) : nil)
+                        .listRowBackground(isMatch || isSelected ? SavedLineHighlight(
+                            isSelected: isSelected, showsField: isMatch || segment.id == arrivedLineID
+                        ) : nil)
+                        .accessibilityAddTraits(isSelected && segment.id == currentID ? .isSelected : [])
                         .accessibilityFocused($focusedLineID, equals: segment.id)
-                        .id(segment.id)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.listSpace)) } action: { frame in
                             visibleLines.rows[segment.id] = HistoryPlace(id: segment.id, top: frame.minY, height: frame.height)
-                            if index == 0, visibleLines.firstRestTop == nil { visibleLines.firstRestTop = Double(frame.minY) }
+                            if segment.id == record.segments.first?.id, visibleLines.firstRestTop == nil { visibleLines.firstRestTop = Double(frame.minY) }
                         }
                         .onDisappear { visibleLines.rows[segment.id] = nil }
                         .contextMenu {
@@ -201,7 +215,7 @@ struct HistoryDetailView: View {
                         }
                     }
                 } header: {
-                    Text(HistoryDays.heading(startedAt: record.startedAt, utcOffsetSeconds: record.utcOffsetSeconds))
+                    HistoryHeading(title: HistoryDays.heading(startedAt: record.startedAt, utcOffsetSeconds: record.utcOffsetSeconds))
                 } footer: {
                     Text(record.sourceLine)
                 }
@@ -211,27 +225,37 @@ struct HistoryDetailView: View {
                 // search found something instead of at the top.
                 guard let target = isSearch ? matches.first : initialLineID else { return }
                 try? await Task.sleep(for: .milliseconds(150))
-                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(target, anchor: .center) }
-                focusLine(target)
-                guard !isSearch else { return }
-                withAnimation { arrivedLineID = target }
-                try? await Task.sleep(for: .seconds(2))
-                withAnimation(.easeOut(duration: 0.8)) { arrivedLineID = nil }
+                guard !Task.isCancelled, scrollRequest == 0, arrivedLineID == nil else { return }
+                jump(to: target, proxy: proxy)
             }
             .onChange(of: placeRequest) { _, request in
                 guard let request else { return }
                 Task { @MainActor in
                     await Task.yield()
+                    guard placeRequest == request else { return }
                     proxy.scrollTo(request.place.id, anchor: UnitPoint(x: 0.5, y: request.place.anchorY(viewportHeight: request.viewportHeight)))
                 }
             }
             .coordinateSpace(name: Self.listSpace)
             .onGeometryChange(for: Double.self) { $0.size.height } action: { visibleLines.viewportHeight = $0 }
             .onChange(of: scrollRequest) { _, _ in
-                guard matches.indices.contains(currentMatch) else { return }
-                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(matches[currentMatch], anchor: .center) }
-                focusLine(matches[currentMatch])
+                guard let currentID else { return }
+                jump(to: currentID, proxy: proxy)
             }
+        }
+    }
+
+    private func jump(to id: UUID, proxy: ScrollViewProxy) {
+        placeRequest = nil
+        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(id, anchor: .center) }
+        focusLine(id)
+        guard !isSearch else { return }
+        arrivalTask?.cancel()
+        arrivedLineID = id
+        arrivalTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { arrivedLineID = nil }
         }
     }
 
@@ -284,7 +308,7 @@ struct HistoryDetailView: View {
     /// A phone number or an address said, to paste somewhere else.
     private func copyButton(_ text: String) -> some View {
         Button {
-            UIPasteboard.general.string = CaptionLayout.copiedText(text)
+            PrivateClipboard.copy(CaptionLayout.copiedText(text))
         } label: {
             Label(tr("העתקה", "Copy"), systemImage: "doc.on.doc")
         }
@@ -294,25 +318,83 @@ struct HistoryDetailView: View {
         if isSearch {
             return tr("התוצאה הבאה (%1 מתוך %2)", "Next match (%1 of %2)", args: ["\(currentMatch + 1)", "\(matches.count)"])
         }
-        return hasJumped
+        return selectedMatch != nil && matches.count > 1
             ? tr("השורה המסומנת הבאה (%1 מתוך %2)", "Next starred (%1 of %2)", args: ["\(currentMatch + 1)", "\(matches.count)"])
             : tr("לשורות המסומנות (%1)", "To starred lines (%1)", args: ["\(matches.count)"])
+    }
+
+    /// A numbered line can also be a star. An ordinary number only flashes
+    /// the destination, leaving the next star where the reader left it.
+    static func starPosition(afterJumpTo id: UUID, in stars: [UUID], from current: Int?) -> Int? {
+        stars.firstIndex(of: id) ?? current
+    }
+
+    private func step(backwards: Bool) {
+        guard let next = lineIndex.destination(from: selectedMatch, backwards: backwards) else { return }
+        selectedMatch = next
+        if backwards { previousSteps += 1 } else { nextSteps += 1 }
+    }
+
+    @ViewBuilder
+    private func stepSymbol(_ name: String, taps: Int) -> some View {
+        if reduceMotion {
+            Image(systemName: name)
+        } else {
+            Image(systemName: name)
+                .symbolEffect(.bounce, value: taps)
+        }
+    }
+
+    private func nextMatchLabel(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            if matches.count == 1 {
+                stepSymbol("star.fill", taps: nextSteps)
+            } else if !isSearch {
+                Image(systemName: "star.fill")
+            }
+            Text(text)
+                .contentTransition(reduceMotion ? .identity : .numericText(value: Double(currentMatch + 1)))
+                .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.10), value: scrollRequest)
+            if matches.count > 1 { stepSymbol("chevron.down", taps: nextSteps) }
+        }
+    }
+
+    private var nextMatchButton: some View {
+        let title = nextMatchTitle
+        let count = (isSearch || selectedMatch != nil) && matches.count > 1
+            ? tr("%1 מתוך %2", "%1 of %2", args: ["\(currentMatch + 1)", "\(matches.count)"])
+            : "\(matches.count)"
+        return Button {
+            step(backwards: false)
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                nextMatchLabel(title)
+                nextMatchLabel(count)
+                stepSymbol(matches.count > 1 ? "chevron.down" : "star.fill", taps: nextSteps)
+            }
+            .monospacedDigit()
+            .lineLimit(1)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
     }
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if matches.count > (isSearch ? 1 : 0) {
-            ToolbarItem(placement: .bottomBar) {
-                Button {
-                    // Stars start from the first one; a search is
-                    // already showing its first match.
-                    currentMatch = isSearch || hasJumped ? (currentMatch + 1) % matches.count : 0
-                    hasJumped = true
-                    scrollRequest += 1
-                } label: {
-                    Label(nextMatchTitle, systemImage: isSearch ? "chevron.down" : "star.fill")
-                        .labelStyle(.titleAndIcon)
+            ToolbarItemGroup(placement: .bottomBar) {
+                if matches.count > 1 {
+                    Button {
+                        step(backwards: true)
+                    } label: {
+                        stepSymbol("chevron.up", taps: previousSteps)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(isSearch ? tr("התוצאה הקודמת", "Previous match") : tr("השורה המסומנת הקודמת", "Previous starred line"))
                 }
+                nextMatchButton
             }
         }
         if let record {
@@ -352,6 +434,19 @@ struct HistoryDetailView: View {
         }
     }
 
+    @ViewBuilder private var openingConversation: some View {
+        let opening = tr("פותחים את השיחה", "Opening the conversation")
+        if reduceMotion {
+            Text(opening)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding()
+        } else {
+            ProgressView()
+                .accessibilityLabel(opening)
+        }
+    }
+
     var body: some View {
         Group {
             if cantRead {
@@ -363,8 +458,7 @@ struct HistoryDetailView: View {
                     Button(tr("נסו שוב", "Try again")) { readTries += 1 }
                 }
             } else if !hasLoaded {
-                ProgressView()
-                    .accessibilityLabel(tr("פותחים את השיחה", "Opening the conversation"))
+                openingConversation
                     .accessibilityFocused($waitHasFocus)
             } else if let record {
                 transcriptList(record)
@@ -379,6 +473,9 @@ struct HistoryDetailView: View {
             viewModel.historyClosed(sessionID)
             rereading?.cancel()
             extrasTask?.cancel()
+            focusTask?.cancel()
+            arrivalTask?.cancel()
+            arrivedLineID = nil
         }
         .toolbar { toolbarContent }
         .onChange(of: waitHasFocus) { wasOnTheWait, isOnTheWait in
@@ -459,6 +556,8 @@ struct HistoryDetailView: View {
                 }
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(HistoryView.separateClipsNote())
         }
         .task(id: readTries) {
             await load()
@@ -530,23 +629,17 @@ struct HistoryDetailView: View {
         extrasTask = nil
         record = loaded.record
         stats = loaded.stats
-        if let index = Self.position(of: currentMatch, from: matches, in: loaded.matches) {
-            currentMatch = index
-        } else {
-            currentMatch = 0
-            hasJumped = false
-        }
-        matches = loaded.matches
+        selectedMatch = Self.position(of: selectedMatch, from: matches, in: loaded.lineIndex.matches)
+        lineIndex = loaded.lineIndex
         timeMarks = loaded.timeMarks
-        numberLineIDs = loaded.numberLineIDs
     }
 
     /// Where "next" stands once the lines it steps through are loaded
     /// again (a star added or taken away): on the line it showed if that
     /// is still one of them, else on none yet, so the next tap starts from
     /// the first. Kept as it was, the button read "Next starred (3 of 2)".
-    static func position(of index: Int, from old: [UUID], in new: [UUID]) -> Int? {
-        guard old.indices.contains(index) else { return nil }
+    static func position(of index: Int?, from old: [UUID], in new: [UUID]) -> Int? {
+        guard let index, old.indices.contains(index) else { return nil }
         return new.firstIndex(of: old[index])
     }
 
@@ -558,9 +651,8 @@ struct HistoryDetailView: View {
     nonisolated private struct Loaded: Sendable {
         let record: TranscriptSessionRecord?
         let stats: ConversationStats?
-        let matches: [UUID]
+        let lineIndex: HistoryDetailIndex
         let timeMarks: Set<UUID>
-        let numberLineIDs: [UUID]
 
         init(record loaded: TranscriptSessionRecord?, query: String, languageCode: String) {
             record = loaded
@@ -568,15 +660,15 @@ struct HistoryDetailView: View {
                   let extras = HistoryOpening.extras(of: loaded, query: query, languageCode: languageCode, isCancelled: { false })
             else {
                 stats = nil
-                matches = []
+                lineIndex = HistoryDetailIndex()
                 timeMarks = []
-                numberLineIDs = []
                 return
             }
             stats = extras.stats
-            matches = extras.matches
+            let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            lineIndex = HistoryDetailIndex(segments: loaded.segments, isSearch: searching)
+                .updating(matches: extras.matches, numberLineIDs: extras.numberLineIDs)
             timeMarks = CaptionLayout.timeMarkedLineIDs(in: loaded.segments)
-            numberLineIDs = extras.numberLineIDs
         }
     }
 
@@ -600,27 +692,31 @@ struct HistoryDetailView: View {
             try? await Task.sleep(for: .seconds(12))
         }
         #endif
-        let first: HistoryOpening.FirstScreen?
+        let searching = isSearch
+        let opening: (screen: HistoryOpening.FirstScreen, index: HistoryDetailIndex)?
         do {
-            first = try await HistoryReadRetry.untilRead(unreadable: { cantRead = true }) {
+            opening = try await HistoryReadRetry.untilRead(unreadable: { cantRead = true }) {
                 try await Task.detached(priority: .userInitiated) {
-                    try read(id).map { HistoryOpening.firstScreen(of: $0, query: query) }
+                    try read(id).map { record in
+                        let screen = HistoryOpening.firstScreen(of: record, query: query)
+                        let index = HistoryDetailIndex(segments: record.segments, matches: screen.matches, isSearch: searching)
+                        return (screen: screen, index: index)
+                    }
                 }.value
             }
         } catch {
             return
         }
         cantRead = false
+        let first = opening?.screen
         record = first?.record
         stats = nil
-        matches = first?.matches ?? []
+        lineIndex = opening?.index ?? HistoryDetailIndex()
         timeMarks = first?.timeMarks ?? []
-        numberLineIDs = []
-        // Opened at a starred line: "next" continues from that one.
-        if let initialLineID, let index = matches.firstIndex(of: initialLineID) {
-            currentMatch = index
-            hasJumped = true
-        }
+        // Search opens at the first match. If the current match disappears,
+        // the next tap must visit the first remaining match before advancing.
+        let target = searching ? first?.firstMatch : initialLineID
+        selectedMatch = target.flatMap { matches.firstIndex(of: $0) }
         #if DEBUG
         let focusWasOnTheWait = waitHasFocus || VoiceOverWalkFixtures.steps.contains("focusOnWait")
         #else
@@ -639,31 +735,142 @@ struct HistoryDetailView: View {
     /// on screen, worked out off the main thread. The line the person is
     /// reading is kept where it is when they arrive and push the lines down.
     private func loadExtras(of shown: TranscriptSessionRecord, query: String, languageCode: String) async {
+        let firstIndex = lineIndex
         let work = Task.detached(priority: .utility) {
             HistoryOpening.extras(of: shown, query: query, languageCode: languageCode, isCancelled: { Task.isCancelled })
+                .map { extras in
+                    (stats: extras.stats, index: firstIndex.updating(matches: extras.matches, numberLineIDs: extras.numberLineIDs))
+                }
         }
         let extras = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         guard !Task.isCancelled, let extras else { return }
         let reading = HistoryPlace.keeping(rows: Array(visibleLines.rows.values), firstID: shown.segments.first?.id, firstRestTop: visibleLines.firstRestTop ?? 0, viewportHeight: visibleLines.viewportHeight)
         stats = extras.stats
-        numberLineIDs = extras.numberLineIDs
-        if let index = Self.position(of: currentMatch, from: matches, in: extras.matches) {
-            currentMatch = index
-        }
-        matches = extras.matches
+        selectedMatch = Self.position(of: selectedMatch, from: matches, in: extras.index.matches)
+        lineIndex = extras.index
         if let reading {
             placeRequest = PlaceRequest(place: reading, viewportHeight: visibleLines.viewportHeight, serial: (placeRequest?.serial ?? 0) + 1)
         }
     }
 }
 
+private struct SavedLineHighlight: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let isSelected: Bool
+    let showsField: Bool
+
+    var body: some View {
+        Color(uiColor: .secondarySystemGroupedBackground)
+            .overlay {
+                if showsField { Color(rgb: CaptionColors.highlightField(onDark: colorScheme == .dark)) }
+            }
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Capsule()
+                        .fill(Color.primary)
+                        .frame(width: 4)
+                        .padding(.vertical, 8)
+                        .padding(.leading, 6)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// Keep the words in one column in the transcript and both jump lists.
+/// Only the short details above them compete for a place on the same line.
+struct SavedLineContent: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var starPulse = false
+    let segment: SavedSegment
+    let slots: SpeakerColorSlots
+    let time: String?
+    let showsSpeaker: Bool
+    let isUncertain: Bool
+    let languageCode: String
+    let lineSize: Double
+    let emphasizeNumbers: Bool
+    var linkingPhoneNumbers = false
+
+    nonisolated static func preview(of saved: SavedSegment) -> SavedSegment {
+        var line = saved
+        line.isStarred = false
+        if let name = line.speakerName,
+           name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || TranscriptSessionSummary.isGenericLabel(name) {
+            line.speakerName = nil
+        }
+        return line
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if time != nil || (showsSpeaker && segment.speakerName != nil) || segment.isStarred || isUncertain {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) { details }
+                    VStack(alignment: .leading, spacing: 4) { details }
+                }
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(
+                caption: CaptionLayout.displayText(segment.text, languageCode: languageCode),
+                emphasizingNumbers: emphasizeNumbers,
+                languageCode: languageCode,
+                size: lineSize,
+                numberColor: nil,
+                linkingPhoneNumbers: linkingPhoneNumbers
+            )
+            .font(.system(size: lineSize))
+            .foregroundStyle(.primary)
+            .lineSpacing(3)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .lineLimit(nil)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(segment.text, languageCode: languageCode) ? .rightToLeft : .leftToRight)
+        .onChange(of: segment.isStarred) { _, starred in
+            if starred && !reduceMotion { starPulse.toggle() }
+        }
+    }
+
+    @ViewBuilder private var details: some View {
+        if segment.isStarred || isUncertain {
+            HStack(spacing: 6) {
+                if segment.isStarred {
+                    Image(systemName: "star.fill")
+                        .foregroundStyle(Color.yellow.readable(on: colorScheme))
+                        .symbolEffect(.bounce, value: starPulse)
+                }
+                if isUncertain {
+                    Image(systemName: "questionmark.circle")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        if let time {
+            Text(time)
+                .monospacedDigit()
+                .foregroundStyle(.readable(.secondary))
+        }
+        if showsSpeaker, let name = segment.speakerName {
+            Text(name)
+                .fontWeight(.semibold)
+                .foregroundStyle(SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: name, slots: slots, on: colorScheme))
+        }
+    }
+}
+
 /// One line under "numbers said": who said it, when known, and the line
 /// with its numbers standing out. "3 pills" means more with "the doctor" on it.
-private struct NumberLineLabel: View {
+struct NumberLineLabel: View {
     let segment: SavedSegment
     let isUncertain: Bool
     let languageCode: String
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let slots: SpeakerColorSlots
 
     // The emphasized numbers grow with the .body text around them. Fixed
     // sizes (17, or 34 at accessibility sizes) fell behind .body from xLarge
@@ -672,40 +879,15 @@ private struct NumberLineLabel: View {
     @ScaledMetric(relativeTo: .body) private var numberSize: Double = 17
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if let name = segment.speakerName, !TranscriptSessionSummary.isGenericLabel(name) {
-                Text(name)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                // "10:30" or "11:30": where the doubt matters most.
-                if isUncertain {
-                    Image(systemName: "questionmark.circle")
-                        .foregroundStyle(.secondary)
-                }
-                Text(
-                    caption: CaptionLayout.directed(segment.text, languageCode: languageCode),
-                    emphasizingNumbers: true,
-                    languageCode: languageCode,
-                    size: numberSize,
-                    numberColor: nil
-                )
-                .font(.body)
-                .foregroundStyle(.primary)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 6 : 4)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(segment.text, languageCode: languageCode) ? .rightToLeft : .leftToRight)
+        SavedLineContent(
+            segment: SavedLineContent.preview(of: segment), slots: slots, time: nil, showsSpeaker: true,
+            isUncertain: isUncertain, languageCode: languageCode, lineSize: numberSize, emphasizeNumbers: true
+        )
     }
 
     var accessibilityText: AttributedString {
-        var spokenLine = segment
-        spokenLine.isStarred = false
-        if let name = segment.speakerName, TranscriptSessionSummary.isGenericLabel(name) { spokenLine.speakerName = nil }
-        return CaptionSpeechText.label(
-            whole: SavedLineSpeech.label(for: spokenLine, time: nil, uncertain: isUncertain),
+        CaptionSpeechText.label(
+            whole: SavedLineSpeech.label(for: SavedLineContent.preview(of: segment), time: nil, uncertain: isUncertain),
             endingWith: segment.text,
             languageCode: languageCode
         )
@@ -715,36 +897,33 @@ private struct NumberLineLabel: View {
 /// Who said how much, at the top of a saved conversation.
 private struct ConversationSummarySection: View {
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let stats: ConversationStats
     let slots: SpeakerColorSlots
 
-    // A speaker's name is free text from enrollment, with no length limit,
-    // so at the largest accessibility text size it can wrap; a plain
-    // HStack then let the word-count/percentage text interleave with the
-    // wrapped name instead of sitting below it.
-    private var speakerStatLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout())
+    // An enrolled name can be long enough to need a separate line
+    // even at the regular text size.
+    @ViewBuilder private func speakerStat(_ speaker: SpeakerShare) -> some View {
+        Text(speaker.name)
+            .fontWeight(.semibold)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        Text("\(ConversationStats.wordsText(speaker.words)) · \(Int((stats.wordFraction(of: speaker) * 100).rounded()))%")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
     }
 
     var body: some View {
-        Section {
+        HistorySection(title: tr("סיכום", "Summary"), disclosureID: "historySummaryDisclosure") {
             Text(stats.hebrewSummary)
                 .font(.headline)
 
             ForEach(stats.speakers) { speaker in
                 VStack(alignment: .leading, spacing: 6) {
-                    speakerStatLayout {
-                        Text(speaker.name)
-                            .fontWeight(.semibold)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("\(ConversationStats.wordsText(speaker.words)) · \(Int((stats.wordFraction(of: speaker) * 100).rounded()))%")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) { speakerStat(speaker) }
+                        VStack(alignment: .leading, spacing: 4) { speakerStat(speaker) }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                     ProgressView(value: stats.wordFraction(of: speaker))
                         .tint(SpeakerColor.color(forClusterID: speaker.clusterID, speakerName: speaker.name, slots: slots, on: colorScheme))
                         .accessibilityHidden(true)
@@ -759,8 +938,8 @@ private struct ConversationSummarySection: View {
             if let longest = stats.longestTurn, stats.speakers.count > 1 {
                 LabeledContent(tr("הדיבור הארוך ביותר", "Longest turn"), value: "\(longest.speakerName) · \(ConversationStats.wordsText(longest.words))")
             }
-        } header: {
-            Text(tr("סיכום", "Summary"))
+        } footer: {
+            EmptyView()
         }
     }
 }
@@ -768,10 +947,9 @@ private struct ConversationSummarySection: View {
 /// One saved caption line: the time now and then, the speaker at the start
 /// of their turn, a star, and the question mark for an unsure line.
 private struct SavedLineRow: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var openURL
     let segment: SavedSegment
-    let previous: SavedSegment?
+    let showsSpeaker: Bool
     let slots: SpeakerColorSlots
     let showsTime: Bool
     let recordingStart: TimeInterval?
@@ -789,39 +967,12 @@ private struct SavedLineRow: View {
     private var lineSize: Double { DisplayPreferences.savedLineSize(captionSize: fontSize, bodySize: bodySize) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if showsTime {
-                Text(timeText)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            if let name = segment.speakerName, CaptionLayout.showsSpeakerLabel(for: segment, after: previous) {
-                Text(name)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: name, slots: slots, on: colorScheme))
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if segment.isStarred {
-                    Image(systemName: "star.fill")
-                        .foregroundStyle(Color.yellow.readable(on: colorScheme))
-                }
-                if isUncertain {
-                    Image(systemName: "questionmark.circle")
-                        .foregroundStyle(.secondary)
-                }
-                Text(
-                    caption: CaptionLayout.displayText(segment.text, languageCode: languageCode),
-                    emphasizingNumbers: emphasizeNumbers,
-                    languageCode: languageCode,
-                    size: lineSize,
-                    numberColor: nil,
-                    linkingPhoneNumbers: true
-                )
-                    .font(.system(size: lineSize))
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(segment.text, languageCode: languageCode) ? .rightToLeft : .leftToRight)
+        SavedLineContent(
+            segment: segment, slots: slots, time: showsTime ? timeText : nil,
+            showsSpeaker: showsSpeaker,
+            isUncertain: isUncertain, languageCode: languageCode, lineSize: lineSize,
+            emphasizeNumbers: emphasizeNumbers, linkingPhoneNumbers: true
+        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(accessibilityText))
         .accessibilityHint(isMatch ? tr("מכילה את מה שחיפשתם", "Contains what you searched for") : "")

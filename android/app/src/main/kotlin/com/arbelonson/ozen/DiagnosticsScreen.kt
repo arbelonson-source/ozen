@@ -1,7 +1,6 @@
 package com.arbelonson.ozen
 
 import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -30,7 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,11 +42,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -68,8 +66,10 @@ import com.arbelonson.ozen.ui.SettingsGroup
 import com.arbelonson.ozen.ui.SettingsGroupScope
 import com.arbelonson.ozen.ui.TonalButton
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -103,29 +103,29 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
             delay(2_000)
         }
     }
-    // The iPhone's level row moves about twenty times a second, so it shows
-    // the microphone hearing a word or a tap on the phone as it happens.
-    var level by remember { mutableFloatStateOf(now.inputLevel) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(50)
-            level = source.inputLevelNow()
-        }
-    }
     var copied by remember { mutableStateOf(false) }
     var sendingHome by remember { mutableStateOf(false) }
     var sentHome by remember { mutableStateOf<Boolean?>(null) }
     var marked by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    // Taken as the problem is marked: [now] is up to two seconds old, and
+    // the answer must say what was kept, not what the last refresh saw.
+    var markedWithCaptions by rememberSaveable { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
     val report = suspend { DiagnosticsReport.text(source.diagnostics(withContext(Dispatchers.IO) { source.readJournal() })) }
     // A write the person asked for is finished even if the screen closes first.
+    var deleteFailed by rememberSaveable { mutableStateOf(false) }
     val change = { write: () -> Unit ->
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable + Dispatchers.IO) { write() }
+            try {
+                withContext(NonCancellable + Dispatchers.IO) { write() }
+            } catch (_: IOException) {
+                deleteFailed = true
+            }
             reread += 1
         }
         Unit
     }
+    if (deleteFailed) DeletionFailed(onClose = { deleteFailed = false })
     val context = LocalContext.current
     val stats = now.stats
     SettingsPageFrame(tr("אבחון", "Diagnostics"), onClose = onClose, closeLabel = tr("חזרה", "Back")) {
@@ -170,15 +170,16 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
         SectionHeader(tr("מצב", "Status"))
         SettingsGroup {
             value(tr("שלב", "Stage"), DiagnosticsReport.stage(now.phase))
+            now.phase.failure?.let { value(tr("פרטי תקלה", "Failure details"), it.detail) }
             value(tr("מנוע פעיל", "Active engine"), now.activeEngine?.displayName ?: "—")
             value(tr("מודל Whisper", "Whisper model"), modelName(now.settings.whisperModelVariant))
             value(tr("שפה", "Language"), languageName(now.settings.languageCode))
-            now.phase.failure?.let { value(tr("פרטי תקלה", "Failure details"), it.detail) }
         }
 
         SectionHeader(tr("אודיו", "Audio"))
         SettingsGroup {
             value(tr("מיקרופון נבחר", "Selected microphone"), now.selectedInput?.portName ?: "—")
+            item { InputLevelRow(source, now.inputLevel) }
             value(tr("מיקרופונים זמינים", "Available microphones"), "${now.availableInputs.size}")
             for (input in now.availableInputs) {
                 item { Note("${input.portName} · ${inputTypeName(input.portType)}") }
@@ -188,7 +189,6 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
             value(tr("החלפות מיקרופון", "Microphone changes"), "${stats.inputChanges}")
             value(tr("תקיעות מיקרופון", "Microphone stalls"), "${stats.audioStalls}")
             value(tr("רמות קול (dBFS)", "Sound levels (dBFS)"), levels(stats.inputLevels))
-            value(tr("עוצמה עכשיו", "Level now"), format("%.0f%%", level * 100.0))
             value(tr("נשמע כדיבור", "Sounded like speech"), stats.speechShare?.let { format("%.0f%%", it * 100) } ?: "—")
             value(
                 tr("זיהוי צלילים", "Sound detection"),
@@ -240,14 +240,7 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
                 if (now.events.isEmpty()) {
                     Note(tr("עוד לא קרה כלום", "Nothing has happened yet"))
                 } else {
-                    // English, so left to right even with the app in Hebrew.
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Column(modifier = Modifier.testTag(DIAGNOSTICS_EVENTS).padding(16.dp)) {
-                            for (line in now.events.takeLast(RECENT_EVENTS).reversed()) {
-                                Text(line, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.fillMaxWidth())
-                            }
-                        }
-                    }
+                    LogLines(now.events, RECENT_EVENTS, DIAGNOSTICS_EVENTS)
                 }
             }
         }
@@ -257,6 +250,7 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
             tr("לסמן בעיה עכשיו", "Mark a problem now"),
             onClick = {
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    markedWithCaptions = source.diagnostics(source.lastJournal()).settings.saveHistory
                     marked = source.markProblem()
                     reread += 1
                 }
@@ -264,18 +258,10 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
             icon = Icons.Rounded.Flag,
             modifier = Modifier.align(Alignment.Start),
         )
-        marked?.let { keptSound -> ProblemMarkedDialog(keptSound, now.settings.saveHistory, onDismiss = { marked = null }) }
+        marked?.let { keptSound -> ProblemMarkedDialog(keptSound, markedWithCaptions, onDismiss = { marked = null }) }
         SectionHeader(tr("יומן, כולל הפעלות קודמות", "Journal, previous runs included"))
         SettingsGroup {
-            item {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Column(modifier = Modifier.testTag(DIAGNOSTICS_JOURNAL).padding(16.dp)) {
-                        for (line in now.journal.takeLast(JOURNAL_LINES).reversed()) {
-                            Text(line, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                }
-            }
+            item { LogLines(now.journal, JOURNAL_LINES, DIAGNOSTICS_JOURNAL) }
             if (now.hasMarkedCaptionLines) {
                 item {
                     TextButton(
@@ -338,21 +324,57 @@ private fun SettingsGroupScope.value(label: String, value: String) {
     item { ValueRow(label, value) }
 }
 
+// Keep the fast microphone updates local to this row. The other audio
+// readings and the rest of the page update every two seconds.
+@Composable
+private fun InputLevelRow(source: DiagnosticsSource, initialLevel: Float) {
+    var percent by remember(source) { mutableIntStateOf((initialLevel * 100.0).roundToInt()) }
+    LaunchedEffect(source) {
+        while (true) {
+            delay(50)
+            percent = (source.inputLevelNow() * 100.0).roundToInt()
+        }
+    }
+    ValueRow(tr("עוצמה עכשיו", "Level now"), "$percent%")
+}
+
 @Composable
 private fun ValueRow(label: String, value: String) {
     // A long value, a failure's details say, took the whole row and left
     // its label a letter wide; it goes under the label instead.
     LabelAndValue(
-        label = { Text(label, style = MaterialTheme.typography.bodyLarge) },
-        value = { Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        label = { Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        value = {
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
         modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         gap = 12.dp,
     )
 }
 
 @Composable
+private fun LogLines(lines: List<String>, limit: Int, tag: String) {
+    // The log is in English even with the app in Hebrew.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Column(
+            modifier = Modifier.testTag(tag).padding(OzenSpacing.Page),
+            verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
+        ) {
+            for (line in lines.asReversed().take(limit)) {
+                Text(line, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
 private fun Note(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
 }
 
 
@@ -399,7 +421,7 @@ private fun clipSheet(context: Context, clip: File): Intent {
 }
 
 private fun copyReport(context: Context, report: String) {
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(tr("דוח אבחון של אוזן", "Ozen diagnostics report"), report))
+    context.copySensitiveText(tr("דוח אבחון של אוזן", "Ozen diagnostics report"), report)
 }
 
 private fun format(pattern: String, value: Double): String = String.format(Locale.ROOT, pattern, value)

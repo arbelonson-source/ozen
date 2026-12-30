@@ -137,12 +137,15 @@ final class OzenScreenshotUITests: XCTestCase {
 
     private func run(variant: String, name: String) throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", variant]
+        app.launchArguments = ["-uiTestScreenshots", variant, "-uiTestCaptionGallery"]
         app.launch()
 
         let transcript = app.descendants(matching: .any)["transcriptScroll"]
         XCTAssertTrue(transcript.waitForExistence(timeout: 10), "\(name): the transcript never appeared")
         capture(app, name: "\(name)-controls-visible")
+        for banner in ["awayAlertsBlockedBanner", "listeningCutBanner"] {
+            XCTAssertFalse(app.descendants(matching: .any)[banner].exists, "\(name): unexpected \(banner)")
+        }
         // No banner is up, so the strip for them above the captions takes
         // no room: an empty one, half the screen tall, once pushed the
         // captions down under the buttons.
@@ -227,7 +230,8 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5), "away sound: closing it left it there")
     }
 
-    private func fixWordSheet(variant: String, name: String, lineText: String, menuTitle: String, saveTitle: String, hintField: String, wordButton: String) throws {
+    private func fixWordSheet(variant: String, name: String, lineText: String, menuTitle: String, saveTitle: String,
+                              hintField: String, wordButton: String, replacement: String, corrected: String) throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", variant]
         app.launch()
@@ -256,7 +260,6 @@ final class OzenScreenshotUITests: XCTestCase {
             }
         }
         XCTAssertTrue(app.buttons[saveTitle].exists, "\(name): the sheet has no \(saveTitle) button")
-        XCTAssertTrue(app.switches.firstMatch.waitForExistence(timeout: 5), "\(name): the sheet has no every-time switch")
         XCTAssertTrue(app.textFields[hintField].exists, "\(name): the sheet has no \(hintField) field")
         let word = app.buttons.matching(NSPredicate(format: "label == %@", wordButton)).firstMatch
         if !word.waitForExistence(timeout: 5) { print("TREE-DUMP", app.debugDescription) }
@@ -268,6 +271,8 @@ final class OzenScreenshotUITests: XCTestCase {
         // down, so the target is checked where the finger lands, again once
         // the keyboard has moved the sheet.
         settle(word)
+        let always = app.switches.firstMatch
+        XCTAssertTrue(always.waitForExistence(timeout: 5) && always.isHittable, "\(name): Fix it every time is out of reach")
         print("FIX-WORD-FRAMES \(name) open: word \(word.frame), save \(app.buttons[saveTitle].frame)")
         XCTAssertGreaterThanOrEqual(word.frame.height, 44, "\(name): the word button is \(word.frame.height) pt tall, under the 44-point touch target (\(word.frame))")
         XCTAssertGreaterThanOrEqual(word.frame.width, 44, "\(name): the word button is \(word.frame.width) pt wide, under the 44-point touch target (\(word.frame))")
@@ -277,6 +282,22 @@ final class OzenScreenshotUITests: XCTestCase {
         print("FIX-WORD-FRAMES \(name) typing: word \(word.frame), save \(app.buttons[saveTitle].frame)")
         XCTAssertGreaterThanOrEqual(word.frame.height, 44, "\(name): with the keyboard up the word button is \(word.frame.height) pt tall, under the 44-point touch target (\(word.frame))")
         capture(app, name: name)
+
+        // Type into the field the word selected. Tapping or scrolling to
+        // the preview here would hide a regression on shorter screens.
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        app.typeText(replacement)
+        let preview = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", corrected)).firstMatch
+        guard preview.waitForExistence(timeout: 5) else {
+            capture(app, name: "\(name)-missing-preview")
+            return XCTFail("Missing corrected caption in \(name)")
+        }
+        settle(preview)
+        capture(app, name: "\(name)-preview")
+        XCTAssertTrue(keyboard.exists && preview.isHittable && app.buttons[saveTitle].isEnabled)
+        XCTAssertGreaterThanOrEqual(preview.frame.minY, app.buttons[saveTitle].frame.maxY)
+        XCTAssertLessThanOrEqual(preview.frame.maxY, keyboard.frame.minY)
     }
 
     private func settle(_ element: XCUIElement) {
@@ -290,11 +311,13 @@ final class OzenScreenshotUITests: XCTestCase {
     }
 
     func testFixWordSheetHebrew() throws {
-        try fixWordSheet(variant: "hebrewDefault", name: "fix-word-sheet-hebrew", lineText: "בוקר טוב", menuTitle: "תיקון מילה", saveTitle: "שמירה", hintField: "או הקלידו את המילה השגויה", wordButton: "בוקר")
+        try fixWordSheet(variant: "hebrewDefault", name: "fix-word-sheet-hebrew", lineText: "בוקר טוב", menuTitle: "תיקון מילה", saveTitle: "שמירה", hintField: "או הקלידו את המילה השגויה", wordButton: "בוקר",
+                         replacement: "יום", corrected: "יום טוב")
     }
 
     func testFixWordSheetEnglish() throws {
-        try fixWordSheet(variant: "galleryDark", name: "fix-word-sheet-english", lineText: "Good morning", menuTitle: "Fix a word", saveTitle: "Save", hintField: "Or type the wrong word", wordButton: "morning")
+        try fixWordSheet(variant: "galleryDark", name: "fix-word-sheet-english", lineText: "Good morning", menuTitle: "Fix a word", saveTitle: "Save", hintField: "Or type the wrong word", wordButton: "morning",
+                         replacement: "evening", corrected: "Good evening")
     }
 
     func testWordFixesSettingsHebrew() throws {
@@ -356,6 +379,14 @@ final class OzenScreenshotUITests: XCTestCase {
 
     func testHebrewLightTheme() throws {
         try run(variant: "hebrewLightTheme", name: "hebrew-light-theme")
+    }
+
+    func testOceanCaptions() throws {
+        try run(variant: "galleryOcean", name: "english-ocean")
+    }
+
+    func testPaperCaptionsInHebrew() throws {
+        try run(variant: "hebrewGalleryPaper", name: "hebrew-paper")
     }
 
     func testEnglish() throws {
@@ -1222,6 +1253,64 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertLessThan(knob.frame.midX, width / 2, "settings direction: a switch sits on the right, so Settings is laid out left to right")
     }
 
+    func testHideOnlyOneSavedSpeaker() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "galleryDark", "-uiTestWalk", "savedVoices"]
+        app.launch()
+        let form = app.descendants(matching: .any)["settingsScreen"]
+        let names = ["Dana", "Dana Abrahami"]
+
+        func check(_ control: XCUIElement, on: Bool) {
+            let value = NSPredicate(format: "value == %@ OR value == %@", on ? "1" : "0", NSNumber(value: on))
+            let state = XCTNSPredicateExpectation(predicate: value, object: control)
+            XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 5), .completed,
+                           "\(control.identifier) expected \(on ? "on" : "off"), got \(String(describing: control.value))")
+        }
+
+        for reopened in [false, true] {
+            openSettings(app, "saved speakers")
+            let rows = names.map { name in
+                app.descendants(matching: .any).matching(identifier: "hideSpeakerToggle-\(name)").firstMatch
+            }
+            // Drag within the iPad sheet and hold before lifting so both rows stay in view.
+            let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.78))
+            let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.34))
+            let bounds = form.frame.insetBy(dx: -1, dy: -1)
+            func visible() -> Bool {
+                rows.allSatisfy { $0.exists && bounds.contains($0.frame) && $0.isHittable }
+            }
+            for _ in 0..<30 {
+                if visible() { break }
+                start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.2)
+            }
+            guard visible() else {
+                capture(app, name: "saved-speakers-not-found")
+                XCTFail("Both saved speaker switches must be visible in Settings")
+                return
+            }
+
+            let controls = zip(rows, names).map { row, name in
+                let knob = row.switches.firstMatch
+                let control = knob.exists ? knob : row
+                XCTAssertTrue(control.elementType == .switch || control.elementType == .toggle)
+                XCTAssertTrue(control.isEnabled && control.isHittable)
+                XCTAssertTrue(row.label.contains(name) && row.label.contains("Don't caption this person"), row.label)
+                return control
+            }
+            XCTAssertFalse(rows[0].label.contains("Abrahami"))
+            check(controls[0], on: reopened)
+            check(controls[1], on: false)
+            capture(app, name: reopened ? "saved-speakers-dana-hidden" : "saved-speakers-default")
+            if reopened { return }
+
+            controls[0].tap()
+            check(controls[0], on: true)
+            check(controls[1], on: false)
+            barControl(app, named: "Close").tap()
+            XCTAssertTrue(form.waitForNonExistence(timeout: 10), "Settings did not close")
+        }
+    }
+
     /// Settings is a long Form with over a dozen sections -- rows pairing a
     /// label with a value, a segmented picker, sliders -- none of it ever
     /// seen at the largest accessibility text size before.
@@ -1610,6 +1699,43 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(heightAfter, heightBefore - 20, "restore room: Restore took \(heightBefore - heightAfter) pt from the editor (\(heightBefore) pt before Clear, \(heightAfter) pt after)")
     }
 
+    func testOpeningTheHomeComputerGuideLeavesTheCodeAsADraft() throws {
+        let app = XCUIApplication()
+        continueAfterFailure = false
+        app.launchArguments = ["-uiTestScreenshots", "homeServer", "-uiTestUILanguage", "english", "-uiTestPaused", "-uiTestFirstPairingWriteFails"]
+        app.launch()
+        defer { app.terminate() }
+        let settings = app.buttons["settingsButton"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        tapBarButtonWhenReachable(app, settings, "home computer guide", opens: "settingsScreen")
+        let form = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        XCTAssertTrue(form.waitForExistence(timeout: 10), "The Settings button did not open Settings")
+        let guide = app.descendants(matching: .any)["homeServerGuideRow"].firstMatch
+        try jumpToSettingsSection("Home computer", in: app, row: guide, picture: "before-code")
+        let field = scrollDownUntilVisible(app, identifier: "homeServerCodeField")
+        XCTAssertTrue(field.exists)
+        bringOffBottomEdge(app, field)
+        field.tap()
+        field.typeText("123")
+        let save = app.buttons["Save code"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        if !guide.isHittable {
+            try jumpToSettingsSection("Home computer", in: app, row: guide, picture: "before-guide")
+        }
+        guide.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["homeServerGuideScreen"].waitForExistence(timeout: 10))
+        barControl(app, named: "Settings").tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 5), "Looking up the code must leave the unfinished entry unsaved")
+        barControl(app, named: "Close").tap()
+        let failure = app.alerts.staticTexts["The code wasn’t saved. Try again."]
+        XCTAssertTrue(failure.waitForExistence(timeout: 5), "Close must be the first write and report its failure")
+        let retry = app.alerts.buttons["Try again"]
+        XCTAssertTrue(retry.exists)
+        retry.tap()
+        XCTAssertTrue(form.waitForNonExistence(timeout: 10), "Settings should close after a successful retry")
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "Retry should return to captions")
+    }
+
     /// The home computer setup guide, reached from Settings, at the
     /// largest text size: four steps of long Hebrew text and a share
     /// button, never screenshotted before.
@@ -1895,7 +2021,9 @@ final class OzenScreenshotUITests: XCTestCase {
         if !backFromConversation.waitForExistence(timeout: 3), conversationRow.exists { conversationRow.tap() }
         XCTAssertTrue(backFromConversation.waitForExistence(timeout: 10), "secondary screens: the conversation never opened")
         capture(app, name: "conversation-accessibility-text")
-        // At this size the summary's rows start at the bottom edge.
+        let summary = app.descendants(matching: .any)["historySummaryDisclosure"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 10))
+        summary.tap()
         app.swipeUp()
         capture(app, name: "conversation-accessibility-text-summary")
         backFromConversation.tap()
@@ -2018,9 +2146,9 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(lastRow.exists && lastRow.isHittable, "\(pictures): \(index - 2) swipes never reached the last row of Settings")
     }
 
-    private func tapBarButtonWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String, opens screenIdentifier: String? = nil) {
+    private func tapBarButtonWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String, opens screenIdentifier: String) {
         let revealControls = app.descendants(matching: .any)["showControlsButton"]
-        let windowBottom = app.windows.firstMatch.frame.maxY
+        let window = app.windows.firstMatch.frame
         for _ in 0..<3 {
             var reachable = false
             var last = CGRect.null
@@ -2029,11 +2157,10 @@ final class OzenScreenshotUITests: XCTestCase {
                 // a bar still sliding in is hittable but moves under the tap. A
                 // fixed margin from the bottom never held on an iPhone SE, whose
                 // bar sits lower with no home indicator below it.
-                // The frame first: asked while the bar slides, "is it hittable"
-                // itself failed the test ("Activation point invalid", the Duo's
-                // store pictures, run 46254711127).
+                // XCTest returned (-1, -1) even when a tap opened Settings
+                // (run 52157657397). Tap the stable center and check the destination.
                 let frame = button.exists ? button.frame : .null
-                if !frame.isEmpty, frame.minY >= 0, frame.maxY <= windowBottom, frame == last, button.isHittable {
+                if !frame.isEmpty, window.contains(frame), frame == last, button.isEnabled {
                     reachable = true
                     break
                 }
@@ -2042,7 +2169,7 @@ final class OzenScreenshotUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.5)
             }
             guard reachable else {
-                XCTFail("\(prefix): \(button.identifier) never became hittable on screen")
+                XCTFail("\(prefix): \(button.identifier) never settled on screen while enabled")
                 return
             }
             // At its frame, not through the element: the bar can start hiding
@@ -2052,9 +2179,9 @@ final class OzenScreenshotUITests: XCTestCase {
             // A tap that landed as the bar slid away opens nothing (the
             // Duo, run 46317911936: the picture showed the bar gone and the
             // captions unchanged): the bar is brought back and tapped again.
-            guard let screenIdentifier else { return }
             if app.descendants(matching: .any)[screenIdentifier].waitForExistence(timeout: 3) { return }
         }
+        XCTFail("\(prefix): tapping \(button.identifier) did not open \(screenIdentifier)")
     }
 
     private func bringOffBottomEdge(_ app: XCUIApplication, _ element: XCUIElement) {
@@ -2467,6 +2594,9 @@ extension OzenScreenshotUITests {
         if !back.waitForExistence(timeout: 3), conversationRow.exists { conversationRow.tap() }
         XCTAssertTrue(back.waitForExistence(timeout: 10), "\(prefix): the conversation never opened")
         checkLargestTextLayout(app, "\(prefix) conversation, top", picture: "\(prefix)-largest-text-conversation-top")
+        let summary = app.descendants(matching: .any)["historySummaryDisclosure"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 10) && summary.isHittable)
+        summary.tap()
         app.swipeUp()
         checkLargestTextLayout(app, "\(prefix) conversation, summary", picture: "\(prefix)-largest-text-conversation-summary")
         XCTAssertTrue(back.exists, "\(prefix): the way back from the conversation is gone")

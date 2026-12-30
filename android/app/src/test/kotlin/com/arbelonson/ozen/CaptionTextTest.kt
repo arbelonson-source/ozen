@@ -85,7 +85,7 @@ class CaptionTextTest {
     @Test
     fun `a phone number in a finished line links to the dialer, and only when asked`() {
         val line = CaptionLayout.displayText("Call the clinic on 050 123 4567 tomorrow", "he")
-        val text = captionText(line, languageCode = "he", emphasizeNumbers = false, numberColor = null, linkingPhoneNumbers = true)
+        val text = captionText(line, languageCode = "he", emphasizeNumbers = false, numberColor = null, openPhone = { true })
         assertEquals(line, text.text)
         val link = text.getLinkAnnotations(0, text.length).single()
         assertEquals("tel:0501234567", (link.item as LinkAnnotation.Url).url)
@@ -98,6 +98,17 @@ class CaptionTextTest {
         val line = "nimm 2,5 mg"
         assertEquals(1, captionText(line, languageCode = "he", emphasizeNumbers = true, numberColor = null, decimalComma = true).spanStyles.size)
         assertEquals(2, captionText(line, languageCode = "he", emphasizeNumbers = true, numberColor = null).spanStyles.size)
+    }
+
+    @Test
+    fun `recording captions use their spoken language when no decimal setting was supplied`() {
+        val line = "2,5 mg"
+        fun spans(code: String) = captionText(line, emphasizeNumbers = true, numberColor = null, languageCode = code)
+            .spanStyles.map { line.substring(it.start, it.end) }
+        assertEquals(listOf(line), spans("de"))
+        assertEquals(listOf(line), spans("pt-BR"))
+        assertEquals(listOf("2", "5 mg"), spans("en"))
+        assertEquals(2, captionText(line, true, null, decimalComma = false, languageCode = "de").spanStyles.size)
     }
 
     @Test
@@ -117,7 +128,7 @@ class CaptionTextTest {
     @Test
     fun `a tap-to-dial link over a no-break number covers the whole number`() {
         val line = CaptionLayout.displayText("Call 050 123 4567 now", "en")
-        val links = captionText(line, languageCode = "he", emphasizeNumbers = false, numberColor = null, linkingPhoneNumbers = true).getLinkAnnotations(0, line.length)
+        val links = captionText(line, languageCode = "he", emphasizeNumbers = false, numberColor = null, openPhone = { true }).getLinkAnnotations(0, line.length)
         val link = links.single()
         assertEquals("tel:0501234567", (link.item as LinkAnnotation.Url).url)
         assertEquals("050${Char(0xA0)}123${Char(0xA0)}4567", line.substring(link.start, link.end))

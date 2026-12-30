@@ -13,6 +13,7 @@ struct CaptionTheme {
     let numberText: Color
     let boxesNumbers: Bool
     let chrome: Color
+    private let choice: DisplayPreferences.Theme
     let colorScheme: ColorScheme
     /// What the screen asks the system for. Nil for "match the phone": the
     /// look is worked out from the phone's own scheme, and forcing that
@@ -37,8 +38,35 @@ struct CaptionTheme {
         pendingText = increased ? text : Color(rgb: look.pendingText).opacity(look.pendingAlpha)
         numberText = Color(rgb: look.numberText)
         chrome = Color(rgb: look.chrome)
-        colorScheme = resolved == .light ? .light : .dark
+        choice = resolved
+        colorScheme = look.isLight ? .light : .dark
         preferredScheme = theme == .matchPhone ? nil : colorScheme
+    }
+
+    struct ControlColors {
+        let accent: Color
+        let fill: Color
+        let label: Color
+        let badgeTop: Color
+        let badgeBottom: Color
+    }
+
+    var controlSheen: LinearGradient {
+        guard choice == .ocean || choice == .paper else { return OzenPalette.sheen }
+        return LinearGradient(colors: [numberText, chrome], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    func controlColors(for mode: CaptionWelcome, solid: Bool) -> ControlColors? {
+        guard !solid, mode == .idle || mode == .listening || mode == .paused else { return nil }
+        switch choice {
+        case .ocean:
+            return ControlColors(accent: numberText, fill: mode == .listening ? OzenPalette.oceanSky : numberText,
+                                 label: background, badgeTop: OzenPalette.tealFill, badgeBottom: background)
+        case .paper:
+            return ControlColors(accent: numberText, fill: mode == .listening ? chrome : numberText,
+                                 label: .white, badgeTop: numberText, badgeBottom: chrome)
+        default: return nil
+        }
     }
 
     static func name(for theme: DisplayPreferences.Theme) -> String {
@@ -47,6 +75,8 @@ struct CaptionTheme {
         case .highContrast: return tr("צהוב על שחור", "Yellow on black")
         case .light: return tr("שחור על לבן", "Black on white")
         case .matchPhone: return tr("כמו בטלפון (בהיר או כהה)", "Match the phone (light or dark)")
+        case .ocean: return tr("אוקיינוס", "Ocean")
+        case .paper: return tr("נייר", "Paper")
         }
     }
 }

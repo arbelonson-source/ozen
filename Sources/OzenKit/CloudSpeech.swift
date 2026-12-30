@@ -150,6 +150,11 @@ public enum CloudSpeech {
     /// adds that nobody said ("[inaudible]", "(music)") and invented
     /// filler lines taken out.
     public static func turns(in transcript: String, filter: WhisperResultFilter = WhisperResultFilter()) -> [String] {
+        var dropped: [DropReason] = []
+        return turns(in: transcript, filter: filter, dropped: &dropped)
+    }
+
+    static func turns(in transcript: String, filter: WhisperResultFilter, dropped: inout [DropReason]) -> [String] {
         var turns: [String] = []
         var lastLabel: String?
         for rawLine in transcript.split(whereSeparator: \.isNewline) {
@@ -162,7 +167,11 @@ public enum CloudSpeech {
                 line = line[match.range.upperBound...]
             }
             let text = WhisperResultFilter.collapsingRepeats(withoutAnnotations(String(line)))
-            guard !text.isEmpty, !filter.isKnownHallucination(text) else { continue }
+            if text.isEmpty { continue }
+            if filter.isKnownHallucination(text) {
+                dropped.append(.stockPhrase)
+                continue
+            }
             if let previous = turns.last, label == nil || label == lastLabel {
                 // A looping hallucination can straddle the line break the
                 // model puts at a speaker change, with too few repeats on

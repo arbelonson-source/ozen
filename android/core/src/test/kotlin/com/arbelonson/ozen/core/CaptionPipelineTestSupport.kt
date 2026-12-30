@@ -179,15 +179,18 @@ class FakeAudioCapturer : AudioCapturing {
 }
 
 /**
- * Holds a [FakeEngine.prepare] call suspended until a test releases it,
+ * Holds engine setup suspended until a test releases it,
  * so an in-flight preparation can be driven from outside with no guessing
  * about scheduling order.
  */
 class PrepareGate {
     private val opened = CompletableDeferred<Unit>()
+    var entered = false
+        private set
 
     suspend fun wait() {
         hop()
+        entered = true
         opened.await()
     }
 
@@ -364,8 +367,10 @@ class FakeEngine(
     var connects = false
     override val reportsConnection: Boolean get() = connects
     @Volatile private var connectionReport: (() -> Unit)? = null
+    var connectionReportGate: PrepareGate? = null
 
     override suspend fun setConnectionReport(report: (() -> Unit)?) {
+        connectionReportGate?.wait()
         connectionReport = report
     }
 

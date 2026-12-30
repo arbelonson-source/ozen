@@ -359,6 +359,186 @@ class TranscriptHistoryTest {
     }
 
     @Test
+    fun historyNamesSkipShortenedFormsInsideWordsInSearchAndLineJumps() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            val noise = segment(text = "הרים דברים לילה מצלמה למהר")
+            val names = segment(text = "הילה הגיעה עם שלמה", speakerName = "מרים")
+            val saved = record(startedAt = 100.0, segments = listOf(noise, names))
+            store.save(saved)
+            store.save(record(startedAt = 200.0, segments = listOf(noise)))
+            for (query in listOf("מרים", "הילה", "שלמה")) {
+                val match = store.search(query).single()
+                assertEquals(saved.id, match.id, query)
+                assertEquals(if (query == "מרים") "מרים" else names.text, match.preview, query)
+                assertEquals(listOf(names.id), TranscriptHistoryStore.matchingSegmentIDs(saved, query), query)
+                assertEquals(names.id, TranscriptHistoryStore.firstMatchingSegmentID(saved, query), query)
+            }
+        }
+    }
+
+    @Test
+    fun historyNamesPreferTypedLine() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            val lines = listOf("למה", "שלמה הגיע", "למה מחר", "שלמה שואל").map { segment(text = it) }
+            val saved = record(startedAt = 100.0, segments = lines)
+            store.save(saved, updateSearchCaches = false)
+            repeat(2) {
+                assertEquals(lines[1].text, store.search("שלמה").single().preview)
+            }
+            assertEquals(lines[1].id, TranscriptHistoryStore.firstMatchingSegmentID(saved, "שלמה"))
+            val jumps = TranscriptHistoryStore.matchingSegmentIDs(saved, "שלמה")
+            assertEquals(listOf(lines[1].id, lines[3].id, lines[0].id, lines[2].id), jumps)
+            assertEquals(lines[2].text, store.search("שלמה מחר").single().preview)
+            assertEquals(lines[2].id, TranscriptHistoryStore.firstMatchingSegmentID(saved, "שלמה מחר"))
+        }
+    }
+
+    @Test
+    fun historyNamesPreferTypedPartial() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            val lines = listOf(segment(text = "למה", speakerName = "Speaker 2"), segment(text = "שלמה הגיע"), segment(text = "מחר ב-2"))
+            val saved = record(startedAt = 100.0, segments = lines)
+            store.save(saved)
+            for ((query, order) in listOf("שלמה מחר" to listOf(1, 2, 0), "2" to listOf(2))) {
+                val ids = order.map { lines[it].id }
+                assertEquals(lines[order.first()].text, store.search(query).single().preview)
+                assertEquals(ids.first(), TranscriptHistoryStore.firstMatchingSegmentID(saved, query))
+                assertEquals(ids, TranscriptHistoryStore.matchingSegmentIDs(saved, query))
+            }
+        }
+    }
+
+    @Test
+    fun historyNamesPreferStandaloneWord() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            val lines = listOf("וְהרופא הגיע", "הרופאה הגיעה", "הָרוֹפֵא חזר", "הרופא כאן").map { segment(text = it) }
+            val saved = record(startedAt = 100.0, segments = lines)
+            store.save(saved, updateSearchCaches = false)
+            repeat(2) {
+                assertEquals(lines[2].text, store.search("הרופא").single().preview)
+            }
+            assertEquals(lines[2].id, TranscriptHistoryStore.firstMatchingSegmentID(saved, "הרופא"))
+            val jumps = TranscriptHistoryStore.matchingSegmentIDs(saved, "הרופא")
+            assertEquals(listOf(lines[2].id, lines[3].id, lines[0].id, lines[1].id), jumps)
+        }
+    }
+
+    @Test
+    fun historyNamesRankByBestLine() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            fun save(at: Double, vararg lines: String): UUID {
+                val saved = record(startedAt = at, segments = lines.map { segment(text = it) })
+                store.save(saved, updateSearchCaches = false)
+                setModified(File(dir, "${uuidString(saved.id)}.json"), 1_000)
+                return saved.id
+            }
+            val exact = save(100.0, "מחר הרופא")
+            val prefixed = save(200.0, "והרופא מחר")
+            val longer = save(300.0, "הרופאה מחר")
+            val split = save(400.0, "הרופא", "מחר")
+            val mixed = save(500.0, "הרופא", "רופא מחר")
+            repeat(2) {
+                val hits = store.search("הרופא מחר")
+                assertEquals(listOf(exact, mixed, split, longer, prefixed), hits.map { it.id })
+                assertEquals("רופא מחר", hits[1].preview)
+            }
+            val separate = save(800.0, "医院")
+            val joined = save(900.0, "明天去医院")
+            assertEquals(listOf(joined, separate), store.search("医院").map { it.id })
+        }
+    }
+
+    @Test
+    fun historyNamesRankSplitBeforeVariants() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            val exact = record(startedAt = 100.0, segments = listOf(segment(text = "הרופא שלמה")))
+            val split = record(startedAt = 200.0, segments = listOf(segment(text = "שלמה"), segment(text = "הרופא")))
+            val mixed = record(startedAt = 86_500.0, segments = listOf(segment(text = "הרופא"), segment(text = "שלמה רופא")))
+            val variant = record(startedAt = 172_900.0, segments = listOf(segment(text = "למה רופא")))
+            val prefixed = record(startedAt = 173_000.0, segments = listOf(segment(text = "והרופא שלמה")))
+            val expected = listOf(exact, mixed, split, prefixed, variant)
+            for (saved in expected) {
+                store.save(saved, updateSearchCaches = false)
+                setModified(File(dir, "${uuidString(saved.id)}.json"), 1_000)
+            }
+            val query = "שלמה הרופא"
+            repeat(2) {
+                val hits = store.search(query)
+                assertEquals(expected.map { it.id }, hits.map { it.id })
+                assertEquals("שלמה רופא", hits.first { it.id == mixed.id }.preview)
+                val days = HistoryDays.grouped(hits, now = 173_100.0) { 0 }
+                assertEquals(expected.map { it.id }, days.flatMap { day -> day.sessions.map { it.id } })
+            }
+            assertEquals(listOf(mixed.segments[1].id), TranscriptHistoryStore.matchingSegmentIDs(mixed, query))
+            assertEquals(mixed.segments[1].id, TranscriptHistoryStore.firstMatchingSegmentID(mixed, query))
+        }
+    }
+
+    @Test
+    fun historyNamesKeepShortWordFirst() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            val plain = record(startedAt = 100.0, segments = listOf(segment(text = "שלם")))
+            val attached = record(startedAt = 200.0, segments = listOf(segment(text = "ושלם")))
+            val both = record(startedAt = 300.0, segments = listOf(segment(text = "ושלם"), segment(text = "שלם")))
+            for (saved in listOf(plain, attached, both)) store.save(saved)
+            val hits = store.search("שלם")
+            assertEquals(listOf(both.id, plain.id, attached.id), hits.map { it.id })
+            assertEquals("שלם", hits.first().preview)
+            assertEquals(both.segments[1].id, TranscriptHistoryStore.firstMatchingSegmentID(both, "שלם"))
+            assertFalse(TranscriptHistoryStore.SearchWord("ושלם").found("בשלם"))
+        }
+    }
+
+    @Test
+    fun historyNamesRankLiteralMatchesBeforeWholeWordFallbacksAcrossDays() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            fun save(at: Double, line: String): UUID {
+                val saved = record(startedAt = at, segments = listOf(segment(text = line)))
+                store.save(saved, updateSearchCaches = false)
+                setModified(File(dir, "${uuidString(saved.id)}.json"), 1_000)
+                return saved.id
+            }
+            val older = save(100.0, "שלמה הגיע")
+            val newer = save(86_500.0, "מחכים לשלמה")
+            val sameDay = save(86_600.0, "למהר, למה?")
+            val newest = save(172_900.0, "למה")
+            val expected = listOf(newer, older, newest, sameDay)
+            repeat(2) {
+                val found = store.search("שלמה")
+                assertEquals(expected, found.map { it.id })
+                val days = HistoryDays.grouped(found, now = 172_950.0) { 0 }
+                assertEquals(expected, days.flatMap { day -> day.sessions.map { it.id } })
+                assertEquals(days.size, days.map { it.id }.distinct().size)
+            }
+            assertEquals(listOf(newest, sameDay, newer, older), store.listSummaries().map { it.id })
+        }
+    }
+
+    @Test
+    fun historyNamesKeepOrdinarySubstringsAndRecognizedPrefixes() {
+        fun matches(query: String, line: String) = TranscriptHistoryStore.SearchWord(query).found(line)
+        assertTrue(matches("board", "boarding"))
+        assertFalse(matches("בbus", "buses"))
+        assertTrue(matches("בbus", "the bus stops"))
+        assertTrue(matches("בbus", "בbuses"))
+        assertTrue(matches("bus", "buses"))
+        assertTrue(matches("ילה", "לילה"))
+        assertTrue(matches("למחר", "מחר"))
+        assertTrue(matches("הרופא", "לרופא"))
+        assertTrue(matches("לרופא", "והרופא"))
+        assertFalse(matches("הרופא", "פרופא"))
+        assertFalse(matches("הרופא", "לרופאים"))
+    }
+
+    @Test
     fun `a search word typed with the article also finds it with another prefix or none, but a short name is not cut down`() {
         withHistoryDirectory("ozen-history") { dir ->
             val store = TranscriptHistoryStore(dir)
@@ -1469,6 +1649,21 @@ class TranscriptHistoryStarredTest {
 class TranscriptHistoryAllStarredTest {
     private fun line(text: String, starred: Boolean) =
         SavedSegment(id = UUID.randomUUID(), text = text, speakerName = null, speakerClusterID = null, startTimestamp = 0.0, isCommitted = true, isStarred = starred)
+
+    @Test
+    fun `a starred recording line exports its time into the file regardless of the local clock`() {
+        withHistoryDirectory("ozen-recording-star") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            val star = line("Hello", starred = true).copy(startTimestamp = 4_062.0)
+            store.save(TranscriptSessionRecord(
+                startedAt = 4_000.0, engine = TranscriptionEngineKind.WhisperKit, modelVariant = null, inputName = null,
+                segments = listOf(star), fromRecording = true,
+            ))
+            val lines = store.starredLines()
+            assertEquals(62.0, lines.single().recordingPosition)
+            assertTrue(TranscriptHistoryStore.exportStarredText(lines, utcOffsetSeconds = 7_200).contains("[1:02] Hello"))
+        }
+    }
 
     @Test
     fun `starred lines come newest conversation first, in spoken order, and unstarred conversations are left out`() {

@@ -43,15 +43,21 @@ struct AwaySoundTests {
         away.heard(door, at: 2_000, appIsActive: false)
         away.heard(slam, at: 2_010, appIsActive: false)
         away.screenReturned { _ in false }
-        #expect(away.shown == AwaySound.Heard(alert: slam, at: 2_010))
+        #expect(away.shownSounds.map(\.alert.id) == [smoke.id, slam.id, door.id])
+        #expect(away.shownSounds.last?.at == 2_000)
+        away.heard(door, at: 3_000, appIsActive: false)
+        away.screenReturned { $0.id == door.id }
+        #expect(away.shownSounds.map(\.alert.id) == [smoke.id, slam.id])
     }
 
-    @Test("it stays until closed or a sound is heard on the screen, and a sound heard on the screen is never kept")
+    @Test("a new live sound replaces only its own missed banner")
     func closedOrReplaced() throws {
         var away = AwaySound()
         away.heard(try alert("door_bell"), at: 1_000, appIsActive: false)
         away.screenReturned { _ in false }
         away.heard(try alert("door"), at: 1_100, appIsActive: true)
+        #expect(away.shown?.at == 1_000)
+        away.heard(try alert("door_bell"), at: 1_150, appIsActive: true)
         #expect(away.shown == nil)
         away.screenReturned { _ in false }
         #expect(away.shown == nil)
@@ -60,6 +66,31 @@ struct AwaySoundTests {
         away.screenReturned { _ in false }
         away.close()
         #expect(away.shown == nil)
+    }
+
+    @Test("the same siren heard live under a different label leaves the missed smoke alarm in view")
+    func liveSiren() throws {
+        var away = AwaySound()
+        let smoke = try alert("smoke_detector")
+        away.heard(smoke, at: 1_000, appIsActive: false)
+        away.heard(try alert("siren"), at: 1_050, appIsActive: false)
+        away.screenReturned { _ in false }
+        away.heard(try alert("police_siren"), at: 1_100, appIsActive: true)
+        #expect(away.shownSounds.map(\.alert.id) == [smoke.id])
+    }
+
+    @Test("closing one sound heard while away leaves the others up")
+    func closingOneLeavesTheOthers() throws {
+        var away = AwaySound()
+        let baby = try alert("baby_crying")
+        let doorbell = try alert("door_bell")
+        away.heard(baby, at: 1_000, appIsActive: false)
+        away.heard(doorbell, at: 1_600, appIsActive: false)
+        away.screenReturned { _ in false }
+        away.close(id: doorbell.id)
+        #expect(away.shownSounds == [AwaySound.Heard(alert: baby, at: 1_000)])
+        away.close(id: baby.id)
+        #expect(away.shownSounds.isEmpty)
     }
 
     @Test("a sound kept while away survives the app being ended: restored, it shows on return with its time")

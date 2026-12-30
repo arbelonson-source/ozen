@@ -235,7 +235,7 @@ struct SoundsOnlyTests {
     }
 
     @Test("a stalled microphone during a caption wait is retried and eventually reported", .timeLimit(.minutes(1)))
-    func automaticSoundRetries() async throws {
+    func automaticSoundRetriesAfterModelLoadFailure() async throws {
         let audio = FakeAudioCapturer()
         let pipeline = CaptionPipeline(
             audio: audio,
@@ -259,7 +259,7 @@ struct SoundsOnlyTests {
     }
 
     @Test("a microphone lost while captions wait comes back without changing the caption failure", .timeLimit(.minutes(1)))
-    func automaticSoundCaptureLost() async throws {
+    func automaticSoundCaptureLostAfterModelLoadFailure() async throws {
         let audio = FakeAudioCapturer()
         let detector = FakeSoundDetector()
         let pipeline = CaptionPipeline(
@@ -556,6 +556,67 @@ struct SoundsOnlyTests {
         let noticedAfter = beforeStall.reduce(0) { $0 + $1.seconds }
         #expect(noticedAfter >= 6)
         #expect(noticedAfter <= 6 + 2)
+    }
+
+    private func waitingForRoom(
+        audio: FakeAudioCapturer,
+        detector: FakeSoundDetector,
+        watchdog: AudioStallWatchdog = .disabled
+    ) -> CaptionPipeline {
+        let engine = FakeEngine()
+        engine.pendingDownload = 626
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder(), soundDetector: detector,
+            audioWatchdog: watchdog, network: FakeNetworkMonitor(.wifi),
+            availableStorageBytes: { 300_000_000 }, now: { 1_000 }
+        )
+        pipeline.soundsOnlyRetryWait = { _ in }
+        return pipeline
+    }
+
+    @Test("a stalled microphone while waiting for room is retried and eventually reported", .timeLimit(.minutes(1)))
+    func automaticSoundRetries() async throws {
+        let audio = FakeAudioCapturer()
+        let pipeline = waitingForRoom(audio: audio, detector: FakeSoundDetector(), watchdog: AudioStallWatchdog(stallSeconds: 0.5))
+        defer { pipeline.stop() }
+        let ticks = ManualTicks()
+        pipeline.soundsOnlyWatchSleep = { await ticks.sleep($0) }
+        await pipeline.start(settings: .default)
+        let waiting = pipeline.phase
+        try #require(waiting.failure?.engineUnavailability?.kind == .notEnoughStorage)
+        try #require(pipeline.isListeningForSoundsOnly)
+        let starts = audio.calls.filter { $0 == "startCapture" }.count
+
+        try await Self.exhaustSoundRetries(pipeline, ticks: ticks)
+        #expect(audio.calls.filter { $0 == "startCapture" }.count == starts + CaptionPipeline.soundsOnlyRetrySeconds.count)
+        #expect(pipeline.phase == waiting)
+    }
+
+    @Test("a lost microphone returns during a storage wait and a stale loss cannot close it", .timeLimit(.minutes(1)))
+    func automaticSoundCaptureLost() async throws {
+        let audio = FakeAudioCapturer()
+        let detector = FakeSoundDetector()
+        let pipeline = waitingForRoom(audio: audio, detector: detector)
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        let waiting = pipeline.phase
+        try #require(waiting.failure?.engineUnavailability?.kind == .notEnoughStorage)
+        try #require(pipeline.isListeningForSoundsOnly)
+        let lost = try #require(audio.onCaptureLost)
+        let starts = audio.calls.filter { $0 == "startCapture" }.count
+
+        lost()
+        #expect(!pipeline.isListeningForSoundsOnly)
+        await Self.retriesSettled(pipeline)
+        #expect(audio.calls.filter { $0 == "startCapture" }.count == starts + 1)
+        lost()
+        #expect(!pipeline.soundsOnlyChosen)
+        #expect(pipeline.phase == waiting)
+        #expect(pipeline.isListeningForSoundsOnly)
+        audio.push(pushed)
+        #expect(await eventually { detector.chunksSeen == 1 })
+        detector.push(SoundObservation(identifier: "smoke_detector", confidence: 0.9, timestamp: 100))
+        #expect(await eventually { pipeline.soundAlerts.count == 1 })
     }
 
     @Test("silences that keep coming end sounds-only after the backed-off retries, so the screen stops saying it is on", .timeLimit(.minutes(1)))

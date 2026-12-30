@@ -61,6 +61,51 @@ struct FirstCaptionDuringDownloadTests {
         #expect(pipeline.segments.map(\.text) == ["first words"])
     }
 
+    @Test("The previous download cannot take over ahead of a newer choice at the same pause", .timeLimit(.minutes(1)))
+    func newestChoiceAtThePause() async throws {
+        let gate = PrepareGate()
+        let waits = ManualTicks()
+        let clock = TestClock()
+        let old = downloadingModel(gate)
+        let builtIn = FakeEngine(kind: .appleSpeech)
+        let newest = FakeEngine(kind: .whisperKit)
+        let pipeline = CaptionPipeline(
+            audio: FakeAudioCapturer(), engineFactory: {
+                if $0.engine == .appleSpeech { return builtIn }
+                return $0.whisperModelVariant == "small" ? newest : old
+            },
+            embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, network: FakeNetworkMonitor(.wifi), now: { clock.now }
+        )
+        defer { pipeline.stop() }
+        pipeline.switchBackSleep = { await waits.sleep($0) }
+        pipeline.builtInCoversFirstDownload = true
+        pipeline.homeServerSwitchBackQuietSeconds = 0
+        var initial = chosen
+        initial.whisperModelVariant = "base"
+        let starting = Task { await pipeline.start(settings: initial) }
+        defer { starting.cancel(); Task { await gate.open() } }
+        try #require(await eventually { pipeline.phase == .listening && old.heldPrepares == 1 })
+        let id = UUID()
+        pipeline.handle(token: token(id, "Meet", at: clock.now))
+        try #require(pipeline.segments.first?.text == "Meet" && pipeline.segments.first?.isCommitted == false)
+        var selected = initial
+        selected.whisperModelVariant = "small"
+        let switching = Task { await pipeline.restart(settings: selected) }
+        defer { switching.cancel() }
+        try #require(await eventually { waits.sleepers == 1 })
+        pipeline.handle(token: token(id, "Meet at noon", final: true, at: clock.now))
+        try #require(await eventually { pipeline.segments.first?.isCommitted == true })
+        clock.advance(1)
+        await gate.open()
+        try #require(await eventually { !pipeline.waitingModelGettingReady })
+        waits.releaseOldest()
+        await switching.value
+        #expect(pipeline.activeSettings?.whisperModelVariant == "small")
+        #expect(old.streamsStarted == 0)
+        #expect(newest.streamsStarted == 1)
+        #expect(pipeline.segments.map(\.text) == ["Meet at noon"])
+    }
+
     @Test("a phone whose built-in recognition lacks the language still downloads first, as before", .timeLimit(.minutes(1)))
     func lackingLanguageDownloadsFirst() async {
         let gate = PrepareGate()

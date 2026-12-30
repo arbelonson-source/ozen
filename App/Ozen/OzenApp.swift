@@ -22,6 +22,7 @@ struct OzenApp: App {
     @State private var viewModel: LiveCaptionViewModel
     @State private var waitingRecording: URL?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init() {
         DeviceWord.brand = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
@@ -101,7 +102,7 @@ struct OzenApp: App {
                     OnboardingView(viewModel: viewModel)
                 }
             }
-            .animation(.default, value: viewModel.hasCompletedOnboarding)
+            .animation(reduceMotion ? nil : .default, value: viewModel.hasCompletedOnboarding)
             // A home computer's pairing QR code, scanned with the Camera; or
             // a recording another app shares with Ozen, which is a file.
             .onOpenURL { url in

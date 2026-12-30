@@ -7,6 +7,7 @@ import kotlin.math.sqrt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -60,6 +61,7 @@ private suspend fun TestScope.lines(
     vararg parts: Pair<Float, Double>,
     scorer: ((FloatArray) -> Float?)? = hearsSoftSpeech(),
     passMillis: Long = 0L,
+    stallMillis: Long = 0L,
 ): List<Line> {
     val engine = OnDeviceWhisperEngine(
         modelName = "fake-model",
@@ -72,7 +74,8 @@ private suspend fun TestScope.lines(
     assertEquals(EngineAvailability.Available, engine.prepare("he") {})
     val begun = testScheduler.currentTime
     val lines = ArrayList<Line>()
-    engine.stream("he", sound(*parts)).collect {
+    val input = sound(*parts).onCompletion { delay(stallMillis) }
+    engine.stream("he", input).collect {
         if (it.isFinal) lines.add(Line(it.speechEndSample!!.toDouble() / RATE, (testScheduler.currentTime - begun) / 1000.0))
     }
     return lines
@@ -86,6 +89,27 @@ class OnDeviceWhisperEngineQuietEndingTest {
         val lines = lines(silence(0.6), loud(1.5), soft(1.5), silence(2.0))
         assertEquals(1, lines.size, "lines ending at ${ends(lines)} s")
         assertTrue(lines[0].endSeconds in 3.6..4.2, "the line ended at ${lines[0].endSeconds} s; the voice stops at 3.6 s")
+    }
+
+    @Test
+    fun a_soft_last_word_waiting_for_a_voice_score_stays_in_the_line() = runTest {
+        val line = lines(loud(1.5), silence(0.6), soft(0.8), silence(1.5)).single()
+        assertTrue(line.endSeconds in 2.9..3.3, "the voice stops at 2.9 s, the line ended at ${line.endSeconds} s")
+    }
+
+    @Test
+    fun a_stalled_microphone_cannot_hold_a_line_until_the_stream_closes() = runTest {
+        val line = lines(loud(1.5), silence(0.6), soft(0.2), stallMillis = 2_000).single()
+        assertTrue(line.atSeconds < 3.3, "the microphone stalled at 2.3 s, the line finished at ${line.atSeconds} s")
+    }
+
+    @Test
+    fun an_unscored_chunk_of_silence_does_not_delay_the_line() = runTest {
+        val parts = arrayOf(loud(1.5), silence(1.5))
+        val ordinary = lines(*parts, scorer = null).single()
+        val checked = lines(*parts).single()
+        assertEquals(ordinary.endSeconds, checked.endSeconds)
+        assertEquals(ordinary.atSeconds, checked.atSeconds)
     }
 
     @Test

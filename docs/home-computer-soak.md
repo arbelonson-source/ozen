@@ -1,24 +1,28 @@
 # Does the home computer stay steady over hours?
 
-`scripts/server-soak.py` runs the server from this checkout on free local
-ports with a pairing code of its own, and streams speech from two simulated
+[`scripts/server-soak.py`](../scripts/server-soak.py) runs the server from
+this checkout on free local ports with a pairing code of its own. It streams speech from two simulated
 phones at once at the speed of a microphone. One sends frames the size an
 iPhone sends over the plain port, the other frames the size Android sends over
 the encrypted port, checking the certificate pin. Once a minute a third
 connection makes the app's "is the computer there?" check and hangs up. It
 never touches a server that is already running, or its pairing code.
 
-It runs on Linux, with the Python that has `server/requirements.txt`
-installed, and a folder of 16 kHz mono WAV clips, which it loops:
+Run it from the root of a source checkout on Linux. The server release zip
+doesn't include the script. Use a Python environment with the
+[server dependencies](../server/requirements.txt) installed. Put the 16 kHz
+`.wav` clips directly in the input folder. The script mixes multiple channels
+to mono and loops the clips.
 
 ```
 python scripts/server-soak.py ~/clips --minutes 120
 ```
 
-That uses the Hebrew model on a graphics card. On a computer without one, add
-`--device cpu --compute-type int8 --model tiny`: the larger models can't keep
-up with two phones on a processor, and the delay then grows for that reason.
-A verdict needs at least four intervals, so 40 minutes with the default.
+The default uses the Hebrew Turbo model on an NVIDIA GPU with CUDA. For a
+CPU run, add `--device cpu --compute-type int8 --model tiny`. A larger model
+can fall behind with two phones on a CPU. Allow internet access for the
+first download if the model isn't cached. A verdict needs four intervals,
+so allow 40 minutes at the default `--interval 10`.
 
 Every ten minutes it prints the server's memory (RSS), threads, open files,
 sockets, CPU, the number of finished lines, and how long after the words were
@@ -33,8 +37,9 @@ or if captions stopped for a whole interval, a connection failed, or the
 server's log reports a failure. The samples (every ten seconds) and the
 server's log are kept in the folder it names at the end.
 
-A computer that sleeps, or a job that is frozen, voids the run: the server
-restarts itself when a pass seems stuck, and the script says to run it again.
+A gap of more than 60 seconds between samples invalidates the run. Keep the
+computer awake and repeat the test. If a speech pass gets stuck, the server
+can exit. The script reports the failure and does not restart the server.
 
 ## Two hours, 2026-12-11
 

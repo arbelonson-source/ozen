@@ -18,6 +18,8 @@ fun StoppedCaptionsNotice.Companion.action(cause: StoppedCaptionsNotice.Cause): 
     StoppedCaptionsNotice.Cause.CallEnded,
     StoppedCaptionsNotice.Cause.EndedByPhone,
     StoppedCaptionsNotice.Cause.OtherAppHasMicrophone,
+    StoppedCaptionsNotice.Cause.SoundAlertsPausedByAnotherApp,
+    StoppedCaptionsNotice.Cause.SoundAlertsStoppedAfterCall,
     -> NoticeAction.OpenToContinue
     StoppedCaptionsNotice.Cause.SoundAlertsNotWorking -> NoticeAction.NothingToDo
     StoppedCaptionsNotice.Cause.SoundAlertsMicrophoneSilent -> NoticeAction.CheckMicrophone

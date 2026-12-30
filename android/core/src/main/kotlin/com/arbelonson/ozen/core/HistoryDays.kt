@@ -15,6 +15,7 @@ object HistoryDays {
     fun grouped(
         sessions: List<TranscriptSessionSummary>,
         now: Double,
+        preserveOrder: Boolean = sessions.any { it.searchFallback },
         utcOffsetSeconds: (Double) -> Int,
     ): List<HistoryDay> {
         val today = CivilDate.localDay(now, utcOffsetSeconds(now))
@@ -23,11 +24,14 @@ object HistoryDays {
         for (session in sessions) {
             val day = CivilDate.localDay(session.startedAt, session.utcOffsetSeconds ?: utcOffsetSeconds(session.startedAt))
             val index = indexOfDay[day]
-            if (index != null) {
+            // Search can return to a date after another local day, even among direct hits.
+            if (index != null && (!preserveOrder || index == days.lastIndex)) {
                 days[index] = days[index].copy(sessions = days[index].sessions + session)
             } else {
                 indexOfDay[day] = days.size
-                days.add(HistoryDay(day, title(day, today), listOf(session)))
+                // CivilDate.localDay stays within a trillion days, away from these repeat keys.
+                val key = if (index == null) day else Long.MIN_VALUE + days.size
+                days.add(HistoryDay(key, title(day, today), listOf(session)))
             }
         }
         return days

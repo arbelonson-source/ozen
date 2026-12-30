@@ -5,10 +5,22 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.arbelonson.ozen.core.EngineAvailability
+import com.arbelonson.ozen.core.EnginePreparationProgress
+import com.arbelonson.ozen.core.PipelinePhase
+import com.arbelonson.ozen.core.TranscriptToken
+import com.arbelonson.ozen.core.TranscriptionEngine
+import com.arbelonson.ozen.core.TranscriptionEngineKind
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -65,6 +77,60 @@ class ListeningRestartDeviceTest {
         assertEquals(0, resumed.size)
         waitFor { noticesUp() == 1 }
         assertEquals(1, noticesUp())
+    }
+
+    @Test
+    fun captionsResumingAfterTwoDaysClearTheRestartWarningEvenWithoutACard() = checkResuming(soundsOnly = false)
+
+    @Test
+    fun soundsResumingAfterTwoDaysClearTheRestartWarningEvenWithoutACard() = checkResuming(soundsOnly = true)
+
+    private class ListeningEngine : TranscriptionEngine {
+        override val kind = TranscriptionEngineKind.AppleSpeech
+
+        override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit) = EngineAvailability.Available
+
+        override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> = flow { audio.collect {} }
+    }
+
+    private fun checkResuming(soundsOnly: Boolean) = runBlocking {
+        val at = System.currentTimeMillis() / 1_000.0
+        val stopped = at - 2 * 86_400
+        val records = Store(ListeningCut.encode(ListeningCut.Record(stopped - 60, stopped, 1)))
+        ListeningRestart.tell(context, records, at, sdk = 30)
+        waitFor { noticesUp() == 1 }
+        assertEquals(1, noticesUp())
+        val key = manager.activeNotifications.single { it.notification.extras.getString(Notification.EXTRA_TITLE) == ListeningRestart.Notice(at).title() }.key
+        fun warningShowing() = manager.activeNotifications.any { it.key == key }
+        val settings = app.settings.current.value.copy().apply {
+            engine = TranscriptionEngineKind.AppleSpeech
+            soundAlerts = soundAlerts.copy(isEnabled = true)
+        }
+        val session = withContext(Dispatchers.Main) {
+            CaptionSession(
+                context, app.settings, app.homeServerCode, app.cloudKeys, ClipAudio(FloatArray(0)),
+                historyFolder = File(context.cacheDir, "restart-history"),
+                listeningRecords = records,
+                soundsOnlyChoice = object : SoundsOnlyStore { override var chosen = false },
+            ).apply { builtInEngineOverride = { ListeningEngine() } }
+        }
+        try {
+            assertNull(session.listeningCut.value)
+            assertTrue(warningShowing())
+            withContext(Dispatchers.Main) {
+                if (soundsOnly) {
+                    session.pipeline.listenForSoundsOnly(settings)
+                    assertTrue(session.pipeline.isListeningForSoundsOnly)
+                } else {
+                    session.pipeline.start(settings)
+                    assertEquals(PipelinePhase.Listening, session.pipeline.phase)
+                }
+            }
+            waitFor { !warningShowing() }
+            assertFalse(warningShowing())
+        } finally {
+            withContext(Dispatchers.Main) { session.close() }
+        }
     }
 
     @Test

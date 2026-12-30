@@ -273,6 +273,58 @@ struct CloudCoverTests {
         #expect(CloudCover.phoneSettings(replacing: .default, after: failure) == nil)
     }
 
+    @Test("The cloud waits for a short reply still in the phone decoder when the third check succeeds")
+    func cloudReturnWaitsForShortReply() async throws {
+        let audio = FakeAudioCapturer()
+        let clock = TestClock()
+        let checks = ManualTicks()
+        let breaths = ManualTicks()
+        let cloud = FakeEngine(kind: .cloud, availability: .unavailable(.noInternet, "offline"))
+        let phone = FakeEngine(kind: .whisperKit)
+        let progress = UndecodedSpeechFlag()
+        let intake = SpeechIntake(progress: progress, detector: .forWhisperLines(), pauseSamples: 11_200)
+        phone.intakeProgress = progress
+        phone.afterChunk = { intake.append($0) }
+        let captions = CaptionPipeline(
+            audio: audio, engineFactory: { $0.engine == .cloud ? cloud : phone },
+            embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { clock.now }
+        )
+        defer { captions.stop() }
+        captions.cloudRecheckSleep = { await checks.sleep($0) }
+        captions.switchBackSleep = { await breaths.sleep($0) }
+        await captions.start(settings: cloudSettings)
+        try #require(await eventually { captions.phase == .listening && captions.isCoveringForCloud && checks.sleepers == 1 })
+        cloud.availability = .available
+        for line in ["First turn", "Second turn"] {
+            clock.advance(captions.currentCloudRecheckSeconds)
+            phone.emit(token(UUID(), line, final: true, at: clock.now))
+            try #require(await eventually { captions.segments.last?.text == line })
+            checks.releaseOldest()
+            try #require(await eventually { checks.sleepers == 1 })
+        }
+
+        clock.advance(captions.currentCloudRecheckSeconds - 0.5)
+        audio.push(Array(repeating: 0.5, count: 4_800))
+        try #require(await eventually { captions.stats.speechChunks > 0 && phone.hasUndecodedSpeech })
+        clock.advance(0.5)
+        audio.push(Array(repeating: 0, count: 8_000))
+        try #require(await eventually { captions.stats.audioChunksReceived == 2 && phone.intakeSamples == 12_800 })
+        try #require(phone.hasUndecodedSpeech)
+        checks.releaseOldest()
+        try #require(await eventually { breaths.sleepers == 1 || captions.activeEngineKind == .cloud })
+        try #require(captions.activeEngineKind == .whisperKit)
+
+        clock.advance(0.3)
+        audio.push(Array(repeating: 0, count: 4_800))
+        try #require(await eventually { captions.stats.audioChunksReceived == 3 && phone.intakeSamples == 17_600 })
+        phone.emit(token(UUID(), "Yes", final: true, at: clock.now))
+        intake.drop(prefix: intake.status().count)
+        try #require(await eventually { captions.segments.last?.text == "Yes" })
+        breaths.releaseOldest()
+        try #require(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
+        #expect(captions.segments.map(\.text) == ["First turn", "Second turn", "Yes"])
+    }
+
     @Test("once the internet returns, cloud captions switch back by themselves")
     func switchesBackWhenInternetReturns() async {
         let cloud = FakeEngine(kind: .cloud)

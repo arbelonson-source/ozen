@@ -33,7 +33,10 @@ class OzenApplication : Application() {
         super.onCreate()
         ClockFormat.phoneUses24Hours = { DateFormat.is24HourFormat(this) }
         StartupResources.onMainThread = { mainLooper.isCurrentThread }
-        Thread({ PhoneModelPartialCleanup.removeStale(filesDir, System.currentTimeMillis()) }, "ozen-part-cleanup").start()
+        Thread({
+            val wait = PhoneModelChooser.readWait(PhoneModelChooser.waitFile(noBackupFilesDir))
+            PhoneModelPartialCleanup.removeStale(filesDir, System.currentTimeMillis()) { !PhoneModelPartialCleanup.awaits(wait, it) }
+        }, "ozen-part-cleanup").start()
         Thread({ runCatching { StartupResources.load(StartCaptionsRequest.appLanguage(settings)) } }, "ozen-translations").start()
         Thread({ runCatching { openChosenCode() } }, "ozen-code").start()
     }

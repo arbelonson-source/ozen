@@ -2,6 +2,8 @@ package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.AudioInputDescriptor
 import com.arbelonson.ozen.core.AwayCatchUp
+import com.arbelonson.ozen.core.AwaySounds
+import com.arbelonson.ozen.core.SoundEventCatalog
 import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ControlBarAutoHide
@@ -62,7 +64,11 @@ data class CaptionLine(
     val rightToLeft: Boolean = true,
     /** The language it was heard in, which it is read and its numbers picked out by; null follows the setting. */
     val languageCode: String? = null,
-)
+    /** A pause can make the line editable while the engine can still revise its words. */
+    val isProvisionalCommit: Boolean = false,
+) {
+    val isSettled: Boolean get() = isFinal && !isProvisionalCommit
+}
 
 /** When the words before a quiet stretch were last heard, and when talk picked up again. */
 data class QuietGap(val lastWordsAt: Double, val resumedAt: Double)
@@ -79,7 +85,9 @@ data class AwayMark(val line: UUID, val count: Int, val offersJump: Boolean)
  * conversation that holds it, null when it was not saved.
  */
 /** A sound heard while the app was away, its banner time over by the time she came back; [at] is its clock time. */
-data class MissedSound(val alert: SoundAlert, val at: String)
+data class MissedSound(val alert: SoundAlert, val at: String) {
+    val key: String get() = SoundEventCatalog.alertKey(alert.event)
+}
 
 data class EarlierLines(val conversation: UUID?, val line: UUID)
 
@@ -132,12 +140,16 @@ data class CaptionScreenState(
     val earlier: EarlierLines? = null,
     /** Running low while the microphone is on; see `BatteryAdvisor`. */
     val battery: BatteryWarning? = null,
+    val batteryAnnouncement: UUID? = null,
+    val announceBattery: Boolean = false,
+    /** The screen stays on through a long quiet on a charger; see `ScreenAwakePolicy`. */
+    val onCharger: Boolean = false,
     /** The sound alert the banner shows while its time lasts; see `CaptionPipeline.currentBannerSoundAlert`. */
     val sound: SoundAlert? = null,
     /** The newest sound alert raised, which flashes the screen's edge when it is new to the screen. */
     val heardSound: SoundAlert? = null,
-    /** Shown once she is back, until closed or a new sound comes: the notification that told her went away as she came back. */
-    val missedSound: MissedSound? = null,
+    /** Shown once the person is back, each until closed or until a new sound comes: the notifications that told them went away as they came back. */
+    val missedSounds: List<MissedSound> = emptyList(),
     val downloadSecondsRemaining: Double? = null,
     /** Paused only while the phone says something aloud: a tap stops the voice, not opens the microphone onto it. */
     val pausedForSpeech: Boolean = false,
@@ -158,6 +170,8 @@ data class CaptionScreenState(
     val network: NetworkConditions? = null,
     /** Captions are off and only sounds are listened for, to spare the phone's memory through the night. */
     val soundsOnly: Boolean = false,
+    /** With [soundsOnly]: the microphone stopped and is being opened again, so nothing is listening now. */
+    val soundsOnlyStartingAgain: Boolean = false,
     /** The phone's built-in recognition can caption while the model waits for Wi-Fi (see `BuiltInWhileWaiting`). */
     val builtInOffered: Boolean = false,
     /** The model the built-in recognition stands in for is downloading or loading behind it. */
@@ -168,13 +182,18 @@ data class CaptionScreenState(
     val coveredByStarterModel: Boolean = false,
     /** The language she speaks, which a failure naming what the engine lacks says. */
     val spokenLanguage: UILanguage = UILanguage.Hebrew,
+    val soundAlertsStopped: Boolean = false,
 ) {
     val status: PhasePresentation
         get() = PhasePresentation(
             phase, engine, interruptedBySystem, scheduledRetry, downloadSecondsRemaining, pausedForSpeech,
             coveringForCloud, coveredEngine, coverReason, offerBackup, network, soundsOnly,
             builtInOffered, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, pausedForRecording, soundAlertsPaused, coveredByStarterModel,
-        )
+            soundAlertsNotWorking, soundsOnlyStartingAgain,
+        ).withSoundWarning(phase is PipelinePhase.Failed && soundAlertsStopped)
+
+    /** The first sound heard while away, the most important: the one a single banner showed before every different sound got its own. */
+    val missedSound: MissedSound? get() = missedSounds.firstOrNull()
 
     /**
      * The state with what changes at every word left out: the lines, how
@@ -200,6 +219,7 @@ data class CaptionScreenState(
         keepAwakeWhileListening = keepAwakeWhileListening,
         lastActivityAt = lastActivityAt,
         now = maxOf(now, lastActivityAt ?: 0.0),
+        isOnCharger = onCharger,
     )
 
     fun hidesButtons(autoHide: Boolean, followingLatest: Boolean, screenReaderOn: Boolean, pointerAccessOn: Boolean = false, lastTouchAt: Double, now: Double): Boolean =
@@ -284,6 +304,8 @@ object CaptionState {
         modelJustReady: Boolean = false,
         spokenLanguage: UILanguage = UILanguage.Hebrew,
         coveredByStarterModel: Boolean = false,
+        soundsOnlyStartingAgain: Boolean = false,
+        soundAlertsStopped: Boolean = false,
     ) {
         val resumed = speechResume.noteCaptions(segments, now)
         // Cleared captions come as an empty list, not through clear(): no
@@ -329,6 +351,8 @@ object CaptionState {
             offerBackup = offerBackup,
             network = network,
             soundsOnly = soundsOnly,
+            soundsOnlyStartingAgain = soundsOnlyStartingAgain,
+            soundAlertsStopped = soundAlertsStopped,
             builtInOffered = builtInOffered,
             modelGettingReady = modelGettingReady,
             modelJustReady = modelJustReady,
@@ -419,6 +443,7 @@ object CaptionState {
                     id = segment.id,
                     text = shape.text,
                     isFinal = segment.isCommitted,
+                    isProvisionalCommit = segment.isProvisionalCommit,
                     unsure = shape.unsure,
                     doubtfulWords = if (segment.isCommitted) segment.uncertainWords else emptyList(),
                     starred = isStarred,
@@ -545,12 +570,35 @@ object CaptionState {
         state.value = state.value.copy(sound = alert)
     }
 
-    fun soundHeard(banner: SoundAlert?, heard: SoundAlert) {
-        state.value = state.value.copy(sound = banner, heardSound = heard, missedSound = null)
+    /** A live sound replaces only a previous alert of the same kind. */
+    fun soundHeard(banner: SoundAlert?, heard: SoundAlert, appIsActive: Boolean = true) {
+        state.value = state.value.copy(
+            sound = banner,
+            heardSound = heard,
+            missedSounds = if (appIsActive) {
+                state.value.missedSounds.filterNot { it.key == SoundEventCatalog.alertKey(heard.event) }
+            } else state.value.missedSounds,
+        )
     }
 
-    fun missedSound(missed: MissedSound?) {
-        state.value = state.value.copy(missedSound = missed)
+    fun missedSound(missed: MissedSound?) = missedSounds(listOfNotNull(missed))
+
+    fun missedSounds(missed: List<MissedSound>) {
+        state.value = state.value.copy(missedSounds = missed)
+    }
+
+    fun addMissedSounds(missed: List<MissedSound>, live: SoundAlert?) {
+        val liveKey = live?.let { SoundEventCatalog.alertKey(it.event) }
+        val earlier = state.value.missedSounds.filterNot { it.key == liveKey }
+        missedSounds(
+            (missed + earlier).distinctBy { it.key }
+                .sortedWith(compareByDescending<MissedSound> { it.alert.event.importance }.thenByDescending { it.alert.timestamp })
+                .take(AwaySounds.KEPT_AT_MOST),
+        )
+    }
+
+    fun dismissMissedSound(id: UUID) {
+        state.value = state.value.copy(missedSounds = state.value.missedSounds.filter { it.alert.id != id })
     }
 
     /** The phone started or stopped saying something for her: the caption screen's Say button stops it meanwhile. */
@@ -558,8 +606,11 @@ object CaptionState {
         state.value = state.value.copy(speaking = on)
     }
 
-    fun soundAlertsNotWorking(notWorking: Boolean, microphoneSilent: Boolean = false) {
-        state.value = state.value.copy(soundAlertsNotWorking = notWorking, soundAlertsMicrophoneSilent = notWorking && microphoneSilent)
+    fun soundAlertsNotWorking(notWorking: Boolean, microphoneSilent: Boolean = false, stopped: Boolean = false) {
+        state.value = state.value.copy(
+            soundAlertsNotWorking = notWorking, soundAlertsMicrophoneSilent = notWorking && microphoneSilent,
+            soundAlertsStopped = stopped,
+        )
     }
 
     fun startRefused(refused: Boolean) {
@@ -570,8 +621,30 @@ object CaptionState {
         state.value = state.value.copy(phoneSoundStopped = show)
     }
 
-    fun battery(warning: BatteryWarning?) {
-        state.value = state.value.copy(battery = warning)
+    fun onCharger(on: Boolean) {
+        if (state.value.onCharger != on) state.value = state.value.copy(onCharger = on)
+    }
+
+    fun battery(warning: BatteryWarning?, announce: Boolean = true) {
+        val current = state.value
+        if (!announce && current.battery == warning) return
+        // Several readings can arrive before the first frame. Only a fresh threshold
+        // starts an announcement, and a quiet update can carry it within that band.
+        val id = when {
+            warning == null -> null
+            announce -> UUID.randomUUID()
+            warning.javaClass == current.battery?.javaClass -> current.batteryAnnouncement
+            else -> null
+        }
+        state.value = current.copy(
+            battery = warning,
+            batteryAnnouncement = id,
+            announceBattery = id != null && (announce || current.announceBattery),
+        )
+    }
+
+    fun batteryBannerShown(id: UUID) {
+        state.update { if (it.batteryAnnouncement == id) it.copy(announceBattery = false) else it }
     }
 
     fun recentConversation(summary: TranscriptSessionSummary?) {

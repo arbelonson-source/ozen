@@ -18,18 +18,22 @@ struct HomeServerUpdateBanner: View {
             Button {
                 openURL(HomeServerUpdateNotice.helpURL)
             } label: {
-                iconLayout {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: iconSize, weight: .semibold))
-                    VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 6) {
+                    iconLayout {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: iconSize, weight: .semibold))
                         BannerTitle(HomeServerUpdateNotice.title())
-                        Text(HomeServerUpdateNotice.detail())
-                            .font(.subheadline)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .opacity(BannerPalette.subtitleOpacity)
                     }
-                    .multilineTextAlignment(.leading)
+                    Text(HomeServerUpdateNotice.detail())
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .opacity(BannerPalette.subtitleOpacity)
+                    Text(HomeServerUpdateNotice.helpButton())
+                        .font(.subheadline.weight(.semibold))
+                        .underline()
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
