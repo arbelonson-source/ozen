@@ -1556,6 +1556,7 @@ class TranscriptHistoryStore(
         val files = retentionFiles(protecting, cutoff, log)
         val expired = files.filter { it.expires(cutoff, onlyDamaged) && it.id !in protecting }
         val targets = mutableMapOf<File, PendingCaptionRemovals.Target>()
+        var leftInJournal = false
         val pending = journal?.let {
             // A shared hundredth gives neither conversation an exclusive time window.
             val starts = files.mapNotNull { it.summary?.journalWindow(false)?.start }.sorted()
@@ -1574,7 +1575,7 @@ class TranscriptHistoryStore(
             // Reserve the retry record before deleting anything, even when
             // there may not be room for a second copy of the journal.
             try {
-                pendingCleanup(journal, targets.values.toList(), log)
+                pendingCleanup(journal, targets.values.toList(), log) { leftInJournal = true }
             } catch (_: Exception) {
                 // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
@@ -1605,12 +1606,12 @@ class TranscriptHistoryStore(
             }
         }
         // A sweep limited to damaged files cannot clear a previous expiry failure.
-        if (!onlyDamaged) lastExpiryFailed = failed
-        pending?.finish(removed, log)
+        if (pending?.finish(removed, log) == false) leftInJournal = true
+        if (!onlyDamaged) lastExpiryFailed = failed || leftInJournal
         deleted
     }
 
-    private fun pendingCleanup(journal: SessionJournal, adding: List<PendingCaptionRemovals.Target>, log: (String) -> Unit): PendingCaptionRemovals {
+    private fun pendingCleanup(journal: SessionJournal, adding: List<PendingCaptionRemovals.Target>, log: (String) -> Unit, leftBehind: () -> Unit = {}): PendingCaptionRemovals {
         // Only a legacy open window needs a scan. Without a reliable successor use the ID alone.
         val starts by lazy { manualJournalWindows().values.map { it.start } }
         fun bound(start: Double) = starts.asSequence().filter { it >= start }.minOrNull()?.let {
@@ -1626,7 +1627,7 @@ class TranscriptHistoryStore(
         // Retry any unfinished work even if the original record is usable again.
         if (alternate.exists()) {
             try {
-                PendingCaptionRemovals(directory, journal, emptyList(), alternate, ::bound).finish(emptyList(), log)
+                if (!PendingCaptionRemovals(directory, journal, emptyList(), alternate, ::bound).finish(emptyList(), log)) leftBehind()
             } catch (_: Exception) {
                 log("could not read pending expiry")
             }

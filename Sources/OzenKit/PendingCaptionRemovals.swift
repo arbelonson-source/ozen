@@ -58,11 +58,13 @@ struct PendingCaptionRemovals {
         return journal.removeCaptionLines(ids: ids, windows: windows, checkOnly: checkOnly)
     }
 
-    func finish(deleted: [Target], log: (String) -> Void) {
+    @discardableResult
+    func finish(deleted: [Target], log: (String) -> Void) -> Bool {
         if Self.clean(pending + deleted, in: journal) {
             try? FileManager.default.removeItem(at: url)
-        } else {
-            log("journal cleanup will retry")
+            return true
         }
+        log("journal cleanup will retry")
+        return false
     }
 }

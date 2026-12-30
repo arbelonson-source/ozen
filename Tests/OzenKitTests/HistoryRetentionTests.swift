@@ -192,6 +192,30 @@ struct HistoryRetentionTests {
         return (journal, old, live, recent)
     }
 
+    @Test("Caption lines the journal can't drop show as a failed deletion until a retry drops them")
+    func journalLeftBehindShowsAsFailed() throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (journal, old, live, _) = try markedConversations(in: store, at: dir, rewriteRefused: true)
+        let before = journal.entries().map(\.text)
+
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal) == 1)
+        #expect(store.load(id: old.id) == nil)
+        #expect(journal.entries().map(\.text) == before)
+        #expect(store.lastAutomaticExpiryFailed)
+
+        // Nothing is left to expire, and the retry fails again.
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal) == 0)
+        #expect(store.lastAutomaticExpiryFailed)
+        #expect(store.deleteUnreadable(modifiedBefore: now - 30 * day, journal: journal) == 0)
+        #expect(store.lastAutomaticExpiryFailed)
+
+        let writable = SessionJournal(fileURL: dir.appendingPathComponent("journal.log"))
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: writable) == 0)
+        #expect(writable.entries().map(\.text) == before.filter { $0 != "  line (1): old" })
+        #expect(!store.lastAutomaticExpiryFailed)
+    }
+
     @Test("When the retry record is unusable, expiry reserves an alternate one", arguments: [false, true], [false, true])
     func expiryWithoutRetry(directoryAtQueue: Bool, journalBlocked: Bool) throws {
         let (store, dir) = makeStore()
@@ -204,7 +228,7 @@ struct HistoryRetentionTests {
         let before = journal.entries().map(\.text)
         let deleted = store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal)
         #expect(deleted == 1)
-        #expect(!store.lastAutomaticExpiryFailed)
+        #expect(store.lastAutomaticExpiryFailed == journalBlocked)
         #expect(store.load(id: old.id) == nil)
         #expect(store.load(id: live.id) != nil)
         #expect(store.load(id: recent.id) != nil)
@@ -217,6 +241,9 @@ struct HistoryRetentionTests {
 
         try FileManager.default.removeItem(at: marker)
         if directoryAtQueue { try FileManager.default.removeItem(at: queue) }
+        // The usual record works again, but the alternate one still can't be finished.
+        _ = store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal)
+        #expect(store.lastAutomaticExpiryFailed)
         let reopened = SessionJournal(fileURL: dir.appendingPathComponent("journal.log"))
         TranscriptHistoryStore(directoryURL: dir).retryJournalCleanup(reopened, log: { _ in })
         #expect(reopened.entries().map(\.text) == cleaned)

@@ -1845,6 +1845,7 @@ public struct TranscriptHistoryStore: Sendable {
         }
         var pending: PendingCaptionRemovals?
         var targets: [URL: PendingCaptionRemovals.Target] = [:]
+        var leftInJournal = false
         if let journal {
             // A shared hundredth gives neither conversation an exclusive time window.
             let starts = files.compactMap { $0.summary.map { TranscriptSessionSummary.journalTime($0.startedAt) } }.sorted()
@@ -1862,7 +1863,7 @@ public struct TranscriptHistoryStore: Sendable {
             // Reserve the retry record before deleting anything, even when
             // there may not be room for a second copy of the journal.
             do {
-                pending = try pendingCleanup(journal, adding: Array(targets.values), log: log)
+                pending = try pendingCleanup(journal, adding: Array(targets.values), log: log) { leftInJournal = true }
             } catch {
                 // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
@@ -1894,12 +1895,12 @@ public struct TranscriptHistoryStore: Sendable {
             }
         }
         // A sweep of damaged files alone says nothing about expired conversations.
-        if !onlyDamaged { expiryStatus.failed = failed }
-        pending?.finish(deleted: removed, log: log)
+        if pending?.finish(deleted: removed, log: log) == false { leftInJournal = true }
+        if !onlyDamaged { expiryStatus.failed = failed || leftInJournal }
         return (deleted, deletedIDs)
     }
 
-    private func pendingCleanup(_ journal: SessionJournal, adding targets: [PendingCaptionRemovals.Target], log: (String) -> Void) throws -> PendingCaptionRemovals {
+    private func pendingCleanup(_ journal: SessionJournal, adding targets: [PendingCaptionRemovals.Target], log: (String) -> Void, leftBehind: () -> Void = {}) throws -> PendingCaptionRemovals {
         // Only a legacy open window needs a scan. Without a reliable successor use the ID alone.
         lazy var starts = manualRemovalSummaries().values.map { TranscriptSessionSummary.journalTime($0.startedAt) }
         func reserve(_ items: [PendingCaptionRemovals.Target], at url: URL? = nil) throws -> PendingCaptionRemovals {
@@ -1917,7 +1918,7 @@ public struct TranscriptHistoryStore: Sendable {
         }
         // Retry any unfinished work even if the original record is usable again.
         if FileManager.default.fileExists(atPath: alternate.path) {
-            do { try reserve([], at: alternate).finish(deleted: [], log: log) }
+            do { if try !reserve([], at: alternate).finish(deleted: [], log: log) { leftBehind() } }
             catch { log("could not read pending expiry") }
         }
         return primary

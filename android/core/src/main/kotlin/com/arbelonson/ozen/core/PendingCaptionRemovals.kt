@@ -75,11 +75,12 @@ internal class PendingCaptionRemovals(
         }
     }
 
-    fun finish(deleted: List<Target>, log: (String) -> Unit) {
+    fun finish(deleted: List<Target>, log: (String) -> Unit): Boolean {
         if (clean(pending + deleted, journal)) {
             file.delete()
-        } else {
-            log("journal cleanup will retry")
+            return true
         }
+        log("journal cleanup will retry")
+        return false
     }
 }
