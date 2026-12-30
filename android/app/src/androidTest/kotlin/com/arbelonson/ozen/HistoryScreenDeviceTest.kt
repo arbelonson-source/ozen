@@ -1397,6 +1397,40 @@ class HistoryScreenDeviceTest {
     }
 
     @Test
+    fun aBlockedJournalKeepsHistoryAvailableUntilDeleteAllCanRetry() {
+        val work = File(app.cacheDir, "journal-retry-${UUID.randomUUID()}")
+        val journal = File(work, "journal.log")
+        val history = File(work, "history")
+        assertTrue(journal.mkdirs())
+        val session = compose.runOnIdle {
+            CaptionSession(
+                app, app.settings, app.homeServerCode, app.cloudKeys,
+                historyFolder = history, journalFile = journal, problemAudioFolder = File(work, "clips"),
+            )
+        }
+        try {
+            val now = System.currentTimeMillis() / 1_000.0
+            val record = TranscriptSessionRecord(
+                startedAt = now, endedAt = now, engine = TranscriptionEngineKind.HomeServer, modelVariant = null, inputName = null,
+                segments = listOf(SavedSegment(UUID.randomUUID(), "Before retry", null, null, now, true)),
+            )
+            TranscriptHistoryStore(history).save(record)
+            assertTrue(runCatching { session.savedConversations.deleteAll() }.exceptionOrNull() is IOException)
+            assertEquals(listOf(record.id), session.savedConversations.list().map { it.id })
+
+            assertTrue(journal.delete())
+            val readable = SessionJournal(journal)
+            readable.append("  line (1): marked", now)
+            session.savedConversations.deleteAll()
+            assertTrue(session.savedConversations.list().isEmpty())
+            assertFalse(readable.entries().any { it.text.contains("  line (1): marked") })
+        } finally {
+            compose.runOnIdle { session.close() }
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
     fun deleteAllReportsABlockedProblemClipAndCanRetryWithoutSavedConversations() {
         fun confirmDeleteAll() {
             compose.onNodeWithText("Delete all").assertIsEnabled().performClick()

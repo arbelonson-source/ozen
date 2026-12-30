@@ -1405,7 +1405,7 @@ internal fun NotSavedToHistory(title: String, onClose: () -> Unit) {
 }
 
 @Composable
-private fun DeletionFailed(onClose: () -> Unit) {
+internal fun DeletionFailed(onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(tr("המחיקה נכשלה", "Deletion failed")) },
