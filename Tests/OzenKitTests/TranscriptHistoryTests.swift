@@ -692,6 +692,16 @@ struct TranscriptHistoryTests {
         #expect(try Data(contentsOf: dir) == blocker)
     }
 
+    @Test("delete all accepts a history folder that can't exist because a file is in its parent's place")
+    func deleteAllWithAFileInTheParentsPlace() throws {
+        let parent = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let blocker = Data("blocked".utf8)
+        try blocker.write(to: parent)
+        try TranscriptHistoryStore(directoryURL: parent.appendingPathComponent("history", isDirectory: true)).deleteAll()
+        #expect(try Data(contentsOf: parent) == blocker)
+    }
+
     @Test("delete all still deletes every conversation when the cache folder can't be removed")
     func deleteAllSurvivesAStuckCacheFolder() throws {
         let dir = makeTempDirectory()

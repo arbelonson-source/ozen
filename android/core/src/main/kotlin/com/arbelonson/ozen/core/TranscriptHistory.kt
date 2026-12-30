@@ -1054,11 +1054,19 @@ class TranscriptHistoryStore(
     private fun recordFiles(forDeletion: Boolean = false): List<File> {
         sweepIfPending()
         val files = directory.listFiles()
-        if (files == null && forDeletion && !Files.notExists(directory.toPath(), NOFOLLOW_LINKS)) {
+        if (files == null && forDeletion && !historyFolderIsMissing()) {
             throw IOException("Could not list saved conversations")
         }
         return files?.filter { it.extension == "json" } ?: emptyList()
     }
+
+    /**
+     * Also when a file is in the place of a folder above it: nothing can be
+     * saved there, so nothing is left to delete.
+     */
+    private fun historyFolderIsMissing(): Boolean =
+        Files.notExists(directory.toPath(), NOFOLLOW_LINKS) ||
+            generateSequence(directory.absoluteFile.parentFile) { it.parentFile }.firstOrNull { it.exists() }?.let { Files.isRegularFile(it.toPath()) } == true
 
     private fun readBytes(file: File): ByteArray? = try {
         file.readBytes()
