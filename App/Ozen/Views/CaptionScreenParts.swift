@@ -95,8 +95,14 @@ struct CaptionRow: View {
         .fixedSize(horizontal: false, vertical: true)
         .background {
             if isKeywordHit {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(rgb: CaptionColors.highlightField(onDark: theme.colorScheme == .dark)))
+                let field = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                field
+                    .fill(theme.keyword?.field ?? Color(rgb: CaptionColors.highlightField(onDark: theme.colorScheme == .dark)))
+                    .overlay {
+                        if let keyword = theme.keyword {
+                            field.strokeBorder(keyword.edge, lineWidth: 1.5)
+                        }
+                    }
                     .padding(.horizontal, -6)
                     .padding(.vertical, -3)
             }
@@ -250,6 +256,7 @@ struct NameSpeakerSheet: View {
                         // A filled field is read as its value alone, with no name.
                         .accessibilityLabel(tr("שם", "Name"))
                         .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
                         .focused($typing)
                         .submitLabel(.done)
                         .onSubmit { if canSave { askOrSave() } }

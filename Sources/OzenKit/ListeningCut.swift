@@ -53,9 +53,11 @@ public enum ListeningCut {
     }
 
     public static func notice(_ record: Record?, now: Double, version: Int) -> Notice? {
-        guard let record, record.version == version else { return nil }
+        guard let record, record.version >= 0, record.version <= version else { return nil }
         let gap = now - record.aliveAt
-        guard gap.isFinite, gap > leastGapSeconds, gap <= mostGapSeconds else { return nil }
+        guard gap.isFinite, gap > 0, gap <= mostGapSeconds else { return nil }
+        // An update can stop overnight listening even during a short gap.
+        if record.version == version, gap <= leastGapSeconds { return nil }
         return Notice(stoppedAt: record.aliveAt, offSeconds: gap)
     }
 

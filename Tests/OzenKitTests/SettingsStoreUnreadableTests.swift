@@ -50,6 +50,37 @@ struct SettingsStoreUnreadableTests {
         #expect(store.load() == saved)
     }
 
+    @Test("a blocked recovery preserves the damaged settings and retries on save")
+    func damagedFileThatCannotBeSetAsideIsKept() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("ozen-settings.json")
+        let original = Data("{ not settings".utf8)
+        try original.write(to: url)
+        let store = SettingsStore(fileURL: url)
+        try FileManager.default.createDirectory(at: store.damagedCopyURL, withIntermediateDirectories: false)
+        let sentinel = store.damagedCopyURL.appendingPathComponent("sentinel")
+        try Data("keep".utf8).write(to: sentinel)
+
+        var session = store.load()
+        #expect(store.isUnreadable)
+        #expect(try Data(contentsOf: url) == original)
+        #expect(try Data(contentsOf: sentinel) == Data("keep".utf8))
+
+        session.speechRate = 0.5
+        #expect(throws: SettingsFileUnreadable.self) { try store.save(session) }
+        #expect(throws: SettingsFileUnreadable.self) { try store.saveTakingUp(session) }
+        #expect(store.isUnreadable)
+        #expect(try Data(contentsOf: url) == original)
+        #expect(try Data(contentsOf: sentinel) == Data("keep".utf8))
+
+        try FileManager.default.removeItem(at: store.damagedCopyURL)
+        try store.save(session)
+        #expect(!store.isUnreadable)
+        #expect(try Data(contentsOf: store.damagedCopyURL) == original)
+        #expect(SettingsStore(fileURL: url).load().speechRate == 0.5)
+    }
+
     @Test("changes made while the file couldn't be read join it once it can, and the saved voices, names and fixes stay")
     func changesJoinTheFileOnceReadable() throws {
         let dir = try folder()
@@ -197,6 +228,93 @@ struct SettingsStoreUnreadableTests {
         try unlock(url)
         _ = store.load()
         #expect(!store.isUnreadable)
+    }
+
+    @Test("Only moving damaged settings aside raises a reset notice")
+    func remembersAReset() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("ozen-settings.json")
+        let store = SettingsStore(fileURL: url)
+        _ = store.load()
+        #expect(!store.wasReset)
+        try store.save(personal())
+        _ = store.load()
+        #expect(!store.wasReset)
+        try lock(url)
+        _ = store.load()
+        #expect(!store.wasReset)
+        try unlock(url)
+
+        try Data("{ not settings".utf8).write(to: url)
+        _ = store.load()
+        #expect(store.wasReset)
+        try store.save(personal())
+        _ = store.load()
+        #expect(store.wasReset)
+
+        let later = SettingsStore(fileURL: url)
+        _ = later.load()
+        #expect(FileManager.default.fileExists(atPath: later.damagedCopyURL.path))
+        #expect(!later.wasReset)
+
+        try FileManager.default.removeItem(at: later.damagedCopyURL)
+        try FileManager.default.createDirectory(at: later.damagedCopyURL, withIntermediateDirectories: false)
+        try Data("keep".utf8).write(to: later.damagedCopyURL.appendingPathComponent("sentinel"))
+        try Data("{ not settings".utf8).write(to: url)
+        let session = later.load()
+        #expect(!later.wasReset)
+        #expect(throws: SettingsFileUnreadable.self) { try later.save(session) }
+        #expect(!later.wasReset)
+        try FileManager.default.removeItem(at: later.damagedCopyURL)
+        _ = try later.saveTakingUp(session)
+        #expect(later.wasReset)
+    }
+
+    @Test("deleting the damaged copy leaves the new settings and the reset notice as they are")
+    func deletesOnlyTheDamagedCopy() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("ozen-settings.json")
+        try Data("{ not settings".utf8).write(to: url)
+        let store = SettingsStore(fileURL: url)
+        _ = store.load()
+        let saved = personal()
+        try store.save(saved)
+        let current = try Data(contentsOf: url)
+        #expect(store.hasDamagedCopy)
+
+        #expect(store.deleteDamagedCopy())
+        #expect(!store.hasDamagedCopy)
+        #expect(!FileManager.default.fileExists(atPath: store.damagedCopyURL.path))
+        #expect(store.deleteDamagedCopy())
+        #expect(store.wasReset)
+        #expect(try Data(contentsOf: url) == current)
+        #expect(store.load() == saved)
+    }
+
+    @Test("A folder or symbolic link in place of the damaged copy stays intact")
+    func refusesToDeleteAFolderOrALink() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SettingsStore(fileURL: dir.appendingPathComponent("ozen-settings.json"))
+        let keep = Data("keep".utf8)
+
+        try FileManager.default.createDirectory(at: store.damagedCopyURL, withIntermediateDirectories: false)
+        let sentinel = store.damagedCopyURL.appendingPathComponent("sentinel")
+        try keep.write(to: sentinel)
+        #expect(!store.hasDamagedCopy)
+        #expect(!store.deleteDamagedCopy())
+        #expect(try Data(contentsOf: sentinel) == keep)
+
+        try FileManager.default.removeItem(at: store.damagedCopyURL)
+        let target = dir.appendingPathComponent("target")
+        try keep.write(to: target)
+        try FileManager.default.createSymbolicLink(atPath: store.damagedCopyURL.path, withDestinationPath: target.path)
+        #expect(!store.hasDamagedCopy)
+        #expect(!store.deleteDamagedCopy())
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: store.damagedCopyURL.path) == target.path)
+        #expect(try Data(contentsOf: target) == keep)
     }
 
     @Test("while the file can't be read, the app counts as set up: no first-run guide over the captions, and no offer resting on the stand-in")

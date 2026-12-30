@@ -1,4 +1,5 @@
 import Foundation
+import OzenKit
 
 /// The one URLSession every release download goes through. On the phone it
 /// is a background session: iOS keeps fetching the model after she leaves
@@ -27,6 +28,8 @@ public final class ReleaseDownloadSession: NSObject, URLSessionDownloadDelegate,
         /// The file on disk is no longer the size the range was asked
         /// from: appending would put the bytes in the wrong place.
         case misplaced
+        /// Mobile data was turned off under an unrestricted download.
+        case revoked
     }
 
     /// Where a task's bytes go: appended to `destination` when the server
@@ -72,8 +75,18 @@ public final class ReleaseDownloadSession: NSObject, URLSessionDownloadDelegate,
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }
 
-    func fetch(_ request: URLRequest, placement: Placement, received: @escaping @Sendable (Int64) -> Void) async throws {
+    /// With `revocation`, the task is cancelled as soon as mobile data is
+    /// turned off, since iOS could otherwise move it onto cellular while
+    /// the app is suspended. Observed before the task is resumed, so a
+    /// switch-off during setup counts too.
+    func fetch(
+        _ request: URLRequest, placement: Placement,
+        revocation: (policy: CellularDownloadPolicy, mark: Int)? = nil,
+        received: @escaping @Sendable (Int64) -> Void
+    ) async throws {
         let task = await start(request, placement: placement, received: received)
+        let observer = revocation.map { $0.policy.observe(since: $0.mark) { task.cancel() } }
+        defer { if let observer { revocation?.policy.stopObserving(observer) } }
         do {
             try await withTaskCancellationHandler {
                 try await wait(for: task)
@@ -85,6 +98,8 @@ public final class ReleaseDownloadSession: NSObject, URLSessionDownloadDelegate,
             }
         } catch {
             if Task.isCancelled { throw CancellationError() }
+            if let revocation, revocation.policy.isRevoked(since: revocation.mark),
+               (error as? URLError)?.code == .cancelled { throw Failure.revoked }
             throw error
         }
     }

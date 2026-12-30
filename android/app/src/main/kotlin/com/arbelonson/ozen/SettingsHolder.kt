@@ -25,6 +25,7 @@ class SettingsHolder(
     val current: StateFlow<AppSettings> = state.asStateFlow()
     val saveFailed = MutableStateFlow(false)
     val settingsUnreadable = MutableStateFlow(store.isUnreadable)
+    val settingsWereReset = MutableStateFlow(store.wasReset)
     val savesThatWorked = MutableStateFlow(0)
     private val takenUpFrom = MutableSharedFlow<AppSettings>(extraBufferCapacity = 8)
     val takenUp: SharedFlow<AppSettings> = takenUpFrom.asSharedFlow()
@@ -64,6 +65,10 @@ class SettingsHolder(
 
     fun confirmsHomeServerCode(id: UUID?): Boolean = store.confirmsHomeServerCode(id)
 
+    fun hasDamagedCopy(): Boolean = store.hasDamagedCopy
+
+    fun deleteDamagedCopy(): Boolean = store.deleteDamagedCopy()
+
     fun saveBeforePublishing(edit: (AppSettings) -> Unit): Boolean = written(edit)
 
     private fun written(onSuccess: ((AppSettings) -> Unit)? = null): Boolean {
@@ -87,6 +92,7 @@ class SettingsHolder(
                     if (held != candidate) before = candidate
                 }
             }
+            settingsWereReset.value = store.wasReset
             settingsUnreadable.value = store.isUnreadable
             saveFailed.value = held == null
             if (held != null) savesThatWorked.value += 1

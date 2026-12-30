@@ -63,6 +63,7 @@ struct SpeakerEnrollmentView: View {
                 TextField(tr("לדוגמה: סבתא", "For example: Grandma"), text: $name)
                     .accessibilityLabel(tr("שם", "Name"))
                     .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
                     .focused($editingName)
                     .submitLabel(.done)
                     .onSubmit { editingName = false }

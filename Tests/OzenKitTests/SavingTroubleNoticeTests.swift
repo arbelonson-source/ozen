@@ -162,6 +162,44 @@ struct SavingTroubleNoticeTests {
         }
     }
 
+    @Test("Dismissing a settings reset keeps later saving alerts visible")
+    func resetNotice() {
+        Localization.$override.withValue(.english) {
+            var notice = SavingTroubleNotice()
+            notice.update(settingsFailed: false, historyFailed: false, settingsWereReset: true)
+            #expect(notice.shouldShow)
+            #expect(!notice.isFailing)
+            #expect(notice.spoken == "Settings were reset. Ozen couldn’t open your saved settings. Check voices and alerts. Hidden voices may appear in captions again.")
+
+            notice.update(settingsFailed: true, historyFailed: false, settingsWereReset: true)
+            #expect(notice.shownTitle == SavingTroubleNotice.title)
+            #expect(notice.shownDetail == SavingTroubleNotice.detail)
+            notice.update(settingsFailed: false, historyFailed: false, settingsUnreadable: true, settingsWereReset: true)
+            #expect(notice.shownTitle == SavingTroubleNotice.unreadableSettingsTitle)
+            #expect(notice.shownDetail == SavingTroubleNotice.unreadableSettingsDetail)
+            notice.dismiss()
+            #expect(!notice.shouldShow)
+
+            notice.update(settingsFailed: false, historyFailed: false, settingsWereReset: true)
+            #expect(notice.shouldShow)
+            #expect(notice.shownTitle == SavingTroubleNotice.resetTitle)
+            notice.dismiss()
+            #expect(!notice.shouldShow)
+            notice.update(settingsFailed: false, historyFailed: false, settingsWereReset: true)
+            #expect(!notice.shouldShow)
+
+            notice.update(settingsFailed: false, historyFailed: true, settingsWereReset: true)
+            #expect(notice.shouldShow)
+            #expect(notice.shownTitle == SavingTroubleNotice.title)
+            notice.update(settingsFailed: false, historyFailed: false, settingsWereReset: true)
+            #expect(!notice.shouldShow)
+        }
+        Localization.$override.withValue(.hebrew) {
+            #expect(SavingTroubleNotice.resetTitle == "ההגדרות אופסו")
+            #expect(SavingTroubleNotice.resetDetail == "לא ניתן היה לפתוח את ההגדרות השמורות. כדאי לבדוק את הקולות וההתראות. ייתכן ששוב יופיעו כתוביות של קולות שהוסתרו.")
+        }
+    }
+
     @Test("the reason for settings that can't be read is said in Hebrew too")
     func unreadableSettingsInHebrew() {
         Localization.$override.withValue(.hebrew) {

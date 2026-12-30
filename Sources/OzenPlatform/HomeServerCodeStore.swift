@@ -40,18 +40,17 @@ public enum HomeServerCodeStore {
     @discardableResult
     public static func save(_ key: String) -> Bool {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            remove()
-            return true
-        }
+        guard !trimmed.isEmpty else { return remove() }
         let saved = write(Data(trimmed.utf8))
         if saved { forgetShownCode() }
         return saved
     }
 
-    public static func remove() {
+    @discardableResult
+    public static func remove() -> Bool {
+        guard deleteKeychainItem(baseQuery) else { return false }
         forgetShownCode()
-        SecItemDelete(baseQuery as CFDictionary)
+        return true
     }
 
     private static func forgetShownCode() {

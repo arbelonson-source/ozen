@@ -184,6 +184,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         var utteranceID = UUID()
         var samplesAtLastPass = 0
         var lastShownText = ""
+        var lastShownEnd = 0
         var lastLivePassSeconds = 0.0
         var failuresInARow = 0
         var live = LiveWindow(sampleRate: Self.sampleRate)
@@ -318,10 +319,10 @@ public actor CloudSpeechEngine: TranscriptionEngine {
 
             let timestamp = Date().timeIntervalSince1970
             if !isFinal {
-                let text = (turns ?? []).joined(separator: " ")
-                if let livePass, let shown = live.line(after: text, for: livePass) {
+                if let livePass, let turns, let shown = live.line(after: turns.joined(separator: " "), for: livePass) {
                     continuation.yield(TranscriptToken(utteranceID: utteranceID, text: shown, isFinal: false, timestamp: timestamp))
                     lastShownText = shown
+                    lastShownEnd = livePass.end
                 }
             } else {
                 // A final request that came back empty must not take away
@@ -348,13 +349,16 @@ public actor CloudSpeechEngine: TranscriptionEngine {
                         startsNewSpeakerTurn: index > 0
                     ))
                 }
-                intake.drop(prefix: end)
+                // A quiet cut can precede the preview that now stands as the final.
+                let consumed = line.cut && turns?.isEmpty == true ? max(end, lastShownEnd) : end
+                intake.drop(prefix: consumed)
                 utteranceID = UUID()
                 samplesAtLastPass = 0
                 lastShownText = ""
+                lastShownEnd = 0
                 lastLivePassSeconds = 0
                 live = LiveWindow(sampleRate: Self.sampleRate)
-                if status.finished && total - end == 0 { break }
+                if status.finished && total == consumed { break }
             }
         }
     }
@@ -420,10 +424,13 @@ public struct LiveWindow: Sendable, Equatable {
         /// Whether the words that come back for it stay as they are.
         public let settles: Bool
 
-        public init(start: Int, end: Int, settles: Bool) {
+        public let atLimit: Bool
+
+        public init(start: Int, end: Int, settles: Bool, atLimit: Bool = false) {
             self.start = start
             self.end = end
             self.settles = settles
+            self.atLimit = atLimit
         }
     }
 
@@ -444,6 +451,7 @@ public struct LiveWindow: Sendable, Equatable {
     /// sentence's first.
     public private(set) var start = 0
     private var settled: [String] = []
+    private var preview: String?
 
     public init(sampleRate: Int) {
         self.sampleRate = sampleRate
@@ -456,25 +464,27 @@ public struct LiveWindow: Sendable, Equatable {
         guard heard.count - start >= Int(Self.pieceSeconds * rate) else {
             return Pass(start: start, end: heard.count, settles: false)
         }
+        let limit = start + Int(Self.longestPieceSeconds * rate)
         let cut = UtteranceCut.quietestPoint(
             in: heard,
-            before: min(heard.count, start + Int(Self.longestPieceSeconds * rate)),
+            before: min(heard.count, limit),
             lookBack: Int(Self.cutLookBackSeconds * rate),
             frame: Int(Self.cutFrameSeconds * rate)
         )
-        return Pass(start: start, end: cut, settles: true)
+        return Pass(start: start, end: cut, settles: true, atLimit: heard.count >= limit)
     }
 
     /// The live line once `pass` came back with `text`: the settled pieces'
     /// words, then these. Nil when it heard no words, so the screen keeps
-    /// what it shows. A piece settles only with words in it, or noise a
-    /// model hears as nothing would be settled as nothing; the next request
-    /// tries again with more audio, as every request did before.
+    /// what it shows. An empty piece can grow until the limit. Beyond
+    /// that the cut cannot move, so keep any words already shown for it.
     public mutating func line(after text: String, for pass: Pass) -> String? {
-        guard !text.isEmpty else { return nil }
-        let shown = (settled + [text]).joined(separator: " ")
+        guard !text.isEmpty || pass.atLimit else { return nil }
+        if !text.isEmpty { preview = text }
+        let shown: String? = text.isEmpty ? nil : (settled + [text]).joined(separator: " ")
         if pass.settles {
-            settled.append(text)
+            if let preview { settled.append(preview) }
+            preview = nil
             start = pass.end
         }
         return shown

@@ -50,6 +50,40 @@ struct SoundsOnlyPermissionDeniedTests {
         #expect(!pipeline.isListeningForSoundsOnly)
     }
 
+    @Test("A denied sounds-only tap during caption setup closes Settings once and releases the late session", .timeLimit(.minutes(1)))
+    func deniedDuringCaptionSetup() async throws {
+        let audio = FakeAudioCapturer()
+        audio.requiresPreparedSession = true
+        audio.holdPrepare = true
+        let pipeline = makePipeline(audio: audio)
+        defer {
+            audio.holdPrepare = false
+            audio.releasePrepare()
+            pipeline.stop()
+        }
+        let starting = Task { await pipeline.start(settings: .default) }
+        try #require(await eventually { audio.isHoldingPrepare })
+        audio.holdPrepare = false
+        audio.permissionAnswer = .denied
+        await pipeline.listenForSoundsOnly()
+
+        let refusal = pipeline.phase.failure
+        #expect(refusal?.kind == .microphonePermissionDenied)
+        #expect(refusal?.soundsOnlyRetry != nil)
+        #expect(pipeline.soundsOnlyStarts == 1)
+        #expect(!pipeline.soundsOnlyChosen)
+        #expect(!pipeline.isListeningForSoundsOnly)
+        #expect(!audio.isCapturing)
+
+        let releases = audio.endSessionCalls
+        audio.releasePrepare()
+        await starting.value
+        #expect(audio.endSessionCalls > releases)
+        #expect(!audio.isCapturing)
+        #expect(pipeline.phase.failure == refusal)
+        #expect(pipeline.soundsOnlyStarts == 1)
+    }
+
     @Test("nothing runs after the refusal, so the battery is not watched for it")
     func batteryIsNotWatched() async {
         let audio = FakeAudioCapturer()

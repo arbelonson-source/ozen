@@ -12,6 +12,8 @@ public struct SavedSegment: Codable, Sendable, Equatable, Identifiable {
     public var speakerName: String?
     public var speakerClusterID: Int?
     public var startTimestamp: TimeInterval
+    /// Seconds from the start of the recording, when the transcriber supplied an end.
+    public let recordingEndSeconds: TimeInterval?
     public var isCommitted: Bool
     /// Marked as important while it was said ("what the doctor said about
     /// the pills"), so it can be found again.
@@ -40,13 +42,15 @@ public struct SavedSegment: Codable, Sendable, Equatable, Identifiable {
         isStarred: Bool = false,
         confidence: Float? = nil,
         scoredBy: CaptionConfidence.Scorer? = nil,
-        languageCode: String? = nil
+        languageCode: String? = nil,
+        recordingEndSeconds: TimeInterval? = nil
     ) {
         self.id = id
         self.text = text
         self.speakerName = speakerName
         self.speakerClusterID = speakerClusterID
         self.startTimestamp = startTimestamp
+        self.recordingEndSeconds = recordingEndSeconds.flatMap { $0.isFinite ? $0 : nil }
         self.isCommitted = isCommitted
         self.isStarred = isStarred
         self.confidence = confidence.flatMap { $0.isFinite ? $0 : nil }
@@ -55,7 +59,7 @@ public struct SavedSegment: Codable, Sendable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode
+        case id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode, recordingEndSeconds
     }
 
     /// Lines saved before stars existed load as not starred. A value the
@@ -67,6 +71,7 @@ public struct SavedSegment: Codable, Sendable, Equatable, Identifiable {
         speakerName = container.lenient(String.self, forKey: .speakerName)
         speakerClusterID = container.lenient(Int.self, forKey: .speakerClusterID)
         startTimestamp = try container.decode(TimeInterval.self, forKey: .startTimestamp)
+        recordingEndSeconds = container.lenient(TimeInterval.self, forKey: .recordingEndSeconds).flatMap { $0.isFinite ? $0 : nil }
         isCommitted = try container.decode(Bool.self, forKey: .isCommitted)
         isStarred = container.lenient(Bool.self, forKey: .isStarred) ?? false
         confidence = container.lenient(Float.self, forKey: .confidence).flatMap { $0.isFinite ? $0 : nil }
@@ -996,12 +1001,14 @@ public struct TranscriptHistoryStore: Sendable {
             removeLeftoverPatches()
             lock.unlock()
         }
-        guard let urls = try? FileManager.default.contentsOfDirectory(
+        return (try? listedRecordFiles()) ?? []
+    }
+
+    private func listedRecordFiles() throws -> [URL] {
+        let urls = try FileManager.default.contentsOfDirectory(
             at: directoryURL,
             includingPropertiesForKeys: [.contentModificationDateKey]
-        ) else {
-            return []
-        }
+        )
         return urls.filter { $0.pathExtension == "json" }
     }
 
@@ -1638,7 +1645,7 @@ public struct TranscriptHistoryStore: Sendable {
               var object = ((try? JSONSerialization.jsonObject(with: data)) ?? TornConversationFile.recovered(from: data).flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
               patch(&object)
         else { return false }
-        let patched = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        let patched = try TranscriptEncodedLines.encodeEdited(object)
         betweenPatchReadAndWrite?()
         memory.forget(url)
         try patched.write(to: url, options: .privateFile)
@@ -1954,8 +1961,17 @@ public struct TranscriptHistoryStore: Sendable {
         memory.forgetAll()
         encodedLines.forget()
         searchLines.forget()
+        // Only a missing history folder counts as empty if listing fails.
+        let records: [URL]
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: directoryURL.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw CocoaError(.fileReadUnknown) }
+            records = try listedRecordFiles()
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            records = []
+        }
         removeLeftoverPatches()
-        for url in recordFiles() {
+        for url in records {
             try FileManager.default.removeItem(at: url)
         }
         // The caches are rebuilt from the conversations. A folder that can't

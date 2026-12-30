@@ -356,9 +356,10 @@ public final class CaptionPipeline {
         let stops = stopCount
         let revision = profileRevision
         Task {
+            guard stopCount == stops else { return }
             let settings = held.settings.map { updatingProfiles(in: $0, since: revision) }
             if held.kind == .start {
-                if phase == .idle || phase.failure != nil, stopCount == stops, let settings {
+                if phase == .idle || phase.failure != nil, let settings {
                     await start(settings: settings)
                 }
             } else {
@@ -555,6 +556,7 @@ public final class CaptionPipeline {
     private var correctedUtterances: Set<UUID> = []
     private let chunksArrivedCounter = ArrivalCounter()
     var chunksArrived: Int { chunksArrivedCounter.value }
+    var microphoneIsSilent: Bool { audioWatchdog.isSilent }
     /// Decides whether an embedding window holds a voice at all. Silence
     /// and background noise must not open phantom speakers or drag a real
     /// person's voice profile toward the fridge hum.
@@ -758,8 +760,12 @@ public final class CaptionPipeline {
     /// recording; it is, when the recording ends, unless captions came back.
     private var releaseAfterRecording = false
     private let network: (any NetworkMonitoring)?
-    /// The person said this session's model may download over cellular.
-    private var cellularDownloadApproved = false
+    private var approvedCellularVariant: String?
+
+    private func allowsCellularDownload(for settings: AppSettings) -> Bool {
+        settings.allowCellularModelDownload ||
+            (settings.engine == .whisperKit && settings.whisperModelVariant == approvedCellularVariant)
+    }
     private var lastNetwork: NetworkConditions?
     private(set) var networkRetryTask: Task<Void, Never>?
     @ObservationIgnored private var deferredNetworkReturn: Task<Void, Never>?
@@ -920,6 +926,10 @@ public final class CaptionPipeline {
         pendingReplayedLines = []
         homeSilentUntil = [:]
         let settings = updatingProfiles(in: settings, since: revision)
+        // A temporary recognizer keeps the original choice of model.
+        if !nextStartCoversCloud, settings.engine != .whisperKit || settings.whisperModelVariant != approvedCellularVariant {
+            approvedCellularVariant = nil
+        }
         activeSettings = settings
         configureVoiceGate(settings.speakerProfiles)
         if voiceGate.isEnabled && !selectedReplay.isEmpty {
@@ -1002,7 +1012,7 @@ public final class CaptionPipeline {
         downloadEstimator.reset()
         downloadQuiet?.cancel()
         downloadSecondsRemaining = nil
-        var allowCellular = settings.allowCellularModelDownload || cellularDownloadApproved
+        var allowCellular = allowsCellularDownload(for: settings)
         let pendingDownload = await engine.pendingDownloadMegabytes()
         guard runID == run else { return }
         if let megabytes = pendingDownload {
@@ -1034,7 +1044,7 @@ public final class CaptionPipeline {
             // The switch may have been turned off during the file and free-space
             // checks above, which a start covering the chosen model (the
             // starter) doesn't refresh its settings for: asked again, as it is now.
-            allowCellular = (activeSettings?.allowCellularModelDownload ?? allowCellular) || cellularDownloadApproved
+            allowCellular = allowsCellularDownload(for: activeSettings ?? settings)
             if refuseDownload(megabytes: megabytes, allowCellular: allowCellular) { return }
             if builtInCoversFirstDownload, !isCoveringForCloud, settings.engine == .whisperKit,
                await coverDownloadWithBuiltIn(settings, run: run) {
@@ -1049,7 +1059,7 @@ public final class CaptionPipeline {
             // permission and connection as they are after the wait, not as
             // they were.
             if builtInCoversFirstDownload || starterCoversFirstDownload, settings.engine == .whisperKit, !isCoveringForCloud {
-                allowCellular = (activeSettings?.allowCellularModelDownload ?? settings.allowCellularModelDownload) || cellularDownloadApproved
+                allowCellular = allowsCellularDownload(for: activeSettings ?? settings)
                 if refuseDownload(megabytes: megabytes, allowCellular: allowCellular) { return }
             }
         }
@@ -1114,7 +1124,7 @@ public final class CaptionPipeline {
             if why.kind == .modelDownloadFailed {
                 let megabytes = await engine.pendingDownloadMegabytes()
                 guard runID == run else { return abandon(earlyFan) }
-                let allowCellularNow = (activeSettings?.allowCellularModelDownload ?? allowCellular) || cellularDownloadApproved
+                let allowCellularNow = allowsCellularDownload(for: activeSettings ?? settings)
                 if let megabytes, ModelDownloadGate.decide(network: network?.current, allowCellular: allowCellularNow) == .waitForWiFi {
                     why = EngineUnavailability(kind: .waitingForWiFi, detail: "cellular or Low Data Mode after: \(why.detail)", downloadMegabytes: megabytes,
                                               modelWasRemoved: why.modelWasRemoved, connectionLost: why.connectionLost)
@@ -1122,6 +1132,9 @@ public final class CaptionPipeline {
             }
             fail(.engineUnavailable, detail: why.detail, engineUnavailability: why)
             return
+        }
+        if settings.engine == .whisperKit, settings.whisperModelVariant == approvedCellularVariant {
+            approvedCellularVariant = nil
         }
         await engine.setVocabulary(primedVocabulary(userVocabulary: settings.vocabulary))
         guard runID == run else { return abandon(earlyFan) }
@@ -1199,7 +1212,7 @@ public final class CaptionPipeline {
         let engineAudio = prepared ?? fan.outputs[0]
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
         let embedderAudio = watchingForSilence(fan.outputs[1], run: run)
-        let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
+        let soundObservations = soundDetector.map { $0.readings(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
 
         if !awaitsConnection { publishListening() }
 
@@ -1210,9 +1223,9 @@ public final class CaptionPipeline {
         if let soundObservations {
             stats.soundDetectionRunning = true
             soundTask = Task { [weak self] in
-                for await observation in soundObservations {
+                for await reading in soundObservations {
                     guard let self, self.runID == run else { return }
-                    self.handle(soundObservation: observation)
+                    self.handle(soundReading: reading)
                 }
                 // The classifier's stream can end on its own (the request
                 // failed); captions carry on, but diagnostics should say
@@ -1348,6 +1361,7 @@ public final class CaptionPipeline {
     }
 
     public func stop() {
+        approvedCellularVariant = nil
         stopCount += 1
         soundsOnlyRequestPending = false
         forgetCloudWaitRestart()
@@ -1520,6 +1534,7 @@ public final class CaptionPipeline {
     /// kept, the recording's end started captions in the old language.
     public func settingsChangedWhilePaused() {
         guard phase == .paused else { return }
+        approvedCellularVariant = nil
         restartCount += 1
         restartAfterRecording = nil
         guard isCoveringForCloud else { return }
@@ -1915,22 +1930,33 @@ public final class CaptionPipeline {
 
     private var readingSoundAlerts: [SoundAlert] = []
 
-    private func handle(soundObservation observation: SoundObservation) {
+    private func handle(soundReading reading: [SoundObservation]) {
+        var alerts = reading.compactMap { evaluate($0) }
+        // Only an independently confirmed siren can take a siren's place.
+        // Leave a simultaneous smoke alarm or other sound in its own slot.
+        if let air = alerts.firstIndex(where: { $0.event.identifier == "civil_defense_siren" }),
+           let ordinary = alerts[..<air].firstIndex(where: { SoundEventCatalog.alertKey(for: $0.event) == "siren" }) {
+            alerts.swapAt(ordinary, air)
+        }
+        for alert in alerts { present(alert) }
+    }
+
+    private func evaluate(_ observation: SoundObservation) -> SoundAlert? {
         // Judged by when the classifier produced the reading, not when it
         // got here, and dropped before the policy, so the phone's own buzz
         // doesn't start a cooldown that would hide a real ring right after.
         if (soundsIgnoredFrom..<soundsIgnoredUntil).contains(observation.timestamp),
            SoundEventCatalog.vibrationLookalikes.contains(observation.identifier) {
-            return
+            return nil
         }
         soundNearMisses.record(observation, alertConfidence: soundPolicy.requiredConfidence(for: observation.identifier))
-        guard let alert = soundPolicy.evaluate(observation) else { return }
+        return soundPolicy.evaluate(observation)
+    }
+
+    private func present(_ alert: SoundAlert) {
         soundAlerts.append(alert)
-        // A reading comes most important first, then surest: a later label
-        // of it as urgent as one already taken is still the less likely
-        // one, but only when it can be the same sound; another sound is its
-        // own alert, announced without taking the screen from the one
-        // above it.
+        // Announce only the preferred label for one sound. A different
+        // sound still gets its own cue without displacing the banner.
         if readingSoundAlerts.first?.timestamp != alert.timestamp { readingSoundAlerts = [] }
         let weakerInSameReading = readingSoundAlerts.contains {
             $0.event.importance >= alert.event.importance
@@ -1999,6 +2025,8 @@ public final class CaptionPipeline {
         endFallback()
         activeSettings?.preferredInputUID = uid
         coveredSettings?.preferredInputUID = uid
+        restartAfterRecording?.preferredInputUID = uid
+        retryAfterRecording?.settings?.preferredInputUID = uid
         do {
             try audio.selectInput(uid: uid)
             stats.inputChanges += 1
@@ -2440,7 +2468,6 @@ public final class CaptionPipeline {
         // A Siri "start captions" meanwhile would take the microphone from
         // the recording; it waits for the recording to end instead.
         isRecordingVoice = true
-        defer { isRecordingVoice = false }
         stopListeningForSounds()
         if let stream = await enrollmentCapture() {
             // A microphone that stops delivering would keep the recording
@@ -2461,14 +2488,20 @@ public final class CaptionPipeline {
             audio.stopCapture()
         }
 
+        // Cancelling the sample must not cancel the next engine's preparation.
+        // Keep the microphone reserved until the new task sees any intervening Stop.
+        await Task { @MainActor in
+            await self.finishEnrollment(wasRunning: wasRunning)
+        }.value
+        return collected
+    }
+
+    private func finishEnrollment(wasRunning: Bool) async {
         isRecordingVoice = false
         if let settings = restartAfterRecording {
             restartAfterRecording = nil
             retryAfterRecording = nil
             await restart(settings: settings)
-        } else if wasRunning {
-            retryAfterRecording = nil
-            await resume()
         } else if let held = retryAfterRecording {
             retryAfterRecording = nil
             switch held.kind {
@@ -2481,6 +2514,10 @@ public final class CaptionPipeline {
                     await start(settings: settings)
                 }
             }
+        } else if wasRunning {
+            // Restore automatically only when no later request is waiting.
+            // Stop clears earlier requests and leaves nothing paused to resume.
+            await resume()
         } else if soundsOnlyChosen {
             await openSoundsOnly(answering: false)
         } else if case .failed(let failure) = phase, retryToken != nil || homeServerRecheck != nil || comesBackWithoutTimer(failure) {
@@ -2488,11 +2525,7 @@ public final class CaptionPipeline {
         }
         // A stop or a phrase ending during enrollment had to wait for
         // the recording. Captions or sound alerts may have resumed since.
-        if releaseAfterRecording {
-            releaseAfterRecording = false
-            if !isSpeechBusy() { releaseSessionIfUnused() }
-        }
-        return collected
+        if releaseAfterRecording, !isSpeechBusy() { releaseSessionIfUnused() }
     }
 
     /// Starts capture for enrollment. Captions may never have run since the
@@ -2503,6 +2536,9 @@ public final class CaptionPipeline {
         if let stream = try? audio.startCapture() { return stream }
         guard await audio.requestPermission() == .granted else { return nil }
         let preferredInput = activeSettings?.preferredInputUID ?? audio.selectedInputUID
+        // Enrollment is setting up its own session. Input selection can
+        // throw after activation, so request the hand-back before setup.
+        releaseAfterRecording = true
         guard (try? await audio.prepareSession(preferredInputUID: preferredInput)) != nil else { return nil }
         return try? audio.startCapture()
     }
@@ -2708,11 +2744,13 @@ public final class CaptionPipeline {
 
     /// One more finished line on a seeded conversation, as if just said:
     /// for the UI test that reads back while lines keep coming.
-    public func addLineForScreenshots(_ text: String) {
+    public func addLineForScreenshots(_ text: String, newSpeaker: Bool = false) {
         let now = Date().timeIntervalSince1970
+        let speaker = newSpeaker ? clusterer.assign(embedding: [0, 0, 1]) : nil
+        if newSpeaker { speakerClusters = clusterer.clusters }
         segments.append(TranscriptSegment(
             id: UUID(), text: text,
-            isCommitted: true, speakerClusterID: nil,
+            isCommitted: true, speakerClusterID: speaker,
             startTimestamp: now, lastUpdateTimestamp: now, confidence: 0.9
         ))
         committedLineCount = segments.count
@@ -2773,6 +2811,7 @@ public final class CaptionPipeline {
     /// download may never have fetched, and a model still to download is
     /// never started behind her back, so captions stopped instead.
     public func setWhisperModelVariant(_ variant: String) {
+        if variant != approvedCellularVariant { approvedCellularVariant = nil }
         activeSettings?.whisperModelVariant = variant
         coveredSettings?.whisperModelVariant = variant
     }
@@ -2796,6 +2835,10 @@ public final class CaptionPipeline {
         coveredSettings?.soundAlerts = preferences
         onSoundAlertsAvailabilityChange?()
         if !preferences.isEnabled {
+            if soundsOnlyAskedDuringCall {
+                soundsOnlyAskedDuringCall = false
+                soundsOnlyRequestPending = false
+            }
             soundsOnlyRetryTask?.cancel()
             soundsOnlyRetryTask = nil
             if soundsOnlyChosen {
@@ -2806,7 +2849,11 @@ public final class CaptionPipeline {
                 onPhaseChange?(phase)
             }
         } else if soundsOnlyChosen, !isListeningForSoundsOnly, soundsOnlyRetryTask == nil, !soundsOnlyOpening.contains(runID) {
-            Task { [weak self] in await self?.listenForSoundsOnly(retrying: true) }
+            let run = runID
+            Task { [weak self] in
+                guard let self, runID == run, soundsOnlyChosen else { return }
+                await listenForSoundsOnly(retrying: true)
+            }
         } else if case .failed(let failure) = phase, !isListeningForSoundsOnly, soundsOnlyRetryTask == nil,
                   retryToken != nil || homeServerRecheck != nil || cloudRecheck != nil || comesBackWithoutTimer(failure) {
             listenForSoundsMeanwhile(after: failure)
@@ -3173,7 +3220,10 @@ public final class CaptionPipeline {
     /// quiet long enough. Called on a timer while listening; exposed so
     /// tests can drive it with a controlled clock.
     public func commitStaleSegments(now override: TimeInterval? = nil) {
-        let committed = stabilizer.commitStale(now: override ?? now())
+        // Give a slow pass one extra interval without moving a hidden voice's deadline.
+        let awaitingDecode = stabilizer.hasOpenLine && voiceChecks.isEmpty && phase.isListening &&
+            currentEngine.map { $0.hasUndecodedSpeech || $0.finalsYielded > finalsHandled } == true
+        let committed = stabilizer.commitStale(now: override ?? now(), awaitingDecode: awaitingDecode)
         for segment in committed {
             let previously = segments.last { $0.id == segment.id }
             upsert(segment)
@@ -4320,10 +4370,10 @@ public final class CaptionPipeline {
         guard phase.isListening || (connectionPendingRun != nil && connectionPendingRun == runID) else { return }
         let interrupted = systemInterrupted || audio.isRecoveringSession
         let stalled = audioWatchdog.tick(chunksReceived: chunksArrived, systemInterrupted: interrupted, elapsedTicks: ticks)
-        guard stalled || (!interrupted && audioWatchdog.isSilent) else { return }
+        guard stalled || (!interrupted && microphoneIsSilent) else { return }
         stats.audioStalls += 1
         logEvent(.microphoneStalled)
-        if audioWatchdog.isSilent {
+        if microphoneIsSilent {
             // A hardware mute can send zeros. Never count it toward switching
             // microphones, even when the same pick was already lost once.
             let uid = audio.inputInUse ?? selectedInputUID
@@ -4396,15 +4446,7 @@ public final class CaptionPipeline {
         pendingCover = onPhone == nil ? nil : failure
         phase = .failed(failure)
         logEvent(.failed(failure))
-        // After a microphone failure nothing listens for sounds and no
-        // cover takes over, so the session only kept other apps' music and
-        // podcasts silent, for hours of retries. Each retry takes it again.
-        switch kind {
-        case .microphonePermissionDenied, .audioSessionFailed, .noAudioInputs:
-            releaseAudioSession()
-        case .engineUnavailable, .transcriptionStopped:
-            break
-        }
+        releaseSessionAfterFailure()
         if let onPhone {
             Task { [weak self] in
                 await self?.coverForCloud(
@@ -4476,7 +4518,9 @@ public final class CaptionPipeline {
             if retryAfterRecording == nil { retryAfterRecording = HeldRetry(settings: nil) }
             return
         }
-        logEvent(.note("cloud unavailable, the phone's own model took over"))
+        let source = activeSettings?.engine == .homeServer ? "home computer" : "cloud"
+        let destination = onPhone.engine == .homeServer ? "the home computer" : "the phone's own model"
+        logEvent(.note("\(source) unavailable, trying \(destination)"))
         prepareReplay()
         nextStartCoversCloud = true
         let homeCoversCloud = isCoveringForCloud && coveredSettings?.engine == .cloud && activeSettings?.engine == .homeServer
@@ -5158,13 +5202,14 @@ public final class CaptionPipeline {
                 return false
             }
         }
-        let starterNeeds = await probe.pendingInstallMegabytes() ?? 0
+        let starterNeeds = await probe.pendingInstallMegabytes()
         guard runID == run else { return true }
         // Read again after the probe: a switch changed meanwhile reached
         // `activeSettings`, not the copy this start was handed.
         let latest = activeSettings ?? settings
         guard let starter = StarterModel.settingsFor(latest) else { return false }
-        if storageShortfall(forDownloadOf: starterNeeds + chosenNeedsMegabytes) != nil {
+        if starterNeeds != nil, !latest.allowCellularModelDownload, approvedCellularVariant == latest.whisperModelVariant { return false }
+        if storageShortfall(forDownloadOf: (starterNeeds ?? 0) + chosenNeedsMegabytes) != nil {
             logEvent(.note("no room for both the starter and the chosen model, the chosen model downloads first"))
             return false
         }
@@ -5183,7 +5228,7 @@ public final class CaptionPipeline {
             logEvent(.note("the Base starter model didn't get ready, the chosen model downloads first: \(why.detail)"))
             cancelScheduledRetry()
             let fallback = coveredSettings ?? latest
-            let canDownload = ModelDownloadGate.decide(network: network?.current, allowCellular: fallback.allowCellularModelDownload || cellularDownloadApproved) == .proceed
+            let canDownload = ModelDownloadGate.decide(network: network?.current, allowCellular: allowsCellularDownload(for: fallback)) == .proceed
             let connectionBack = connectionBackDuringStarter
             connectionBackDuringStarter = false
             // Only a download refused or stopped for want of a connection
@@ -5246,7 +5291,7 @@ public final class CaptionPipeline {
               waitingModelTask == nil, !waitingModelReady, !isPreparingEngine, starterStarting == 0, !isTranscribingRecording,
               let chosen = coveredSettings
         else { return }
-        let allowCellular = chosen.allowCellularModelDownload || cellularDownloadApproved
+        let allowCellular = allowsCellularDownload(for: chosen)
         guard ModelDownloadGate.decide(network: conditions ?? network?.current, allowCellular: allowCellular) == .proceed else { return }
         waitingModelRetry?.cancel()
         waitingModelRetry = nil
@@ -5300,7 +5345,7 @@ public final class CaptionPipeline {
 
     private func liveCellularPermission(fallback: Bool) -> Bool {
         guard let covered = coveredSettings else { return fallback }
-        return covered.allowCellularModelDownload || cellularDownloadApproved
+        return allowsCellularDownload(for: covered)
     }
 
     private func waitingModelPrepared(_ availability: EngineAvailability, engine: any TranscriptionEngine, key: String) async {
@@ -5324,6 +5369,7 @@ public final class CaptionPipeline {
             if !waitingModelLacksRoom { retryWaitingModelLater() }
             return
         }
+        approvedCellularVariant = nil
         // A recording being transcribed loads a model of its own and waited
         // for this load to end, so that two are never in memory at once:
         // kept, this one stayed loaded beside it. It loads again, from the
@@ -5390,9 +5436,15 @@ public final class CaptionPipeline {
         waitingModelLacksRoom = false
     }
 
-    /// "Download now anyway": this session's model may use cellular data.
+    private var downloadingSettings: AppSettings? {
+        if starterCover, starterStarting > 0, waitingModelTask == nil { return activeSettings }
+        return coveredSettings ?? activeSettings
+    }
+
     public func approveCellularDownload() async {
-        cellularDownloadApproved = true
+        let covering = phase != .idle && isCoveringForCloud && coverReason == .waitingForWiFi && !waitingModelReady
+        guard isWaitingForWiFi || covering, let chosen = downloadingSettings, chosen.engine == .whisperKit else { return }
+        approvedCellularVariant = chosen.whisperModelVariant
         getWaitingModelReadyIfAllowed()
         guard isWaitingForWiFi else { return }
         await retry()
@@ -5400,6 +5452,7 @@ public final class CaptionPipeline {
 
     /// The Settings switch for downloading over cellular changed.
     public func setAllowCellularModelDownload(_ allowed: Bool) async {
+        if !allowed { approvedCellularVariant = nil }
         activeSettings?.allowCellularModelDownload = allowed
         coveredSettings?.allowCellularModelDownload = allowed
         if !allowed { await stopDownloadOnMobileData(network?.current, because: "mobile data was turned off") }
@@ -5523,7 +5576,8 @@ public final class CaptionPipeline {
     }
 
     private var allowsCellularDownload: Bool {
-        (activeSettings?.allowCellularModelDownload ?? false) || cellularDownloadApproved
+        guard let downloadingSettings else { return false }
+        return allowsCellularDownload(for: downloadingSettings)
     }
 
     private func startNetworkRetry() {
@@ -5560,7 +5614,7 @@ public final class CaptionPipeline {
             stopListeningForSounds()
         } else if (soundsOnlyChosen || soundsOnlyAskedDuringCall), !isListeningForSoundsOnly {
             Task { [weak self] in
-                guard let self, !systemInterrupted else { return }
+                guard let self, !systemInterrupted, !isListeningForSoundsOnly, !soundsOnlyOpening.contains(runID) else { return }
                 if soundsOnlyAskedDuringCall {
                     soundsOnlyAskedDuringCall = false
                     await listenForSoundsOnly(retrying: true)
@@ -5688,16 +5742,16 @@ public final class CaptionPipeline {
         soundsOnlySince = now()
         stats.soundDetectionRunning = true
         watchForSilentMicrophone(run: run)
-        let observations = soundDetector.observations(audio: whileSoundAlertsAreOn(fan.outputs[0], soundsRun: run), availability: soundAvailabilityReporter())
+        let readings = soundDetector.readings(audio: whileSoundAlertsAreOn(fan.outputs[0], soundsRun: run), availability: soundAvailabilityReporter())
         let token = soundDetectorToken
         audio.onCaptureLost = { [weak self] in
             guard let self, self.soundDetectorToken == token else { return }
             self.soundsOnlyCaptureLost(run: run)
         }
         soundTask = Task { [weak self] in
-            for await observation in observations {
+            for await reading in readings {
                 guard let self, self.runID == run else { return }
-                self.handle(soundObservation: observation)
+                self.handle(soundReading: reading)
             }
             // Stopped on purpose, the stop already said so; a task stopped
             // for a voice sample woke late enough to call the next one's
@@ -5737,7 +5791,7 @@ public final class CaptionPipeline {
     /// For the night: captions stop and the speech model is let go, while
     /// the microphone and the sound classifier go on, so a smoke alarm is
     /// still heard and iOS has a smaller app to end when memory runs short.
-    /// From listening, paused or idle; not during a call or a voice sample.
+    /// A manual choice also stops a pending caption start or a failed attempt.
     /// Starting captions again (or stopping) ends it.
     /// `broughtBack`: the night choice coming back after iOS ended the app,
     /// not a tap. A microphone that will not open is then tried again like
@@ -5757,8 +5811,26 @@ public final class CaptionPipeline {
 
     private func openSoundsOnly(answering: Bool, retrying: Bool = false) async {
         guard !soundsOnlyOpening.contains(runID) else { return }
+        if answering {
+            guard !isRecordingVoice, soundDetector != nil, soundPolicy.preferences.isEnabled else { return }
+            if phase.isTransitioning || phase.failure != nil {
+                // Stop clears pending requests. Register this tap after retiring the caption run.
+                stop()
+            } else {
+                // Supersede even a caption start already queued by a finished file.
+                stopCount += 1
+                retryAfterTranscription = nil
+            }
+        }
         soundsOnlyAttempts = 0
-        if answering { soundsOnlyRequestPending = true }
+        if answering {
+            soundsOnlyRequestPending = true
+            // A recording already has the microphone. Keep it running when the person takes over.
+            if soundsOnlyChosen && isListeningForSoundsOnly && !systemInterrupted {
+                answerPendingSoundsOnlyRequest()
+                return
+            }
+        }
         await listenForSoundsOnly(retrying: retrying, asked: true)
     }
 
@@ -5804,21 +5876,23 @@ public final class CaptionPipeline {
         defer { if let at = soundsOnlyOpening.firstIndex(of: run) { soundsOnlyOpening.remove(at: at) } }
         var source = try? audio.startCapture()
         if source == nil {
-            guard await audio.requestPermission() == .granted else {
+            let permission = await audio.requestPermission()
+            guard runID == run, soundPolicy.preferences.isEnabled, !systemInterrupted, !isRecordingVoice else { return }
+            guard permission == .granted else {
                 soundsOnlyFailedToStart(run: run, retrying: retrying, permissionDenied: true)
                 return
             }
-            guard runID == run, soundPolicy.preferences.isEnabled else { return }
             let preferredInput = activeSettings?.preferredInputUID ?? audio.selectedInputUID
             let prepared = (try? await audio.prepareSession(preferredInputUID: preferredInput)) != nil
-            guard runID == run, soundPolicy.preferences.isEnabled else {
-                if prepared {
-                    if runID == run, phase == .paused { releaseAudioSession() } else { releaseSessionOfStoppedStart() }
-                }
+            guard runID == run, soundPolicy.preferences.isEnabled, !systemInterrupted, !isRecordingVoice else {
+                if runID == run { releaseAudioSession() } else { releaseSessionOfStoppedStart() }
                 return
             }
             guard prepared else {
+                // Selecting the microphone can throw after activation. A retry
+                // must prepare it again. Giving up already releases the session.
                 soundsOnlyFailedToStart(run: run, retrying: retrying)
+                if runID == run, !soundsOnlyStoppedByItself { releaseAudioSession() }
                 return
             }
             source = try? audio.startCapture()
@@ -6226,7 +6300,23 @@ public final class CaptionPipeline {
             releaseAfterRecording = true
             return
         }
+        // A stop or failed retry while enrollment waits for captions
+        // to resume also settles the pending release.
+        releaseAfterRecording = false
         audio.endSession()
+    }
+
+    private func releaseSessionAfterFailure() {
+        // A phase observer may already have stopped and released the session.
+        guard let failure = phase.failure else { return }
+        // Each microphone retry prepares its own session. An engine
+        // failure can hand the current session to sound alerts or a cover.
+        switch failure.kind {
+        case .microphonePermissionDenied, .audioSessionFailed, .noAudioInputs:
+            releaseAudioSession()
+        case .engineUnavailable, .transcriptionStopped:
+            break
+        }
     }
 
     /// The phone finished saying a phrase while captions are stopped or
@@ -6239,9 +6329,16 @@ public final class CaptionPipeline {
     }
 
     private func releaseSessionIfUnused() {
-        guard phase == .idle || phase == .paused else { return }
+        // A spoken reply can outlast the recording that prepared the session.
+        let afterRecording = releaseAfterRecording
+        releaseAfterRecording = false
         guard !soundsOnlyNeedsSession else { return }
-        releaseAudioSession()
+        if phase == .idle || phase == .paused {
+            releaseAudioSession()
+        } else if afterRecording, pendingCover == nil {
+            // A voice sample can reopen the session between microphone retries.
+            releaseSessionAfterFailure()
+        }
     }
 
     /// A start stopped while its audio session was being set up. The setup
@@ -6251,7 +6348,9 @@ public final class CaptionPipeline {
     /// voice sample being recorded still holds the session, so the release
     /// waits for its end.
     private func releaseSessionOfStoppedStart() {
-        if phase == .idle { releaseAudioSession() }
+        if phase == .idle || soundsOnlyRefused, !soundsOnlyShown, !isListeningForSoundsOnly {
+            releaseAudioSession()
+        }
     }
 
     /// The words of a line cut off mid-sentence (paused, stopped, the

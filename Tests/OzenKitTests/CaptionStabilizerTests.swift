@@ -30,16 +30,18 @@ struct CaptionStabilizerTests {
         #expect(final.isCommitted)
     }
 
-    @Test("text is never shortened as an utterance updates — nothing gets cut off mid-flight")
-    func textNeverTruncatedWhilePending() {
+    @Test("a shorter partial may drop a word only one pass heard, in the same pending line")
+    func shorterPartialDropsUnagreedWord() {
         var stabilizer = CaptionStabilizer()
         let id = UUID()
         let first = stabilizer.ingest(TranscriptToken(utteranceID: id, text: "מה שלומך", isFinal: false, timestamp: 0))
         let second = stabilizer.ingest(TranscriptToken(utteranceID: id, text: "מה שלומך היום", isFinal: false, timestamp: 0.4))
+        let third = stabilizer.ingest(TranscriptToken(utteranceID: id, text: "מה שלומך", isFinal: false, timestamp: 0.8))
 
-        #expect(second.text.count >= first.text.count)
-        #expect(!first.isCommitted)
-        #expect(!second.isCommitted)
+        #expect([first.text, second.text, third.text] == ["מה שלומך", "מה שלומך היום", "מה שלומך"])
+        #expect([first.id, second.id, third.id] == [id, id, id])
+        #expect([first.isCommitted, second.isCommitted, third.isCommitted] == [false, false, false])
+        #expect(stabilizer.segments == [third])
     }
 
     @Test("commit(id:) finishes a pending segment without touching its text, and does nothing twice")

@@ -26,6 +26,25 @@ struct LiveCaptionViewModelTests {
         )
     }
 
+    @Test("only turning cellular downloads off takes permission back from running downloads")
+    func turningCellularDownloadsOffRevokes() {
+        let policy = CellularDownloadPolicy()
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-policy-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: temporaryStore(), pipeline: fakePipeline(),
+            modelStore: WhisperModelStore(downloadBase: base, cellularPolicy: policy)
+        )
+        viewModel.allowCellularModelDownload = false
+        #expect(policy.mark == 0)
+        viewModel.allowCellularModelDownload = true
+        viewModel.allowCellularModelDownload = true
+        #expect(policy.mark == 0)
+        viewModel.allowCellularModelDownload = false
+        viewModel.allowCellularModelDownload = false
+        #expect(policy.mark == 1)
+    }
+
     @Test("backup readiness follows the offered model's tokenizer even after relaunch")
     func backupNeedsMatchingTokenizer() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-backup-\(UUID())")
@@ -3114,6 +3133,32 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         #expect(viewModel.phase == .paused)
     }
 
+    @Test("A refused cloud key keeps the reason and warns only about enabled sound alerts", arguments: [true, false])
+    func rejectedKeyAndSoundAlerts(enabled: Bool) async throws {
+        let phone = Phone(reclaimAnswer: true)
+        let engine = FakeEngine()
+        let viewModel = makeViewModel(phone: phone, engine: engine)
+        viewModel.soundAlertPreferences.isEnabled = enabled
+        viewModel.notifyWhenInBackground = true
+        await viewModel.start()
+        viewModel.sceneActivityChanged(isActive: false)
+        engine.endStream(throwing: CloudSpeechError.keyRejected)
+
+        #expect(await eventually { phone.posted.count == 1 })
+        let notice = try #require(phone.posted.first)
+        let failure = try #require(viewModel.phase.failure)
+        #expect(failure.engineUnavailability?.kind == .cloudKeyNeeded)
+        let original = StoppedCaptionsNotice.content(for: .failed(failure))
+        let warning = StoppedCaptionsNotice.content(for: .soundAlertsStopped).title
+        #expect(notice.title == original.title)
+        #expect(notice.body == (enabled ? warning + " · " + original.body : original.body))
+        #expect(!viewModel.isListeningForSoundsOnly)
+        await viewModel.stopCaptions(byHand: true)
+        #expect(viewModel.phase == .idle)
+        #expect(phone.withdrawn.contains(StoppedCaptionsNotice.identifier))
+        #expect(!viewModel.isListeningForSoundsOnly)
+    }
+
     @Test("a failure nothing will retry, while the app is in the background, posts one notice")
     func failureInBackground() async {
         let phone = Phone(reclaimAnswer: true)
@@ -3368,6 +3413,63 @@ struct LiveCaptionViewModelDeleteConversationTests {
     private func say(_ text: String, at timestamp: TimeInterval, into engine: FakeEngine, until viewModel: LiveCaptionViewModel, count: Int) async {
         engine.emit(TranscriptToken(utteranceID: UUID(), text: text, isFinal: true, timestamp: timestamp))
         await eventually { viewModel.segments.count >= count }
+    }
+
+    @Test("orderly termination saves the lines heard after the app went into the background")
+    func terminationSavesSinceBackground() async throws {
+        let (viewModel, engine, history) = makeViewModel()
+        await viewModel.start()
+        let now = Date().timeIntervalSince1970
+        await say("First line", at: now - 10, into: engine, until: viewModel, count: 1)
+        viewModel.sceneActivityChanged(isActive: false)
+        viewModel.persistHistory(ended: false)
+        let earlier = try #require(history.listSummaries().first)
+        #expect(earlier.endedAt == nil)
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "Last line", isFinal: false, timestamp: now))
+        #expect(await eventually { viewModel.segments.last?.text == "Last line" })
+        #expect(viewModel.phase.isListening)
+
+        viewModel.appWillTerminate()
+
+        let saved = try #require(history.load(id: earlier.id))
+        #expect(saved.segments.map(\.text) == ["First line", "Last line"])
+        #expect(saved.endedAt != nil)
+        #expect(history.listSummaries().count == 1)
+    }
+
+    @Test("termination leaves deleted and private lines on screen only")
+    func terminationRespectsDeletionAndSavingOff() async throws {
+        let (viewModel, engine, history) = makeViewModel()
+        await viewModel.start()
+        let now = Date().timeIntervalSince1970
+        await say("Deleted", at: now - 20, into: engine, until: viewModel, count: 1)
+        viewModel.persistHistory(ended: false)
+        let deleted = try #require(history.listSummaries().first)
+        try viewModel.deleteConversation(id: deleted.id)
+        viewModel.saveHistory = false
+        await say("Private", at: now - 10, into: engine, until: viewModel, count: 2)
+        viewModel.saveHistory = true
+        await say("Save this", at: now, into: engine, until: viewModel, count: 3)
+
+        viewModel.appWillTerminate()
+
+        #expect(viewModel.segments.count == 3)
+        #expect(history.load(id: deleted.id) == nil)
+        let sessions = history.listSummaries()
+        #expect(sessions.count == 1)
+        let saved = try #require(sessions.first)
+        #expect(history.load(id: saved.id)?.segments.map(\.text) == ["Save this"])
+    }
+
+    @Test("termination while saving is off keeps the last words private")
+    func terminationWithSavingOff() async {
+        let (viewModel, engine, history) = makeViewModel()
+        viewModel.saveHistory = false
+        await viewModel.start()
+        await say("Private", at: Date().timeIntervalSince1970, into: engine, until: viewModel, count: 1)
+        #expect(!viewModel.segments.isEmpty)
+        viewModel.appWillTerminate()
+        #expect(history.listSummaries().isEmpty)
     }
 
     @Test("deleting the conversation still being captioned keeps it deleted through autosaves and stopping")
@@ -4633,6 +4735,59 @@ struct LiveCaptionViewModelSavingTroubleTests {
             pipeline: pipeline()
         )
         #expect(!firstRun.savingTrouble.isFailing)
+    }
+
+    @Test("a damaged settings file brings up the reset notice at launch, and once dismissed it stays away after a settings save")
+    func damagedSettingsShowTheResetNotice() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-reset-notice-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("settings.json")
+        try Data("{not json".utf8).write(to: url)
+        let store = SettingsStore(fileURL: url)
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder())
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: store,
+            pipeline: pipeline,
+            historyStore: TranscriptHistoryStore(directoryURL: folder.appendingPathComponent("history", isDirectory: true))
+        )
+        #expect(FileManager.default.fileExists(atPath: store.damagedCopyURL.path))
+        #expect(viewModel.savingTrouble.shouldShow)
+        #expect(!viewModel.savingTrouble.isFailing)
+        #expect(viewModel.savingTrouble.shownTitle == SavingTroubleNotice.resetTitle)
+        #expect(viewModel.savingTrouble.shownDetail == SavingTroubleNotice.resetDetail)
+
+        viewModel.dismissSavingTrouble()
+        #expect(!viewModel.savingTrouble.shouldShow)
+
+        viewModel.hapticOnSpeechResume.toggle()
+        #expect(viewModel.settingsSaveError == nil)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(!viewModel.savingTrouble.shouldShow)
+    }
+
+    @Test("deleting the damaged settings copy removes that file and leaves the current settings")
+    func damagedSettingsCopyCanBeDeleted() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-damaged-copy-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("settings.json")
+        try Data("{not json".utf8).write(to: url)
+        let store = SettingsStore(fileURL: url)
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder())
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: store,
+            pipeline: pipeline,
+            historyStore: TranscriptHistoryStore(directoryURL: folder.appendingPathComponent("history", isDirectory: true))
+        )
+        viewModel.hapticOnSpeechResume.toggle()
+        let kept = try Data(contentsOf: url)
+        #expect(await viewModel.hasDamagedSettingsCopy())
+
+        #expect(await viewModel.deleteDamagedSettingsCopy())
+        #expect(await viewModel.hasDamagedSettingsCopy() == false)
+        #expect(!FileManager.default.fileExists(atPath: store.damagedCopyURL.path))
+        #expect(try Data(contentsOf: url) == kept)
     }
 
     @Test("once a save gets through to a settings file that couldn't be read at launch, the saved settings come back with this session's change, running captions start again on them, the first-run guide stays away, and a later removal reaches the file")

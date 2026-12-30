@@ -35,6 +35,9 @@ struct LiveCaptionView: View {
     /// own, so they don't cover the newest line (see `ControlBarAutoHide`).
     @State private var controlsHidden = false
     @State private var lastTouchAt = Date().timeIntervalSince1970
+    #if DEBUG
+    @State private var delayRehideUntil: Date?
+    #endif
     /// A keyboard keeps the bar: Tab walks its buttons, and a bar that
     /// hid mid-walk took the focus with it.
     @State private var hardwareKeyboardConnected = HardwareKeyboard.isConnected
@@ -55,6 +58,7 @@ struct LiveCaptionView: View {
     @State private var lineCountWhenUnpinned = 0
     /// The line VoiceOver is on (see `CaptionLayout.readsBack`).
     @AccessibilityFocusState private var focusedLine: UUID?
+    @State private var readingFocus = CaptionLayout.ReadingFocus()
     @State private var speechResume = SpeechResume()
     /// Advanced every half minute, so a long quiet can let the phone lock
     /// (see `ScreenAwakePolicy`) and the install-expiry warning appears on
@@ -156,7 +160,7 @@ struct LiveCaptionView: View {
         return expiresAt
     }
 
-    private var presentation: PhasePresentation {
+    var presentation: PhasePresentation {
         PhasePresentation(
             phase: viewModel.phase,
             engine: viewModel.pipeline.activeEngineKind,
@@ -173,6 +177,7 @@ struct LiveCaptionView: View {
             spokenLanguage: viewModel.settings.spokenLanguage,
             network: viewModel.pipeline.observedNetwork,
             soundsOnly: viewModel.isListeningForSoundsOnly,
+            soundsOnlyRequested: soundsOnlyRequested,
             builtInOffered: builtInOffered,
             modelGettingReady: viewModel.pipeline.waitingModelGettingReady,
             starterCover: viewModel.pipeline.coversWithStarter,
@@ -180,6 +185,10 @@ struct LiveCaptionView: View {
             pausedForRecording: viewModel.captionsHeldForRecording,
             soundAlertsPaused: viewModel.soundAlertsPausedForRecording
         )
+    }
+
+    private var soundsOnlyRequested: Bool {
+        viewModel.pipeline.soundsOnlyShown || viewModel.pipeline.soundsOnlyWaitsForCall
     }
 
     /// Apple's recognizer can caption while the model waits for Wi-Fi.
@@ -893,6 +902,43 @@ struct LiveCaptionView: View {
         viewModel.segments.isEmpty ? 0 : max(12, liveDisplay.fontSize * 0.6)
     }
 
+    private struct TranscriptMeasurement: Equatable {
+        let newestID: UUID
+        let words: String
+        let size: CGSize
+        let bottomSpace: CGFloat
+        let fontSize: Double
+        let typeSize: DynamicTypeSize
+    }
+
+    // A late speaker heading or a mark can wrap the same words onto
+    // another row. Measure once for the stack, including earlier speakers.
+    private var followCaptionGrowth: some View {
+        GeometryReader { stack in
+            if isPinnedToBottom, pinchScale == 1, let newest = viewModel.segments.last {
+                let measurement = TranscriptMeasurement(
+                    newestID: newest.id, words: newest.text, size: stack.size,
+                    bottomSpace: reservedBottomSpace, fontSize: viewModel.display.fontSize, typeSize: dynamicTypeSize
+                )
+                Color.clear.onChange(of: measurement) { old, new in
+                    // Word, bar and viewport changes already follow separately.
+                    guard new.size.height > old.size.height + 1,
+                          new.newestID == old.newestID, new.words == old.words,
+                          new.size.width == old.size.width, new.bottomSpace == old.bottomSpace,
+                          new.fontSize == old.fontSize, new.typeSize == old.typeSize,
+                          readingFocus.followsGrowth(
+                              pinned: isPinnedToBottom, readerScrolled: scrolledByTheReaderJustNow,
+                              focusedLineID: focusedLine, newestLineID: new.newestID
+                          ),
+                          stack.frame(in: .named(transcriptViewportSpace)).maxY > transcriptViewportHeight + 2 else { return }
+                    scrollToLatestIfPinned()
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private static let sentinelHeight: CGFloat = 1
 
     private var transcriptScroll: some View {
@@ -961,6 +1007,7 @@ struct LiveCaptionView: View {
                             }
                         }
                 }
+                .background { followCaptionGrowth }
                 .padding(.horizontal, 20)
                 .padding(.top, viewModel.segments.isEmpty ? 0 : 24)
                 // VoiceOver moved back to an earlier line: stop following, as
@@ -968,7 +1015,9 @@ struct LiveCaptionView: View {
                 // it back. Here rather than on the screen's long chain, which
                 // the compiler could no longer type-check.
                 .onChange(of: focusedLine) { _, line in
-                    guard isPinnedToBottom, CaptionLayout.readsBack(focusedLineID: line, newestLineID: viewModel.segments.last?.id) else { return }
+                    let newest = viewModel.segments.last?.id
+                    readingFocus.moved(to: line, newestLineID: newest)
+                    guard isPinnedToBottom, CaptionLayout.readsBack(focusedLineID: line, newestLineID: newest) else { return }
                     lineCountWhenUnpinned = viewModel.segments.count
                     withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = false }
                 }
@@ -1282,14 +1331,14 @@ struct LiveCaptionView: View {
         return fits ? option : nil
     }
 
-    private var welcomeMode: CaptionWelcome {
+    var welcomeMode: CaptionWelcome {
         // A call can leave the phase on listening while the microphone is unavailable.
         CaptionWelcome(
             phase: viewModel.phase,
             interrupted: viewModel.isInterruptedBySystem,
             heldForSpeech: viewModel.captionsHeldForSpeech,
             heldForRecording: viewModel.captionsHeldForRecording,
-            soundsOnly: viewModel.isListeningForSoundsOnly
+            soundsOnly: soundsOnlyRequested || viewModel.isListeningForSoundsOnly
         )
     }
 
@@ -1726,6 +1775,14 @@ struct LiveCaptionView: View {
     private var showControlsButton: some View {
         Button {
             revealControls()
+            #if DEBUG
+            // A single simulator query can outlast the five idle seconds.
+            // Only extend the window after the real hide and chevron tap.
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("-uiTestScreenshots"), arguments.contains("-uiTestDelayBarRehide") {
+                delayRehideUntil = Date().addingTimeInterval(120)
+            }
+            #endif
         } label: {
             Image(systemName: "chevron.up")
                 .font(.title3.weight(.semibold))
@@ -1761,6 +1818,9 @@ struct LiveCaptionView: View {
             now: Date().timeIntervalSince1970
         )
         guard hide != controlsHidden else { return }
+        #if DEBUG
+        if hide, let delayRehideUntil, Date() < delayRehideUntil { return }
+        #endif
         if reduceMotion {
             controlsHidden = hide
         } else {
@@ -1876,12 +1936,12 @@ struct LiveCaptionView: View {
     }
 
     private var barButtonRow: some View {
-        let width: CGFloat? = showsWholeBarWords ? nil : Self.barButtonMaximumWidth
+        // Share the space left by the primary button across all four controls.
+        // At large sizes use the whole words to decide between a row and the grid.
+        let width: CGFloat? = showsWholeBarWords ? nil : (statusOwnRow ? .infinity : Self.barButtonMaximumWidth)
         return HStack(alignment: .center, spacing: 8) {
             micButton(maxWidth: width)
-            if statusOwnRow {
-                Spacer(minLength: 0)
-            } else {
+            if !statusOwnRow {
                 statusControl
                     .frame(maxWidth: .infinity)
                     .layoutPriority(-1)
@@ -1906,13 +1966,21 @@ struct LiveCaptionView: View {
         }
     }
 
+    private func barSymbol(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.title2)
+            .frame(minHeight: 24)
+            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: name)
+            .accessibilityHidden(true)
+    }
+
     private func micButton(maxWidth: CGFloat?) -> some View {
         Button {
             showingMicPicker = true
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: MicPickerView.icon(for: viewModel.selectedInput?.portType ?? .other))
-                    .font(.title2)
+                barSymbol(MicPickerView.icon(for: viewModel.selectedInput?.portType ?? .other))
                 Text(viewModel.selectedInput.map(MicPickerView.shortName) ?? tr("מיקרופון", "Microphone"))
                     .font(.caption)
                     .lineLimit(1)
@@ -1948,7 +2016,7 @@ struct LiveCaptionView: View {
                 ZStack {
                     Image(systemName: viewModel.isSpeaking ? "keyboard" : "stop.fill")
                         .hidden()
-                    Image(systemName: viewModel.isSpeaking ? "stop.fill" : "keyboard")
+                    barSymbol(viewModel.isSpeaking ? "stop.fill" : "keyboard")
                 }
                 .font(.title2)
                 .accessibilityHidden(true)
@@ -1982,8 +2050,7 @@ struct LiveCaptionView: View {
             clearQuestion = viewModel.clearQuestion
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: "trash")
-                    .font(.title2)
+                barSymbol("trash")
                 Text(tr("ניקוי", "Clear"))
                     .font(.caption)
                     .lineLimit(1)
@@ -2003,8 +2070,7 @@ struct LiveCaptionView: View {
             showingSettings = true
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: "gearshape")
-                    .font(.title2)
+                barSymbol("gearshape")
                 Text(tr("הגדרות", "Settings"))
                     .font(.caption)
                     .lineLimit(1)
@@ -2069,7 +2135,12 @@ struct LiveCaptionView: View {
 
     private func failureReason(_ current: PhasePresentation) -> String {
         guard viewModel.phase.failure != nil, current.actionLabel == nil else { return "" }
-        return current.stateDetail ?? ""
+        return statusDetail(current) ?? ""
+    }
+
+    private func statusDetail(_ current: PhasePresentation) -> String? {
+        guard viewModel.phase.failure != nil, let detail = current.stateDetail else { return current.stateDetail }
+        return viewModel.stoppedCaptionCause?.includingSoundWarning(detail) ?? detail
     }
 
     /// Room for two lines of the button's words at the bar's largest text
@@ -2114,7 +2185,7 @@ struct LiveCaptionView: View {
     /// this holds only the detail.
     @ViewBuilder
     private func statusStateLine(_ current: PhasePresentation, color: Color) -> some View {
-        let detail = current.stateDetail
+        let detail = statusDetail(current)
         if current.actionLabel != nil || detail != nil {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if current.actionLabel != nil {
@@ -2319,7 +2390,7 @@ struct LiveCaptionView: View {
             : tr("להוריד עכשיו", "Download now")
     }
 
-    private func perform(_ action: PhasePresentation.Action) {
+    func perform(_ action: PhasePresentation.Action) {
         switch action {
         case .none:
             break
@@ -2330,10 +2401,26 @@ struct LiveCaptionView: View {
             if viewModel.isInterruptedBySystem {
                 viewModel.reclaimMicrophoneAfterCall()
             } else {
-                Task { await viewModel.togglePause() }
+                Task {
+                    // Capture may have stopped between the tap and this task.
+                    guard !soundsOnlyRequested || viewModel.isListeningForSoundsOnly else { return }
+                    await viewModel.togglePause()
+                }
             }
         case .stopSpeaking:
             viewModel.stopSpeaking()
+        case .retrySounds:
+            Task {
+                guard soundsOnlyRequested, !viewModel.isListeningForSoundsOnly,
+                      !viewModel.captionsHeldForSpeech, !viewModel.captionsHeldForRecording,
+                      !viewModel.pipeline.isRecordingVoice else { return }
+                if viewModel.isInterruptedBySystem {
+                    await viewModel.reclaimMicrophone()
+                } else if viewModel.pipeline.soundsOnlyShown {
+                    // A temporary refusal must keep the night and its retries.
+                    await viewModel.listenForSoundsOnly(broughtBack: true)
+                }
+            }
         case .retry:
             Task { await viewModel.retry() }
         case .openSystemSettings:
