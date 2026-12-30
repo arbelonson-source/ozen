@@ -4510,7 +4510,9 @@ public final class CaptionPipeline {
             if retryAfterRecording == nil { retryAfterRecording = HeldRetry(settings: nil) }
             return
         }
-        logEvent(.note("cloud unavailable, the phone's own model took over"))
+        let source = activeSettings?.engine == .homeServer ? "home computer" : "cloud"
+        let destination = onPhone.engine == .homeServer ? "the home computer" : "the phone's own model"
+        logEvent(.note("\(source) unavailable, trying \(destination)"))
         prepareReplay()
         nextStartCoversCloud = true
         let homeCoversCloud = isCoveringForCloud && coveredSettings?.engine == .cloud && activeSettings?.engine == .homeServer
