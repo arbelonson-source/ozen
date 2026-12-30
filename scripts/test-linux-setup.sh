@@ -88,19 +88,40 @@ good_code="$(cat "$work/good/ozen/pairing-code")"
 grep -qF -- "$good_code" "$work/good.out" || { echo "FAIL good: terminal did not show the pairing code"; fails=$((fails + 1)); }
 ! grep -qF -- "$good_code" "$work/good/ozen/setup.log" || { echo "FAIL good: pairing code is in setup.log"; fails=$((fails + 1)); }
 [[ -x "$work/good/ozen/run.sh" ]] || { echo "FAIL good: no run.sh"; fails=$((fails + 1)); }
+cmp -s "$root/server/enhance.py" "$work/good/ozen/enhance.py" || { echo "FAIL good: missing audio enhancer"; fails=$((fails + 1)); }
+cmp -s "$root/LICENSE" "$work/good/ozen/LICENSE" || { echo "FAIL good: repository license missing"; fails=$((fails + 1)); }
 version_is() { # version_is NAME CASE WANTED
     local got
     got="$(cat "$work/$2/ozen/VERSION" 2>/dev/null || true)"
     if [[ "$got" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: VERSION is '$got', want '$3'"; fails=$((fails + 1)); fi
 }
 copy_server() { mkdir -p "$1"; cp "$root"/server/*.py "$root"/server/*.sh "$root/server/requirements.txt" "$1/"; }
-copy_server "$work/src-plain"
-SETUP="$work/src-plain/setup.sh" run_case ver-plain 0 "Step 7 of 7" 11264 7.5 100
+copy_server "$work/server"
+echo unrelated > "$work/LICENSE"
+SETUP="$work/server/setup.sh" run_case ver-plain 0 "Step 7 of 7" 11264 7.5 100
 version_is release-without-git-is-dev ver-plain dev
+[[ ! -e "$work/ver-plain/ozen/LICENSE" ]] || { echo "FAIL ver-plain: copied an unrelated license"; fails=$((fails + 1)); }
 copy_server "$work/src-stamped"
+cp "$root/LICENSE" "$work/src-stamped/"
 echo v0.4.130 > "$work/src-stamped/VERSION"
 SETUP="$work/src-stamped/setup.sh" run_case ver-stamped 0 "Step 7 of 7" 11264 7.5 100
 version_is release-from-the-stamp ver-stamped v0.4.130
+cmp -s "$root/LICENSE" "$work/ver-stamped/ozen/LICENSE" || { echo "FAIL ver-stamped: packaged license missing"; fails=$((fails + 1)); }
+archive_version_case() {
+    local name="$1" src="$work/$2/server"
+    copy_server "$src"
+    if [[ $# == 4 ]]; then printf '%s\n' "$4" > "$src/VERSION"; fi
+    SETUP="$src/setup.sh" run_case "$name" 0 "Step 7 of 7" 11264 7.5 100
+    version_is "$name-version" "$name" "$3"
+}
+archive_version_case ver-source-archive ozen-0.4.128 v0.4.128
+archive_version_case ver-tagged-archive "source copies/ozen-v1.2.345" v1.2.345
+archive_version_case ver-stamp-wins ozen-0.4.129 v0.4.130 v0.4.130
+archive_version_case ver-unrelated-folder other-ozen-0.4.128 dev
+archive_version_case ver-branch-suffix ozen-0.4.128-local dev
+archive_version_case ver-nested-folder ozen-0.4.128/tools dev
+mkdir -p "$work/ozen-0.4.127/.git"
+archive_version_case ver-untracked-checkout ozen-0.4.127 dev
 copy_server "$work/src-git/server"
 git_in() { git -C "$work/src-git" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
 git_in init -q

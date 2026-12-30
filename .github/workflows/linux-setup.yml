@@ -4,8 +4,9 @@ on:
   pull_request:
     paths:
       - server/setup.sh
-      - server/download_models.py
-      - server/wait_ready.py
+      - 'server/*.py'
+      - server/requirements.txt
+      - LICENSE
       - scripts/test-linux-setup.sh
       - scripts/test-linux-setup-edges.sh
       - scripts/stamp-home-setup.sh

@@ -28,6 +28,22 @@ struct CloudKeyCheckTests {
         #expect(Set(CloudProvider.allCases.map(\.keyPage)).count == CloudProvider.allCases.count)
     }
 
+    @Test("Pasted direction marks disappear without changing the key", arguments: CloudProvider.allCases)
+    func pastedDirectionMarks(provider: CloudProvider) async {
+        let http = FakeCloudHTTP()
+        let pasted = "\u{200F} \t\u{2066}De\u{200B}mo\u{2060}\u{061C}-A\u{FEFF}b9\u{200E}._+/=\u{2069} \n\u{202C}"
+        _ = await CloudKeyCheck.result(for: provider, key: pasted, http: http)
+        #expect(http.requests == [provider.keyCheckRequest(apiKey: "Demo-Ab9._+/=")])
+    }
+
+    @Test("Pasting only direction marks and whitespace sends nothing")
+    func emptyPaste() async {
+        let http = FakeCloudHTTP()
+        let result = await CloudKeyCheck.result(for: .openRouter, key: " \u{200F}\t\u{200B}\u{FEFF}\u{2060}\u{E0001}\u{2067}\u{2069}\n", http: http)
+        #expect(result == .rejected)
+        #expect(http.requests.isEmpty)
+    }
+
     @Test func rejectedKeyIsRejected() async {
         #expect(await check(.openRouter, .status(401, "{}")) == .rejected)
         #expect(await check(.deepgram, .status(401, "{}")) == .rejected)

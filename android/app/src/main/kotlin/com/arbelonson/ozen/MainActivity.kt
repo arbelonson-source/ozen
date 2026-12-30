@@ -75,9 +75,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -95,6 +97,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -104,6 +107,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -1358,7 +1362,7 @@ private fun CaptionScreen(
     }
     // Asked again at every word and every second, the screen composed
     // again only when the answer changes.
-    val autoHide = display.autoHideControls
+    val autoHide = display.autoHideControls && LocalInputModeManager.current.inputMode != InputMode.Keyboard
     val pointerAccess = pointerAccessOn()
     val hidden by remember(screen, autoHide, talkBack, pointerAccess) {
         derivedStateOf {
@@ -1526,7 +1530,16 @@ private fun CaptionScreen(
                     }
                     ArrivingBanner(repeatSilentNotice) { SilentRepeatBanner(it, onDismissRepeatSilent) }
                     ArrivingBanner(Unit.takeIf { state.phoneSoundStopped }) { PhoneSoundStoppedBanner(onDismissPhoneSoundStopped) }
-                    ArrivingBanner(state.battery) { BatteryBanner(it, onDismissBattery) }
+                    ArrivingBanner(state.battery) { warning ->
+                        val id = state.batteryAnnouncement
+                        key(id) {
+                            // Keep the first live region through acknowledgement. Later percentages
+                            // are quiet while an already queued announcement reads the latest text.
+                            val announce = remember(warning) { state.announceBattery }
+                            if (id != null && state.announceBattery) SideEffect { CaptionState.batteryBannerShown(id) }
+                            BatteryBanner(warning, onDismissBattery, announce, visible = state.battery != null)
+                        }
+                    }
                 }
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth().pinchToResize(

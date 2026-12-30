@@ -34,6 +34,27 @@ class DiagnosticsScreenDeviceTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
 
     @Test
+    fun failedJournalRemovalOffersAnotherTryInDiagnostics() {
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        val source = object : DiagnosticsSource by app.captions {
+            override fun diagnostics(journal: DiagnosticsJournal?) =
+                app.captions.diagnostics(journal).copy(hasMarkedCaptionLines = attempts.get() < 2)
+
+            override fun deleteMarkedCaptionLines() {
+                if (attempts.incrementAndGet() == 1) throw java.io.IOException("full")
+            }
+        }
+        compose.runOnUiThread { compose.activity.setContent { DiagnosticsScreen(source, onClose = {}) } }
+        val remove = compose.onNodeWithText("Delete the caption lines kept here")
+        remove.performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Deletion failed").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText("Close") and hasAnyAncestor(isDialog())).performClick()
+        remove.performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete the caption lines kept here").fetchSemanticsNodes().isEmpty() }
+        assertEquals(2, attempts.get())
+    }
+
+    @Test
     fun markingAProblemFromDiagnosticsSaysWhatWasKeptAndThatNoSoundWas() {
         val savingBefore = app.settings.current.value.saveHistory
         var marks = 0

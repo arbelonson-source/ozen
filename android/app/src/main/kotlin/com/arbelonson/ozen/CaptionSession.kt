@@ -791,15 +791,7 @@ class CaptionSession(
         override fun noteDeleteFailure(detail: String) = note("delete failed: $detail")
 
         override fun delete(id: UUID) {
-            val summaries = historyStore.listSummaries()
-            val summary = summaries.firstOrNull { it.id == id }
-            val running = conversations.isCurrent(id)
             conversations.delete(id)
-            summary?.let { gone ->
-                val next = summaries.filter { it.startedAt > gone.startedAt }.minOfOrNull { it.startedAt }
-                journal.removeCaptionLines(gone, running, next)
-                lastRead = null
-            }
             forgetSharedCopy()
             // The caption screen is drawn on the main thread, at every word.
             onMainThread {
@@ -812,9 +804,10 @@ class CaptionSession(
         // of what she asked to delete: the caption lines leave the journal
         // (the rest of it stays) and the clips go.
         override fun deleteAll() {
+            // Keep History available for a retry if the journal cannot be cleared.
+            deleteMarkedCaptionLines()
             conversations.deleteAll()
             forgetSharedCopy()
-            deleteMarkedCaptionLines()
             try {
                 problemAudio.deleteAll()
             } finally {
@@ -894,6 +887,9 @@ class CaptionSession(
     private fun forgetSharedCopy() {
         File(context.cacheDir, SHARED_FOLDER).deleteRecursively()
     }
+
+    /** Whether Ozen may use the microphone now; replaced by device tests, since revoking it for real ends the test's own process. */
+    internal var microphoneGranted: () -> Boolean = { context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
 
     init {
         (audio as? AndroidAudioCapture)?.onPhoneSoundStopped = { CaptionState.phoneSoundStopped(true) }
@@ -1329,7 +1325,7 @@ class CaptionSession(
         when (update) {
             is StoppedCaptionsNotice.Update.Post -> {
                 otherAppNotice.cancel()
-                if (!notifier.post(update.content)) stoppedCaptions.postFailed()
+                if (!postGuarded(update.content)) stoppedCaptions.postFailed()
             }
             is StoppedCaptionsNotice.Update.Withdraw -> {
                 otherAppNotice.cancel()
@@ -1338,7 +1334,7 @@ class CaptionSession(
             is StoppedCaptionsNotice.Update.Schedule -> {
                 otherAppNotice.cancel()
                 otherAppNotice.schedule(update.afterSeconds) {
-                    if (!notifier.post(update.content)) stoppedCaptions.postFailed()
+                    if (!postGuarded(update.content)) stoppedCaptions.postFailed()
                 }
             }
             is StoppedCaptionsNotice.Update.Cancel -> {
@@ -1359,6 +1355,9 @@ class CaptionSession(
             }
         }
     }
+
+    private fun postGuarded(content: AlertNotificationContent): Boolean =
+        notifier.deliver(content).ignoringBuzz(pipeline::ignoreSounds)
 
     /** Waits out the minute before telling her another app has the microphone. */
     private val otherAppNotice = DelayedPost(scope, KeptAwake.of(context, "ozen:away-notice"))
@@ -1394,9 +1393,6 @@ class CaptionSession(
      * happened, so the notice has done its job.
      */
     private var restartRefused = false
-
-    /** Whether Ozen may use the microphone now; replaced by device tests, since revoking it for real ends the test's own process. */
-    internal var microphoneGranted: () -> Boolean = { context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
 
     private fun microphoneTakenAway() = PipelineFailure(PipelineFailure.Kind.MicrophonePermissionDenied, "the microphone permission was turned off while the app was ended")
 
@@ -1551,7 +1547,7 @@ class CaptionSession(
         return CaptionsStopAnnouncer.stoppedText(status.title, status.withSoundWarning(warning).detail)
     }
 
-    private val microphoneOn: Boolean get() = BatteryAdvisor.watches(pipeline.phase, pipeline.soundsOnlyChosen)
+    private val microphoneOn: Boolean get() = BatteryAdvisor.watches(pipeline.phase, pipeline.soundsOnlyChosen) && (pipeline.phase.isListening || microphoneGranted())
 
     private fun readBattery(intent: Intent) {
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -1570,11 +1566,11 @@ class CaptionSession(
         if (appIsActive) {
             guardedBuzz(SoundEvent.Importance.Low, BATTERY_BUZZ)
         } else if (settings.current.value.notifyWhenInBackground) {
-            notifier.post(warning.notificationContent)
+            postGuarded(warning.notificationContent)
         }
     }
 
-    fun dismissBatteryWarning() = CaptionState.battery(null)
+    fun dismissBatteryWarning() = batteryWatch.dismiss()
 
     /**
      * Finished lines reach TalkBack (speech or a braille display) by
@@ -1639,7 +1635,7 @@ class CaptionSession(
     /** The Settings switch: models may download over cellular data, and one waiting for Wi-Fi starts now. */
     fun allowCellularModelDownload(allowed: Boolean) {
         settings.change { it.allowCellularModelDownload = allowed }
-        if (allowed) phoneModels.resumeWaiting()
+        if (allowed) phoneModels.cellularDownloadsEnabled()
         scope.launch { pipeline.setAllowCellularModelDownload(allowed) }
     }
 
@@ -1866,8 +1862,9 @@ class CaptionSession(
     }
 
     override fun deleteMarkedCaptionLines() {
-        journal.removeEntries(ProblemSnapshot::isCaptionLine)
+        val removed = journal.removeEntries(ProblemSnapshot::isCaptionLine)
         lastRead = null
+        if (!removed) throw IOException("Could not remove marked caption lines")
     }
 
     override fun deleteProblemClip(clip: File) {
@@ -2624,6 +2621,7 @@ class CaptionSession(
             device = Build.MODEL.orEmpty(),
             totalMemory = ::totalMemory,
             downloadStarted = ::keepModelDownloadGoing,
+            waitFolder = { context.noBackupFilesDir },
         ).also { chooser -> network.alsoOnChange = { chooser.resumeWaiting() } }
     }
 

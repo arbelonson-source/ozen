@@ -328,6 +328,163 @@ struct TranscriptHistoryTests {
         #expect(store.search("למחר").count == 1)
     }
 
+    @Test("shortening a Hebrew name never matches the middle or end of another word")
+    func searchLimitsShortenedNames() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let unrelated = segment(text: "לילה, הרים ודברים")
+        let name = segment(text: "מחר", speakerName: "מרים")
+        let visit = record(startedAt: 100, segments: [unrelated, name])
+        try store.save(visit)
+        try store.save(record(startedAt: 200, segments: [unrelated]))
+
+        #expect(store.search("הילה").isEmpty)
+        #expect(store.search("מרים").map(\.id) == [visit.id])
+        #expect(store.search("מרים").first?.preview == "מרים")
+        #expect(TranscriptHistoryStore.matchingSegmentIDs(in: visit, query: "מרים") == [name.id])
+        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: visit, query: "מרים") == name.id)
+        #expect(store.search("דבר").count == 2)
+    }
+
+    @Test("a typed name leads the preview and jumps even when a shorter word came first")
+    func historyNamesPreferTypedLine() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let lines = ["למה", "שלמה הגיע", "למה מחר", "שלמה שואל"].map { segment(text: $0) }
+        let saved = record(startedAt: 100, segments: lines)
+        try store.save(saved, updateSearchCaches: false)
+        for _ in 0..<2 {
+            #expect(store.search("שלמה").first?.preview == lines[1].text)
+        }
+        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: saved, query: "שלמה") == lines[1].id)
+        let jumps = TranscriptHistoryStore.matchingSegmentIDs(in: saved, query: "שלמה")
+        #expect(jumps == [lines[1].id, lines[3].id, lines[0].id, lines[2].id])
+        #expect(store.search("שלמה מחר").first?.preview == lines[2].text)
+        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: saved, query: "שלמה מחר") == lines[2].id)
+    }
+
+    @Test("a partial match prefers the typed name and skips automatic speaker numbers")
+    func historyNamesPreferTypedPartial() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let lines = [segment(text: "למה", speakerName: "Speaker 2"), segment(text: "שלמה הגיע"), segment(text: "מחר ב-2")]
+        let saved = record(startedAt: 100, segments: lines)
+        try store.save(saved)
+        for (query, order) in [("שלמה מחר", [1, 2, 0]), ("2", [2])] {
+            let ids = order.map { lines[$0].id }
+            #expect(store.search(query).first?.preview == lines[order[0]].text)
+            #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: saved, query: query) == ids.first)
+            #expect(TranscriptHistoryStore.matchingSegmentIDs(in: saved, query: query) == ids)
+        }
+    }
+
+    @Test("a standalone word leads the preview and jumps ahead of longer and prefixed words")
+    func historyNamesPreferStandaloneWord() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let lines = ["וְהרופא הגיע", "הרופאה הגיעה", "הָרוֹפֵא חזר", "הרופא כאן"].map { segment(text: $0) }
+        let saved = record(startedAt: 100, segments: lines)
+        try store.save(saved, updateSearchCaches: false)
+        for _ in 0..<2 {
+            #expect(store.search("הרופא").first?.preview == lines[2].text)
+        }
+        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: saved, query: "הרופא") == lines[2].id)
+        let jumps = TranscriptHistoryStore.matchingSegmentIDs(in: saved, query: "הרופא")
+        #expect(jumps == [lines[2].id, lines[3].id, lines[0].id, lines[1].id])
+    }
+
+    @Test("only a complete line with the typed words gets first rank")
+    func historyNamesRankByBestLine() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        func save(_ at: Double, _ lines: String...) throws -> UUID {
+            let saved = record(startedAt: at, segments: lines.map { segment(text: $0) })
+            try store.save(saved, updateSearchCaches: false)
+            return saved.id
+        }
+        let exact = try save(100, "מחר הרופא")
+        let prefixed = try save(200, "והרופא מחר")
+        let longer = try save(300, "הרופאה מחר")
+        let split = try save(400, "הרופא", "מחר")
+        let mixed = try save(500, "הרופא", "רופא מחר")
+        for _ in 0..<2 {
+            let hits = store.search("הרופא מחר")
+            #expect(hits.map(\.id) == [exact, mixed, split, longer, prefixed])
+            #expect(hits.first(where: { $0.id == mixed })?.preview == "רופא מחר")
+        }
+        let name = try save(600, "שלמה")
+        let attached = try save(700, "מחכים לשלמה")
+        #expect(store.search("שלמה").map(\.id) == [attached, name])
+        let separate = try save(800, "医院")
+        let joined = try save(900, "明天去医院")
+        #expect(store.search("医院").map(\.id) == [joined, separate])
+    }
+
+    @Test("typed words on separate lines outrank newer variants without changing the best preview")
+    func historyNamesRankSplitBeforeVariants() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let exact = record(startedAt: 100, segments: [segment(text: "הרופא שלמה")])
+        let split = record(startedAt: 200, segments: [segment(text: "שלמה"), segment(text: "הרופא")])
+        let mixed = record(startedAt: 86_500, segments: [segment(text: "הרופא"), segment(text: "שלמה רופא")])
+        let variant = record(startedAt: 172_900, segments: [segment(text: "למה רופא")])
+        let prefixed = record(startedAt: 173_000, segments: [segment(text: "והרופא שלמה")])
+        let expected = [exact, mixed, split, prefixed, variant]
+        for saved in expected { try store.save(saved, updateSearchCaches: false) }
+
+        let query = "שלמה הרופא"
+        for _ in 0..<2 {
+            let hits = store.search(query)
+            #expect(hits.map(\.id) == expected.map(\.id))
+            #expect(hits.first(where: { $0.id == mixed.id })?.preview == "שלמה רופא")
+            let days = HistoryDays.grouped(hits, now: 173_100, preservingOrder: true) { _ in 0 }
+            #expect(days.flatMap(\.sessions).map(\.id) == expected.map(\.id))
+        }
+        #expect(TranscriptHistoryStore.matchingSegmentIDs(in: mixed, query: query) == [mixed.segments[1].id])
+        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: mixed, query: query) == mixed.segments[1].id)
+    }
+
+    @Test("a three-letter word still leads an attached prefix and a stripped stem stays whole")
+    func historyNamesKeepShortWordFirst() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let plain = record(startedAt: 100, segments: [segment(text: "שלם")])
+        let attached = record(startedAt: 200, segments: [segment(text: "ושלם")])
+        let both = record(startedAt: 300, segments: [segment(text: "ושלם"), segment(text: "שלם")])
+        for saved in [plain, attached, both] { try store.save(saved) }
+        let hits = store.search("שלם")
+        #expect(hits.map(\.id) == [both.id, plain.id, attached.id])
+        #expect(hits.first?.preview == "שלם")
+        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: both, query: "שלם") == both.segments[1].id)
+        #expect(!TranscriptHistoryStore.SearchWord("ושלם").found(in: "בשלם"))
+    }
+
+    @Test("typed words rank ahead of a bare stem on the first search and with cached search text")
+    func searchRanksTypedNamesFirst() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let older = record(startedAt: 100, segments: [segment(text: "שלמה הגיע")])
+        let newer = record(startedAt: 86_500, segments: [segment(text: "הגיע שלמה")])
+        let fallback = record(startedAt: 86_600, segments: [segment(text: "למה הגיע?")])
+        for saved in [older, newer, fallback] { try store.save(saved, updateSearchCaches: false) }
+
+        for _ in 0..<2 {
+            let hits = store.search("שלמה הגיע")
+            #expect(hits.map(\.id) == [newer.id, older.id, fallback.id])
+            let days = HistoryDays.grouped(hits, now: 86_700, preservingOrder: true) { _ in 0 }
+            #expect(days.flatMap(\.sessions).map(\.id) == hits.map(\.id))
+            #expect(Set(days.map(\.id)).count == 3)
+        }
+    }
+
     @Test("a word finds its plural and its 'of' form, and a plural finds the word, though the ending changes")
     func searchFindsNumberForms() throws {
         let dir = makeTempDirectory()

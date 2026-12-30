@@ -242,14 +242,14 @@ object DiagnosticsReport {
 
     /**
      * Android's thermal status in the iPhone's words: its "fair" is
-     * Android's light, "serious" moderate to severe, and "critical"
+     * Android's light and moderate, "serious" severe, and "critical"
      * everything past that.
      */
     fun temperature(status: Int?): String = when (status) {
         null -> "—"
         0 -> tr("רגיל", "Normal")
-        1 -> tr("מתחמם", "Warm")
-        2, 3 -> tr("חם · הכתוביות מאטות", "Hot · captions are slowing down")
+        1, 2 -> tr("מתחמם", "Warm")
+        3 -> tr("חם · הכתוביות מאטות", "Hot · captions are slowing down")
         4, 5, 6 -> tr("חם מאוד · הכתוביות מאטות מאוד", "Very hot · captions are slowing a lot")
         else -> tr("לא ידוע", "Unknown")
     }

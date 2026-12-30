@@ -5,7 +5,8 @@
 The easiest way to get Ozen is the free
 [App Store download](https://apps.apple.com/app/id6821325968). It needs no
 computer or weekly renewal. If you use the App Store copy, update it
-there. The App Store and GitHub versions can differ.
+there. The [reader switch](getting-started.md#when-someone-reads-the-captions-aloud)
+is included in App Store version 0.4.1.
 
 Use this guide to try a build published on GitHub. You can install it from
 Linux without a Mac. On **iPadOS 26 or later** and **iOS 26 or later**, follow

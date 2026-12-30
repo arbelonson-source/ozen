@@ -140,6 +140,8 @@ data class CaptionScreenState(
     val earlier: EarlierLines? = null,
     /** Running low while the microphone is on; see `BatteryAdvisor`. */
     val battery: BatteryWarning? = null,
+    val batteryAnnouncement: UUID? = null,
+    val announceBattery: Boolean = false,
     /** The screen stays on through a long quiet on a charger; see `ScreenAwakePolicy`. */
     val onCharger: Boolean = false,
     /** The sound alert the banner shows while its time lasts; see `CaptionPipeline.currentBannerSoundAlert`. */
@@ -623,8 +625,26 @@ object CaptionState {
         if (state.value.onCharger != on) state.value = state.value.copy(onCharger = on)
     }
 
-    fun battery(warning: BatteryWarning?) {
-        state.value = state.value.copy(battery = warning)
+    fun battery(warning: BatteryWarning?, announce: Boolean = true) {
+        val current = state.value
+        if (!announce && current.battery == warning) return
+        // Several readings can arrive before the first frame. Only a fresh threshold
+        // starts an announcement, and a quiet update can carry it within that band.
+        val id = when {
+            warning == null -> null
+            announce -> UUID.randomUUID()
+            warning.javaClass == current.battery?.javaClass -> current.batteryAnnouncement
+            else -> null
+        }
+        state.value = current.copy(
+            battery = warning,
+            batteryAnnouncement = id,
+            announceBattery = id != null && (announce || current.announceBattery),
+        )
+    }
+
+    fun batteryBannerShown(id: UUID) {
+        state.update { if (it.batteryAnnouncement == id) it.copy(announceBattery = false) else it }
     }
 
     fun recentConversation(summary: TranscriptSessionSummary?) {

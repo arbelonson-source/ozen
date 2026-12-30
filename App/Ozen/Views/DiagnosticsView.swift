@@ -12,6 +12,7 @@ struct DiagnosticsView: View {
     /// Read once, and again after a mark: reading waits for the file.
     @State private var journalLines: [String] = []
     @State private var hasMarkedLines = false
+    @State private var deleteFailed = false
     @State private var problemClips: [URL] = []
     /// Use the report's disk checks for the on-screen rows too. Checking
     /// the tokenizer reads and parses its whole file.
@@ -137,7 +138,7 @@ struct DiagnosticsView: View {
                 }
                 if hasMarkedLines {
                     Button(role: .destructive) {
-                        viewModel.deleteMarkedCaptionLines()
+                        deleteFailed = !viewModel.deleteMarkedCaptionLines()
                         reloadJournal()
                         refreshReport()
                     } label: {
@@ -188,6 +189,11 @@ struct DiagnosticsView: View {
                 DiagnosticsRow(tr("אפליקציה", "App"), SettingsView.versionString)
                 DiagnosticsRow(tr("ההתקנה תקפה עד", "Install valid until"), Self.installExpiryText)
             }
+        }
+        .alert(tr("המחיקה נכשלה", "Deletion failed"), isPresented: $deleteFailed) {
+            Button(tr("סגירה", "Close"), role: .cancel) {}
+        } message: {
+            Text(tr("מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.", "What wasn’t deleted is still saved on the phone. You can try again."))
         }
         .task {
             reloadJournal()

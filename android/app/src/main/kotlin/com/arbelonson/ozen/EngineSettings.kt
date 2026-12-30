@@ -150,8 +150,8 @@ class EngineSettings(
 
     suspend fun saveCloudKey(draft: String): Boolean {
         return withContext(NonCancellable) {
-            val key = draft.trim()
-            if (key.isEmpty() || !cloudSoundAcknowledged()) return@withContext false
+            val key = CloudKeyCheck.cleanedKey(draft) ?: return@withContext false
+            if (!cloudSoundAcknowledged()) return@withContext false
             val service = provider
             var generation = 0
             credentialWork.withLock {
@@ -397,7 +397,7 @@ class EngineSettings(
     ): Boolean {
         val stored = storeHomeComputerEntries(addressDraft, pairingCodeDraft, target)
         onStored(stored)
-        val keyKept = cloudKeyDraft.isBlank() || saveCloudKey(cloudKeyDraft)
+        val keyKept = CloudKeyCheck.cleanedKey(cloudKeyDraft) == null || saveCloudKey(cloudKeyDraft)
         onKeyKept(keyKept)
         return keyKept && stored.addressKept && stored.codeKept
     }

@@ -46,6 +46,8 @@ class StoppedCaptionsNotice {
 
         /** Something other than a call has the microphone. */
         data object OtherAppHasMicrophone : Cause()
+        data object SoundAlertsPausedByAnotherApp : Cause()
+        data object SoundAlertsStoppedAfterCall : Cause()
 
         /** Sound alerts are on, but the classifier keeps failing. */
         data object SoundAlertsNotWorking : Cause()
@@ -179,7 +181,7 @@ class StoppedCaptionsNotice {
         toldCause = cause
         shownAction = action(cause)
         realerted = false
-        val new = if (cause == Cause.OtherAppHasMicrophone || isSoundAlertsDown(cause)) {
+        val new = if (isDelayed(cause)) {
             postedAsSchedule = true
             postedContent = null
             val delay = if (isSoundAlertsDown(cause)) soundAlertsDelayLeft(now) else OTHER_APP_DELAY_SECONDS
@@ -202,7 +204,8 @@ class StoppedCaptionsNotice {
      */
     private fun sameStop(a: Cause, b: Cause): Boolean = if (isDelayed(a) || isDelayed(b)) a == b else true
 
-    private fun isDelayed(cause: Cause) = cause == Cause.OtherAppHasMicrophone || isSoundAlertsDown(cause)
+    private fun isDelayed(cause: Cause) =
+        cause == Cause.OtherAppHasMicrophone || cause == Cause.SoundAlertsPausedByAnotherApp || isSoundAlertsDown(cause)
 
     private fun isSoundAlertsDown(cause: Cause) = cause == Cause.SoundAlertsNotWorking || cause == Cause.SoundAlertsMicrophoneSilent
 
@@ -371,8 +374,9 @@ class StoppedCaptionsNotice {
                 // A failure during the call is retried once the call gives the
                 // microphone back, so what matters is only whether it did.
                 if (!(phase.isListening || phase.failure != null || soundsOnlyChosen)) return null
-                if (callEndedDuringInterruption) return Cause.CallEnded
-                return if (interruptedByCall) null else Cause.OtherAppHasMicrophone
+                if (callEndedDuringInterruption) return if (soundsOnlyChosen) Cause.SoundAlertsStoppedAfterCall else Cause.CallEnded
+                if (interruptedByCall) return null
+                return if (soundsOnlyChosen) Cause.SoundAlertsPausedByAnotherApp else Cause.OtherAppHasMicrophone
             }
             if (soundsOnlyStopped) return Cause.SoundAlertsStopped
             val failure = phase.failure
@@ -386,7 +390,8 @@ class StoppedCaptionsNotice {
         internal fun content(cause: Cause): AlertNotificationContent = AlertNotificationContent(
             identifier = IDENTIFIER,
             title = when (cause) {
-                Cause.SoundAlertsStopped -> soundAlertsStoppedTitle()
+                Cause.SoundAlertsStopped, Cause.SoundAlertsStoppedAfterCall -> soundAlertsStoppedTitle()
+                Cause.SoundAlertsPausedByAnotherApp -> tr("ההתראות על צלילים מושהות", "Sound alerts paused")
                 Cause.SoundAlertsNotWorking, Cause.SoundAlertsMicrophoneSilent -> soundAlertsNotWorkingTitle()
                 Cause.OtherAppHasMicrophone -> tr("הכתוביות מושהות", "Captions paused")
                 else -> tr("הכתוביות נעצרו", "Captions stopped")
@@ -439,6 +444,14 @@ class StoppedCaptionsNotice {
         private fun body(cause: Cause): String = when (cause) {
             Cause.SoundAlertsNotWorking -> soundAlertsNotWorkingDetail()
             Cause.SoundAlertsMicrophoneSilent -> soundAlertsMicrophoneSilentDetail()
+            Cause.SoundAlertsPausedByAnotherApp -> tr(
+                "אפליקציה אחרת משתמשת במיקרופון. פתחו את אוזן כדי לחדש את ההתראות על צלילים.",
+                "Another app is using the microphone. Open Ozen to resume sound alerts.",
+            )
+            Cause.SoundAlertsStoppedAfterCall -> tr(
+                "ההתראות על צלילים לא חזרו אחרי השיחה. פתחו את אוזן כדי להמשיך.",
+                "Sound alerts didn’t resume after the call. Open Ozen to continue.",
+            )
             Cause.OtherAppHasMicrophone -> tr(
                 "אפליקציה אחרת משתמשת במיקרופון, ולכן הכתוביות וההתראות על צלילים מושהות. פתחו את אוזן כדי להחזיר אותן.",
                 "Another app is using the microphone, so captions and sound alerts are paused. Open Ozen to bring them back.",

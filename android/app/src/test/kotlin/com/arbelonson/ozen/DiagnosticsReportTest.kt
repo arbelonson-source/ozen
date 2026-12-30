@@ -242,7 +242,7 @@ class DiagnosticsReportTest {
     fun `the phone's heat, battery and memory read as on the iPhone, in her language`() {
         Localization.withLanguage(UILanguage.English) {
             assertEquals(
-                listOf("—", "Normal", "Warm", "Hot · captions are slowing down", "Hot · captions are slowing down", "Very hot · captions are slowing a lot", "Very hot · captions are slowing a lot", "Unknown"),
+                listOf("—", "Normal", "Warm", "Warm", "Hot · captions are slowing down","Very hot · captions are slowing a lot", "Very hot · captions are slowing a lot", "Unknown"),
                 listOf(null, 0, 1, 2, 3, 4, 6, -1).map(DiagnosticsReport::temperature),
             )
             assertEquals("54%", DiagnosticsReport.battery(54, charging = false))

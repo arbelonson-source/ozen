@@ -35,6 +35,11 @@ page and sends it to the phone on connection. Linux setup uses the Git
 description when available. A copy without version information shows
 `dev`. Build 129 has no version line on the pairing page.
 
+**After build 130**, Linux setup can also read the version from the name
+of a release’s **Source code** folder. Keep the `ozen-X.Y.Z` folder name
+until setup finishes. A Git checkout or a supplied `server/VERSION` file
+takes precedence. Renaming the folder can change the version shown.
+
 ## Running it on Windows
 
 Use Windows 10 or 11 with the NVIDIA driver and a GTX 16-series or
@@ -191,6 +196,11 @@ that to zero, with no change on real speech. It skipped 210 of 225
 recordings of household sounds and noise. Without it, the
 full model wrote "toda raba" (thank you) on 139 of them. `--speech-gate 0`
 turns it off.
+
+The optional `--enhance-mix` setting is off by default. To try it, the
+server needs `onnxruntime` in its Python environment and a compatible
+GTCRN model. Setup does not download that model. Supply its path with
+`--enhance-model` or put `gtcrn_simple.onnx` beside `ozen_server.py`.
 
 The phone's names list goes to the model twice, as a prompt and as
 hotwords, and each copy is limited to about 100 tokens (two dozen names or

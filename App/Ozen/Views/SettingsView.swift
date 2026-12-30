@@ -34,7 +34,6 @@ struct SettingsView: View {
     /// screen is off" switch can't do anything until they're allowed.
     @State private var notificationsBlocked = false
     @State private var notificationReach: NotificationReach?
-    @State private var testNotificationSent = false
     /// iOS has Live Activities for Ozen switched off, so the lock screen
     /// captions switch can't show anything until they're allowed.
     @State private var lockScreenBlocked = false
@@ -981,7 +980,7 @@ struct SettingsView: View {
     }
 
     private var hasUnsavedCloudKey: Bool {
-        !cloudKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        CloudKeyCheck.cleanedKey(cloudKeyDraft) != nil
     }
 
     /// A key pasted but not saved with Return or the button can't be kept
@@ -1024,8 +1023,7 @@ struct SettingsView: View {
     }
 
     private func saveCloudKey() -> Bool {
-        let key = cloudKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return false }
+        guard let key = CloudKeyCheck.cleanedKey(cloudKeyDraft) else { return false }
         let saved = CloudKeyStore.save(key, for: viewModel.settings.cloudProvider)
         cloudKeySaveFailed = !saved
         guard saved else { return false }
@@ -1207,33 +1205,6 @@ struct SettingsView: View {
 
     // MARK: - Alerts
 
-    /// Sends a sample alert to the lock screen, so whoever sets the phone
-    /// up sees for themselves that alerts get through. It goes out once the
-    /// phone is locked, however long that takes (`LockScreenTest`); locking
-    /// also puts the button back, ready to try again.
-    private var testNotificationButton: some View {
-        Button {
-            Task {
-                guard await AlertNotifier.shared.requestAuthorization() else {
-                    notificationsBlocked = true
-                    return
-                }
-                AlertNotifier.shared.armLockScreenTest()
-                testNotificationSent = true
-                Announcement.post(tr("ההתראה נשלחה. נעלו את הטלפון, והיא תגיע תוך 10 שניות", "Sent. Lock the phone, and it will arrive within 10 seconds"))
-            }
-        } label: {
-            if testNotificationSent {
-                Label(tr("ההתראה נשלחה. נעלו את הטלפון, והיא תגיע תוך 10 שניות", "Sent. Lock the phone, and it will arrive within 10 seconds"), systemImage: "checkmark")
-            } else {
-                Label(tr("בדיקה שהתראה מגיעה כשהטלפון נעול", "Test that an alert arrives when the phone is locked"), systemImage: "bell.and.waves.left.and.right")
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { testNotificationSent = false }
-        }
-    }
-
     private var alertsSection: some View {
         Section {
             NavigationLink {
@@ -1281,7 +1252,7 @@ struct SettingsView: View {
                 Label(tr("התראה בטלפון כשהמסך כבוי", "Alert on phone when the screen is off"), systemImage: "iphone.radiowaves.left.and.right")
             }
             if viewModel.notifyWhenInBackground && !notificationsBlocked {
-                testNotificationButton
+                LockScreenTestButton(onDenied: { notificationsBlocked = true })
             }
             if viewModel.notifyWhenInBackground && notificationsBlocked {
                 VStack(alignment: .leading, spacing: 8) {
@@ -1291,11 +1262,12 @@ struct SettingsView: View {
                     openNotificationSettingsButton
                 }
             }
-            if viewModel.notifyWhenInBackground && !notificationsBlocked && notificationReach == .quiet {
+            if viewModel.notifyWhenInBackground, !notificationsBlocked, let notificationReach, notificationReach.limitedDelivery {
+                let warning = AwayAlertsNotice.detail(for: notificationReach)
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(NotificationReachText.quiet, systemImage: "bell.badge.slash")
+                    Label(warning, systemImage: "bell.badge.slash")
                         .foregroundStyle(.readable(.orange))
-                        .announcing(NotificationReachText.quiet, whenTurningTrue: notificationReach == .quiet, alsoWhenFirstShown: true)
+                        .announcingEachChange(of: warning, alsoWhenFirstShown: true)
                     openNotificationSettingsButton
                 }
             }

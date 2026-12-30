@@ -19,7 +19,7 @@ extension StoppedCaptionsNotice {
 
     public static func action(for cause: Cause) -> Action {
         switch cause {
-        case .callEnded, .otherAppHasMicrophone: return .openToContinue
+        case .callEnded, .otherAppHasMicrophone, .soundAlertsPausedByAnotherApp, .soundAlertsStoppedAfterCall: return .openToContinue
         case .soundAlertsNotWorking: return .nothingToDo
         case .soundAlertsMicrophoneSilent: return .checkMicrophone
         case .soundAlertsStopped: return .turnSoundAlertsOn

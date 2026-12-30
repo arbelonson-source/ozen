@@ -134,6 +134,8 @@ public final class CaptionPipeline {
     /// downloaded, took over. Lasts until captions are next started with
     /// the chosen settings; the saved choice itself is never changed.
     public private(set) var isCoveringForCloud = false
+    /// The phone model whose last load ended the app. Remote retries can still use another backup.
+    public var heldBackupVariant: String?
     /// Why the phone's model took over, while it covers: a refused home
     /// server pairing code needs someone to re-enter it, an unreachable
     /// server doesn't.
@@ -1872,6 +1874,12 @@ public final class CaptionPipeline {
     /// A pattern of the phone's own is still playing (without the tail
     /// the classifier may still report it for).
     public var isBuzzing: Bool { (buzzingFrom..<buzzingUntil).contains(now()) }
+
+    /// iOS decides whether a notification vibrates. Guard only phone labels
+    /// for one classifier window without reserving a foreground buzz.
+    public func ignoreNotificationRing() {
+        soundPolicy.ignoreNotificationRing(at: now(), for: Self.soundReportDelaySeconds)
+    }
 
     /// Stops taking a buzz for a sound while the phone vibrates for an
     /// alert, and for a moment after, since the classifier reports what it
@@ -4272,13 +4280,18 @@ public final class CaptionPipeline {
         return engine
     }
 
+    private func backupReady(_ settings: AppSettings, on engine: any TranscriptionEngine) async -> Bool {
+        guard settings.whisperModelVariant != heldBackupVariant else { return false }
+        return await engine.pendingDownloadMegabytes() == nil
+    }
+
     /// Whether the phone's own model is already installed to take over from
     /// the cloud (see `CloudCover`); never while it is the one covering.
     private func phoneModelCanCover(run: UUID) async -> Bool {
         guard runID == run, let settings = activeSettings, settings.engine == .cloud, !isCoveringForCloud else { return false }
         var onPhone = settings
         onPhone.engine = .whisperKit
-        if await probeEngine(for: onPhone).pendingDownloadMegabytes() == nil { return runID == run }
+        if await backupReady(onPhone, on: probeEngine(for: onPhone)) { return runID == run }
         guard runID == run, !settings.homeServerAddress.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         var home = settings
         home.engine = .homeServer
@@ -4427,14 +4440,14 @@ public final class CaptionPipeline {
         guard case .failed(let before) = phase, before == failure else { return }
         var settings = settings
         let engine = cachedEngine(for: settings)
-        var needsDownload = await engine.pendingDownloadMegabytes() != nil
+        var needsDownload = !(await backupReady(settings, on: engine))
         guard case .failed(let current) = phase, current == failure else { return }
         if needsDownload {
             let home = await homeComputerCover(replacing: settings, after: failure, chosen: activeSettings)
             guard case .failed(let still) = phase, still == failure else { return }
             // The phone's model may have finished downloading during the
             // check, whatever it answered: it keeps its place first.
-            let phoneReady = await engine.pendingDownloadMegabytes() == nil
+            let phoneReady = await backupReady(settings, on: engine)
             guard case .failed(let last) = phase, last == failure else { return }
             if phoneReady {
                 needsDownload = false
@@ -6129,7 +6142,7 @@ public final class CaptionPipeline {
     private func coverWithReadyBackup(after failure: PipelineFailure) async -> Bool {
         guard let chosen = activeSettings, chosen.engine == .homeServer,
               let onPhone = CloudCover.phoneSettings(replacing: chosen, after: failure),
-              await probeEngine(for: onPhone).pendingDownloadMegabytes() == nil,
+              await backupReady(onPhone, on: probeEngine(for: onPhone)),
               !Task.isCancelled, !systemInterrupted, !isRecordingVoice, !isTranscribingRecording,
               case .failed(let still) = phase, still == failure
         else { return false }

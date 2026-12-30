@@ -72,6 +72,20 @@ class EngineSettingsKeyCheckTest {
     }
 
     @Test
+    fun `a cleaned key receives its check result and a marks-only draft on close leaves it alone`() = runBlocking<Unit> {
+        val expected = "Test+9/_-.=~:Z"
+        assertTrue(save("\u2067 \tTest+9/\u200F_-\u061C.=\u202A~:Z\u202C \n\u2069"))
+        val service = settings.current.value.cloudProvider
+        assertTrue(http.calls.single().request == service.keyCheckRequest(expected))
+        http.answer(0, 401)
+        assertEquals(CloudKeyCheck.Rejected, engineSettings.cloudKeyCheck.value)
+        assertTrue(engineSettings.saveUnsavedEntries("\u200E \u2066\u2069\u200F", "", ""))
+        assertTrue(keys.read(service) == expected)
+        assertEquals(1, http.calls.size)
+        assertEquals(CloudKeyCheck.Rejected, engineSettings.cloudKeyCheck.value)
+    }
+
+    @Test
     fun `an unreachable service leaves the key saved`() = runBlocking<Unit> {
         assertTrue(save("dg-key"))
         http.calls[0].reply.completeExceptionally(IOException("offline"))

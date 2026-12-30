@@ -1,9 +1,11 @@
 @echo off
+setlocal DisableDelayedExpansion
 net session >nul 2>&1
 if errorlevel 1 (
-    powershell -NoProfile -Command "try { Start-Process -Verb RunAs -FilePath '%~f0' } catch { exit 1 }"
+    set "OZEN_SETUP_PATH=%~f0"
+    powershell -NoProfile -Command "try { Start-Process -Verb RunAs -FilePath $env:OZEN_SETUP_PATH -ErrorAction Stop } catch { exit 1 }"
     if errorlevel 1 (
-        echo Ozen needs Windows' permission to set up. Run this file again and click Yes when Windows asks.
+        echo Ozen needs administrator permission to set up. Check that the file came from Ozen's release page before trying again.
         pause
     )
     exit /b
@@ -15,7 +17,7 @@ set "OZEN_RELEASE_TAG="
 set "OZEN_ZIP_SHA256="
 set "OZEN_LOG=%USERPROFILE%\Ozen\setup.log"
 if defined OZEN_SETUP_LOG set "OZEN_LOG=%OZEN_SETUP_LOG%"
-echo Everything is also saved in %OZEN_LOG%
+echo Everything is also saved in "%OZEN_LOG%"
 echo.
 echo Downloading the setup files...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
@@ -36,7 +38,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "& (Join-Path $d 'setup-windows.ps1')"
 if errorlevel 1 (
     echo.
-    echo Setting up did not finish. Please send the file %OZEN_LOG%
+    echo Setting up did not finish. Please send the file "%OZEN_LOG%"
     echo to whoever gave you Ozen. A photo of this window helps too.
     pause
 )

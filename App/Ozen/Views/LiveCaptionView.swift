@@ -370,8 +370,8 @@ struct LiveCaptionView: View {
         // Each new battery warning, a critical one after a low one too: the
         // banner only buzzed, and a reader who can't see it missed that the
         // phone may shut down.
-        .onChange(of: battery.notice?.id) { _, id in
-            guard id != nil, let warning = battery.notice?.warning else { return }
+        .onChange(of: battery.warningCount) { _, _ in
+            guard let warning = battery.notice?.warning else { return }
             let text = NSAttributedString(string: BatteryBanner.spoken(warning), attributes: [.accessibilitySpeechQueueAnnouncement: true])
             UIAccessibility.post(notification: .announcement, argument: text)
         }
@@ -683,7 +683,7 @@ struct LiveCaptionView: View {
         // Only a warning arriving: plugging in, closing the banner or
         // stopping captions took it away with the same buzz, read as
         // something new gone wrong.
-        .sensoryFeedback(.warning, trigger: battery.notice?.id) { _, id in id != nil }
+        .sensoryFeedback(.warning, trigger: battery.warningCount) { _, _ in battery.notice != nil }
         .sensoryFeedback(.selection, trigger: fontSizeTrigger)
         .onChange(of: scenePhase, initial: true) { _, phase in
             // Inactive is Control Center pulled down, a call banner, or the
@@ -1396,11 +1396,9 @@ struct LiveCaptionView: View {
         .background(theme.chrome.opacity(theme.cardFill), in: RoundedRectangle(cornerRadius: 14))
     }
 
-    private var modelLoadCrashOption: (running: WhisperModelOption, lighter: WhisperModelOption)? {
-        guard let lighter = viewModel.modelLoadCrashOffer.flatMap({ WhisperModelCatalog.option(for: $0) }),
-              let running = WhisperModelCatalog.option(for: viewModel.settings.whisperModelVariant)
-        else { return nil }
-        return (running, lighter)
+    private var modelLoadCrashOption: (running: WhisperModelOption, lighter: WhisperModelOption?)? {
+        guard let running = viewModel.visibleModelLoadCrash.flatMap({ WhisperModelCatalog.option(for: $0) }) else { return nil }
+        return (running, viewModel.modelLoadCrashOffer.flatMap { WhisperModelCatalog.option(for: $0) })
     }
 
     private var modelFitTitle: String {
@@ -1411,7 +1409,7 @@ struct LiveCaptionView: View {
     /// newest, for the screen reader: said from here, because the card
     /// moves when the first line comes and a long list builds it anew.
     private var offerCard: OfferCardAnnouncer.Card? {
-        if let crash = modelLoadCrashOption { return .init(id: "crash \(crash.lighter.variant)", title: modelLoadCrashTitle) }
+        if let crash = modelLoadCrashOption { return .init(id: "crash \(crash.lighter?.variant ?? crash.running.variant)", title: modelLoadCrashTitle) }
         return modelFitOption.map { .init(id: "late \($0.variant)", title: modelFitTitle) }
     }
 
@@ -1422,7 +1420,7 @@ struct LiveCaptionView: View {
     /// iOS ended the app last time while it set up the model in use, most
     /// likely for lack of memory: captions wait here instead of loading it
     /// again by themselves.
-    private func modelLoadCrashCard(running: WhisperModelOption, lighter: WhisperModelOption) -> some View {
+    private func modelLoadCrashCard(running: WhisperModelOption, lighter: WhisperModelOption?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "memorychip")
@@ -1432,23 +1430,27 @@ struct LiveCaptionView: View {
                     Text(modelLoadCrashTitle)
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
-                    Text(tr("ייתכן שאין בטלפון הזה מספיק זיכרון בשביל המודל ״\u{2068}%1\u{2069}״. המודל ״\u{2068}%2\u{2069}״ (%3) קל יותר.", "This phone may not have enough memory for %1. %2 (%3) is lighter.", args: ["\(running.displayName)", "\(lighter.displayName)", "\(lighter.sizeLabel)"]))
-                        .font(.subheadline)
+                    if let lighter {
+                        Text(tr("ייתכן שאין בטלפון הזה מספיק זיכרון בשביל המודל ״\u{2068}%1\u{2069}״. המודל ״\u{2068}%2\u{2069}״ (%3) קל יותר.", "This phone may not have enough memory for %1. %2 (%3) is lighter.", args: ["\(running.displayName)", "\(lighter.displayName)", "\(lighter.sizeLabel)"]))
+                            .font(.subheadline)
+                    }
                 }
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
             }
             HStack(spacing: 12) {
-                Button {
-                    Task { await viewModel.acceptModelLoadCrashOffer() }
-                } label: {
-                    Text(tr("החלפה", "Switch"))
-                        .font(.body.weight(.semibold))
-                        .frame(minWidth: 44, minHeight: 44)
+                if lighter != nil {
+                    Button {
+                        Task { await viewModel.acceptModelLoadCrashOffer() }
+                    } label: {
+                        Text(tr("החלפה", "Switch"))
+                            .font(.body.weight(.semibold))
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityIdentifier("modelLoadCrashSwitch")
                 }
-                .accessibilityIdentifier("modelLoadCrashSwitch")
                 Button {
-                    Task { await viewModel.start() }
+                    Task { await viewModel.retryCrashedModel(running.variant) }
                 } label: {
                     Text(tr("נסו שוב", "Try again"))
                         .font(.body)

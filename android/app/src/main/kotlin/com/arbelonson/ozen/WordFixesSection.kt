@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -48,6 +49,7 @@ import com.arbelonson.ozen.ui.TonalButton
 
 @Composable
 internal fun WordFixesSection(fixes: List<WordFix>, onChange: ((List<WordFix>) -> List<WordFix>) -> Unit) {
+    val context = LocalContext.current
     var heard by rememberSaveable { mutableStateOf("") }
     var written by rememberSaveable { mutableStateOf("") }
     val list = rememberLazyListState()
@@ -59,10 +61,16 @@ internal fun WordFixesSection(fixes: List<WordFix>, onChange: ((List<WordFix>) -
     WordFixField(tr("מה שייכתב", "Written"), written, { written = it }, ImeAction.Done, invalid = refusal == WordFixes.Refusal.SameWord)
     TonalButton(tr("הוספת תיקון", "Add fix"), onClick = {
         val fix = WordFix(heard, written)
-        val watched = WatchedEdit<WordFix>(refusedWhen = { WordFixes.refusal(fix, it) == WordFixes.Refusal.Full }) { WordFixes.addingIfRoom(fix, it) }
+        val entry = WordFixes.normalized(listOf(fix)).firstOrNull() ?: return@TonalButton
+        var isNew = false
+        val watched = WatchedEdit<WordFix>(refusedWhen = { WordFixes.refusal(fix, it) == WordFixes.Refusal.Full }) {
+            isNew = entry !in it
+            WordFixes.addingIfRoom(fix, it)
+        }
         onChange(watched::apply)
+        if (watched.accepted == true && isNew) ScreenReader.said(context, tr("התיקון נוסף", "Fix added"))
         if (watched.accepted != false) {
-            reveal = WordFixes.normalized(listOf(fix)).firstOrNull()
+            reveal = entry
             heard = ""
             written = ""
         }

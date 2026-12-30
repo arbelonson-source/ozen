@@ -1,7 +1,5 @@
 package com.arbelonson.ozen
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -379,7 +377,7 @@ private fun CaptionLineRow(
     val open = tr("פתיחת השיחה כולה, לשיתוף או לחיפוש", "Open the whole conversation, to share or search")
     val problem = tr("הכתוביות לא טובות? לסמן בעיה", "Captions not good? Mark a problem")
     val context = LocalContext.current
-    val copyLine = { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(copy, line.copied)) }
+    val copyLine = { context.copySensitiveText(copy, line.copied) }
     val openExternal = rememberOpenExternal()
     var menu by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxWidth().onHold { menu = true }) {
@@ -553,8 +551,8 @@ private fun LineMarks(line: CaptionLine, display: DisplayPreferences, look: Capt
 }
 
 @Composable
-internal fun UnsureMark(fontSize: Double, colour: Color) {
-    CaptionMarks(fontSize, unsure = colour)
+internal fun UnsureMark(fontSize: Double, colour: Color, star: (@Composable (Modifier) -> Unit)? = null) {
+    CaptionMarks(fontSize, star = star, unsure = colour)
 }
 
 @Composable

@@ -4,19 +4,25 @@ import com.arbelonson.ozen.core.BatteryAdvisor
 import com.arbelonson.ozen.core.BatteryWarning
 
 class BatteryWatch(
-    private val show: (BatteryWarning?) -> Unit,
+    private val show: (BatteryWarning?, Boolean) -> Unit,
     private val warned: (BatteryWarning) -> Unit,
     private val withdraw: () -> Unit = {},
 ) {
     private val advisor = BatteryAdvisor()
     private var listening = false
     private var pluggedIn = false
+    private var dismissed = false
+
+    fun dismiss() {
+        dismissed = true
+        show(null, false)
+    }
 
     fun listeningChanged(now: Boolean): Boolean {
         if (now == listening) return false
         listening = now
         if (!now) {
-            show(null)
+            show(null, false)
             withdraw()
         }
         return now
@@ -27,9 +33,9 @@ class BatteryWatch(
         this.pluggedIn = pluggedIn
         listeningChanged(listening)
         if (!listening) return
-        if (pluggedIn) show(null)
-        val warning = advisor.update(level, pluggedIn) ?: return
-        show(warning)
-        warned(warning)
+        val warning = advisor.update(level, pluggedIn)
+        if (warning != null) dismissed = false
+        show(if (dismissed) null else advisor.current, warning != null)
+        warning?.let(warned)
     }
 }

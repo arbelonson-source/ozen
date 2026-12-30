@@ -105,10 +105,36 @@ def lan_address():
         probe.close()
 
 
-def phone_address(address):
+def address_parts(address):
+    # Check before urlsplit strips tabs and newlines or reads the first
+    # part of a bare IPv6 address as a complete host.
+    if re.search(r"[\s@%]", address) or address.count("://") > 1:
+        return None
+    try:
+        if "://" not in address and not address.startswith("[") and address.count(":") > 1:
+            address = f"[{ipaddress.IPv6Address(address)}]"
+        parts = urllib.parse.urlsplit(address if "://" in address else "//" + address)
+        if not parts.hostname or parts.scheme not in ("", "ws", "wss"):
+            return None
+        if parts.port == 0 or parts.netloc.endswith(":") or parts.hostname.isdecimal():
+            return None
+        # A mistyped scheme such as http//host isn't a computer named http.
+        if not parts.scheme and parts.path not in ("", "/"):
+            return None
+    except ValueError:
+        return None
+    return parts
+
+
+def phone_address(address, port=SERVER_PORT):
     if address.lower().startswith("https://"):
         return "wss://" + address[len("https://"):]
-    return address
+    parts = address_parts(address)
+    if not parts or parts.scheme == "wss":
+        return address
+    if parts.port is None and (parts.scheme == "ws" or port != SERVER_PORT) and is_private_host(parts.hostname):
+        parts = parts._replace(netloc=f"{parts.netloc}:{port}")
+    return parts.geturl().removeprefix("//")
 
 
 def home_link(address, folder, port=TLS_PORT):
@@ -117,14 +143,10 @@ def home_link(address, folder, port=TLS_PORT):
     and so does everything when the server's encrypted port is off (0)."""
     if not port:
         return address, None
-    scheme, separator, rest = address.partition("://")
-    if not separator:
-        scheme, rest = "ws", address
-    if scheme.lower() != "ws":
+    parts = address_parts(address)
+    if not parts or parts.scheme == "wss" or not is_private_host(parts.hostname):
         return address, None
-    host = urllib.parse.urlsplit("//" + rest).hostname or ""
-    if not is_private_host(host):
-        return address, None
+    host = parts.hostname
     cert_path, _ = lan_tls.ensure_certificate(folder)
     shown = f"[{host}]" if ":" in host else host
     return f"wss://{shown}:{port}", lan_tls.certificate_pin(cert_path)
@@ -151,12 +173,10 @@ class PairingInstructions:
 
 
 def pairing_instructions(address, pin):
-    try:
-        host = urllib.parse.urlsplit(address if "://" in address else "//" + address).hostname
-    except ValueError:
-        host = None
-    if not host or "@" in address or "%" in address:
+    parts = address_parts(address)
+    if not parts:
         return PairingInstructions("Ozen cannot pair with this address.", "Check the computer address and make a new QR code.")
+    host = parts.hostname
     private = is_private_host(host)
     encrypted = address.lower().startswith("wss://")
     if not encrypted and not private:
@@ -194,7 +214,7 @@ def main():
     p.add_argument("--lan", action="store_true", help="use this computer's address on the home network")
     p.add_argument("--cert-dir", default=DEFAULT_CERT_DIR, help="the server's --cert-dir, where lan-cert.pem is kept")
     p.add_argument("--tls-port", type=int, default=TLS_PORT, help="the server's --tls-port; 0 when it is off")
-    p.add_argument("--port", type=int, default=SERVER_PORT, help="the server's --port, which a Tailscale Funnel reaches")
+    p.add_argument("--port", type=int, default=SERVER_PORT, help="the server's --port for manual entry and Tailscale Funnel discovery")
     p.add_argument("--funnel-check", action="store_true",
                    help="only say, by the exit code, whether a Tailscale Funnel reaches --port (0 when one does)")
     args = p.parse_args()
@@ -210,7 +230,7 @@ def main():
                   "the home Wi-Fi only.", file=sys.stderr)
     if not address:
         sys.exit("Couldn't work out this computer's address; pass --address wss://... or --address 192.168.1.20")
-    address = phone_address(address)
+    address = phone_address(address, args.port)
     code = read_code(args.code_file)
     # Typed by hand, a home address can't carry the pin, and the computer's own
     # certificate is refused without it: the page shows the plain address,
@@ -246,7 +266,8 @@ def main():
 {privacy_note}<p>Ozen on this computer: <code>{html.escape(link_status.server_release())}</code></p>"""
     link_status.write_page(args.out, page, args.cert_dir)
     print(f"Pairing page: {args.out}")
-    print(f"Link: {link}")
+    if address_parts(address):
+        print(f"Link: {link}")
     if not args.no_open:
         webbrowser.open("file://" + os.path.abspath(args.out))
 

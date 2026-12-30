@@ -122,6 +122,7 @@ import com.arbelonson.ozen.core.SoundObservation
 import com.arbelonson.ozen.core.RecordingImport
 import com.arbelonson.ozen.core.SavedSpeaker
 import com.arbelonson.ozen.core.SpeakerProfile
+import com.arbelonson.ozen.ui.OzenColors
 import androidx.compose.ui.test.assertIsEnabled
 import java.io.File
 import java.io.IOException
@@ -871,6 +872,26 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun pastingOnlyDirectionMarksDoesNotAskForConsentOnDoneOrClose() {
+        val service = CloudProvider.Deepgram
+        app.settings.change { it.cloudSoundAcknowledged = emptySet() }
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
+        compose.onNodeWithText(service.displayName).performScrollTo().performClick()
+        val field = compose.onNodeWithText("Paste your " + service.displayName + " key here")
+        field.performScrollTo().performTextInput("\u2067 \u200F\u2069")
+        compose.onNodeWithText("Save key").assertDoesNotExist()
+        field.performImeAction()
+        compose.onNodeWithText("Send the audio to " + service.displayName + "?").assertDoesNotExist()
+        compose.onNodeWithText("Close").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Close").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("Send the audio to " + service.displayName + "?").assertDoesNotExist()
+        compose.onNodeWithText("The key wasn’t saved. Try again.").assertDoesNotExist()
+        assertTrue(app.settings.current.value.cloudSoundAcknowledged.isEmpty())
+        assertFalse(app.cloudKeys.hasKey(service))
+    }
+
+    @Test
     fun aKeyTypedForAServiceNeverAgreedToIsNotSavedWhenSettingsCloseAndNothingIsSent() {
         app.settings.change { it.cloudSoundAcknowledged = emptySet() }
         compose.onNodeWithText("Settings").performClick()
@@ -1132,10 +1153,10 @@ class SettingsScreenDeviceTest {
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("Computer address").performScrollTo().performTextInput("ws://10.0.2.2:9")
         keyboardAway()
-        assertReadableOnWhite("Pairing code saved on the phone")
+        assertReadableOnCard("Pairing code saved on the phone")
         compose.onNodeWithText("Test connection").performScrollTo().performClick()
         waitForNoAnswerFromTheComputer()
-        assertReadableOnWhite("No answer from the computer")
+        assertReadableOnCard("No answer from the computer")
     }
 
     private fun vocabularyField() =
@@ -1740,19 +1761,23 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText("Stage").assertExists()
             compose.onNodeWithText(DiagnosticsReport.stage(app.captions.pipeline.phase)).assertExists()
             val events = hasAnyAncestor(hasTestTag(DIAGNOSTICS_EVENTS))
-            val givenBack = compose.onAllNodes(hasText("audio given back", substring = true) and events).fetchSemanticsNodes().minOf { it.positionInRoot.y }
-            val taken = compose.onAllNodes(hasText("audio taken by a call or another app", substring = true) and events).fetchSemanticsNodes().minOf { it.positionInRoot.y }
-            assertTrue("the newest event is not at the top", givenBack < taken)
-            val calls = { compose.onAllNodes(hasText("audio taken by a call or another app", substring = true) and events).fetchSemanticsNodes().size }
-            val before = calls()
+            fun latest(text: String) = compose.onAllNodes(hasText(text, substring = true) and events)
+                .fetchSemanticsNodes().minOf { it.positionInRoot.y }
+            val givenBack = "audio given back"
+            val taken = "audio taken by a call or another app"
+            assertTrue("the newest event is not at the top", latest(givenBack) < latest(taken))
             compose.runOnUiThread { app.captions.pipeline.systemInterruptionChanged(true) }
-            compose.waitUntil(5_000) { calls() == before + 1 }
+            // The page refreshes every two seconds on the Compose clock.
+            compose.mainClock.advanceTimeBy(2_000)
+            // Adding a call can push an earlier one out of the twelve shown.
+            compose.waitUntil(5_000) { latest(taken) < latest(givenBack) }
             compose.runOnUiThread { app.captions.pipeline.systemInterruptionChanged(false) }
 
             compose.onNodeWithText("Copy report").performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Copied").fetchSemanticsNodes().isNotEmpty() }
             var copied = ""
             copied = copiedText().toString()
+            compose.runOnUiThread { assertSensitiveClipboard("Ozen diagnostics report") }
             assertTrue(copied, copied.startsWith("Ozen diagnostics\nphase: "))
             assertTrue(copied, copied.contains("home server: 192.168.1.20:8765 code saved: true"))
             val eventsInReport = copied.substringBefore("journal, previous runs included")
@@ -3062,11 +3087,16 @@ class SettingsScreenDeviceTest {
      */
     private fun keyboardAway() = hideKeyboardAndWait(compose, compose.activity.window)
 
-    private fun assertReadableOnWhite(text: String) {
+    private fun assertReadableOnCard(text: String) {
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText(text, substring = true).performScrollTo().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val colour = layouts.single().layoutInput.style.color
-        val ratio = ContrastRatio.ratio(Triple(colour.red.toDouble(), colour.green.toDouble(), colour.blue.toDouble()), colour.alpha.toDouble(), Triple(1.0, 1.0, 1.0))
+        val card = OzenColors.scheme(dark = false).surfaceContainer
+        val ratio = ContrastRatio.ratio(
+            Triple(colour.red.toDouble(), colour.green.toDouble(), colour.blue.toDouble()),
+            colour.alpha.toDouble(),
+            Triple(card.red.toDouble(), card.green.toDouble(), card.blue.toDouble()),
+        )
         assertTrue("$text: $ratio to 1", ratio >= 4.5)
     }
 

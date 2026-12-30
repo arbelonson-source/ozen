@@ -63,6 +63,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -80,6 +81,7 @@ import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixResult
 import com.arbelonson.ozen.core.WordFixes
 import com.arbelonson.ozen.core.deleteConversations
+import com.arbelonson.ozen.core.tr
 import java.io.File
 import java.io.IOException
 import java.time.Instant
@@ -302,6 +304,7 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithContentDescription("The dentist said Thursday", substring = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Contains what you searched for"))
 
+        waitFor("Next match (1 of 2)")
         val next = compose.onNodeWithText("Next match (1 of 2)").assertIsDisplayed()
         assertTrue(next.getUnclippedBoundsInRoot().top <= compose.onNodeWithText("Share").getUnclippedBoundsInRoot().top)
         next.performClick()
@@ -1010,9 +1013,11 @@ class HistoryScreenDeviceTest {
         val copy = row("bring 3 forms").fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Copy" }
         compose.runOnUiThread { copy.action() }
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("Numbers row test bring 3 forms") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
         row("at 10:30 on Sunday").performTouchInput { longClick() }
         compose.onNodeWithText("Copy").performClick()
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("Numbers row test at 10:30 on Sunday") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
     }
 
     @Test
@@ -1392,6 +1397,40 @@ class HistoryScreenDeviceTest {
     }
 
     @Test
+    fun aBlockedJournalKeepsHistoryAvailableUntilDeleteAllCanRetry() {
+        val work = File(app.cacheDir, "journal-retry-${UUID.randomUUID()}")
+        val journal = File(work, "journal.log")
+        val history = File(work, "history")
+        assertTrue(journal.mkdirs())
+        val session = compose.runOnIdle {
+            CaptionSession(
+                app, app.settings, app.homeServerCode, app.cloudKeys,
+                historyFolder = history, journalFile = journal, problemAudioFolder = File(work, "clips"),
+            )
+        }
+        try {
+            val now = System.currentTimeMillis() / 1_000.0
+            val record = TranscriptSessionRecord(
+                startedAt = now, endedAt = now, engine = TranscriptionEngineKind.HomeServer, modelVariant = null, inputName = null,
+                segments = listOf(SavedSegment(UUID.randomUUID(), "Before retry", null, null, now, true)),
+            )
+            TranscriptHistoryStore(history).save(record)
+            assertTrue(runCatching { session.savedConversations.deleteAll() }.exceptionOrNull() is IOException)
+            assertEquals(listOf(record.id), session.savedConversations.list().map { it.id })
+
+            assertTrue(journal.delete())
+            val readable = SessionJournal(journal)
+            readable.append("  line (1): marked", now)
+            session.savedConversations.deleteAll()
+            assertTrue(session.savedConversations.list().isEmpty())
+            assertFalse(readable.entries().any { it.text.contains("  line (1): marked") })
+        } finally {
+            compose.runOnIdle { session.close() }
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
     fun deleteAllReportsABlockedProblemClipAndCanRetryWithoutSavedConversations() {
         fun confirmDeleteAll() {
             compose.onNodeWithText("Delete all").assertIsEnabled().performClick()
@@ -1728,6 +1767,85 @@ class HistoryScreenDeviceTest {
     // the phone's body size, a quarter of that. The iPhone draws it at seven
     // tenths of the caption size, never below the body size.
     @Test
+    fun starringAnUncertainEnglishLineKeepsItsLargeWordsInPlace() =
+        checkUncertainStar("Meet me at the entrance after the train arrives", "en")
+
+    @Test
+    fun starringAnUncertainHebrewLineKeepsItsLargeWordsInPlace() =
+        checkUncertainStar("ניפגש ליד הכניסה אחרי שהרכבת תגיע", "he")
+
+    @Test
+    fun aSingleStarJumpKeepsItsFullLabelAndTargetAtLargeText() {
+        val target = "Meet me by the fountain"
+        val conversation = RacingConversation(*(List(16) { "Keep walking past the station" } + target).toTypedArray())
+        conversation.star(16)
+        showLargeConversation(conversation, "en")
+        val jump = compose.onNode(hasText(SearchMatches.starredTitle(0, 1, jumped = false)) and hasClickAction())
+        val bounds = jump.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(bounds.right - bounds.left >= 48.dp)
+        assertTrue(bounds.bottom - bounds.top >= 48.dp)
+        assertFalse(shownLine(target))
+        jump.performClick()
+        compose.waitUntil(5_000) { shownLine(target) }
+        compose.onNode(hasText(SearchMatches.starredTitle(0, 1, jumped = true)) and hasClickAction()).assertIsDisplayed()
+    }
+
+    private fun showLargeConversation(conversation: RacingConversation, language: String) {
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.5f)) {
+                    ConversationScreen(
+                        conversation, conversation.id, query = "", marksUncertain = true, emphasizeNumbers = false,
+                        captionSize = DisplayPreferences.maximumFontSize, onClose = {}, languageCode = language,
+                    )
+                }
+            }
+        }
+        waitFor(tr("סיכום", "Summary"))
+    }
+
+    private fun checkUncertainStar(words: String, language: String) {
+        showLargeConversation(RacingConversation(words, confidence = 0.05f), language)
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(spokenLine(words))
+        val text = compose.onNode(
+            hasText(words, substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
+            useUnmergedTree = true,
+        )
+        fun wrapping(): Pair<Int, List<Int>> {
+            val results = mutableListOf<TextLayoutResult>()
+            text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            val layout = results.single()
+            assertTrue(layout.lineCount > 1)
+            return layout.layoutInput.constraints.maxWidth to (0 until layout.lineCount).map(layout::getLineStart)
+        }
+        val before = text.getUnclippedBoundsInRoot()
+        val breaks = wrapping()
+        val mark = tr("סימון כחשובה", "Mark as important")
+        val remove = tr("הסרת הסימון", "Remove the star")
+        val unsure = compose.onNodeWithContentDescription(tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim(), useUnmergedTree = true)
+        val star = compose.onNodeWithContentDescription(tr("מסומנת כחשובה. ", "Marked as important. ").trim(), useUnmergedTree = true)
+        unsure.assertExists()
+        star.assertDoesNotExist()
+        for ((action, next) in listOf(mark to remove, remove to mark)) {
+            val toggle = lineNode(words).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == action }
+            compose.runOnUiThread { toggle.action() }
+            compose.waitUntil(5_000) { lineNode(words).fetchSemanticsNode().config[SemanticsActions.CustomActions].any { it.label == next } }
+            val after = text.getUnclippedBoundsInRoot()
+            assertEquals(before.left, after.left)
+            assertEquals(before.right, after.right)
+            assertEquals(before.top, after.top)
+            assertEquals(before.bottom, after.bottom)
+            assertEquals(breaks, wrapping())
+            unsure.assertExists()
+            if (action == mark) {
+                assertTrue(star.getUnclippedBoundsInRoot().bottom < unsure.getUnclippedBoundsInRoot().top)
+            } else {
+                star.assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test
     fun aSavedLineGrowsWithTheCaptionSizeInItsConversationAndInStarredLines() {
         val said = "Size test please bring the blue folder"
         val startedAt = System.currentTimeMillis() / 1_000.0 - 60
@@ -2015,9 +2133,11 @@ class HistoryScreenDeviceTest {
         older.performTouchInput { longClick() }
         compose.onNodeWithText("Copy").performClick()
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("Starred list test call the pharmacy") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
         val copy = newer.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Copy" }
         compose.runOnUiThread { copy.action() }
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("Starred list test two pills after dinner") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
 
         newer.performClick()
         compose.waitUntil(5_000) { shownLine("Marked as important. Starred list test two pills after dinner") }
@@ -2358,7 +2478,11 @@ class HistoryScreenDeviceTest {
     // it is saved. Stars, names and fixes are kept here; each reading that
     // comes back, and each check of whether it is still being captioned,
     // is counted.
-    private class RacingConversation(vararg said: String, private val current: Boolean = false) : SavedConversations {
+    private class RacingConversation(
+        vararg said: String,
+        private val current: Boolean = false,
+        private val confidence: Float? = null,
+    ) : SavedConversations {
         class Hold {
             val begun = CountDownLatch(1)
             val gate = CountDownLatch(1)
@@ -2406,7 +2530,9 @@ class HistoryScreenDeviceTest {
                     engine = TranscriptionEngineKind.HomeServer,
                     modelVariant = "home server",
                     inputName = null,
-                    segments = lines.mapIndexed { index, line -> SavedSegment(line, texts.getValue(line), null, null, startedAt + index, true, isStarred = line in starred) },
+                    segments = lines.mapIndexed { index, line ->
+                        SavedSegment(line, texts.getValue(line), null, null, startedAt + index, true, isStarred = line in starred, confidence = confidence)
+                    },
                     title = title,
                 )
                 holdOn(nextRead.getAndSet(null))
@@ -2961,11 +3087,13 @@ class HistoryScreenDeviceTest {
         lineNode("תתקשרי למרפאה 050 123 4567").performTouchInput { longClick() }
         compose.onNodeWithText("Copy").performClick()
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("תתקשרי למרפאה 050 123 4567") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
 
         val address = compose.onNodeWithContentDescription("The address is 12 Herzl Street", substring = true).fetchSemanticsNode()
         val copy = address.config[SemanticsActions.CustomActions].single { it.label == "Copy" }
         compose.runOnUiThread { copy.action() }
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("The address is 12 Herzl Street") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
     }
 
     @Test
