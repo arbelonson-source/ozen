@@ -29,6 +29,7 @@ struct TypeToSpeakView: View {
     /// headset or hearing aid takes them, and the person across the table
     /// hears nothing.
     @State private var outputs: [SpeakingOutput] = []
+    @State private var speakerPending = false
     private var routeNotice: String? { SpeakingRoute.notice(outputs: outputs) }
     @FocusState private var focus: ReplyField?
     @State private var focusOnAppearance: ReplyField? = .draft
@@ -110,7 +111,10 @@ struct TypeToSpeakView: View {
             // isn't announced twice.
             .watchingMediaVolume(while: !showingBigText) { mediaVolume = $0 }
             .announcing(silentNotice ?? "", whenTurningTrue: silentNotice != nil)
-            .watchingSpeakingRoute(while: !showingBigText) { outputs = $0 }
+            .watchingSpeakingRoute(while: !showingBigText) {
+                outputs = $0
+                speakerPending = SpeakingOutputRoute.pendingChoice
+            }
             .onChange(of: routeNotice) { _, notice in
                 if let notice, !showingBigText { Announcement.post(notice) }
             }
@@ -210,10 +214,14 @@ struct TypeToSpeakView: View {
             }
 
             if let routeNotice {
-                SpeakingRouteNotice(notice: routeNotice) {
-                    let chosen = SpeakingOutputRoute.useSpeaker()
+                SpeakingRouteNotice(notice: routeNotice, pending: speakerPending) {
+                    if speakerPending {
+                        SpeakingOutputRoute.cancelPendingChoice()
+                    } else {
+                        SpeakingOutputRoute.useSpeaker { Announcement.post(SpeakingRoute.speakerChosenAnnouncement) }
+                    }
+                    speakerPending = SpeakingOutputRoute.pendingChoice
                     outputs = SpeakingOutputRoute.outputs()
-                    if chosen { Announcement.post(SpeakingRoute.speakerChosenAnnouncement) }
                 }
             }
 
