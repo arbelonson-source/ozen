@@ -124,9 +124,9 @@ struct HiddenReaderAudioTests {
     }
 
     @Test("Hebrew readbacks with a quiet room before the first word or a short pause stay hidden",
-          arguments: ["00.wav", "01.wav"])
+          arguments: ["00.wav", "01.wav"], [false, true])
     @MainActor
-    func hebrewReadback(_ filename: String) async throws {
+    func hebrewReadback(_ filename: String, withPartial: Bool) async throws {
         let audio = FakeAudioCapturer()
         let clock = TestClock()
         let embedder = try #require(CAMPlusPlusSpeakerEmbedder())
@@ -151,8 +151,16 @@ struct HiddenReaderAudioTests {
         // the single line on the second. Only the recognizer is simulated.
         let spans = filename == "00.wav" ? [0..<64_656, 70_864..<speech.count] : [0..<speech.count]
         for span in spans {
+            let id = UUID()
+            if withPartial {
+                pipeline.handle(token: TranscriptToken(
+                    utteranceID: id, text: "Dana is coming", isFinal: false, timestamp: clock.now,
+                    speechStartSample: span.lowerBound, speechEndSample: span.lowerBound + span.count / 2
+                ))
+                #expect(pipeline.segments.isEmpty)
+            }
             pipeline.handle(token: TranscriptToken(
-                utteranceID: UUID(), text: "Dana is coming tomorrow", isFinal: true, timestamp: clock.now,
+                utteranceID: id, text: "Dana is coming tomorrow", isFinal: true, timestamp: clock.now,
                 speechStartSample: span.lowerBound, speechEndSample: span.upperBound
             ))
         }
