@@ -1056,10 +1056,17 @@ public final class LiveCaptionViewModel {
     public var allowCellularModelDownload: Bool {
         get { settings.allowCellularModelDownload }
         set {
+            revokeCellularDownloads(from: settings.allowCellularModelDownload, to: newValue)
             settings.allowCellularModelDownload = newValue
             persist()
             Task { await pipeline.setAllowCellularModelDownload(newValue) }
         }
+    }
+
+    /// Only turning the switch off takes permission back from downloads
+    /// already going, one-off approvals included, as in the pipeline.
+    private func revokeCellularDownloads(from wasAllowed: Bool, to isAllowed: Bool) {
+        if wasAllowed, !isAllowed { modelStore.cellularPolicy.revoke() }
     }
 
     /// "Download now" while the model waits for Wi-Fi.
@@ -1536,8 +1543,9 @@ public final class LiveCaptionViewModel {
               )
         else { return }
         let allowCellular = settings.allowCellularModelDownload
+        let mark = store.cellularPolicy.mark
         Task { [weak self] in
-            _ = await self?.fetchModel(variant, allowCellular: allowCellular)
+            _ = await self?.fetchModel(variant, allowCellular: allowCellular, since: mark)
         }
     }
 
@@ -1566,10 +1574,10 @@ public final class LiveCaptionViewModel {
         failedModelDownloads.forget(variant)
     }
 
-    private func fetchModel(_ variant: String, allowCellular: Bool) async -> Bool {
+    private func fetchModel(_ variant: String, allowCellular: Bool, since mark: Int) async -> Bool {
         let run = failedModelDownloads.started(variant)
         do {
-            _ = try await modelStore.download(variant: variant, allowCellular: allowCellular) { _ in }
+            _ = try await modelStore.download(variant: variant, allowCellular: allowCellular, since: mark) { _ in }
             failedModelDownloads.ended(variant, run: run, error: nil)
             return true
         } catch {
@@ -1845,8 +1853,9 @@ public final class LiveCaptionViewModel {
     /// screen offers the other.
     private func downloadThenSwitch(to variant: String, request: Int) {
         let allowCellular = settings.allowCellularModelDownload
+        let mark = modelStore.cellularPolicy.mark
         languageModelDownload = Task { [weak self] in
-            let fetched = await self?.fetchModel(variant, allowCellular: allowCellular)
+            let fetched = await self?.fetchModel(variant, allowCellular: allowCellular, since: mark)
             guard fetched == true, let self, !Task.isCancelled,
                   self.deferredModel.take(request, current: self.settings.whisperModelVariant)
             else { return }
@@ -2195,9 +2204,10 @@ public final class LiveCaptionViewModel {
         backupModelProgress = 0
         backupModelVariant = variant
         let modelStore = modelStore
+        let mark = modelStore.cellularPolicy.mark
         Task {
             do {
-                try await modelStore.prepareBackup(variant: variant, allowCellular: allowCellular) { fraction in
+                try await modelStore.prepareBackup(variant: variant, allowCellular: allowCellular, since: mark) { fraction in
                     Task { @MainActor [weak self] in
                         guard let self, self.backupModelVariant == variant, let shown = self.backupModelProgress else { return }
                         // Whole percents only, all any row shows: the caption
@@ -3741,6 +3751,7 @@ public final class LiveCaptionViewModel {
     private func takeUp(_ held: AppSettings) {
         let before = settings
         settings = held
+        revokeCellularDownloads(from: before.allowCellularModelDownload, to: held.allowCellularModelDownload)
         preparePhone()
         refreshPreviewDemand()
         backgroundAlerts.isEnabled = settings.notifyWhenInBackground
