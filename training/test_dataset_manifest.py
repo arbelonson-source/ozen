@@ -60,6 +60,12 @@ class Manifest(unittest.TestCase):
         _, both = self.make([row(sound(2, 200)), row(shared)], [row(sound(5, 300)), row(shared, "same sound, other words")])
         self.assertEqual(both, [("a/read (train-0.parquet, clip 2)", "a/exam (test-0.parquet, clip 2)")])
 
+    def test_exam_scores_skipped_rows_but_training_does_not(self):
+        shared, excluded = sound(3, 400), sound(2, 200)
+        _, both = self.make([row(shared), row(excluded, skipped=True)],
+                            [row(excluded), row(shared, skipped=True)])
+        self.assertEqual(both, [("a/read (train-0.parquet, clip 1)", "a/exam (test-0.parquet, clip 2)")])
+
     def test_the_same_copies_give_the_same_file(self):
         rows = [row(sound(2, 200)), row(sound(3, 210))]
         self.assertEqual(json.dumps(self.make(rows, [row(sound(5, 300))])[0]), json.dumps(self.make(rows, [row(sound(5, 300))])[0]))

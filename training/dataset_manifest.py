@@ -4,10 +4,10 @@ also in the exam.
     python dataset_manifest.py [--hub hf] [--out manifest.json]
 
 For every set in datasets.json, from the copy download.py left: the revision,
-the files, how many clips training reads and how many it leaves out and why,
-and their hours. Leaves out the same clips as train_encoder.py. A recording
-that is in a training set and in the exam's is named, and the run fails: a
-model that has heard the questions scores better than it is.
+the files, clip counts, hours and reasons for exclusions. Training follows
+train_encoder.py. Every readable exam recording is checked against accepted
+training clips. The run fails on identical audio file bytes. Re-encoded
+copies can go undetected.
 
 Commit the file beside the model it describes. The same revisions give the
 same file, so a later run shows whether anything changed.
@@ -34,7 +34,7 @@ def why_left_out(row, words, seconds):
     return None
 
 
-def read_set(folder, pattern, words):
+def read_set(folder, pattern, words, *, training):
     files = sorted(glob.glob(os.path.join(folder, pattern)))
     if not files:
         raise SystemExit(f"nothing matches {pattern} in {folder}")
@@ -47,7 +47,10 @@ def read_set(folder, pattern, words):
                     seconds = sf.info(io.BytesIO(sound)).duration
                 except Exception:
                     seconds = None
-                reason = why_left_out(row, words, seconds)
+                if training:
+                    reason = why_left_out(row, words, seconds)
+                else:
+                    reason = "unreadable sound" if seconds is None else None
                 if reason:
                     left_out[reason] += 1
                     continue
@@ -72,9 +75,10 @@ def manifest(sets, hub, words):
     described, trained, held_out = [], {}, {}
     for item in sets:
         folder = snapshot(hub, item["repo"])
-        counts, sounds = read_set(folder, item["files"], words)
+        training = item["use"] == "train"
+        counts, sounds = read_set(folder, item["files"], words, training=training)
         described.append({**item, "revision": os.path.basename(folder), **counts})
-        (trained if item["use"] == "train" else held_out).update({sound: f"{item['repo']} ({place})" for sound, place in sounds.items()})
+        (trained if training else held_out).update({sound: f"{item['repo']} ({place})" for sound, place in sounds.items()})
     both = sorted((trained[sound], held_out[sound]) for sound in trained.keys() & held_out.keys())
     hours = sum(item["hours"] for item in described if item["use"] == "train")
     clips = sum(item["clips"] for item in described if item["use"] == "train")
