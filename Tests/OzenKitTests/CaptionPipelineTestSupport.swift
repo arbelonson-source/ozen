@@ -485,10 +485,14 @@ final class GatedEmbedder: SpeakerEmbedding, @unchecked Sendable {
 /// Scripted sound classifier: the test pushes observations by hand.
 final class FakeSoundDetector: SoundEventDetecting, @unchecked Sendable {
     private let lock = NSLock()
-    private var continuation: AsyncStream<SoundObservation>.Continuation?
+    private var continuation: AsyncStream<[SoundObservation]>.Continuation?
     private(set) var chunksSeen = 0
 
     func observations(audio: AsyncStream<[Float]>) -> AsyncStream<SoundObservation> {
+        readings(audio: audio, availability: { _ in }).individualObservations()
+    }
+
+    func readings(audio: AsyncStream<[Float]>, availability: @escaping @Sendable (Bool) -> Void) -> AsyncStream<[SoundObservation]> {
         AsyncStream { continuation in
             lock.withLock { self.continuation = continuation }
             Task {
@@ -501,7 +505,11 @@ final class FakeSoundDetector: SoundEventDetecting, @unchecked Sendable {
     }
 
     func push(_ observation: SoundObservation) {
-        lock.withLock { continuation }?.yield(observation)
+        pushReading([observation])
+    }
+
+    func pushReading(_ reading: [SoundObservation]) {
+        lock.withLock { continuation }?.yield(reading)
     }
 
     /// The classifier giving up on its own, mid-session.

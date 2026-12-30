@@ -1200,7 +1200,7 @@ public final class CaptionPipeline {
         let engineAudio = prepared ?? fan.outputs[0]
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
         let embedderAudio = watchingForSilence(fan.outputs[1], run: run)
-        let soundObservations = soundDetector.map { $0.observations(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
+        let soundObservations = soundDetector.map { $0.readings(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
 
         if !awaitsConnection { publishListening() }
 
@@ -1211,9 +1211,9 @@ public final class CaptionPipeline {
         if let soundObservations {
             stats.soundDetectionRunning = true
             soundTask = Task { [weak self] in
-                for await observation in soundObservations {
+                for await reading in soundObservations {
                     guard let self, self.runID == run else { return }
-                    self.handle(soundObservation: observation)
+                    self.handle(soundReading: reading)
                 }
                 // The classifier's stream can end on its own (the request
                 // failed); captions carry on, but diagnostics should say
@@ -1916,22 +1916,33 @@ public final class CaptionPipeline {
 
     private var readingSoundAlerts: [SoundAlert] = []
 
-    private func handle(soundObservation observation: SoundObservation) {
+    private func handle(soundReading reading: [SoundObservation]) {
+        var alerts = reading.compactMap { evaluate($0) }
+        // Only an independently confirmed siren can take a siren's place.
+        // Leave a simultaneous smoke alarm or other sound in its own slot.
+        if let air = alerts.firstIndex(where: { $0.event.identifier == "civil_defense_siren" }),
+           let ordinary = alerts[..<air].firstIndex(where: { SoundEventCatalog.alertKey(for: $0.event) == "siren" }) {
+            alerts.swapAt(ordinary, air)
+        }
+        for alert in alerts { present(alert) }
+    }
+
+    private func evaluate(_ observation: SoundObservation) -> SoundAlert? {
         // Judged by when the classifier produced the reading, not when it
         // got here, and dropped before the policy, so the phone's own buzz
         // doesn't start a cooldown that would hide a real ring right after.
         if (soundsIgnoredFrom..<soundsIgnoredUntil).contains(observation.timestamp),
            SoundEventCatalog.vibrationLookalikes.contains(observation.identifier) {
-            return
+            return nil
         }
         soundNearMisses.record(observation, alertConfidence: soundPolicy.requiredConfidence(for: observation.identifier))
-        guard let alert = soundPolicy.evaluate(observation) else { return }
+        return soundPolicy.evaluate(observation)
+    }
+
+    private func present(_ alert: SoundAlert) {
         soundAlerts.append(alert)
-        // A reading comes most important first, then surest: a later label
-        // of it as urgent as one already taken is still the less likely
-        // one, but only when it can be the same sound; another sound is its
-        // own alert, announced without taking the screen from the one
-        // above it.
+        // Announce only the preferred label for one sound. A different
+        // sound still gets its own cue without displacing the banner.
         if readingSoundAlerts.first?.timestamp != alert.timestamp { readingSoundAlerts = [] }
         let weakerInSameReading = readingSoundAlerts.contains {
             $0.event.importance >= alert.event.importance
@@ -5691,16 +5702,16 @@ public final class CaptionPipeline {
         soundsOnlySince = now()
         stats.soundDetectionRunning = true
         watchForSilentMicrophone(run: run)
-        let observations = soundDetector.observations(audio: whileSoundAlertsAreOn(fan.outputs[0], soundsRun: run), availability: soundAvailabilityReporter())
+        let readings = soundDetector.readings(audio: whileSoundAlertsAreOn(fan.outputs[0], soundsRun: run), availability: soundAvailabilityReporter())
         let token = soundDetectorToken
         audio.onCaptureLost = { [weak self] in
             guard let self, self.soundDetectorToken == token else { return }
             self.soundsOnlyCaptureLost(run: run)
         }
         soundTask = Task { [weak self] in
-            for await observation in observations {
+            for await reading in readings {
                 guard let self, self.runID == run else { return }
-                self.handle(soundObservation: observation)
+                self.handle(soundReading: reading)
             }
             // Stopped on purpose, the stop already said so; a task stopped
             // for a voice sample woke late enough to call the next one's
