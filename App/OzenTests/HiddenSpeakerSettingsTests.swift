@@ -18,6 +18,35 @@ struct HiddenSpeakerSettingsTests {
         return LiveCaptionViewModel(settingsStore: SettingsStore(fileURL: file), pipeline: pipeline)
     }
 
+    @Test("An unusable hidden voice warns that words can still appear until a matching recording is added")
+    func hiddenVoiceNeedsRecording() throws {
+        defer { try? FileManager.default.removeItem(at: file) }
+        var settings = AppSettings.default
+        // The test embedder produces three values. Two cannot match any incoming voice.
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0], hidden: true)]
+        try SettingsStore(fileURL: file).save(settings)
+        let model = openModel()
+        let screen = SettingsView(viewModel: model)
+        func speaker() throws -> SavedSpeaker {
+            try #require(SavedSpeaker.grouping(model.settings.speakerProfiles).first)
+        }
+        let warning = "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name."
+        try Localization.$override.withValue(.english) {
+            let original = try speaker()
+            try #require(original.isHidden)
+            #expect(screen.speakerRecordingNote(for: original) == warning)
+            model.setSpeakerHidden(false, named: "Reader")
+            let visible = try speaker()
+            #expect(!visible.isHidden)
+            #expect(screen.speakerRecordingNote(for: visible) != warning)
+            model.setSpeakerHidden(true, named: "Reader")
+            try #require(model.enroll(name: "Reader", samples: [Float](repeating: 0.25, count: 96_000)))
+            let updated = try speaker()
+            #expect(updated.isHidden)
+            #expect(screen.speakerRecordingNote(for: updated) == nil)
+        }
+    }
+
     @Test("Hiding starts off, covers every recording of just one speaker and survives reopening in both directions")
     func switchSurvivesReopening() throws {
         defer { try? FileManager.default.removeItem(at: file) }
@@ -101,6 +130,33 @@ struct HiddenSpeakerSettingsTests {
             if samples.first == 0.25 { return [1, 0, 0] }
             return gate.embed(samples: samples, sampleRate: sampleRate)
         }
+    }
+
+    @Test("Settings can reopen during an import without losing its result or adding a voice twice")
+    func importOutlivesSettings() async throws {
+        defer { try? FileManager.default.removeItem(at: file) }
+        let slow = SlowRecording()
+        let model = openModel(embedder: slow)
+        let url = file.deletingLastPathComponent().appendingPathComponent("Dana.wav")
+        let load: @Sendable (URL) -> [Float]? = { _ in [Float](repeating: 0.5, count: 96_000) }
+
+        #expect(!model.startRecordingImport([], load: load))
+        #expect(model.startRecordingImport([url], load: load))
+        #expect(model.importingRecordings)
+        #expect(await eventually { slow.gate.state.started })
+        #expect(!model.startRecordingImport([url], load: load))
+        slow.gate.letGo()
+        try #require(await eventually { !model.importingRecordings })
+        #expect(model.recordingImport?.added == ["Dana": 1])
+        #expect(!model.startRecordingImport([url], load: load))
+        #expect(model.settings.speakerProfiles.count == 1)
+
+        model.recordingImport = nil
+        let retry = model.startRecordingImport([url]) { _ in nil }
+        #expect(retry)
+        try #require(await eventually { !model.importingRecordings })
+        #expect(model.recordingImport?.unusable == ["Dana.wav"])
+        #expect(model.settings.speakerProfiles.count == 1)
     }
 
     enum Edit: CaseIterable, Sendable {
@@ -210,6 +266,32 @@ struct HiddenSpeakerSettingsTests {
         }
         Localization.$override.withValue(.hebrew) {
             #expect(message(reader, guest.name).hasSuffix("\n\nלא להציג בכתוביות את המילים של האדם הזה — כבוי"))
+        }
+    }
+
+    @Test("Deleting warns about returning captions only when the exact speaker is hidden across all recordings")
+    func removalExplainsWhenCaptionsMayReturn() {
+        let profiles = [
+            SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true),
+            SpeakerProfile(name: "Dana", embedding: [0, 1, 0], hidden: true),
+            SpeakerProfile(name: "Guest", embedding: [0, 0, 1]),
+            SpeakerProfile(name: "Reader", embedding: [1, 1, 0], hidden: true),
+            SpeakerProfile(name: "Dana", embedding: [0, 1, 1])
+        ]
+        func message(_ name: String) -> String {
+            SettingsView.speakerRemovalMessage(for: name, profiles: profiles)
+        }
+
+        Localization.$override.withValue(.english) {
+            let ordinary = "To be recognized by name again, their voice needs to be recorded again."
+            #expect(message("Reader") == "Ozen may caption this person again. To hide their words, record their voice again and turn on “Don't caption this person”.")
+            for name in ["Dana", "Guest", "reader", "Unknown"] {
+                #expect(message(name) == ordinary)
+            }
+        }
+        Localization.$override.withValue(.hebrew) {
+            #expect(message("Reader") == "המילים של האדם הזה עלולות להופיע שוב בכתוביות. כדי להסתיר אותן, צריך להקליט את הקול מחדש ולהפעיל את האפשרות ״לא להציג בכתוביות את המילים של האדם הזה״.")
+            #expect(message("Guest") == "כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.")
         }
     }
 

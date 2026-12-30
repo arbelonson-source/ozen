@@ -1253,6 +1253,27 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertLessThan(knob.frame.midX, width / 2, "settings direction: a switch sits on the right, so Settings is laid out left to right")
     }
 
+    func testShowCompletedVoiceImportOnOpeningSettings() {
+        let app = XCUIApplication()
+        continueAfterFailure = false
+        app.launchArguments = ["-uiTestScreenshots", "english", "-uiTestPaused", "-uiTestPendingVoiceImport"]
+        app.launch()
+        defer { app.terminate() }
+        let settings = app.buttons["settingsButton"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        tapBarButtonWhenReachable(app, settings, "voice import", opens: "settingsScreen")
+        let summary = app.alerts.staticTexts["Added: Dana"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 10))
+        app.alerts.buttons["OK"].tap()
+        XCTAssertTrue(summary.waitForNonExistence(timeout: 5))
+        barControl(app, named: "Close").tap()
+        XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForNonExistence(timeout: 10))
+        openSettings(app, "voice import acknowledged")
+        let button = scrollDownUntilVisible(app, identifier: "importRecordingsButton", maxSwipes: 30)
+        XCTAssertTrue(button.exists && button.isEnabled)
+        XCTAssertFalse(summary.exists)
+    }
+
     func testHideOnlyOneSavedSpeaker() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "galleryDark", "-uiTestWalk", "savedVoices"]

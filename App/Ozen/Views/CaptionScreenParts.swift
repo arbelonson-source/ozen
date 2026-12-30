@@ -250,6 +250,7 @@ struct NameSpeakerSheet: View {
                         // A filled field is read as its value alone, with no name.
                         .accessibilityLabel(tr("שם", "Name"))
                         .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
                         .focused($typing)
                         .submitLabel(.done)
                         .onSubmit { if canSave { askOrSave() } }

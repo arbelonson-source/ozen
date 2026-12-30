@@ -33,6 +33,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -143,10 +144,11 @@ class HiddenSpeakerSettingsDeviceTest {
         }
     }
 
-    private fun hide(name: String) = compose.onNodeWithTag("hideSpeaker:$name")
+    private fun hide(name: String, warning: String? = null) = compose.onNodeWithTag("hideSpeaker:$name")
         .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
-        .assert(hasContentDescription("\u2068$name\u2069 — Don't caption this person"))
+        .assert(hasContentDescription("\u2068$name\u2069 — Don't caption this person", substring = warning != null))
+        .also { if (warning != null) it.assert(hasContentDescription(warning, substring = true)) }
 
     @Test
     fun aRightToLeftNameStaysIntactWhenTheSwitchIsInEnglish() {
@@ -222,16 +224,28 @@ class HiddenSpeakerSettingsDeviceTest {
         save(
             profile("Dana", 0, 192).copy(hidden = true),
             profile("Dani", 1, 192),
-            SpeakerProfile(name = "Noa", embedding = FloatArray(512)),
+            SpeakerProfile(name = "Noa", embedding = FloatArray(512), hidden = true),
             SpeakerProfile(name = "Oren", embedding = FloatArray(512)),
             profile("Oren", 2, 192),
+            profile("Ari", 0, 192).copy(hidden = true),
+            profile("Ari", 1).copy(hidden = true),
         )
+        val warning = "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name."
         withSpeakers { _, _ ->
             hide("Dani").assertIsOff().assertIsNotEnabled()
-            hide("Noa").assertIsOff().assertIsNotEnabled()
             hide("Oren").assertIsOff().assertIsNotEnabled()
-            hide("Dana").assertIsOn().assertIsEnabled().performClick()
-            hide("Dana").assertIsOff().assertIsNotEnabled()
+            for (name in listOf("Dana", "Noa")) {
+                val note = compose.onNode(hasText(warning) and hasAnyAncestor(hasTestTag("savedSpeaker:$name")), useUnmergedTree = true)
+                note.performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText(warning).assertDoesNotExist()
+                hide(name, warning).assertIsOn().assertIsEnabled().assertHasClickAction().performClick()
+                hide(name).assertIsOff().assertIsNotEnabled().assert(!hasContentDescription(warning, substring = true))
+                note.assertDoesNotExist()
+            }
+            hide("Ari").assertIsOn().assertIsEnabled().assert(!hasContentDescription(warning, substring = true))
+            compose.onNodeWithText(warning, useUnmergedTree = true).assertDoesNotExist()
+            hide("Ari").performClick()
+            hide("Ari").assertIsOff().assertIsEnabled()
         }
         assertTrue(settings().current.value.speakerProfiles.none { it.hidden })
     }

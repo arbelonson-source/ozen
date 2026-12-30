@@ -185,6 +185,9 @@ enum ScreenshotFixtures {
             viewModel.display.theme = .light
         case .english:
             viewModel.setAppLanguage(.english)
+            if ProcessInfo.processInfo.arguments.contains("-uiTestPendingVoiceImport") {
+                viewModel.recordingImport = RecordingImport.Result(added: ["Dana": 1])
+            }
         case .arabic:
             viewModel.setAppLanguage(.arabic)
         case .amharicBigCaptions, .hindiBigCaptions:

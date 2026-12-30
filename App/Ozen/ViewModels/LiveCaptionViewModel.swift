@@ -3026,6 +3026,25 @@ public final class LiveCaptionViewModel {
         return saveRecording(name: name, embedding: embedding, original: original) != nil
     }
 
+    // The file picker can finish after Settings closes. Keep the work and
+    // its result with the session until Settings shows the summary.
+    private(set) var importingRecordings = false
+    var recordingImport: RecordingImport.Result?
+
+    @discardableResult
+    func startRecordingImport(
+        _ urls: [URL],
+        load: @escaping @Sendable (URL) -> [Float]? = { AudioFileSamples.load($0) }
+    ) -> Bool {
+        guard !urls.isEmpty, !importingRecordings, recordingImport == nil else { return false }
+        importingRecordings = true
+        Task {
+            recordingImport = await enroll(recordings: urls, load: load)
+            importingRecordings = false
+        }
+        return true
+    }
+
     /// Voice memos opened from Files: each recording becomes one more voice
     /// print for the person its file is named after ("Savta 2.m4a" goes to
     /// Savta). Separate prints per recording, not one average: a voice
