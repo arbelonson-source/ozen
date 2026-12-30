@@ -384,7 +384,11 @@ public final class LiveCaptionViewModel {
 
     /// Production wiring: real microphone, real engines, MFCC embedder,
     /// Apple's sound classifier, history under Application Support.
-    public convenience init(settingsStore: SettingsStore, openingChoiceFile: URL? = nil) {
+    public convenience init(
+        settingsStore: SettingsStore,
+        openingChoiceFile: URL? = nil,
+        synthesizer: (any SpeechSynthesizing)? = nil
+    ) {
         // Made here, on the main thread, so it reads whether the app
         // started in the background (see InferencePlacementPlan).
         let backgroundState = AppBackgroundState.shared
@@ -440,7 +444,7 @@ public final class LiveCaptionViewModel {
             // thread while the app is trying to draw its first screen.
             loadKnownSoundIdentifiers: { SoundAnalysisDetector.knownIdentifiers() },
             audioManager: audio,
-            synthesizer: SpeechSynthesizer(),
+            synthesizer: synthesizer ?? SpeechSynthesizer(),
             postNotification: { AlertNotifier.shared.post($0) },
             withdrawNotification: { AlertNotifier.shared.withdraw(identifier: $0) },
             scheduleNotification: { AlertNotifier.shared.schedule($0, after: $1) },
