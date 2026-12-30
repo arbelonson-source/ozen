@@ -572,6 +572,8 @@ struct CaptionPipelineAudioStallTests {
         for second in 1...8 {
             audio.push([Float](repeating: 0, count: 16_000))
             try #require(await eventually { pipeline.chunksArrived == second + 1 && ticks.sleepers == 1 })
+            // The capture counter advances before the watchdog processes the samples.
+            if second == 8 { try #require(await eventually { pipeline.microphoneIsSilent }) }
             ticks.releaseOldest()
             try #require(await eventually { ticks.sleepers == 1 || pipeline.phase.failure != nil })
             if second < 8 { try #require(pipeline.phase.isListening) }
