@@ -2135,7 +2135,12 @@ struct LiveCaptionView: View {
 
     private func failureReason(_ current: PhasePresentation) -> String {
         guard viewModel.phase.failure != nil, current.actionLabel == nil else { return "" }
-        return current.stateDetail ?? ""
+        return statusDetail(current) ?? ""
+    }
+
+    private func statusDetail(_ current: PhasePresentation) -> String? {
+        guard viewModel.phase.failure != nil, let detail = current.stateDetail else { return current.stateDetail }
+        return viewModel.stoppedCaptionCause?.includingSoundWarning(detail) ?? detail
     }
 
     /// Room for two lines of the button's words at the bar's largest text
@@ -2180,7 +2185,7 @@ struct LiveCaptionView: View {
     /// this holds only the detail.
     @ViewBuilder
     private func statusStateLine(_ current: PhasePresentation, color: Color) -> some View {
-        let detail = current.stateDetail
+        let detail = statusDetail(current)
         if current.actionLabel != nil || detail != nil {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if current.actionLabel != nil {

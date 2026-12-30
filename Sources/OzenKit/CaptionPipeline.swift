@@ -356,9 +356,10 @@ public final class CaptionPipeline {
         let stops = stopCount
         let revision = profileRevision
         Task {
+            guard stopCount == stops else { return }
             let settings = held.settings.map { updatingProfiles(in: $0, since: revision) }
             if held.kind == .start {
-                if phase == .idle || phase.failure != nil, stopCount == stops, let settings {
+                if phase == .idle || phase.failure != nil, let settings {
                     await start(settings: settings)
                 }
             } else {
@@ -2848,7 +2849,11 @@ public final class CaptionPipeline {
                 onPhaseChange?(phase)
             }
         } else if soundsOnlyChosen, !isListeningForSoundsOnly, soundsOnlyRetryTask == nil, !soundsOnlyOpening.contains(runID) {
-            Task { [weak self] in await self?.listenForSoundsOnly(retrying: true) }
+            let run = runID
+            Task { [weak self] in
+                guard let self, runID == run, soundsOnlyChosen else { return }
+                await listenForSoundsOnly(retrying: true)
+            }
         } else if case .failed(let failure) = phase, !isListeningForSoundsOnly, soundsOnlyRetryTask == nil,
                   retryToken != nil || homeServerRecheck != nil || cloudRecheck != nil || comesBackWithoutTimer(failure) {
             listenForSoundsMeanwhile(after: failure)
@@ -5609,7 +5614,7 @@ public final class CaptionPipeline {
             stopListeningForSounds()
         } else if (soundsOnlyChosen || soundsOnlyAskedDuringCall), !isListeningForSoundsOnly {
             Task { [weak self] in
-                guard let self, !systemInterrupted else { return }
+                guard let self, !systemInterrupted, !isListeningForSoundsOnly, !soundsOnlyOpening.contains(runID) else { return }
                 if soundsOnlyAskedDuringCall {
                     soundsOnlyAskedDuringCall = false
                     await listenForSoundsOnly(retrying: true)
@@ -5786,7 +5791,7 @@ public final class CaptionPipeline {
     /// For the night: captions stop and the speech model is let go, while
     /// the microphone and the sound classifier go on, so a smoke alarm is
     /// still heard and iOS has a smaller app to end when memory runs short.
-    /// From listening, paused or idle; not during a call or a voice sample.
+    /// A manual choice also stops a pending caption start or a failed attempt.
     /// Starting captions again (or stopping) ends it.
     /// `broughtBack`: the night choice coming back after iOS ended the app,
     /// not a tap. A microphone that will not open is then tried again like
@@ -5806,8 +5811,26 @@ public final class CaptionPipeline {
 
     private func openSoundsOnly(answering: Bool, retrying: Bool = false) async {
         guard !soundsOnlyOpening.contains(runID) else { return }
+        if answering {
+            guard !isRecordingVoice, soundDetector != nil, soundPolicy.preferences.isEnabled else { return }
+            if phase.isTransitioning || phase.failure != nil {
+                // Stop clears pending requests. Register this tap after retiring the caption run.
+                stop()
+            } else {
+                // Supersede even a caption start already queued by a finished file.
+                stopCount += 1
+                retryAfterTranscription = nil
+            }
+        }
         soundsOnlyAttempts = 0
-        if answering { soundsOnlyRequestPending = true }
+        if answering {
+            soundsOnlyRequestPending = true
+            // A recording already has the microphone. Keep it running when the person takes over.
+            if soundsOnlyChosen && isListeningForSoundsOnly && !systemInterrupted {
+                answerPendingSoundsOnlyRequest()
+                return
+            }
+        }
         await listenForSoundsOnly(retrying: retrying, asked: true)
     }
 
@@ -5853,21 +5876,23 @@ public final class CaptionPipeline {
         defer { if let at = soundsOnlyOpening.firstIndex(of: run) { soundsOnlyOpening.remove(at: at) } }
         var source = try? audio.startCapture()
         if source == nil {
-            guard await audio.requestPermission() == .granted else {
+            let permission = await audio.requestPermission()
+            guard runID == run, soundPolicy.preferences.isEnabled, !systemInterrupted, !isRecordingVoice else { return }
+            guard permission == .granted else {
                 soundsOnlyFailedToStart(run: run, retrying: retrying, permissionDenied: true)
                 return
             }
-            guard runID == run, soundPolicy.preferences.isEnabled else { return }
             let preferredInput = activeSettings?.preferredInputUID ?? audio.selectedInputUID
             let prepared = (try? await audio.prepareSession(preferredInputUID: preferredInput)) != nil
-            guard runID == run, soundPolicy.preferences.isEnabled else {
-                if prepared {
-                    if runID == run, phase == .paused { releaseAudioSession() } else { releaseSessionOfStoppedStart() }
-                }
+            guard runID == run, soundPolicy.preferences.isEnabled, !systemInterrupted, !isRecordingVoice else {
+                if runID == run { releaseAudioSession() } else { releaseSessionOfStoppedStart() }
                 return
             }
             guard prepared else {
+                // Selecting the microphone can throw after activation. A retry
+                // must prepare it again. Giving up already releases the session.
                 soundsOnlyFailedToStart(run: run, retrying: retrying)
+                if runID == run, !soundsOnlyStoppedByItself { releaseAudioSession() }
                 return
             }
             source = try? audio.startCapture()
@@ -6323,7 +6348,9 @@ public final class CaptionPipeline {
     /// voice sample being recorded still holds the session, so the release
     /// waits for its end.
     private func releaseSessionOfStoppedStart() {
-        if phase == .idle { releaseAudioSession() }
+        if phase == .idle || soundsOnlyRefused, !soundsOnlyShown, !isListeningForSoundsOnly {
+            releaseAudioSession()
+        }
     }
 
     /// The words of a line cut off mid-sentence (paused, stopped, the
