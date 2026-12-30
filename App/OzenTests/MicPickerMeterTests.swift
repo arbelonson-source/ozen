@@ -59,6 +59,69 @@ struct MicPickerMeterTests {
         #expect(previous.warning(ifCurrent: nil) == nil)
     }
 
+    private let headset = AudioInputDescriptor(uid: "headset", portName: "Headset", portType: .bluetooth)
+    private let phone = AudioInputDescriptor(uid: "phone", portName: "Phone", portType: .builtInMic)
+
+    private func check(_ attempt: MicPickerView.SwitchAttempt, _ selected: AudioInputDescriptor) -> MicPickerView.SwitchCheck? {
+        attempt.check(selected: selected, selectedUID: selected.uid, listening: true)
+    }
+
+    @Test func anImmediateMatchStillGetsCheckedAndThenForgetsTheTap() throws {
+        let start = ContinuousClock.now
+        var attempt = MicPickerView.SwitchAttempt()
+        attempt.tap(headset, now: start)
+        let match = try #require(check(attempt, headset))
+        #expect(match.message == nil)
+        #expect(attempt.settleAt == start + .seconds(2))
+        let early = attempt.settle(match, now: start + .seconds(1))
+        #expect(early == nil)
+        #expect(check(attempt, headset) == match)
+        let confirmed = attempt.settle(match, now: start + .seconds(2))
+        #expect(confirmed == nil)
+        #expect(check(attempt, phone) == nil)
+    }
+
+    @Test func tappingAgainWhileConnectingGivesTheNewAttemptTwoSeconds() throws {
+        let start = ContinuousClock.now
+        var attempt = MicPickerView.SwitchAttempt()
+        attempt.tap(headset, now: start)
+        let first = try #require(check(attempt, phone))
+        attempt.tap(headset, now: start + .seconds(1))
+        let second = try #require(check(attempt, phone))
+        #expect(first != second)
+        #expect(attempt.settleAt == start + .seconds(3))
+        let premature = attempt.settle(second, now: start + .seconds(2))
+        #expect(premature == nil)
+        let stale = attempt.settle(first, now: start + .seconds(3))
+        #expect(stale == nil)
+        let match = try #require(check(attempt, headset))
+        let confirmed = attempt.settle(match, now: start + .seconds(3))
+        #expect(confirmed == nil)
+        #expect(check(attempt, phone) == nil)
+    }
+
+    @Test func aReversedSwitchWarnsAtTimeoutAndALateSuccessNeedsANewTapToWarnAgain() throws {
+        let start = ContinuousClock.now
+        var attempt = MicPickerView.SwitchAttempt()
+        attempt.tap(headset, now: start)
+        let offered = try #require(check(attempt, headset))
+        let refused = try #require(check(attempt, phone))
+        #expect(offered != refused)
+        let warning = attempt.settle(refused, now: start + .seconds(2))
+        #expect(warning != nil)
+        #expect(warning == refused.message)
+        let late = try #require(check(attempt, headset))
+        let recovered = attempt.settle(late, now: start + .seconds(3))
+        #expect(recovered == nil)
+        #expect(check(attempt, phone) == nil)
+
+        attempt.tap(headset, now: start + .seconds(4))
+        let retry = try #require(check(attempt, phone))
+        #expect(refused.warning(ifCurrent: retry) == nil)
+        let retried = attempt.settle(retry, now: start + .seconds(6))
+        #expect(retried == warning)
+    }
+
     @Test func aQuietSignalKeepsTheWholeTickInsideTheLeadingEdge() {
         for rtl in [false, true] {
             #expect(LevelMeter.peakTickOffset(width: 200, peak: 0.001, rightToLeft: rtl) == 0)

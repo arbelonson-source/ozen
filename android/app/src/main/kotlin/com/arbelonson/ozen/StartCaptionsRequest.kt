@@ -39,22 +39,26 @@ object StartCaptionsRequest {
     }
 
     fun publishShortcut(context: Context) {
-        val label = tr("התחלת כתוביות", "Start captions")
-        val shortcut = ShortcutInfoCompat.Builder(context, SHORTCUT_ID)
-            .setShortLabel(label)
-            .setLongLabel(label)
-            .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
-            .setIntent(entryIntent(context))
-            .build()
         val app = context.applicationContext
+        val language = Localization.language
         shortcutWork.execute {
+            // The first translated label can still be loading when the activity opens.
+            val label = tr("התחלת כתוביות", "Start captions", language)
             shortcutChange.publishIfNeeded(
                 label,
                 present = { runCatching { ShortcutManagerCompat.getDynamicShortcuts(app).any { it.id == SHORTCUT_ID } }.getOrDefault(false) },
-                publish = { runCatching { ShortcutManagerCompat.setDynamicShortcuts(app, listOf(shortcut)) }.getOrDefault(false) },
+                publish = { runCatching { ShortcutManagerCompat.setDynamicShortcuts(app, listOf(shortcut(app, label))) }.getOrDefault(false) },
             )
         }
     }
+
+    private fun shortcut(app: Context, label: String) =
+        ShortcutInfoCompat.Builder(app, SHORTCUT_ID)
+            .setShortLabel(label)
+            .setLongLabel(label)
+            .setIcon(IconCompat.createWithResource(app, R.mipmap.ic_launcher))
+            .setIntent(entryIntent(app))
+            .build()
 
     fun refusedFreshRequest(action: String?, target: String?, newIntent: Boolean, recreated: Boolean, fromHistory: Boolean): Boolean =
         action == ACTION && target != ENTRY && !newIntent && !recreated && !fromHistory

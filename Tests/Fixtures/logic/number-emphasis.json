@@ -802,22 +802,20 @@
   {
    "kind": "emphasized",
    "input": "nimm 2,5 mg täglich",
+   "language": "de",
    "decimalComma": true,
    "expected": [
     "2,5 mg"
-   ],
-   "only": "kotlin",
-   "note": "decimalComma is an Android-only option"
+   ]
   },
   {
    "kind": "emphasized",
    "input": "fièvre 37,5 hier",
+   "language": "fr",
    "decimalComma": true,
    "expected": [
     "37,5"
-   ],
-   "only": "kotlin",
-   "note": "decimalComma is an Android-only option"
+   ]
   },
   {
    "kind": "emphasized",
@@ -827,6 +825,15 @@
     "5 mg"
    ]
   },
+   {"kind": "emphasized", "input": "10,5%", "language": "es", "decimalComma": true, "expected": ["10,5%"]},
+   {"kind": "emphasized", "input": "0,25 mg", "language": "pt-BR", "decimalComma": true, "expected": ["0,25 mg"]},
+   {"kind": "emphasized", "input": "0,5-1 мг", "language": "ru", "decimalComma": true, "expected": ["0,5-1 мг"]},
+   {"kind": "emphasized", "input": "2,5-3,5 мг", "language": "uk", "decimalComma": true, "expected": ["2,5-3,5 мг"]},
+   {"kind": "emphasized", "input": "1,234 mg", "language": "fr", "decimalComma": true, "expected": ["1,234 mg"]},
+   {"kind": "emphasized", "input": "1,2,3", "language": "de", "decimalComma": true, "expected": ["1", "2", "3"]},
+   {"kind": "emphasized", "input": "050-1234567,03-1234567", "language": "de", "decimalComma": true, "expected": ["050-1234567", "03-1234567"]},
+   {"kind": "emphasized", "input": "2,5, mg", "language": "de", "decimalComma": true, "expected": ["2,5"]},
+   {"kind": "emphasized", "input": "2,5 mg", "language": "en", "expected": ["2", "5 mg"]},
    {
     "kind": "emphasized",
     "input": "Take three pills at ten thirty",
@@ -910,6 +917,44 @@
     "language": "en",
     "expected": ["half past 3"]
    },
+   {"kind": "emphasized", "input": "Take two pills and a half.", "language": "en", "expected": ["two pills and a half"]},
+   {"kind": "emphasized", "input": "2 tablets and a half, then rest", "language": "en", "expected": ["2 tablets and a half"]},
+   {"kind": "emphasized", "input": "dos pastillas y media", "language": "es", "expected": ["dos pastillas y media"]},
+   {"kind": "emphasized", "input": "un comprimé et demi", "language": "fr", "expected": ["un comprimé et demi"]},
+   {"kind": "emphasized", "input": "dois comprimidos e meio", "language": "pt", "expected": ["dois comprimidos e meio"]},
+   {"kind": "emphasized", "input": "две таблетки с половиной", "language": "ru", "expected": ["две таблетки с половиной"]},
+   {"kind": "emphasized", "input": "дві таблетки з половиною", "language": "uk", "expected": ["дві таблетки з половиною"]},
+   {"kind": "emphasized", "input": "ثلاث حبات ونصف", "language": "ar", "expected": ["ثلاث حبات ونصف"]},
+   {"kind": "emphasized", "input": "Dos pastillas y media, luego 0,25 ml.", "language": "es-ES", "decimalComma": true, "expected": ["Dos pastillas y media", "0,25 ml"]},
+   {"kind": "emphasized", "input": "2,5 mg y media pastilla", "language": "es", "decimalComma": true, "expected": ["2,5 mg", "media pastilla"]},
+   {"kind": "emphasized", "input": "two pills\r\nand a half", "language": "en", "expected": ["two pills"]},
+   {"kind": "emphasized", "input": "two pills\u2028and a half", "language": "en", "expected": ["two pills"]},
+   {"kind": "emphasized", "input": "two pills\u00a0and a half", "language": "en", "expected": ["two pills\u00a0and a half"]},
+   {"kind": "emphasized", "input": "\"two pills and a half\"", "language": "en", "expected": ["two pills and a half"]},
+   {"kind": "emphasized", "input": "Take (“two pills and a half”), then rest", "language": "en", "expected": ["two pills and a half"]},
+   {"kind": "emphasized", "input": "«dos pastillas y media»\u00a0", "language": "es", "expected": ["dos pastillas y media"]},
+   {"kind": "emphasized", "input": "«un comprimé et demi\u202f».", "language": "fr", "expected": ["un comprimé et demi"]},
+   {"kind": "emphasized", "input": "\"two pills and a half\" sandwich", "language": "en", "expected": ["two pills"]},
+   {"kind": "emphasized", "input": "two pills and a half\u00a0cup", "language": "en", "expected": ["two pills", "half\u00a0cup"]},
+   {"kind": "emphasized", "input": "two pills and a half past six", "language": "en", "expected": ["two pills", "half past six"]},
+   {"kind": "emphasized", "input": "two pills and a half cup of water", "language": "en", "expected": ["two pills", "half cup"]},
+   {"kind": "emphasized", "input": "two pills and a half sandwich", "language": "en", "expected": ["two pills"]},
+   {"kind": "emphasized", "input": "two pills and half past six", "language": "en", "expected": ["two pills", "half past six"]},
+   {"kind": "emphasized", "input": "two pills and the third", "language": "en", "expected": ["two pills"]},
+   {"kind": "emphasized", "input": "two pills, and a half", "language": "en", "expected": ["two pills"]},
+   {"kind": "emphasized", "input": "two and a half pills and a half", "language": "en", "expected": ["two and a half pills"]},
+   {"kind": "emphasized", "input": "dos pastillas y media hora", "language": "es", "expected": ["dos pastillas", "media hora"]},
+   {"kind": "emphasized", "input": "ثلاث حبات ونصف كوب", "language": "ar", "expected": ["ثلاث حبات", "ونصف كوب"]},
+   {"kind": "emphasized", "input": "两片半", "language": "zh", "expected": ["两片半"]},
+   {"kind": "emphasized", "input": "两片半 ", "language": "zh", "expected": ["两片半"]},
+   {"kind": "emphasized", "input": "兩片半\u3000", "language": "zh", "expected": ["兩片半"]},
+   {"kind": "emphasized", "input": "吃「两片半」", "language": "zh", "expected": ["两片半"]},
+   {"kind": "emphasized", "input": "两片半\u00a0，休息", "language": "zh", "expected": ["两片半"]},
+   {"kind": "emphasized", "input": "“两片半小时后”", "language": "zh", "expected": ["两片", "半小时"]},
+   {"kind": "emphasized", "input": "吃一片半药", "language": "zh", "expected": ["一片半"]},
+   {"kind": "emphasized", "input": "半片", "language": "zh", "expected": ["半片"]},
+   {"kind": "listable", "input": "半片", "language": "zh", "expected": true},
+   {"kind": "emphasized", "input": "两片半小时后", "language": "zh", "expected": ["两片", "半小时"]},
    {"kind": "emphasized", "input": "Tome dos pastillas cada ocho horas", "language": "es", "expected": ["dos pastillas", "ocho horas"]},
    {"kind": "emphasized", "input": "Media pastilla por la noche", "language": "es", "expected": ["Media pastilla"]},
    {"kind": "emphasized", "input": "Tome la mitad de una pastilla", "language": "es", "expected": ["mitad de una pastilla"]},

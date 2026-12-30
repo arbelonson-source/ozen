@@ -71,9 +71,8 @@ class SessionJournal(
      * Takes out every kept line [shouldRemove] picks, whether still
      * buffered or on disk; the rest stay, in order.
      */
-    fun removeEntries(shouldRemove: (String) -> Boolean) {
+    fun removeEntries(shouldRemove: (String) -> Boolean): Boolean =
         remove { _, text -> shouldRemove(text) }
-    }
 
     /**
      * A deleted conversation takes the caption lines marked problems kept

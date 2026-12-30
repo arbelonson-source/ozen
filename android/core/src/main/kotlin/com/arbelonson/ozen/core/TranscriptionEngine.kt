@@ -171,6 +171,8 @@ data class EngineUnavailability(
     val downloadMegabytes: Int? = null,
     /** For `NotEnoughStorage`: how much more room has to be freed, when known. */
     val missingMegabytes: Int? = null,
+    /** The download lost its connection. Keep this reason if it then has to wait for Wi-Fi. */
+    val connectionLost: Boolean = false,
 ) : Exception() {
     enum class Kind(val rawValue: String) {
         PermissionDenied("permissionDenied"),

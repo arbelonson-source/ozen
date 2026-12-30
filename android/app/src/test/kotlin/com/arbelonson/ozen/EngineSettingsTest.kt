@@ -641,6 +641,29 @@ class EngineSettingsTest {
     }
 
     @Test
+    fun `a saved code that opens again while Settings stays open is shown as saved after Test connection`() = runBlocking<Unit> {
+        val file = File(folder, "reopened-code")
+        val pairing = checkNotNull(HomeServerPairing("wss://home.example.net", "code-one"))
+        assertTrue(HomeServerCodeStore(file, ReversingCipher(), settings).pair(pairing))
+        var opens = false
+        val flaky = object : CodeCipher by ReversingCipher() {
+            override fun open(sealed: ByteArray): ByteArray =
+                if (opens) ReversingCipher().open(sealed) else throw IOException("the key store did not answer")
+        }
+        val engine = EngineSettings(settings, keys, HomeServerCodeStore(file, flaky, settings), { HomeServerCheck.Connected(12) }, scope) {}
+        engine.loadKeyState()
+        assertTrue(engine.pairingCodeUnopened.value)
+        engine.testConnection("")
+        assertFalse(engine.pairingCodeHeld.value)
+        assertTrue(engine.pairingCodeUnopened.value, "a code that still won't open lost its Test connection")
+        opens = true
+        assertEquals(HomeServerCheck.Connected(12), engine.testConnection(""))
+        assertTrue(engine.pairingCodeHeld.value, "the code the test just used is not shown as saved")
+        assertFalse(engine.pairingCodeUnopened.value)
+        assertTrue(CredentialRowState(engine.pairingCodeHeld.value, engine.pairingCodeDeleteFailed.value).showSaved)
+    }
+
+    @Test
     fun `a code sealed with a key the phone no longer has offers no Test connection`() = runBlocking<Unit> {
         val file = File(folder, "lost-key-code")
         val pairing = checkNotNull(HomeServerPairing("wss://home.example.net", "code-one"))
@@ -845,6 +868,33 @@ class EngineSettingsTest {
         assertFalse(service in engine.cloudKeyDeleteFailed.value)
         assertFalse(row().showDelete)
         assertFalse(row().showWarning)
+    }
+
+    @Test
+    fun `a Settings read started before Connect finishes cannot hide the newly paired code`() = runBlocking<Unit> {
+        val io = StandardTestDispatcher()
+        val engine = EngineSettings(settings, keys, codes, { HomeServerCheck.Unreachable }, scope, io) { restarts++ }
+        assertTrue(keys.save(UUID.randomUUID().toString(), CloudProvider.Deepgram))
+        val loading = launch(start = CoroutineStart.UNDISPATCHED) { engine.loadKeyState() }
+        io.scheduler.runCurrent()
+        yield()
+        assertTrue(loading.isActive)
+
+        // The first read found no code. Connect finishes before the follow-up
+        // check of whether an unreadable code was kept for the old computer.
+        val scanned = checkNotNull(HomeServerPairing("wss://scanned.example.net", UUID.randomUUID().toString()))
+        assertTrue(codes.pair(scanned))
+        engine.pairedWithAComputer()
+        assertTrue(engine.hasPairingCode())
+        io.scheduler.runCurrent()
+        loading.join()
+
+        assertTrue(loading.isCompleted && !loading.isCancelled)
+        assertTrue(codes.readFor(saved()) == scanned.code)
+        assertTrue(engine.hasPairingCode(), "The saved code disappeared from Settings after Connect")
+        assertFalse(engine.pairingCodeUnopened.value)
+        assertTrue(CloudProvider.Deepgram in engine.cloudKeysHeld.value)
+        assertEquals(1, restarts)
     }
 
     @Test

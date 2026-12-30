@@ -89,6 +89,20 @@ class CaptureLoopTest {
     }
 
     @Test
+    fun stoppingWhileTheNextSourceOpensDoesNotBeginAnotherBlockingRead() {
+        version = 1
+        open = {
+            stopAfterReads = 0
+            "next"
+        }
+        val loop = loop()
+        assertFalse(loop.run())
+        assertEquals(0, reads)
+        assertEquals(listOf("first"), retired)
+        assertEquals("next", loop.current)
+    }
+
+    @Test
     fun aGoodSwapIsDoneOnceAndTheOldRecordingRetired() {
         version = 1
         val loop = loop()

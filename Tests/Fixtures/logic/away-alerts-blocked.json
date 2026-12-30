@@ -7,7 +7,9 @@
   {"authorization": "authorized", "alerts": true, "styleVisible": false, "lockScreen": false, "sound": true, "reach": "hidden", "blocked": true, "report": "yes (hidden)"},
   {"authorization": "authorized", "alerts": true, "styleVisible": false, "lockScreen": true, "sound": true, "reach": "full", "blocked": false, "report": "yes"},
   {"authorization": "authorized", "alerts": false, "styleVisible": true, "lockScreen": false, "sound": true, "reach": "hidden", "blocked": true, "report": "yes (hidden)"},
-  {"authorization": "authorized", "alerts": true, "styleVisible": true, "lockScreen": false, "sound": false, "reach": "quiet", "blocked": false, "report": "yes (quiet)"},
+  {"authorization": "authorized", "alerts": true, "styleVisible": true, "lockScreen": true, "sound": false, "reach": "quiet", "blocked": false, "report": "yes (quiet)"},
+  {"authorization": "authorized", "alerts": true, "styleVisible": true, "lockScreen": false, "sound": false, "reach": "quietUnlockedOnly", "blocked": false, "report": "yes (quiet, hidden on Lock Screen)"},
+  {"authorization": "authorized", "alerts": true, "styleVisible": true, "lockScreen": false, "sound": true, "reach": "unlockedOnly", "blocked": false, "report": "yes (hidden on Lock Screen)"},
   {"authorization": "provisional", "alerts": false, "styleVisible": false, "lockScreen": false, "sound": false, "reach": "provisional", "blocked": true, "report": "provisional (Notification Center only)"}
  ],
  "cases": [

@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import android.media.AudioManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -25,14 +27,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.OzenSpacing
 
 /**
  * What starting sounds-only for the night looks at, with the words of the
- * Night alerts screen: the phone's battery rules, Do Not Disturb, and the
- * Emergency channel being off or silent. Listening starts whatever it finds.
+ * Night alerts screen: Ozen's own alerts for a dark screen, the phone's
+ * battery rules, Do Not Disturb, and the Emergency channel being off or
+ * silent. Listening starts whatever it finds.
  */
 object NightStartCheck {
     /** Sounds only the person chose; the same listening held for a recording being turned into text is not a night start. */
@@ -41,21 +44,39 @@ object NightStartCheck {
     /** Kept for the whole app: whether this night's check has run, whichever screen was open when sounds only began. */
     internal val latch = NightCheckLatch()
 
-    enum class Problem { Battery, NotificationsOff, EmergencyOff, EmergencySilent, EmergencyNoBuzz, DoNotDisturb }
+    enum class Problem { Battery, OffInOzen, NotificationsOff, EmergencyOff, EmergencySilent, EmergencyNoBuzz, DoNotDisturb, PhoneSilent, CheckRinger }
 
-    fun problems(batteryExempt: Boolean, dndThrough: Boolean, alarmsAllowed: Boolean, alarmsPostable: Boolean, notificationsAllowed: Boolean = true, alarmsBuzz: Boolean = true): List<Problem> = buildList {
+    internal fun ringerProblem(mode: Int?): Problem? = when (mode) {
+        AudioManager.RINGER_MODE_NORMAL, AudioManager.RINGER_MODE_VIBRATE -> null
+        AudioManager.RINGER_MODE_SILENT -> Problem.PhoneSilent
+        else -> Problem.CheckRinger
+    }
+
+    fun problems(
+        batteryExempt: Boolean,
+        dndThrough: Boolean,
+        alarmsAllowed: Boolean,
+        alarmsPostable: Boolean,
+        notificationsAllowed: Boolean = true,
+        alarmsBuzz: Boolean = true,
+        ozenAlerts: Boolean = true,
+        ringerMode: Int? = AudioManager.RINGER_MODE_NORMAL,
+    ): List<Problem> = buildList {
         if (!batteryExempt) add(Problem.Battery)
-        if (!notificationsAllowed) {
+        if (!ozenAlerts) {
+            add(Problem.OffInOzen)
+        } else if (!notificationsAllowed) {
             add(Problem.NotificationsOff)
         } else if (!alarmsAllowed) {
             add(if (alarmsPostable) Problem.EmergencySilent else Problem.EmergencyOff)
         } else {
             if (!alarmsBuzz) add(Problem.EmergencyNoBuzz)
             if (!dndThrough) add(Problem.DoNotDisturb)
+            ringerProblem(ringerMode)?.let { add(it) }
         }
     }
 
-    /** Once per start; and not for a problem set she already closed, while it is unchanged or smaller. */
+    /** A dismissed set stays closed while it is unchanged or smaller. */
     fun toShow(found: List<Problem>, dismissed: Set<Problem>): List<Problem> =
         if (found.any { it !in dismissed }) found else emptyList()
 
@@ -87,49 +108,89 @@ object NightStartCheck {
         AlertNotifier.alarmsPostable(context),
         AlertNotifier.allowed(context),
         AlertNotifier.emergencyWarning(context, true, false) != EmergencyChannelNotice.Warning.NoBuzz,
+        ozen(context).settings.current.value.notifyWhenInBackground,
+        NightAlerts.ringerMode(context),
     )
+
+    internal fun ozen(context: android.content.Context) = context.applicationContext as OzenApplication
 
     fun text(problem: Problem, phoneLabel: (String) -> String? = { null }): String = when (problem) {
         Problem.Battery -> NightAlerts.batteryText(false, phoneLabel = phoneLabel)
+        Problem.OffInOzen -> tr("האפשרות ״התראה בטלפון כשהמסך כבוי״ כבויה בהגדרות של אוזן, ולכן כשהמסך כבוי לא תגיע שום התראה.", "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will arrive when the screen is off.")
         Problem.NotificationsOff -> tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off.")
         Problem.DoNotDisturb -> NightAlerts.dndText(false, alarmsAllowed = true, phoneLabel = phoneLabel)
         Problem.EmergencySilent -> NightAlerts.dndText(false, alarmsAllowed = false, phoneLabel = phoneLabel, alarmsSilent = true)
         Problem.EmergencyOff -> NightAlerts.dndText(false, alarmsAllowed = false, phoneLabel = phoneLabel)
         Problem.EmergencyNoBuzz -> EmergencyChannelNotice.detail(EmergencyChannelNotice.Warning.NoBuzz)
+        Problem.PhoneSilent -> tr(
+            "הטלפון במצב שקט. כשהמסך כבוי, ייתכן שהתראות חירום לא ישמיעו צליל ולא יורגש רטט. אפשר לעבור למצב רטט או צלצול בהגדרות הטלפון.",
+            "Your phone is on silent. Emergency alerts may not sound or vibrate with the screen off. You can switch to vibrate or ring in your phone’s settings.",
+        )
+        Problem.CheckRinger -> tr(
+            "לא ניתן לבדוק אם הטלפון במצב שקט. כדאי לוודא בהגדרות הטלפון שמצב רטט או צלצול מופעל.",
+            "Ozen couldn’t check silent mode. Check that your phone is set to vibrate or ring.",
+        )
     }
 }
 
-/** Shown when sounds-only starts; dismissible, and it never blocks listening. */
+private fun List<NightStartCheck.Problem>.ringerWarning() =
+    firstOrNull { it == NightStartCheck.Problem.PhoneSilent || it == NightStartCheck.Problem.CheckRinger }
+
+@Composable
+private fun AnnounceNightStart(shown: List<NightStartCheck.Problem>, text: String) {
+    val context = LocalContext.current
+    val latest by rememberUpdatedState(text)
+    val ringer = shown.ringerWarning()
+    var spoken by remember { mutableStateOf(shown) }
+    LaunchedEffect(shown.isNotEmpty(), ringer) {
+        val first = spoken.isEmpty()
+        if (shown.isNotEmpty() && (first || (ringer != null && ringer !in spoken))) {
+            AnnouncementHold.waitOut {
+                val message = if (first || ringer == null) latest else NightStartCheck.text(ringer)
+                ScreenReader.saidText(context, message)
+            }
+        }
+        spoken = shown
+    }
+}
+
+/** Checks when sounds-only starts or background alerts are switched off. Listening continues. */
 @Composable
 internal fun NightStartCard(soundsOnly: Boolean) {
     val context = LocalContext.current
+    val settings = NightStartCheck.ozen(context).settings
+    val current by settings.current.collectAsStateWithLifecycle()
     var shownText by rememberSaveable { mutableStateOf("") }
     var dismissedText by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(soundsOnly) {
-        if (soundsOnly && NightStartCheck.latch.claim()) {
-            val found = NightStartCheck.check(context)
-            if (found.isEmpty()) dismissedText = ""
-            shownText = NightStartCheck.encode(NightStartCheck.toShow(found, NightStartCheck.decode(dismissedText).toSet()))
-        }
-        if (!soundsOnly) shownText = ""
-    }
-    LifecycleResumeEffect(Unit) {
+    fun refresh() {
         val found = NightStartCheck.check(context)
-        dismissedText = NightStartCheck.encode(NightStartCheck.stillDismissed(NightStartCheck.decode(dismissedText), found))
-        if (shownText.isNotEmpty()) shownText = NightStartCheck.encode(NightStartCheck.stillOpen(NightStartCheck.decode(shownText), found))
-        onPauseOrDispose { }
+        val dismissed = NightStartCheck.stillDismissed(NightStartCheck.decode(dismissedText), found)
+        dismissedText = NightStartCheck.encode(dismissed)
+        val ringer = found.ringerWarning()
+        val next = when {
+            !soundsOnly -> emptyList()
+            NightStartCheck.latch.claim(settings.current.value.notifyWhenInBackground, ringer) -> NightStartCheck.toShow(found, dismissed.toSet())
+            else -> NightStartCheck.stillOpen(NightStartCheck.decode(shownText), found)
+        }
+        shownText = NightStartCheck.encode(next)
     }
+    NightAlertChecks(watchRinger = soundsOnly && current.notifyWhenInBackground, soundsOn = soundsOnly) { refresh() }
     val shown = NightStartCheck.decode(shownText)
     val phoneLabel = remember(context) { { name: String -> SystemLabels.lookup(context, name) } }
     val texts = shown.map { NightStartCheck.text(it, phoneLabel) }
-    AnnounceWhenShown(shown.isNotEmpty(), (listOf(NightStartCheck.title()) + texts).joinToString(" "))
+    AnnounceNightStart(shown, (listOf(NightStartCheck.title()) + texts).joinToString(" "))
     ArrivingBanner(shown.takeIf { it.isNotEmpty() }) { problems ->
         NightStartCardBody(
             problems,
             phoneLabel,
             open = { problem ->
                 when (problem) {
+                    NightStartCheck.Problem.PhoneSilent, NightStartCheck.Problem.CheckRinger -> Unit
                     NightStartCheck.Problem.Battery -> NightAlerts.openBatteryList(context)
+                    NightStartCheck.Problem.OffInOzen -> {
+                        settings.change { it.notifyWhenInBackground = true }
+                        refresh()
+                    }
                     NightStartCheck.Problem.NotificationsOff -> openNotificationSettings(context)
                     else -> AlertNotifier.openAlarmSettings(context)
                 }
@@ -161,7 +222,9 @@ internal fun NightStartCardBody(
             val text = NightStartCheck.text(problem, phoneLabel)
             Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
             val label = when (problem) {
+                NightStartCheck.Problem.PhoneSilent, NightStartCheck.Problem.CheckRinger -> return@forEach
                 NightStartCheck.Problem.Battery -> tr("פתחו את הגדרות הסוללה", "Open the battery list")
+                NightStartCheck.Problem.OffInOzen -> tr("הפעלה", "Turn on")
                 NightStartCheck.Problem.NotificationsOff -> tr("פתיחת הגדרות הטלפון", "Open the phone’s settings")
                 else -> tr("פתחו את הגדרות החירום", "Open the Emergency settings")
             }

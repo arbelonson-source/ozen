@@ -9,6 +9,7 @@
     "scales": ["hundred", "thousand", "million", "billion"],
     "connectors": ["and"],
     "fractions": ["half", "quarter", "halves", "quarters", "third", "thirds"],
+    "halvesAfterUnit": ["and a half"],
     "fractionLinks": ["a", "an", "the", "of"],
     "clockLinks": ["past", "to"],
     "ambiguous": ["one"],
@@ -54,6 +55,7 @@
     "fractions": [
       "media", "medio", "cuarto", "cuartos", "tercio", "tercios", "mitad"
     ],
+    "halvesAfterUnit": ["y media", "y medio"],
     "fractionLinks": ["de", "del", "la", "el", "un", "una"],
     "clockLinks": [],
     "numberClockLinks": ["y", "menos"],
@@ -106,6 +108,7 @@
     "fractions": [
       "половина", "половины", "половину", "половиной", "пол", "четверть", "четверти", "треть", "трети"
     ],
+    "halvesAfterUnit": ["с половиной"],
     "fractionLinks": ["чайной", "столовой", "чайную", "столовую"],
     "clockLinks": [],
     "ambiguous": [
@@ -157,6 +160,7 @@
     "fractions": [
       "demi", "demie", "demis", "moitié", "quart", "quarts", "tiers"
     ],
+    "halvesAfterUnit": ["et demi", "et demie"],
     "fractionLinks": [
       "de", "du", "d'un", "d'une", "la", "le", "un", "une"
     ],
@@ -300,6 +304,7 @@
     "fractions": [
       "meia", "meio", "metade", "terço", "terços"
     ],
+    "halvesAfterUnit": ["e meio", "e meia"],
     "fractionLinks": [
       "de", "do", "da", "um", "uma", "o", "a"
     ],
@@ -368,6 +373,7 @@
     "fractions": [
       "половина", "половини", "половину", "половиною", "чверть", "чверті", "третина", "третини", "пів"
     ],
+    "halvesAfterUnit": ["з половиною", "із половиною", "зі половиною"],
     "fractionLinks": [
       "чайної", "столової", "чайну", "столову", "чайна", "столова"
     ],
@@ -441,6 +447,7 @@
     "fractions": [
       "نصف", "نص", "ربع", "ثلث", "ثلثان", "ثلثين", "أرباع", "أثلاث"
     ],
+    "halvesAfterUnit": ["ونصف", "و نصف"],
     "fractionLinks": [
       "من"
     ],

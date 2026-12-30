@@ -73,6 +73,9 @@ class VoiceEvidence(private val score: (FloatArray) -> Float?) {
         return end
     }
 
+    internal fun mayStillHear(after: Int, pause: Int): Boolean =
+        score is FramedVoiceScorer && received - pending.size - start < after + longestGap(pause) && !isSilent(pending)
+
     fun voicedChunks(inFirst: Int): Int? {
         val overlapping = overlapping(inFirst)
         if (overlapping.isEmpty() || overlapping.any { it.voiced == null }) return null

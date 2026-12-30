@@ -91,12 +91,15 @@ def code_names_in_features(root):
     for path in glob.glob(f"{root}/App/**/*.swift", recursive=True) + glob.glob(f"{root}/Sources/**/*.swift", recursive=True):
         with open(path, encoding="utf-8") as source:
             names.update(TYPE_NAME.findall(source.read()))
-    with open(f"{root}/README.md", encoding="utf-8") as doc:
-        lines = doc.read().split("\n")
-    start = next(i for i, line in enumerate(lines) if line.startswith("## What it does"))
-    end = next((i for i, line in enumerate(lines) if i > start and line.startswith("## ")), len(lines))
-    return [f"{root}/README.md:{i + 1}: {word} is a name in the code, not a word for the reader"
-            for i in range(start, end) for word in re.findall(r"\b[A-Z]\w+\b", lines[i]) if word in names]
+    problems = []
+    for name, whole in (("README.md", False), ("docs/features.md", True)):
+        with open(f"{root}/{name}", encoding="utf-8") as doc:
+            lines = doc.read().split("\n")
+        start = 0 if whole else next(i for i, line in enumerate(lines) if line.startswith("## What it does"))
+        end = len(lines) if whole else next((i for i, line in enumerate(lines) if i > start and line.startswith("## ")), len(lines))
+        problems += [f"{root}/{name}:{i + 1}: {word} is a name in the code, not a word for the reader"
+                     for i in range(start, end) for word in re.findall(r"\b[A-Z]\w+\b", lines[i]) if word in names]
+    return problems
 
 
 # The walkthrough's pages, in the order OnboardingView shows them, against

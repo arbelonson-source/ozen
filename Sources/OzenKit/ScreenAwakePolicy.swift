@@ -15,14 +15,15 @@ public enum ScreenAwakePolicy {
         phase: PipelinePhase,
         keepAwakeWhileListening: Bool,
         lastActivityAt: TimeInterval? = nil,
-        now: TimeInterval = 0
+        now: TimeInterval = 0,
+        isOnCharger: Bool = false
     ) -> Bool {
         // A first-launch model download stalls if the phone locks (the
         // download is suspended with the app), so preparing always keeps
         // the screen on.
         if phase.isTransitioning { return true }
         guard phase.isListening && keepAwakeWhileListening else { return false }
-        guard let lastActivityAt else { return true }
+        guard let lastActivityAt, !isOnCharger else { return true }
         return now - lastActivityAt < quietLockSeconds
     }
 }

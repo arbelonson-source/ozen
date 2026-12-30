@@ -15,21 +15,20 @@ struct FileRunFailure: Error, Equatable {}
 final class FileRunTaskBox: @unchecked Sendable {
     private let lock = NSLock()
     private var task: Task<FileTranscriptionDriver.Outcome, Never>?
-    private var cancelRequested = false
 
-    func set(_ task: Task<FileTranscriptionDriver.Outcome, Never>) {
-        let cancelNow = lock.withLock { () -> Bool in
-            self.task = task
-            return cancelRequested
+    func run(_ driver: FileTranscriptionDriver, samples: [Float]) async -> FileTranscriptionDriver.Outcome {
+        // The first callback can ask to stop before Task returns its handle.
+        // Publish it under the same lock that cancel() reads.
+        let running = lock.withLock {
+            let running = Task { await driver.run(source: fileRunSource(samples), report: { _ in }) }
+            task = running
+            return running
         }
-        if cancelNow { task.cancel() }
+        return await running.value
     }
 
     func cancel() {
-        let running = lock.withLock { () -> Task<FileTranscriptionDriver.Outcome, Never>? in
-            cancelRequested = true
-            return task
-        }
+        let running = lock.withLock { task }
         running?.cancel()
     }
 }

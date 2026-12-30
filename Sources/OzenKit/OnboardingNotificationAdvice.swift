@@ -2,7 +2,7 @@ public enum OnboardingNotificationAdvice {
     public static func message(_ reach: NotificationReach) -> String {
         switch reach {
         case .full: tr("ההתראות מאושרות", "Notifications approved")
-        case .hidden, .provisional, .quiet, .notAsked: AwayAlertsNotice.detail(for: reach)
+        case .hidden, .provisional, .quiet, .unlockedOnly, .quietUnlockedOnly, .notAsked: AwayAlertsNotice.detail(for: reach)
         case .off: tr("ההתראות לא אושרו. אפשר לשנות את זה בהגדרות.", "No notifications. This can be changed in Settings.")
         }
     }

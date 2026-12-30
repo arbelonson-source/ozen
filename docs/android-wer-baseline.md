@@ -16,8 +16,17 @@ Plain whisper.cpp v1.9.5 (the version the app builds, same patches, language he,
 
 ## Running it
 
-On a machine with the emulator (a builder laptop), from a checkout:
+The [36-clip Hebrew study](android-wer-fleurs.md#the-nightly-guard) supplies the nightly baseline. To run just the three models above on the original five clips with the engine in your checkout, use a configured builder with the test emulator free. The runner uninstalls Ozen and its tests from that emulator, removing their data. Leave `OZEN_WER_CLIPS` unset.
 
-    /home/shrek/ozen-tools/env bash scripts/model-release/android-wer.sh
+    c=com.arbelonson.ozen.whisper.WerBaselineDeviceTest
+    /home/shrek/ozen-tools/env env WER_TESTS="$c#base,$c#small,$c#ozen" \
+        bash scripts/model-release/android-wer.sh
 
-From elsewhere: `remote.sh -H builder-24gb -g android/app/build/wer-table.txt -- /home/shrek/ozen-tools/env bash scripts/model-release/android-wer.sh`. It downloads the three models into `~/ozen-models` (checksummed), runs `WerBaselineDeviceTest` through `scripts/device-tests/run-on-emulator.sh` (it stops at once if another job's emulator is running, and a run with a failed test is not scored), reads the transcripts out of the log (`OzenWer` lines; the test also writes `files/wer-hypotheses.jsonl` in the app), scores with `wer.py` and prints the table. A whole run took 710 s, 263 s of it building.
+If the remote builder helper `remote.sh` is on your path, you can also run this from the repository root.
+
+    c=com.arbelonson.ozen.whisper.WerBaselineDeviceTest
+    remote.sh -H builder-24gb -g android/app/build/wer-table.txt -- \
+        /home/shrek/ozen-tools/env env WER_TESTS="$c#base,$c#small,$c#ozen" \
+        bash scripts/model-release/android-wer.sh
+
+The script downloads the three models into `~/ozen-models` and checks their checksums. It runs `WerBaselineDeviceTest` through `scripts/device-tests/run-on-emulator.sh`, which stops if another job's emulator is running. A failed run is never scored. The script collects transcripts from the `OzenWer` log and the test's progress reports, scores them with `wer.py` and prints the table. The test also writes `files/wer-hypotheses.jsonl` in the app. The original run took 710 s, 263 s of it building.

@@ -14,6 +14,13 @@ public struct AlertNotificationContent: Sendable, Equatable {
     /// already there and only its words change.
     public var isQuiet = false
 
+    /// Every group of notices. Each is registered as a category that keeps
+    /// its title on a locked phone hiding previews: without one, a smoke
+    /// alarm there read only "Ozen, Notification", like a doorbell. The
+    /// sentence, which can hold what someone said, stays hidden.
+    public static let categories = ["sounds", "keywords", "status"]
+    public var categoryIdentifier: String { threadIdentifier }
+
     public func quietly() -> AlertNotificationContent {
         var copy = self
         copy.isQuiet = true
@@ -212,11 +219,20 @@ public struct LockScreenTest: Sendable, Equatable {
         armedAt = now
     }
 
+    public static var instructions: String {
+        tr("נעלו את הטלפון עכשיו. בעוד כ־10 שניות בדקו אם הגיעה התראת הבדיקה.", "Lock the phone now. In about 10 seconds, check for the test alert.")
+    }
+
+    public func deadline(at now: TimeInterval) -> TimeInterval? {
+        guard let armedAt, now >= armedAt, now - armedAt <= Self.lockWindow else { return nil }
+        return armedAt + Self.lockWindow
+    }
+
     /// How long after leaving the screen at `now` to send the test, or nil
     /// when none is waiting. Either way it is no longer armed.
     public mutating func delayOnLeaving(at now: TimeInterval) -> TimeInterval? {
         defer { armedAt = nil }
-        guard let armedAt, now >= armedAt, now - armedAt <= Self.lockWindow else { return nil }
+        guard deadline(at: now) != nil else { return nil }
         return Self.delayAfterLock
     }
 }

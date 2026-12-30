@@ -97,6 +97,11 @@ he-34: "אם צפיתם בסרט אוצר לאומי, אתם עשויים לחש
 
 ## What to do, in order
 
+These recommendations date from 10 December 2026. The
+[iPhone Simulator follow-up on 11 December](iphone-wer-fleurs.md#quiet-sentence-endings-2026-12-11)
+measured a drop in the fair word error rate from 26.8% to 19.7% after
+the change in step 2.
+
 1. **Check the eight clips, then fix the test set.** A person who reads Hebrew listens to every clip behind a change: he-00, he-14 and he-24 (order), he-09 and he-21 (brackets), he-11 ("3:2"), and he-22 and he-31 (missing words), about a minute in all. Only a change confirmed by listening is made. If the order and brackets are confirmed, change those references to what was said, and read "3:2" as spoken. Gain: about 4.5 points on every platform's score, 2.5 more if he-22 and he-31 are confirmed. **No change for people using Ozen.** Confidence: high for the order, medium for the brackets and missing words. The nightly guard's baseline must be rewritten with it. Without this, 4 in 10 of the errors point nowhere.
 2. **iPhone: finish #1004.** A real gain, only on iPhone: 25 words are at stake, up to 5 points. Expect 3 to 5. Confidence: medium; the after run decides.
 3. **The model.** Wrong words, forms and names are the largest real group on every platform (43 home, 57 Android, 61 iPhone). What is known:

@@ -4,11 +4,12 @@ import Foundation
 ///
 /// With the phone in a pocket or on the table with the screen off, the
 /// doorbell and name alerts are the whole point of leaving captions on.
-/// When captions stop there and nothing will bring them back by itself,
-/// those alerts stop too, and nothing on a dark screen says so. Two ways
-/// that happens:
+/// When captions stop there and may not come back by themselves,
+/// those alerts stop too, and nothing on a dark screen says so. Ways
+/// that can happen:
 ///
 /// - a failure automatic recovery won't retry, or has given up on;
+/// - a microphone retry that might not run while iOS suspends the app;
 /// - a phone call ends but iOS never hands the microphone back, which it
 ///   doesn't promise to do;
 /// - something that is not a call (an alarm, Siri, another app recording)
@@ -22,17 +23,24 @@ import Foundation
 /// sits under a working app.
 public struct StoppedCaptionsNotice: Sendable, Equatable {
     public enum Cause: Sendable, Equatable {
-        /// Failed, and nothing is going to retry.
+        /// A failure to report, after a grace period if the microphone may return.
         case failed(PipelineFailure, FailureContext = FailureContext())
         /// The call is over, but the microphone didn't come back.
         case callEnded
         /// Something other than a call has the microphone.
         case otherAppHasMicrophone
+        case soundAlertsPausedByAnotherApp
+        case soundAlertsStoppedAfterCall
         /// Sound alerts are on, but the classifier keeps failing.
         case soundAlertsNotWorking
         case soundAlertsMicrophoneSilent
         /// Sounds alone were listened for, and the microphone stopped and did not come back.
         case soundAlertsStopped
+
+        var isMicrophoneRetry: Bool {
+            if case .failed(_, let context) = self { return context.retryingMicrophone }
+            return false
+        }
 
         var isSoundWarning: Bool {
             self == .soundAlertsNotWorking || self == .soundAlertsMicrophoneSilent
@@ -45,6 +53,7 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         public var spokenLanguage: UILanguage
         /// The address the person typed for the home computer, carried only for a computer that did not answer.
         public var homeServerAddress: String?
+        var retryingMicrophone = false
 
         public init(engine: TranscriptionEngineKind? = nil, spokenLanguage: UILanguage = .hebrew, homeServerAddress: String? = nil) {
             self.engine = engine
@@ -124,8 +133,8 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
 
     public init() {}
 
-    /// Why captions are stopped for good right now, or nil when they run,
-    /// are on their way back, or were paused on purpose.
+    /// A stop that needs a notice, including a microphone retry that
+    /// might not run in the background. A deliberate pause stays quiet.
     ///
     /// `callEndedDuringInterruption` is true once a call that took the
     /// microphone is known to be over while iOS still hasn't said the
@@ -153,11 +162,19 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
             // A failure during the call is retried once the call gives the
             // microphone back, so what matters is only whether it did.
             guard phase.isListening || phase.failure != nil || soundsOnlyChosen else { return nil }
-            if callEndedDuringInterruption { return .callEnded }
-            return interruptedByCall ? nil : .otherAppHasMicrophone
+            if callEndedDuringInterruption { return soundsOnlyChosen ? .soundAlertsStoppedAfterCall : .callEnded }
+            if interruptedByCall { return nil }
+            return soundsOnlyChosen ? .soundAlertsPausedByAnotherApp : .otherAppHasMicrophone
         }
         if soundsOnlyStopped { return .soundAlertsStopped }
         let warning: Cause = soundAlertsMicrophoneSilent ? .soundAlertsMicrophoneSilent : .soundAlertsNotWorking
+        // A microphone failure releases the audio session. iOS can suspend
+        // the app before the retry runs, so leave the timer with the system.
+        if retryScheduled, let failure = phase.failure, AutoRecoveryPolicy.schedule(for: failure) == .microphone {
+            var context = FailureContext(engine: engine, spokenLanguage: spokenLanguage)
+            context.retryingMicrophone = true
+            return .failed(failure, context)
+        }
         guard let failure = phase.failure, !retryScheduled else { return soundAlertsNotWorking ? warning : nil }
         // Starts by itself as soon as the phone is on Wi-Fi.
         if failure.engineUnavailability?.kind == .waitingForWiFi { return soundAlertsNotWorking ? warning : nil }
@@ -177,7 +194,15 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
     /// away: the status says the same thing, and a notice left behind sat
     /// in Notification Center for as long as the problem lasted. Putting
     /// the phone away again doesn't post it a second time.
-    public mutating func update(for cause: Cause?, appIsActive: Bool, isEnabled: Bool, soundAlertsMeantToRun: Bool = true, now: TimeInterval = ProcessInfo.processInfo.systemUptime, wallClock: Date = Date()) -> Update? {
+    public mutating func update(for cause: Cause?, appIsActive: Bool, isEnabled: Bool, soundAlertsMeantToRun: Bool = true, starting: Bool = false, now: TimeInterval = ProcessInfo.processInfo.systemUptime, wallClock: Date = Date()) -> Update? {
+        if toldCause?.isMicrophoneRetry == true {
+            if !isEnabled {
+                toldCause = nil
+                return withdrawIfPosted(now: now)
+            }
+            // Starting a retry does not mean the microphone is back yet.
+            if starting, cause == nil, !appIsActive { return nil }
+        }
         guard let cause else {
             toldCause = nil
             if soundAlertsMeantToRun, keepsDeliveredNotice(now: now) { return nil }
@@ -219,7 +244,7 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         shownAction = Self.action(for: cause)
         realerted = false
         let new: Update
-        if cause == .otherAppHasMicrophone || cause.isSoundWarning {
+        if Self.isDelayed(cause) {
             postedAsSchedule = true
             postedContent = nil
             let delay = cause.isSoundWarning ? soundAlertsDelayLeft(now: now) : Self.otherAppDelay
@@ -241,10 +266,13 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
     /// call that didn't end well is not told twice (its words are only
     /// brought up to date, see `revise`); each delayed cause is its own.
     private static func sameStop(_ a: Cause, _ b: Cause) -> Bool {
-        isDelayed(a) || isDelayed(b) ? a == b : true
+        if a.isMicrophoneRetry && b.isMicrophoneRetry { return true }
+        return isDelayed(a) || isDelayed(b) ? a == b : true
     }
 
-    private static func isDelayed(_ cause: Cause) -> Bool { cause == .otherAppHasMicrophone || cause.isSoundWarning }
+    private static func isDelayed(_ cause: Cause) -> Bool {
+        cause == .otherAppHasMicrophone || cause == .soundAlertsPausedByAnotherApp || cause.isSoundWarning || cause.isMicrophoneRetry
+    }
 
     /// The minute of sound alerts not working is counted over the last
     /// `soundAlertsWindow` seconds, not from the latest failure: failing for
@@ -334,7 +362,8 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         case .soundAlertsNotWorking, .soundAlertsMicrophoneSilent: return soundAlertsNotWorkingTitle
         case .failed(let failure, _) where failure.soundsOnlyRetry != nil:
             fallthrough
-        case .soundAlertsStopped: return tr("ההתראות על צלילים נעצרו", "Sound alerts stopped")
+        case .soundAlertsStopped, .soundAlertsStoppedAfterCall: return tr("ההתראות על צלילים נעצרו", "Sound alerts stopped")
+        case .soundAlertsPausedByAnotherApp: return tr("ההתראות על צלילים מושהות", "Sound alerts paused")
         case .otherAppHasMicrophone: return tr("הכתוביות מושהות", "Captions paused")
         default: return tr("הכתוביות נעצרו", "Captions stopped")
         }
@@ -349,6 +378,16 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
             return tr(
                 "המיקרופון הפסיק לפעול ולא חזר. פתחו את אוזן כדי להפעיל שוב את ההתראות על צלילים.",
                 "The microphone stopped and didn’t come back. Open Ozen to turn sound alerts on again."
+            )
+        case .soundAlertsPausedByAnotherApp:
+            return tr(
+                "אפליקציה אחרת משתמשת במיקרופון. פתחו את אוזן כדי לחדש את ההתראות על צלילים.",
+                "Another app is using the microphone. Open Ozen to resume sound alerts."
+            )
+        case .soundAlertsStoppedAfterCall:
+            return tr(
+                "ההתראות על צלילים לא חזרו אחרי השיחה. פתחו את אוזן כדי להמשיך.",
+                "Sound alerts didn’t resume after the call. Open Ozen to continue."
             )
         case .otherAppHasMicrophone:
             return tr(

@@ -108,6 +108,7 @@ class EngineSettings(
     val pairingCodeDeleteFailed = MutableStateFlow(false)
 
     private val credentialWork = Mutex()
+    private val pairingState = Any()
     private val addressSaves = Mutex()
 
     private val keyCheckState = MutableStateFlow<CloudKeyCheck?>(null)
@@ -124,12 +125,18 @@ class EngineSettings(
     }
 
     suspend fun loadKeyState() = credentialWork.withLock {
+        val pairingAtStart = computerPairings.value
         val target = settings.current.value
         val held = withContext(io) { CloudProvider.entries.filter { cloudKeys.hasKey(it) }.toSet() to (homeServerCode.read() != null) }
         val unopened = !held.second && withContext(io) { homeServerCode.keptFor(target) }
         cloudKeysHeld.value = held.first
-        pairingCodeHeld.value = held.second
-        pairingCodeUnopened.value = unopened
+        // A scanned link can finish outside credentialWork while Settings
+        // is looking up the previous code after a rotation.
+        synchronized(pairingState) {
+            if (computerPairings.value != pairingAtStart) return@synchronized
+            pairingCodeHeld.value = held.second
+            pairingCodeUnopened.value = unopened
+        }
     }
 
     fun hasCloudKey(): Boolean = provider in cloudKeysHeld.value
@@ -143,8 +150,8 @@ class EngineSettings(
 
     suspend fun saveCloudKey(draft: String): Boolean {
         return withContext(NonCancellable) {
-            val key = draft.trim()
-            if (key.isEmpty() || !cloudSoundAcknowledged()) return@withContext false
+            val key = CloudKeyCheck.cleanedKey(draft) ?: return@withContext false
+            if (!cloudSoundAcknowledged()) return@withContext false
             val service = provider
             var generation = 0
             credentialWork.withLock {
@@ -299,10 +306,12 @@ class EngineSettings(
 
     /** A new computer paired from its code: captions start again on it. */
     fun pairedWithAComputer() {
-        pairingCodeHeld.value = true
-        pairingCodeUnopened.value = false
-        pairingCodeDeleteFailed.value = false
-        computerPairings.value += 1
+        synchronized(pairingState) {
+            pairingCodeHeld.value = true
+            pairingCodeUnopened.value = false
+            pairingCodeDeleteFailed.value = false
+            computerPairings.value += 1
+        }
         restart()
     }
 
@@ -370,7 +379,11 @@ class EngineSettings(
         val stored = storeHomeComputerEntries(addressDraft, pairingCodeDraft, target)
         onStored(stored)
         if (!stored.codeKept) return null
-        return checkHomeComputer()
+        val check = checkHomeComputer()
+        // A saved code that would not open may open by now, and the test may just have used it:
+        // read it again so the row shows it as saved (with Delete code) once it opens.
+        if (pairingCodeUnopened.value) loadKeyState()
+        return check
     }
 
     /** False when a typed key or the address could not be stored, so Settings can stay open and say so instead of closing on it. */
@@ -384,7 +397,7 @@ class EngineSettings(
     ): Boolean {
         val stored = storeHomeComputerEntries(addressDraft, pairingCodeDraft, target)
         onStored(stored)
-        val keyKept = cloudKeyDraft.isBlank() || saveCloudKey(cloudKeyDraft)
+        val keyKept = CloudKeyCheck.cleanedKey(cloudKeyDraft) == null || saveCloudKey(cloudKeyDraft)
         onKeyKept(keyKept)
         return keyKept && stored.addressKept && stored.codeKept
     }

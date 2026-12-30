@@ -580,6 +580,32 @@ class CaptionPipelineLifecycleTest {
     }
 
     @Test
+    fun cancellingAnAbandonedLoadReleasesAWaitingRecording() = runTest {
+        val gate = PrepareGate()
+        val engine = FakeEngine().apply { prepareGate = gate }
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))
+        val captions = launch { pipeline.start(AppSettings.default) }
+        assertTrue(eventually { gate.entered })
+        pipeline.stop()
+        pipeline.beginRecordingTranscription()
+        val recording = launch {
+            pipeline.waitOutAbandonedLoad()
+            assertEquals(0, engine.heldPrepares)
+        }
+        try {
+            assertTrue(eventually { engine.downloadCancels == 1 })
+            assertTrue(recording.isActive)
+            captions.cancel()
+            assertTrue(eventually { recording.isCompleted }, "The recording stayed blocked after the load was cancelled")
+            assertFalse(recording.isCancelled)
+            assertEquals(PipelinePhase.Idle, pipeline.phase)
+        } finally {
+            recording.cancel()
+            pipeline.endRecordingTranscription()
+        }
+    }
+
+    @Test
     fun `switching to the home computer while the phone's model still loads starts at once, and a later phone start still waits for that load`() = runTest {
         val slow = FakeEngine()
         val gate = PrepareGate()

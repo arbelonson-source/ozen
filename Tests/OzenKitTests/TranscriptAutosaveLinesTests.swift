@@ -236,4 +236,47 @@ struct TranscriptAutosaveLinesTests {
             #expect(store.linesEncoded == before)
         }
     }
+
+    @Test("an autosave of a 20,000-line conversation writes far less than the whole file")
+    func autosaveOfAHugeConversationWritesOnlyWhatChanged() throws {
+        try withDirectory { dir in
+            let store = TranscriptHistoryStore(directoryURL: dir)
+            let id = UUID()
+            var lines = (0..<20_000).map { line($0) }
+            try store.save(record(id, lines))
+            let fileSize = try Data(contentsOf: file(id, in: dir)).count
+            var perAutosave: [Int] = []
+            for step in 1...5 {
+                lines.append(line(20_000 + step))
+                let before = store.conversationBytesWritten
+                try store.save(record(id, lines), throttleCaches: true)
+                perAutosave.append(store.conversationBytesWritten - before)
+            }
+            print("MEASURE file \(fileSize) bytes, bytes written per autosave \(perAutosave)")
+            #expect(perAutosave.allSatisfy { $0 < fileSize / 20 }, "each autosave wrote \(perAutosave) bytes of a \(fileSize)-byte file")
+            try expectWrittenWhole(store, dir, record(id, lines))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }.count == 1)
+        }
+    }
+
+    @Test("a patched save still holds exactly the whole conversation, whatever changed")
+    func patchedSaveHoldsTheWholeConversation() throws {
+        try withDirectory { dir in
+            let store = TranscriptHistoryStore(directoryURL: dir)
+            let id = UUID()
+            var lines = (0..<3_000).map { line($0) }
+            try store.save(record(id, lines))
+            lines[10].text += " fixed early"
+            try store.save(record(id, lines))
+            try expectWrittenWhole(store, dir, record(id, lines))
+            lines.removeFirst(5)
+            try store.save(record(id, lines))
+            try expectWrittenWhole(store, dir, record(id, lines))
+            lines.append(line(5_000, "café", committed: false))
+            try store.save(record(id, lines, ended: true))
+            try expectWrittenWhole(store, dir, record(id, lines, ended: true))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).allSatisfy { !$0.hasSuffix(".patch") })
+            #expect(TranscriptHistoryStore(directoryURL: dir).load(id: id)?.segments.count == lines.count)
+        }
+    }
 }

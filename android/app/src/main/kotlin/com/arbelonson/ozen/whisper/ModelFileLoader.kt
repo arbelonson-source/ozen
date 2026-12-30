@@ -1,5 +1,7 @@
 package com.arbelonson.ozen.whisper
 
+import com.arbelonson.ozen.core.CellularDownloadStopped
+import com.arbelonson.ozen.core.ConnectionCutOff
 import com.arbelonson.ozen.core.EnginePreparationProgress
 import com.arbelonson.ozen.core.EngineUnavailability
 import com.arbelonson.ozen.core.ModelDownloadGate
@@ -40,12 +42,13 @@ class ModelFileLoader(
     private val leastMemoryBytes: Long? = null,
     /** The phone's total memory, or null when unknown. */
     private val totalMemory: () -> Long? = { null },
+    private val backupAllowed: (String) -> Boolean = { true },
     private val open: (path: String, libraryDir: String) -> WhisperModel? = { path, libraryDir -> WhisperModel.load(path, libraryDir) },
 ) : WhisperModelLoader {
     override suspend fun pendingDownloadMegabytes(): Int? =
         if (file.isFile) null else download?.let { withContext(Dispatchers.IO) { it.pendingMegabytes() } }
 
-    override suspend fun hasModelOnPhone(): Boolean = file.isFile
+    override suspend fun hasModelOnPhone(): Boolean = backupAllowed(file.name) && file.isFile
 
     @Volatile private var downloading: AtomicBoolean? = null
 
@@ -156,7 +159,7 @@ class ModelFileLoader(
                         job.ensureActive()
                         if (stopped.get()) throw IOException("stopped: another model was chosen")
                         if (ModelDownloadGate.decide(network(), cellularAllowed()) == ModelDownloadGate.Decision.WaitForWiFi) {
-                            throw IOException("Wi-Fi went, and downloads on cellular data are off")
+                            throw CellularDownloadStopped()
                         }
                         if (fraction - shown >= 0.001 || (fraction == 1.0 && shown < 1.0)) {
                             shown = fraction
@@ -170,7 +173,9 @@ class ModelFileLoader(
         } catch (stopped: CancellationException) {
             throw stopped
         } catch (error: Exception) {
-            if (!StorageSpaceGate.isOutOfSpace(error)) throw EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "${file.name}: $error")
+            if (!StorageSpaceGate.isOutOfSpace(error)) {
+                throw EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "${file.name}: $error", connectionLost = ConnectionCutOff.isCutOff(error))
+            }
             val left = download.pendingMegabytes()
             val missing = left?.let { StorageSpaceGate.shortfallMegabytes(it, freeBytes()) }
             throw EngineUnavailability(EngineUnavailability.Kind.NotEnoughStorage, "${file.name}: disk full: $error", left, missing)

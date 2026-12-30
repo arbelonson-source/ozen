@@ -62,6 +62,54 @@ class FirstCaptionDuringDownloadTest {
     }
 
     @Test
+    fun newestChoiceAtThePause() = runTest {
+        val gate = PrepareGate()
+        val old = downloadingModel(gate)
+        val builtIn = FakeEngine(TranscriptionEngineKind.AppleSpeech)
+        val newest = FakeEngine(TranscriptionEngineKind.WhisperKit)
+        val pipeline = captionPipeline(
+            FakeAudioCapturer(), {
+                when {
+                    it.engine == TranscriptionEngineKind.AppleSpeech -> builtIn
+                    it.whisperModelVariant == "small" -> newest
+                    else -> old
+                }
+            },
+            recovery = AutoRecoveryPolicy.disabled(),
+            network = FakeNetworkMonitor(NetworkConditions.wifi),
+            audioWatchdog = AudioStallWatchdog.disabled,
+        )
+        pipeline.builtInCoversFirstDownload = true
+        pipeline.homeServerSwitchBackQuietSeconds = 0.0
+        val initial = chosen.apply { whisperModelVariant = "base" }
+        val starting = async { pipeline.start(initial) }
+        try {
+            assertTrue(eventually { pipeline.phase.isListening && old.heldPrepares == 1 })
+            val id = UUID.randomUUID()
+            builtIn.emit(TranscriptToken(id, "Meet", false, virtualNow()))
+            testScheduler.runCurrent()
+            assertEquals("Meet", pipeline.segments.single().text)
+            val selected = initial.copy().apply { whisperModelVariant = "small" }
+            val switching = async { pipeline.phoneModelChanged("small", null) { selected } }
+            testScheduler.runCurrent()
+            assertFalse(switching.isCompleted)
+            builtIn.emit(TranscriptToken(id, "Meet at noon", true, virtualNow()))
+            testScheduler.runCurrent()
+            gate.open()
+            testScheduler.advanceTimeBy(1_000)
+            assertTrue(switching.isCompleted)
+            assertEquals("small", pipeline.activeSettings?.whisperModelVariant)
+            assertEquals(0, old.streamsStarted)
+            assertEquals(1, newest.streamsStarted)
+            assertEquals("Meet at noon", pipeline.segments.single().text)
+        } finally {
+            gate.open()
+            starting.cancel()
+            pipeline.stop()
+        }
+    }
+
+    @Test
     fun `a phone whose built-in recognition lacks the language still downloads first, as before`() = runTest {
         val gate = PrepareGate()
         val builtIn = FakeEngine(

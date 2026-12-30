@@ -90,6 +90,30 @@ struct AudioFanOutTests {
         #expect(abandoned == (15..<25).map(Float.init))
     }
 
+    @Test("Clear before listening counts overflow and keeps the next chunk on every output")
+    func clearBeforeListening() async throws {
+        let (source, input) = AsyncStream<[Float]>.makeStream()
+        defer { input.finish() }
+        let fan = AudioFanOut(source: source, count: 3, bufferLimit: 2)
+        input.yield([1, 1, 1])
+        input.yield([2])
+        input.yield([3, 3])
+        try #require(await eventually { fan.delivered == 3 && fan.engineSamples.value == 3 })
+
+        #expect(fan.discardBeforeListening() == 6)
+        #expect(fan.delivered == 0)
+        #expect(fan.engineSamples.value == 0)
+        input.yield([4, 4, 4, 4])
+        input.finish()
+        for output in fan.outputs {
+            var chunks: [[Float]] = []
+            for await chunk in output { chunks.append(chunk) }
+            #expect(chunks == [[4, 4, 4, 4]])
+        }
+        #expect(fan.delivered == 1)
+        #expect(fan.engineSamples.value == 4)
+    }
+
     @Test("cancelling ends every output while the source is still open")
     func cancelEndsOutputs() async {
         let (source, input) = AsyncStream<[Float]>.makeStream()

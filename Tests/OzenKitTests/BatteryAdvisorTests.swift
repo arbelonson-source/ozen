@@ -62,6 +62,45 @@ struct BatteryAdvisorTests {
         #expect(advisor.update(level: 0.2, isPluggedIn: false) == .low(percent: 20))
     }
 
+    @Test("Returning from a pause or spoken reply restores the current level without another alert")
+    func resumeWarning() {
+        var advisor = BatteryAdvisor()
+        #expect(advisor.update(level: 0.10, isPluggedIn: false) == .critical(percent: 10))
+        #expect(advisor.banner(watching: BatteryAdvisor.watches(.paused)) == nil)
+        #expect(advisor.update(level: 0.08, isPluggedIn: false) == nil)
+        #expect(advisor.banner(watching: BatteryAdvisor.watches(.listening)) == .critical(percent: 8))
+        #expect(advisor.warningCount == 1)
+    }
+
+    @Test("Dismissal lasts across a pause until a fresh threshold is reached")
+    func dismissedWarning() {
+        var advisor = BatteryAdvisor()
+        _ = advisor.update(level: 0.19, isPluggedIn: false)
+        advisor.dismiss()
+        #expect(advisor.update(level: 0.17, isPluggedIn: false) == nil)
+        #expect(advisor.banner(watching: true) == nil)
+        #expect(advisor.update(level: 0.10, isPluggedIn: false) == .critical(percent: 10))
+        #expect(advisor.banner(watching: true) == .critical(percent: 10))
+        advisor.dismiss()
+        #expect(advisor.update(level: 0.09, isPluggedIn: false) == nil)
+        #expect(advisor.banner(watching: true) == nil)
+        #expect(advisor.warningCount == 2)
+    }
+
+    @Test("A resumed banner needs a known low reading off the charger")
+    func resumedBatteryReading() {
+        var advisor = BatteryAdvisor()
+        _ = advisor.update(level: 0.20, isPluggedIn: false)
+        let readings: [(Float?, Bool)] = [(nil, false), (0.19, true), (0.21, false)]
+        for (level, charging) in readings {
+            #expect(advisor.update(level: level, isPluggedIn: charging) == nil)
+            #expect(advisor.banner(watching: true) == nil)
+        }
+        #expect(advisor.update(level: 0.18, isPluggedIn: false) == nil)
+        #expect(advisor.banner(watching: true) == .low(percent: 18))
+        #expect(advisor.warningCount == 1)
+    }
+
     @Test("an unknown battery level never warns")
     func unknown() {
         var advisor = BatteryAdvisor()

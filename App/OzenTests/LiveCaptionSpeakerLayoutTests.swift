@@ -9,8 +9,13 @@ import UIKit
 struct LiveCaptionSpeakerLayoutTests {
     private let column: CGFloat = 280
 
-    private func row(_ text: String, language: String, name: String? = nil, size: Double = 30, marked: Bool = false, pending: Bool = false) -> CaptionRow {
-        let line = TranscriptSegment(id: UUID(), text: text, isCommitted: !pending, speakerClusterID: name == nil ? nil : 1, startTimestamp: 0, lastUpdateTimestamp: 1)
+    private enum Phase { case pending, provisional, settled }
+
+    private func row(_ text: String, language: String, name: String? = nil, size: Double = 30, marked: Bool = false, phase: Phase = .settled) -> CaptionRow {
+        let line = TranscriptSegment(
+            id: UUID(), text: text, isCommitted: phase != .pending, speakerClusterID: name == nil ? nil : 1,
+            startTimestamp: 0, lastUpdateTimestamp: 1, isProvisionalCommit: phase == .provisional
+        )
         return CaptionRow(
             segment: line, speakerName: name, showsSpeakerLabel: name != nil,
             display: DisplayPreferences(fontSize: size, theme: .highContrast), theme: CaptionTheme(.highContrast, contrast: .increased),
@@ -49,12 +54,14 @@ struct LiveCaptionSpeakerLayoutTests {
     @Test("Even at increased contrast the pending cue stays in the reading margin and disappears without moving the words")
     func pendingCueFollowsTheCaptionDirection() throws {
         for (language, text) in [("en", "Hello"), ("he", "שלום")] {
-            let pending = row(text, language: language, pending: true)
             let final = row(text, language: language)
-            #expect(measure(pending, at: .large) == measure(final, at: .large))
-            let sides = try marginInk(pending)
-            #expect((language == "he" ? sides.right : sides.left) > 36)
-            #expect((language == "he" ? sides.left : sides.right) == 0)
+            for phase in [Phase.pending, .provisional] {
+                let pending = row(text, language: language, phase: phase)
+                #expect(measure(pending, at: .large) == measure(final, at: .large))
+                let sides = try marginInk(pending)
+                #expect((language == "he" ? sides.right : sides.left) > 36)
+                #expect((language == "he" ? sides.left : sides.right) == 0)
+            }
             let cleared = try marginInk(final)
             #expect(cleared.left + cleared.right == 0)
         }
@@ -64,15 +71,28 @@ struct LiveCaptionSpeakerLayoutTests {
         let view = row.frame(width: column).padding(.horizontal, 20).background(Color.black)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 1
-        let image = try #require(renderer.cgImage)
-        let width = image.width
-        var gray = [UInt8](repeating: 0, count: width * image.height)
-        try gray.withUnsafeMutableBytes { bytes in
-            let bitmap = try #require(CGContext(data: bytes.baseAddress, width: width, height: image.height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: image.height))
+        var rendered: CGContext?
+        renderer.render { size, draw in
+            let width = Int(size.width.rounded(.up))
+            let height = Int(size.height.rounded(.up))
+            guard let bitmap = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ) else { return }
+            draw(bitmap)
+            rendered = bitmap
         }
+        let bitmap = try #require(rendered)
+        let width = bitmap.width
+        let pointer = try #require(bitmap.data)
+        let gray = Array(UnsafeRawBufferPointer(start: pointer, count: bitmap.bytesPerRow * bitmap.height))
+        try #require(width > 40 && bitmap.bytesPerRow == width)
+        let wordsDrawn = (0..<bitmap.height).contains { y in
+            gray[(y * width + 20)..<(y * width + width - 20)].contains { $0 > 128 }
+        }
+        try #require(wordsDrawn, "The renderer must draw the words before measuring the margins")
         func ink(from edge: Int) -> Int {
-            (0..<image.height).reduce(0) { count, y in
+            (0..<bitmap.height).reduce(0) { count, y in
                 let start = y * width + edge
                 return count + gray[start..<(start + 16)].filter { $0 > 128 }.count
             }

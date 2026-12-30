@@ -159,6 +159,41 @@ class CaptionPipelineSoundsOnlyTest {
     }
 
     @Test
+    fun `notification Stop during a call keeps sounds off until a fresh tap`() = runTest {
+        val (pipeline, audio, _) = makePipeline(soundDetector = FakeSoundDetector())
+        pipeline.systemInterruptionChanged(true)
+        pipeline.listenForSoundsOnly(AppSettings.default)
+        assertTrue(pipeline.soundsOnlyWaitsForCall)
+
+        pipeline.stopFromNotification()
+        pipeline.systemInterruptionChanged(false)
+        testScheduler.runCurrent()
+
+        assertEquals(0, audio.captures())
+        assertFalse(pipeline.soundsOnlyChosen)
+        pipeline.listenForSoundsOnly(AppSettings.default)
+        assertEquals(1, audio.captures())
+        assertTrue(pipeline.isListeningForSoundsOnly)
+    }
+
+    @Test
+    fun `notification Stop cancels a queued switch to sounds only as the call ends`() = runTest {
+        val (pipeline, audio, _) = makePipeline(soundDetector = FakeSoundDetector())
+        pipeline.start(AppSettings.default)
+        pipeline.systemInterruptionChanged(true)
+        pipeline.listenForSoundsOnly()
+        assertTrue(pipeline.soundsOnlyWaitsForCall)
+
+        pipeline.systemInterruptionChanged(false)
+        pipeline.stopFromNotification()
+        testScheduler.runCurrent()
+
+        assertEquals(1, audio.captures())
+        assertEquals(PipelinePhase.Paused, pipeline.phase)
+        assertFalse(pipeline.soundsOnlyChosen)
+    }
+
+    @Test
     fun `captions stopped during the call leave nothing to start when it ends`() = runTest {
         val (pipeline, _, _) = makePipeline(soundDetector = FakeSoundDetector())
         pipeline.start(AppSettings.default)
@@ -724,5 +759,86 @@ class CaptionPipelineSoundsOnlyTest {
         assertTrue(told >= 1)
         pipeline.setSoundAlertPreferences(SoundAlertPreferences(isEnabled = true))
         assertTrue(pipeline.soundsOnlyShown)
+    }
+
+    @Test
+    fun `a microphone that will not open again is not called listening for longer than a few seconds, and is once it hears`() = runTest {
+        val detector = FakeSoundDetector()
+        val audio = FakeAudioCapturer().apply { requiresPreparedSession = true }
+        val (pipeline, _, _) = makePipeline(audio = audio, soundDetector = detector)
+        pipeline.listenForSoundsOnly(AppSettings.default)
+        assertFalse(pipeline.soundsOnlyStartingAgain)
+        audio.push(chunk())
+        assertTrue(eventually { detector.chunksSeen >= 1 })
+        val told = mutableListOf<Boolean>()
+        pipeline.onPhaseChange = { told += pipeline.soundsOnlyStartingAgain }
+
+        audio.prepareError = FakeAudioError("FakeAudio", 4)
+        audio.onCaptureLost?.invoke()
+        assertTrue(eventually { !pipeline.isListeningForSoundsOnly })
+        delay(2.seconds)
+        assertFalse(pipeline.soundsOnlyStartingAgain, "the first tries, over in a moment, make the title flicker")
+        delay(8.seconds)
+        assertTrue(pipeline.soundsOnlyStartingAgain)
+        assertEquals(listOf(true), told)
+        assertTrue(pipeline.soundsOnlyShown)
+
+        audio.prepareError = null
+        assertTrue(eventually(within = 2.minutes) { pipeline.isListeningForSoundsOnly })
+        assertTrue(pipeline.soundsOnlyStartingAgain, "open, but nothing heard yet")
+        audio.push(chunk())
+        assertTrue(eventually(within = 10.seconds) { !pipeline.soundsOnlyStartingAgain })
+        assertEquals(false, told.last())
+    }
+
+    @Test
+    fun `a microphone another app takes again and again is called listening only once it hears`() = runTest {
+        val detector = FakeSoundDetector()
+        val (pipeline, audio, _) = makePipeline(soundDetector = detector)
+        pipeline.listenForSoundsOnly(AppSettings.default)
+        audio.push(chunk())
+        assertTrue(eventually { detector.chunksSeen >= 1 })
+        repeat(2) {
+            pipeline.systemInterruptionChanged(true)
+            pipeline.systemInterruptionChanged(false)
+            assertTrue(eventually(within = 5.seconds) { pipeline.isListeningForSoundsOnly })
+        }
+        assertTrue(pipeline.soundsOnlyStartingAgain, "open, but nothing heard yet")
+        audio.push(chunk())
+        assertTrue(eventually(within = 10.seconds) { !pipeline.soundsOnlyStartingAgain })
+    }
+
+    @Test
+    fun `a microphone that opens and dies each time is not called listening between the tries`() = runTest {
+        val audio = FakeAudioCapturer().apply { captureFlow = { emptyFlow() } }
+        val (pipeline, _, _) = makePipeline(audio = audio, soundDetector = FakeSoundDetector())
+        pipeline.listenForSoundsOnly(AppSettings.default)
+
+        delay(10.seconds)
+        val saidWhileGone = mutableSetOf<Boolean>()
+        repeat(100) {
+            saidWhileGone += pipeline.soundsOnlyStartingAgain
+            delay(1.seconds)
+        }
+        assertEquals(setOf(true), saidWhileGone)
+        assertTrue(pipeline.soundsOnlyShown)
+
+        assertTrue(eventually(within = 20.minutes) { !pipeline.soundsOnlyChosen })
+        assertFalse(pipeline.soundsOnlyStartingAgain)
+    }
+
+    @Test
+    fun `sounds alone chosen again or turned off are no longer starting again`() = runTest {
+        val audio = FakeAudioCapturer().apply { captureFlow = { emptyFlow() } }
+        val (pipeline, _, _) = makePipeline(audio = audio, soundDetector = FakeSoundDetector())
+        pipeline.listenForSoundsOnly(AppSettings.default)
+        delay(10.seconds)
+        assertTrue(pipeline.soundsOnlyStartingAgain)
+
+        pipeline.stop()
+        assertFalse(pipeline.soundsOnlyStartingAgain)
+
+        pipeline.listenForSoundsOnly(AppSettings.default)
+        assertFalse(pipeline.soundsOnlyStartingAgain)
     }
 }

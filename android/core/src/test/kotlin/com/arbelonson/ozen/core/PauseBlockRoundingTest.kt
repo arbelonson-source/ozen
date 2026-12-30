@@ -45,6 +45,17 @@ private val everyPlaceInABlock = 0 until EnergyVoiceDetector.BLOCK_SAMPLES
 private val everyPlaceInAFrameAndABlock = 0 until 22_016 step 7
 
 class PauseBlockRoundingTest {
+    @Test
+    fun a_soft_word_after_560_ms_keeps_the_line_open_until_scored_or_stopped() {
+        val intake = AudioIntake(voiceModel(), PAUSE)
+        intake.take(sound(LOUD to 24_000, 0f to 8_960, SOFT to 3_840))
+        val end = requireNotNull(intake.status().lastSpeechEnd)
+        assertEquals(true, intake.holdForQuietVoice(end, pad = 4_800, most = 48_000))
+        assertEquals(end, intake.status().lastSpeechEnd)
+        intake.markFinished()
+        assertEquals(false, intake.holdForQuietVoice(end, pad = 4_800, most = 48_000))
+    }
+
     private fun check(shifts: IntProgression, expected: Int, heard: (Int) -> Int) {
         val wrong = shifts.count { heard(it) != expected }
         assertEquals(0, wrong, "$wrong of ${shifts.count()} start places wrong")

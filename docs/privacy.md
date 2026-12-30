@@ -1,239 +1,319 @@
 # Where your words go
 
-Ozen listens to conversation and shows it as captions. This page says where
-the sound and the words go, what stays on the phone, how long, and how to
-delete each thing from inside the app. It says only what the app is built to
-do. Where a service outside Ozen is involved, [Cloud services](cloud-services.md#what-happens-to-the-audio)
-has the details for each one.
+This page covers the audio, captions and settings Ozen uses, how long it
+keeps them and [how to delete them](#how-to-delete-each-thing). It describes
+[App Store version 0.4.1](https://apps.apple.com/app/id6821325968) and the
+[GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
+of Ozen 0.4.1 (130) for iPhone and iPad and 0.4.130 for Android.
 
 ## The short version
 
-- With the phone's own model, the sound and the words stay on the phone.
-- Ozen has no account, no analytics and no tracking. It sends nothing to
-  the people who made it.
-- Sound leaves the phone only if you choose cloud captions or a home
-  computer, or turn on Apple's servers for Apple's engine. All three are
-  off until you set them up.
-- Diagnostics reports are sent only when you choose to send one.
+- The phone's own model makes captions locally. Ozen has no accounts,
+  analytics or tracking.
+- **Save conversations** starts on. Saved text and speaker details can
+  go into [device backups or transfers](#saved-conversations).
+- Cloud captions, your home computer and Apple's server fallback can
+  receive live audio. All three are off by default.
+- You choose whether to share a transcript, a diagnostics report or a
+  sound clip. A [report](#the-diagnostics-report) can contain caption
+  lines from problems you marked. Clips are shared separately.
 
 ## With the phone's own model
 
-Nothing you say leaves the phone. The sound is turned into words on the
-phone itself, and Ozen has no analytics or usage-reporting code.
+Once the model is ready you can caption offline. Ozen also uses the phone's
+model to transcribe recordings and videos you open in the app. With saving
+on, their text can appear in History under a title taken from the file name.
+Deleting that text leaves the original recording alone.
 
-Ozen does go online for a few things that are not your words:
+Downloading a model requires internet access. Ozen's Hebrew models come
+from GitHub. Other downloads come from Hugging Face, including Argmax's
+WhisperKit models for Apple devices and ivrit.ai and whisper.cpp models
+for Android. On Apple devices, the first load may also fetch a word list
+and keep it for later. The download site can see your internet address.
+The download sends no conversation audio or captions.
 
-- To download a speech model, once. On the iPhone and iPad the files come
-  from Ozen's own page on GitHub (the Hebrew models, prepared by Ozen) or from
-  Argmax's page on Hugging Face (Argmax makes the speech software the app
-  uses); on Android, from Ozen's page on GitHub (Hebrew) or whisper.cpp's
-  page on Hugging Face (the other languages). Like any download, the site
-  can see the phone's internet address.
-- To fetch the model's word list the first time a model loads. After that it
-  is kept on the phone.
-- To ask a cloud service whether your key still works, if you use cloud
-  captions (see below).
+If you choose Apple's recognizer, Ozen requires on-device recognition
+by default. **Allow processing on Apple's servers** (le'afsher ibud
+be-shartei apel) in Settings lets it send audio to Apple when the device
+cannot recognize the chosen language locally. If local recognition is
+available, Ozen still uses it.
 
-Apple's engine is an exception you control. By default Ozen insists on
-recognition on the phone. If the phone has no Hebrew on it, the switch
-**Allow processing on Apple's servers** (le'afsher ibud be-shartei apel) in
-Settings lets Apple's servers do it instead. It is off unless you turn it
-on, and when it is on the sound goes to Apple.
+### Speaking a reply on Android
+
+Android builds 128 and 129 can use an online voice to read a reply
+aloud. The speech service may send your text off the phone.
+
+In build 130, Ozen checks for an installed voice that the speech
+service says can work offline. If Ozen can’t select one for your language,
+the reply stays on screen and the speech service doesn’t receive the text.
+The service controls how it processes any text it receives.
+
+Use **Full screen, big letters** to show a reply without speaking it.
+
+### What someone can see on a locked phone
+
+In Settings, **Captions on the lock screen too** and **Alert on phone
+when the screen is off** both start on. What appears depends on system
+permissions and notification settings. A word alert can show the word
+and part of the sentence, even with lock-screen captions off. Turn off
+both options to keep those details off the lock screen.
 
 ## What Ozen keeps on the phone
 
 | What | Where it lives | How long |
 | --- | --- | --- |
-| Saved conversations | Ozen's own storage on the phone, one small file each | Until you delete them, or the automatic deletion does |
+| Saved conversations | Ozen's storage, including copies for search and previews | Until you delete them or automatic deletion runs |
 | Settings, saved speakers' voice prints, names and alert words, word fixes | One settings file in Ozen's storage | Until you change or delete them |
-| Cloud keys and the home computer's pairing code | The iPhone's Keychain; on Android, encrypted with the Android Keystore in storage that is not backed up | Until you delete them |
-| The last sound heard while you were away | A small record in Ozen's storage: only the kind of sound and the time | Up to 12 hours, and it is dropped once the app is back on the screen |
-| Sound from a marked problem | A few short clips in Ozen's storage | Up to 5, the newest kept |
-| The journal | One small log file | About 500 lines; older lines drop off |
+| Cloud keys and the home computer's pairing code | Apple Keychain or encrypted Android storage outside backups | Until you delete them |
+| Up to three sounds heard while you were away | Sound type, time and an internal number in Ozen's storage | Up to 12 hours or until you return to the app |
+| Sound from a marked problem | Short clips in Ozen's storage | The newest 5, subject to automatic deletion |
+| The journal | One log file | About 500 lines, with older entries dropped first |
 | Speech models | Ozen's storage | Until you delete the model |
 
 ### Saved conversations
 
-Each conversation is a small file with the words, who said each line (the
-name shown on screen), the times and the time zone they happened in, which model or service
-wrote it, which microphone was used, any stars and the title you gave it. The files are
-locked by the phone after a restart until the first unlock.
+Saved conversations include the words, speaker labels, times and time zone,
+model or service, microphone, stars and title. The phone protects the files
+after a restart until the first unlock.
 
-**Save conversations** (shmirat shichot) in **History** (historia) turns saving
-on or off. It is on at first. With it off, new conversations are not saved;
-those saved earlier stay until you delete them.
+**Save conversations** (shmirat shichot) in **History** (historia) controls
+automatic saving to History. Turning it off leaves earlier conversations,
+problem clips and [journal entries](#the-journal) in place.
 
-**Automatic deletion** (mechika otomatit), in the same place, can delete
-conversations after a week, a month, 3 months or a year. At first it is set
-to Never. When it runs, conversations with a starred line or a name you gave
-are kept, and a conversation you have open is left alone. **Delete all** does
-not keep them: it deletes everything, those conversations and the current one
-too.
+In **Settings → Saved speakers**, [**Don't caption this person**](getting-started.md#when-someone-reads-the-captions-aloud)
+is off by default. It filters live captions only. Ozen compares voices
+on the phone and skips lines it matches to that person, including replies.
+This can delay captions. A mistake can put their words on screen and in
+History or hide someone else’s words. To show that person’s captions again,
+turn the switch off. You can keep the saved voice.
 
-On an iPhone, saved conversations are in the iCloud or computer backup when
-that is on. The History screen says so under the switch. The downloaded
-speech models are left out of those backups, so after a restore they are
-downloaded again. On Android, Ozen turns off Android's cloud backup for
-itself. Moving to a new Android phone with Android's phone-to-phone transfer
-during setup is different: that can copy the saved conversations, the settings,
-the voice prints, the names and alert words, and the downloaded speech
-models. It leaves behind the cloud keys, the home computer's pairing code,
-the journal and the problem clips, so on the new phone you enter the keys and
-pair again.
-How far the transfer goes for an app with backup turned off varies by phone
-maker, so check the new phone before you erase the old one.
+The switch doesn’t mute the microphone. If you use a cloud service or a
+home computer for captions, it still receives audio that can include this
+person’s voice. Problem clips can include it too. Earlier conversations
+stay unchanged. If you transcribe a recording, the person’s words can
+appear in History and in text or subtitles you share.
+
+**Automatic deletion** (mechika otomatit) in History defaults to **Never**.
+You can choose a week, a month, 3 months or a year. Ozen keeps conversations
+with starred lines or titles you give them and protects open conversations.
+The same age limit applies separately to problem clips. **Delete all**
+removes even named, starred and current saved conversations, marked clips
+and caption lines in the journal. Already visible captions can remain
+on screen.
+
+A title taken from a recording’s file name does not prevent automatic
+deletion. Give the transcript your own title or star a line to keep it.
+
+**iPhone and iPad.** If you back up to iCloud or a computer, the backup can
+include conversations and settings, including names and voice prints.
+Models, the journal and problem clips are excluded. Download the models again
+after restoring.
+
+**Android.** Ozen disables Android cloud backup. Phone-to-phone transfer
+during setup may copy conversations, settings, voice prints, names, alert
+words and word fixes. Ozen’s transfer rules exclude downloaded models,
+the journal, clips, keys and pairing code. Download your models, enter
+your keys and pair again on the new phone. Transfer behavior varies by
+phone maker, so check before erasing the old phone.
+
+If Android [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
+closes at startup, update over your existing copy. Don’t uninstall Ozen or
+clear its data. You could lose conversations, saved voices and settings.
+
+Before sharing, check the text and file name. On Android, a long conversation
+shared as a text file can include the title and the phone's date and time in
+the file name. Deleting a conversation in Ozen cannot remove copies you
+already shared.
 
 ### Recent sound
 
-When the home computer or a cloud service drops out and the phone has its
-own speech model, that model hears the last seconds again (up to about 20)
-from the short stretch of sound the phone holds in memory. The replay is
-done on the phone and sends nothing new anywhere. Those seconds may already
-have gone to the cloud service or the home computer while it was working,
-before it dropped out. Without a model on the phone, nothing is replayed.
-On Android, a long
-conversation shared as a text file carries its title and the phone's date
-and time in the file name, so check the title before sharing.
+While captioning, Ozen holds up to 30 seconds of microphone sound in memory.
+It uses this sound in two situations.
 
-While captions run, Ozen holds the last 30 seconds of sound in the phone's
-memory, only so that a problem can be looked into. It is never written down
-unless you mark a problem, with **Mark a problem now** (lesamen be'aya
-achshav) in **Diagnostics** (avchun) or from a caption line's menu, and then
-only if **Save conversations** is on.
-Then it makes one short clip on the phone. Up to 5 are kept, and the oldest
-go first. The clips are not in iCloud or computer backups, and they are
-shared only if you tap one and share it.
+- **Catching up after a connection fails.** If cloud captions or a home
+  computer drop out, a downloaded phone model can replay up to 20 seconds
+  locally. If the cloud stops responding and the phone model is unavailable,
+  a reachable, paired computer can take over. In that case the computer can
+  receive the replay and live audio. Some of those seconds may already have
+  reached the cloud service.
+- **Marking a problem.** Choose **Mark a problem now** (lesamen be'aya achshav)
+  in **Diagnostics** (avchun) or mark a line from its menu. Only when **Save
+  conversations** is on can Ozen save the recent sound as a clip. It keeps
+  up to 5 clips and drops the oldest first. You can share each clip separately.
 
 ### Voice prints
 
-When you add a speaker, Ozen keeps a short list of numbers that describes
-the voice, with the name you typed. The recording itself is not saved, and
-the screen says so. The numbers are in the settings file, which goes into
-backups like the conversations.
+When you add a speaker, Ozen saves a list of numbers describing the voice
+alongside the name you typed. It does not keep the enrollment recording.
+If you import a recording, the original stays where you kept it. The
+numbers are part of the settings, with the same backup and transfer rules
+as conversations.
+
+Deleting a saved speaker removes their voice prints. Earlier conversations
+can still show the name in History, search results and exports. Delete any
+conversations you no longer want to keep. Copies you already shared stay
+with their recipients.
 
 ### The journal
 
 The journal is a short list of what happened to the captions (started,
 stopped, the microphone changed, an error). It stays out of backups, and
-nothing sends it anywhere by itself. When you mark a problem while **Save
-conversations** is on, it also keeps the last 4 caption lines, so someone can
-see the words that were wrong. With saving off it keeps no caption lines.
+nothing sends it anywhere by itself.
 
-### The last sound heard while you were away
+Ozen checks **Save conversations** when you mark a problem. If it’s on,
+the journal can keep up to four of the newest lines from the caption
+screen, even a line that’s still changing. Marking an older line from its
+menu can add it as a fifth line. If you turned saving back on,
+the lines and any [sound clip](#recent-sound) Ozen saves can include
+speech from when saving was off.
 
-When sound alerts hear a sound while Ozen is not on the screen, Ozen keeps
-one small record of it, so it can show it when you come back to the app: the
-most important sound heard meanwhile (the newest, if several are equally
-important). The record holds only the kind of sound (a doorbell, for
-example), the time and an internal number. The sound itself is not kept. The
-record is dropped after 12 hours, or once the app is back on the screen.
+With saving off at the time of the mark, Ozen adds technical details
+without new caption lines or a clip. Earlier marks can still appear in
+a [diagnostics report](#the-diagnostics-report).
+
+### Sounds heard while you were away
+
+While Ozen is off screen, it keeps up to three different sound alerts.
+It keeps the latest alert of each kind and gives priority to more important
+sounds, then to newer ones. Each record contains the kind of sound, the time
+and an internal number. It contains no audio. Ozen clears these records when
+you return and ignores records older than 12 hours. On screen, a new doorbell
+can replace an earlier doorbell without clearing a missed smoke alarm.
 
 ### Cloud keys and the pairing code
 
-Each cloud service's key, and the pairing code for the home computer, are in
-the iPhone's Keychain. They are marked as staying on this phone, so they do
-not move to another phone with a backup. On Android they are encrypted with
-the Android Keystore and kept in the app's no-backup storage, so they are not
-in any backup or phone-to-phone transfer either. They are not in the report
-below.
-The settings file holds the home computer's address, but not the code.
+On iPhone and iPad, Ozen stores each service's key and the home computer's
+pairing code in the Keychain for this device only. Android encrypts them
+using the Android Keystore and keeps them outside backups and phone-to-phone
+transfers. On both platforms you need to enter your keys and pair again
+on a new device.
+
+The settings file can hold the home computer's address and certificate
+fingerprint. The pairing code is stored separately.
 
 ## How to delete each thing
 
 | To delete | Where |
 | --- | --- |
-| One conversation | **History** (historia): swipe it, then **Delete** (mechika) |
-| Every conversation | **History**, then **Delete all** (mechikat ha-kol) at the top. This also deletes the marked-problem clips and the caption lines in the journal |
+| One conversation | In **History** (historia), swipe on iPhone or iPad or press and hold on Android, then choose **Delete** (mechika) |
+| Every conversation | **History** → **Delete all** (mechikat ha-kol). This also deletes marked clips and caption lines in the journal |
 | Old conversations, automatically | **History**, then **Automatic deletion** (mechika otomatit). Choosing a shorter time asks first when it would delete something now |
-| One saved speaker's voice prints | **Settings** (hagdarot), under **Saved speakers** (dovrim shmurim): swipe the name, then **Delete** |
-| One marked-problem clip | **Settings**, **Diagnostics** (avchun): swipe the clip |
-| Caption lines in the journal | **Diagnostics**: **Delete the caption lines kept here** (mechikat shurot ha-ktuviyot she-nishmeru kan). It shows only when there are some |
-| A cloud key | **Settings**, **Cloud transcription** (timlul ba-anan): **Delete key** (mechikat ha-mafteach) |
-| The home computer's pairing code | **Settings**, **Home computer** (ha-machshev ba-bayit): **Delete code** (mechikat ha-kod) |
-| A speech model | **Settings**, the model screen |
+| One saved speaker's voice prints | **Settings** (hagdarot) → **Saved speakers** (dovrim shmurim). On iPhone or iPad, swipe the name to reveal **Delete**. On Android, look beside or below the name. Tap **Delete**, then confirm with **Delete** |
+| One marked-problem clip | **Settings** → **Diagnostics** (avchun). Swipe the clip on iPhone or iPad or press and hold on Android, then choose **Delete** |
+| Caption lines in the journal | **Diagnostics** → **Delete the caption lines kept here** (mechikat shurot ha-ktuviyot she-nishmeru kan). It shows only when there are some |
+| A cloud key | **Settings** → **Cloud transcription** (timlul ba-anan) → **Delete key** (mechikat ha-mafteach) |
+| The home computer's pairing code | **Settings** → **Home computer** (ha-machshev ba-bayit) → **Delete code** (mechikat ha-kod) |
+| A speech model | Stop captions. On iPhone or iPad, open **Settings** → **Model**, swipe the model and choose **Delete**. On Android, use **Delete** under **Speech model on the phone** in Settings |
 
-The rest of the journal, which holds no words you said, has no delete button.
-Deleting the app from the iPhone removes it with the rest of Ozen's files.
-iOS can leave Keychain items behind when an app is deleted, so delete the
-keys and the code first if you are getting rid of the app.
+If **Delete all** leaves marked clips on your phone, Ozen doesn’t retry
+automatically. You can try deleting the clips one at a time in
+**Diagnostics**.
+
+**In development.** If this happens, you can retry **Delete all** even
+when History is empty. Clear the search and any speaker filter first.
+**Trying again also deletes any conversations saved since the first
+attempt.**
+
+Deleting one conversation also asks Ozen to remove its caption lines
+from the journal. In 0.4.1, if the phone cannot finish that step, the
+lines can remain in Diagnostics after the conversation disappears from
+History. Check the text before sharing a report. Delete any problem clip
+separately. The rest of the journal
+has no delete button. Deleting the app removes its files, but Keychain items
+can remain on Apple devices. Delete the keys and pairing code first.
 
 ## With a cloud service
 
-You choose the service and paste your own key. The phone talks to the service
-directly. Nothing goes through a server of ours.
+Choose a service in Settings and enter your own key. Ozen checks the key
+with the service without sending audio. During captioning, audio goes
+directly to the service you chose. Ozen runs no relay. If you choose
+OpenRouter, it passes the audio on to Google for Gemini.
 
-- What is sent is the sound, together with the names and important words you
-  have listed, so the service can spell them.
-- When it is sent depends on the service. Soniox, Speechmatics and AssemblyAI
-  get the microphone the whole time captions run, quiet moments included. The
-  others get sound only while someone is speaking.
-- Before captions start, Ozen sends the service a small request with your key,
-  to find out whether it still works. No sound is in it.
-- What the service then does with the sound is up to that service's own
-  terms. On Google Gemini's free plan, people at Google may read it.
+The service can also receive spelling hints from **Names and special words**
+and enabled alerts in **Important words**. An alert phrase can be sent even
+if nobody has said it. If you put a phrase on both lists, switching off
+the alert leaves it in **Names and special words**, so it can still be sent.
 
-Which service does what is in [Cloud services](cloud-services.md#what-happens-to-the-audio).
-If the key stops working or the internet goes, a model already on the phone
-takes over and the status line says so.
+- Soniox, Speechmatics and AssemblyAI receive less audio during long quiet
+  periods than in build 129, which streamed continuously. They can still
+  receive sound just before and after speech. If the room stays quiet,
+  Ozen sends a short sample from the microphone about every five seconds
+  to keep the connection open. Background noise can keep audio streaming
+  even when nobody speaks.
+- Other services receive clips when Ozen detects speech. Clips can include
+  surrounding sounds. Some services receive an unfinished sentence several
+  times as it grows.
+
+The provider's terms govern storage and review. For example, on Gemini's
+free plan, human reviewers may see submitted material. Check
+[what each service receives](cloud-services.md#what-happens-to-the-audio)
+before choosing one.
+
+If the key fails, credit runs out or the connection drops, a downloaded
+model can take over. The status line shows the change. A connection failure
+can also trigger [replay to a paired computer](#recent-sound).
 
 ## With the home computer
 
-You set up a computer of your own that writes the captions faster.
+You choose the computer by scanning its QR code or entering its address
+and pairing code in **Settings** → **Home computer** (ha-machshev ba-bayit).
+Use **Test connection** (bdikat chibur) to check it. Keep the QR code and
+pairing code private. Anyone who can reach the server and has the code can
+use it.
 
-- While captions are on, the phone sends the microphone sound to the
-  computer and gets the words back. When connecting it also sends the pairing
-  code, your list of names, and the app and iOS version.
-- The phone does not search for the computer. You scan the QR code the
-  computer shows, or type its address and its pairing code in
-  **Settings**, **Home computer** (ha-machshev ba-bayit). You can test it
-  with **Test connection** (bdikat chibur).
-- On the same Wi-Fi the address is plain (ws://), and the sound is not
-  encrypted on the way. An address that starts with wss:// is encrypted.
-  Ozen accepts a plain address only for a computer on the home network or
-  the family's Tailscale network, never for one out on the internet, so a
-  typing slip can't send the code and the sound to a stranger unencrypted.
-  For use away from home, the computer's setup guide (server/README.md)
-  describes a wss:// address through Tailscale.
-- Only a phone that has the pairing code gets captions.
-- The computer does not save the sound or the captions. Its log records the
-  phone's network address, which kind of connection it was, how many minutes
-  of sound came and how many lines it wrote, but not the words.
-- The one thing it keeps is a diagnostics report, and only if you send one to
-  it (below).
+- **At home**, the setup's encrypted Wi-Fi QR code includes the computer's
+  certificate fingerprint. The phone checks that certificate on the encrypted
+  connection (port 8766 by default) before sending the code or audio.
+  Typing just a home address uses unencrypted `ws://` on port 8765. Older
+  pairings can also send audio, names and the code unencrypted. Scan the
+  new QR code to upgrade. Ozen restricts plain connections to local and
+  Tailscale addresses.
+- **Away from home**, Tailscale Funnel makes a public `wss://` address.
+  The encrypted connection ends at Funnel on your computer. The pairing
+  code is still required. See the [home computer guide](home-computer.md)
+  and [server setup instructions](../server/README.md).
+
+When connecting, Ozen sends the pairing code, language, app and operating
+system versions. For captions, it sends microphone audio and can include
+the same spelling hints as cloud captions. The computer returns text.
+It logs connection details such as network address, purpose, duration and
+line count without saving the audio or words. A diagnostics report you
+choose to send there is saved separately and may include marked lines.
 
 ## The diagnostics report
 
-**Settings** (hagdarot), **Diagnostics** (avchun) shows what Ozen knows about
-its own state, and ends with the report. Nothing sends it by itself. It goes
-out only if you tap one of these:
+Ozen never sends a report automatically. In **Settings** (hagdarot) →
+**Diagnostics** (avchun), check the journal before choosing how to share.
 
 - **Send report** (shlichat ha-doch) opens the phone's share sheet. You pick
   where it goes, such as a messaging app.
-- **Copy report** (ha'atakat ha-doch) puts the text on the clipboard.
+- **Copy report** (ha'atakat ha-doch) puts the text on the clipboard. On an
+  iPhone or iPad it stays on that device, and the clipboard drops it after ten
+  minutes.
 - **Send the report to the home computer** (shlichat ha-doch la-machshev
   ba-bayit) shows only when a home computer is set up. The computer saves it
   in its reports folder and keeps the newest 50.
 
-It contains: the app, iOS and device type, the engine and model chosen, the
-language, how many sound chunks and seconds arrived, the sound levels,
-how many speakers were told apart and how many are saved, which
-alerts are on and how many words, the alert sounds it heard but not surely
-enough to alert (each with how sure it was and when), how many names are on
-your names list, whether conversations are saved and for how long, the
-display size, the battery, free space, memory, heat, the type of connection,
-the names of the microphones, the home computer's address, whether a code is
-saved, when the installed copy stops working, and the last error, if any,
-from saving settings or conversations, the lock screen captions or
-notifications. After that comes the list of recent events and the journal.
+**Check for words you marked.** A report from Diagnostics includes the
+journal, which can contain caption lines from several problems. The
+**Send to whoever helps you** button immediately after marking a problem
+includes caption lines only from the most recent mark. You can
+[delete the journal's caption lines](#how-to-delete-each-thing) before
+creating a report.
 
-It leaves out: the sound, the conversations, speaker names and voice prints,
-your names list, your alert words, the cloud keys, and the pairing code.
+Reports contain technical details and recent events. Depending on the
+device these include the app and system versions, device type, install
+expiry, engine, model, language, audio levels and duration, speaker and
+word counts, alert and history settings, display size, battery, storage,
+memory, temperature, connection type and errors with saving, notifications
+or lock-screen captions.
 
-The one place where words from a conversation can appear is the journal,
-and only after a problem was marked. The sound clips are not in
-the report. Each one is shared only if you tap it.
+Microphone names and the home computer's address can reveal personal
+names. A report can also show when a sound was heard, even if the match
+was too weak for an alert. Reports can include up to 10 recent app exits
+recorded by Android or up to 20 crash and performance entries Ozen stores
+locally on Apple devices.
 
-Before sending, read the report in the share sheet. A microphone can have a
-name you gave it, the home computer's address can include the computer's
-name, and the sounds heard below the alert level say what the phone heard
-and at what time.
+The report omits audio, full conversation files, voice prints, saved name
+and alert lists, service keys and the pairing code. It can say whether a
+code is saved. Sharing a clip takes a separate action.

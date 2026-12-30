@@ -14,6 +14,7 @@ internal class NumberWordProfile(entry: JsonObject) {
     val scales = strings(entry, "scales", foldsArabic)
     val connectors = strings(entry, "connectors", foldsArabic)
     val fractions = strings(entry, "fractions", foldsArabic)
+    val halvesAfterUnit = strings(entry, "halvesAfterUnit", foldsArabic).map { it.split(' ') }
     val fractionLinks = strings(entry, "fractionLinks", foldsArabic)
     val clockLinks = strings(entry, "clockLinks", foldsArabic)
     val numberClockLinks = strings(entry, "numberClockLinks", foldsArabic)
@@ -51,8 +52,13 @@ internal class NumberWordProfile(entry: JsonObject) {
      * "for", "the") written onto the word, unless the word is itself in a list.
      */
     fun normalize(core: String): String {
+        val word = normalizedLetters(core)
+        return if (foldsArabic) stripPrefixes(word, 0) else word
+    }
+
+    fun normalizedLetters(core: String): String {
         val word = Normalizer.normalize(core.lowercase(Locale.ROOT).replace('’', '\''), Normalizer.Form.NFC)
-        return if (foldsArabic) stripPrefixes(foldArabicLetters(word), 0) else word
+        return if (foldsArabic) foldArabicLetters(word) else word
     }
 
     /** The hash of each word a number starts at in this language ([numbers], [onceWords], [clockOrdinals], [fractions]), sorted. */

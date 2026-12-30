@@ -51,6 +51,7 @@ internal fun NameSpeakerDialog(
     renames: (String) -> String? = { null },
     currentName: () -> String? = { null },
     languageCode: String = "",
+    hiddenNames: Set<String> = emptySet(),
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var tooOld by rememberSaveable { mutableStateOf(false) }
@@ -118,11 +119,22 @@ internal fun NameSpeakerDialog(
                     keyboardActions = KeyboardActions(onDone = { save() }),
                     modifier = Modifier.fillMaxWidth().focusRequester(typing),
                 )
+                val current = if (hasVoice && savedNames.isNotEmpty()) currentName() else null
+                val chosenName = if (hasVoice) savedNames.firstOrNull { SavedPersonMerge.isChosen(it, name, savedNames, current) } else null
+                // A case-only correction keeps this person's setting unless Save targets another saved person.
+                val statusName = chosenName ?: current?.takeIf { SavedPersonMerge.isSamePerson(it, name) }
+                val hiddenStatus = tr("לא להציג בכתוביות את המילים של האדם הזה", "Don't caption this person") + " — " + tr("פעיל", "On")
                 if (tooOld) {
                     Text(
                         tr("השורה הזו ישנה מדי כדי לזהות ממנה את הקול. אפשר ללחוץ לחיצה ארוכה על שורה חדשה יותר של אותו אדם.", "This line is too old to recognize the voice from. Press and hold a newer line by the same person."),
                         style = MaterialTheme.typography.bodyLarge,
                         color = cautionOrange(),
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                } else if (statusName != null && statusName in hiddenNames) {
+                    Text(
+                        hiddenStatus,
+                        style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 } else {
@@ -139,11 +151,16 @@ internal fun NameSpeakerDialog(
                 if (hasVoice && savedNames.isNotEmpty()) {
                     Text(tr("דוברים שמורים", "Saved speakers"), style = MaterialTheme.typography.labelLarge)
                     savedNames.forEach { saved ->
-                        val chosen = SavedPersonMerge.isChosen(saved, name, savedNames, currentName())
+                        val chosen = saved == chosenName
                         FilterChip(
                             selected = chosen,
                             onClick = { name = saved },
-                            label = { Text(saved) },
+                            label = {
+                                Column {
+                                    Text(saved)
+                                    if (saved in hiddenNames) Text(hiddenStatus, style = MaterialTheme.typography.labelSmall)
+                                }
+                            },
                             leadingIcon = { Icon(if (chosen) Icons.Rounded.Check else Icons.Rounded.Person, contentDescription = null) },
                         )
                     }

@@ -181,7 +181,11 @@ object CloudSpeech {
      * adds that nobody said ("[inaudible]", "(music)") and invented
      * filler lines taken out.
      */
-    fun turns(transcript: String, filter: WhisperResultFilter = WhisperResultFilter()): List<String> {
+    fun turns(
+        transcript: String,
+        filter: WhisperResultFilter = WhisperResultFilter(),
+        dropped: MutableList<DropReason> = ArrayList(),
+    ): List<String> {
         val turns = ArrayList<String>()
         var lastLabel: String? = null
         for (rawLine in lineBreak.split(transcript).filter { it.isNotEmpty() }) {
@@ -195,7 +199,11 @@ object CloudSpeech {
                 line = line.substring(match.end())
             }
             val text = WhisperResultFilter.collapsingRepeats(withoutAnnotations(line))
-            if (text.isEmpty() || filter.isKnownHallucination(text)) continue
+            if (text.isEmpty()) continue
+            if (filter.isKnownHallucination(text)) {
+                dropped.add(DropReason.StockPhrase)
+                continue
+            }
             val previous = turns.lastOrNull()
             if (previous != null && (label == null || label == lastLabel)) {
                 // A looping hallucination can straddle the line break the

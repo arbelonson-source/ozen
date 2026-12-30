@@ -288,13 +288,15 @@ struct AppSettingsTests {
         #expect(huge.fontSize == DisplayPreferences.maximumFontSize)
     }
 
-    @Test("the README's text size range is the one the slider and the pinch allow")
+    @Test("the README's and the features page's text size range is the one the slider and the pinch allow")
     func readmeFontRange() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let readme = try String(contentsOf: root.appendingPathComponent("README.md"), encoding: .utf8)
+        let features = try String(contentsOf: root.appendingPathComponent("docs/features.md"), encoding: .utf8)
         let low = Int(DisplayPreferences.minimumFontSize), high = Int(DisplayPreferences.maximumFontSize)
         #expect(readme.contains("Text from \(low) to \(high) points"))
-        #expect(readme.contains("Text size \(low) to \(high) points"))
+        #expect(features.contains("text from \(low) to \(high) points"))
+        #expect(features.contains("Text size \(low) to \(high) points"))
     }
 
     @Test("a pinch lands on a whole-point size inside the readable range")

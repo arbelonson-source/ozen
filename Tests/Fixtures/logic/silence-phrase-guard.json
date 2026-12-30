@@ -1,0 +1,21 @@
+{
+ "about": "Cases for SilencePhraseGuard, read by both OzenKitTests (SilencePhraseGuardSharedCasesTests, Swift) and core SilencePhraseGuardSharedCasesTest (Kotlin). names is what the person listed (names and alert words). The lines go through one guard in order: at is the time in seconds, line names a line that comes more than once (a line of its own when absent), live that it is still being written, voicedChunks how many 0.256 s chunks held a voice (unknown when absent), shown whether the guard lets it through.",
+ "cases": [
+  {"what": "a listed name that is also the word for singing, called twice in one breath", "names": ["שירה"], "lines": [{"text": "שירה, שירה!", "at": 0, "voicedChunks": 10, "shown": true}]},
+  {"what": "the same with no voice count, as from the home computer", "names": ["שירה"], "lines": [{"text": "שירה, שירה!", "at": 0, "shown": true}]},
+  {"what": "called again and again until someone answers", "names": ["שירה"], "lines": [{"text": "שירה!", "at": 0, "voicedChunks": 2, "shown": true}, {"text": "שירה!", "at": 5, "voicedChunks": 2, "shown": true}, {"text": "שירה!", "at": 12, "voicedChunks": 2, "shown": true}]},
+  {"what": "listed among other names, with a longer entry", "names": ["אבי", "שירה כהן", "שירה"], "lines": [{"text": "שירה!", "at": 0, "shown": true}, {"text": "שירה!", "at": 4, "shown": true}]},
+  {"what": "a live line of it that becomes the finished one", "names": ["שירה"], "lines": [{"text": "שירה", "at": 0, "line": "a", "live": true, "shown": true}, {"text": "שירה, שירה", "at": 1, "line": "a", "shown": true}]},
+  {"what": "a listed name between two thanks counts as something said", "names": ["שירה"], "lines": [{"text": "תודה", "at": 0, "shown": true}, {"text": "שירה!", "at": 3, "shown": true}, {"text": "תודה", "at": 6, "shown": true}]},
+  {"what": "the listed name in brackets is still a sound tag", "names": ["שירה"], "lines": [{"text": "[שירה]", "at": 0, "shown": true}, {"text": "[שירה]", "at": 5, "shown": false}, {"text": "[שירה, שירה]", "at": 30, "shown": false}]},
+  {"what": "no such name listed: a sound tag, however much voice", "names": [], "lines": [{"text": "שירה, שירה", "at": 0, "voicedChunks": 10, "shown": false}]},
+  {"what": "no such name listed: the same tag coming back", "names": ["אבי"], "lines": [{"text": "שירה!", "at": 0, "shown": true}, {"text": "שירה!", "at": 5, "shown": false}, {"text": "שירה!", "at": 12, "shown": false}]},
+  {"what": "only in a longer entry is not listed by itself", "names": ["שירה כהן"], "lines": [{"text": "שירה, שירה", "at": 0, "voicedChunks": 10, "shown": false}]},
+  {"what": "another tag is not the listed name", "names": ["שירה"], "lines": [{"text": "מוזיקה. מוזיקה.", "at": 0, "voicedChunks": 10, "shown": false}, {"text": "מוזיקה. שירה.", "at": 40, "voicedChunks": 10, "shown": false}]},
+  {"what": "a listed thank-you is still the phrase an empty room writes", "names": ["תודה"], "lines": [{"text": "תודה", "at": 0, "shown": true}, {"text": "תודה", "at": 5, "shown": false}, {"text": "תודה, תודה", "at": 40, "shown": false}]},
+  {"what": "thanks window after window in an empty room", "names": [], "lines": [{"text": "תודה.", "at": 0, "shown": true}, {"text": "תודה.", "at": 12, "shown": false}, {"text": "תודה רבה", "at": 24, "shown": false}, {"text": "תודה.", "at": 36, "shown": false}, {"text": "תודה.", "at": 60, "shown": true}]},
+  {"what": "a mixed sign-off however much voice", "names": ["שירה"], "lines": [{"text": "תודה רבה, צפייה מהנה", "at": 0, "voicedChunks": 10, "shown": false}]},
+  {"what": "thanks to a person by that name", "names": ["שירה"], "lines": [{"text": "תודה שירה", "at": 0, "shown": true}, {"text": "שירה, תודה רבה!", "at": 5, "shown": true}]},
+  {"what": "a doubled thanks, clearly voiced or not", "names": [], "lines": [{"text": "תודה, תודה", "at": 0, "voicedChunks": 5, "shown": true}, {"text": "תודה, תודה", "at": 40, "voicedChunks": 3, "shown": false}, {"text": "תודה, תודה", "at": 80, "shown": false}]}
+ ]
+}

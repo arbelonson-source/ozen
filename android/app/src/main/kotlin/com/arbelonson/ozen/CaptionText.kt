@@ -51,14 +51,14 @@ fun captionText(
     emphasizeNumbers: Boolean,
     numberColor: Color?,
     doubtfulWords: List<String> = emptyList(),
-    linkingPhoneNumbers: Boolean = false,
-    decimalComma: Boolean = false,
+    openPhone: ((String) -> Boolean)? = null,
+    decimalComma: Boolean? = null,
     languageCode: String,
     boxNumbers: Boolean = false,
 ): AnnotatedString {
-    val ranges = if (emphasizeNumbers) NumberEmphasis.ranges(shown, languageCode, decimalComma) else emptyList()
+    val ranges = if (emphasizeNumbers) NumberEmphasis.ranges(shown, languageCode, decimalComma ?: usesDecimalComma(languageCode)) else emptyList()
     val doubted = if (doubtfulWords.isEmpty()) emptyList() else UncertainWords.ranges(shown, doubtfulWords)
-    val phones = if (linkingPhoneNumbers) PhoneNumbers.matches(shown) else emptyList()
+    val phones = if (openPhone != null) PhoneNumbers.matches(shown) else emptyList()
     if (ranges.isEmpty() && doubted.isEmpty() && phones.isEmpty()) return AnnotatedString(shown)
     return buildAnnotatedString {
         append(shown)
@@ -71,8 +71,11 @@ fun captionText(
         for (range in doubted) {
             addStringAnnotation(DOUBTFUL_WORD, "", range.start, range.endExclusive)
         }
-        for (phone in phones) {
-            addLink(LinkAnnotation.Url(phone.url, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))), phone.start, phone.end)
+        if (openPhone != null) {
+            val styles = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
+            for (phone in phones) {
+                addLink(LinkAnnotation.Url(phone.url, styles) { openPhone(phone.url) }, phone.start, phone.end)
+            }
         }
     }
 }

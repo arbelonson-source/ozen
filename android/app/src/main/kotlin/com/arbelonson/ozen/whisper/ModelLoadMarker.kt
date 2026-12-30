@@ -35,9 +35,29 @@ class PreferencesMarkerStore(private val preferences: SharedPreferences) : Marke
 }
 
 class ModelLoadMarker(private val store: MarkerStore) {
-    fun begin(file: String) = store.write(ModelLoadCrash.marker(file))
+    private var heldBackup: String? = null
 
-    fun clear() = store.clear()
+    fun begin(file: String) {
+        synchronized(this) { heldBackup = null }
+        store.write(ModelLoadCrash.marker(file))
+    }
 
-    fun take(): String? = store.read().also { if (it != null) store.clear() }
+    @Synchronized
+    fun clear() {
+        heldBackup = null
+        store.clear()
+    }
+
+    @Synchronized
+    fun take(keepingBackup: String? = null): String? {
+        val marked = store.read()
+        heldBackup = keepingBackup?.takeIf { marked == ModelLoadCrash.marker(it) }
+        if (marked != null && heldBackup == null) store.clear()
+        return marked
+    }
+
+    @Synchronized
+    fun releaseBackup(file: String) {
+        if (heldBackup == file) clear()
+    }
 }

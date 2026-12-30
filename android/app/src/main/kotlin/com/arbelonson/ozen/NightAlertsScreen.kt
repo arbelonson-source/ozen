@@ -34,7 +34,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.arbelonson.ozen.core.BackgroundAlertPolicy
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.OzenSpacing
@@ -56,24 +55,25 @@ internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose:
     var battery by remember { mutableStateOf(NightAlerts.batteryExempt(context)) }
     var dnd by remember { mutableStateOf(AlertNotifier.alarmsOverrideDoNotDisturb(context)) }
     var alarmsAllowed by remember { mutableStateOf(AlertNotifier.alarmsAllowed(context)) }
-    var alarmsSilent by remember { mutableStateOf(AlertNotifier.alarmsPostable(context) && !AlertNotifier.alarmsAllowed(context)) }
+    var alarmsPostable by remember { mutableStateOf(AlertNotifier.alarmsPostable(context)) }
     var noBuzz by remember { mutableStateOf(AlertNotifier.emergencyWarning(context, true, false) == EmergencyChannelNotice.Warning.NoBuzz) }
-    var blocked by remember { mutableStateOf(!AlertNotifier.allowed(context)) }
-    var sent by remember { mutableStateOf(false) }
-    LifecycleResumeEffect(Unit) {
+    var ordinaryBlocked by remember { mutableStateOf(!AlertNotifier.allowed(context)) }
+    var sent by remember(alarmsPostable) { mutableStateOf(false) }
+    var ringer by remember { mutableStateOf(NightStartCheck.ringerProblem(NightAlerts.ringerMode(context))) }
+    NightAlertChecks {
         battery = NightAlerts.batteryExempt(context)
         dnd = AlertNotifier.alarmsOverrideDoNotDisturb(context)
         alarmsAllowed = AlertNotifier.alarmsAllowed(context)
-        alarmsSilent = AlertNotifier.alarmsPostable(context) && !alarmsAllowed
+        alarmsPostable = AlertNotifier.alarmsPostable(context)
         noBuzz = AlertNotifier.emergencyWarning(context, true, false) == EmergencyChannelNotice.Warning.NoBuzz
-        blocked = !AlertNotifier.allowed(context)
-        onPauseOrDispose { }
+        ordinaryBlocked = !AlertNotifier.allowed(context)
+        ringer = NightStartCheck.ringerProblem(NightAlerts.ringerMode(context))
     }
     val maker = NightAlerts.makerAdvice(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty())
     val phoneLabel = remember(context) { { name: String -> SystemLabels.lookup(context, name) } }
     SettingsPageFrame(tr("התראות במהלך הלילה", "Alerts through the night"), onClose = onClose, closeLabel = tr("חזרה", "Back")) {
         SettingsGroup {
-            if (blocked) {
+            if (ordinaryBlocked && !alarmsPostable) {
                 item {
                     Step(
                         done = false,
@@ -118,7 +118,7 @@ internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose:
                 Step(
                     done = dnd,
                     title = tr("צלילים דחופים ב״נא לא להפריע״", "Urgent sounds in Do Not Disturb"),
-                    text = NightAlerts.dndText(dnd, alarmsAllowed, phoneLabel = phoneLabel, alarmsSilent = alarmsSilent),
+                    text = NightAlerts.dndText(dnd, alarmsAllowed, phoneLabel = phoneLabel, alarmsSilent = alarmsPostable && !alarmsAllowed),
                     button = if (dnd) null else tr("פתחו את הגדרות החירום", "Open the Emergency settings"),
                     onButton = { AlertNotifier.openAlarmSettings(context) },
                     sharesButtonLabel = noBuzz,
@@ -138,17 +138,17 @@ internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose:
             }
             item {
                 Step(
-                    done = null,
+                    done = if (ringer == null) null else false,
                     title = tr("מצב שקט וטעינה", "Silent mode and charging"),
-                    text = tr(
-                        "במצב שקט גם הרטט של ההתראות מושתק, אלא אם הן מגיעות דרך ״נא לא להפריע״. השאירו את הטלפון במצב רטט, בטעינה וקרוב אליכם.",
-                        "On silent, alerts don’t vibrate either, unless they come through Do Not Disturb. Keep the phone on vibrate, charging, and near you.",
+                    text = ringer?.let { NightStartCheck.text(it) } ?: tr(
+                        "במצב שקט ייתכן שגם הרטט של ההתראות יושתק. כדאי להשאיר את הטלפון במצב רטט, בטעינה ובהישג יד.",
+                        "Silent mode can mute vibrations too. Keep the phone on vibrate, charging, and near you.",
                     ),
                     button = null,
                     onButton = { },
                 )
             }
-            if (!blocked) {
+            if (alarmsPostable) {
                 item {
                     Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                         TestAlertButton(sent, BackgroundAlertPolicy.nightTestNotification) { sent = true }

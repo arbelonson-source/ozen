@@ -39,7 +39,10 @@ class ModelDownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
             models.cancelDownload()
-            finish()
+            scope.launch {
+                models.awaitWaitSaved()
+                if (!models.switching.value.keepsServiceUp) finish()
+            }
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_RETRY) intent.getStringExtra(EXTRA_FILE)?.let { models.retryDownload(it) }

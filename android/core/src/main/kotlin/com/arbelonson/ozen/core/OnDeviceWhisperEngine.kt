@@ -63,6 +63,7 @@ class OnDeviceWhisperEngine(
     private val finishedLineFullWindow: Boolean = false,
     private val minimumWindowSeconds: Double = 0.0,
     finishedLineMinimumWindowSeconds: Double? = null,
+    private val droppedLines: DroppedLines = DroppedLines.shared,
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.WhisperKit
 
@@ -461,6 +462,8 @@ class OnDeviceWhisperEngine(
         var lastShownText = ""
         var lastShownConfidence: Float? = null
         var previewsSkipped = false
+        var waitingAt = -1
+        var waitingSince = timeSource.markNow()
 
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -507,9 +510,22 @@ class OnDeviceWhisperEngine(
             val tooLong = total >= maxSamples
             val isFinal = pauseReached || tooLong || status.finished
             val stillTalkingAtCap = tooLong && !pauseReached && !status.finished
-            if (isFinal && !stillTalkingAtCap &&
-                intake.holdForQuietVoice(lineEndAtPause ?: speechEnd, padSamples, quietVoiceMostSamples)
-            ) continue
+            if (isFinal && !stillTalkingAtCap) {
+                // A voice score needs at most 256 ms of new audio. Give a
+                // stalled microphone half a second, then finish with what we have.
+                if (waitingAt != gone + total) {
+                    waitingAt = gone + total
+                    waitingSince = timeSource.markNow()
+                }
+                if (intake.holdForQuietVoice(
+                        lineEndAtPause ?: speechEnd, padSamples, quietVoiceMostSamples,
+                        waitForMore = waitingSince.elapsedNow().inWholeMilliseconds < 500,
+                    )
+                ) {
+                    if (!status.finished) delay(50)
+                    continue
+                }
+            }
             val interval = secondsBetweenLivePasses(lastLivePassSeconds)
             val enoughNewAudio = total - samplesAtLastPass >= (interval * sampleRate).toInt()
             val speechSoFar = speechEnd - (status.firstSpeechStart ?: speechEnd)
@@ -667,6 +683,7 @@ class OnDeviceWhisperEngine(
                         // changes its mind about words as well as about itself.
                         uncertainWords = if (isFinal) WhisperPassScoring.uncertainWords(it, specialTokenBegin, languageCode) else emptyList(),
                         temperature = it.temperature ?: 0f,
+                        scoredOverTokens = true,
                     )
                 }
                 // A live pass that used all its room was looping on one sound
@@ -688,6 +705,7 @@ class OnDeviceWhisperEngine(
                 PassOutcome(
                     seen = summaries.size,
                     accepted = pass.segments.size,
+                    dropped = pass.dropped,
                     text = pass.text,
                     confidence = CaptionConfidence.whisperConfidence(pass.segments),
                     uncertainWords = pass.segments.flatMap { it.uncertainWords },
@@ -695,6 +713,7 @@ class OnDeviceWhisperEngine(
                 )
             }
             val text = outcome.text
+            if (isFinal) droppedLines.add(outcome.dropped)
             synchronized(lock) {
                 tally.recordSegments(seen = outcome.seen, accepted = outcome.accepted)
                 if (isFinal) tally.recordFinalPass(cameBackEmpty = text.isEmpty())
@@ -771,6 +790,7 @@ class OnDeviceWhisperEngine(
 private class PassOutcome(
     val seen: Int,
     val accepted: Int,
+    val dropped: List<DropReason>,
     val text: String,
     val confidence: Float?,
     val uncertainWords: List<String>,

@@ -57,7 +57,7 @@ struct ProblemMarkedSheet: View {
                 journalLines: journal,
                 notificationReach: notificationReach,
                 modelState: store.state(of: viewModel.settings.whisperModelVariant),
-                tokenizerCached: store.hasCachedTokenizer(),
+                tokenizerCached: store.hasCachedTokenizer(for: viewModel.settings.whisperModelVariant),
                 builtInRecognition: builtInRecognition
             ).forHelper(markedAt: viewModel.problemMarkedAt ?? Date().timeIntervalSince1970)
         }

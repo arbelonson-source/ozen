@@ -33,6 +33,8 @@ class StoppedCaptionsNoticeSharedCasesTest {
     private fun cause(name: String): StoppedCaptionsNotice.Cause = when (name) {
         "callEnded" -> StoppedCaptionsNotice.Cause.CallEnded
         "otherApp" -> StoppedCaptionsNotice.Cause.OtherAppHasMicrophone
+        "otherAppSoundsOnly" -> StoppedCaptionsNotice.Cause.SoundAlertsPausedByAnotherApp
+        "callEndedSoundsOnly" -> StoppedCaptionsNotice.Cause.SoundAlertsStoppedAfterCall
         "soundAlertsNotWorking" -> StoppedCaptionsNotice.Cause.SoundAlertsNotWorking
         "soundAlertsStopped" -> StoppedCaptionsNotice.Cause.SoundAlertsStopped
         else -> StoppedCaptionsNotice.Cause.Failed(failure(name))
@@ -83,6 +85,8 @@ class StoppedCaptionsNoticeSharedCasesTest {
                 is StoppedCaptionsNotice.Cause.Failed -> "failed"
                 StoppedCaptionsNotice.Cause.CallEnded -> "callEnded"
                 StoppedCaptionsNotice.Cause.OtherAppHasMicrophone -> "otherApp"
+                StoppedCaptionsNotice.Cause.SoundAlertsPausedByAnotherApp -> "otherAppSoundsOnly"
+                StoppedCaptionsNotice.Cause.SoundAlertsStoppedAfterCall -> "callEndedSoundsOnly"
                 StoppedCaptionsNotice.Cause.SoundAlertsNotWorking -> "soundAlertsNotWorking"
                 StoppedCaptionsNotice.Cause.SoundAlertsStopped -> "soundAlertsStopped"
                 else -> actual.toString()

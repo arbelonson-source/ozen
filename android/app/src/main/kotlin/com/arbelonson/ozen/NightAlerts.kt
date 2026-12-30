@@ -3,6 +3,7 @@ package com.arbelonson.ozen
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -11,6 +12,14 @@ import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.tr
 
 object NightAlerts {
+    internal var ringerMode: (Context) -> Int? = { context ->
+        try {
+            context.getSystemService(AudioManager::class.java)?.ringerMode
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
     var batteryExempt: (Context) -> Boolean = { context ->
         context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
     }
@@ -29,8 +38,16 @@ object NightAlerts {
         )
     }
 
-    fun openItems(batteryExempt: Boolean, dndThrough: Boolean, soundsOn: Boolean, notificationsAllowed: Boolean = true, alarmsBuzz: Boolean = true): Int =
-        listOf(batteryExempt, dndThrough, soundsOn, notificationsAllowed, alarmsBuzz).count { !it }
+    fun openItems(
+        batteryExempt: Boolean,
+        dndThrough: Boolean,
+        soundsOn: Boolean,
+        notificationsAllowed: Boolean = true,
+        alarmsBuzz: Boolean = true,
+        ringerMode: Int? = AudioManager.RINGER_MODE_NORMAL,
+    ): Int = listOf(
+        batteryExempt, dndThrough, soundsOn, notificationsAllowed, alarmsBuzz, NightStartCheck.ringerProblem(ringerMode) == null,
+    ).count { !it }
 
     fun soundsText(on: Boolean): String =
         if (on) {

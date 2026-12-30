@@ -1,7 +1,5 @@
 package com.arbelonson.ozen
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -63,7 +61,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -118,7 +115,7 @@ internal fun CaptionLines(
     // A speaker label, a line mark or the saved-conversation card can
     // arrive after the words and push them below the screen.
     LaunchedEffect(lines.size, lines.lastOrNull(), following, display, trailing != null, leading != null) {
-        if (following && lastIndex >= 0) list.follow(lastIndex, marks)
+        if (following && lastIndex >= 0) list.follow(lastIndex, marks, waitForLayout = true)
     }
     // The buttons coming back, or a turn of the phone, change the room the
     // lines have; the list keeps its top, so the newest line was left under
@@ -194,7 +191,7 @@ internal fun PipelinePhase.modelGettingReady(): Boolean {
 }
 
 /** Where the screen's own following last left the list, and how many of its moves are under way. */
-internal class FollowMarks {
+internal class FollowMarks(val stillFollowing: () -> Boolean = { true }) {
     var scrolling = 0
     var at: Pair<Any?, Int>? = null
 }
@@ -202,7 +199,11 @@ internal class FollowMarks {
 /** The first line in sight and how far it is scrolled: lines added below or dropped above leave it alone. */
 internal fun LazyListState.place(): Pair<Any?, Int> = layoutInfo.visibleItemsInfo.firstOrNull()?.key to firstVisibleItemScrollOffset
 
-private suspend fun LazyListState.follow(lastIndex: Int, marks: FollowMarks) {
+private suspend fun LazyListState.follow(lastIndex: Int, marks: FollowMarks, waitForLayout: Boolean = false) {
+    // An editor can rebuild the list during measurement. While we wait,
+    // a reader can still move back with TalkBack or the keyboard.
+    if (waitForLayout) withFrameNanos { }
+    if (!marks.stillFollowing() || isScrollInProgress) return
     marks.scrolling++
     try {
         scrollToEnd(lastIndex)
@@ -374,8 +375,8 @@ private fun CaptionLineRow(
     val open = tr("פתיחת השיחה כולה, לשיתוף או לחיפוש", "Open the whole conversation, to share or search")
     val problem = tr("הכתוביות לא טובות? לסמן בעיה", "Captions not good? Mark a problem")
     val context = LocalContext.current
-    val copyLine = { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(copy, line.copied)) }
-    val uris = LocalUriHandler.current
+    val copyLine = { context.copySensitiveText(copy, line.copied) }
+    val openExternal = rememberOpenExternal()
     var menu by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxWidth().onHold { menu = true }) {
         CaptionLineContent(
@@ -395,7 +396,7 @@ private fun CaptionLineRow(
                 add(CustomAccessibilityAction(problem) { onMarkProblem(); true })
                 for (phone in line.phones) {
                     val call = tr("להתקשר ל־%1", "Call %1", listOf(PhoneNumbers.spokenForm(phone, line.spoken)))
-                    add(CustomAccessibilityAction(call) { uris.openUri(phone.url); true })
+                    add(CustomAccessibilityAction(call) { openExternal(phone.url) })
                 }
             },
         )
@@ -474,14 +475,14 @@ private fun CaptionLineWords(
     val languageCode = line.languageCode ?: LocalSpokenLanguage.current
     val decimalComma = line.languageCode?.let { usesDecimalComma(it) } ?: LocalDecimalComma.current
     val numberColor = if (line.isFinal) look.numberText else null
-    val links = line.phones.isNotEmpty()
-    val text = remember(line.text, display.emphasizeNumbers, numberColor, doubtful, links, decimalComma, languageCode, look.boxesNumbers) {
+    val openPhone = if (line.phones.isNotEmpty()) rememberOpenExternal() else null
+    val text = remember(line.text, display.emphasizeNumbers, numberColor, doubtful, openPhone, decimalComma, languageCode, look.boxesNumbers) {
         captionText(
             line.text,
             display.emphasizeNumbers,
             numberColor = numberColor,
             doubtfulWords = doubtful,
-            linkingPhoneNumbers = links,
+            openPhone = openPhone,
             decimalComma = decimalComma,
             languageCode = languageCode,
             boxNumbers = look.boxesNumbers,
@@ -499,7 +500,7 @@ private fun CaptionLineWords(
             if (dots) drawDoubtDots(it, colour)
         }
     }
-    val pending = if (line.isFinal) Modifier else Modifier.drawBehind {
+    val pending = if (line.isSettled) Modifier else Modifier.drawBehind {
         drawPendingMarker(if (look.boxesNumbers) look.numberText else OzenColors.statusGood(dark = !look.isLight))
     }
     Row(modifier = Modifier.fillMaxWidth().then(pending)) {
@@ -544,8 +545,8 @@ private fun LineMarks(line: CaptionLine, display: DisplayPreferences, look: Capt
 }
 
 @Composable
-internal fun UnsureMark(fontSize: Double, colour: Color) {
-    CaptionMarks(fontSize, unsure = colour)
+internal fun UnsureMark(fontSize: Double, colour: Color, star: (@Composable (Modifier) -> Unit)? = null) {
+    CaptionMarks(fontSize, star = star, unsure = colour)
 }
 
 @Composable

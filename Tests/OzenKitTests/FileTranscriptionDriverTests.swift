@@ -89,6 +89,23 @@ struct FileTranscriptionDriverTests {
         #expect(empty.result == .failed(.noSpeech))
     }
 
+    @Test("a read failure during a quiet start is reported before the first word")
+    func readFailureBeforeSpeech() async {
+        let engine = FileRunEngine()
+        let source = fileRunSource(FileRunAudio.quiet(5), endingWith: RecordingReadProblem.stalled)
+        let outcome = await driver(engine).run(source: source, report: { _ in })
+        #expect(engine.streamsOpened == 0)
+        #expect(outcome.result == .failed(.couldNotRead))
+    }
+
+    @Test("a recording that ends early with no words is reported as unreadable")
+    func earlyEndWithoutWords() async {
+        let engine = FileRunEngine { _, _ in [] }
+        let outcome = await driver(engine, duration: 60).run(source: fileRunSource(twoSentences), report: { _ in })
+        #expect(engine.streamsOpened == 2)
+        #expect(outcome.result == .failed(.couldNotRead))
+    }
+
     @Test("a voice model that does not answer fails the run")
     func scorerGone() async {
         let engine = FileRunEngine()
@@ -141,9 +158,7 @@ struct FileTranscriptionDriverTests {
             if engine.streamsOpened >= 1 { box.cancel(); return nil }
             return FileRunAudio.score(chunk)
         })
-        let task = Task { await run.run(source: fileRunSource(samples), report: { _ in }) }
-        box.set(task)
-        let outcome = await task.value
+        let outcome = await box.run(run, samples: samples)
         #expect(outcome.result == .failed(.modelFailed))
     }
 
@@ -156,9 +171,7 @@ struct FileTranscriptionDriverTests {
             return [FileRunEngine.final("line \(number)")]
         }
         let run = driver(engine)
-        let task = Task { await run.run(source: fileRunSource(samples), report: { _ in }) }
-        box.set(task)
-        let outcome = await task.value
+        let outcome = await box.run(run, samples: samples)
         #expect(outcome.result == .cancelled)
         #expect(engine.streamsOpened == 2)
     }
@@ -172,9 +185,7 @@ struct FileTranscriptionDriverTests {
             return [FileRunEngine.final("cut off")]
         }
         let run = driver(engine)
-        let task = Task { await run.run(source: fileRunSource(samples), report: { _ in }) }
-        box.set(task)
-        let outcome = await task.value
+        let outcome = await box.run(run, samples: samples)
         #expect(outcome.result == .cancelled)
         #expect(engine.streamsOpened == 1)
     }

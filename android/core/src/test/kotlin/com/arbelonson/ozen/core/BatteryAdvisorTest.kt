@@ -99,6 +99,20 @@ class BatteryAdvisorTest {
     }
 
     @Test
+    fun `a refused microphone cannot keep captions or sound alerts running`() {
+        val denied = PipelinePhase.Failed(PipelineFailure(PipelineFailure.Kind.MicrophonePermissionDenied, "denied"))
+        assertFalse(BatteryAdvisor.watches(denied))
+        assertFalse(BatteryAdvisor.watches(denied, soundsOnly = true))
+    }
+
+    @Test
+    fun `nothing is watched before a refusal is reported when the microphone is not allowed`() {
+        assertFalse(BatteryAdvisor.watches(PipelinePhase.RequestingMicrophonePermission, microphoneAllowed = false))
+        assertFalse(BatteryAdvisor.watches(PipelinePhase.Idle, soundsOnly = true, microphoneAllowed = false))
+        assertFalse(BatteryAdvisor.watches(PipelinePhase.Paused, soundsOnly = true, microphoneAllowed = false))
+    }
+
+    @Test
     fun `the battery is watched while only sounds are listened for, paused or idle, as the microphone is on`() {
         for (phase in listOf(PipelinePhase.Idle, PipelinePhase.Paused)) {
             assertTrue(BatteryAdvisor.watches(phase, soundsOnly = true), "$phase")
