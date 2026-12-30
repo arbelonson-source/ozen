@@ -586,7 +586,7 @@ public enum HebrewText {
         "الهام": ["للهام"],
         // "Generous" (so Reem), "we have" (Dina), India (Hind), "her
         // mouth" (Maha).
-        "ريم": ["كريم", "وكريم"],
+        "ريم": ["كريم", "وكريم", "فكريم"],
         "دينا": ["لدينا", "ولدينا", "فلدينا"],
         "هند": ["الهند", "والهند", "بالهند", "للهند"],
         "مها": ["فمها"],
@@ -891,6 +891,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
     /// A saved phrase as matching reads it, worked out once per phrase.
     final class Plan {
         let words: [String]
+        let isSingleMona: Bool
         let isHan: Bool
         let isInflectable: Bool
         let variants: Set<String>
@@ -899,6 +900,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
 
         init(phrase: String) {
             words = HebrewText.phraseWords(phrase)
+            isSingleMona = words.count == 1 && words[0] == "مني" && phrase.unicodeScalars.contains("ى")
             isHan = HebrewText.containsHan(phrase)
             isInflectable = words.count == 1 && HebrewText.inflectableOfferedWords.contains(words[0])
             variants = isInflectable ? HebrewText.spellingVariants[words[0]] ?? [] : []
@@ -966,9 +968,16 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
             : HebrewText.isNameCaseForm(normalized, of: plan.words[0])
                 || HebrewText.isLatinNameWithS(normalized, of: plan.words[0], captionLanguage: language)
 
-        private(set) lazy var startsPhrase: Bool =
+        // "From me" also follows "and" or "so". A full name or an
+        // alert explicitly saved with ya still accepts either spelling.
+        private var isFromMe: Bool {
+            (normalized == "مني" || normalized == "ومني" || normalized == "فمني") && raw.unicodeScalars.contains("ي")
+        }
+
+        private(set) lazy var startsPhrase: Bool = !(plan.isSingleMona && isFromMe) && (
             HebrewText.stripAttachedPrefixOrVariant(rawWord: raw, normalizedWord: normalized, leaving: plan.words[0])
                 || HebrewText.startsSavedPhrase(normalized, stem: plan.words[0], wordCount: plan.words.count)
+        )
 
         private(set) lazy var isJoinedPair: Bool =
             HebrewText.stripAttachedPrefix(from: HebrewText.foldingFinalLetters(normalized), leaving: plan.joined)

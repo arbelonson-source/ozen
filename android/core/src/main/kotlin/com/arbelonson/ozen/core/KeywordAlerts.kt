@@ -767,7 +767,7 @@ object HebrewText {
         "الهام" to setOf("للهام"),
         // "Generous" (so Reem), "we have" (Dina), India (Hind), "her
         // mouth" (Maha).
-        "ريم" to setOf("كريم", "وكريم"),
+        "ريم" to setOf("كريم", "وكريم", "فكريم"),
         "دينا" to setOf("لدينا", "ولدينا", "فلدينا"),
         "هند" to setOf("الهند", "والهند", "بالهند", "للهند"),
         "مها" to setOf("فمها"),
@@ -1057,6 +1057,7 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
      */
     private class Plan(phrase: String) {
         val words = HebrewText.phraseWords(phrase)
+        val isSingleMona = words.singleOrNull() == "مني" && 'ى' in phrase
         val isHan = HebrewText.containsHan(phrase)
         val isInflectable = words.size == 1 && words[0] in HebrewText.inflectableOfferedWords
         val variants = if (isInflectable) HebrewText.spellingVariants[words[0]] ?: emptySet() else emptySet()
@@ -1100,7 +1101,12 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
             else -> HebrewText.isNameCaseForm(normalized, plan.words[0]) || HebrewText.isLatinNameWithS(normalized, plan.words[0], captionLanguage)
         }
 
-        val startsPhrase: Boolean = !plan.isHan && (
+        // "From me" also follows "and" or "so". A full name or an
+        // alert explicitly saved with ya still accepts either spelling.
+        private val isFromMe: Boolean
+            get() = (normalized == "مني" || normalized == "ومني" || normalized == "فمني") && 'ي' in raw
+
+        val startsPhrase: Boolean = !plan.isHan && !(plan.isSingleMona && isFromMe) && (
             HebrewText.stripAttachedPrefixOrVariant(raw, normalized, plan.words[0]) ||
                 HebrewText.startsSavedPhrase(normalized, plan.words[0], single = plan.words.size == 1)
             )
