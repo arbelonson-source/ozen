@@ -3,6 +3,7 @@ package com.arbelonson.ozen
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.KeywordAlert
 import com.arbelonson.ozen.core.SettingsStore
+import com.arbelonson.ozen.core.VocabularyHints
 import com.arbelonson.ozen.core.WordFix
 import com.arbelonson.ozen.core.WordFixes
 import java.io.File
@@ -97,6 +98,34 @@ class SettingsListsRaceTest {
         for (fixes in listOf(holder.current.value.wordFixes, relaunched().wordFixes)) {
             assertEquals((others + fromSettings).toSet(), fixes.toSet())
         }
+    }
+
+    @Test
+    fun fullVocabularyKeepsTermsAfterFixAndNameAlert() {
+        val full = (1..VocabularyHints.maximumTerms).map { "Term $it" }
+        lists.setWords(full)
+        val saved = lists.saveWordFix(fromHistory, everyTime = true)
+        assertNull(saved.words)
+        assertTrue(fromHistory in assertNotNull(saved.fixes))
+        lists.addAlert("Noa")
+        assertEquals(full, lists.addWord("Noa"))
+        val kept = relaunched()
+        assertTrue(kept.keywordAlerts.any { it.phrase == "Noa" && it.isEnabled })
+        assertTrue(fromHistory in kept.wordFixes)
+        assertEquals(full, kept.vocabulary)
+    }
+
+    @Test
+    fun fullVocabularyStillPromotesDuplicatesAndAcceptsExplicitEdits() {
+        val full = (1 until VocabularyHints.maximumTerms).map { "Term $it" } + "C#"
+        lists.setWords(full)
+        val promoted = listOf(full.last()) + full.dropLast(1)
+        assertEquals(promoted, lists.addWord("C"))
+        assertEquals(promoted, lists.addWord(full.last() + ";"))
+        val fix = lists.saveWordFix(WordFix("heard", full.first()), everyTime = false)
+        assertEquals(listOf(full.first()) + promoted.filterNot { it == full.first() }, fix.words)
+        lists.changeWords { listOf("Noa") + it.drop(1) }
+        assertEquals(listOf("Noa") + promoted.filterNot { it == full.first() }, relaunched().vocabulary)
     }
 
     private fun relaunched(): AppSettings {

@@ -9,11 +9,14 @@ import OzenKit
 @Observable
 final class BatteryMonitor {
     struct Notice: Identifiable, Equatable {
-        let id = UUID()
+        let id: Int
         let warning: BatteryWarning
     }
 
-    private(set) var notice: Notice?
+    var warningCount: Int { advisor.warningCount }
+    var notice: Notice? {
+        advisor.banner(watching: isActive).map { Notice(id: warningCount, warning: $0) }
+    }
     /// Only known while watching; the caption screen stays on through a
     /// long quiet meanwhile (see `ScreenAwakePolicy`).
     private(set) var isOnCharger = false
@@ -49,31 +52,23 @@ final class BatteryMonitor {
             observers.removeAll()
             device.isBatteryMonitoringEnabled = false
             isOnCharger = false
-            // Nothing reads the charger from here on: a "plug in a charger"
-            // left up would stay after she did.
-            notice = nil
             onCleared?()
         }
     }
 
     func dismiss() {
-        notice = nil
+        advisor.dismiss()
     }
 
     private func read() {
+        guard isActive else { return }
         let device = UIDevice.current
         let pluggedIn = device.batteryState == .charging || device.batteryState == .full
         if isOnCharger != pluggedIn { isOnCharger = pluggedIn }
         let level: Float? = device.batteryState == .unknown ? nil : device.batteryLevel
         let warning = advisor.update(level: level, isPluggedIn: pluggedIn)
-        if advisor.shouldWithdraw {
-            notice = nil
-            onCleared?()
-        }
-        if let warning {
-            notice = Notice(warning: warning)
-            onWarning?(warning)
-        }
+        if advisor.shouldWithdraw { onCleared?() }
+        if let warning { onWarning?(warning) }
     }
 }
 

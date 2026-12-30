@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -32,6 +33,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -59,6 +61,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
@@ -67,6 +70,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
@@ -89,6 +93,7 @@ import com.arbelonson.ozen.core.AudioInputDescriptor
 import com.arbelonson.ozen.core.AudioPortType
 import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.CaptionLayout
+import com.arbelonson.ozen.core.ControlBarAutoHide
 import com.arbelonson.ozen.core.DisplayPreferences
 import com.arbelonson.ozen.core.EnginePreparationProgress
 import com.arbelonson.ozen.core.EngineUnavailability
@@ -325,8 +330,51 @@ class CaptionScreenDeviceTest {
         }
     }
 
+    private fun withTouchMode(enabled: Boolean, check: () -> Unit) {
+        val activity = compose.activity
+        fun inTouchMode() = compose.runOnUiThread { activity.window.decorView.isInTouchMode }
+        fun setMode(touch: Boolean) {
+            InstrumentationRegistry.getInstrumentation().setInTouchMode(touch)
+            compose.waitUntil(5_000) { inTouchMode() == touch }
+        }
+        val before = inTouchMode()
+        try {
+            setMode(enabled)
+            check()
+        } finally {
+            setMode(before)
+        }
+    }
+
     @Test
-    fun theButtonsSlideAwayWhileCaptionsRunUntouchedAndComeBackWithATap() {
+    fun tabKeepsTheFocusedCaptionButtonsPastTheTouchTimeout() = withTouchMode(true) {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val before = app.settings.current.value.display
+        try {
+            app.settings.change { it.display = it.display.copy(autoHideControls = true) }
+            withTouchMode(false) {
+                showLine("Reading with a keyboard", PipelinePhase.Listening)
+                val clear = compose.onNodeWithText("Clear")
+                clear.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+                clear.performKeyInput { pressKey(Key.Tab) }
+                val settings = compose.onNodeWithText("Settings")
+                settings.assertIsFocused()
+
+                // The caption timer samples wall time once a second.
+                val deadline = SystemClock.elapsedRealtime() + (ControlBarAutoHide.IDLE_SECONDS * 1_000).toLong() + 2_000
+                compose.waitUntil(12_000) { SystemClock.elapsedRealtime() >= deadline }
+                settings.assertIsDisplayed().assertIsFocused()
+                compose.onNodeWithContentDescription("Show the buttons").assertDoesNotExist()
+            }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Settings").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithContentDescription("Show the buttons").assertIsDisplayed()
+        } finally {
+            app.settings.change { it.display = before }
+        }
+    }
+
+    @Test
+    fun theButtonsSlideAwayWhileCaptionsRunUntouchedAndComeBackWithATap() = withTouchMode(true) {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         val before = app.settings.current.value.display
         try {
@@ -347,7 +395,7 @@ class CaptionScreenDeviceTest {
     }
 
     @Test
-    fun withSwitchAccessOnTheButtonsStayWhileCaptionsRunUntouched() {
+    fun withSwitchAccessOnTheButtonsStayWhileCaptionsRunUntouched() = withTouchMode(true) {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         val before = app.settings.current.value.display
         val servicesBefore = ScreenReader.enabledServiceIds
@@ -368,7 +416,7 @@ class CaptionScreenDeviceTest {
     }
 
     @Test
-    fun theNewestLineStaysWhollyInViewWhenTheButtonsComeBackAsOnTheIPhone() {
+    fun theNewestLineStaysWhollyInViewWhenTheButtonsComeBackAsOnTheIPhone() = withTouchMode(true) {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         val before = app.settings.current.value.display
         try {
@@ -697,10 +745,13 @@ class CaptionScreenDeviceTest {
 
     @Test
     fun leavingTheAppForAWhileMarksTheLinesSaidMeanwhileOnComingBack() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+        val shell = { command: String -> ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).use { it.readBytes() } }
         val before = said("Before we left", at = System.currentTimeMillis() / 1_000.0 - 60)
         showLines(listOf(before))
         try {
-            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            shell("input keyevent KEYCODE_HOME")
+            waitForScenarioState(Lifecycle.State.CREATED)
             val left = System.currentTimeMillis() / 1_000.0
             val missed = listOf(said("Missed one", at = left + 1), said("Missed two", at = left + 2))
             compose.runOnUiThread {
@@ -708,7 +759,8 @@ class CaptionScreenDeviceTest {
             }
             Thread.sleep(16_000)
         } finally {
-            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            shell("am start --activity-reorder-to-front -n ${app.packageName}/.MainActivity")
+            waitForScenarioState(Lifecycle.State.RESUMED)
         }
         compose.waitForIdle()
         compose.onNodeWithContentDescription("From here, what was said while the app wasn’t on the screen: 2 lines").assertIsDisplayed()
@@ -756,6 +808,13 @@ class CaptionScreenDeviceTest {
         compose.onNodeWithText("תתקשרי", substring = true).performTouchInput { longClick() }
         compose.onNodeWithText("Copy").performClick()
         compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("תתקשרי למרפאה 050 123 4567") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
+
+        val pillsLine = compose.onNodeWithText("Take two pills after dinner", substring = true).fetchSemanticsNode()
+        val copy = pillsLine.config[SemanticsActions.CustomActions].single { it.label == "Copy" }
+        compose.runOnUiThread { copy.action() }
+        compose.waitUntil(5_000) { copied() == CaptionLayout.copiedText("Take two pills after dinner") }
+        compose.runOnUiThread { assertSensitiveClipboard("Copy") }
     }
 
     @Test
@@ -2810,6 +2869,49 @@ class CaptionScreenDeviceTest {
     }
 
     @Test
+    fun aBatteryWarningUpdatedBeforeTheFirstFrameWaitsAndSpeaksOnce() {
+        val clock = compose.mainClock
+        val before = AnnouncementHold.now
+        val readerBefore = ScreenReader.isOn
+        val announceBefore = ScreenReader.announce
+        val spoken = CopyOnWriteArrayList<Pair<Long, String>>()
+        val watch = BatteryWatch(show = CaptionState::battery, warned = {})
+        compose.waitForIdle()
+        clock.autoAdvance = false
+        try {
+            ScreenReader.isOn = { true }
+            ScreenReader.announce = { _, text -> if (text.startsWith("Battery at")) spoken += clock.currentTime to text }
+            AnnouncementHold.now = { clock.currentTime }
+            AnnouncementHold.heldUntil = 0L
+            AnnouncementHold.holdFor(3_000)
+            val holdEnds = AnnouncementHold.heldUntil
+            compose.runOnUiThread {
+                // Both readings reach the live screen before Compose can draw either one.
+                watch.reading(0.10f, pluggedIn = false, listening = true)
+                watch.reading(0.09f, pluggedIn = false, listening = true)
+            }
+            clock.advanceTimeBy(2_500)
+            compose.onNodeWithText("Battery at 9%").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            assertTrue(spoken.isEmpty())
+            clock.advanceTimeBy(1_000)
+            assertEquals(1, spoken.size)
+            assertTrue(spoken.single().first >= holdEnds)
+            assertTrue(spoken.single().second.startsWith("Battery at 9%"))
+
+            compose.runOnUiThread { watch.reading(0.08f, pluggedIn = false, listening = true) }
+            clock.advanceTimeBy(10_000)
+            compose.onNodeWithText("Battery at 8%").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            assertEquals(1, spoken.size)
+        } finally {
+            ScreenReader.isOn = readerBefore
+            ScreenReader.announce = announceBefore
+            AnnouncementHold.now = before
+            AnnouncementHold.heldUntil = 0L
+            clock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun aLowBatteryShowsABannerThatSaysHowUrgentItIsAndGoesWithItsCloseButton() {
         try {
             compose.runOnUiThread {
@@ -2829,6 +2931,9 @@ class CaptionScreenDeviceTest {
             compose.onNodeWithText("Battery at 9%").assertExists()
             compose.onNodeWithText("The phone might shut down mid-conversation. Plug in a charger.").assertExists()
             compose.onNodeWithText("Consider plugging in a charger.").assertDoesNotExist()
+
+            compose.runOnUiThread { CaptionState.battery(BatteryWarning.Critical(5), announce = false) }
+            compose.onNodeWithText("Battery at 5%").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         } finally {
             compose.runOnUiThread { CaptionState.clear() }
         }

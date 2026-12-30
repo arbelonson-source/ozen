@@ -321,8 +321,8 @@ class CaptionSessionDeviceTest {
             }
             assertNotNull("never listened for sounds alone: ${CaptionState.screen.value.phase}", listening)
             shell("dumpsys battery set level 14")
-            val warned = withTimeoutOrNull(10_000) { CaptionState.screen.first { it.battery != null } }?.battery
-            assertTrue("warned $warned", warned is BatteryWarning.Low && warned.percent in 14..15)
+            val warned = withTimeoutOrNull(10_000) { CaptionState.screen.first { it.battery == BatteryWarning.Low(14) } }?.battery
+            assertEquals("the banner should follow the level", BatteryWarning.Low(14), warned)
             assertEquals("buzzed $buzzed", listOf(CaptionSession.BATTERY_BUZZ), buzzed.filter { it == CaptionSession.BATTERY_BUZZ })
             delay(12_000)
             assertEquals("the warning went while the captions kept retrying: ${CaptionState.screen.value.phase}", warned, CaptionState.screen.value.battery)
@@ -920,6 +920,15 @@ class CaptionSessionDeviceTest {
             assertTrue("the sound was not kept", withContext(Dispatchers.Main) { session.markProblem() })
             val kept = clips.clips().single()
             assertTrue(SessionJournal(journal).entries().any { it.text == "  sound saved: ${kept.name}" })
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val writes = mainThreadWrites(listOf("ProblemAudioStore")) {
+                    val held = session.pipeline.segments.lastOrNull()?.id ?: UUID.randomUUID()
+                    assertTrue("held line lost its sound", session.markProblem(heldLine = held))
+                    assertEquals(Looper.getMainLooper(), Looper.myLooper())
+                }
+                assertEquals("held line wrote audio on the main thread", emptyList<String>(), writes)
+            }
 
             withContext(Dispatchers.Main) { session.savedConversations.deleteAll() }
             assertTrue("delete all left the sound behind", clips.clips().isEmpty())
@@ -1892,11 +1901,7 @@ class CaptionSessionDeviceTest {
     fun aMemoryWarningWhileThePhoneSaysAReplyKeepsTheSpeechModel(): Unit = runBlocking {
         withLoadedModel("memory-warning-reply-test", delaySeconds = 600) { session ->
             withContext(Dispatchers.Main) { session.refreshVoice() }
-            val answered = withTimeoutOrNull(10_000) {
-                while (session.voice.installed.value == null) delay(100)
-                true
-            }
-            assertNotNull("the phone's speech engine never answered", answered)
+            session.voice.awaitEnglishVoice()
             withContext(Dispatchers.Main) {
                 assertTrue("the phone could not say the reply", session.speak("Yes, thank you"))
                 assertEquals(PipelinePhase.Paused, session.pipeline.phase)
@@ -1983,11 +1988,7 @@ class CaptionSessionDeviceTest {
             }
         }
         try {
-            val answered = withTimeoutOrNull(10_000) {
-                while (session.voice.installed.value == null) delay(100)
-                true
-            }
-            assertNotNull("the phone's speech engine never answered", answered)
+            session.voice.awaitEnglishVoice()
             body(session)
         } finally {
             withContext(Dispatchers.Main) {
@@ -2195,8 +2196,11 @@ class CaptionSessionDeviceTest {
         }
     }
 
-    /** The settings, history and shared-copy writes the main thread made while [work] ran there, as StrictMode saw them: each as the app's first steps that led to it. */
-    private suspend fun mainThreadWrites(work: suspend () -> Unit): List<String> {
+    /** The selected writes the main thread made while [work] ran there, as StrictMode saw them. */
+    private suspend fun mainThreadWrites(
+        sources: List<String> = listOf("SettingsStore", "TranscriptHistory", "forgetSharedCopy"),
+        work: suspend () -> Unit,
+    ): List<String> {
         val seen = CopyOnWriteArrayList<String>()
         val before = withContext(Dispatchers.Main) {
             StrictMode.getThreadPolicy().also {
@@ -2214,6 +2218,6 @@ class CaptionSessionDeviceTest {
         } finally {
             withContext(Dispatchers.Main) { StrictMode.setThreadPolicy(before) }
         }
-        return seen.filter { steps -> listOf("SettingsStore", "TranscriptHistory", "forgetSharedCopy").any { it in steps } }.map { it.split(" < ").take(4).joinToString(" < ") }.distinct()
+        return seen.filter { steps -> sources.any { it in steps } }.map { it.split(" < ").take(4).joinToString(" < ") }.distinct()
     }
 }

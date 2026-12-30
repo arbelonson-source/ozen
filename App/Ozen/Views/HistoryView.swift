@@ -15,6 +15,8 @@ struct HistoryView: View {
     @State private var sessions: [TranscriptSessionSummary] = []
     @State private var damagedDates: [TimeInterval]?
     @State private var totalSize: Int64 = 0
+    @State private var hasPendingAudioDeletion = false
+    @State private var loadGeneration = 0
     @State private var confirmingDeleteAll = false
     /// A shorter keep-for choice that would delete conversations already
     /// saved, waiting for a yes.
@@ -139,10 +141,14 @@ struct HistoryView: View {
         }
     }
 
+    static func separateClipsNote() -> String {
+        tr("אפשר למחוק בנפרד קטעי קול שנשמרו בסימון בעיה דרך הגדרות ← אבחון.", "You can delete sound clips from marked problems separately in Settings → Diagnostics.")
+    }
+
     /// Said before Delete all: it takes the conversations the footer promises
     /// to keep, and can't be undone.
     static func deleteAllMessage() -> String {
-        tr("כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. אי אפשר לבטל את זה.", "Every saved conversation is deleted, including those with a starred line or a name, and the current one. This can’t be undone.")
+        tr("כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. גם קטעי קול ושורות כתוביות שנשמרו בסימון בעיה יימחקו. אי אפשר לבטל את זה.", "This deletes every saved conversation, including those with a starred line or a name, and the current one. It also deletes sound clips and caption lines from marked problems. This can’t be undone.")
     }
 
     /// Right under the switch, so with the switch off it must not say
@@ -342,7 +348,10 @@ struct HistoryView: View {
     }
 
     private var sessionDays: [HistoryDay] {
-        HistoryDays.grouped(filteredSessions, now: Date().timeIntervalSince1970, utcOffsetSeconds: HistoryDays.localOffset)
+        HistoryDays.grouped(
+            filteredSessions, now: Date().timeIntervalSince1970,
+            preservingOrder: !search.query.isEmpty, utcOffsetSeconds: HistoryDays.localOffset
+        )
     }
 
     private func sessionLink(_ session: TranscriptSessionSummary, showsDate: Bool = false) -> some View {
@@ -473,7 +482,7 @@ struct HistoryView: View {
                 } label: {
                     Label(tr("מחיקת הכול", "Delete all"), systemImage: "trash")
                 }
-                .disabled(!search.showsAll || sessions.isEmpty)
+                .disabled(!search.showsAll || (sessions.isEmpty && !hasPendingAudioDeletion))
             }
         }
         .confirmationDialog(
@@ -506,7 +515,8 @@ struct HistoryView: View {
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
         } message: { session in
-            Text(session.title ?? CaptionLayout.directed(session.preview, languageCode: session.languageCode(orCurrent: viewModel.settings.languageCode)))
+            let name = session.title ?? CaptionLayout.directed(session.preview, languageCode: session.languageCode(orCurrent: viewModel.settings.languageCode))
+            Text(name + "\n\n" + HistoryView.separateClipsNote())
         }
         .confirmationDialog(tr("למחוק את כל השיחות השמורות?", "Delete all saved conversations?"), isPresented: $confirmingDeleteAll, titleVisibility: .visible) {
             Button(tr("מחיקת הכול", "Delete all"), role: .destructive) {
@@ -516,6 +526,7 @@ struct HistoryView: View {
                     viewModel.noteDeleteFailure(error)
                     deleteFailed = true
                 }
+                loadedQuery = nil
                 reload()
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
@@ -583,16 +594,22 @@ struct HistoryView: View {
     }
 
     private func reloadInBackground() async {
+        loadGeneration += 1
+        let generation = loadGeneration
         let store = viewModel.historyStore
         let text = search.query
         let protected = viewModel.protectedHistoryIDs
-        let (listing, size) = await Task.detached(priority: .userInitiated) {
-            (store.historyForDisplay(query: text, protecting: protected), text.isEmpty ? store.totalSizeOnDisk() : 0)
+        let problemAudio = viewModel.problemAudio
+        let (listing, size, pendingAudio) = await Task.detached(priority: .userInitiated) {
+            let listing = store.historyForDisplay(query: text, protecting: protected)
+            let pending = text.isEmpty && listing.summaries.isEmpty && problemAudio?.hasPendingDeletion() == true
+            return (listing, text.isEmpty ? store.totalSizeOnDisk() : 0, pending)
         }.value
         // A newer search may have finished first; only the current one wins.
-        guard !Task.isCancelled, text == search.query else { return }
+        guard !Task.isCancelled, generation == loadGeneration, text == search.query else { return }
         loadedQuery = text
         sessions = listing.summaries
+        hasPendingAudioDeletion = pendingAudio
         damagedDates = listing.damagedDates
         unreadable = listing.unreadable
         totalSize = size

@@ -102,12 +102,14 @@ class HistoryRowsTest {
     fun `delete all warns that starred and named conversations and the current one go too, for good`() {
         Localization.withLanguage(UILanguage.English) {
             assertEquals(
-                "Every saved conversation is deleted, including those with a starred line or a name, and the current one. This can’t be undone.",
+                "This deletes every saved conversation, including those with a starred line or a name, and the current one. It also deletes sound clips and caption lines from marked problems. This can’t be undone.",
                 HistoryTexts.deleteAllMessage(),
             )
         }
         Localization.withLanguage(UILanguage.Hebrew) {
+            assertTrue(HistoryTexts.separateClipsNote().contains("הגדרות ← אבחון"))
             val message = HistoryTexts.deleteAllMessage()
+            assertTrue(message.contains("קטעי קול ושורות כתוביות"))
             assertTrue(message.contains("שורה מסומנת או עם שם") && message.contains("השיחה הנוכחית") && message.contains("אי אפשר לבטל"))
         }
     }

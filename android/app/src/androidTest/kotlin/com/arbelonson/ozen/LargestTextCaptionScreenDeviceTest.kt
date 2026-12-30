@@ -310,6 +310,50 @@ class LargestTextCaptionScreenDeviceTest {
     }
 
     @Test
+    fun aCriticalAlarmLeavesPauseAndTheNewestCaptionVisibleInAShortWindow() =
+        checkShortAlarm(AppLanguage.English)
+
+    @Test
+    fun aHebrewCriticalAlarmFitsWithPauseAndTheNewestCaptionInAShortWindow() =
+        checkShortAlarm(AppLanguage.Hebrew)
+
+    private fun checkShortAlarm(language: AppLanguage) {
+        app.settings.change { it.display = it.display.copy(fontSize = DisplayPreferences.maximumFontSize) }
+        resizeWindow("720x640", sideways = false, language = language, fontScale = 1f)
+        showCaptions()
+        val alarm = SoundEventCatalog.event("carbon_monoxide_alarm")!!
+        compose.runOnUiThread {
+            CaptionState.sound(SoundAlert(event = alarm, confidence = 0.9, timestamp = System.currentTimeMillis() / 1_000.0))
+        }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(alarm.name), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        val pause = compose.onNode(hasTestTag(STATUS_BUTTON) and hasText(tr("השהיית כתוביות", "Pause captions")))
+        if (!wholly(pause.fetchSemanticsNode())) pause.performScrollTo()
+        val button = pause.fetchSemanticsNode()
+        val newest = compose.onAllNodes(hasText(said.last())).fetchSemanticsNodes().first()
+        val title = compose.onNode(hasText(alarm.name), useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("Alarm name clipped: size ${title.size}, shown ${title.boundsInRoot}", wholly(title))
+        assertTrue("Pause clipped during alarm: size ${button.size}, shown ${button.boundsInRoot}", wholly(button))
+        assertTrue("Newest caption clipped during alarm: size ${newest.size}, shown ${newest.boundsInRoot}", wholly(newest))
+    }
+
+    @Test
+    fun aCriticalAlarmLeavesTheNewestCaptionVisibleAtTheLargestText() {
+        app.settings.change { it.display = it.display.copy(fontSize = DisplayPreferences.maximumFontSize) }
+        atTheLargestText("720x1280")
+        showCaptions()
+        val alarm = SoundEventCatalog.event("carbon_monoxide_alarm")!!
+        compose.runOnUiThread {
+            CaptionState.sound(SoundAlert(event = alarm, confidence = 0.9, timestamp = System.currentTimeMillis() / 1_000.0))
+        }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(alarm.name), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        val title = compose.onNode(hasText(alarm.name), useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("alarm name cut off: size ${title.size}, shown ${title.boundsInRoot}", wholly(title))
+        assertTheNewestLineShowsAndEveryButtonCanBeReached("during a carbon monoxide alert")
+    }
+
+    @Test
     fun warningTitlesAndThePauseButtonKeepWholeWordsAtTheLargestText() {
         for (language in listOf(AppLanguage.German, AppLanguage.Russian, AppLanguage.Hebrew, AppLanguage.Arabic)) {
             atTheLargestText("720x1280", language = language)

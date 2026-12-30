@@ -1,9 +1,11 @@
 package com.arbelonson.ozen
 
 import android.app.Notification
+import com.arbelonson.ozen.core.AlertNotificationContent
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.BackgroundAlertPolicy
+import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.KeywordHit
 import com.arbelonson.ozen.core.KeywordMatch
 import com.arbelonson.ozen.core.Localization
@@ -11,6 +13,7 @@ import com.arbelonson.ozen.core.QuietHours
 import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SoundEvent
 import com.arbelonson.ozen.core.SoundEventCatalog
+import com.arbelonson.ozen.core.StoppedCaptionsNotice
 import com.arbelonson.ozen.core.UILanguage
 import java.io.File
 import java.util.UUID
@@ -104,6 +107,36 @@ class AwayAlertsTest {
         assertEquals(asked, AlertNotifier.channelBuzz(true, null, asked))
     }
 
+    private fun statusNotices(): List<AlertNotificationContent> {
+        val stopped = StoppedCaptionsNotice().update(StoppedCaptionsNotice.Cause.EndedByPhone, appIsActive = false, isEnabled = true)
+        return listOf(
+            BatteryWarning.Low(20).notificationContent,
+            BatteryWarning.Critical(10).notificationContent,
+            (stopped as StoppedCaptionsNotice.Update.Post).content,
+        )
+    }
+
+    @Test
+    fun `battery and captions stopped notices that buzz have that buzz ignored by sound recognition`() {
+        for (content in statusNotices()) {
+            assertEquals(AlertNotifier.CHANNEL_ID, AwayAlerts.channelFor(content))
+            val buzz = AlertNotifier.channelBuzz(shouldVibrate = true, pattern = null, AwayAlerts.vibrationFor(content))
+            val ignored = mutableListOf<AlertVibration>()
+            assertTrue(AlertNotifier.Delivery(true, buzz).ignoringBuzz { ignored += it })
+            assertEquals(listOf(AlertVibration.keyword), ignored)
+        }
+    }
+
+    @Test
+    fun `a notice that is not shown, or arrives without a buzz, leaves sound recognition alone`() {
+        val ignored = mutableListOf<AlertVibration>()
+        assertFalse(AlertNotifier.Delivery(false).ignoringBuzz { ignored += it })
+        val silenced = AlertNotifier.buzzMuted(false, android.app.NotificationManager.INTERRUPTION_FILTER_ALL, ringerSilent = true)
+        val buzz = AlertNotifier.channelBuzz(shouldVibrate = !silenced, pattern = null, AlertVibration.keyword)
+        assertTrue(AlertNotifier.Delivery(true, buzz).ignoringBuzz { ignored += it })
+        assertEquals(emptyList(), ignored)
+    }
+
     @Test
     fun `no buzz is expected in do not disturb or with the ringer silent, unless the channel bypasses it`() {
         val all = android.app.NotificationManager.INTERRUPTION_FILTER_ALL
@@ -180,6 +213,7 @@ class AwayAlertsTest {
     fun `the test alert, a doorbell, buzzes as a doorbell does`() {
         assertEquals(AlertVibration.pattern(SoundEvent.Importance.High), AwayAlerts.vibrationFor(BackgroundAlertPolicy.testNotification))
         assertEquals(AlertVibration.pattern(SoundEvent.Importance.Critical), AwayAlerts.vibrationFor(BackgroundAlertPolicy.nightTestNotification))
+        assertEquals(AlertNotifier.ALARM_CHANNEL_ID, AwayAlerts.channelFor(BackgroundAlertPolicy.nightTestNotification))
     }
 
     @Test

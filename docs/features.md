@@ -16,9 +16,10 @@ near the speaker. Choose a topic for the steps and limits.
 - [Reliability](#reliability)
 - [Setup and help](#setup-and-help)
 
-This guide covers the [latest download](https://github.com/arbelonson-source/ozen/releases/latest)
-from GitHub. The version in your app store may differ. If you installed
-Android build 129 from GitHub, [update Ozen in place](install.md#android).
+This guide covers [App Store version 0.4.1](https://apps.apple.com/app/id6821325968)
+and [GitHub build 130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130).
+If you installed Android build 129 from GitHub,
+[update Ozen in place](install.md#android).
 Uninstalling it or clearing its data can erase conversations, saved voices
 and settings.
 
@@ -117,8 +118,9 @@ official emergency alerts turned on.
 - **Carbon monoxide alarms.** Both apps listen for a repeating pattern
   of four short beeps. Ozen cannot detect the gas itself.
 - **Camera light.** On supported phones, turn on **Flash the camera light**
-  in **Settings → Alerts → Sounds at home**. For critical sounds, the light
-  can flash with Ozen open on iPhone or in the background on Android.
+  in **Settings → Alerts → Sounds at home**. On iPhone, this switch works
+  only when the phone is unlocked and Ozen is on screen. On Android, the
+  light can flash for critical sounds while Ozen is in the background.
 - **Lock screen.** Allow notifications, start the test in
   [Alerts through the night](troubleshooting.md#sound-alerts-at-night)
   and lock your phone. Wait for the sample alert. This tests notification

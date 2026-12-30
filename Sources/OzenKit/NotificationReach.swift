@@ -32,6 +32,8 @@ public enum NotificationReach: String, Sendable, Equatable {
     case hidden
     case provisional
     case quiet
+    case unlockedOnly
+    case quietUnlockedOnly
     case full
 
     public init(_ setup: NotificationSetup) {
@@ -42,6 +44,8 @@ public enum NotificationReach: String, Sendable, Equatable {
         case .authorized, .ephemeral:
             if !(setup.banners && setup.styleVisible) && !setup.lockScreen {
                 self = .hidden
+            } else if !setup.lockScreen {
+                self = setup.sound ? .unlockedOnly : .quietUnlockedOnly
             } else {
                 self = setup.sound ? .full : .quiet
             }
@@ -55,15 +59,20 @@ public enum NotificationReach: String, Sendable, Equatable {
         case .hidden: "yes (hidden)"
         case .provisional: "provisional (Notification Center only)"
         case .quiet: "yes (quiet)"
+        case .unlockedOnly: "yes (hidden on Lock Screen)"
+        case .quietUnlockedOnly: "yes (quiet, hidden on Lock Screen)"
         case .full: "yes"
         }
     }
+
+    /// The test notification can still be seen, but delivery is limited.
+    public var limitedDelivery: Bool { allowed == true && self != .full }
 
     public var allowed: Bool? {
         switch self {
         case .notAsked: return nil
         case .off, .hidden, .provisional: return false
-        case .quiet, .full: return true
+        case .quiet, .unlockedOnly, .quietUnlockedOnly, .full: return true
         }
     }
 }

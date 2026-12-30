@@ -25,10 +25,25 @@ public struct BackupTokenizer: Sendable {
         try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 
+    private var files: [URL] {
+        ["tokenizer.json", "tokenizer_config.json"].map { directory.appendingPathComponent($0) }
+    }
+
+    package static func hasCachedJSON(at file: URL) -> Bool {
+        guard let data = try? Data(contentsOf: file) else { return false }
+        if (try? JSONSerialization.jsonObject(with: data)) != nil { return true }
+        try? FileManager.default.removeItem(at: file)
+        return false
+    }
+
+    public func hasCachedFiles() -> Bool {
+        // Check both so the next retry can replace every broken file.
+        files.map { Self.hasCachedJSON(at: $0) }.allSatisfy { $0 }
+    }
+
     public var ready: Bool {
         guard let checked = [modified(marker), modified(loadedModel)].compactMap({ $0 }).max() else { return false }
-        return ["tokenizer.json", "tokenizer_config.json"].allSatisfy { name in
-            let file = directory.appendingPathComponent(name)
+        return files.allSatisfy { file in
             guard let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]),
                   values.isRegularFile == true, let size = values.fileSize, size > 0,
                   let written = values.contentModificationDate else { return false }

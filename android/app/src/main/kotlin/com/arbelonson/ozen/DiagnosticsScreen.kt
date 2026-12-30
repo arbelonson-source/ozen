@@ -1,7 +1,6 @@
 package com.arbelonson.ozen
 
 import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -67,6 +66,7 @@ import com.arbelonson.ozen.ui.SettingsGroup
 import com.arbelonson.ozen.ui.SettingsGroupScope
 import com.arbelonson.ozen.ui.TonalButton
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.roundToInt
@@ -113,13 +113,19 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val report = suspend { DiagnosticsReport.text(source.diagnostics(withContext(Dispatchers.IO) { source.readJournal() })) }
     // A write the person asked for is finished even if the screen closes first.
+    var deleteFailed by rememberSaveable { mutableStateOf(false) }
     val change = { write: () -> Unit ->
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable + Dispatchers.IO) { write() }
+            try {
+                withContext(NonCancellable + Dispatchers.IO) { write() }
+            } catch (_: IOException) {
+                deleteFailed = true
+            }
             reread += 1
         }
         Unit
     }
+    if (deleteFailed) DeletionFailed(onClose = { deleteFailed = false })
     val context = LocalContext.current
     val stats = now.stats
     SettingsPageFrame(tr("אבחון", "Diagnostics"), onClose = onClose, closeLabel = tr("חזרה", "Back")) {
@@ -415,7 +421,7 @@ private fun clipSheet(context: Context, clip: File): Intent {
 }
 
 private fun copyReport(context: Context, report: String) {
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(tr("דוח אבחון של אוזן", "Ozen diagnostics report"), report))
+    context.copySensitiveText(tr("דוח אבחון של אוזן", "Ozen diagnostics report"), report)
 }
 
 private fun format(pattern: String, value: Double): String = String.format(Locale.ROOT, pattern, value)

@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasClickAction
@@ -95,6 +96,52 @@ class AlertSetupLayoutDeviceTest {
         } finally {
             AlertNotifier.alarmsOverrideDoNotDisturb = through
             AlertNotifier.emergencyWarning = warning
+        }
+    }
+
+    private fun withNightChannels(alertsOn: Boolean, emergency: EmergencyChannelNotice.Warning, check: () -> Unit) {
+        val allowed = AlertNotifier.allowed
+        val postable = AlertNotifier.alarmsPostable
+        val audible = AlertNotifier.alarmsAllowed
+        val through = AlertNotifier.alarmsOverrideDoNotDisturb
+        val warning = AlertNotifier.emergencyWarning
+        try {
+            AlertNotifier.allowed = { alertsOn }
+            AlertNotifier.alarmsPostable = { emergency != EmergencyChannelNotice.Warning.Off }
+            AlertNotifier.alarmsAllowed = {
+                emergency == EmergencyChannelNotice.Warning.None || emergency == EmergencyChannelNotice.Warning.NoBuzz
+            }
+            AlertNotifier.alarmsOverrideDoNotDisturb = { false }
+            AlertNotifier.emergencyWarning = { _, _, _ -> emergency }
+            smallPhone { NightAlertsScreen(true, onSounds = {}, onClose = {}) }
+            check()
+        } finally {
+            AlertNotifier.allowed = allowed
+            AlertNotifier.alarmsPostable = postable
+            AlertNotifier.alarmsAllowed = audible
+            AlertNotifier.alarmsOverrideDoNotDisturb = through
+            AlertNotifier.emergencyWarning = warning
+        }
+    }
+
+    private fun nightTestButton() = compose.onNodeWithText("בדיקה שהתראה מגיעה כשהטלפון נעול")
+
+    @Test
+    fun nightSmokeTestIsHiddenWhenOnlyEmergencyIsBlocked() {
+        withNightChannels(alertsOn = true, emergency = EmergencyChannelNotice.Warning.Off) {
+            compose.onNodeWithText("פתחו את הגדרות החירום")
+                .performScrollTo().assertIsDisplayed().assertIsEnabled().assert(hasClickAction())
+            nightTestButton().assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun nightSmokeTestIsAvailableWhenOnlyOrdinaryAlertsAreBlocked() {
+        withNightChannels(alertsOn = false, emergency = EmergencyChannelNotice.Warning.NoBuzz) {
+            nightTestButton().performScrollTo().assertIsDisplayed().assertIsEnabled().assert(hasClickAction())
+            compose.onNodeWithText(NightStartCheck.text(NightStartCheck.Problem.NotificationsOff)).assertDoesNotExist()
+            compose.onNodeWithText(EmergencyChannelNotice.title(EmergencyChannelNotice.Warning.NoBuzz))
+                .performScrollTo().assertIsDisplayed()
         }
     }
 

@@ -7,10 +7,12 @@ for iPhone and iPad (iOS or iPadOS 17 or later), or follow
 [Installing on Android](install.md#android) for 64-bit
 Android 8 or later.
 
-This guide follows [GitHub build 130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130).
-On iPhone and iPad, **Settings → About → Version** shows `0.4.1 (130)`.
-The Android version is `0.4.130`. If you installed Ozen from an app
-store, update it there. The store may offer a different version.
+This guide covers App Store version 0.4.1 and
+[GitHub build 130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130).
+Check **Settings → About → Version** in Ozen. On iPhone and iPad,
+you’ll see `0.4.1 (130.15.1)` for the App Store release or `0.4.1 (130)`
+for the GitHub download. Android shows `0.4.130`. If you installed
+Ozen from an app store, update it there.
 
 **Android build 129 (`0.4.129`) can close at startup.**
 [Update Ozen over your existing copy](install.md#android). Do not
@@ -318,9 +320,17 @@ On iPhone or iPad, open **Settings** and tap **Previous conversations**
   using **Name this conversation**. A speaker’s name alone does not do this.
 - **Delete all** (mechikat ha-kol) removes every saved conversation,
   including the current one and those you named or starred. It also
-  clears marked-problem audio and the caption lines kept in Diagnostics.
-  You cannot undo it. To remove just one conversation, open it and
-  choose **Delete**.
+  tries to remove marked-problem audio and the caption lines kept in
+  Diagnostics. You cannot undo it. Clear any search and speaker filter
+  first. In 0.4.1, if History is empty and a clip remains, delete it in
+  **Settings → Diagnostics → Sound from marked problems**.
+- **In development.** If **Delete all** leaves a marked clip behind,
+  you can [try again](privacy.md#how-to-delete-each-thing) even when
+  History is empty. This also deletes any new conversations.
+- To remove just one conversation, open it and choose **Delete**. This
+  leaves any sound clips you saved when marking a problem. You can
+  [delete those clips separately](privacy.md#how-to-delete-each-thing)
+  in **Settings → Diagnostics → Sound from marked problems**.
 
 **Recordings and times**
 
@@ -432,8 +442,10 @@ first if the buttons are hidden. This also works on
 [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129),
 which has no reader switch.
 
+Tap **Pause captions** before turning the switch off or deleting the voice.
+Otherwise, Ozen may show words the reader spoke just before the change.
 To caption the reader again, turn off the switch under their name.
-Return to captions, then ask them to say a new sentence and check that it appears.
+Return to captions, tap **Continue captions** and ask them to say a new sentence.
 
 <a name="phone-redesign-preview"></a>
 

@@ -208,7 +208,7 @@ Step 1 'checking this computer (graphics card and free space)...'
 # model for finished lines doesn't fit next to the fast one (the two hold
 # about 7 GB together on an RTX 2080 Ti). Checked before anything is
 # downloaded, so a computer that can't do it is told so in a minute, not
-# after 5 GB.
+# after several gigabytes.
 # Some drivers don't put nvidia-smi where Windows looks for programs.
 $gpu = $null
 $smiCandidates = @('nvidia-smi', "$env:SystemRoot\System32\nvidia-smi.exe", "$env:ProgramFiles\NVIDIA Corporation\NVSMI\nvidia-smi.exe")
@@ -253,6 +253,7 @@ $accurate = $gpu.GB -ge 7.5
 # A first install on a nearly full disk otherwise stopped halfway with a
 # raw download error; a second run skips what is already there.
 $neededGB = if ($accurate) { 12 } else { 7 }
+$modelDownloadGB = if ($accurate) { '4.6' } else { '1.6' }
 if (-not (Test-Path (Join-Path $Dir 'venv'))) {
     $freeGB = [math]::Round((Get-PSDrive -Name $Dir.Substring(0, 1)).Free / 1GB, 1)
     if ($freeGB -lt $neededGB) {
@@ -265,7 +266,8 @@ if (-not (Test-Path (Join-Path $Dir 'venv'))) {
 if (-not $Quiet) {
     $what = if ($accurate) { 'the fast model for live words and the accurate one for finished lines' } else { 'the fast model (the accurate one needs 8 GB)' }
     if (-not (Ask ("Found $($gpu.Name) with $($gpu.GB) GB. Ozen will use $what.`n`n" +
-            "Setting up downloads about $(if ($accurate) { '5' } else { '2' }) GB and takes 10-30 minutes. " +
+            "A first install downloads about $modelDownloadGB GB for speech models alone. Python and other software add to the download.`n`n" +
+            "Allow $neededGB GB of free disk space and 10-30 minutes. " +
             "The computer then writes captions whenever it is on, even before anyone logs in.`n`nContinue?"))) { exit 0 }
 }
 
@@ -293,7 +295,7 @@ if (-not (Test-Path $python)) {
 
 $venvPython = Join-Path $Dir 'venv\Scripts\python.exe'
 $ServerPort = 8765
-Step 3 "downloading and installing the parts Ozen needs (about $(if ($accurate) { '5' } else { '2' }) GB, this is the long step, 5-20 minutes)..."
+Step 3 'downloading and installing the parts Ozen needs (size varies, 5-20 minutes)...'
 Write-Host 'Each line below is one part being downloaded, with its size. It is not stuck while a line stays on screen.'
 if (-not (Test-Path $venvPython)) { RunLogged { & $python -m venv (Join-Path $Dir 'venv') } }
 RunLogged { & $venvPython -m pip install --quiet --upgrade pip }
@@ -308,7 +310,7 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 Write-Host 'The parts are installed.'
-Step 4 "downloading the speech model$(if ($accurate) { 's' }) (about $(if ($accurate) { '3' } else { '1.5' }) GB, 2-15 minutes; each line is one model being downloaded)..."
+Step 4 "downloading the speech model$(if ($accurate) { 's' }) (about $modelDownloadGB GB, 2-15 minutes)..."
 if ($dryRun) {
     Write-Host 'DRY RUN: the speech model is not downloaded'
 } else {
@@ -325,7 +327,14 @@ if ($dryRun) {
     Write-Host 'The speech model is downloaded.'
 }
 Step 5 'setting up the server to start with Windows...'
-Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py'), (Join-Path $here 'download_models.py'), (Join-Path $here 'wait_ready.py'), (Join-Path $here 'setup-windows.ps1') $Dir -Force
+Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'enhance.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py'), (Join-Path $here 'download_models.py'), (Join-Path $here 'wait_ready.py'), (Join-Path $here 'setup-windows.ps1') $Dir -Force
+$license = Join-Path $here 'LICENSE'
+$source = Split-Path -Parent $here
+if (-not (Test-Path -LiteralPath $license) -and (Split-Path -Leaf $here) -eq 'server' -and
+    (Test-Path -LiteralPath (Join-Path $source 'Sources\OzenKit') -PathType Container)) {
+    $license = Join-Path $source 'LICENSE'
+}
+if (Test-Path -LiteralPath $license -PathType Leaf) { Copy-Item -LiteralPath $license -Destination $Dir -Force }
 # What the server tells the phone it runs: the release zip carries it, a copy of the repository does not.
 if (Test-Path -LiteralPath (Join-Path $here 'VERSION')) {
     Copy-Item (Join-Path $here 'VERSION') $Dir -Force

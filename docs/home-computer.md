@@ -37,13 +37,22 @@ you use other spoken languages. See
 
 ## Setting it up on Windows
 
+A first install downloads about 1.6 GB for Turbo alone or 4.6 GB for
+both speech models. Allow extra data for Python and other software.
+The total download size varies.
+
 1. **Download [Ozen-Home-Setup.cmd](https://github.com/arbelonson-source/ozen/releases/latest/download/Ozen-Home-Setup.cmd) on the computer.**
    To send the link from the phone, open **Settings**, then **Transcription engine**
    (manoa timlul) and choose **Home computer** (ha-machshev ba-bayit).
    In the section that appears, tap **How to set up the home computer**
    (eich mechinim et ha-machshev ba-bayit), then **Send the download link**
    (shlichat kishur ha-horada). Send it to yourself and open it on the computer.
-2. **Double-click the file** and approve the Windows permission prompt.
+2. **Double-click the file.** If Windows warns that it protected your PC,
+   stop and check that the file came from
+   [Ozen’s release page](https://github.com/arbelonson-source/ozen/releases/latest).
+   Leave Windows protections on.
+   The request for administrator permission is separate. Approve it only
+   if you trust the file and want to install Ozen.
    The launcher fetches the setup files, checks your card and free space,
    then asks whether to install. The default folder is `C:\ozen`.
    Allow 10 to 30 minutes.

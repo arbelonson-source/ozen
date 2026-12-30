@@ -45,6 +45,22 @@ class CloudKeyStoreTest {
     }
 
     @Test
+    fun `old keys are cleaned on read without rewriting or erasing the saved value`() {
+        val service = CloudProvider.entries.first()
+        val file = File(folder, service.keychainService)
+        val cipher = ReversingCipher()
+        val old = "\u2067 Test+A\u200F_b/9= \u2069"
+        assertTrue(HomeServerCodeStore(file, cipher).save(old))
+        val original = file.readBytes()
+        val keys = CloudKeyStore(folder, cipher)
+        assertTrue(keys.read(service) == "Test+A_b/9=")
+        assertFalse(keys.save("\u200E \u200F", service))
+        assertTrue(file.readBytes().contentEquals(original))
+        assertTrue(keys.save("\u200F Test.B-2 \u200E", service))
+        assertTrue(HomeServerCodeStore(file, cipher).read() == "Test.B-2")
+    }
+
+    @Test
     fun `no key is written in the clear`() {
         CloudKeyStore(folder, ReversingCipher()).save("gm-test-key", CloudProvider.Gemini)
         val written = folder.walkTopDown().filter { it.isFile }.toList()

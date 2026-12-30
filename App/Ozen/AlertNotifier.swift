@@ -113,6 +113,10 @@ nonisolated final class AlertNotifier: Sendable {
         lockScreenTest.arm(at: Date().timeIntervalSince1970)
     }
 
+    var lockScreenTestDeadline: TimeInterval? {
+        lockScreenTest.deadline(at: Date().timeIntervalSince1970)
+    }
+
     /// Called as Ozen goes to the background: sends an armed test.
     func sendLockScreenTestIfArmed() {
         guard let delay = lockScreenTest.delayOnLeaving(at: Date().timeIntervalSince1970) else { return }
@@ -271,6 +275,12 @@ nonisolated private final class LockedLockScreenTest: @unchecked Sendable {
         lock.lock()
         test.arm(at: now)
         lock.unlock()
+    }
+
+    func deadline(at now: TimeInterval) -> TimeInterval? {
+        lock.lock()
+        defer { lock.unlock() }
+        return test.deadline(at: now)
     }
 
     func delayOnLeaving(at now: TimeInterval) -> TimeInterval? {

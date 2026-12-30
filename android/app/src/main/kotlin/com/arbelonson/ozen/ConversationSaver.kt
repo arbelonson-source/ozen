@@ -87,7 +87,7 @@ class ConversationSaver(
      * still shows the saving warning, as it did while the screen waited.
      */
     private val saveDone: () -> Unit = {},
-    /** The diagnostics journal: the caption lines marked problems kept of an expired conversation leave it with the conversation. */
+    /** The diagnostics journal: the caption lines marked problems kept of a deleted conversation leave it with the conversation. */
     private val journal: SessionJournal? = null,
     /** Runs after the journal lost lines, so a copy of it read earlier is dropped. */
     private val journalChanged: () -> Unit = {},
@@ -434,12 +434,15 @@ class ConversationSaver(
      * its lines.
      */
     fun delete(id: UUID) {
+        var deletedAt = 0.0
         onMainThread {
+            deletedAt = now()
             closed.remove(id)
             closedLines = null
             if (id == this.id) forgetCurrent()
         }
-        writer.deleteNow(id)
+        writer.deleteNow(id, journal, deletedAt)
+        if (journal != null) journalChanged()
     }
 
     /**

@@ -93,7 +93,12 @@ class AlertNotifier(private val context: Context) {
         return deliver(content, showing = showing.map { it.tag to it.notification.`when` }, keepTime = true)
     }
 
-    class Delivery(val posted: Boolean, val buzz: AlertVibration? = null)
+    class Delivery(val posted: Boolean, val buzz: AlertVibration? = null) {
+        fun ignoringBuzz(ignoreSounds: (AlertVibration) -> Unit): Boolean {
+            buzz?.let(ignoreSounds)
+            return posted
+        }
+    }
 
     fun deliver(content: AlertNotificationContent, quiet: Boolean = false, showing: List<Pair<String?, Long>> = emptyList(), keepTime: Boolean = quiet): Delivery {
         val manager = context.getSystemService(NotificationManager::class.java)

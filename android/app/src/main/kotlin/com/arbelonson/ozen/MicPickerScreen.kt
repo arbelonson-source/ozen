@@ -71,6 +71,7 @@ import com.arbelonson.ozen.core.PhoneSound
 import com.arbelonson.ozen.core.RoutedElsewhere
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.EmptyState
+import com.arbelonson.ozen.ui.OzenColors
 import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.SettingsGroup
 import kotlin.math.roundToInt
@@ -293,7 +294,8 @@ internal fun LevelMeter(level: () -> Float, active: Boolean, modifier: Modifier 
     val percent = tr("%1 אחוז", "%1 percent", listOf(NumberText.numeral((said * 100).roundToInt())))
     val teal = if (onLightScreen()) Color(0xFF00687B) else Color(0xFF57D7E8)
     val signal = savedGreen()
-    val hot = cautionOrange()
+    // The peak is a signal color. High-contrast warning text can be nearly white.
+    val hot = OzenColors.statusWarn(dark = !onLightScreen())
     val tones = remember(teal, signal, hot) {
         Brush.horizontalGradient(0f to teal, 0.52f to signal, 0.80f to signal, 0.86f to hot, 1f to hot)
     }

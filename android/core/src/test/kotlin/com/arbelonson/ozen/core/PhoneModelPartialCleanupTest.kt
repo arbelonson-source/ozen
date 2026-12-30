@@ -75,6 +75,20 @@ class PhoneModelPartialCleanupTest {
     }
 
     @Test
+    fun `a stale part a saved wait counts on can be left in place`() {
+        val dir = root()
+        val awaited = dir.put("$general.part", 8.0)
+        val other = dir.put("$hebrew.part", 8.0)
+        val marker = "part|$hebrew|$general"
+        val removed = PhoneModelPartialCleanup.removeStale(dir, now) { !PhoneModelPartialCleanup.awaits(marker, it) }
+        assertEquals(1, removed)
+        assertTrue(awaited.exists())
+        assertFalse(other.exists())
+        assertFalse(PhoneModelPartialCleanup.awaits("$hebrew|$general", general))
+        assertFalse(PhoneModelPartialCleanup.awaits(null, general))
+    }
+
+    @Test
     fun `a folder that cannot be listed removes nothing`() {
         assertEquals(0, PhoneModelPartialCleanup.removeStale(File(root(), "missing"), now))
     }

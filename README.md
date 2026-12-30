@@ -59,8 +59,8 @@ You can still find and delete earlier conversations there.
 
 ## Gallery
 
-The first row shows two themes on Android. In GitHub build 130 for
-iPhone, iPad and Android, open **Settings → Display → Colors**. Choose
+The first row shows two themes on Android. On iPhone, iPad and
+Android, open **Settings → Display → Colors**. Choose
 **Ocean** for pale text on deep blue or **Paper** for dark text on warm cream.
 
 A glint moves across the listening symbol until the first caption appears.
@@ -109,7 +109,7 @@ Those needs still guide the design.
 [Set up alerts](docs/features.md#alerts) · [Use History](docs/features.md#history)
 
 If someone reads captions aloud, [add the reader](docs/getting-started.md#when-someone-reads-the-captions-aloud)
-in **Settings → Saved speakers**. In GitHub build 130, turn on
+in **Settings → Saved speakers**. Turn on
 **Don't caption this person** under their name. It’s off by default.
 
 Ozen skips live captions for speech it matches to that voice, including
@@ -148,10 +148,13 @@ A copy signed with a free Apple ID usually needs weekly renewal.
 
 ## Status
 
-GitHub build 130 shows `0.4.1 (130)` on iPhone and iPad and
-`0.4.130` on Android. The App Store version may differ.
-Check the [latest release](https://github.com/arbelonson-source/ozen/releases/latest)
-and [what we’ve tested](docs/status.md).
+[Ozen 0.4.1](https://apps.apple.com/app/id6821325968) is on the App Store for iPhone and iPad.
+[GitHub build 130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
+includes the same reader switch and themes on Android (`0.4.130`).
+
+[What changed in 0.4.1](docs/release-notes/0.4.1.md) ·
+[Latest release](https://github.com/arbelonson-source/ozen/releases/latest) ·
+[What we’ve tested](docs/status.md)
 
 ## Home computer requirements
 

@@ -1,10 +1,19 @@
+import Foundation
+
 public enum CloudKeyCheck: Sendable, Equatable {
     case accepted
     case rejected
     case noCredit
     case unreachable
 
+    public static func cleanedKey(_ text: String) -> String? {
+        let printable = text.unicodeScalars.filter { $0.properties.generalCategory != .format }
+        let key = String(printable).trimmingCharacters(in: .whitespacesAndNewlines)
+        return key.isEmpty ? nil : key
+    }
+
     public static func result(for provider: CloudProvider, key: String, http: any CloudHTTP) async -> CloudKeyCheck {
+        guard let key = cleanedKey(key) else { return .rejected }
         let response: CloudHTTPResponse
         do {
             response = try await http.send(provider.keyCheckRequest(apiKey: key))

@@ -118,8 +118,11 @@ def record_problem(folder, text, kind):
         pass
 
 
-def clear_problem(folder, *kinds):
+def clear_problem(folder, *kinds, fallback=None):
     if read_text(folder, LAST_FILE, 0) not in kinds:
+        return
+    if fallback:
+        record_problem(folder, *fallback)
         return
     try:
         os.remove(os.path.join(folder, LAST_FILE))

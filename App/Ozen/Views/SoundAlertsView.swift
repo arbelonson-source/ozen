@@ -92,8 +92,14 @@ struct SoundAlertsView: View {
         let advice = Self.focusAdvice(for: viewModel.soundAlertPreferences)
         return Section {
             if CameraTorch.exists {
-                Toggle(tr("הבהוב בפנס המצלמה", "Flash the camera light"), isOn: $viewModel.flashCameraLight)
-                    .accessibilityIdentifier("flashCameraLightToggle")
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(tr("הבהוב בפנס המצלמה", "Flash the camera light"), isOn: $viewModel.flashCameraLight)
+                        .accessibilityIdentifier("flashCameraLightToggle")
+                    Text(tr("המתג הזה פועל רק כשהטלפון לא נעול ואוזן מוצגת על המסך.", "This switch works only when the phone is unlocked and Ozen is on screen."))
+                        .font(.footnote)
+                        .foregroundStyle(.readable(.secondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 Label(tr("בטלפון הזה אין פנס מצלמה", "This phone has no camera light"), systemImage: "flashlight.off.fill")
             }
