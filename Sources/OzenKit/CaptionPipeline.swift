@@ -556,6 +556,7 @@ public final class CaptionPipeline {
     private var correctedUtterances: Set<UUID> = []
     private let chunksArrivedCounter = ArrivalCounter()
     var chunksArrived: Int { chunksArrivedCounter.value }
+    var microphoneIsSilent: Bool { audioWatchdog.isSilent }
     /// Decides whether an embedding window holds a voice at all. Silence
     /// and background noise must not open phantom speakers or drag a real
     /// person's voice profile toward the fridge hum.
@@ -806,16 +807,23 @@ public final class CaptionPipeline {
             guard let self, runID == failedRun, unplugTicket == ticket, !systemInterrupted,
                   !checkingReplacement else { return }
             checkingReplacement = true
+            var waitingForInput = false
             defer {
                 self.checkingReplacement = false
                 // A call may have ended while preparation was still suspended.
-                if self.unplugTicket == ticket { self.unplugTicket = nil }
-                else if self.unplugTicket != nil { self.checkReplacement() }
+                if self.unplugTicket == ticket {
+                    if !waitingForInput { self.unplugTicket = nil }
+                } else if self.unplugTicket != nil {
+                    self.checkReplacement()
+                }
             }
             guard !isPreparingEngine, !isCoveringForCloud, !nextStartCoversCloud, pendingCover == nil,
                   microphoneRetryTask == nil, scheduledRetry == nil, !isRecordingVoice,
                   !isTranscribingRecording, !audio.isRecoveringSession, let settings = activeSettings else { return }
             audio.refreshInputs()
+            // Removal and the replacement list can arrive separately.
+            // Keep the confirmation for the next route report without polling.
+            waitingForInput = audio.availableInputs.isEmpty
             guard replacementAllowed(ticket, prepared: false) else { return }
             await startSession(settings: settings, changingModel: false, unplug: ticket)
         }
@@ -2120,6 +2128,7 @@ public final class CaptionPipeline {
     /// in use afterwards: the system can refuse it, or settle on another.
     @discardableResult
     public func selectInput(uid: String) -> Bool {
+        unplugTicket = nil
         endFallback()
         activeSettings?.preferredInputUID = uid
         coveredSettings?.preferredInputUID = uid
@@ -4449,14 +4458,14 @@ public final class CaptionPipeline {
         guard phase.isListening || (connectionPendingRun != nil && connectionPendingRun == runID) else { return }
         let interrupted = systemInterrupted || audio.isRecoveringSession
         let stalled = audioWatchdog.tick(chunksReceived: chunksArrived, systemInterrupted: interrupted, elapsedTicks: ticks)
-        guard stalled || (!interrupted && audioWatchdog.isSilent) else { return }
-        if audioWatchdog.isSilent, silentRoute != audio.inputInUse {
+        guard stalled || (!interrupted && microphoneIsSilent) else { return }
+        if microphoneIsSilent, silentRoute != audio.inputInUse {
             audioWatchdog.resetSilence()
             return
         }
         stats.audioStalls += 1
         logEvent(.microphoneStalled)
-        if audioWatchdog.isSilent {
+        if microphoneIsSilent {
             // A hardware mute can send zeros. Never count it toward switching
             // microphones, even when the same pick was already lost once.
             let uid = silentRoute ?? selectedInputUID

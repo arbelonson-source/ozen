@@ -572,6 +572,8 @@ struct CaptionPipelineAudioStallTests {
         for second in 1...8 {
             audio.push([Float](repeating: 0, count: 16_000))
             try #require(await eventually { pipeline.chunksArrived == second + 1 && ticks.sleepers == 1 })
+            // The capture counter advances before the watchdog processes the samples.
+            if second == 8 { try #require(await eventually { pipeline.microphoneIsSilent }) }
             ticks.releaseOldest()
             try #require(await eventually { ticks.sleepers == 1 || pipeline.phase.failure != nil })
             if second < 8 { try #require(pipeline.phase.isListening) }
@@ -695,6 +697,28 @@ struct CaptionPipelineAudioStallTests {
         try #require(!restarted)
         #expect(!audio.isCapturing)
         #expect(audio.calls.filter { $0 == "startCapture" }.count == 1)
+    }
+
+    @Test("a confirmed unplug can precede the phone microphone appearing in the list", .timeLimit(.minutes(2)))
+    func silentMicrophoneUnpluggedBeforeReplacementAppears() async throws {
+        let (pipeline, audio, _) = makePipeline(recovery: AutoRecoveryPolicy(), audioWatchdog: AudioStallWatchdog())
+        defer { pipeline.stop() }
+        let phone = audio.availableInputs
+        try await muteUSB(pipeline, audio)
+        audio.onInputsChanged?()
+        try #require(audio.preparedFor.count == 1)
+
+        audio.inputInUse = nil
+        audio.simulateRouteChange(inputs: [])
+        audio.onInputRemoved?("usb")
+        try #require(await eventually(within: .seconds(5)) { audio.calls.contains("refreshInputs") })
+        try #require(pipeline.phase.failure?.silentInput == .externalOrUnknown && !audio.isCapturing)
+        try #require(audio.preparedFor.count == 1)
+
+        reportRoute(phone, using: "builtin", to: audio)
+        try #require(await eventually(within: .seconds(5)) { pipeline.phase.isListening && audio.isCapturing })
+        #expect(pipeline.selectedInputUID == "builtin")
+        #expect(audio.preparedFor.count == 2)
     }
 
     enum UnplugTiming: CaseIterable, Sendable { case ordinary, duringCall, justBeforeCall }
