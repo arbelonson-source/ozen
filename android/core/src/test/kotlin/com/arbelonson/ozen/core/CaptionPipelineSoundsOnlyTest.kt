@@ -553,6 +553,37 @@ class CaptionPipelineSoundsOnlyTest {
     }
 
     @Test
+    fun `captions that stop until somebody acts keep listening for sounds`() = runTest {
+        val cases = listOf(
+            EngineUnavailability.Kind.CloudKeyNeeded to TranscriptionEngineKind.Cloud,
+            EngineUnavailability.Kind.CloudOutOfCredit to TranscriptionEngineKind.Cloud,
+            EngineUnavailability.Kind.HomeServerRejected to TranscriptionEngineKind.HomeServer,
+            EngineUnavailability.Kind.ModelLoadFailed to TranscriptionEngineKind.WhisperKit,
+            EngineUnavailability.Kind.LanguageNotSupportedOnDevice to TranscriptionEngineKind.WhisperKit,
+        )
+        for ((kind, chosen) in cases) {
+            val audio = FakeAudioCapturer()
+            val detector = FakeSoundDetector()
+            val pipeline = captionPipeline(
+                audio = audio,
+                engineFactory = { settings ->
+                    FakeEngine(kind = settings.engine, availability = EngineAvailability.unavailable(kind, "test"))
+                        .also { if (settings.engine != chosen) it.modelOnPhone = false }
+                },
+                soundDetector = detector,
+            )
+            pipeline.start(AppSettings.default.also { it.engine = chosen })
+            assertTrue(eventually { pipeline.phase is PipelinePhase.Failed && pipeline.isListeningForSoundsOnly }, "$kind")
+            assertFalse(pipeline.soundsOnlyChosen)
+            audio.push(chunk())
+            assertTrue(eventually { detector.chunksSeen >= 1 }, "$kind")
+            detector.push(SoundObservation("smoke_detector", 0.9, 100.0))
+            assertTrue(eventually { pipeline.soundAlerts.any { it.event.identifier == "smoke_detector" } }, "$kind")
+            pipeline.stop()
+        }
+    }
+
+    @Test
     fun `sounds alone from idle are not off, so the walkthrough shown again stops them`() = runTest {
         val (pipeline, _, _) = makePipeline(soundDetector = FakeSoundDetector())
         assertTrue(pipeline.isOff)

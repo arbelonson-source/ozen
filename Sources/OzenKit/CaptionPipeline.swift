@@ -5563,7 +5563,7 @@ public final class CaptionPipeline {
                 guard let self, !systemInterrupted else { return }
                 if soundsOnlyAskedDuringCall {
                     soundsOnlyAskedDuringCall = false
-                    await listenForSoundsOnly(retrying: true)
+                    await listenForSoundsOnly(retrying: true, asked: true)
                 } else if soundsOnlyChosen {
                     await listenForSoundsOnly(retrying: true)
                 }
@@ -5737,7 +5737,8 @@ public final class CaptionPipeline {
     /// For the night: captions stop and the speech model is let go, while
     /// the microphone and the sound classifier go on, so a smoke alarm is
     /// still heard and iOS has a smaller app to end when memory runs short.
-    /// From listening, paused or idle; not during a call or a voice sample.
+    /// Not during a call or a voice sample. A start still loading, or a
+    /// failure, is stopped for it: the button did nothing there before.
     /// Starting captions again (or stopping) ends it.
     /// `broughtBack`: the night choice coming back after iOS ended the app,
     /// not a tap. A microphone that will not open is then tried again like
@@ -5776,29 +5777,40 @@ public final class CaptionPipeline {
     /// call ended: it keeps the count of attempts and, when it still cannot
     /// open the microphone, backs off instead of giving up at once.
     /// `asked`: someone or the first opening asked now, so a call under way
-    /// is waited out.
+    /// is waited out, and captions still loading or failed are stopped.
     private func listenForSoundsOnly(retrying: Bool, asked: Bool = false) async {
         defer { answerPendingSoundsOnlyRequest() }
-        switch phase {
-        case .listening, .paused, .idle: break
-        default: return
-        }
         guard !isRecordingVoice, soundDetector != nil, soundPolicy.preferences.isEnabled else { return }
         guard !systemInterrupted else {
             if asked { soundsOnlyAskedDuringCall = true }
             return
+        }
+        let loading = phase.isTransitioning
+        if loading || phase.failure != nil {
+            guard asked else { return }
+            let answering = soundsOnlyRequestPending
+            stop()
+            soundsOnlyRequestPending = answering
         }
         audio.onInputsChanged = { [weak self] in self?.inputsChanged() }
         let wasListening = phase.isListening
         stopListeningForSounds()
         cancelScheduledRetry()
         tearDownSession()
-        engineCache.removeAll()
+        // A model still loading is let go once it has loaded.
+        if !loading { engineCache.removeAll() }
         if wasListening {
             listeningSince = nil
             phase = .paused
         }
         soundsOnlyChosen = true
+        if loading {
+            Task { [weak self] in
+                await self?.waitOutAbandonedLoad()
+                guard let self, soundsOnlyChosen else { return }
+                engineCache.removeAll()
+            }
+        }
         let run = runID
         soundsOnlyOpening.append(run)
         defer { if let at = soundsOnlyOpening.firstIndex(of: run) { soundsOnlyOpening.remove(at: at) } }
@@ -5912,12 +5924,18 @@ public final class CaptionPipeline {
     /// refuses: saving an address in Settings restarts them. A computer
     /// that cannot caption the language is the same: no timer asks it
     /// again, and only a change of language or engine brings captions back.
-    /// The microphone was off for sounds all that time, and a smoke alarm
-    /// went unheard.
+    /// Nor does one for a cloud key that is missing or refused, a cloud
+    /// with no credit left, a computer that refuses the pairing code or a
+    /// model that will not load: those wait for the person. The microphone
+    /// was off for sounds all that time, and a smoke alarm went unheard.
     private func comesBackWithoutTimer(_ failure: PipelineFailure) -> Bool {
         if HomeServer.missingAddress(failure.engineUnavailability) || HomeServer.refusedPlainAddress(failure.engineUnavailability) { return true }
         guard let kind = failure.engineUnavailability?.kind else { return false }
-        return kind == .waitingForWiFi || kind == .notEnoughStorage || HomeServer.languageNotCovered(failure.engineUnavailability)
+        switch kind {
+        case .waitingForWiFi, .notEnoughStorage, .cloudKeyNeeded, .cloudOutOfCredit, .cloudLanguageNotCovered,
+             .homeServerRejected, .modelLoadFailed, .languageNotSupportedOnDevice: return true
+        default: return HomeServer.languageNotCovered(failure.engineUnavailability)
+        }
     }
 
     private func soundAvailabilityReporter() -> @Sendable (Bool) -> Void {
