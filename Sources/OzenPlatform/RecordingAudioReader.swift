@@ -39,11 +39,14 @@ public final class RecordingAudioReader: @unchecked Sendable {
         }
     }
 
+    static func openOgg(_ url: URL, chunkSeconds: Double) throws -> RecordingAudioReader? {
+        guard OggOpusSource.isOgg(url) else { return nil }
+        let source = try OggOpusSource(url: url)
+        return RecordingAudioReader(source: source, durationSeconds: source.durationSeconds, chunkSeconds: chunkSeconds)
+    }
+
     static func open(_ url: URL, chunkSeconds: Double, read: @escaping AudioFileSource.Read) async throws -> RecordingAudioReader {
-        if OggOpusSource.isOgg(url) {
-            let source = try OggOpusSource(url: url)
-            return RecordingAudioReader(source: source, durationSeconds: source.durationSeconds, chunkSeconds: chunkSeconds)
-        }
+        if let reader = try openOgg(url, chunkSeconds: chunkSeconds) { return reader }
         if !isMovie(url), let file = try? AVAudioFile(forReading: url) {
             guard file.length > 0 else { throw RecordingReadProblem.noAudio }
             guard let source = AudioFileSource(file: file, read: read) else { throw RecordingReadProblem.unreadable }

@@ -30,6 +30,20 @@ class FixWordFormTest {
     }
 
     @Test
+    fun hindiVowelSignsStayWithTheirLettersWhenPickingAndTypingAFix() {
+        val heard = "कि".repeat(39) + "त"
+        val written = "की".repeat(39) + "न"
+        val shown = "अब $heard"
+        val picked = WordFixes.wordsOf(shown).last()
+        assertEquals(FixWordForm.Note.NowWrite, FixWordForm.note(shown, typed = "", heard = picked, written = ""))
+        assertTrue(FixWordForm.changes(shown, picked, written))
+        assertEquals("अब $written", WordFixes.apply(listOf(WordFix(heard, written)), shown))
+        assertFalse(FixWordForm.changes(shown, heard + "कि", written))
+        assertFalse(FixWordForm.changes(shown, heard, written + "की"))
+        assertNull(FixWordForm.note(shown, typed = heard + "कि", heard = heard + "कि", written = ""))
+    }
+
+    @Test
     fun aPickedNameKeepsItsEndingGereshAndSavingItFixesTheWholeName() {
         val shown = "שלום ג׳ורג׳, מה נשמע?"
         val heard = WordFixes.wordsOf(shown)[1]

@@ -8,6 +8,11 @@ object AwaySoundRecord {
     fun encode(alert: SoundAlert): String =
         listOf("v1", alert.event.identifier, alert.timestamp.toString(), alert.id.toString()).joinToString("\t")
 
+    fun encode(alerts: List<SoundAlert>): String = alerts.joinToString("\n") { encode(it) }
+
+    fun decodeAll(record: String?, now: Double): List<SoundAlert> =
+        record?.split("\n")?.mapNotNull { decode(it, now) } ?: emptyList()
+
     fun decode(record: String?, now: Double): SoundAlert? {
         val parts = record?.split("\t") ?: return null
         if (parts.size != 4 || parts[0] != "v1") return null

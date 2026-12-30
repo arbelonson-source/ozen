@@ -3,6 +3,7 @@ package com.arbelonson.ozen
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.UILanguage
 import java.time.ZoneOffset
+import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -20,6 +21,19 @@ class ListeningRestartTest {
         assertEquals(at(1, 10), notice?.stoppedAt)
         val text = Localization.withLanguage(UILanguage.English) { notice!!.text(ZoneOffset.UTC) }
         assertTrue("1:10" in text && "restarted or Ozen was updated" in text && "Tap to turn them back on" in text, text)
+    }
+
+    @Test
+    fun `the warning dates the last listening time in the same local zone as its clock`() {
+        val notice = ListeningRestart.Notice(at(1, 10))
+        Localization.withLanguage(UILanguage.English) {
+            Localization.withRegionOf(Locale.US) {
+                val utc = notice.text(ZoneOffset.UTC)
+                val west = notice.text(ZoneOffset.ofHours(-2))
+                assertTrue("Nov 14, 2023" in utc && "1:10" in utc, utc)
+                assertTrue("Nov 13, 2023" in west && clockTime(notice.stoppedAt, ZoneOffset.ofHours(-2)) in west, west)
+            }
+        }
     }
 
     @Test

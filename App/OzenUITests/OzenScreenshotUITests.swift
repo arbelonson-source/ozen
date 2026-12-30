@@ -1253,6 +1253,64 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertLessThan(knob.frame.midX, width / 2, "settings direction: a switch sits on the right, so Settings is laid out left to right")
     }
 
+    func testHideOnlyOneSavedSpeaker() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "galleryDark", "-uiTestWalk", "savedVoices"]
+        app.launch()
+        let form = app.descendants(matching: .any)["settingsScreen"]
+        let names = ["Dana", "Dana Abrahami"]
+
+        func check(_ control: XCUIElement, on: Bool) {
+            let value = NSPredicate(format: "value == %@ OR value == %@", on ? "1" : "0", NSNumber(value: on))
+            let state = XCTNSPredicateExpectation(predicate: value, object: control)
+            XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 5), .completed,
+                           "\(control.identifier) expected \(on ? "on" : "off"), got \(String(describing: control.value))")
+        }
+
+        for reopened in [false, true] {
+            openSettings(app, "saved speakers")
+            let rows = names.map { name in
+                app.descendants(matching: .any).matching(identifier: "hideSpeakerToggle-\(name)").firstMatch
+            }
+            // Drag within the iPad sheet and hold before lifting so both rows stay in view.
+            let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.78))
+            let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.34))
+            let bounds = form.frame.insetBy(dx: -1, dy: -1)
+            func visible() -> Bool {
+                rows.allSatisfy { $0.exists && bounds.contains($0.frame) && $0.isHittable }
+            }
+            for _ in 0..<30 {
+                if visible() { break }
+                start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.2)
+            }
+            guard visible() else {
+                capture(app, name: "saved-speakers-not-found")
+                XCTFail("Both saved speaker switches must be visible in Settings")
+                return
+            }
+
+            let controls = zip(rows, names).map { row, name in
+                let knob = row.switches.firstMatch
+                let control = knob.exists ? knob : row
+                XCTAssertTrue(control.elementType == .switch || control.elementType == .toggle)
+                XCTAssertTrue(control.isEnabled && control.isHittable)
+                XCTAssertTrue(row.label.contains(name) && row.label.contains("Don't caption this person"), row.label)
+                return control
+            }
+            XCTAssertFalse(rows[0].label.contains("Abrahami"))
+            check(controls[0], on: reopened)
+            check(controls[1], on: false)
+            capture(app, name: reopened ? "saved-speakers-dana-hidden" : "saved-speakers-default")
+            if reopened { return }
+
+            controls[0].tap()
+            check(controls[0], on: true)
+            check(controls[1], on: false)
+            barControl(app, named: "Close").tap()
+            XCTAssertTrue(form.waitForNonExistence(timeout: 10), "Settings did not close")
+        }
+    }
+
     /// Settings is a long Form with over a dozen sections -- rows pairing a
     /// label with a value, a segmented picker, sliders -- none of it ever
     /// seen at the largest accessibility text size before.
@@ -1639,6 +1697,43 @@ final class OzenScreenshotUITests: XCTestCase {
         let heightAfter = app.textViews.firstMatch.frame.height
         XCTAssertGreaterThanOrEqual(heightAfter, 100, "restore room: the editor is \(heightAfter) pt tall after Clear (\(heightBefore) pt before), too little to type in")
         XCTAssertGreaterThanOrEqual(heightAfter, heightBefore - 20, "restore room: Restore took \(heightBefore - heightAfter) pt from the editor (\(heightBefore) pt before Clear, \(heightAfter) pt after)")
+    }
+
+    func testOpeningTheHomeComputerGuideLeavesTheCodeAsADraft() throws {
+        let app = XCUIApplication()
+        continueAfterFailure = false
+        app.launchArguments = ["-uiTestScreenshots", "homeServer", "-uiTestUILanguage", "english", "-uiTestPaused", "-uiTestFirstPairingWriteFails"]
+        app.launch()
+        defer { app.terminate() }
+        let settings = app.buttons["settingsButton"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        tapBarButtonWhenReachable(app, settings, "home computer guide", opens: "settingsScreen")
+        let form = app.descendants(matching: .any)["settingsScreen"].firstMatch
+        XCTAssertTrue(form.waitForExistence(timeout: 10), "The Settings button did not open Settings")
+        let guide = app.descendants(matching: .any)["homeServerGuideRow"].firstMatch
+        try jumpToSettingsSection("Home computer", in: app, row: guide, picture: "before-code")
+        let field = scrollDownUntilVisible(app, identifier: "homeServerCodeField")
+        XCTAssertTrue(field.exists)
+        bringOffBottomEdge(app, field)
+        field.tap()
+        field.typeText("123")
+        let save = app.buttons["Save code"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        if !guide.isHittable {
+            try jumpToSettingsSection("Home computer", in: app, row: guide, picture: "before-guide")
+        }
+        guide.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["homeServerGuideScreen"].waitForExistence(timeout: 10))
+        barControl(app, named: "Settings").tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 5), "Looking up the code must leave the unfinished entry unsaved")
+        barControl(app, named: "Close").tap()
+        let failure = app.alerts.staticTexts["The code wasn’t saved. Try again."]
+        XCTAssertTrue(failure.waitForExistence(timeout: 5), "Close must be the first write and report its failure")
+        let retry = app.alerts.buttons["Try again"]
+        XCTAssertTrue(retry.exists)
+        retry.tap()
+        XCTAssertTrue(form.waitForNonExistence(timeout: 10), "Settings should close after a successful retry")
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "Retry should return to captions")
     }
 
     /// The home computer setup guide, reached from Settings, at the
@@ -2051,9 +2146,9 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(lastRow.exists && lastRow.isHittable, "\(pictures): \(index - 2) swipes never reached the last row of Settings")
     }
 
-    private func tapBarButtonWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String, opens screenIdentifier: String? = nil) {
+    private func tapBarButtonWhenReachable(_ app: XCUIApplication, _ button: XCUIElement, _ prefix: String, opens screenIdentifier: String) {
         let revealControls = app.descendants(matching: .any)["showControlsButton"]
-        let windowBottom = app.windows.firstMatch.frame.maxY
+        let window = app.windows.firstMatch.frame
         for _ in 0..<3 {
             var reachable = false
             var last = CGRect.null
@@ -2062,11 +2157,10 @@ final class OzenScreenshotUITests: XCTestCase {
                 // a bar still sliding in is hittable but moves under the tap. A
                 // fixed margin from the bottom never held on an iPhone SE, whose
                 // bar sits lower with no home indicator below it.
-                // The frame first: asked while the bar slides, "is it hittable"
-                // itself failed the test ("Activation point invalid", the Duo's
-                // store pictures, run 46254711127).
+                // XCTest returned (-1, -1) even when a tap opened Settings
+                // (run 52157657397). Tap the stable center and check the destination.
                 let frame = button.exists ? button.frame : .null
-                if !frame.isEmpty, frame.minY >= 0, frame.maxY <= windowBottom, frame == last, button.isHittable {
+                if !frame.isEmpty, window.contains(frame), frame == last, button.isEnabled {
                     reachable = true
                     break
                 }
@@ -2075,7 +2169,7 @@ final class OzenScreenshotUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.5)
             }
             guard reachable else {
-                XCTFail("\(prefix): \(button.identifier) never became hittable on screen")
+                XCTFail("\(prefix): \(button.identifier) never settled on screen while enabled")
                 return
             }
             // At its frame, not through the element: the bar can start hiding
@@ -2085,9 +2179,9 @@ final class OzenScreenshotUITests: XCTestCase {
             // A tap that landed as the bar slid away opens nothing (the
             // Duo, run 46317911936: the picture showed the bar gone and the
             // captions unchanged): the bar is brought back and tapped again.
-            guard let screenIdentifier else { return }
             if app.descendants(matching: .any)[screenIdentifier].waitForExistence(timeout: 3) { return }
         }
+        XCTFail("\(prefix): tapping \(button.identifier) did not open \(screenIdentifier)")
     }
 
     private func bringOffBottomEdge(_ app: XCUIApplication, _ element: XCUIElement) {

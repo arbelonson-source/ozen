@@ -17,6 +17,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.ProblemAudioStore
 import java.io.File
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,6 +32,27 @@ class DiagnosticsScreenDeviceTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
+
+    @Test
+    fun failedJournalRemovalOffersAnotherTryInDiagnostics() {
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        val source = object : DiagnosticsSource by app.captions {
+            override fun diagnostics(journal: DiagnosticsJournal?) =
+                app.captions.diagnostics(journal).copy(hasMarkedCaptionLines = attempts.get() < 2)
+
+            override fun deleteMarkedCaptionLines() {
+                if (attempts.incrementAndGet() == 1) throw java.io.IOException("full")
+            }
+        }
+        compose.runOnUiThread { compose.activity.setContent { DiagnosticsScreen(source, onClose = {}) } }
+        val remove = compose.onNodeWithText("Delete the caption lines kept here")
+        remove.performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Deletion failed").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText("Close") and hasAnyAncestor(isDialog())).performClick()
+        remove.performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete the caption lines kept here").fetchSemanticsNodes().isEmpty() }
+        assertEquals(2, attempts.get())
+    }
 
     @Test
     fun markingAProblemFromDiagnosticsSaysWhatWasKeptAndThatNoSoundWas() {
@@ -53,6 +76,31 @@ class DiagnosticsScreenDeviceTest {
             }
             assertEquals(2, marks)
         } finally {
+            app.settings.change { it.saveHistory = savingBefore }
+        }
+    }
+
+    @Test
+    fun theAnswerToMarkingAProblemFollowsTheChoiceToSaveAtThatMomentNotTheScreensLastRefresh() {
+        val savingBefore = app.settings.current.value.saveHistory
+        val refresh = CountDownLatch(1)
+        val source = object : DiagnosticsSource by app.captions {
+            override fun readJournal(): DiagnosticsJournal {
+                refresh.await(60, TimeUnit.SECONDS)
+                return app.captions.lastJournal()
+            }
+
+            override suspend fun markProblem() = false
+        }
+        try {
+            app.settings.change { it.saveHistory = false }
+            compose.runOnUiThread { compose.activity.setContent { DiagnosticsScreen(source, onClose = {}) } }
+            compose.waitForIdle()
+            app.settings.change { it.saveHistory = true }
+            compose.onNodeWithText("Mark a problem now").performScrollTo().performClick()
+            compose.onNode(hasText(ProblemNotes.marked(keptSound = false, keptCaptions = true)) and hasAnyAncestor(isDialog())).assertExists()
+        } finally {
+            refresh.countDown()
             app.settings.change { it.saveHistory = savingBefore }
         }
     }

@@ -1,12 +1,17 @@
 package com.arbelonson.ozen.core
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.time.Instant
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -109,6 +114,92 @@ class RecentAudioTest {
         }
         store.deleteAll()
         assertTrue(store.clips().isEmpty())
+    }
+
+    @Test
+    fun aBlockedClipReportsFailureAfterDeletingTheOtherClipsAndTemporaryFiles() {
+        checkBlockedDeletion("problem-9999-12-31-235959.wav")
+    }
+
+    @Test
+    fun aBlockedTemporaryFileReportsFailureAfterDeletingTheOtherClipsAndTemporaryFiles() {
+        checkBlockedDeletion("private-blocked.tmp")
+    }
+
+    private fun checkBlockedDeletion(blockedName: String) {
+        val store = ProblemAudioStore(newClipDirectory())
+        val now = 1_790_000_000.0
+        repeat(3) { second ->
+            assertNotNull(store.save(floats(0.1f), 16_000, at(now + second)))
+        }
+        val blocked = File(store.directory, blockedName)
+        assertTrue(blocked.mkdir())
+        File(blocked, "child").writeText("keep")
+        val leftover = Files.createTempFile(store.directory.toPath(), "private-", ".tmp").toFile()
+        leftover.writeBytes(WAVFile.pcm16(floats(0.2f), 16_000))
+        val pending = store.pendingSave(floats(0.3f), 16_000, at(now + 3))
+
+        val failure = assertFailsWith<IOException> { store.deleteAll() }
+        val detail = failure.message ?: failure.toString()
+        assertFalse(store.directory.absolutePath in detail)
+        assertFalse(blockedName in detail)
+        assertNull(pending())
+        assertEquals(listOf(blockedName), store.directory.list()?.toList())
+        assertTrue(store.hasPendingDeletion())
+        assertTrue(store.clips().isEmpty())
+        assertTrue(File(blocked, "child").delete())
+        assertFailsWith<IOException> { store.deleteAll() }
+        assertTrue(blocked.delete())
+        blocked.writeText("unblocked")
+        store.deleteAll()
+        assertFalse(store.hasPendingDeletion())
+    }
+
+    @Test
+    fun missingAndUnlistableClipFoldersAreDifferent() {
+        val directory = newClipDirectory()
+        val store = ProblemAudioStore(directory)
+        assertFalse(store.hasPendingDeletion())
+        store.deleteAll()
+        directory.writeText("not a directory")
+        assertTrue(store.hasPendingDeletion())
+        val failure = assertFailsWith<IOException> { store.deleteAll() }
+        assertFalse(directory.path in failure.toString())
+        assertEquals("not a directory", directory.readText())
+    }
+
+    @Test
+    fun anEmptyMarkReturnsWithoutWaitingForAnotherClipToFinishWriting() {
+        val store = ProblemAudioStore(newClipDirectory())
+        val empty = FutureTask<File?> { store.pendingSave(floats(), 16_000, at(0.0))() }
+        val worker = Thread(empty)
+        try {
+            synchronized(store) {
+                worker.start()
+                assertNull(empty.get(5, TimeUnit.SECONDS))
+            }
+        } finally {
+            worker.join(5_000)
+        }
+        assertTrue(store.clips().isEmpty())
+    }
+
+    @Test
+    fun `a mark waiting for disk cannot put sound back after delete all`() {
+        val store = ProblemAudioStore(newClipDirectory())
+        val now = at(1_790_000_000.0)
+        val pending = store.pendingSave(floats(0.4f), 16_000, now)
+        val delayed = store.pendingSave(floats(0.2f), 16_000, now)
+
+        store.deleteAll()
+        assertNull(pending())
+        assertTrue(store.clips().isEmpty())
+
+        // A fresh mark can use the same filename within the same second.
+        val fresh = assertNotNull(store.pendingSave(floats(0.8f), 16_000, now)())
+        val saved = fresh.readBytes()
+        assertNull(delayed())
+        assertContentEquals(saved, fresh.readBytes())
     }
 
     @Test

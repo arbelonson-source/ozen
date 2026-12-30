@@ -56,6 +56,35 @@ class BuiltInRecognitionTest {
     }
 
     @Test
+    fun `Mandarin is offered as Chinese and keeps the installed language tag`() {
+        val installed = listOf("cmn-Hans-CN", "cmn-Hant-TW")
+        assertTrue(BuiltInRecognition.matches("cmn", "zh"))
+        assertTrue(BuiltInRecognition.matches("CMN_SG", "zh-Hans"))
+        assertTrue(BuiltInRecognition.matches("zh-CN", "cmn-Hans"))
+        assertFalse(BuiltInRecognition.matches("yue-HK", "zh"))
+        assertEquals("cmn-Hans-CN", BuiltInRecognition.streamTag("zh", installed))
+        assertEquals("on device zh installed", BuiltInRecognition.describe(listOf("zh", "cmn"), true, languages.copy(installed = installed)))
+    }
+
+    @Test
+    fun `Chinese recognition keeps the two scripts separate`() {
+        assertFalse(BuiltInRecognition.matches("cmn-Hant-TW", "zh"))
+        assertFalse(BuiltInRecognition.matches("zh-Hant", "zh-Hans"))
+        assertFalse(BuiltInRecognition.matches("cmn-CN", "zh-Hant"))
+        assertEquals("cmn_TW", BuiltInRecognition.streamTag("zh-Hant", listOf("cmn_TW", "zh-CN")))
+        val phone = languages.copy(installed = listOf("cmn-HK"), canDownload = listOf("cmn-Hans-CN"))
+        assertEquals("on device zh can download, zh-Hant installed", BuiltInRecognition.describe(listOf("zh", "zh-Hant"), true, phone))
+    }
+
+    @Test
+    fun `captions listen in the language they start in, not one a later check asked about`() {
+        assertEquals("de-DE", BuiltInRecognition.streamTag("de", listOf("de-DE", "fr-FR")))
+        assertEquals("iw-IL", BuiltInRecognition.streamTag("he", listOf("iw-IL")))
+        assertEquals("de", BuiltInRecognition.streamTag("de", listOf("fr-FR")))
+        assertEquals("de", BuiltInRecognition.streamTag("de", emptyList()))
+    }
+
+    @Test
     fun `each language says how far the phone has it, best first`() {
         assertEquals("on device he can download, en installed", BuiltInRecognition.describe(listOf("he", "en"), true, languages))
         assertEquals("on device fr downloading, ar online only, ru no", BuiltInRecognition.describe(listOf("fr", "ar", "ru"), true, languages))

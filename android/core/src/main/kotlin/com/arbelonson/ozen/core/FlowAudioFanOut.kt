@@ -36,11 +36,12 @@ class FlowAudioFanOut(
     val taggedOutputs: List<Flow<CapturedChunk>>
     val outputs: List<Flow<FloatArray>>
     private val pump: Job
+    private val channels: List<Channel<CapturedChunk>>
     private val delivered = AtomicLong()
     val engineSamples: Long get() = delivered.get()
 
     init {
-        val channels = List(max(count, 1)) { index ->
+        channels = List(max(count, 1)) { index ->
             Channel<CapturedChunk>(max(bufferLimit, 1), BufferOverflow.DROP_OLDEST) { lost ->
                 if (index == 0) delivered.addAndGet(-lost.samples.size.toLong())
             }
@@ -68,6 +69,14 @@ class FlowAudioFanOut(
             }
             failure?.let(onFailure)
         }
+    }
+
+    // Clear on the pump's dispatcher before any consumer starts listening.
+    fun discardBeforeListening() {
+        for (channel in channels) {
+            while (channel.tryReceive().isSuccess) Unit
+        }
+        delivered.set(0L)
     }
 
     fun cancel() {

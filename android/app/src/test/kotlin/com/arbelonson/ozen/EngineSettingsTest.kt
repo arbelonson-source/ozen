@@ -871,6 +871,33 @@ class EngineSettingsTest {
     }
 
     @Test
+    fun `a Settings read started before Connect finishes cannot hide the newly paired code`() = runBlocking<Unit> {
+        val io = StandardTestDispatcher()
+        val engine = EngineSettings(settings, keys, codes, { HomeServerCheck.Unreachable }, scope, io) { restarts++ }
+        assertTrue(keys.save(UUID.randomUUID().toString(), CloudProvider.Deepgram))
+        val loading = launch(start = CoroutineStart.UNDISPATCHED) { engine.loadKeyState() }
+        io.scheduler.runCurrent()
+        yield()
+        assertTrue(loading.isActive)
+
+        // The first read found no code. Connect finishes before the follow-up
+        // check of whether an unreadable code was kept for the old computer.
+        val scanned = checkNotNull(HomeServerPairing("wss://scanned.example.net", UUID.randomUUID().toString()))
+        assertTrue(codes.pair(scanned))
+        engine.pairedWithAComputer()
+        assertTrue(engine.hasPairingCode())
+        io.scheduler.runCurrent()
+        loading.join()
+
+        assertTrue(loading.isCompleted && !loading.isCancelled)
+        assertTrue(codes.readFor(saved()) == scanned.code)
+        assertTrue(engine.hasPairingCode(), "The saved code disappeared from Settings after Connect")
+        assertFalse(engine.pairingCodeUnopened.value)
+        assertTrue(CloudProvider.Deepgram in engine.cloudKeysHeld.value)
+        assertEquals(1, restarts)
+    }
+
+    @Test
     fun `a delete waiting behind credential work leaves a newly paired computer alone`() = runBlocking<Unit> {
         val io = StandardTestDispatcher()
         val engine = EngineSettings(settings, keys, codes, { HomeServerCheck.Unreachable }, scope, io) { restarts++ }

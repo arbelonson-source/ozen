@@ -6,6 +6,19 @@ import kotlin.test.assertTrue
 
 class NightCheckLatchTest {
     @Test
+    fun `turning away alerts off during the night warns once per change`() {
+        val latch = NightCheckLatch()
+        assertTrue(latch.claim(ozenAlerts = true))
+        assertTrue(latch.claim(ozenAlerts = false))
+        assertFalse(latch.claim(ozenAlerts = false))
+        assertFalse(latch.claim(ozenAlerts = true))
+        assertTrue(latch.claim(ozenAlerts = false))
+        latch.nightStart(false)
+        assertTrue(latch.claim(ozenAlerts = false))
+        assertFalse(latch.claim(ozenAlerts = false))
+    }
+
+    @Test
     fun `sounds only handed over for a recording is not a night start`() {
         assertFalse(NightStartCheck.isNightStart(soundsOnly = true, pausedForRecording = true))
         assertTrue(NightStartCheck.isNightStart(soundsOnly = true, pausedForRecording = false))

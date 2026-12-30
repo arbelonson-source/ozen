@@ -84,6 +84,8 @@ import com.arbelonson.ozen.core.PhoneModelLanguage
 import com.arbelonson.ozen.ui.BesideOrUnder
 import com.arbelonson.ozen.ui.Chevron
 import com.arbelonson.ozen.ui.DialogText
+import com.arbelonson.ozen.ui.LocalOzenHighContrast
+import com.arbelonson.ozen.ui.OzenColors
 import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.OzenSlider
 import com.arbelonson.ozen.ui.OzenTopBar
@@ -165,7 +167,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -177,6 +178,8 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -348,7 +351,7 @@ fun SettingsScreen(
     // Settings closed: she believed the cloud was set up. She is asked first.
     var askingBeforeClosing by rememberSaveable { mutableStateOf(false) }
     val close: () -> Unit = {
-        if (cloudKeyDraft.value.isNotBlank() && !engineSettings.cloudSoundAcknowledged()) askingBeforeClosing = true else finishClosing(true)
+        if (CloudKeyCheck.cleanedKey(cloudKeyDraft.value) != null && !engineSettings.cloudSoundAcknowledged()) askingBeforeClosing = true else finishClosing(true)
     }
     if (askingBeforeClosing) {
         CloudConsentDialog(
@@ -724,6 +727,7 @@ private fun CaptionThemeChoice(
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
+    val name = CaptionTheme.name(theme)
     val selected = display.theme == theme
     val amount by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
@@ -740,9 +744,10 @@ private fun CaptionThemeChoice(
         modifier.clip(shape)
             .background(lerp(scheme.surfaceContainer, scheme.primaryContainer, amount))
             .border((1f + 2f * amount).dp, lerp(scheme.outlineVariant, scheme.primary, amount), shape)
-            .selectable(selected, role = Role.RadioButton, onClick = onClick),
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .clearAndSetSemantics { text = AnnotatedString(name) },
     ) {
-        Column(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
+        Column(Modifier.fillMaxWidth()) {
             Text(
                 tr("היום", "Today"),
                 modifier = Modifier.fillMaxWidth().background(look.background).padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
@@ -773,7 +778,7 @@ private fun CaptionThemeChoice(
             horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
         ) {
             Text(
-                CaptionTheme.name(theme),
+                name,
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
                 modifier = Modifier.weight(1f),
@@ -896,13 +901,13 @@ internal fun engineSummary(kind: TranscriptionEngineKind, spokenLanguage: UILang
     return when (kind) {
         TranscriptionEngineKind.Cloud -> if (hebrew) {
             tr(
-                "מודל שפועל באינטרנט, לטלפון שאיטי מדי בשביל המודל הפנימי. בעברית הוא טועה יותר מהמודל שבטלפון. דרושים חיבור לאינטרנט ומפתח של שירות ענן.",
-                "A model online, for a phone too slow for the one inside it. It gets more Hebrew wrong than the phone’s own model. Needs internet and a key for a cloud service.",
+                "רק לאחר אישור נשלח הקול לשירות הענן שתבחרו. בעברית ייתכנו יותר טעויות מאשר במודל שבטלפון. דרושים חיבור לאינטרנט ומפתח לשירות.",
+                "With your permission, audio is sent to the cloud service you choose. Hebrew captions may be less accurate than on the phone. Requires internet access and a service key.",
             )
         } else {
             tr(
-                "מודל שפועל באינטרנט, לטלפון שאיטי מדי בשביל המודל הפנימי. הוא טועה יותר מהמודל שבטלפון. דרושים חיבור לאינטרנט ומפתח של שירות ענן.",
-                "A model online, for a phone too slow for the one inside it. It gets more words wrong than the phone’s own model. Needs internet and a key for a cloud service.",
+                "רק לאחר אישור נשלח הקול לשירות הענן שתבחרו. הדיוק תלוי בשפה ובשירות. דרושים חיבור לאינטרנט ומפתח לשירות.",
+                "With your permission, audio is sent to the cloud service you choose. Accuracy varies by language and service. Requires internet access and a service key.",
             )
         }
         TranscriptionEngineKind.HomeServer -> if (hebrew) {
@@ -952,16 +957,17 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
     val keyCheck by engineSettings.cloudKeyCheck.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var draft by keyDraft
+    fun hasDraft() = CloudKeyCheck.cleanedKey(draft) != null
     var saveFailed by remember(service) { mutableStateOf(false) }
     val deleteFailedFor by engineSettings.cloudKeyDeleteFailed.collectAsStateWithLifecycle()
     val keyRow = CredentialRowState(service in keysHeld, service in deleteFailedFor)
     var confirmingDelete by rememberSaveable { mutableStateOf(false) }
     var askingConsent by rememberSaveable { mutableStateOf(false) }
     val refused = keyCheck?.refusesKey == true
-    val links = LocalUriHandler.current
+    val openExternal = rememberOpenExternal()
     LaunchedEffect(service) { engineSettings.checkSavedKeyIfUnchecked() }
     val saveNow = {
-        if (draft.isNotBlank()) {
+        if (hasDraft()) {
             val typed = draft
             scope.launch {
                 val saved = engineSettings.saveCloudKey(typed)
@@ -971,7 +977,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
         }
     }
     val save = {
-        if (draft.isNotBlank()) {
+        if (hasDraft()) {
             if (current.cloudProvider in current.cloudSoundAcknowledged) saveNow() else askingConsent = true
         }
     }
@@ -999,7 +1005,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextButton(onClick = { runCatching { links.openUri(service.keyPage) } }) {
+                    TextButton(onClick = { openExternal(service.keyPage) }) {
                         Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.padding(end = OzenSpacing.Unit))
                         Text(tr("פתיחת האתר של %1", "Open the %1 website", listOf(service.displayName)))
                     }
@@ -1025,7 +1031,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
                     keyboardActions = KeyboardActions(onDone = { save() }),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (draft.isNotBlank()) PrimaryButton(tr("שמירת המפתח", "Save key"), onClick = save, modifier = Modifier.fillMaxWidth())
+                if (hasDraft()) PrimaryButton(tr("שמירת המפתח", "Save key"), onClick = save, modifier = Modifier.fillMaxWidth())
                 if (saveFailed) Warning(tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again."))
                 keyCheck?.takeIf { keyRow.showSaved && !refused }?.let { KeyCheckLine(it) }
                 if (keyRow.showDelete) {
@@ -1358,6 +1364,7 @@ internal fun backupMessage(status: BackupModelStatus): String? = when (status) {
     BackupModelStatus.Offline -> tr("אין חיבור לאינטרנט, ולכן אי אפשר להוריד את הגיבוי עכשיו.", "There’s no internet, so the backup can’t be downloaded now.")
     is BackupModelStatus.NotEnoughRoom -> tr("אין מספיק מקום בטלפון לגיבוי. צריך לפנות עוד %1.", "Not enough room on the phone for the backup. %1 more needs to be freed up.", listOf(PhasePresentation.sizeText(status.megabytes)))
     BackupModelStatus.Failed -> tr("הורדת הגיבוי נעצרה. נסו שוב.", "The backup download stopped. Try again.")
+    BackupModelStatus.HeldAfterCrash -> tr("אוזן נסגרה בזמן טעינת הגיבוי. הטלפון לא יעבור אליו אוטומטית.", "Ozen closed while loading the backup. The phone won’t switch to it automatically.")
     BackupModelStatus.TooLittleMemory -> CaptionProblemText.notEnoughMemory()
 }
 
@@ -1381,6 +1388,7 @@ private fun PhoneBackupContent(status: BackupModelStatus, onDownload: () -> Unit
             BackupDownloadButton(null, onDownload)
             Text(tr("הורדת הגיבוי נעצרה. נסו שוב.", "The backup download stopped. Try again."), color = cautionOrange())
         }
+        BackupModelStatus.HeldAfterCrash -> BackupNote(requireNotNull(backupMessage(status)))
         BackupModelStatus.TooLittleMemory -> {
             Text(CaptionProblemText.notEnoughMemory(), color = cautionOrange())
             BackupNote(tr("בלי הגיבוי, הכתוביות נעצרות כשאין חיבור למחשב.", "Without the backup, captions stop when the computer can’t be reached."))
@@ -1542,10 +1550,9 @@ private fun AlertsSection(
     var blocked by remember { mutableStateOf(!AlertNotifier.allowed(context)) }
     var sent by remember { mutableStateOf(false) }
     var toCheck by remember(sounds.isEnabled) { mutableIntStateOf(nightItemsToCheck(context, sounds.isEnabled)) }
-    LifecycleResumeEffect(sounds.isEnabled) {
+    NightAlertChecks(watchRinger = notifyInBackground, soundsOn = sounds.isEnabled) {
         blocked = !AlertNotifier.allowed(context)
         toCheck = nightItemsToCheck(context, sounds.isEnabled)
-        onPauseOrDispose { }
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         blocked = !AlertNotifier.allowed(context)
@@ -1644,7 +1651,7 @@ private fun AlertsSection(
 @Composable
 internal fun TestAlertButton(sent: Boolean, content: AlertNotificationContent = BackgroundAlertPolicy.testNotification, onSent: () -> Unit) {
     val context = LocalContext.current
-    val sentText = tr("ההתראה נשלחה. נעלו את הטלפון, והיא תגיע תוך 10 שניות", "Sent. Lock the phone, and it will arrive within 10 seconds")
+    val sentText = tr("נעלו את הטלפון עכשיו. בעוד כ־10 שניות בדקו אם הגיעה התראת הבדיקה.", "Lock the phone now. In about 10 seconds, check for the test alert.")
     TextButton(onClick = { AlertNotifier(context.applicationContext).postTest(content); onSent(); ScreenReader.said(context, sentText) }) {
         Text(
             if (sent) {
@@ -1660,7 +1667,14 @@ internal fun TestAlertButton(sent: Boolean, content: AlertNotificationContent = 
 // alert with the screen off: the night row said "All set" right under the
 // warning that says so. As on the iPhone, that is one more to check.
 private fun nightItemsToCheck(context: android.content.Context, soundsOn: Boolean): Int =
-    NightAlerts.openItems(NightAlerts.batteryExempt(context), AlertNotifier.alarmsOverrideDoNotDisturb(context), soundsOn, AlertNotifier.allowed(context), AlertNotifier.emergencyWarning(context, true, false) != EmergencyChannelNotice.Warning.NoBuzz)
+    NightAlerts.openItems(
+        NightAlerts.batteryExempt(context),
+        AlertNotifier.alarmsOverrideDoNotDisturb(context),
+        soundsOn,
+        AlertNotifier.allowed(context),
+        AlertNotifier.emergencyWarning(context, true, false) != EmergencyChannelNotice.Warning.NoBuzz,
+        NightAlerts.ringerMode(context),
+    )
 
 internal fun openNotificationSettings(context: android.content.Context) {
     context.startActivity(
@@ -1887,7 +1901,7 @@ private fun languageName(language: AppLanguage): String =
 @Composable
 private fun AboutSection(onSupport: () -> Unit) {
     val context = LocalContext.current
-    val uris = LocalUriHandler.current
+    val openExternal = rememberOpenExternal()
     SectionHeader(tr("אודות", "About"))
     SettingsGroup(dividerInset = 56.dp) {
         item { AboutRow(tr("נוצר על ידי", "Made by"), "Arbel", Icons.Rounded.Person) }
@@ -1897,7 +1911,7 @@ private fun AboutSection(onSupport: () -> Unit) {
             SettingRow(
                 tr("מדיניות הפרטיות", "Privacy policy"),
                 icon = Icons.Rounded.PrivacyTip,
-                onClick = { uris.openUri(privacyPolicyUrl(Localization.language)) },
+                onClick = { openExternal(privacyPolicyUrl(Localization.language)) },
                 trailing = { OpensOutside() },
             )
         }
@@ -1905,7 +1919,7 @@ private fun AboutSection(onSupport: () -> Unit) {
             SettingRow(
                 tr("קוד המקור ב־GitHub", "Source code on GitHub"),
                 icon = Icons.Rounded.Code,
-                onClick = { uris.openUri(SOURCE_CODE) },
+                onClick = { openExternal(SOURCE_CODE) },
                 trailing = { OpensOutside() },
             )
         }
@@ -1913,7 +1927,7 @@ private fun AboutSection(onSupport: () -> Unit) {
             SettingRow(
                 tr("whisper.cpp (MIT) — מנוע Whisper", "whisper.cpp (MIT) — Whisper engine"),
                 icon = Icons.Rounded.Memory,
-                onClick = { uris.openUri(WHISPER_ENGINE) },
+                onClick = { openExternal(WHISPER_ENGINE) },
                 trailing = { OpensOutside() },
             )
         }
@@ -2132,7 +2146,7 @@ internal fun Warning(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 internal fun HomeComputerOutOfDateNote() {
-    val uris = LocalUriHandler.current
+    val openExternal = rememberOpenExternal()
     SettingsGroup {
         item {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
@@ -2146,7 +2160,7 @@ internal fun HomeComputerOutOfDateNote() {
                         Text(HomeServerUpdateNotice.detail(), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                TonalButton(HomeServerUpdateNotice.helpButton(), onClick = { runCatching { uris.openUri(HomeServerUpdateNotice.HELP_URL) } }, modifier = Modifier.fillMaxWidth())
+                TonalButton(HomeServerUpdateNotice.helpButton(), onClick = { openExternal(HomeServerUpdateNotice.HELP_URL) }, modifier = Modifier.fillMaxWidth())
             }
         }
     }
@@ -2157,13 +2171,15 @@ internal fun Caution(text: String) {
     Text(text, color = cautionOrange())
 }
 
-// On a white screen these give way to the iPhone's deeper shades of the
-// same hues, which stay above 5:1 there; the light ones fall to about 2:1.
+// Use a deeper green on light screens to keep the saved status legible.
 @Composable
 internal fun savedGreen() = if (onLightScreen()) Color(red = 0f, green = 0.45f, blue = 0.15f) else Color(0xFF81C784)
 
 @Composable
-internal fun cautionOrange() = if (onLightScreen()) Color(red = 0.7f, green = 0.3f, blue = 0f) else Color(0xFFFFB74D)
+internal fun cautionOrange(): Color {
+    val dark = !onLightScreen()
+    return if (LocalOzenHighContrast.current) OzenColors.onWarningContainer(dark) else OzenColors.statusWarn(dark)
+}
 
 @Composable
 internal fun onLightScreen() = MaterialTheme.colorScheme.background.luminance() > 0.5f

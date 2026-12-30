@@ -87,7 +87,7 @@ class ConversationSaver(
      * still shows the saving warning, as it did while the screen waited.
      */
     private val saveDone: () -> Unit = {},
-    /** The diagnostics journal: the caption lines marked problems kept of an expired conversation leave it with the conversation. */
+    /** The diagnostics journal: the caption lines marked problems kept of a deleted conversation leave it with the conversation. */
     private val journal: SessionJournal? = null,
     /** Runs after the journal lost lines, so a copy of it read earlier is dropped. */
     private val journalChanged: () -> Unit = {},
@@ -95,11 +95,13 @@ class ConversationSaver(
     private val sharedCopies: java.io.File? = null,
     /** Told of an autosave that failed; the autosave goes on with the next one. */
     private val onAutosaveError: (Throwable) -> Unit = { Log.w("ConversationSaver", "an autosave failed (${it.javaClass.name}), the next one will try again") },
+    private val pendingLineIDs: () -> Set<UUID> = { emptySet() },
 ) {
     private var id = UUID.randomUUID()
     private var startedAt: Double? = null
     private var end: Pair<UUID, Double>? = null
     private var offset = 0
+    private val privateLineIDs = HashSet<UUID>()
     private val closed = linkedMapOf<UUID, Closed>()
 
     /** Which of [closed] holds each line, made again after one closes or goes. */
@@ -122,8 +124,10 @@ class ConversationSaver(
     private val currentLines: List<TranscriptSegment>
         get() = shownSince(lines())
 
-    private fun shownSince(all: List<TranscriptSegment>): List<TranscriptSegment> =
-        if (offset == 0) all else all.subList(minOf(offset, all.size), all.size)
+    private fun shownSince(all: List<TranscriptSegment>): List<TranscriptSegment> {
+        val shown = if (offset == 0) all else all.subList(minOf(offset, all.size), all.size)
+        return if (privateLineIDs.isEmpty()) shown else shown.filterNot { it.id in privateLineIDs }
+    }
 
     fun listeningChanged() {
         val listening = isListening()
@@ -292,7 +296,10 @@ class ConversationSaver(
         val record = conversation.record ?: return null
         val from = all.subList(minOf(conversation.lines.first, all.size), minOf(conversation.lines.last + 1, all.size))
         return TranscriptSessionRecord.make(
-            from = from,
+            // A public prefix saved before the switch can gain private words on screen.
+            from = if (privateLineIDs.isEmpty()) from else from.mapNotNull { line ->
+                if (line.id in privateLineIDs) record.shown.lastOrNull { it.id == line.id } else line
+            },
             speakerName = speakerName,
             id = record.id,
             startedAt = record.startedAt,
@@ -341,10 +348,35 @@ class ConversationSaver(
     fun switchSaving(on: Boolean): () -> Unit {
         if (on == settings().saveHistory) return {}
         val closing = closeInTurn(endedAt = currentLines.maxOfOrNull { it.lastUpdateTimestamp })
+        // Freeze the public prefix before a later final adds private words to the same line.
+        if (!on) {
+            for (line in lines()) if (!line.isSettled) privateLineIDs.add(line.id)
+        }
+        // Voice checks can publish after saving resumes. Keep the screen's original
+        // offsets for lookup and exclude these IDs even when other lines pass them.
+        privateLineIDs.addAll(pendingLineIDs())
         val stored = saveHistoryInTurn(on)
         return {
             closing?.invoke()
             stored()
+        }
+    }
+
+    fun excludeFromHistory(id: UUID) {
+        privateLineIDs.add(id)
+    }
+
+    fun lineSplit(headID: UUID, tailID: UUID) {
+        if (headID in privateLineIDs) {
+            privateLineIDs.add(tailID)
+        } else if (offset > 0) {
+            val index = lines().indexOfLast { it.id == headID }
+            if (index in 0 until offset) {
+                // The closed record has the whole sentence. A late split shortens the
+                // on-screen head and puts the rest outside that record's range.
+                privateLineIDs.add(headID)
+                privateLineIDs.add(tailID)
+            }
         }
     }
 
@@ -402,12 +434,15 @@ class ConversationSaver(
      * its lines.
      */
     fun delete(id: UUID) {
+        var deletedAt = 0.0
         onMainThread {
+            deletedAt = now()
             closed.remove(id)
             closedLines = null
             if (id == this.id) forgetCurrent()
         }
-        writer.deleteNow(id)
+        writer.deleteNow(id, journal, deletedAt)
+        if (journal != null) journalChanged()
     }
 
     /**
@@ -468,6 +503,7 @@ class ConversationSaver(
     /** The lines go, and the next words start a new conversation from the top of the screen. */
     private fun cleared(clearLines: () -> Unit) {
         clearLines()
+        privateLineIDs.clear()
         closed.clear()
         closedLines = null
         starred.clear()
@@ -575,6 +611,7 @@ class ConversationSaver(
 
     /** Whether [segmentID] is on screen among the lines of [sessionID], a conversation a long quiet closed, whose saves are made from the screen. */
     private fun closedShows(sessionID: UUID, segmentID: UUID): Boolean {
+        if (segmentID in privateLineIDs) return false
         val conversation = closed[sessionID]?.takeIf { it.record != null } ?: return false
         val all = lines()
         return all.subList(minOf(conversation.lines.first, all.size), minOf(conversation.lines.last + 1, all.size)).any { it.id == segmentID }
@@ -611,6 +648,7 @@ class ConversationSaver(
      * written, or until each closed one had been tried in turn.
      */
     fun fixLiveLine(segmentID: UUID, text: String) {
+        if (segmentID in privateLineIDs) return
         if (currentLines.any { it.id == segmentID }) {
             writeInTurn(ended = false, endedAt = null)?.let { whenWritten(it.second) }
             return
@@ -702,6 +740,7 @@ class ConversationSaver(
     fun toggleLiveStar(segmentID: UUID): Boolean {
         val starring = segmentID !in starred
         mark(segmentID, starring)
+        if (segmentID in privateLineIDs) return starring
         if (currentLines.any { it.id == segmentID }) {
             writeInTurn(ended = false, endedAt = null)
         } else if (closed.isNotEmpty()) {
@@ -728,7 +767,7 @@ class ConversationSaver(
      */
     fun savedConversation(index: Int): UUID? {
         if (!settings().saveHistory || writer.lastFailure != null) return null
-        return conversationOfLine(index)
+        return ownerOfLine(index, includingPublicPrefix = true)
     }
 
     /**
@@ -737,8 +776,13 @@ class ConversationSaver(
      * closed while their lines stay on screen, and asking each of them in
      * turn took a phone's word longer with every one.
      */
-    fun conversationOfLine(index: Int): UUID? {
-        if (index !in lines().indices) return null
+    fun conversationOfLine(index: Int): UUID? = ownerOfLine(index, includingPublicPrefix = false)
+
+    private fun ownerOfLine(index: Int, includingPublicPrefix: Boolean): UUID? {
+        val all = lines()
+        if (index !in all.indices) return null
+        val excluded = privateLineIDs.isNotEmpty() && all[index].id in privateLineIDs
+        if (excluded && (!includingPublicPrefix || index >= offset)) return null
         if (index >= offset) return id
         val lookup = closedLines ?: ClosedLines(
             closed.map { (id, conversation) ->
@@ -746,7 +790,13 @@ class ConversationSaver(
                 id to conversation.lines
             },
         ).also { closedLines = it }
-        return lookup.at(index)
+        val owner = lookup.at(index) ?: return null
+        // Only navigation can open the saved prefix. Reports refer to the full line on screen.
+        if (excluded) {
+            val lineID = all[index].id
+            if (closed[owner]?.record?.shown?.any { it.id == lineID && it.text.isNotBlank() } != true) return null
+        }
+        return owner
     }
 
     /** Test-only: runs as the table of which conversation holds each line reads each one a long quiet closed. */

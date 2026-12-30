@@ -83,6 +83,13 @@ public enum FileTranscription: Sendable, Equatable {
         return false
     }
 
+    /// Closing the screen now would throw work away: a run under way, or
+    /// text saved nowhere else.
+    public var keepsItsScreen: Bool {
+        if case .working = self { return true }
+        return leavingLosesText
+    }
+
     public struct Ready: Sendable, Equatable {
         public var name: String
         public var language: UILanguage

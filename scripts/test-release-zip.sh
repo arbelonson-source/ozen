@@ -15,9 +15,21 @@ if [[ -n "$stamp_at" && -n "$zip_at" ]] && (( stamp_at < zip_at )) && [[ " $file
 else
     echo "FAIL: release.yml must write the tag to server/VERSION before zipping, and zip it"; fails=$((fails + 1))
 fi
+license_at="$(grep -nF 'cp LICENSE server/LICENSE' "$root/.github/workflows/release.yml" | head -n 1 | cut -d: -f1)"
 for f in $files; do
     if [[ "$f" == VERSION && -n "$stamp_at" ]]; then echo v0.0.0 > "$unpacked/$f"
+    elif [[ "$f" == LICENSE && -n "$license_at" && -n "$zip_at" ]] && (( license_at < zip_at )); then cp "$root/LICENSE" "$unpacked/"
     elif [[ -f "$root/server/$f" ]]; then cp "$root/server/$f" "$unpacked/"; else echo "FAIL: release.yml lists server/$f, which does not exist"; fails=$((fails + 1)); fi
+done
+if ! cmp -s "$root/LICENSE" "$unpacked/LICENSE"; then
+    echo "FAIL: copy the repository LICENSE into the server zip"; fails=$((fails + 1))
+fi
+for source in "$root"/server/*.py; do
+    module="${source##*/}"
+    [[ "$module" == test_*.py ]] && continue
+    if [[ ! -s "$unpacked/$module" ]]; then
+        echo "FAIL: the server zip is missing $module"; fails=$((fails + 1))
+    fi
 done
 probe="Test-Path -LiteralPath \\(Join-Path \\\$here '[A-Za-z0-9_.-]*'\\)"
 while IFS= read -r needed; do

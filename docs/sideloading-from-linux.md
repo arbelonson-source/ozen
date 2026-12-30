@@ -4,7 +4,9 @@
 
 The easiest way to get Ozen is the free
 [App Store download](https://apps.apple.com/app/id6821325968). It needs no
-computer or weekly renewal.
+computer or weekly renewal. If you use the App Store copy, update it
+there. The [reader switch](getting-started.md#when-someone-reads-the-captions-aloud)
+is included in App Store version 0.4.1.
 
 Use this guide to try a build published on GitHub. You can install it from
 Linux without a Mac. On **iPadOS 26 or later** and **iOS 26 or later**, follow
@@ -23,27 +25,27 @@ seven days.
 
 ## Getting the build
 
-On Linux, open the [latest release](https://github.com/arbelonson-source/ozen/releases/latest)
-and download **`Ozen.ipa`** under **Assets**. The same file works for iPad
+On Linux, open [build 130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
+or the [latest release](https://github.com/arbelonson-source/ozen/releases/latest).
+Download **`Ozen.ipa`** under **Assets**. The same file works for iPad
 and iPhone. Opening it on the device alone cannot install it. `Ozen.apk` is
 for Android. The ZIP and Windows setup files are for the home server.
 
-If you’re waiting for a particular change, check the release notes first.
-Source code and proposed changes can be ahead of the published build.
-
 The [release workflow](../.github/workflows/release.yml) puts the build
-number at the end of the release tag. For example,
-[Ozen build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
-has the tag `v0.4.129`. In Ozen, **Settings → About → Version** shows
-`0.4.0 (129)` for that build.
+number at the end of the tag. For `v0.4.130`, open Ozen and check
+**Settings → About → Version** for `0.4.1 (130)`.
+[Build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
+shows `0.4.0 (129)` and lacks the switch for
+[people who read captions aloud](getting-started.md#when-someone-reads-the-captions-aloud).
 
 ## The command
 
 If you prefer the GitHub CLI, run this in an empty folder to download just
-the latest IPA. Skip this step if you already downloaded it in the browser.
+the IPA for build 130. Skip this step if you already downloaded it in
+the browser.
 
 ```sh
-gh release download --repo arbelonson-source/ozen --pattern Ozen.ipa
+gh release download v0.4.130 --repo arbelonson-source/ozen --pattern Ozen.ipa
 ```
 
 ## AltServer-signed builds do not open on iOS 26 and later — use Impactor
@@ -68,8 +70,8 @@ can report success even when the device rejects its signature at launch.
    Developer Mode is required, go to **Settings → Privacy & Security →
    Developer Mode** and follow the restart and confirmation prompts.
 5. Open Ozen. If you see the welcome screen,
-   [finish setup](getting-started.md#the-first-launch). Then check
-   **Settings → About → Version** for the build number.
+   [finish setup](getting-started.md#the-first-launch). Once Ozen is
+   listening, ask someone nearby to speak and check the captions.
 
 ## Refreshing
 
@@ -81,10 +83,9 @@ itself. Paid developer profiles can last longer.
    Connect the device to Linux and repeat the
    [Impactor steps](#altserver-signed-builds-do-not-open-on-ios-26-and-later--use-impactor)
    with the same IPA or a newer release.
-2. Use the **same Apple ID and app identifier** so the new installation
-   updates the existing copy. An in-place update normally keeps settings,
-   saved voices, conversations and the downloaded speech model. Changing
-   accounts or identifiers can install a separate, empty copy.
+2. Use the **same Apple ID and app identifier** as before. Changing
+   accounts or identifiers can install a separate copy with its own
+   settings and history.
 3. Open Ozen again. If it can read the signing profile, **Settings → About
    → Install valid until** shows the new expiry date and time.
 

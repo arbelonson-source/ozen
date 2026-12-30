@@ -62,7 +62,7 @@ class LongSessionDeviceTest {
         val work = File(context.cacheDir, "long-session").apply { deleteRecursively(); mkdirs() }
         val history = File(work, "history")
         val journal = File(work, "journal.log")
-        val modelBefore = app.settings.current.value.phoneModelFile
+        val before = app.settings.current.value.copy()
         app.settings.change { it.phoneModelFile = wanted.takeIf { file -> file == BASE } }
         val session = withContext(Dispatchers.Main) {
             CaptionState.clear()
@@ -121,7 +121,11 @@ class LongSessionDeviceTest {
                 CaptionState.clear()
             }
             restore()
-            app.settings.change { it.phoneModelFile = modelBefore }
+            // Captions this long measure the machine's speed, and on a slow one every later test would find the big models "too slow".
+            app.settings.change {
+                it.phoneModelFile = before.phoneModelFile
+                it.takeMeasuredSpeedFrom(before)
+            }
             shell("svc power stayon false")
             work.deleteRecursively()
         }

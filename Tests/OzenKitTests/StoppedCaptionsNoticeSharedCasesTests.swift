@@ -29,6 +29,8 @@ struct StoppedCaptionsNoticeSharedCasesTests {
         switch name {
         case "callEnded": return .callEnded
         case "otherApp": return .otherAppHasMicrophone
+        case "otherAppSoundsOnly": return .soundAlertsPausedByAnotherApp
+        case "callEndedSoundsOnly": return .soundAlertsStoppedAfterCall
         case "soundAlertsNotWorking": return .soundAlertsNotWorking
         case "soundAlertsStopped": return .soundAlertsStopped
         default: return .failed(failure(name))
@@ -97,6 +99,8 @@ struct StoppedCaptionsNoticeSharedCasesTests {
                 #expect(context.homeServerAddress == item["expectAddress"] as? String, "\(note): address")
             case .callEnded?: #expect(wanted == "callEnded", "\(note)")
             case .otherAppHasMicrophone?: #expect(wanted == "otherApp", "\(note)")
+            case .soundAlertsPausedByAnotherApp?: #expect(wanted == "otherAppSoundsOnly", "\(note)")
+            case .soundAlertsStoppedAfterCall?: #expect(wanted == "callEndedSoundsOnly", "\(note)")
             case .soundAlertsNotWorking?: #expect(wanted == "soundAlertsNotWorking", "\(note)")
             case .soundAlertsMicrophoneSilent?: Issue.record("Unexpected silent microphone warning")
             case .soundAlertsStopped?: #expect(wanted == "soundAlertsStopped", "\(note)")

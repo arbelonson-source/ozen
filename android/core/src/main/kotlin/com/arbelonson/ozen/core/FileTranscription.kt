@@ -64,8 +64,25 @@ sealed interface FileTranscription {
         val lines: List<TranscribedLine>,
         val history: HistorySave,
         val endMissing: Boolean = false,
+        val stoppedBy: FileTranscriptionProblem? = null,
     ) : FileTranscription {
         val recordId: UUID? get() = (history as? HistorySave.Saved)?.id
+
+        val title: String
+            get() = if (stoppedBy != null) {
+                tr("רק חלק מההקלטה הומר לטקסט.", "Only part of the recording was turned into text.")
+            } else {
+                tr("ההקלטה הומרה לטקסט", "Recording turned into text")
+            }
+
+        val endingWarning: String?
+            get() {
+                val problem = stoppedBy ?: return if (endMissing) endMissingMessage else null
+                return tr(
+                    "ההמרה לטקסט נעצרה באמצע, ולכן הטקסט נקטע לפני הסוף.",
+                    "Turning the recording into text stopped partway, so the text ends early.",
+                ) + " " + problem.message
+            }
     }
 
     data class Failed(val name: String, val problem: FileTranscriptionProblem, val textKept: Boolean = false) : FileTranscription
@@ -119,8 +136,9 @@ fun FileTranscription.announcement(previous: FileTranscription): String? = when 
     this is FileTranscription.Working && previous is FileTranscription.Working && stage == previous.stage -> null
     this is FileTranscription.Working -> stage.title
     this is FileTranscription.Done && previous is FileTranscription.Done && name == previous.name -> null
+    this is FileTranscription.Done && stoppedBy != null -> listOfNotNull(title, endingWarning, history.message).joinToString(" ")
     this is FileTranscription.Done -> {
-        val details = (listOf(history.message) + listOfNotNull(endMissingMessage.takeIf { endMissing })).joinToString(" ")
+        val details = listOfNotNull(history.message, endingWarning).joinToString(" ")
         tr("ההקלטה הומרה לטקסט. %1", "Recording turned into text. %1", listOf(details))
     }
     this is FileTranscription.Failed && previous is FileTranscription.Failed && name == previous.name && problem == previous.problem -> null

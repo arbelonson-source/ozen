@@ -32,6 +32,7 @@ class StoppedCaptionsNotice {
             val spokenLanguage: UILanguage = UILanguage.Hebrew,
             /** The address she typed for the home computer, carried only for a computer that did not answer. */
             val homeServerAddress: String? = null,
+            val soundAlertsStopped: Boolean = false,
         ) : Cause()
 
         /** The call is over, but the microphone didn't come back. */
@@ -45,6 +46,8 @@ class StoppedCaptionsNotice {
 
         /** Something other than a call has the microphone. */
         data object OtherAppHasMicrophone : Cause()
+        data object SoundAlertsPausedByAnotherApp : Cause()
+        data object SoundAlertsStoppedAfterCall : Cause()
 
         /** Sound alerts are on, but the classifier keeps failing. */
         data object SoundAlertsNotWorking : Cause()
@@ -178,7 +181,7 @@ class StoppedCaptionsNotice {
         toldCause = cause
         shownAction = action(cause)
         realerted = false
-        val new = if (cause == Cause.OtherAppHasMicrophone || isSoundAlertsDown(cause)) {
+        val new = if (isDelayed(cause)) {
             postedAsSchedule = true
             postedContent = null
             val delay = if (isSoundAlertsDown(cause)) soundAlertsDelayLeft(now) else OTHER_APP_DELAY_SECONDS
@@ -201,7 +204,8 @@ class StoppedCaptionsNotice {
      */
     private fun sameStop(a: Cause, b: Cause): Boolean = if (isDelayed(a) || isDelayed(b)) a == b else true
 
-    private fun isDelayed(cause: Cause) = cause == Cause.OtherAppHasMicrophone || isSoundAlertsDown(cause)
+    private fun isDelayed(cause: Cause) =
+        cause == Cause.OtherAppHasMicrophone || cause == Cause.SoundAlertsPausedByAnotherApp || isSoundAlertsDown(cause)
 
     private fun isSoundAlertsDown(cause: Cause) = cause == Cause.SoundAlertsNotWorking || cause == Cause.SoundAlertsMicrophoneSilent
 
@@ -330,8 +334,24 @@ class StoppedCaptionsNotice {
             engine: TranscriptionEngineKind? = null,
             spokenLanguage: UILanguage = UILanguage.Hebrew,
             homeServerAddress: String? = null,
+            soundAlertsEnabled: Boolean = false,
+            listeningForSoundsOnly: Boolean = false,
         ): Cause? {
             val stop = stopCause(phase, retryScheduled, systemInterrupted, callEndedDuringInterruption, soundsOnlyStopped, interruptedByCall, soundsOnlyChosen, engine, spokenLanguage, homeServerAddress)
+            if (stop is Cause.Failed && soundAlertsEnabled && !listeningForSoundsOnly &&
+                stop.failure.kind == PipelineFailure.Kind.EngineUnavailable
+            ) {
+                when (stop.failure.engineUnavailability?.kind) {
+                    EngineUnavailability.Kind.CloudKeyNeeded,
+                    EngineUnavailability.Kind.CloudOutOfCredit,
+                    EngineUnavailability.Kind.CloudLanguageNotCovered,
+                    EngineUnavailability.Kind.HomeServerRejected,
+                    EngineUnavailability.Kind.ModelLoadFailed,
+                    EngineUnavailability.Kind.LanguageNotSupportedOnDevice,
+                    -> return stop.copy(soundAlertsStopped = true)
+                    else -> Unit
+                }
+            }
             if (stop == null && soundAlertsNotWorking && !systemInterrupted) {
                 return if (soundAlertsMicrophoneSilent) Cause.SoundAlertsMicrophoneSilent else Cause.SoundAlertsNotWorking
             }
@@ -354,8 +374,9 @@ class StoppedCaptionsNotice {
                 // A failure during the call is retried once the call gives the
                 // microphone back, so what matters is only whether it did.
                 if (!(phase.isListening || phase.failure != null || soundsOnlyChosen)) return null
-                if (callEndedDuringInterruption) return Cause.CallEnded
-                return if (interruptedByCall) null else Cause.OtherAppHasMicrophone
+                if (callEndedDuringInterruption) return if (soundsOnlyChosen) Cause.SoundAlertsStoppedAfterCall else Cause.CallEnded
+                if (interruptedByCall) return null
+                return if (soundsOnlyChosen) Cause.SoundAlertsPausedByAnotherApp else Cause.OtherAppHasMicrophone
             }
             if (soundsOnlyStopped) return Cause.SoundAlertsStopped
             val failure = phase.failure
@@ -369,15 +390,20 @@ class StoppedCaptionsNotice {
         internal fun content(cause: Cause): AlertNotificationContent = AlertNotificationContent(
             identifier = IDENTIFIER,
             title = when (cause) {
-                Cause.SoundAlertsStopped -> tr("ההתראות על צלילים נעצרו", "Sound alerts stopped")
+                Cause.SoundAlertsStopped, Cause.SoundAlertsStoppedAfterCall -> soundAlertsStoppedTitle()
+                Cause.SoundAlertsPausedByAnotherApp -> tr("ההתראות על צלילים מושהות", "Sound alerts paused")
                 Cause.SoundAlertsNotWorking, Cause.SoundAlertsMicrophoneSilent -> soundAlertsNotWorkingTitle()
                 Cause.OtherAppHasMicrophone -> tr("הכתוביות מושהות", "Captions paused")
                 else -> tr("הכתוביות נעצרו", "Captions stopped")
             },
-            body = body(cause),
+            body = if (cause is Cause.Failed && cause.soundAlertsStopped) withSoundWarning(body(cause)) else body(cause),
             threadIdentifier = "status",
             isUrgent = true,
         )
+
+        private fun soundAlertsStoppedTitle(): String = tr("ההתראות על צלילים נעצרו", "Sound alerts stopped")
+
+        fun withSoundWarning(detail: String?): String = listOfNotNull(soundAlertsStoppedTitle(), detail).joinToString(" · ")
 
         fun soundAlertsNotWorkingTitle(): String = tr("ההתראות על צלילים לא פועלות", "Sound alerts aren’t working")
 
@@ -418,6 +444,14 @@ class StoppedCaptionsNotice {
         private fun body(cause: Cause): String = when (cause) {
             Cause.SoundAlertsNotWorking -> soundAlertsNotWorkingDetail()
             Cause.SoundAlertsMicrophoneSilent -> soundAlertsMicrophoneSilentDetail()
+            Cause.SoundAlertsPausedByAnotherApp -> tr(
+                "אפליקציה אחרת משתמשת במיקרופון. פתחו את אוזן כדי לחדש את ההתראות על צלילים.",
+                "Another app is using the microphone. Open Ozen to resume sound alerts.",
+            )
+            Cause.SoundAlertsStoppedAfterCall -> tr(
+                "ההתראות על צלילים לא חזרו אחרי השיחה. פתחו את אוזן כדי להמשיך.",
+                "Sound alerts didn’t resume after the call. Open Ozen to continue.",
+            )
             Cause.OtherAppHasMicrophone -> tr(
                 "אפליקציה אחרת משתמשת במיקרופון, ולכן הכתוביות וההתראות על צלילים מושהות. פתחו את אוזן כדי להחזיר אותן.",
                 "Another app is using the microphone, so captions and sound alerts are paused. Open Ozen to bring them back.",

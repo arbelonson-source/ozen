@@ -308,7 +308,7 @@ struct HistoryDetailView: View {
     /// A phone number or an address said, to paste somewhere else.
     private func copyButton(_ text: String) -> some View {
         Button {
-            UIPasteboard.general.string = CaptionLayout.copiedText(text)
+            PrivateClipboard.copy(CaptionLayout.copiedText(text))
         } label: {
             Label(tr("העתקה", "Copy"), systemImage: "doc.on.doc")
         }
@@ -556,6 +556,8 @@ struct HistoryDetailView: View {
                 }
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(HistoryView.separateClipsNote())
         }
         .task(id: readTries) {
             await load()

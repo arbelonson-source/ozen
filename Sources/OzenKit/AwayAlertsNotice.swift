@@ -14,6 +14,8 @@ public enum AwayAlertsNotice {
         case .hidden: NotificationReachText.hidden
         case .provisional: NotificationReachText.provisional
         case .quiet: NotificationReachText.quiet
+        case .unlockedOnly: NotificationReachText.hiddenWhenLocked
+        case .quietUnlockedOnly: NotificationReachText.hiddenWhenLocked + " " + NotificationReachText.quiet
         case .notAsked: tr("אוזן עוד לא קיבלה אישור להציג התראות, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen hasn’t been allowed to show notifications yet, so no alert will arrive when the screen is off.")
         case .off: detail
         case .full: ""

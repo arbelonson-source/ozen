@@ -179,20 +179,41 @@ class PromptEchoDetector(terms: List<String>) {
     /** How many consecutive list entries a caption must consist of to count as an echo: three, or the whole list when it's shorter than that. */
     internal val minimumRun: Int get() = minOf(3, terms.size)
 
-    fun isEcho(text: String): Boolean {
-        if (terms.size < 2) return false
-        val words = HebrewText.words(text)
-        if (words.isEmpty() || !words.all { it in vocabularyWords }) return false
+    fun isEcho(text: String): Boolean = entriesReadBack(text) != null
 
-        // Which word positions a chain of runs, each an echo on its own, can
-        // reach from the start of the caption.
-        val reachable = BooleanArray(words.size + 1)
-        reachable[0] = true
+    /**
+     * How many list entries [text] names when it could be the prompt read
+     * back, null when it can't be. "Dana, help!" is one of these too, for the
+     * list "Dana, help", so the filter looks at how sure the model was and how
+     * much voice there was before it drops the line
+     * (`WhisperResultFilter.isReadBack`).
+     */
+    internal fun entriesReadBack(text: String): Int? {
+        if (terms.size < 2) return null
+        val words = HebrewText.words(text)
+        if (words.isEmpty() || !words.all { it in vocabularyWords }) return null
+
+        // The fewest entries with which a chain of runs, each an echo on its
+        // own, can reach a word position from the start of the caption.
+        val entries = arrayOfNulls<Int>(words.size + 1)
+        entries[0] = 0
         for (position in words.indices) {
-            if (!reachable[position]) continue
-            for (end in runEnds(words, position)) reachable[end] = true
+            val before = entries[position] ?: continue
+            for ((end, count) in runEnds(words, position)) entries[end] = minOf(entries[end] ?: Int.MAX_VALUE, before + count)
         }
-        return reachable[words.size]
+        return entries[words.size]
+    }
+
+    /**
+     * Whether [text] is most likely the prompt read back when nothing says how
+     * sure the model was or how much voice it heard (a cloud service, or an
+     * engine that doesn't count it). Only three entries or more in a row, with
+     * the prompt's own marks: "Dana, help" may be somebody calling, and the
+     * prompt has no "!" or "?" to read back.
+     */
+    internal fun isLikelyReadBack(text: String): Boolean {
+        val entries = entriesReadBack(text) ?: return false
+        return entries >= 3 && !isCalledOut(text)
     }
 
     /**
@@ -203,9 +224,9 @@ class PromptEchoDetector(terms: List<String>) {
      */
     fun isWholePrompt(text: String): Boolean = terms.size == 1 && HebrewText.words(text) == terms[0]
 
-    /** Where a run of at least [minimumRun] consecutive list entries that starts at word [position] can end. */
-    private fun runEnds(words: List<String>, position: Int): Set<Int> {
-        val ends = HashSet<Int>()
+    /** Where a run of at least [minimumRun] consecutive list entries that starts at word [position] can end, and how many entries it names. */
+    private fun runEnds(words: List<String>, position: Int): Map<Int, Int> {
+        val ends = HashMap<Int, Int>()
         for (start in terms.indices) {
             var end = position
             var index = start
@@ -225,7 +246,7 @@ class PromptEchoDetector(terms: List<String>) {
                 claimedWords.addAll(term)
                 end += term.size
                 index += 1
-                if (index - start >= minimumRun) ends.add(end)
+                if (index - start >= minimumRun) ends[end] = minOf(ends[end] ?: Int.MAX_VALUE, index - start)
             }
         }
         return ends
@@ -234,4 +255,11 @@ class PromptEchoDetector(terms: List<String>) {
     override fun equals(other: Any?): Boolean = other is PromptEchoDetector && terms == other.terms
 
     override fun hashCode(): Int = terms.hashCode()
+
+    companion object {
+        /** The prompt is names, commas and one full stop, and comes back that way. */
+        internal fun isCalledOut(text: String): Boolean = text.any { it in CALLING_MARKS }
+
+        private const val CALLING_MARKS = "!?\u061F\uFF01\uFF1F\u00A1\u00BF"
+    }
 }

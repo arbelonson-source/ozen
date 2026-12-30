@@ -5,6 +5,7 @@ struct NumberWordProfile: Decodable, Sendable {
     var scales: Set<String> = []
     var connectors: Set<String> = []
     var fractions: Set<String> = []
+    var halvesAfterUnit: [[String]] = []
     var fractionLinks: Set<String> = []
     var clockLinks: Set<String> = []
     var numberClockLinks: Set<String> = []
@@ -48,6 +49,7 @@ struct NumberWordProfile: Decodable, Sendable {
         scales = try set(.scales)
         connectors = try set(.connectors)
         fractions = try set(.fractions)
+        halvesAfterUnit = try set(.halvesAfterUnit).map { $0.components(separatedBy: " ") }
         fractionLinks = try set(.fractionLinks)
         clockLinks = try set(.clockLinks)
         numberClockLinks = try set(.numberClockLinks)
@@ -85,8 +87,13 @@ struct NumberWordProfile: Decodable, Sendable {
     /// without the one-letter prefixes ("and", "at", "for", "the") that are
     /// written onto the word, unless the word is itself in a list.
     func normalize(_ core: String) -> String {
+        let word = normalizedLetters(core)
+        return foldsArabic ? stripPrefixes(word, depth: 0) : word
+    }
+
+    func normalizedLetters(_ core: String) -> String {
         let word = core.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
-        return foldsArabic ? stripPrefixes(ArabicLetters.fold(word), depth: 0) : word
+        return foldsArabic ? ArabicLetters.fold(word) : word
     }
 
     private func stripPrefixes(_ word: String, depth: Int) -> String {
@@ -99,7 +106,7 @@ struct NumberWordProfile: Decodable, Sendable {
     }
 
     private enum Key: String, CodingKey {
-        case numbers, scales, connectors, fractions, fractionLinks, clockLinks, numberClockLinks, numberClockArticles, clockUnits, clockHourOnes, clockMinuteOnes, clockOneCues, clockUnitLinks, ambiguous, notACountBefore, countsAfter, plainAlone
+        case numbers, scales, connectors, fractions, halvesAfterUnit, fractionLinks, clockLinks, numberClockLinks, numberClockArticles, clockUnits, clockHourOnes, clockMinuteOnes, clockOneCues, clockUnitLinks, ambiguous, notACountBefore, countsAfter, plainAlone
         case onceWords, repeatLinks, repeatUnits, periods, idioms, units, storyOpeners, storyKeeps
         case adverbPeriods, clockNouns, clockOrdinals, plainWords, oneFollowsUnit, clockStopsBeforeCapitalized, letterFolding, attachedPrefixes
     }

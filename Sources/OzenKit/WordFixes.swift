@@ -574,7 +574,8 @@ public enum WordFixes {
             guard head.allSatisfy(prefixLetters.contains), String(first.key.dropFirst(length)) == fix.words[0] else { continue }
             // A short name hides in everyday words ("full" holds Lea), also
             // behind a prefix of their own ("when full").
-            if (0..<length).contains(where: { everyday.contains(String(first.key.dropFirst($0))) }) { return nil }
+            if (0..<length).contains(where: { everyday.contains(String(first.key.dropFirst($0))) }),
+               !HebrewText.startsSavedPhrase(first.key, stem: fix.words[0], wordCount: count) { return nil }
             return Hit(count: count, prefixEnd: first.endOfLetters(length), written: fix.written, exactly: fix.exactly, inside: fix.inside)
         }
         return nil

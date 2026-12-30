@@ -4,10 +4,23 @@ For the person who will use Ozen, and anyone helping to set up the phone.
 
 Get Ozen free from the [App Store](https://apps.apple.com/app/id6821325968)
 for iPhone and iPad (iOS or iPadOS 17 or later), or follow
-[Installing on Android](../README.md#installing-on-android) for 64-bit
-Android 8 or later. This guide follows [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
-and points out where Android differs from iPhone. See
-[Changes in development](#changes-in-development) for newer screens.
+[Installing on Android](install.md#android) for 64-bit
+Android 8 or later.
+
+This guide covers App Store version 0.4.1 and
+[GitHub build 130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130).
+Check **Settings → About → Version** in Ozen. On iPhone and iPad,
+you’ll see `0.4.1 (130.15.1)` for the App Store release or `0.4.1 (130)`
+for the GitHub download. Android shows `0.4.130`. If you installed
+Ozen from an app store, update it there.
+
+**Android build 129 (`0.4.129`) can close at startup.**
+[Update Ozen over your existing copy](install.md#android). Do not
+uninstall it or clear its data. You could lose saved conversations,
+speakers and settings.
+
+[Changes since build 129](#changes-since-build-129) include a setting
+for [someone who reads the captions aloud](#when-someone-reads-the-captions-aloud).
 
 After setup, go straight to [the caption screen](#the-caption-screen),
 [screen reader settings](#with-a-screen-reader), [typing a reply](#typing-a-reply)
@@ -189,8 +202,9 @@ Tap **Back to the usual size** to reset it. On iPhone the usual
 size follows the phone’s text size until you set your own.
 
 Try **Bold text** or change **Colors**. Choose **White on black**,
-**Yellow on black** or **Black on white**. Choose **Match the phone
-(light or dark)** to follow the phone’s light and dark modes.
+**Yellow on black** or **Black on white**. **Ocean** uses pale text on
+deep blue. **Paper** uses dark text on warm cream. Choose **Match the
+phone (light or dark)** to follow the phone’s light and dark modes.
 
 ### Numbers stand out
 
@@ -233,6 +247,9 @@ Settings → Accessibility → Spoken Content → Voices. On Android the screen
 shows the note (for example "No voice for … is installed on this phone, so
 these phrases can't be read aloud.") with an **Open phone settings** button,
 which opens the phone's text-to-speech settings where it can.
+Choose a voice for the language and download its offline data.
+Android builds 128 and 129 can still use an [online voice](privacy.md#speaking-a-reply-on-android).
+In build 130, Ozen skips voices that the speech service says need internet access.
 
 **Full screen, big letters** (masach male be-otiyot gdolot) opens a pad that
 fills the whole screen with huge letters. Hand the phone to the other
@@ -255,7 +272,8 @@ Press and hold a caption to open its menu.
   speaker yet, try again after the person has spoken a little longer.
 - **Fix a word** (tikun mila) corrects a finished line. Turn on **Fix it
   every time** if you want Ozen to apply the correction to future matches.
-- **Copy** (ha'atakah) copies the line.
+- **Copy** (ha'atakah) copies the line. On iPhone and iPad, paste it
+  on the same device within ten minutes.
 - **Open the whole conversation, to share or search** appears when a
   saved conversation is available for that line.
 - **Captions not good? Mark a problem** (ha-ktuviyot lo tovot? lesamen
@@ -302,9 +320,17 @@ On iPhone or iPad, open **Settings** and tap **Previous conversations**
   using **Name this conversation**. A speaker’s name alone does not do this.
 - **Delete all** (mechikat ha-kol) removes every saved conversation,
   including the current one and those you named or starred. It also
-  clears marked-problem audio and the caption lines kept in Diagnostics.
-  You cannot undo it. To remove just one conversation, open it and
-  choose **Delete**.
+  tries to remove marked-problem audio and the caption lines kept in
+  Diagnostics. You cannot undo it. Clear any search and speaker filter
+  first. In 0.4.1, if History is empty and a clip remains, delete it in
+  **Settings → Diagnostics → Sound from marked problems**.
+- **In development.** If **Delete all** leaves a marked clip behind,
+  you can [try again](privacy.md#how-to-delete-each-thing) even when
+  History is empty. This also deletes any new conversations.
+- To remove just one conversation, open it and choose **Delete**. This
+  leaves any sound clips you saved when marking a problem. You can
+  [delete those clips separately](privacy.md#how-to-delete-each-thing)
+  in **Settings → Diagnostics → Sound from marked problems**.
 
 **Recordings and times**
 
@@ -350,11 +376,13 @@ it, press and hold an empty spot in Control Center and search for Ozen. It
 can also replace the flashlight or camera button at the bottom of the lock
 screen.
 
-## Changes in development
+<a name="changes-in-development"></a>
 
-The following changes are newer than build 129.
+## Changes since build 129
 
-### In the source after build 129
+<a name="in-the-source-after-build-129"></a>
+
+### History and cloud captions
 
 - **Long conversations.** On iPhone, the lines appear first, followed by
   the summary, numbers and remaining search results.
@@ -369,42 +397,62 @@ The following changes are newer than build 129.
 
 ### When someone reads the captions aloud
 
-This option is in development for iPhone, iPad and Android. Build 129 does
-not include it.
-
-If Ozen keeps captioning what someone reads back, open **Settings** and
-find **Saved speakers**. Choose **Add speaker** if the reader isn’t
-listed. Enter a nickname and tap **Record and save (30 seconds)**.
+Open **Settings** and scroll to **Saved speakers**, or tap the list icon
+(**Settings sections**) and choose **Saved speakers**. If the reader isn’t listed, choose
+**Add speaker**. Enter a nickname and tap **Record and save (30 seconds)**.
 Allow microphone access if asked. Once recording starts, have only the
 reader speak naturally for the full 30 seconds.
 
-If the switch is dimmed or Ozen often misses the reader’s voice,
-choose **Add speaker** again and use the same name. A second sample
-in the room where you use captions can help. Under the reader’s name, turn on
-**Don't caption this person**. It starts off for each person. Ozen remembers
-the choice for all the recordings under that name. If you merge two
-people with different settings, the switch turns off for the combined
-voice. Check it again after the merge.
+Under the reader’s name, turn on **Don't caption this person**. It’s off
+by default for each person. If the switch is dimmed or Ozen often misses
+the reader’s voice, choose **Add speaker** again and use the same name.
+A second sample in the room where you use captions can help.
 
-Try a short sentence with one other person. Wait for the words to
-appear, then have the reader say them aloud once. The first caption
-should stay on screen without a second copy. Tap **Pause captions**
-if the words start to loop. If the buttons are hidden, tap the screen
-first.
+The switch filters live captions only. It can hide the reader’s own replies.
+Earlier conversations stay as they were. Recordings can still contain
+the reader’s voice, and **Transcribe a recording** can show their words.
+**Show speaker names** is on by default and only controls the labels.
+
+Ozen remembers the choice for all [voice prints](privacy.md#voice-prints)
+under that name, including any you add later. If you saved the reader’s
+voice under more than one name, turn on the switch for each name.
+Merging names with different settings turns the switch off. Check it
+again under the combined name.
+
+Tap **Close** on iPhone or iPad, or use **Back** on Android. Ask
+someone else to say a short sentence. Wait for the words to appear,
+then have the reader say them aloud once. The first caption should
+stay on screen without a second copy.
 
 Live captions may take a few seconds longer while Ozen checks the voice.
 It skips lines it recognizes as the reader’s. If the voice is unclear,
 it may also skip a repeat of a recent caption. Ozen can still mistake
 one voice for another and show the reader’s words or miss a reply.
 
-Voice matching happens on the phone. With cloud captions or a home
-computer, the reader’s audio can still [reach that service or computer](privacy.md).
-To show the reader’s words again, turn off the switch under their name.
+To check the voice match, have the reader ask a new question and the
+other person answer right away. Only the answer should appear. Check
+for the same result if the phone takes over from a home computer.
 
-### Phone redesign preview
+Ozen matches voices on your device. If you use a cloud service or home
+computer for captions, [it still receives the reader’s audio](privacy.md).
 
-These screens are under review. The [gallery](../README.md#gallery)
-shows the Android preview.
+If the words start to repeat, tap **Pause captions** while the reader
+speaks, then **Continue captions** when they finish. Tap the screen
+first if the buttons are hidden. This also works on
+[build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129),
+which has no reader switch.
+
+Tap **Pause captions** before turning the switch off or deleting the voice.
+Otherwise, Ozen may show words the reader spoke just before the change.
+To caption the reader again, turn off the switch under their name.
+Return to captions, tap **Continue captions** and ask them to say a new sentence.
+
+<a name="phone-redesign-preview"></a>
+
+### Display and navigation
+
+See the [Android gallery](../README.md#gallery) for examples of **Ocean**
+and **Paper**.
 
 **Reading and accessibility**
 
@@ -412,9 +460,8 @@ shows the Android preview.
   caption changes as you move it.
 - In Settings, open **Settings sections** using the list icon at the top
   on iPhone or the bar at the bottom on Android. Choose **Display** to
-  jump to text size and colors. Under **Colors**, **Ocean** uses pale
-  text on deep blue and **Paper** uses dark text on warm cream. A check
-  mark identifies the selection. At large text sizes the choices stack.
+  jump to text size and colors. Under **Colors**, a check mark shows
+  your choice. At large text sizes the choices stack.
 - A light moves across the listening symbol until the first caption
   appears. **Yellow on black** stops the moving light. So do **Increase
   Contrast** or **Reduce Transparency** on iPhone and higher system
@@ -442,4 +489,4 @@ shows the Android preview.
 - [Privacy](privacy.md) covers saved conversations, audio and sharing.
 - [Troubleshooting](troubleshooting.md) explains the status messages and
   what to do if captions stop.
-- [The README](../README.md) covers the rest of Ozen and how it is built.
+- [All features](features.md) and [build instructions](building.md).

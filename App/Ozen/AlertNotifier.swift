@@ -24,6 +24,15 @@ nonisolated final class AlertNotifier: Sendable {
 
     init(center: any NotificationRequests = SystemNotificationRequests()) {
         self.center = center
+        requests.async { center.register(Self.categories) }
+    }
+
+    /// Each keeps its title when a locked phone hides previews (see
+    /// `AlertNotificationContent.categories`).
+    private static var categories: Set<UNNotificationCategory> {
+        Set(AlertNotificationContent.categories.map {
+            UNNotificationCategory(identifier: $0, actions: [], intentIdentifiers: [], options: .hiddenPreviewsShowTitle)
+        })
     }
 
     /// Why the most recent notification couldn't be scheduled, or nil when
@@ -104,6 +113,10 @@ nonisolated final class AlertNotifier: Sendable {
         lockScreenTest.arm(at: Date().timeIntervalSince1970)
     }
 
+    var lockScreenTestDeadline: TimeInterval? {
+        lockScreenTest.deadline(at: Date().timeIntervalSince1970)
+    }
+
     /// Called as Ozen goes to the background: sends an armed test.
     func sendLockScreenTestIfArmed() {
         guard let delay = lockScreenTest.delayOnLeaving(at: Date().timeIntervalSince1970) else { return }
@@ -146,6 +159,7 @@ nonisolated final class AlertNotifier: Sendable {
 
     private static func body(for content: AlertNotificationContent) -> UNMutableNotificationContent {
         let body = UNMutableNotificationContent()
+        body.categoryIdentifier = content.categoryIdentifier
         body.title = content.title
         body.body = content.body
         body.threadIdentifier = content.threadIdentifier
@@ -185,11 +199,20 @@ nonisolated protocol NotificationRequests: Sendable {
     func removePending(identifiers: [String])
     func removeDelivered(identifiers: [String])
     func deliveredNotifications(_ completion: @escaping @Sendable ([(identifier: String, date: Date)]) -> Void)
+    func register(_ categories: Set<UNNotificationCategory>)
+}
+
+nonisolated extension NotificationRequests {
+    func register(_ categories: Set<UNNotificationCategory>) {}
 }
 
 nonisolated struct SystemNotificationRequests: NotificationRequests {
     func add(_ request: UNNotificationRequest, completion: @escaping @Sendable ((any Error)?) -> Void) {
         UNUserNotificationCenter.current().add(request, withCompletionHandler: completion)
+    }
+
+    func register(_ categories: Set<UNNotificationCategory>) {
+        UNUserNotificationCenter.current().setNotificationCategories(categories)
     }
 
     func removePending(identifiers: [String]) {
@@ -252,6 +275,12 @@ nonisolated private final class LockedLockScreenTest: @unchecked Sendable {
         lock.lock()
         test.arm(at: now)
         lock.unlock()
+    }
+
+    func deadline(at now: TimeInterval) -> TimeInterval? {
+        lock.lock()
+        defer { lock.unlock() }
+        return test.deadline(at: now)
     }
 
     func delayOnLeaving(at now: TimeInterval) -> TimeInterval? {

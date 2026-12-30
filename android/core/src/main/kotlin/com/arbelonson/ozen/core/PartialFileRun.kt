@@ -10,5 +10,5 @@ object PartialFileRun {
         save: (List<TranscribedLine>) -> HistorySave,
     ): FileTranscription =
         if (lines.isEmpty()) FileTranscription.Failed(name, problem)
-        else FileTranscription.Done(name, language, model, lines, save(lines), endMissing = true)
+        else FileTranscription.Done(name, language, model, lines, save(lines), endMissing = true, stoppedBy = problem)
 }

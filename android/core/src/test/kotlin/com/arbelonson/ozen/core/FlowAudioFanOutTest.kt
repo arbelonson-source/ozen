@@ -104,6 +104,27 @@ class FlowAudioFanOutTest {
     }
 
     @Test
+    fun clearBeforeListeningDrainsEveryOutputAfterUnequalChunksOverflow() = runTest {
+        val source = Channel<FloatArray>(Channel.UNLIMITED)
+        val fan = FlowAudioFanOut(backgroundScope, source.receiveAsFlow(), count = 3, bufferLimit = 2)
+        source.trySend(floatArrayOf(1f))
+        source.trySend(floatArrayOf(2f, 2f))
+        source.trySend(floatArrayOf(3f, 3f, 3f))
+        testScheduler.runCurrent()
+        assertEquals(5L, fan.engineSamples)
+
+        fan.discardBeforeListening()
+        assertEquals(0L, fan.engineSamples)
+        val fresh = floatArrayOf(4f, 5f, 6f, 7f)
+        source.trySend(fresh)
+        source.close()
+        for (output in fan.outputs) {
+            assertEquals(fresh.toList(), output.toList().single().toList())
+        }
+        assertEquals(4L, fan.engineSamples)
+    }
+
+    @Test
     fun `cancelling ends every output while the source is still open`() = runTest {
         val input = Channel<FloatArray>(Channel.UNLIMITED)
         val fan = FlowAudioFanOut(backgroundScope, input.receiveAsFlow(), count = 2)

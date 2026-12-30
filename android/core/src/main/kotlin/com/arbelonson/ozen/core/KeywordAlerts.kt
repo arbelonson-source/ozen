@@ -546,9 +546,25 @@ object HebrewText {
      */
     fun stripAttachedPrefix(word: String, stem: String): Boolean {
         if (word == stem) return true
-        if (everydayWordsNotNames[stem]?.contains(word) == true) return false
-        if (attachedPrefixes.any { isGlued(word, it, stem) }) return true
+        val everyday = everydayWordsNotNames[stem]
+        if (everyday?.contains(word) == true) return false
+        for (prefix in attachedPrefixes) {
+            if (isGlued(word, prefix, stem)) {
+                return everyday == null || (1 until prefix.length).none { word.substring(it) in everyday }
+            }
+        }
         return hasArabicPrefix(word, stem) || hasAmharicPrefix(word, stem)
+    }
+
+    // "To Gabi", "from Dina" and "in giving" also spell common words.
+    // Require the rest of the saved phrase. Other forms can be different
+    // names even with the same surname, such as Sagi and Guy.
+    internal fun startsSavedPhrase(word: String, stem: String, single: Boolean): Boolean {
+        if (single || word.length != stem.length + 1 || !word.endsWith(stem)) return false
+        return when (word) {
+            "\u05DC\u05D2\u05D1\u05D9", "\u05DE\u05D3\u05D9\u05E0\u05D4", "\u05D1\u05DE\u05EA\u05DF" -> true
+            else -> false
+        }
     }
 
     /**
@@ -631,25 +647,25 @@ object HebrewText {
         "טל" to setOf("בטל"),
         "חן" to setOf("לחן"),
         "גל" to setOf("הגל"),
-        "ים" to setOf("הים", "לים", "בים"),
+        "\u05D9\u05DD" to setOf("\u05D4\u05D9\u05DD", "\u05DC\u05D9\u05DD", "\u05D1\u05D9\u05DD", "\u05DE\u05D9\u05DD", "\u05D5\u05DE\u05D9\u05DD", "\u05E9\u05DE\u05D9\u05DD", "\u05E9\u05D9\u05DD", "\u05D5\u05E9\u05D9\u05DD"),
         "גיל" to setOf("בגיל", "הגיל", "לגיל"),
         // Common names of her generation, and the words they hide in:
         // a job, kosher and the minister; a camp; the uncle; Sharon.
         "שרה" to setOf("משרה", "ומשרה", "כשרה", "השרה", "והשרה", "שהשרה"),
         "חנה" to setOf("מחנה", "ומחנה"),
         "דוד" to setOf("הדוד", "והדוד", "שהדוד", "כשהדוד"),
-        "רון" to setOf("שרון", "ושרון"),
+        "\u05E8\u05D5\u05DF" to setOf("\u05E9\u05E8\u05D5\u05DF", "\u05D5\u05E9\u05E8\u05D5\u05DF", "\u05DB\u05E9\u05E8\u05D5\u05DF", "\u05D5\u05DB\u05E9\u05E8\u05D5\u05DF"),
         // Found in real speech the home computer wrote: "pains of" (as in
         // headaches), "full", "buildings of"; and a name never takes "the".
         "אבי" to setOf("כאבי", "וכאבי"),
         "לאה" to setOf("מלאה", "ומלאה", "שמלאה", "הלאה", "והלאה"),
         "בר" to setOf("כבר", "וכבר", "שבר", "ושבר", "הבר"),
-        "אלה" to setOf("כאלה", "וכאלה", "האלה", "והאלה"),
-        "שי" to setOf("ששי", "וששי"),
+        "\u05D0\u05DC\u05D4" to setOf("\u05DB\u05D0\u05DC\u05D4", "\u05D5\u05DB\u05D0\u05DC\u05D4", "\u05D4\u05D0\u05DC\u05D4", "\u05D5\u05D4\u05D0\u05DC\u05D4", "\u05E9\u05D0\u05DC\u05D4", "\u05D5\u05E9\u05D0\u05DC\u05D4"),
+        "\u05E9\u05D9" to setOf("\u05E9\u05E9\u05D9", "\u05D5\u05E9\u05E9\u05D9", "\u05DE\u05E9\u05D9", "\u05D5\u05DE\u05E9\u05D9"),
         "נתן" to setOf("שנתן", "כשנתן", "ושנתן"),
         "בני" to setOf("מבני", "ומבני"),
         "מרים" to setOf("המרים", "והמרים", "שהמרים"),
-        "אור" to setOf("האור", "באור", "לאור"),
+        "\u05D0\u05D5\u05E8" to setOf("\u05D4\u05D0\u05D5\u05E8", "\u05D1\u05D0\u05D5\u05E8", "\u05DC\u05D0\u05D5\u05E8", "\u05DE\u05D0\u05D5\u05E8"),
         "שיר" to setOf("השיר", "לשיר", "בשיר"),
         "אביב" to setOf("באביב", "האביב"),
         "אדם" to setOf("האדם", "והאדם", "לאדם", "באדם"),
@@ -659,16 +675,102 @@ object HebrewText {
         // A doctor's abbreviated title after the article spells the name
         // Hadar, which is said far more often than "the Dr.".
         "דר" to setOf("הדר", "והדר", "שהדר", "להדר", "בהדר", "מהדר", "כשהדר", "וכשהדר", "ושהדר", "שמהדר"),
+        // Common names and the everyday words they hide in, from a list of
+        // names crossed with how often each word is used: "about" and
+        // "when" (Gabi, Asher), "state" (Dina), "my husband" (Ali),
+        // "sixth" (Yishai), "orange" (Tom). Words the reader may well mean
+        // by the name ("to Yaron") stay out.
+        "\u05D2\u05D1\u05D9" to setOf("\u05DC\u05D2\u05D1\u05D9", "\u05D5\u05DC\u05D2\u05D1\u05D9", "\u05E9\u05DC\u05D2\u05D1\u05D9"),
+        "\u05D3\u05D9\u05E0\u05D4" to setOf("\u05DE\u05D3\u05D9\u05E0\u05D4", "\u05D5\u05DE\u05D3\u05D9\u05E0\u05D4", "\u05E9\u05DE\u05D3\u05D9\u05E0\u05D4"),
+        "\u05D0\u05E9\u05E8" to setOf("\u05DB\u05D0\u05E9\u05E8", "\u05D5\u05DB\u05D0\u05E9\u05E8", "\u05DE\u05D0\u05E9\u05E8", "\u05D5\u05DE\u05D0\u05E9\u05E8", "\u05E9\u05DE\u05D0\u05E9\u05E8", "\u05D1\u05D0\u05E9\u05E8", "\u05D5\u05D1\u05D0\u05E9\u05E8"),
+        "\u05D7\u05D9\u05D9\u05DD" to setOf("\u05D4\u05D7\u05D9\u05D9\u05DD", "\u05D5\u05D4\u05D7\u05D9\u05D9\u05DD", "\u05E9\u05D4\u05D7\u05D9\u05D9\u05DD", "\u05DB\u05E9\u05D4\u05D7\u05D9\u05D9\u05DD", "\u05D1\u05D7\u05D9\u05D9\u05DD", "\u05D5\u05D1\u05D7\u05D9\u05D9\u05DD", "\u05E9\u05D1\u05D7\u05D9\u05D9\u05DD", "\u05DC\u05D7\u05D9\u05D9\u05DD", "\u05D5\u05DC\u05D7\u05D9\u05D9\u05DD", "\u05DE\u05D4\u05D7\u05D9\u05D9\u05DD"),
+        "\u05DE\u05D9\u05DB\u05D4" to setOf("\u05E9\u05DE\u05D9\u05DB\u05D4", "\u05D5\u05E9\u05DE\u05D9\u05DB\u05D4"),
+        "\u05D2\u05D3\u05D9" to setOf("\u05D1\u05D2\u05D3\u05D9", "\u05D5\u05D1\u05D2\u05D3\u05D9", "\u05E9\u05D1\u05D2\u05D3\u05D9"),
+        "\u05E2\u05D3\u05D4" to setOf("\u05D5\u05E2\u05D3\u05D4", "\u05D4\u05E2\u05D3\u05D4", "\u05D5\u05D4\u05E2\u05D3\u05D4"),
+        "\u05E6\u05D1\u05D9" to setOf("\u05DE\u05E6\u05D1\u05D9", "\u05D5\u05DE\u05E6\u05D1\u05D9"),
+        "\u05E9\u05DE\u05D7\u05D4" to setOf("\u05D1\u05E9\u05DE\u05D7\u05D4", "\u05D5\u05D1\u05E9\u05DE\u05D7\u05D4", "\u05D4\u05E9\u05DE\u05D7\u05D4", "\u05D5\u05D4\u05E9\u05DE\u05D7\u05D4"),
+        "\u05D5\u05E8\u05D3" to setOf("\u05D4\u05D5\u05E8\u05D3", "\u05D5\u05D4\u05D5\u05E8\u05D3", "\u05DE\u05D5\u05E8\u05D3", "\u05E9\u05D5\u05E8\u05D3"),
+        "\u05E8\u05D6" to setOf("\u05D1\u05E8\u05D6", "\u05D5\u05D1\u05E8\u05D6"),
+        "\u05DE\u05D5\u05E8" to setOf("\u05E9\u05DE\u05D5\u05E8", "\u05D5\u05E9\u05DE\u05D5\u05E8"),
+        "\u05EA\u05D5\u05DD" to setOf("\u05D1\u05EA\u05D5\u05DD", "\u05D5\u05D1\u05EA\u05D5\u05DD", "\u05DB\u05EA\u05D5\u05DD", "\u05D5\u05DB\u05EA\u05D5\u05DD"),
+        "\u05E8\u05D5\u05E0\u05D9" to setOf("\u05DB\u05E8\u05D5\u05E0\u05D9", "\u05D5\u05DB\u05E8\u05D5\u05E0\u05D9"),
+        "\u05E8\u05D5\u05E0\u05D9\u05EA" to setOf("\u05DB\u05E8\u05D5\u05E0\u05D9\u05EA", "\u05D5\u05DB\u05E8\u05D5\u05E0\u05D9\u05EA"),
+        "\u05E8\u05D9\u05E0\u05D4" to setOf("\u05DE\u05E8\u05D9\u05E0\u05D4", "\u05D5\u05DE\u05E8\u05D9\u05E0\u05D4"),
+        "\u05E8\u05D5\u05EA" to setOf("\u05E9\u05E8\u05D5\u05EA", "\u05D5\u05E9\u05E8\u05D5\u05EA", "\u05DB\u05E9\u05E8\u05D5\u05EA", "\u05D5\u05DB\u05E9\u05E8\u05D5\u05EA"),
+        "\u05E8\u05D5\u05EA\u05D9" to setOf("\u05E9\u05E8\u05D5\u05EA\u05D9", "\u05D5\u05E9\u05E8\u05D5\u05EA\u05D9"),
+        "\u05E0\u05E2\u05D4" to setOf("\u05D4\u05E0\u05E2\u05D4", "\u05DE\u05E0\u05E2\u05D4"),
+        "\u05DC\u05D9\u05D0\u05EA" to setOf("\u05DE\u05DC\u05D9\u05D0\u05EA"),
+        "\u05D0\u05E4\u05E8\u05EA" to setOf("\u05DE\u05D0\u05E4\u05E8\u05EA"),
+        "\u05D2\u05D9\u05D0" to setOf("\u05E9\u05D2\u05D9\u05D0", "\u05D5\u05E9\u05D2\u05D9\u05D0", "\u05D4\u05D2\u05D9\u05D0"),
+        "\u05D2\u05D9\u05DC\u05D4" to setOf("\u05DE\u05D2\u05D9\u05DC\u05D4", "\u05D5\u05DE\u05D2\u05D9\u05DC\u05D4"),
+        "\u05D3\u05DC\u05D9\u05D4" to setOf("\u05DE\u05D3\u05DC\u05D9\u05D4", "\u05D5\u05DE\u05D3\u05DC\u05D9\u05D4"),
+        "\u05D7\u05D9\u05D4" to setOf("\u05E9\u05D7\u05D9\u05D4", "\u05D5\u05E9\u05D7\u05D9\u05D4", "\u05D4\u05D7\u05D9\u05D4", "\u05D5\u05D4\u05D7\u05D9\u05D4"),
+        "\u05D8\u05D5\u05D1\u05D4" to setOf("\u05D4\u05D8\u05D5\u05D1\u05D4", "\u05D5\u05D4\u05D8\u05D5\u05D1\u05D4", "\u05DC\u05D8\u05D5\u05D1\u05D4", "\u05D5\u05DC\u05D8\u05D5\u05D1\u05D4"),
+        "\u05D9\u05D4\u05D5\u05D3\u05D9\u05EA" to setOf("\u05D4\u05D9\u05D4\u05D5\u05D3\u05D9\u05EA", "\u05D5\u05D4\u05D9\u05D4\u05D5\u05D3\u05D9\u05EA"),
+        "\u05D9\u05E4\u05D4" to setOf("\u05D4\u05D9\u05E4\u05D4", "\u05D5\u05D4\u05D9\u05E4\u05D4"),
+        "\u05D9\u05E8\u05D3\u05DF" to setOf("\u05D4\u05D9\u05E8\u05D3\u05DF", "\u05D5\u05D4\u05D9\u05E8\u05D3\u05DF"),
+        "\u05D9\u05E9\u05D9" to setOf("\u05E9\u05D9\u05E9\u05D9", "\u05D5\u05E9\u05D9\u05E9\u05D9", "\u05E9\u05DC\u05D9\u05E9\u05D9"),
+        "\u05DE\u05EA\u05DF" to setOf("\u05D1\u05DE\u05EA\u05DF"),
+        "\u05E0\u05EA\u05D9" to setOf("\u05E9\u05E0\u05EA\u05D9", "\u05D5\u05E9\u05E0\u05EA\u05D9"),
+        "\u05E1\u05EA\u05D9\u05D5" to setOf("\u05D4\u05E1\u05EA\u05D9\u05D5", "\u05D5\u05D4\u05E1\u05EA\u05D9\u05D5", "\u05D1\u05E1\u05EA\u05D9\u05D5"),
+        "\u05E2\u05D5\u05DE\u05E8" to setOf("\u05D4\u05E2\u05D5\u05DE\u05E8", "\u05D1\u05E2\u05D5\u05DE\u05E8"),
+        "\u05E4\u05E8\u05D9" to setOf("\u05DB\u05E4\u05E8\u05D9", "\u05D5\u05DB\u05E4\u05E8\u05D9"),
+        "\u05E6\u05D9\u05D5\u05DF" to setOf("\u05DC\u05E6\u05D9\u05D5\u05DF", "\u05D4\u05E6\u05D9\u05D5\u05DF", "\u05D5\u05D4\u05E6\u05D9\u05D5\u05DF"),
+        "\u05E6\u05D9\u05DC\u05D4" to setOf("\u05D4\u05E6\u05D9\u05DC\u05D4", "\u05D5\u05D4\u05E6\u05D9\u05DC\u05D4", "\u05DE\u05E6\u05D9\u05DC\u05D4"),
+        "\u05E7\u05E8\u05DF" to setOf("\u05E9\u05E7\u05E8\u05DF", "\u05D5\u05E9\u05E7\u05E8\u05DF", "\u05D4\u05E7\u05E8\u05DF", "\u05D5\u05D4\u05E7\u05E8\u05DF"),
+        "\u05E8\u05DF" to setOf("\u05DE\u05E8\u05DF", "\u05E9\u05DE\u05E8\u05DF"),
+        "\u05E8\u05DD" to setOf("\u05DB\u05E8\u05DD", "\u05D5\u05DB\u05E8\u05DD", "\u05D1\u05E8\u05DD"),
+        "\u05E8\u05E4\u05D9" to setOf("\u05DE\u05E8\u05E4\u05D9"),
+        "\u05E8\u05E2\u05E0\u05DF" to setOf("\u05DC\u05E8\u05E2\u05E0\u05DF", "\u05DE\u05E8\u05E2\u05E0\u05DF", "\u05D5\u05DE\u05E8\u05E2\u05E0\u05DF"),
+        "\u05E9\u05E8\u05D5\u05DF" to setOf("\u05D4\u05E9\u05E8\u05D5\u05DF", "\u05DB\u05E9\u05E8\u05D5\u05DF", "\u05D5\u05DB\u05E9\u05E8\u05D5\u05DF"),
+        "\u05EA\u05DE\u05D9" to setOf("\u05DB\u05EA\u05DE\u05D9", "\u05D5\u05DB\u05EA\u05DE\u05D9"),
+        "\u05D1\u05E8\u05DB\u05D4" to setOf("\u05D4\u05D1\u05E8\u05DB\u05D4", "\u05D5\u05D4\u05D1\u05E8\u05DB\u05D4", "\u05D1\u05D1\u05E8\u05DB\u05D4", "\u05D5\u05D1\u05D1\u05E8\u05DB\u05D4"),
+        "\u05DC\u05D9\u05DC\u05D9" to setOf("\u05E9\u05DC\u05D9\u05DC\u05D9", "\u05D5\u05E9\u05DC\u05D9\u05DC\u05D9"),
+        "\u05DC\u05D9\u05D4" to setOf("\u05DB\u05DC\u05D9\u05D4", "\u05D5\u05DB\u05DC\u05D9\u05D4"),
+        "\u05DE\u05D0\u05D9" to setOf("\u05D1\u05DE\u05D0\u05D9", "\u05D5\u05D1\u05DE\u05D0\u05D9", "\u05E9\u05DE\u05D0\u05D9", "\u05D5\u05E9\u05DE\u05D0\u05D9"),
+        "\u05E0\u05D5\u05D9\u05D4" to setOf("\u05D1\u05E0\u05D5\u05D9\u05D4", "\u05D5\u05D1\u05E0\u05D5\u05D9\u05D4", "\u05E9\u05E0\u05D5\u05D9\u05D4"),
+        "\u05E0\u05D5\u05D9" to setOf("\u05D1\u05E0\u05D5\u05D9", "\u05D5\u05D1\u05E0\u05D5\u05D9", "\u05DE\u05E0\u05D5\u05D9", "\u05D5\u05DE\u05E0\u05D5\u05D9", "\u05E9\u05E0\u05D5\u05D9"),
+        "\u05E0\u05D5\u05E8\u05D4" to setOf("\u05DE\u05E0\u05D5\u05E8\u05D4", "\u05D5\u05DE\u05E0\u05D5\u05E8\u05D4"),
+        "\u05E2\u05D5\u05D6" to setOf("\u05DE\u05E2\u05D5\u05D6"),
+        "\u05E2\u05D9\u05D3\u05D5" to setOf("\u05D4\u05E2\u05D9\u05D3\u05D5", "\u05D5\u05D4\u05E2\u05D9\u05D3\u05D5"),
+        "\u05E2\u05D9\u05D3\u05DF" to setOf("\u05D4\u05E2\u05D9\u05D3\u05DF", "\u05D1\u05E2\u05D9\u05D3\u05DF"),
+        "\u05E6\u05D5\u05E8" to setOf("\u05DE\u05E6\u05D5\u05E8", "\u05D5\u05DE\u05E6\u05D5\u05E8"),
+        "\u05E7\u05D9\u05DD" to setOf("\u05D4\u05E7\u05D9\u05DD", "\u05D5\u05D4\u05E7\u05D9\u05DD", "\u05E9\u05D4\u05E7\u05D9\u05DD", "\u05DC\u05D4\u05E7\u05D9\u05DD", "\u05DE\u05E7\u05D9\u05DD", "\u05D5\u05DE\u05E7\u05D9\u05DD", "\u05E9\u05E7\u05D9\u05DD"),
+        "\u05DE\u05DC\u05DB\u05D4" to setOf("\u05DE\u05DE\u05DC\u05DB\u05D4", "\u05D5\u05DE\u05DE\u05DC\u05DB\u05D4", "\u05D4\u05DE\u05DC\u05DB\u05D4", "\u05D5\u05D4\u05DE\u05DC\u05DB\u05D4"),
+        "\u05D0\u05D5\u05E8\u05D4" to setOf("\u05D5\u05DC\u05DB\u05D0\u05D5\u05E8\u05D4"),
+        "\u05D0\u05DE\u05D9\u05EA\u05D9" to setOf("\u05D4\u05D0\u05DE\u05D9\u05EA\u05D9", "\u05D5\u05D4\u05D0\u05DE\u05D9\u05EA\u05D9"),
+        "\u05D1\u05DC\u05D4" to setOf("\u05DE\u05D1\u05DC\u05D4", "\u05D5\u05DE\u05D1\u05DC\u05D4"),
+        "\u05D3\u05D5\u05E8" to setOf("\u05DB\u05D3\u05D5\u05E8", "\u05D5\u05DB\u05D3\u05D5\u05E8", "\u05D4\u05D3\u05D5\u05E8", "\u05D5\u05D4\u05D3\u05D5\u05E8"),
+        "\u05D3\u05D5\u05E8\u05D9" to setOf("\u05DB\u05D3\u05D5\u05E8\u05D9", "\u05D5\u05DB\u05D3\u05D5\u05E8\u05D9"),
+        "\u05D4\u05D2\u05E8" to setOf("\u05DE\u05D4\u05D2\u05E8", "\u05D5\u05DE\u05D4\u05D2\u05E8"),
+        "\u05D4\u05DC\u05DF" to setOf("\u05DC\u05D4\u05DC\u05DF", "\u05D5\u05DC\u05D4\u05DC\u05DF", "\u05E9\u05DC\u05D4\u05DC\u05DF"),
+        "\u05D5\u05E8\u05D3\u05D4" to setOf("\u05D4\u05D5\u05E8\u05D3\u05D4", "\u05D5\u05D4\u05D5\u05E8\u05D3\u05D4", "\u05DC\u05D4\u05D5\u05E8\u05D3\u05D4"),
+        "\u05D9\u05E2\u05E8\u05D4" to setOf("\u05E9\u05D9\u05E2\u05E8\u05D4", "\u05D5\u05E9\u05D9\u05E2\u05E8\u05D4"),
+        "\u05DC\u05D1" to setOf("\u05DB\u05DC\u05D1", "\u05D5\u05DB\u05DC\u05D1", "\u05E9\u05DC\u05D1", "\u05D5\u05E9\u05DC\u05D1"),
+        "\u05E1\u05D5\u05E4\u05D9" to setOf("\u05D4\u05E1\u05D5\u05E4\u05D9", "\u05D5\u05D4\u05E1\u05D5\u05E4\u05D9", "\u05D1\u05E1\u05D5\u05E4\u05D9"),
+        "\u05E9\u05D0\u05D5\u05DC" to setOf("\u05DC\u05E9\u05D0\u05D5\u05DC", "\u05D5\u05DC\u05E9\u05D0\u05D5\u05DC"),
+        "\u05E9\u05D5\u05DF" to setOf("\u05DC\u05E9\u05D5\u05DF", "\u05D5\u05DC\u05E9\u05D5\u05DF", "\u05E9\u05E9\u05D5\u05DF", "\u05E9\u05DE\u05E9\u05D5\u05DF"),
+        "\u05E8\u05E0\u05D9" to setOf("\u05E9\u05DE\u05E8\u05E0\u05D9"),
+        "\u05EA\u05E8\u05E6\u05D4" to setOf("\u05E9\u05EA\u05E8\u05E6\u05D4", "\u05D5\u05E9\u05EA\u05E8\u05E6\u05D4"),
+        "\u05E2\u05DC\u05D9" to setOf("\u05D1\u05E2\u05DC\u05D9", "\u05D5\u05D1\u05E2\u05DC\u05D9", "\u05E9\u05D1\u05E2\u05DC\u05D9"),
+        "\u05D7\u05E1\u05DF" to setOf("\u05DE\u05D7\u05E1\u05DF", "\u05D5\u05DE\u05D7\u05E1\u05DF"),
+        "\u05E7\u05E8\u05D9\u05DF" to setOf("\u05DC\u05D4\u05E7\u05E8\u05D9\u05DF", "\u05DE\u05E7\u05E8\u05D9\u05DF"),
         // Arabic names hiding in everyday words: "actual" (so Ali), "at the
         // age of" (with Omar), "with hope", "in good (faith)"; and names that
         // start with the article's letters: "to despair" (Elias), "for the
         // important" (Ilham).
         "علي" to setOf("فعلي"),
         "عمر" to setOf("بعمر"),
-        "امل" to setOf("بامل"),
+        "امل" to setOf("بامل", "كامل", "وكامل"),
         "حسن" to setOf("بحسن"),
         "الياس" to setOf("للياس"),
         "الهام" to setOf("للهام"),
+        // "Generous" (so Reem), "we have" (Dina), India (Hind), "her
+        // mouth" (Maha).
+        "ريم" to setOf("كريم", "وكريم"),
+        "دينا" to setOf("لدينا", "ولدينا", "فلدينا"),
+        "هند" to setOf("الهند", "والهند", "بالهند", "للهند"),
+        "مها" to setOf("فمها"),
         // Russian and Ukrainian names whose case forms spell a common word:
         // "hello" on the phone (Alla), "when" (Kolya), "ago" and "that's why"
         // (Toma), "cute" and "dear" (Mila), "on the left" (Lev).
@@ -677,6 +779,21 @@ object HebrewText {
         "тома" to setOf("тому"),
         "мила" to setOf("мило", "милой"),
         "лев" to setOf("левом"),
+        // "Need" (Nadya), "any" (Lyuba), "bones" (Kostya), "that's why"
+        // (Tom), "data" (Dana), "people" (Lyuda), "has" (Maya).
+        "надя" to setOf("надо"),
+        "люба" to setOf("любой"),
+        "костя" to setOf("костей"),
+        "том" to setOf("тому"),
+        "дана" to setOf("дано", "дані"),
+        "женя" to setOf("жена", "жены", "жену", "женой"),
+        "люда" to setOf("люди", "людей"),
+        "леся" to setOf("леса", "лесу"),
+        "нина" to setOf("нині"),
+        "мая" to setOf("має", "маю"),
+        "рада" to setOf("ради"),
+        "ната" to setOf("нато"),
+        "аня" to setOf("ані"),
     )
 
     /**
@@ -709,6 +826,8 @@ object HebrewText {
         val markerIndex = (1 until scalars.size).firstOrNull { scalars[it] in diminutiveMarkers } ?: return emptyList()
         val core = normalize(String(scalars, 0, markerIndex))
         val ending = normalize(String(scalars, markerIndex + 1, scalars.size - markerIndex - 1))
+        // "Don't" is no Don and "can't" no Can: that ending is never a nickname's.
+        if (ending == "t" && core.endsWith("n")) return emptyList()
         val coreGraphemes = graphemesOf(core)
         if (ending != "ה" || coreGraphemes.size <= 2 || coreGraphemes.last() != "ל") return listOf(core)
         return listOf(core, normalize(coreGraphemes.dropLast(1).joinToString("")))
@@ -835,6 +954,7 @@ object HebrewText {
      */
     internal val wordsThatNeverEndAName: Set<String> = setOf(
         "לי", "לו", "לה", "לך", "לנו", "לכם", "להם", "של", "את", "עם", "על", "אל", "כי", "גם", "זה", "זו", "לא",
+        "\u05DE\u05D4", "\u05DE\u05D9", "\u05DB\u05DC",
     )
 
     /**
@@ -956,6 +1076,8 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
     private inner class CaptionWord(val raw: String) {
         val normalized = HebrewText.normalizeCaptionWord(raw)
         val trimmed = trimmingEdgePunctuation(raw)
+        val endsSentence = raw.lastOrNull { it !in "\"'”’»›)]}\u05F3\u05F4" }
+            ?.let { it in ".!?\u2026" } == true
         private val readings = HashMap<String, Reading>(2)
 
         fun readFor(phrase: String, plan: Plan): Reading = readings.getOrPut(phrase) { Reading(this, plan) }
@@ -978,7 +1100,10 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
             else -> HebrewText.isNameCaseForm(normalized, plan.words[0]) || HebrewText.isLatinNameWithS(normalized, plan.words[0], captionLanguage)
         }
 
-        val startsPhrase: Boolean = !plan.isHan && HebrewText.stripAttachedPrefixOrVariant(raw, normalized, plan.words[0])
+        val startsPhrase: Boolean = !plan.isHan && (
+            HebrewText.stripAttachedPrefixOrVariant(raw, normalized, plan.words[0]) ||
+                HebrewText.startsSavedPhrase(normalized, plan.words[0], single = plan.words.size == 1)
+            )
 
         val isJoinedPair: Boolean =
             !plan.isHan && plan.words.size == 2 && HebrewText.stripAttachedPrefix(HebrewText.foldingFinalLetters(normalized), plan.joined)
@@ -1154,7 +1279,7 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
                     if (word.normalized.isEmpty() || next.normalized.isEmpty()) continue
                     if (word.normalized in HebrewText.wordsThatTakeNoName) continue
                     if (next.normalized in HebrewText.wordsThatNeverEndAName) continue
-                    if (!word.gluesWith(next)) continue
+                    if (caption[index].endsSentence || !word.gluesWith(next)) continue
                     val matchedText = caption[index].trimmed + " " + caption[index + 1].trimmed
                     unordered.add(KeywordMatch(alert.id, phrase, matchedText, index) to sequence)
                     sequence += 1

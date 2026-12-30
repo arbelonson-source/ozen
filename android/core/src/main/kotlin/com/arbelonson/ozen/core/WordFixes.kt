@@ -5,6 +5,7 @@ data class WordFix(val heard: String, val written: String)
 object WordFixes {
     const val MAXIMUM_FIXES = 100
     const val MAXIMUM_LENGTH = 40
+    private const val MAXIMUM_UTF16_UNITS = MAXIMUM_LENGTH * 8
     private const val MAXIMUM_WORDS = 4
     private const val PREFIX_LETTERS = "והבלמשכ"
     private const val MINIMUM_PREFIXED_LETTERS = 3
@@ -374,7 +375,10 @@ object WordFixes {
             if (word.letters[n - 1].toChar() !in PREFIX_LETTERS) return null
             if (word.key.length - n != heard.length || !word.key.regionMatches(n, heard, 0, heard.length)) continue
             // A short name hides in everyday words ("full" holds Lea), also behind a prefix of their own ("when full").
-            return if ((0 until n).any { word.key.substring(it) in everyday }) null else word.at[n]
+            if ((0 until n).any { word.key.substring(it) in everyday } &&
+                !HebrewText.startsSavedPhrase(word.key, heard, single = lone)
+            ) return null
+            return word.at[n]
         }
         return null
     }
@@ -492,12 +496,27 @@ object WordFixes {
         else -> index..index
     }
 
+    // Count whole letters, including their vowel signs. Bound the work and stored
+    // text even for one letter with thousands of marks. Look one code point
+    // past the bound so a cut in the middle of a letter never looks complete.
+    private fun clipped(text: String): String {
+        if (text.length <= MAXIMUM_LENGTH) return text
+        val letters = Graphemes.of(text.take(MAXIMUM_UTF16_UNITS + 2))
+        val end = letters.start(minOf(MAXIMUM_LENGTH, letters.count))
+        return if (end <= MAXIMUM_UTF16_UNITS) text.take(end).trimEnd() else ""
+    }
+
+    fun tooLong(vararg fields: String): Boolean = fields.any {
+        val text = it.trim()
+        text.length > MAXIMUM_UTF16_UNITS || clipped(text).length < text.length
+    }
+
     fun normalized(fixes: List<WordFix>): List<WordFix> {
         val seen = HashSet<String>()
         val out = ArrayList<WordFix>()
         for (fix in fixes) {
-            val heard = fix.heard.trim().replace(Regex("\\s+"), " ").take(MAXIMUM_LENGTH).trim()
-            val written = fix.written.trim().take(MAXIMUM_LENGTH).trim()
+            val heard = clipped(fix.heard.trim().replace(Regex("\\s+"), " "))
+            val written = clipped(fix.written.trim())
             if (heard.isEmpty() || written.isEmpty() || caseKeyOf(heard) == caseKeyOf(written)) continue
             val parts = words(heard)
             if (parts.isEmpty() || parts.size > MAXIMUM_WORDS || parts.any { it.key.isEmpty() }) continue
@@ -511,7 +530,7 @@ object WordFixes {
 
     /** Whether [fix] can go into [fixes]: a valid fix, and room for it unless it replaces the one with the same heard words. */
     fun canAdd(fix: WordFix, fixes: List<WordFix>): Boolean {
-        if (listOf(fix.heard, fix.written).any { it.trim().length > MAXIMUM_LENGTH }) return false
+        if (tooLong(fix.heard, fix.written)) return false
         val one = normalized(listOf(fix)).firstOrNull() ?: return false
         return fixes.size < MAXIMUM_FIXES || fixes.any { keyOf(it.heard) == keyOf(one.heard) }
     }
@@ -526,7 +545,7 @@ object WordFixes {
         val written = fix.written.trim()
         return when {
             heard.isEmpty() || written.isEmpty() -> Refusal.Missing
-            heard.length > MAXIMUM_LENGTH || written.length > MAXIMUM_LENGTH -> Refusal.TooLong
+            tooLong(heard, written) -> Refusal.TooLong
             caseKeyOf(heard.replace(Regex("\\s+"), " ")) == caseKeyOf(written) -> Refusal.SameWord
             normalized(listOf(fix)).isEmpty() -> Refusal.HeardWords
             else -> Refusal.Full

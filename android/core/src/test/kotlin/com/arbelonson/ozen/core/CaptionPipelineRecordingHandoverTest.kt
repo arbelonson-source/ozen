@@ -27,6 +27,49 @@ private suspend fun CaptionPipeline.giveBack(handover: CaptionsHandover) {
 
 class CaptionPipelineRecordingHandoverTest {
     @Test
+    fun `two caption requests during a file transcription load nothing until it ends and then start once`() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, audio, _) = makePipeline(engines = mapOf(TranscriptionEngineKind.WhisperKit to engine))
+        pipeline.beginRecordingTranscription()
+
+        pipeline.start(AppSettings.default)
+        val latest = AppSettings.default.apply { languageCode = "fr" }
+        pipeline.start(latest)
+        latest.languageCode = "de"
+        testScheduler.runCurrent()
+        assertEquals(PipelinePhase.Idle, pipeline.phase)
+        assertEquals(0, engine.prepareCount)
+        assertFalse("startCapture" in audio.calls)
+
+        pipeline.endRecordingTranscription()
+        assertTrue(eventually { pipeline.phase == PipelinePhase.Listening })
+        assertEquals("fr", pipeline.activeSettings?.languageCode)
+        assertEquals(1, engine.prepareCount)
+        assertEquals(1, audio.calls.count { it == "startCapture" })
+    }
+
+    @Test
+    fun `a stop during the file or just after it ends cancels the queued start`() = runTest {
+        for (fileDone in listOf(false, true)) {
+            val engine = FakeEngine()
+            val (pipeline, audio, _) = makePipeline(engines = mapOf(TranscriptionEngineKind.WhisperKit to engine))
+            pipeline.beginRecordingTranscription()
+            pipeline.start(AppSettings.default)
+            if (fileDone) {
+                pipeline.endRecordingTranscription()
+                pipeline.stop()
+            } else {
+                pipeline.stopFromNotification()
+                pipeline.endRecordingTranscription()
+            }
+            testScheduler.runCurrent()
+            assertEquals(PipelinePhase.Idle, pipeline.phase)
+            assertEquals(0, engine.prepareCount)
+            assertFalse("startCapture" in audio.calls)
+        }
+    }
+
+    @Test
     fun `a start still loading keeps sound alerts on during the recording and starts again after it`() = runTest {
         val engine = FakeEngine()
         val gate = PrepareGate()

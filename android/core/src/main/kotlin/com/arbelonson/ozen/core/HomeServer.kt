@@ -7,6 +7,7 @@ import java.net.URLDecoder
 import java.text.BreakIterator
 import java.util.Locale
 import java.util.TreeMap
+import kotlin.math.roundToInt
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -716,6 +717,7 @@ sealed class HomeServerMessage {
         val isFinal: Boolean,
         val confidence: Float?,
         val segments: List<WhisperSegmentSummary>?,
+        val endSample: Int? = null,
     ) : HomeServerMessage()
 
     companion object {
@@ -736,7 +738,9 @@ sealed class HomeServerMessage {
                     val utterance = integer(root["utterance"]) ?: return null
                     val said = text(root["text"]) ?: return null
                     val isFinal = boolean(root["final"]) ?: return null
-                    Text(utterance, said, isFinal, number(root["confidence"])?.toFloat(), segments(root["segments"]))
+                    val end = number(root["end_s"])?.times(RecognitionRequestPolicy.SAMPLE_RATE)
+                        ?.takeIf { it.isFinite() && it in 1.0..Int.MAX_VALUE.toDouble() }?.roundToInt()
+                    Text(utterance, said, isFinal, number(root["confidence"])?.toFloat(), segments(root["segments"]), end)
                 }
                 else -> null
             }

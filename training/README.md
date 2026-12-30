@@ -3,7 +3,7 @@
 These scripts teach ivrit.ai's Whisper large-v3-turbo to hear across a room.
 Only the encoder (the listening half) learns. The decoder (the writing
 half, which holds punctuation, names and style) stays frozen. The main README's
-[Training section](../README.md#training-a-model-that-hears-across-the-room)
+[Training section](../docs/training.md)
 has the why and the current status.
 
 | Script | What it does |

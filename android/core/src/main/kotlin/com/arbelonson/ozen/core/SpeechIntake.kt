@@ -6,7 +6,7 @@ class SpeechIntake(private val detector: EnergyVoiceDetector = EnergyVoiceDetect
     private val lock = Any()
     private var samples = FloatArray(0)
     private var size = 0
-    private var speechStarts = ArrayList<Int>()
+    private var speechChunks = ArrayList<IntRange>()
     private var lastSpeechEnd: Int? = null
     private var finished = false
 
@@ -16,7 +16,7 @@ class SpeechIntake(private val detector: EnergyVoiceDetector = EnergyVoiceDetect
             chunk.copyInto(samples, size)
             size += chunk.size
             if (detector.isSpeech(chunk)) {
-                speechStarts.add(size - chunk.size)
+                speechChunks.add(size - chunk.size until size)
                 lastSpeechEnd = size
             }
         }
@@ -27,7 +27,7 @@ class SpeechIntake(private val detector: EnergyVoiceDetector = EnergyVoiceDetect
     }
 
     fun status(): Status = synchronized(lock) {
-        Status(size, speechStarts.firstOrNull(), lastSpeechEnd, finished)
+        Status(size, speechChunks.firstOrNull()?.first, lastSpeechEnd, finished)
     }
 
     fun copySamples(upTo: Int): FloatArray = synchronized(lock) {
@@ -39,7 +39,10 @@ class SpeechIntake(private val detector: EnergyVoiceDetector = EnergyVoiceDetect
             val dropped = minOf(maxOf(prefix, 0), size)
             samples.copyInto(samples, 0, dropped, size)
             size -= dropped
-            speechStarts = ArrayList(speechStarts.filter { it >= dropped }.map { it - dropped })
+            // A cut can leave private speech before the next whole chunk.
+            speechChunks = speechChunks.mapNotNullTo(ArrayList()) {
+                if (it.last < dropped) null else maxOf(0, it.first - dropped)..(it.last - dropped)
+            }
             lastSpeechEnd = lastSpeechEnd?.let { end -> if (end > dropped) end - dropped else null }
         }
     }

@@ -177,7 +177,9 @@ data class SavedLine(
         ): SavedLine {
             val segment = line.segment
             val language = line.languageCode(languageCode)
-            val time = clockTime(segment.startTimestamp, ownZone(line.utcOffsetSeconds, zone, line.timeZoneId))
+            val time = line.recordingPosition?.let(TranscriptFormats::clock)
+                ?: clockTime(segment.startTimestamp, ownZone(line.utcOffsetSeconds, zone, line.timeZoneId))
+            val spokenTime = line.recordingPosition?.let { ConversationStats.spokenDuration(it) } ?: time
             val speaker = segment.speakerName?.takeUnless { it.isBlank() || TranscriptSessionSummary.isGenericLabel(it) }
             val unsure = markUncertain && line.isUncertain
             return SavedLine(
@@ -185,7 +187,7 @@ data class SavedLine(
                 time = time,
                 speaker = speaker,
                 text = CaptionLayout.displayText(segment.text, language),
-                spoken = SavedLineSpeech.label(segment.copy(speakerName = speaker, isStarred = false), time, uncertain = unsure),
+                spoken = SavedLineSpeech.label(segment.copy(speakerName = speaker, isStarred = false), spokenTime, uncertain = unsure),
                 starred = true,
                 unsure = unsure,
                 copied = CaptionLayout.copiedText(segment.text),
@@ -273,10 +275,15 @@ object HistoryTexts {
         else -> ConversationStats.oldConversationsDeletedText(count)
     }
 
+    fun separateClipsNote(): String = tr(
+        "אפשר למחוק בנפרד קטעי קול שנשמרו בסימון בעיה דרך הגדרות ← אבחון.",
+        "You can delete sound clips from marked problems separately in Settings → Diagnostics.",
+    )
+
     /** Said before Delete all: it takes the conversations the footer promises to keep, and can't be undone. */
     fun deleteAllMessage(): String = tr(
-        "כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. אי אפשר לבטל את זה.",
-        "Every saved conversation is deleted, including those with a starred line or a name, and the current one. This can’t be undone.",
+        "כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. גם קטעי קול ושורות כתוביות שנשמרו בסימון בעיה יימחקו. אי אפשר לבטל את זה.",
+        "This deletes every saved conversation, including those with a starred line or a name, and the current one. It also deletes sound clips and caption lines from marked problems. This can’t be undone.",
     )
 
     /**

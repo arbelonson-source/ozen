@@ -4,6 +4,7 @@ import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioInputDescriptor
 import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.ClockFormat
+import com.arbelonson.ozen.core.DroppedLines
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.PipelinePhase
@@ -187,6 +188,7 @@ object DiagnosticsReport {
             "memory: used ${ByteSize.text(facts.memoryInUseBytes)} left ${facts.memoryAvailableBytes?.let(ByteSize::text) ?: "-"} phone ${facts.memoryTotalBytes?.let(ByteSize::text) ?: "-"}",
             "built-in recognition: ${facts.builtInRecognition}",
             "device: ${facts.device} app ${facts.appVersion}",
+            "finished lines dropped, by reason: ${DroppedLines.shared.summary}",
         )
         val exits = if (facts.recentExits.isEmpty()) emptyList() else listOf("recent app exits (newest first):") + facts.recentExits
         val journal = listOf("journal, previous runs included (oldest first):") + facts.journal.ifEmpty { listOf("-") }
@@ -240,14 +242,14 @@ object DiagnosticsReport {
 
     /**
      * Android's thermal status in the iPhone's words: its "fair" is
-     * Android's light, "serious" moderate to severe, and "critical"
+     * Android's light and moderate, "serious" severe, and "critical"
      * everything past that.
      */
     fun temperature(status: Int?): String = when (status) {
         null -> "—"
         0 -> tr("רגיל", "Normal")
-        1 -> tr("מתחמם", "Warm")
-        2, 3 -> tr("חם · הכתוביות מאטות", "Hot · captions are slowing down")
+        1, 2 -> tr("מתחמם", "Warm")
+        3 -> tr("חם · הכתוביות מאטות", "Hot · captions are slowing down")
         4, 5, 6 -> tr("חם מאוד · הכתוביות מאטות מאוד", "Very hot · captions are slowing a lot")
         else -> tr("לא ידוע", "Unknown")
     }

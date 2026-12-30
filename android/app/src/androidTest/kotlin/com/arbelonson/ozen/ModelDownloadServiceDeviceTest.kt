@@ -103,6 +103,11 @@ class ModelDownloadServiceDeviceTest {
             it.phoneSpeed = before.phoneSpeed
             it.whisperModelVariant = before.whisperModelVariant
         }
+        // The CPU lock can be released before the service stops. A new
+        // download would reuse it and skip the first notification.
+        compose.waitUntil("the previous download service stayed up", 10_000) {
+            !ModelDownloadService.running && shown() == null && !runningInTheForeground()
+        }
     }
 
     private fun shown(): Notification? =

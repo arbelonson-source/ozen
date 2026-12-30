@@ -34,7 +34,6 @@ struct SettingsView: View {
     /// screen is off" switch can't do anything until they're allowed.
     @State private var notificationsBlocked = false
     @State private var notificationReach: NotificationReach?
-    @State private var testNotificationSent = false
     /// iOS has Live Activities for Ozen switched off, so the lock screen
     /// captions switch can't show anything until they're allowed.
     @State private var lockScreenBlocked = false
@@ -71,7 +70,7 @@ struct SettingsView: View {
     @State private var confirmingWalkthrough = false
     @State private var homeServerCodeSaveFailed = false
     @State private var homeServerAddressNotKept = false
-    @State private var addressNotKeptAlert = false
+    @State private var entriesNotKeptAlert = false
     @State private var keyAlsoNotKept = false
     @FocusState private var editingField: EntryField?
     @AccessibilityFocusState private var savedFieldFocus: EntryField?
@@ -160,7 +159,7 @@ struct SettingsView: View {
             .headerProminence(.increased)
             .accessibilityIdentifier("settingsScreen")
             .asksBeforeSwitchingModel($pendingBetterModel, viewModel: viewModel)
-            .alert(SavingTroubleNotice.title, isPresented: $addressNotKeptAlert) {
+            .alert(SavingTroubleNotice.title, isPresented: $entriesNotKeptAlert) {
                 Button(tr("נסו שוב", "Try again")) {
                     if keyAlsoNotKept {
                         closingAfterCloudConsent = true
@@ -171,8 +170,7 @@ struct SettingsView: View {
                 }
                 Button(tr("לסגור בכל זאת", "Close anyway")) { dismiss() }
             } message: {
-                let address = tr("הכתובת של המחשב בבית לא נשמרה בטלפון, ותיעלם אחרי הפעלה מחדש.", "The home computer’s address wasn’t kept on the phone, and will be lost after a restart.")
-                Text(keyAlsoNotKept ? address + " " + tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again.") : address)
+                Text(entriesNotKeptMessage)
             }
             // On the Form, not the key field: asked by Close with the
             // field scrolled away, the question never appeared.
@@ -210,12 +208,7 @@ struct SettingsView: View {
         NavigationStack {
             settingsForm
             .onAppear { isOnScreen = true }
-            .onDisappear {
-                isOnScreen = false
-                saveUnsavedEntries()
-            }
-            // Swiped down, a pasted key was dropped as well; Close asks.
-            .interactiveDismissDisabled(hasUnsavedCloudKey)
+            .onDisappear { isOnScreen = false }
             .navigationTitle(tr("הגדרות", "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -226,8 +219,8 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showingEnrollment) {
                 SpeakerEnrollmentView(viewModel: viewModel)
+                    .alertOverlay(for: viewModel)
                     .pageSized()
-                    .readingDirection(of: viewModel.uiLanguage)
             }
             .fileImporter(isPresented: $showingRecordingImporter, allowedContentTypes: [.audio], allowsMultipleSelection: true) { picked in
                 guard case .success(let urls) = picked, !urls.isEmpty else { return }
@@ -280,7 +273,7 @@ struct SettingsView: View {
                     mergeQuestion = nil
                 }
             } message: {
-                Text(SavedPersonMerge.question(mergingInto: mergeQuestion?.target ?? "").message)
+                Text(speakerMergeExplanation)
             }
             .confirmationDialog(
                 tr("למחוק את %1 מהדוברים השמורים?", "Delete %1 from saved speakers?", args: ["\(pendingSpeakerRemoval ?? "")"]),
@@ -314,6 +307,11 @@ struct SettingsView: View {
             } message: { question in
                 Text(question.text)
             }
+        }
+        // A pushed guide hides the form while the person is still entering the code.
+        .interactiveDismissDisabled(hasUnsavedCloudKey || hasPendingHomeEntries)
+        .onDisappear {
+            if !saveUnsavedEntries() { Announcement.post(entriesNotKeptMessage) }
         }
     }
 
@@ -369,15 +367,15 @@ struct SettingsView: View {
         case .whisperKit:
             return hebrew
                 ? tr("מודל בקוד פתוח שפועל בטלפון עצמו. עברית טובה, ואפשר לבחור את גודל המודל.", "An open-source model that runs on the phone. Good Hebrew, and you can choose the model size.")
-                : tr("מודל בקוד פתוח שפועל בטלפון עצמו. דיוק טוב, ואפשר לבחור את גודל המודל.", "An open-source model that runs on the phone. Good accuracy, and you can choose the model size.")
+                : tr("מודל בקוד פתוח שפועל בטלפון. אפשר לבחור את גודל המודל. הדיוק תלוי במודל ובשפה.", "An open-source model runs on the phone. You can choose its size. Accuracy varies by model and language.")
         case .appleSpeech:
             return hebrew
                 ? tr("מובנה ב־iOS. מהיר מאוד, אבל זיהוי עברית בתוך המכשיר לא זמין בכל הגרסאות.", "Built into iOS. Very fast, but on-device Hebrew isn’t available in every version.")
                 : tr("מובנה ב־iOS. מהיר מאוד, אבל זיהוי של השפה שלכם בתוך המכשיר לא זמין בכל הגרסאות.", "Built into iOS. Very fast, but on-device support for your language isn’t available in every version.")
         case .cloud:
             return hebrew
-                ? tr("מודל שפועל באינטרנט, לטלפון שאיטי מדי בשביל המודל הפנימי. בעברית הוא טועה יותר מהמודל שבטלפון. דרושים חיבור לאינטרנט ומפתח של שירות ענן.", "A model online, for a phone too slow for the one inside it. It gets more Hebrew wrong than the phone’s own model. Needs internet and a key for a cloud service.")
-                : tr("מודל שפועל באינטרנט, לטלפון שאיטי מדי בשביל המודל הפנימי. הוא טועה יותר מהמודל שבטלפון. דרושים חיבור לאינטרנט ומפתח של שירות ענן.", "A model online, for a phone too slow for the one inside it. It gets more words wrong than the phone’s own model. Needs internet and a key for a cloud service.")
+                ? tr("רק לאחר אישור נשלח הקול לשירות הענן שתבחרו. בעברית ייתכנו יותר טעויות מאשר במודל שבטלפון. דרושים חיבור לאינטרנט ומפתח לשירות.", "With your permission, audio is sent to the cloud service you choose. Hebrew captions may be less accurate than on the phone. Requires internet access and a service key.")
+                : tr("רק לאחר אישור נשלח הקול לשירות הענן שתבחרו. הדיוק תלוי בשפה ובשירות. דרושים חיבור לאינטרנט ומפתח לשירות.", "With your permission, audio is sent to the cloud service you choose. Accuracy varies by language and service. Requires internet access and a service key.")
         case .homeServer:
             return hebrew
                 ? tr("מחשב של המשפחה עם כרטיס מסך כותב את הכתוביות: אותו מודל עברית, מהר בהרבה, והטלפון לא מתחמם. כשאין אליו חיבור, הטלפון ממשיך לבד אם יש בו גיבוי.", "A family computer with a graphics card writes the captions: the same Hebrew model, much faster, and the phone stays cool. When it can’t be reached, the phone carries on by itself if it has the backup.")
@@ -675,6 +673,7 @@ struct SettingsView: View {
             let codeFieldName = hasHomeServerCode ? tr("קוד חדש במקום השמור", "New code instead of the saved one") : tr("קוד הצימוד מהמחשב", "The pairing code from the computer")
             SecureField(codeFieldName, text: $homeServerCodeDraft)
                 .accessibilityLabel(codeFieldName)
+                .accessibilityIdentifier("homeServerCodeField")
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onSubmit(saveHomeServerCodeAndSay)
@@ -866,9 +865,22 @@ struct SettingsView: View {
         }
     }
 
+    private var hasPendingHomeEntries: Bool {
+        homeServerAddressNotKept || !homeServerCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || HomeServer.unsavedAddress(draft: homeServerAddressDraft, saved: viewModel.settings.homeServerAddress) != nil
+    }
+
+    private var entriesNotKeptMessage: String {
+        let address = tr("הכתובת של המחשב בבית לא נשמרה בטלפון, ותיעלם אחרי הפעלה מחדש.", "The home computer’s address wasn’t kept on the phone, and will be lost after a restart.")
+        var reasons: [String] = []
+        if homeServerAddressNotKept { reasons.append(address) }
+        if homeServerCodeSaveFailed { reasons.append(Self.homeServerCodeNotSavedText()) }
+        if keyAlsoNotKept { reasons.append(tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again.")) }
+        return reasons.joined(separator: " ")
+    }
+
     /// Typed but never saved with Return or the button: kept as Settings
     /// closes instead of silently dropped.
-    @discardableResult
     private func saveUnsavedEntries() -> Bool {
         let address = HomeServer.unsavedAddress(draft: homeServerAddressDraft, saved: viewModel.settings.homeServerAddress)
         if let address {
@@ -878,9 +890,7 @@ struct SettingsView: View {
         }
         let code = homeServerCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let stored = viewModel.storeHomeServerEntries(address: address, code: code)
-        if !code.isEmpty {
-            homeServerCodeSaveFailed = stored.codeFailed
-        }
+        homeServerCodeSaveFailed = stored.codeFailed
         if stored.codeSaved {
             homeServerCodeDraft = ""
             forgetHomeServerCheck()
@@ -890,7 +900,7 @@ struct SettingsView: View {
             Task { await viewModel.restartForHomeServerEntries(stored) }
         }
         homeServerAddressNotKept = stored.addressFailed
-        return !stored.addressFailed
+        return !stored.addressFailed && !stored.codeFailed
     }
 
     private static func homeServerCodeNotSavedText() -> String {
@@ -970,7 +980,7 @@ struct SettingsView: View {
     }
 
     private var hasUnsavedCloudKey: Bool {
-        !cloudKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        CloudKeyCheck.cleanedKey(cloudKeyDraft) != nil
     }
 
     /// A key pasted but not saved with Return or the button can't be kept
@@ -988,13 +998,13 @@ struct SettingsView: View {
         }
     }
 
-    /// Settings closes only when the address reached the disk; otherwise an alert says so, as on Android.
+    /// Keep Settings open for a retry if either entry could not be stored.
     private func closeStoringEntries(keyKept: Bool) {
         if saveUnsavedEntries() {
             if keyKept { dismiss() }
         } else {
             keyAlsoNotKept = !keyKept
-            addressNotKeptAlert = true
+            entriesNotKeptAlert = true
         }
     }
 
@@ -1013,8 +1023,7 @@ struct SettingsView: View {
     }
 
     private func saveCloudKey() -> Bool {
-        let key = cloudKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return false }
+        guard let key = CloudKeyCheck.cleanedKey(cloudKeyDraft) else { return false }
         let saved = CloudKeyStore.save(key, for: viewModel.settings.cloudProvider)
         cloudKeySaveFailed = !saved
         guard saved else { return false }
@@ -1196,33 +1205,6 @@ struct SettingsView: View {
 
     // MARK: - Alerts
 
-    /// Sends a sample alert to the lock screen, so whoever sets the phone
-    /// up sees for themselves that alerts get through. It goes out once the
-    /// phone is locked, however long that takes (`LockScreenTest`); locking
-    /// also puts the button back, ready to try again.
-    private var testNotificationButton: some View {
-        Button {
-            Task {
-                guard await AlertNotifier.shared.requestAuthorization() else {
-                    notificationsBlocked = true
-                    return
-                }
-                AlertNotifier.shared.armLockScreenTest()
-                testNotificationSent = true
-                Announcement.post(tr("ההתראה נשלחה. נעלו את הטלפון, והיא תגיע תוך 10 שניות", "Sent. Lock the phone, and it will arrive within 10 seconds"))
-            }
-        } label: {
-            if testNotificationSent {
-                Label(tr("ההתראה נשלחה. נעלו את הטלפון, והיא תגיע תוך 10 שניות", "Sent. Lock the phone, and it will arrive within 10 seconds"), systemImage: "checkmark")
-            } else {
-                Label(tr("בדיקה שהתראה מגיעה כשהטלפון נעול", "Test that an alert arrives when the phone is locked"), systemImage: "bell.and.waves.left.and.right")
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { testNotificationSent = false }
-        }
-    }
-
     private var alertsSection: some View {
         Section {
             NavigationLink {
@@ -1270,7 +1252,7 @@ struct SettingsView: View {
                 Label(tr("התראה בטלפון כשהמסך כבוי", "Alert on phone when the screen is off"), systemImage: "iphone.radiowaves.left.and.right")
             }
             if viewModel.notifyWhenInBackground && !notificationsBlocked {
-                testNotificationButton
+                LockScreenTestButton(onDenied: { notificationsBlocked = true })
             }
             if viewModel.notifyWhenInBackground && notificationsBlocked {
                 VStack(alignment: .leading, spacing: 8) {
@@ -1280,11 +1262,12 @@ struct SettingsView: View {
                     openNotificationSettingsButton
                 }
             }
-            if viewModel.notifyWhenInBackground && !notificationsBlocked && notificationReach == .quiet {
+            if viewModel.notifyWhenInBackground, !notificationsBlocked, let notificationReach, notificationReach.limitedDelivery {
+                let warning = AwayAlertsNotice.detail(for: notificationReach)
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(NotificationReachText.quiet, systemImage: "bell.badge.slash")
+                    Label(warning, systemImage: "bell.badge.slash")
                         .foregroundStyle(.readable(.orange))
-                        .announcing(NotificationReachText.quiet, whenTurningTrue: notificationReach == .quiet, alsoWhenFirstShown: true)
+                        .announcingEachChange(of: warning, alsoWhenFirstShown: true)
                     openNotificationSettingsButton
                 }
             }
@@ -1454,39 +1437,106 @@ struct SettingsView: View {
 
     // MARK: - Speakers
 
+    private static var hideSpeakerTitle: String {
+        tr("לא להציג בכתוביות את המילים של האדם הזה", "Don't caption this person")
+    }
+
+    private var speakerMergeExplanation: String {
+        guard let mergeQuestion else { return "" }
+        return Self.speakerMergeMessage(from: mergeQuestion.profile.id, into: mergeQuestion.target, profiles: viewModel.settings.speakerProfiles)
+    }
+
+    static func speakerMergeMessage(from id: UUID, into target: String, profiles: [SpeakerProfile]) -> String {
+        let message = SavedPersonMerge.question(mergingInto: target).message
+        let speakers = SavedSpeaker.grouping(profiles)
+        guard let source = speakers.first(where: { $0.profileIDs.contains(id) }),
+              let destination = speakers.first(where: { $0.name == target }),
+              source.isHidden != destination.isHidden else { return message }
+        return message + "\n\n" + hideSpeakerTitle + " — " + tr("כבוי", "Off")
+    }
+
+    private var hiddenSpeakerNote: String {
+        tr("כשהאפשרות מופעלת, הכתוביות מתעכבות מעט בזמן זיהוי הקול. הזיהוי עלול לטעות.", "When this is on, captions wait briefly for a voice match. Ozen can mistake one voice for another.")
+    }
+
+    private func speakerRecordingNote(for speaker: SavedSpeaker) -> String? {
+        // HiddenVoiceGate requires the same print to have both the current
+        // model's dimensions and a finite, nonzero squared length.
+        for profile in viewModel.settings.speakerProfiles where profile.name == speaker.name {
+            guard viewModel.pipeline.canRecognize(profile) else { continue }
+            let squaredLength = profile.embedding.reduce(Float.zero) { $0 + $1 * $1 }
+            if squaredLength > 0 && squaredLength.isFinite { return nil }
+        }
+        if viewModel.needsNewRecording(speaker) {
+            return tr("נשמר בגרסה ישנה ולכן לא מזוהה. כדי לתקן, בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "Saved by an older version and not recognized. To fix: “Add speaker” with the same name.")
+        }
+        return tr("כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.", "To be recognized by name again, their voice needs to be recorded again.")
+    }
+
+    private func savedSpeakerRow(_ speaker: SavedSpeaker) -> some View {
+        let recordingNote = speakerRecordingNote(for: speaker)
+        let title = Self.hideSpeakerTitle
+        return VStack(alignment: .leading, spacing: 4) {
+            Button {
+                renameText = speaker.name
+                renamingProfile = viewModel.settings.speakerProfiles.first { $0.name == speaker.name }
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(speaker.name, systemImage: "person.wave.2")
+                        if let recordingNote {
+                            Text(recordingNote)
+                                .font(.footnote)
+                                .foregroundStyle(.readable(.orange))
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Image(systemName: "pencil")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .accessibilityHint(tr("הקישו כדי לשנות את השם", "Tap to change the name"))
+
+            Toggle(isOn: Binding(
+                get: { speaker.isHidden },
+                set: { viewModel.setSpeakerHidden($0, named: speaker.name) }
+            )) {
+                Text(title)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(minHeight: 44)
+            .disabled(recordingNote != nil && !speaker.isHidden)
+            .accessibilityLabel(Text(verbatim: "\u{2068}\(speaker.name)\u{2069} — \(title)"))
+            .accessibilityHint(recordingNote ?? hiddenSpeakerNote)
+            .accessibilityIdentifier("hideSpeakerToggle-\(speaker.name)")
+        }
+        .accessibilityElement(children: .contain)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button {
+                pendingSpeakerRemoval = speaker.name
+            } label: {
+                Label(tr("מחיקה", "Delete"), systemImage: "trash")
+            }
+            .tint(.red)
+        }
+    }
+
     private var speakersSection: some View {
         Section {
             ForEach(SavedSpeaker.grouping(viewModel.settings.speakerProfiles)) { speaker in
-                Button {
-                    renameText = speaker.name
-                    renamingProfile = viewModel.settings.speakerProfiles.first { $0.name == speaker.name }
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label(speaker.name, systemImage: "person.wave.2")
-                            // Voices saved before the September 2026 voice
-                            // model are never matched again, silently.
-                            if viewModel.needsNewRecording(speaker) {
-                                Text(tr("נשמר בגרסה ישנה ולכן לא מזוהה. כדי לתקן, בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "Saved by an older version and not recognized. To fix: “Add speaker” with the same name."))
-                                    .font(.footnote)
-                                    .foregroundStyle(.readable(.orange))
-                            }
-                        }
-                        Spacer()
-                        Image(systemName: "pencil")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .foregroundStyle(.primary)
-                .accessibilityHint(tr("הקישו כדי לשנות את השם", "Tap to change the name"))
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button {
-                        pendingSpeakerRemoval = speaker.name
-                    } label: {
-                        Label(tr("מחיקה", "Delete"), systemImage: "trash")
-                    }
-                    .tint(.red)
-                }
+                savedSpeakerRow(speaker)
+            }
+            if !viewModel.settings.speakerProfiles.isEmpty {
+                Text(hiddenSpeakerNote)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Button {
                 showingEnrollment = true
@@ -1575,7 +1625,8 @@ struct SettingsView: View {
             if #available(iOS 18.0, *) {
                 // The Control Center button (StartCaptionsControl) is only
                 // found by someone who knows to look for it.
-                Text(tr("הפקודות עובדות גם ממסך הנעילה, וגם באוטומציות של אפליקציית ״קיצורים״. יש גם כפתור ״התחלת כתוביות״ למרכז הבקרה או לתחתית מסך הנעילה, במקום הפנס או המצלמה: לחיצה ארוכה על מקום ריק במרכז הבקרה, ואז חיפוש ״Ozen״.", "The commands also work from the lock screen, and in automations in the Shortcuts app. There’s also a “Start captions” button for Control Center or the bottom of the lock screen, instead of the flashlight or camera: long-press an empty spot in Control Center, then search for “Ozen”."))
+                let hebrewName = tr("אוזן", "Ozen", in: .hebrew)
+                Text(tr("הפקודות עובדות גם ממסך הנעילה, וגם באוטומציות של אפליקציית ״קיצורים״. יש גם כפתור ״התחלת כתוביות״ למרכז הבקרה או לתחתית מסך הנעילה, במקום הפנס או המצלמה: לחיצה ארוכה על מקום ריק במרכז הבקרה, ואז חיפוש ״%2״ או ״%1״.", "The commands also work from the lock screen, and in automations in the Shortcuts app. There’s also a “Start captions” button for Control Center or the bottom of the lock screen, instead of the flashlight or camera: long-press an empty spot in Control Center, then search for “%1” or “%2”.", args: ["Ozen", "\u{2068}\(hebrewName)\u{2069}"]))
             } else {
                 Text(tr("הפקודות עובדות גם ממסך הנעילה, וגם באוטומציות של אפליקציית ״קיצורים״.", "The commands also work from the lock screen, and in automations in the Shortcuts app."))
             }

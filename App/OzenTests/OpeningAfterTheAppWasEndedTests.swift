@@ -252,6 +252,38 @@ struct OpeningAfterTheAppWasEndedTests {
         #expect(!later.phase.isListening)
     }
 
+    @Test("restored sounds clear the previous stopped notice only once the microphone retry succeeds")
+    func restoredSoundsClearOldStopOnRetry() async {
+        #expect(onDisk().saveSoundsOnly(true))
+        let audio = refusedMicrophone()
+        let gate = PrepareGate()
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder(),
+            soundDetector: FakeSoundDetector(), audioWatchdog: .disabled
+        )
+        defer { pipeline.stop() }
+        pipeline.soundsOnlyRetryWait = { _ in await gate.wait() }
+        var cancelled: [String] = []
+        let model = LiveCaptionViewModel(
+            settingsStore: SettingsStore(fileURL: folder.appendingPathComponent("settings.json")),
+            pipeline: pipeline,
+            cancelScheduledNotification: { cancelled.append($0) },
+            openingChoice: onDisk()
+        )
+        #expect(model.takeFirstAppearance())
+        await model.launch(pending: nil)
+        model.sceneActivityChanged(isActive: false)
+        #expect(pipeline.soundsOnlyChosen)
+        #expect(!model.isListeningForSoundsOnly)
+        #expect(cancelled.isEmpty)
+
+        audio.prepareError = nil
+        await gate.open()
+        #expect(await eventually(within: .seconds(5)) { model.isListeningForSoundsOnly })
+        #expect(cancelled == [StoppedCaptionsNotice.identifier])
+        #expect(!model.phase.isListening)
+    }
+
     @Test("a night of sounds only whose microphone never opens stops by itself, and is still the choice at the next opening")
     func soundsOnlyKeptWhenTheTriesRunOut() async {
         let before = await opened()

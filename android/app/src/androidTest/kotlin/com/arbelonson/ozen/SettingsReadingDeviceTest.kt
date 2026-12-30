@@ -3,11 +3,13 @@ package com.arbelonson.ozen
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
@@ -34,6 +36,7 @@ import com.arbelonson.ozen.core.DisplayPreferences
 import com.arbelonson.ozen.core.QuietHours
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.OzenTheme
+import com.arbelonson.ozen.ui.SettingsGroup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -73,6 +76,10 @@ class SettingsReadingDeviceTest {
         val before = app.settings.current.value.display.theme
         try {
             compose.onNodeWithText(tr("הגדרות", "Settings")).performClick()
+            for (theme in DisplayPreferences.Theme.entries) {
+                val tile = compose.onNode(hasText(CaptionTheme.name(theme)) and hasClickAction(), useUnmergedTree = true)
+                if (theme == before) tile.assertIsSelected() else tile.assertIsNotSelected()
+            }
             val matchPhone = DisplayPreferences.Theme.MatchPhone
             val phone = compose.onNodeWithText(CaptionTheme.name(matchPhone))
             val pixels = phone.performScrollTo().captureToImage().toPixelMap()
@@ -92,6 +99,37 @@ class SettingsReadingDeviceTest {
             phone.assertIsNotSelected()
         } finally {
             app.settings.change { it.display = it.display.copy(theme = before) }
+        }
+    }
+
+    @Test
+    fun cautionTextStaysReadableOnSettingsCardsInEveryTheme() {
+        fun contrast(dark: Boolean, highContrast: Boolean): Float {
+            val warning = "Check the address"
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    OzenTheme(dark, highContrast) {
+                        SettingsGroup(modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
+                            item { Box(Modifier.padding(16.dp)) { Caution(warning) } }
+                        }
+                    }
+                }
+            }
+            val pixels = compose.onNodeWithText(warning).captureToImage().toPixelMap()
+            var darkest = 1f
+            var lightest = 0f
+            for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
+                val brightness = pixels[x, y].luminance()
+                darkest = minOf(darkest, brightness)
+                lightest = maxOf(lightest, brightness)
+            }
+            return (lightest + 0.05f) / (darkest + 0.05f)
+        }
+        for (dark in listOf(false, true)) {
+            val normal = contrast(dark, highContrast = false)
+            val stronger = contrast(dark, highContrast = true)
+            assertTrue("Settings caution dark=$dark has contrast $normal", normal >= 4.5f)
+            assertTrue("Increased contrast dark=$dark gives $stronger after $normal", stronger >= maxOf(7f, normal))
         }
     }
 
