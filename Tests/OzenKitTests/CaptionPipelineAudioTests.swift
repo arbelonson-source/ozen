@@ -670,6 +670,209 @@ struct CaptionPipelineAudioStallTests {
         #expect(pipeline.phase.isListening)
     }
 
+    private func muteUSB(_ pipeline: CaptionPipeline, _ audio: FakeAudioCapturer) async throws {
+        let ticks = ManualTicks()
+        pipeline.staleCommitSleep = { await ticks.sleep($0) }
+        pipeline.routingSettleWait = { _ in }
+        audio.requiresPreparedSession = true
+        audio.availableInputs.append(AudioInputDescriptor(uid: "usb", portName: "Desk mic", portType: .usb))
+        audio.inputInUse = "usb"
+        var settings = AppSettings.default
+        settings.preferredInputUID = "usb"
+        await pipeline.start(settings: settings)
+        try #require(audio.selectedInputUID == "usb" && audio.isCapturing)
+        for _ in 1...8 { try await sendSecond(0, to: pipeline, audio: audio, ticks: ticks) }
+        try #require(pipeline.phase.failure?.silentInput == .externalOrUnknown)
+        try #require(!audio.isCapturing && audio.preparedFor.count == 1)
+    }
+
+    private func reportRoute(_ inputs: [AudioInputDescriptor], using uid: String, to audio: FakeAudioCapturer) {
+        audio.inputInUse = uid
+        audio.selectedInputUID = uid
+        audio.simulateRouteChange(inputs: inputs)
+    }
+
+    private func requireNoRestart(_ audio: FakeAudioCapturer) async throws {
+        let restarted = await eventually(within: .milliseconds(250)) { audio.preparedFor.count > 1 }
+        try #require(!restarted)
+        #expect(!audio.isCapturing)
+        #expect(audio.calls.filter { $0 == "startCapture" }.count == 1)
+    }
+
+    @Test("a confirmed unplug can precede the phone microphone appearing in the list", .timeLimit(.minutes(2)))
+    func silentMicrophoneUnpluggedBeforeReplacementAppears() async throws {
+        let (pipeline, audio, _) = makePipeline(recovery: AutoRecoveryPolicy(), audioWatchdog: AudioStallWatchdog())
+        defer { pipeline.stop() }
+        let phone = audio.availableInputs
+        try await muteUSB(pipeline, audio)
+        audio.onInputsChanged?()
+        try #require(audio.preparedFor.count == 1)
+
+        audio.inputInUse = nil
+        audio.simulateRouteChange(inputs: [])
+        audio.onInputRemoved?("usb")
+        try #require(await eventually(within: .seconds(5)) { audio.calls.contains("refreshInputs") })
+        try #require(pipeline.phase.failure?.silentInput == .externalOrUnknown && !audio.isCapturing)
+        try #require(audio.preparedFor.count == 1)
+
+        reportRoute(phone, using: "builtin", to: audio)
+        try #require(await eventually(within: .seconds(5)) { pipeline.phase.isListening && audio.isCapturing })
+        #expect(pipeline.selectedInputUID == "builtin")
+        #expect(audio.preparedFor.count == 2)
+    }
+
+    enum UnplugTiming: CaseIterable, Sendable { case ordinary, duringCall, justBeforeCall }
+
+    @Test("a silent USB mic leaving restarts on the phone exactly once, after any call", arguments: UnplugTiming.allCases)
+    func silentUSBUnplugged(_ timing: UnplugTiming) async throws {
+        let (pipeline, audio, _) = makePipeline(recovery: AutoRecoveryPolicy(), audioWatchdog: AudioStallWatchdog())
+        defer { pipeline.stop() }
+        let phone = audio.availableInputs
+        try await muteUSB(pipeline, audio)
+        if timing == .duringCall { pipeline.systemInterruptionChanged(active: true) }
+        reportRoute(phone, using: "builtin", to: audio)
+        audio.onInputRemoved?("usb")
+        if timing == .justBeforeCall { pipeline.systemInterruptionChanged(active: true) }
+        if timing == .ordinary {
+            audio.onInputRemoved?("usb")
+        } else {
+            try await requireNoRestart(audio)
+            pipeline.systemInterruptionChanged(active: false)
+        }
+        try #require(await eventually(within: .seconds(5)) { pipeline.phase.isListening && audio.isCapturing })
+        #expect(pipeline.selectedInputUID == "builtin")
+        let received = pipeline.stats.audioChunksReceived
+        audio.push([Float](repeating: 0.25, count: 16_000))
+        #expect(await eventually(within: .seconds(5)) { pipeline.stats.audioChunksReceived > received })
+        #expect(audio.preparedFor.count == 2)
+        #expect(audio.calls.filter { $0 == "startCapture" }.count == 2)
+    }
+
+    enum BlockedUnplug: CaseIterable, Sendable { case connected, listOnly, unrelated, reconnected, returnedDuringCall, stopped }
+
+    @Test("an unconfirmed or superseded USB removal leaves capture off", arguments: BlockedUnplug.allCases)
+    func silentUSBStaysOff(_ change: BlockedUnplug) async throws {
+        let (pipeline, audio, _) = makePipeline(recovery: AutoRecoveryPolicy(), audioWatchdog: AudioStallWatchdog())
+        defer { pipeline.stop() }
+        let phone = audio.availableInputs
+        try await muteUSB(pipeline, audio)
+        let attached = audio.availableInputs
+        if change == .returnedDuringCall { pipeline.systemInterruptionChanged(active: true) }
+        if change == .connected {
+            audio.simulateRouteChange(inputs: attached)
+            audio.onInputRemoved?("usb")
+        } else {
+            reportRoute(phone, using: "builtin", to: audio)
+            if change != .listOnly { audio.onInputRemoved?(change == .unrelated ? "other" : "usb") }
+        }
+        if change == .reconnected || change == .returnedDuringCall {
+            reportRoute(attached, using: "usb", to: audio)
+        }
+        if change == .returnedDuringCall { pipeline.systemInterruptionChanged(active: false) }
+        if change == .stopped { pipeline.stop() }
+        try await requireNoRestart(audio)
+        if change == .stopped {
+            #expect(pipeline.phase == .idle)
+        } else {
+            try #require(pipeline.phase.failure?.silentInput == .externalOrUnknown)
+            await pipeline.retryAfterTap()
+            #expect(pipeline.phase.isListening && audio.isCapturing)
+            #expect(audio.calls.filter { $0 == "startCapture" }.count == 2)
+        }
+    }
+
+    enum DelayedRoute: CaseIterable, Sendable { case settled, missing, different, changedPick, stopped }
+
+    @Test("a delayed route after USB removal must confirm the requested microphone", arguments: DelayedRoute.allCases)
+    func silentUSBDelayedRoute(_ route: DelayedRoute) async throws {
+        let (pipeline, audio, _) = makePipeline(recovery: AutoRecoveryPolicy(), audioWatchdog: AudioStallWatchdog())
+        defer { pipeline.stop() }
+        let phone = audio.availableInputs
+        try await muteUSB(pipeline, audio)
+        let ended = audio.endSessionCalls
+        let waited = TestSwitch(false)
+        pipeline.routingSettleWait = { [weak pipeline] _ in
+            guard let pipeline else { return }
+            await MainActor.run {
+                guard audio.preparedFor.count == 2, !waited.isOn else { return }
+                waited.isOn = true
+                #expect(!audio.isCapturing)
+                switch route {
+                case .settled:
+                    audio.inputInUse = "builtin"
+                case .missing:
+                    break
+                case .different:
+                    // The picker can follow the actual route on refresh.
+                    audio.selectedInputUID = "wired"
+                    audio.inputInUse = "wired"
+                case .changedPick:
+                    pipeline.selectInput(uid: "wired")
+                    // The route still reports the old input despite a new request.
+                    audio.selectedInputUID = "builtin"
+                    audio.inputInUse = "builtin"
+                case .stopped:
+                    pipeline.stop()
+                    audio.inputInUse = "builtin"
+                }
+            }
+        }
+        let wired = AudioInputDescriptor(uid: "wired", portName: "Headset", portType: .wired)
+        reportRoute(phone + [wired], using: "builtin", to: audio)
+        audio.inputInUse = nil
+        audio.onInputRemoved?("usb")
+        try #require(await eventually(within: .seconds(5)) {
+            (pipeline.phase.isListening && audio.isCapturing) || audio.endSessionCalls > ended
+        })
+        #expect(waited.isOn)
+        #expect(audio.preparedFor.count == 2)
+        #expect(audio.calls.filter { $0 == "startCapture" }.count == (route == .settled ? 2 : 1))
+        if route == .missing {
+            // One check before activation, one after it. No polling or capture.
+            #expect(audio.calls.filter { $0 == "refreshInputs" }.count == 2)
+        }
+        if route == .settled {
+            #expect(pipeline.phase.isListening && audio.isCapturing)
+            #expect(pipeline.selectedInputUID == "builtin")
+        } else if route == .stopped {
+            #expect(pipeline.phase == .idle)
+        } else {
+            #expect(pipeline.phase.failure?.silentInput == .externalOrUnknown)
+            #expect(!audio.isCapturing)
+        }
+    }
+
+    @Test("USB returning during preparation cannot start capture until an explicit retry")
+    func silentUSBReturnsDuringPrepare() async throws {
+        let (pipeline, audio, _) = makePipeline(recovery: AutoRecoveryPolicy(), audioWatchdog: AudioStallWatchdog())
+        defer {
+            audio.releasePrepare()
+            pipeline.stop()
+        }
+        let phone = audio.availableInputs
+        try await muteUSB(pipeline, audio)
+        let attached = audio.availableInputs
+        audio.holdPrepare = true
+        reportRoute(phone, using: "builtin", to: audio)
+        audio.onInputRemoved?("usb")
+        try #require(await eventually(within: .seconds(5)) { audio.isHoldingPrepare })
+        let ended = audio.endSessionCalls
+        // Preparation sees the restored mic before a route event can warn the app.
+        audio.availableInputs = attached
+        audio.inputInUse = "usb"
+        audio.selectedInputUID = "usb"
+        audio.holdPrepare = false
+        audio.releasePrepare()
+        try #require(await eventually(within: .seconds(5)) {
+            audio.endSessionCalls > ended && pipeline.phase.failure?.silentInput == .externalOrUnknown
+        })
+        #expect(!audio.isCapturing)
+        #expect(audio.calls.filter { $0 == "startCapture" }.count == 1)
+        await pipeline.retryAfterTap()
+        #expect(pipeline.phase.isListening && audio.isCapturing)
+        #expect(audio.selectedInputUID == "usb")
+    }
+
     @Test("each microphone gets eight seconds, including a route change without a picker change", .timeLimit(.minutes(2)), arguments: [true, false])
     func freshSilenceWindow(picker: Bool) async throws {
         let (pipeline, audio, _) = makePipeline(audioWatchdog: AudioStallWatchdog())

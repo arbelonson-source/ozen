@@ -27,6 +27,7 @@ public struct AudioStallWatchdog: Sendable, Equatable {
     private var quietTicks = 0
     private let silenceSamples: Int
     private var silentSamples = 0
+    var countingSilence: Bool { silentSamples > 0 }
 
     public init(stallSeconds: Double = 6, silenceSeconds: Double = 8) {
         self.init(stallSeconds: stallSeconds, tickSeconds: Self.tickSeconds, silenceSeconds: silenceSeconds)

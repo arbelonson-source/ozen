@@ -18,6 +18,7 @@ public final class AVAudioInputManager: AudioCapturing {
     public private(set) var selectedInputUID: String?
     public private(set) var inputLevel: Float = 0
     public var onInputsChanged: (@MainActor () -> Void)?
+    public var onInputRemoved: (@MainActor (String) -> Void)?
     public var onCaptureLost: (@MainActor () -> Void)?
     /// `true` when the system took the session away (an incoming call),
     /// `false` when it came back and capture resumed on its own.
@@ -553,7 +554,12 @@ public final class AVAudioInputManager: AudioCapturing {
         // hop rather than an implicit one the type system can't verify.
         observers.add(center.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: session, queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] notification in
+            let info = notification.userInfo
+            let reason = info?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            let previous = info?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+            let removed = reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+                ? previous?.inputs.map(\.uid) ?? [] : []
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.refreshAvailableInputs()
@@ -576,6 +582,9 @@ public final class AVAudioInputManager: AudioCapturing {
                     }
                 }
                 self.onInputsChanged?()
+                for uid in removed where !self.availableInputs.contains(where: { $0.uid == uid }) {
+                    self.onInputRemoved?(uid)
+                }
             }
         })
 
