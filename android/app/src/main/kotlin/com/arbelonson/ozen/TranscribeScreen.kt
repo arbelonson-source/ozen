@@ -113,12 +113,13 @@ private val BUSY_LINE get() = tr("הקובץ האחר עדיין בהמרה לט
 
 @Composable
 internal fun TranscribeScreen(transcriber: FileTranscriber, state: FileTranscription, onClose: () -> Unit) {
-    var confirmingStop by rememberSaveable { mutableStateOf(false) }
-    var confirmingLeave by rememberSaveable { mutableStateOf(false) }
     val working = state is FileTranscription.Working
+    val run = transcriber.runNumber
+    var confirmingStop by rememberSaveable(working) { mutableStateOf<Long?>(null) }
+    var confirmingLeave by rememberSaveable { mutableStateOf(false) }
     val close = {
         when {
-            working -> confirmingStop = true
+            working -> confirmingStop = run
             state.leavingLosesText -> confirmingLeave = true
             else -> onClose()
         }
@@ -138,7 +139,7 @@ internal fun TranscribeScreen(transcriber: FileTranscriber, state: FileTranscrip
     when (state) {
         FileTranscription.Idle -> Unit
         is FileTranscription.Ready -> ReadyPage(transcriber, state, close)
-        is FileTranscription.Working -> WorkingPage(state, transcriber.busyNotice, captionSize, onCancel = { confirmingStop = true })
+        is FileTranscription.Working -> WorkingPage(state, transcriber.busyNotice, captionSize, onCancel = { confirmingStop = run })
         is FileTranscription.Done -> {
             val justFinished = remember(state.name) { (last[0] as? FileTranscription.Working)?.name == state.name }
             DonePage(state, captionSize, close, justFinished)
@@ -153,13 +154,18 @@ internal fun TranscribeScreen(transcriber: FileTranscriber, state: FileTranscrip
             RecordingPrivacy()
         }
     }
-    if (confirmingStop) {
+    if (working && confirmingStop == run) {
         AlertDialog(
-            onDismissRequest = { confirmingStop = false },
+            onDismissRequest = { confirmingStop = null },
             title = { Text(tr("לעצור את ההמרה לטקסט?", "Stop turning the recording into text?")) },
             text = { DialogText(tr("הטקסט שכבר נוצר לא יישמר.", "What was already turned into text won’t be saved.")) },
-            confirmButton = { TextButton(onClick = { confirmingStop = false; transcriber.cancel() }) { Text(tr("עצירה", "Stop")) } },
-            dismissButton = { TextButton(onClick = { confirmingStop = false }) { Text(tr("להמשיך", "Keep going")) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingStop = null
+                    if (transcriber.busy && transcriber.runNumber == run) transcriber.cancel()
+                }) { Text(tr("עצירה", "Stop")) }
+            },
+            dismissButton = { TextButton(onClick = { confirmingStop = null }) { Text(tr("להמשיך", "Keep going")) } },
         )
     }
     val shared by transcriber.replacement.waiting.collectAsStateWithLifecycle()

@@ -7,7 +7,6 @@ import OzenKit
 struct TranscribeRecordingView: View {
     @Bindable var model: TranscribeRecordingModel
     var onClose: (() -> Void)?
-    @State private var confirmingStop = false
     @State private var confirmingLeave = false
     @Environment(\.dismiss) private var dismiss
     /// The Start button vanishes with the form it sits in; VoiceOver is
@@ -25,7 +24,7 @@ struct TranscribeRecordingView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if model.isWorking {
-                        Button(tr("עצירה", "Stop")) { confirmingStop = true }
+                        Button(tr("עצירה", "Stop")) { model.confirmingStop = true }
                             .accessibilityIdentifier("transcribeStopButton")
                     } else if model.state.leavingLosesText {
                         Button(tr("סגירה", "Close")) { confirmingLeave = true }
@@ -53,10 +52,10 @@ struct TranscribeRecordingView: View {
             }
             .confirmationDialog(
                 tr("לעצור את ההמרה לטקסט?", "Stop turning the recording into text?"),
-                isPresented: $confirmingStop,
+                isPresented: $model.confirmingStop,
                 titleVisibility: .visible
             ) {
-                Button(tr("עצירה", "Stop"), role: .destructive) { model.stop() }
+                Button(tr("עצירה", "Stop"), role: .destructive, action: model.stop)
                 Button(tr("להמשיך", "Keep going"), role: .cancel) {}
             } message: {
                 Text(tr("הטקסט שכבר נוצר לא יישמר.", "What was already turned into text won’t be saved."))
