@@ -3870,6 +3870,267 @@
      "phrase": "Dana"
     }
    ],
+   "text": "Wait...Dana",
+   "language": "en",
+   "note": "three dots separate a name from the previous word",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "סבתא"
+    }
+   ],
+   "text": "רגע...סבתא",
+   "language": "he",
+   "live": true,
+   "note": "a name after three dots is complete on a live line",
+   "matches": [
+    {
+     "phrase": "סבתא",
+     "matchedText": "סבתא",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Wait…Dana",
+   "language": "en",
+   "live": true,
+   "note": "an ellipsis inside a live line leaves the following name intact",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "סבתא"
+    }
+   ],
+   "text": "רגע…סבתא",
+   "language": "he",
+   "note": "a single ellipsis separates two Hebrew words",
+   "matches": [
+    {
+     "phrase": "סבתא",
+     "matchedText": "סבתא",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Wait,Dana,Dana",
+   "language": "en",
+   "note": "each name after a comma has its own position",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "סבתא"
+    }
+   ],
+   "text": "רגע,סבתא",
+   "language": "he",
+   "live": true,
+   "note": "a comma separates Hebrew words on a live line",
+   "matches": [
+    {
+     "phrase": "סבתא",
+     "matchedText": "סבתא",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    },
+    {
+     "phrase": "Noa"
+    }
+   ],
+   "text": "Dana,Noa...",
+   "language": "en",
+   "live": true,
+   "note": "only the name after the comma is cut off",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    },
+    {
+     "phrase": "Noa"
+    }
+   ],
+   "text": "Dana,Noa...",
+   "language": "en",
+   "note": "both names count once the line is final",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Noa",
+     "matchedText": "Noa",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "סבתא"
+    },
+    {
+     "phrase": "דנה"
+    }
+   ],
+   "text": "סבתא…דנה…",
+   "language": "he",
+   "live": true,
+   "note": "the final ellipsis holds back only the last name",
+   "matches": [
+    {
+     "phrase": "סבתא",
+     "matchedText": "סבתא",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "סבתא"
+    },
+    {
+     "phrase": "דנה"
+    }
+   ],
+   "text": "סבתא…דנה…",
+   "language": "he",
+   "note": "a final line keeps both names around an ellipsis",
+   "matches": [
+    {
+     "phrase": "סבתא",
+     "matchedText": "סבתא",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "דנה",
+     "matchedText": "דנה",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "14"
+    },
+    {
+     "phrase": "25"
+    },
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "3.14 1,25 Wait,Dana",
+   "language": "en",
+   "note": "decimal points and decimal commas stay inside numbers",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 3
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    },
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Don't,Danaher",
+   "language": "en",
+   "note": "a contraction and a longer word contain no standalone name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Wait...Bandana",
+   "language": "en",
+   "note": "the end of a longer word after three dots cannot trigger a name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Da...na Da…na",
+   "language": "en",
+   "note": "fragments across an ellipsis cannot form a single name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
    "text": "Dana and Dana",
    "note": "the same name twice with a word between",
    "matches": [
