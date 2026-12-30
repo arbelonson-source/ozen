@@ -3215,7 +3215,10 @@ public final class CaptionPipeline {
     /// quiet long enough. Called on a timer while listening; exposed so
     /// tests can drive it with a controlled clock.
     public func commitStaleSegments(now override: TimeInterval? = nil) {
-        let committed = stabilizer.commitStale(now: override ?? now())
+        // Give a slow pass one extra interval without moving a hidden voice's deadline.
+        let awaitingDecode = stabilizer.hasOpenLine && voiceChecks.isEmpty && phase.isListening &&
+            currentEngine.map { $0.hasUndecodedSpeech || $0.finalsYielded > finalsHandled } == true
+        let committed = stabilizer.commitStale(now: override ?? now(), awaitingDecode: awaitingDecode)
         for segment in committed {
             let previously = segments.last { $0.id == segment.id }
             upsert(segment)

@@ -355,6 +355,21 @@ class CaptionPipelineTokenTest {
     }
 
     @Test
+    fun `a busy decoder does not move a pending voice check past its usual deadline`() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))
+        val settings = AppSettings.default
+        settings.speakerProfiles = listOf(SpeakerProfile(name = "Reader", embedding = floatArrayOf(1f, 0f, 0f), hidden = true))
+        pipeline.start(settings)
+        engine.undecodedSpeech = true
+        engine.emit(token(UUID.randomUUID(), "Tomorrow at ten"))
+        assertTrue(eventually { pipeline.stats.tokensReceived == 1 })
+        assertTrue(pipeline.segments.isEmpty())
+        pipeline.commitStaleSegments(now = 1_000 + CaptionStabilizer.DEFAULT_SILENCE_COMMIT_THRESHOLD)
+        assertTrue(pipeline.segments.single().isProvisionalCommit)
+    }
+
+    @Test
     fun `while listening, the stale timer commits such a line by itself`() = runTest {
         val engine = FakeEngine()
         val clock = TestClock()
@@ -369,6 +384,52 @@ class CaptionPipelineTokenTest {
         clock.advance(CaptionStabilizer.DEFAULT_SILENCE_COMMIT_THRESHOLD + 0.5)
         assertTrue(eventually { pipeline.segments.firstOrNull()?.isCommitted == true })
         assertTrue(pipeline.phase.isListening)
+    }
+
+    private suspend fun TestScope.busyPreviewAtEightSeconds(engine: FakeEngine, makeBusy: FakeEngine.() -> Unit): CaptionPipeline {
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))
+        pipeline.start(AppSettings.default)
+        engine.emit(token(UUID.randomUUID(), "מילה"))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        engine.makeBusy()
+        pipeline.commitStaleSegments(now = 1_008.0)
+        assertFalse(pipeline.segments.single().isCommitted)
+        return pipeline
+    }
+
+    @Test
+    fun `a preview waiting on undecoded speech can be committed as soon as the speech is decoded`() = runTest {
+        val engine = FakeEngine()
+        val pipeline = busyPreviewAtEightSeconds(engine) { undecodedSpeech = true }
+        engine.undecodedSpeech = false
+        pipeline.commitStaleSegments(now = 1_008.0)
+        assertTrue(pipeline.segments.single().isCommitted)
+    }
+
+    @Test
+    fun `a preview waiting on an unhandled final can be committed as soon as the final is handled`() = runTest {
+        val engine = FakeEngine()
+        val pipeline = busyPreviewAtEightSeconds(engine) { countFinalWithoutDelivering() }
+        // Already counted; an empty final handles it without finishing or adding a line.
+        engine.emit(token(UUID.randomUUID(), "", final = true), counted = false)
+        assertTrue(eventually { pipeline.stats.tokensReceived == 2 })
+        assertFalse(pipeline.segments.single().isCommitted)
+        pipeline.commitStaleSegments(now = 1_008.0)
+        assertTrue(pipeline.segments.single().isCommitted)
+    }
+
+    @Test
+    fun `undecoded speech that stays stuck does not keep a preview open past two silence thresholds`() = runTest {
+        val pipeline = busyPreviewAtEightSeconds(FakeEngine()) { undecodedSpeech = true }
+        pipeline.commitStaleSegments(now = 1_000 + 2 * CaptionStabilizer.DEFAULT_SILENCE_COMMIT_THRESHOLD)
+        assertTrue(pipeline.segments.single().isProvisionalCommit)
+    }
+
+    @Test
+    fun `a final that is never handled does not keep a preview open past two silence thresholds`() = runTest {
+        val pipeline = busyPreviewAtEightSeconds(FakeEngine()) { countFinalWithoutDelivering() }
+        pipeline.commitStaleSegments(now = 1_000 + 2 * CaptionStabilizer.DEFAULT_SILENCE_COMMIT_THRESHOLD)
+        assertTrue(pipeline.segments.single().isProvisionalCommit)
     }
 
     @Test
