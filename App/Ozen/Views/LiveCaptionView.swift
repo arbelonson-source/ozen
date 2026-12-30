@@ -55,6 +55,7 @@ struct LiveCaptionView: View {
     @State private var lineCountWhenUnpinned = 0
     /// The line VoiceOver is on (see `CaptionLayout.readsBack`).
     @AccessibilityFocusState private var focusedLine: UUID?
+    @State private var readingFocus = CaptionLayout.ReadingFocus()
     @State private var speechResume = SpeechResume()
     /// Advanced every half minute, so a long quiet can let the phone lock
     /// (see `ScreenAwakePolicy`) and the install-expiry warning appears on
@@ -893,6 +894,43 @@ struct LiveCaptionView: View {
         viewModel.segments.isEmpty ? 0 : max(12, liveDisplay.fontSize * 0.6)
     }
 
+    private struct TranscriptMeasurement: Equatable {
+        let newestID: UUID
+        let words: String
+        let size: CGSize
+        let bottomSpace: CGFloat
+        let fontSize: Double
+        let typeSize: DynamicTypeSize
+    }
+
+    // A late speaker heading or a mark can wrap the same words onto
+    // another row. Measure once for the stack, including earlier speakers.
+    private var followCaptionGrowth: some View {
+        GeometryReader { stack in
+            if isPinnedToBottom, pinchScale == 1, let newest = viewModel.segments.last {
+                let measurement = TranscriptMeasurement(
+                    newestID: newest.id, words: newest.text, size: stack.size,
+                    bottomSpace: reservedBottomSpace, fontSize: viewModel.display.fontSize, typeSize: dynamicTypeSize
+                )
+                Color.clear.onChange(of: measurement) { old, new in
+                    // Word, bar and viewport changes already follow separately.
+                    guard new.size.height > old.size.height + 1,
+                          new.newestID == old.newestID, new.words == old.words,
+                          new.size.width == old.size.width, new.bottomSpace == old.bottomSpace,
+                          new.fontSize == old.fontSize, new.typeSize == old.typeSize,
+                          readingFocus.followsGrowth(
+                              pinned: isPinnedToBottom, readerScrolled: scrolledByTheReaderJustNow,
+                              focusedLineID: focusedLine, newestLineID: new.newestID
+                          ),
+                          stack.frame(in: .named(transcriptViewportSpace)).maxY > transcriptViewportHeight + 2 else { return }
+                    scrollToLatestIfPinned()
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private static let sentinelHeight: CGFloat = 1
 
     private var transcriptScroll: some View {
@@ -961,6 +999,7 @@ struct LiveCaptionView: View {
                             }
                         }
                 }
+                .background { followCaptionGrowth }
                 .padding(.horizontal, 20)
                 .padding(.top, viewModel.segments.isEmpty ? 0 : 24)
                 // VoiceOver moved back to an earlier line: stop following, as
@@ -968,7 +1007,9 @@ struct LiveCaptionView: View {
                 // it back. Here rather than on the screen's long chain, which
                 // the compiler could no longer type-check.
                 .onChange(of: focusedLine) { _, line in
-                    guard isPinnedToBottom, CaptionLayout.readsBack(focusedLineID: line, newestLineID: viewModel.segments.last?.id) else { return }
+                    let newest = viewModel.segments.last?.id
+                    readingFocus.moved(to: line, newestLineID: newest)
+                    guard isPinnedToBottom, CaptionLayout.readsBack(focusedLineID: line, newestLineID: newest) else { return }
                     lineCountWhenUnpinned = viewModel.segments.count
                     withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = false }
                 }
