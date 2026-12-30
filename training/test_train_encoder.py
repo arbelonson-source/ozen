@@ -1,7 +1,8 @@
 """Trains a two-layer Whisper with random weights for a few steps, on the
 processor, with and without the add-on (--lora), and reads back what was saved.
+From the repo's root:
 
-    venv/bin/python -m unittest training/test_train_encoder.py
+    training/venv/bin/python -m unittest training/test_train_encoder.py
 """
 import io
 import json

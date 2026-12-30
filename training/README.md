@@ -106,12 +106,13 @@ ways to, both ending in the same exam:
 
 ```bash
 venv/bin/hf download ivrit-ai/whisper-large-v3 --cache-dir hf
+home=(hf/models--ivrit-ai--whisper-large-v3/snapshots/*)
 venv/bin/python -u train_encoder.py \
     --data "hf/datasets--ivrit-ai--crowd-recital-whisper-training/snapshots/*/data/train-*.parquet@3" \
            "hf/datasets--ivrit-ai--whisper-training/snapshots/*/data/train-*.parquet" \
            "hf/datasets--ivrit-ai--crowd-transcribe-v5/snapshots/*/data/train-*.parquet" \
-    --base hf/models--ivrit-ai--whisper-large-v3/snapshots/<hash> \
-    --rirs rirs/RIRS_NOISES --out runs/home1 --lora 32 --lr 1e-4 \
+    --base "${home[0]}" \
+    --rirs "$OZEN_RIRS" --out runs/home1 --lora 32 --lr 1e-4 \
     --batch 4 --accumulate 8 --steps 8000 --save-every 2000 --checkpointing
 EXAM_BEAM=5 ./score.sh runs/home1/step-2000 home1-2000    # the way the server writes finished lines
 ```
