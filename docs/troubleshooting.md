@@ -308,10 +308,15 @@ actual doorbell separately to check recognition.
   unlock it first. Changes made while the file is unavailable stay in
   memory while Ozen is open. A later change can save them once the file
   is readable again.
-- **All settings returned to their defaults without that warning.** A
-  damaged settings file may have been set aside as
-  `ozen-settings.damaged.json`. Check Diagnostics before re-entering
-  saved names and settings.
+- **“Settings were reset.”** Ozen couldn’t open the saved settings and
+  moved the damaged file aside. Check saved voices and alerts before
+  starting a conversation. In **Settings → Saved speakers**, add any
+  missing voices again and check **Don't caption this person** under
+  each name you used for the reader.
+  The copy (`ozen-settings.damaged.json`) can contain names and voice
+  data. Keep it private. To remove it, tap **Delete damaged settings
+  copy** in **Saved speakers**, then **Delete**. This leaves your
+  current settings in place.
 
 - **A screen reader announces a saved address or code.** In **Settings →
   Home computer**, **Save address** announces whether the address was

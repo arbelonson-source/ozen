@@ -3483,12 +3483,26 @@ public final class LiveCaptionViewModel {
         return kept
     }
 
+    /// Observable, so Settings looks for a damaged copy again after a reset.
+    public private(set) var settingsWereReset = false
+
+    public func hasDamagedSettingsCopy() async -> Bool {
+        let store = settingsStore
+        return await Task.detached(priority: .utility) { store.hasDamagedCopy }.value
+    }
+
+    public func deleteDamagedSettingsCopy() async -> Bool {
+        let store = settingsStore
+        return await Task.detached(priority: .userInitiated) { store.deleteDamagedCopy() }.value
+    }
+
     /// Hides the saving-failed banner until saving works and fails again.
     public func dismissSavingTrouble() {
         savingTrouble.dismiss()
     }
 
     private func refreshSavingTrouble() {
+        if settingsWereReset != settingsStore.wasReset { settingsWereReset = settingsStore.wasReset }
         var settingsFailed = settingsSaveError != nil
         #if DEBUG
         settingsFailed = settingsFailed || savesFailForScreenshots
@@ -3497,7 +3511,8 @@ public final class LiveCaptionViewModel {
         next.update(
             settingsFailed: settingsFailed,
             historyFailed: settings.saveHistory && historySaveFailure != nil,
-            settingsUnreadable: settingsStore.isUnreadable
+            settingsUnreadable: settingsStore.isUnreadable,
+            settingsWereReset: settingsStore.wasReset
         )
         // Only a real change redraws the caption screen.
         if next != savingTrouble { savingTrouble = next }

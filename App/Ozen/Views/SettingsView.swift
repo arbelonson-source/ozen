@@ -14,6 +14,10 @@ struct SettingsView: View {
     @Bindable var viewModel: LiveCaptionViewModel
     var focus: Focus?
     @State private var initialFocusHandled = false
+    @State private var hasDamagedCopy = false
+    @State private var confirmingDamagedCopyDelete = false
+    @State private var deletingDamagedCopy = false
+    @State private var damagedCopyDeleteFailed = false
     @State private var showingEnrollment = false
     @State private var showingRecordingImporter = false
     /// The clear question on screen, as it was asked: it says where the
@@ -207,6 +211,13 @@ struct SettingsView: View {
             settingsForm
             .onAppear { isOnScreen = true }
             .onDisappear { isOnScreen = false }
+            // The form can check even while the speaker rows are off screen.
+            .task(id: viewModel.settingsWereReset) {
+                let exists = await viewModel.hasDamagedSettingsCopy()
+                guard !Task.isCancelled else { return }
+                hasDamagedCopy = exists
+                damagedCopyDeleteFailed = false
+            }
             .navigationTitle(tr("הגדרות", "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1563,10 +1574,53 @@ struct SettingsView: View {
             .disabled(viewModel.importingRecordings || viewModel.recordingImport != nil)
             .accessibilityValue(viewModel.importingRecordings ? tr("רק רגע", "Just a moment") : "")
             .accessibilityIdentifier("importRecordingsButton")
+            if hasDamagedCopy { damagedCopyRows }
         } header: {
             heading(.speakers)
         } footer: {
             Text(tr("דובר שמור מזוהה בשמו כבר מהמשפט הראשון. אפשר גם ללחוץ לחיצה ארוכה על שורה בכתוביות, לבחור ״מי מדבר?״ ולתת שם אחרי שהאדם כבר דיבר. בהוספה מהקלטות, כל קובץ נשמר תחת השם שבשם הקובץ: ״סבתא 1״ ו״סבתא 2״ הן שתי הקלטות של סבתא. בכל קובץ צריך לדבר רק אדם אחד.", "A saved speaker is recognized by name from the first sentence. You can also press and hold a line in the captions, choose “Who is speaking?”, and give a name after the person has already spoken. When adding from recordings, each file is saved under the name in its file name: “Grandma 1” and “Grandma 2” are two recordings of Grandma. Only one person should speak in each file."))
+        }
+    }
+
+    @ViewBuilder
+    private var damagedCopyRows: some View {
+        let title = tr("מחיקת עותק ההגדרות הפגום", "Delete damaged settings copy")
+        Button(role: .destructive) {
+            confirmingDamagedCopyDelete = true
+        } label: {
+            Label(title, systemImage: "trash")
+        }
+        .disabled(deletingDamagedCopy)
+        .accessibilityIdentifier("deleteDamagedCopyButton")
+        .confirmationDialog(title, isPresented: $confirmingDamagedCopyDelete, titleVisibility: .visible) {
+            Button(tr("מחיקה", "Delete"), role: .destructive, action: deleteDamagedCopy)
+            Button(tr("ביטול", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(tr("העותק עשוי להכיל שמות וטביעות קול. מחיקתו לא תשנה את ההגדרות הנוכחיות. לא ניתן לבטל את המחיקה.", "The copy may contain names and voice prints. Deleting it won’t change your current settings. This can’t be undone."))
+        }
+        if damagedCopyDeleteFailed {
+            Text(damagedCopyDeleteFailedMessage)
+                .font(.footnote)
+                .foregroundStyle(.readable(.red))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var damagedCopyDeleteFailedMessage: String {
+        tr("לא ניתן למחוק את העותק. אפשר לנסות שוב.", "Couldn’t delete the copy. Try again.")
+    }
+
+    private func deleteDamagedCopy() {
+        deletingDamagedCopy = true
+        damagedCopyDeleteFailed = false
+        Task {
+            if await viewModel.deleteDamagedSettingsCopy() {
+                hasDamagedCopy = false
+            } else {
+                damagedCopyDeleteFailed = true
+                Announcement.post(damagedCopyDeleteFailedMessage)
+            }
+            deletingDamagedCopy = false
         }
     }
 

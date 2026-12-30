@@ -28,20 +28,24 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -79,6 +83,12 @@ interface SpeakerBook {
     fun setSpeakerHidden(name: String, hidden: Boolean) {}
 
     fun setSpeakerSeparation(threshold: Float)
+
+    /** Whether a copy of damaged settings is still kept on the phone. */
+    suspend fun hasDamagedSettingsCopy(): Boolean = false
+
+    /** Deletes that copy. False when it could not be deleted. */
+    suspend fun deleteDamagedSettingsCopy(): Boolean = false
 
     /**
      * Records [seconds] of the person talking, captions paused meanwhile,
@@ -124,7 +134,7 @@ internal object RecordingImports {
  * a person only an older version recorded says how to fix it.
  */
 @Composable
-internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: SpeakerBook, onAdd: () -> Unit) {
+internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: SpeakerBook, onAdd: () -> Unit, settingsWereReset: Boolean = false) {
     SectionHeader(tr("דוברים שמורים", "Saved speakers"))
     var renaming by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
@@ -183,6 +193,7 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
             "A saved speaker is recognized by name from the first sentence. You can also press and hold a line in the captions, choose “Who is speaking?”, and give a name after the person has already spoken. When adding from recordings, each file is saved under the name in its file name: “Grandma 1” and “Grandma 2” are two recordings of Grandma. Only one person should speak in each file.",
         ),
     )
+    DamagedSettingsCopy(speakers, settingsWereReset)
     imported?.let { result ->
         AlertDialog(
             onDismissRequest = { RecordingImports.imported.value = null },
@@ -225,6 +236,55 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
                 ) { Text(tr("מחיקה", "Delete"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text(tr("ביטול", "Cancel")) } },
+        )
+    }
+}
+
+@Composable
+private fun DamagedSettingsCopy(speakers: SpeakerBook, settingsWereReset: Boolean) {
+    var exists by remember { mutableStateOf(false) }
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    // Asked again when settings are reset while this screen is open.
+    LaunchedEffect(speakers, settingsWereReset) {
+        exists = speakers.hasDamagedSettingsCopy()
+        failed = false
+    }
+    if (!exists) return
+    val title = tr("מחיקת עותק ההגדרות הפגום", "Delete damaged settings copy")
+    TextButton(onClick = { confirming = true }, enabled = !deleting, modifier = Modifier.padding(horizontal = 8.dp)) {
+        Text(title, color = MaterialTheme.colorScheme.error)
+    }
+    if (failed) {
+        Text(
+            tr("לא ניתן למחוק את העותק. אפשר לנסות שוב.", "Couldn’t delete the copy. Try again."),
+            modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(title) },
+            text = { DialogText(tr("העותק עשוי להכיל שמות וטביעות קול. מחיקתו לא תשנה את ההגדרות הנוכחיות. לא ניתן לבטל את המחיקה.", "The copy may contain names and voice prints. Deleting it won’t change your current settings. This can’t be undone.")) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirming = false
+                        deleting = true
+                        // Cleared first, so that failing again is announced again.
+                        failed = false
+                        scope.launch {
+                            if (speakers.deleteDamagedSettingsCopy()) exists = false else failed = true
+                            deleting = false
+                        }
+                    },
+                ) { Text(tr("מחיקה", "Delete"), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text(tr("ביטול", "Cancel")) } },
         )
     }
 }

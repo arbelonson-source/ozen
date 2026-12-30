@@ -4635,6 +4635,59 @@ struct LiveCaptionViewModelSavingTroubleTests {
         #expect(!firstRun.savingTrouble.isFailing)
     }
 
+    @Test("a damaged settings file brings up the reset notice at launch, and once dismissed it stays away after a settings save")
+    func damagedSettingsShowTheResetNotice() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-reset-notice-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("settings.json")
+        try Data("{not json".utf8).write(to: url)
+        let store = SettingsStore(fileURL: url)
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder())
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: store,
+            pipeline: pipeline,
+            historyStore: TranscriptHistoryStore(directoryURL: folder.appendingPathComponent("history", isDirectory: true))
+        )
+        #expect(FileManager.default.fileExists(atPath: store.damagedCopyURL.path))
+        #expect(viewModel.savingTrouble.shouldShow)
+        #expect(!viewModel.savingTrouble.isFailing)
+        #expect(viewModel.savingTrouble.shownTitle == SavingTroubleNotice.resetTitle)
+        #expect(viewModel.savingTrouble.shownDetail == SavingTroubleNotice.resetDetail)
+
+        viewModel.dismissSavingTrouble()
+        #expect(!viewModel.savingTrouble.shouldShow)
+
+        viewModel.hapticOnSpeechResume.toggle()
+        #expect(viewModel.settingsSaveError == nil)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(!viewModel.savingTrouble.shouldShow)
+    }
+
+    @Test("deleting the damaged settings copy removes that file and leaves the current settings")
+    func damagedSettingsCopyCanBeDeleted() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-damaged-copy-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("settings.json")
+        try Data("{not json".utf8).write(to: url)
+        let store = SettingsStore(fileURL: url)
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder())
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: store,
+            pipeline: pipeline,
+            historyStore: TranscriptHistoryStore(directoryURL: folder.appendingPathComponent("history", isDirectory: true))
+        )
+        viewModel.hapticOnSpeechResume.toggle()
+        let kept = try Data(contentsOf: url)
+        #expect(await viewModel.hasDamagedSettingsCopy())
+
+        #expect(await viewModel.deleteDamagedSettingsCopy())
+        #expect(await viewModel.hasDamagedSettingsCopy() == false)
+        #expect(!FileManager.default.fileExists(atPath: store.damagedCopyURL.path))
+        #expect(try Data(contentsOf: url) == kept)
+    }
+
     @Test("once a save gets through to a settings file that couldn't be read at launch, the saved settings come back with this session's change, running captions start again on them, the first-run guide stays away, and a later removal reaches the file")
     func savedSettingsComeBackOnceReadable() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-unreadable-comeback-\(UUID())", isDirectory: true)

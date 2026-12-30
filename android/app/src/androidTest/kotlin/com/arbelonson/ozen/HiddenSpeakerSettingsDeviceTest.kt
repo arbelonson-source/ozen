@@ -31,6 +31,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -57,12 +58,15 @@ import com.arbelonson.ozen.core.SpeakerProfile
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.ui.OzenTheme
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -95,7 +99,11 @@ class HiddenSpeakerSettingsDeviceTest {
         return Uri.fromFile(file)
     }
 
-    private fun withSpeakers(rtlKeyboard: Boolean = false, test: (CaptionSession, SettingsHolder) -> Unit) {
+    private fun withSpeakers(
+        rtlKeyboard: Boolean = false,
+        book: (CaptionSession) -> SpeakerBook = { it },
+        test: (CaptionSession, SettingsHolder) -> Unit,
+    ) {
         val holder = settings()
         val previous = Localization.language
         val session = compose.runOnUiThread {
@@ -111,6 +119,7 @@ class HiddenSpeakerSettingsDeviceTest {
             )
         }
         try {
+            val speakers = book(session)
             compose.runOnUiThread {
                 Localization.language = UILanguage.English
                 compose.activity.setContent {
@@ -127,7 +136,7 @@ class HiddenSpeakerSettingsDeviceTest {
                     ) {
                         OzenTheme(dark = false) {
                             Column(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
-                                SavedSpeakersSection(current.speakerProfiles, session, onAdd = {})
+                                SavedSpeakersSection(current.speakerProfiles, speakers, onAdd = {})
                             }
                         }
                     }
@@ -149,6 +158,40 @@ class HiddenSpeakerSettingsDeviceTest {
         .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
         .assert(hasContentDescription("\u2068$name\u2069 — Don't caption this person", substring = warning != null))
         .also { if (warning != null) it.assert(hasContentDescription(warning, substring = true)) }
+
+    @Test
+    fun theDamagedCopyButtonAsksFirstAndRemovesOnlyThatCopy() {
+        save()
+        val settingsFile = File(work.root, "settings.json")
+        val damaged = SettingsStore(settingsFile).damagedCopy
+        val title = "Delete damaged settings copy"
+        val button = hasText(title) and hasClickAction() and hasAnyAncestor(isDialog()).not()
+        val checks = CopyOnWriteArrayList<Boolean>()
+        val observed = { session: CaptionSession ->
+            object : SpeakerBook by session {
+                override suspend fun hasDamagedSettingsCopy() = session.hasDamagedSettingsCopy().also { checks.add(it) }
+            }
+        }
+        withSpeakers(book = observed) { _, _ ->
+            compose.waitUntil(5_000) { checks.isNotEmpty() }
+            compose.onNode(button).assertDoesNotExist()
+        }
+        damaged.writeText("{ not settings")
+        val kept = settingsFile.readBytes()
+        withSpeakers { _, _ ->
+            compose.waitUntil(5_000) { compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(button).performScrollTo().assertIsDisplayed().performClick()
+            compose.onNode(hasText(title) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+            compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+            compose.onNode(isDialog()).assertDoesNotExist()
+            assertEquals("{ not settings", damaged.readText())
+            compose.onNode(button).performScrollTo().assertIsDisplayed().performClick()
+            compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(button).fetchSemanticsNodes().isEmpty() }
+            assertFalse(damaged.exists())
+            assertArrayEquals(kept, settingsFile.readBytes())
+        }
+    }
 
     @Test
     fun aRightToLeftNameStaysIntactWhenTheSwitchIsInEnglish() {
