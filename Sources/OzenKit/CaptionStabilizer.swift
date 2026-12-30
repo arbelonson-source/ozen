@@ -236,7 +236,7 @@ public struct CaptionStabilizer: Sendable {
         if liveAgreements.count > 4 {
             liveAgreements = liveAgreements.filter { $0.key == token.utteranceID }
         }
-        return liveAgreements[token.utteranceID, default: LiveAgreement()].settle(token.text)
+        return liveAgreements[token.utteranceID, default: LiveAgreement()].settle(token.text, at: token.timestamp)
     }
 
     /// Where each line is in `segments`, which lines are only ever added

@@ -2,6 +2,11 @@ import Foundation
 import Testing
 @testable import OzenKit
 
+extension LiveAgreement {
+    /// Passes that follow each other as fast as a cool phone makes them.
+    mutating func settle(_ text: String) -> String { settle(text, at: 0) }
+}
+
 @Suite("LiveAgreement")
 struct LiveAgreementTests {
     @Test("a line that only grows is shown exactly as the engine wrote it")

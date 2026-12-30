@@ -321,7 +321,7 @@ class CaptionStabilizer(
         if (liveAgreements.size > 4) {
             liveAgreements = HashMap(liveAgreements.filterKeys { it == token.utteranceID })
         }
-        return liveAgreements.getOrPut(token.utteranceID) { LiveAgreement() }.settle(token.text)
+        return liveAgreements.getOrPut(token.utteranceID) { LiveAgreement() }.settle(token.text, token.timestamp)
     }
 
     fun ingest(token: TranscriptToken): TranscriptSegment {
