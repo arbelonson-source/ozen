@@ -1018,8 +1018,19 @@ public final class LiveCaptionViewModel {
     public func appWillTerminate() {
         listeningKeepAliveTask?.cancel()
         listeningKeepAliveTask = nil
+        autosaveTask?.cancel()
+        autosaveTask = nil
+        // Listening can continue after the background save. Queue the last
+        // lines behind any autosave while the lock screen is being cleared.
+        let deadline = DispatchTime.now() + .seconds(1)
+        let saved = DispatchGroup()
+        if pipeline.phase.isListening, let record = historyRecord(ended: true) {
+            saved.enter()
+            historyWriter.saveInBackground(making: record) { saved.leave() }
+        }
         listeningRecorder?.endNow()
         lockScreen?.appWillTerminate()
+        _ = saved.wait(timeout: deadline)
     }
 
     /// Posts or withdraws the "download paused" notification to match
@@ -3342,7 +3353,18 @@ public final class LiveCaptionViewModel {
     }
 
     public func persistHistory(ended: Bool, endedAt: TimeInterval? = nil, inBackground: Bool = false) {
-        guard settings.saveHistory else { return }
+        guard let record = historyRecord(ended: ended, endedAt: endedAt) else { return }
+        defer { deleteExpiredHistoryIfDue() }
+        if inBackground {
+            saveInBackground(making: record)
+        } else {
+            historyWriter.saveNow(record())
+            refreshSavingTrouble()
+        }
+    }
+
+    private func historyRecord(ended: Bool, endedAt: TimeInterval? = nil) -> (@Sendable () -> TranscriptSessionRecord)? {
+        guard settings.saveHistory else { return nil }
         let lines = pipeline.segments
         let offset = min(historySegmentOffset, lines.count)
         let excluded = pipeline.historyExcludedIDs
@@ -3350,7 +3372,7 @@ public final class LiveCaptionViewModel {
         // first line, not at the moment the break was noticed.
         let first = lines[offset...].first { !excluded.contains($0.id) }
         guard let startedAt = ConversationBreak.start(listeningSince: historySessionStartedAt, firstLineAt: first?.startTimestamp)
-        else { return }
+        else { return nil }
         // A save after captions stopped (going to the background, a star,
         // a name, Clear, a start that failed) keeps the end the stop wrote.
         // Without it the saved conversation turned open again, or ended at
@@ -3394,13 +3416,7 @@ public final class LiveCaptionViewModel {
                 timeZoneIdentifier: zone
             )
         }
-        defer { deleteExpiredHistoryIfDue() }
-        if inBackground {
-            saveInBackground(making: record)
-        } else {
-            historyWriter.saveNow(record())
-            refreshSavingTrouble()
-        }
+        return record
     }
 
     /// Saves without holding up the captions, and has the saving-failed

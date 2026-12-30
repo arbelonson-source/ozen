@@ -3370,6 +3370,63 @@ struct LiveCaptionViewModelDeleteConversationTests {
         await eventually { viewModel.segments.count >= count }
     }
 
+    @Test("orderly termination saves the lines heard after the app went into the background")
+    func terminationSavesSinceBackground() async throws {
+        let (viewModel, engine, history) = makeViewModel()
+        await viewModel.start()
+        let now = Date().timeIntervalSince1970
+        await say("First line", at: now - 10, into: engine, until: viewModel, count: 1)
+        viewModel.sceneActivityChanged(isActive: false)
+        viewModel.persistHistory(ended: false)
+        let earlier = try #require(history.listSummaries().first)
+        #expect(earlier.endedAt == nil)
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "Last line", isFinal: false, timestamp: now))
+        #expect(await eventually { viewModel.segments.last?.text == "Last line" })
+        #expect(viewModel.phase.isListening)
+
+        viewModel.appWillTerminate()
+
+        let saved = try #require(history.load(id: earlier.id))
+        #expect(saved.segments.map(\.text) == ["First line", "Last line"])
+        #expect(saved.endedAt != nil)
+        #expect(history.listSummaries().count == 1)
+    }
+
+    @Test("termination leaves deleted and private lines on screen only")
+    func terminationRespectsDeletionAndSavingOff() async throws {
+        let (viewModel, engine, history) = makeViewModel()
+        await viewModel.start()
+        let now = Date().timeIntervalSince1970
+        await say("Deleted", at: now - 20, into: engine, until: viewModel, count: 1)
+        viewModel.persistHistory(ended: false)
+        let deleted = try #require(history.listSummaries().first)
+        try viewModel.deleteConversation(id: deleted.id)
+        viewModel.saveHistory = false
+        await say("Private", at: now - 10, into: engine, until: viewModel, count: 2)
+        viewModel.saveHistory = true
+        await say("Save this", at: now, into: engine, until: viewModel, count: 3)
+
+        viewModel.appWillTerminate()
+
+        #expect(viewModel.segments.count == 3)
+        #expect(history.load(id: deleted.id) == nil)
+        let sessions = history.listSummaries()
+        #expect(sessions.count == 1)
+        let saved = try #require(sessions.first)
+        #expect(history.load(id: saved.id)?.segments.map(\.text) == ["Save this"])
+    }
+
+    @Test("termination while saving is off keeps the last words private")
+    func terminationWithSavingOff() async {
+        let (viewModel, engine, history) = makeViewModel()
+        viewModel.saveHistory = false
+        await viewModel.start()
+        await say("Private", at: Date().timeIntervalSince1970, into: engine, until: viewModel, count: 1)
+        #expect(!viewModel.segments.isEmpty)
+        viewModel.appWillTerminate()
+        #expect(history.listSummaries().isEmpty)
+    }
+
     @Test("deleting the conversation still being captioned keeps it deleted through autosaves and stopping")
     func deleteLiveConversation() async throws {
         let (viewModel, engine, history) = makeViewModel()
