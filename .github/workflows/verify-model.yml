@@ -49,6 +49,7 @@ jobs:
 
       - name: Transcribe the Hebrew check clips
         run: |
+          set -o pipefail
           mkdir -p report
           for clip in scripts/model-release/clips/*.wav; do
             /tmp/WhisperKit/.build/release/whisperkit-cli transcribe \

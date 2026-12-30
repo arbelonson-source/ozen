@@ -436,6 +436,8 @@ if git -C "$here" ls-files --error-unmatch setup.sh >/dev/null 2>&1; then
     release="$(git -C "$here" describe --tags --always --match 'v[0-9]*' 2>/dev/null || true)"
 elif [[ -s "$here/VERSION" ]]; then
     release="$(head -n 1 "$here/VERSION")"
+elif [[ ! -e "$here/../.git" && "$here" =~ /ozen-v?([0-9]+\.[0-9]+\.[0-9]+)/server$ ]]; then
+    release="v${BASH_REMATCH[1]}"
 fi
 printf '%s\n' "${release:-dev}" > "$home_dir/VERSION"
 

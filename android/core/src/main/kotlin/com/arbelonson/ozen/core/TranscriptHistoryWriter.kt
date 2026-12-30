@@ -595,13 +595,15 @@ class TranscriptHistoryWriter(
      * Deletes a conversation after any autosave of it already queued, so
      * that autosave can't write it back a moment after it was deleted.
      */
-    fun deleteNow(id: UUID) {
+    fun deleteNow(id: UUID) = deleteNow(id, null, 0.0)
+
+    fun deleteNow(id: UUID, journal: SessionJournal?, deletedAt: Double) {
         queue.sync {
+            store.delete(id, journal, deletedAt, log)
             lastWritten.record = null
             pendingSaves.records.remove(id)
             pendingRenames.texts.removeAll { it.sessionID == id }
             pendingRenames.stars.removeAll { it.sessionID == id }
-            store.delete(id)
             // Deleting the one conversation that could not be written left
             // the warning up until the next save, while captions were stopped
             // for good.

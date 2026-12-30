@@ -304,6 +304,7 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithContentDescription("The dentist said Thursday", substring = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Contains what you searched for"))
 
+        waitFor("Next match (1 of 2)")
         val next = compose.onNodeWithText("Next match (1 of 2)").assertIsDisplayed()
         assertTrue(next.getUnclippedBoundsInRoot().top <= compose.onNodeWithText("Share").getUnclippedBoundsInRoot().top)
         next.performClick()
@@ -1396,6 +1397,40 @@ class HistoryScreenDeviceTest {
     }
 
     @Test
+    fun aBlockedJournalKeepsHistoryAvailableUntilDeleteAllCanRetry() {
+        val work = File(app.cacheDir, "journal-retry-${UUID.randomUUID()}")
+        val journal = File(work, "journal.log")
+        val history = File(work, "history")
+        assertTrue(journal.mkdirs())
+        val session = compose.runOnIdle {
+            CaptionSession(
+                app, app.settings, app.homeServerCode, app.cloudKeys,
+                historyFolder = history, journalFile = journal, problemAudioFolder = File(work, "clips"),
+            )
+        }
+        try {
+            val now = System.currentTimeMillis() / 1_000.0
+            val record = TranscriptSessionRecord(
+                startedAt = now, endedAt = now, engine = TranscriptionEngineKind.HomeServer, modelVariant = null, inputName = null,
+                segments = listOf(SavedSegment(UUID.randomUUID(), "Before retry", null, null, now, true)),
+            )
+            TranscriptHistoryStore(history).save(record)
+            assertTrue(runCatching { session.savedConversations.deleteAll() }.exceptionOrNull() is IOException)
+            assertEquals(listOf(record.id), session.savedConversations.list().map { it.id })
+
+            assertTrue(journal.delete())
+            val readable = SessionJournal(journal)
+            readable.append("  line (1): marked", now)
+            session.savedConversations.deleteAll()
+            assertTrue(session.savedConversations.list().isEmpty())
+            assertFalse(readable.entries().any { it.text.contains("  line (1): marked") })
+        } finally {
+            compose.runOnIdle { session.close() }
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
     fun deleteAllReportsABlockedProblemClipAndCanRetryWithoutSavedConversations() {
         fun confirmDeleteAll() {
             compose.onNodeWithText("Delete all").assertIsEnabled().performClick()
@@ -1739,8 +1774,23 @@ class HistoryScreenDeviceTest {
     fun starringAnUncertainHebrewLineKeepsItsLargeWordsInPlace() =
         checkUncertainStar("ניפגש ליד הכניסה אחרי שהרכבת תגיע", "he")
 
-    private fun checkUncertainStar(words: String, language: String) {
-        val conversation = RacingConversation(words, confidence = 0.05f)
+    @Test
+    fun aSingleStarJumpKeepsItsFullLabelAndTargetAtLargeText() {
+        val target = "Meet me by the fountain"
+        val conversation = RacingConversation(*(List(16) { "Keep walking past the station" } + target).toTypedArray())
+        conversation.star(16)
+        showLargeConversation(conversation, "en")
+        val jump = compose.onNode(hasText(SearchMatches.starredTitle(0, 1, jumped = false)) and hasClickAction())
+        val bounds = jump.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(bounds.right - bounds.left >= 48.dp)
+        assertTrue(bounds.bottom - bounds.top >= 48.dp)
+        assertFalse(shownLine(target))
+        jump.performClick()
+        compose.waitUntil(5_000) { shownLine(target) }
+        compose.onNode(hasText(SearchMatches.starredTitle(0, 1, jumped = true)) and hasClickAction()).assertIsDisplayed()
+    }
+
+    private fun showLargeConversation(conversation: RacingConversation, language: String) {
         compose.runOnUiThread {
             compose.activity.setContent {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.5f)) {
@@ -1752,6 +1802,10 @@ class HistoryScreenDeviceTest {
             }
         }
         waitFor(tr("סיכום", "Summary"))
+    }
+
+    private fun checkUncertainStar(words: String, language: String) {
+        showLargeConversation(RacingConversation(words, confidence = 0.05f), language)
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(spokenLine(words))
         val text = compose.onNode(
             hasText(words, substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
@@ -1779,6 +1833,8 @@ class HistoryScreenDeviceTest {
             val after = text.getUnclippedBoundsInRoot()
             assertEquals(before.left, after.left)
             assertEquals(before.right, after.right)
+            assertEquals(before.top, after.top)
+            assertEquals(before.bottom, after.bottom)
             assertEquals(breaks, wrapping())
             unsure.assertExists()
             if (action == mark) {

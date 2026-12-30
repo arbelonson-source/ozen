@@ -10,6 +10,7 @@ public enum HistoryDays {
     public static func grouped(
         _ sessions: [TranscriptSessionSummary],
         now: TimeInterval,
+        preservingOrder: Bool = false,
         utcOffsetSeconds: (TimeInterval) -> Int
     ) -> [HistoryDay] {
         let today = CivilDate.localDay(of: now, utcOffsetSeconds: utcOffsetSeconds(now))
@@ -17,11 +18,14 @@ public enum HistoryDays {
         var indexOfDay: [Int: Int] = [:]
         for session in sessions {
             let day = CivilDate.localDay(of: session.startedAt, utcOffsetSeconds: session.utcOffsetSeconds ?? utcOffsetSeconds(session.startedAt))
-            if let index = indexOfDay[day] {
+            if let index = indexOfDay[day], !preservingOrder || index == days.count - 1 {
                 days[index].sessions.append(session)
             } else {
                 indexOfDay[day] = days.count
-                days.append(HistoryDay(id: day, title: title(day: day, today: today), sessions: [session]))
+                // Ranked results can return to the same date after a better
+                // match from another day. Give each run its own section.
+                let id = preservingOrder ? days.count : day
+                days.append(HistoryDay(id: id, title: title(day: day, today: today), sessions: [session]))
             }
         }
         return days

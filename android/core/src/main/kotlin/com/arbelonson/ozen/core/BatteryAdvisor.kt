@@ -73,7 +73,7 @@ class BatteryAdvisor(
          * the battery down, and the moment between two attempts took the
          * warning down, never to come back once given.
          */
-        fun watches(phase: PipelinePhase, soundsOnly: Boolean = false): Boolean = when (phase) {
+        fun watches(phase: PipelinePhase, soundsOnly: Boolean = false, microphoneAllowed: Boolean = true): Boolean = microphoneAllowed && when (phase) {
             PipelinePhase.Idle, PipelinePhase.Paused -> soundsOnly
             PipelinePhase.RequestingMicrophonePermission, is PipelinePhase.PreparingEngine, PipelinePhase.StartingAudio, PipelinePhase.Listening -> true
             is PipelinePhase.Failed -> phase.reason.kind != PipelineFailure.Kind.MicrophonePermissionDenied

@@ -6,7 +6,15 @@ object PhoneModelPartialCleanup {
     const val MAX_AGE_MILLIS = 7L * 24 * 60 * 60 * 1000
     private const val PART = ".part"
 
-    fun removeStale(modelsRoot: File, nowMillis: Long, maxAgeMillis: Long = MAX_AGE_MILLIS): Int {
+    fun awaits(waitMarker: String?, modelFile: String): Boolean =
+        waitMarker != null && waitMarker.startsWith("part|") && waitMarker.endsWith("|$modelFile")
+
+    fun removeStale(
+        modelsRoot: File,
+        nowMillis: Long,
+        maxAgeMillis: Long = MAX_AGE_MILLIS,
+        mayRemove: (String) -> Boolean = { true },
+    ): Int {
         var removed = 0
         for (entry in PhoneModelStorage(modelsRoot, "").list()) {
             if (!entry.name.endsWith(PART)) continue
@@ -14,7 +22,7 @@ object PhoneModelPartialCleanup {
             if (nowMillis - part.lastModified() <= maxAgeMillis) continue
             val model = File(modelsRoot, entry.name.removeSuffix(PART))
             var gone = false
-            val idle = PhoneModelDownloader.ifNotDownloading(model) { gone = part.delete() }
+            val idle = PhoneModelDownloader.ifNotDownloading(model) { gone = mayRemove(model.name) && part.delete() }
             if (idle && gone) removed++
         }
         return removed

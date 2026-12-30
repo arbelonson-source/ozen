@@ -134,6 +134,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -397,7 +400,7 @@ fun HistoryScreen(
         } else {
             val chosen = speakerFilter
             val days = remember(shown, chosen, search.isCurrent) {
-                HistoryDays.grouped(search.results(shown.summaries), now = shown.now, utcOffsetSeconds = ::localOffset)
+                HistoryDays.grouped(search.results(shown.summaries), now = shown.now, preserveOrder = searching, utcOffsetSeconds = ::localOffset)
             }
             val names = remember(shown, chosen, search.isCurrent) { search.speakers(shown.summaries) }
             val compactList = shortWindow && shown.summaries.isNotEmpty()
@@ -1199,6 +1202,7 @@ internal fun ConversationScreen(
                     val largeText = LocalDensity.current.fontScale >= 1.3f
                     val shortWindow = shortHistoryWindow()
                     val compact = shortWindow || room < 480.dp || maxWidth < 300.dp
+                    val rowWidth = constraints.maxWidth
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                         // Held above the lines, unlike the name: opened at a line far
                         // down, the conversation can still be shared, named or deleted,
@@ -1228,10 +1232,14 @@ internal fun ConversationScreen(
                             }
                             if (shown.starred.isNotEmpty()) {
                                 val starAt = shown.starred.indexOf(selectedLine).takeIf { it >= 0 }
+                                val title = SearchMatches.starredTitle(starAt ?: 0, shown.starred.size, starAt != null)
+                                val countOnly = compact && shown.starred.size == 1 && shown.matches.size <= 1 &&
+                                    needsShortStarLabel(title, rowWidth)
                                 ConversationJumps(
                                     Icons.Rounded.Star,
-                                    SearchMatches.starredTitle(starAt ?: 0, shown.starred.size, starAt != null),
+                                    title,
                                     if (shown.starred.size > 1) tr("השורה המסומנת הקודמת", "Previous starred line") else null,
+                                    shortLabel = if (countOnly) shown.starred.size.toString() else null,
                                 ) { backwards ->
                                     val next = SearchMatches.step(starAt, shown.starred.size, backwards)
                                     val target = shown.starred[next]
@@ -1397,7 +1405,7 @@ internal fun NotSavedToHistory(title: String, onClose: () -> Unit) {
 }
 
 @Composable
-private fun DeletionFailed(onClose: () -> Unit) {
+internal fun DeletionFailed(onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(tr("המחיקה נכשלה", "Deletion failed")) },
@@ -1413,15 +1421,27 @@ private fun DeletionFailed(onClose: () -> Unit) {
     )
 }
 
+// A lone star joins Share and More. Keep the full title whenever all three chips fit.
 @Composable
-private fun ConversationJumps(icon: ImageVector, next: String, previous: String?, step: (Boolean) -> Unit) {
+private fun needsShortStarLabel(title: String, rowWidth: Int): Boolean {
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelLarge
+    val labels = listOf(title, tr("שיתוף", "Share"), tr("עוד", "More"))
+    val words = labels.sumOf { measurer.measure(it, style, softWrap = false).size.width }
+    // Each leading-icon chip adds 32 dp of horizontal padding. The row has two 8 dp gaps.
+    val chip = AssistChipDefaults.IconSize + 32.dp
+    return words + with(LocalDensity.current) { 3 * chip.roundToPx() + 2 * 8.dp.roundToPx() } > rowWidth
+}
+
+@Composable
+private fun ConversationJumps(icon: ImageVector, next: String, previous: String?, shortLabel: String? = null, step: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (previous != null) {
             IconButton(onClick = { step(true) }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = previous)
             }
         }
-        ActionChip(icon, next, prominent = true, onClick = { step(false) })
+        ActionChip(icon, next, prominent = true, onClick = { step(false) }, shortLabel = shortLabel)
     }
 }
 
@@ -1466,12 +1486,18 @@ private fun ActionChip(
     label: String,
     onClick: () -> Unit,
     prominent: Boolean = false,
+    shortLabel: String? = null,
     colour: Color = if (prominent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
 ) {
     AssistChip(
         onClick = onClick,
         label = {
-            Text(label, style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading), textAlign = TextAlign.Center)
+            Text(
+                shortLabel ?: label,
+                modifier = if (shortLabel == null) Modifier else Modifier.clearAndSetSemantics { text = AnnotatedString(label) },
+                style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading),
+                textAlign = TextAlign.Center,
+            )
         },
         leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
         colors = AssistChipDefaults.assistChipColors(

@@ -159,28 +159,31 @@ public final class LiveCaptionViewModel {
     /// Siri request (or nothing at all) for the launch again, restarting
     /// captions paused by hand or ignoring "stop".
     @ObservationIgnored private var hasHandledLaunch = false
-    /// The lighter model offered because iOS ended the app last time while
-    /// it loaded the one in use, most likely for lack of memory. Captions
-    /// then wait for her choice instead of loading it again by themselves,
-    /// which would end the app again at every launch. Kept with the model
-    /// it was made for: with another one picked meanwhile, the card goes
-    /// away rather than "switching" back from the new pick. Held on disk
-    /// until it is answered: iOS may end the app while the card waits, and
-    /// the next launch would otherwise load that model again by itself.
-    private var modelLoadCrash: (running: String, lighter: String)? {
+    /// A load that ended the previous run holds only that phone model.
+    /// A remote engine can keep captioning and retrying, with recovery
+    /// offered if the service fails and the phone would take over.
+    private var usesRemoteCaptions: Bool { settings.engine == .homeServer || settings.engine == .cloud }
+
+    private var modelLoadCrash: (running: String, lighter: String?)? {
         didSet {
-            if let modelLoadCrash {
-                modelLoadingMarker.hold(modelLoadCrash.running)
-            } else {
-                modelLoadingMarker.release()
-            }
+            pipeline.heldBackupVariant = modelLoadCrash?.running
+            if modelLoadCrash == nil { modelLoadingMarker.release() }
         }
     }
-    public var modelLoadCrashOffer: String? {
-        guard let modelLoadCrash, settings.engine == .whisperKit,
-              modelLoadCrash.running == settings.whisperModelVariant
+
+    var visibleModelLoadCrash: String? {
+        guard let crash = modelLoadCrash, crash.running == settings.whisperModelVariant else { return nil }
+        if settings.engine == .whisperKit { return crash.running }
+        guard let failure = phase.failure,
+              CloudCover.phoneSettings(replacing: settings, after: failure) != nil ||
+              (settings.engine == .cloud && failure.engineUnavailability?.kind == .temporarilyUnavailable)
         else { return nil }
-        return modelLoadCrash.lighter
+        return crash.running
+    }
+
+    public var modelLoadCrashOffer: String? {
+        guard visibleModelLoadCrash != nil, let lighter = modelLoadCrash?.lighter else { return nil }
+        return settings.engine == .whisperKit || modelStore.isBackupReady(lighter) ? lighter : nil
     }
     @ObservationIgnored private let modelLoadingMarker: ModelLoadingMarker
     @ObservationIgnored private let modelStore: WhisperModelStore
@@ -942,7 +945,7 @@ public final class LiveCaptionViewModel {
             systemInterrupted: isInterruptedBySystem,
             interruptedByCall: interruptedByCall,
             callEndedDuringInterruption: callEndedDuringInterruption,
-            soundsOnlyChosen: pipeline.soundsOnlyShown,
+            soundsOnlyChosen: pipeline.soundsOnlyShown || (pipeline.soundsOnlyWaitsForCall && soundAlertPreferences.isEnabled),
             soundAlertsNotWorking: pipeline.soundAlertsNotWorking,
             soundAlertsMicrophoneSilent: pipeline.soundsOnlyMicrophoneSilent,
             soundsOnlyStopped: pipeline.soundsOnlyStoppedByItself,
@@ -1084,11 +1087,21 @@ public final class LiveCaptionViewModel {
         }
     }
 
+    private func postAwayAlert(_ content: AlertNotificationContent) {
+        guard let postNotification else { return }
+        postNotification(content)
+        // An alert can go out while iOS is still answering the first settings query.
+        let awaitingFirstCheck = notificationReach == nil && notificationsRefreshGeneration > 0
+        if !content.isQuiet, awaitingFirstCheck || notificationReach == .full || notificationReach == .unlockedOnly {
+            pipeline.ignoreNotificationRing()
+        }
+    }
+
     /// The battery is running low while captions run. On screen the
     /// banner says so; with the phone put away it becomes a notification.
     public func batteryWarningRaised(_ warning: BatteryWarning) {
         guard !isAppActive, settings.notifyWhenInBackground else { return }
-        postNotification?(warning.notificationContent)
+        postAwayAlert(warning.notificationContent)
         batteryNoticePosted = true
     }
 
@@ -1107,7 +1120,7 @@ public final class LiveCaptionViewModel {
         guard let content = backgroundAlerts.notification(
             for: alert, appIsActive: isAppActive, now: now, utcOffsetSeconds: TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: now))
         ) else { return }
-        postNotification?(content)
+        postAwayAlert(content)
         postedAlertNotificationIDs.insert(content.identifier)
     }
 
@@ -1118,7 +1131,7 @@ public final class LiveCaptionViewModel {
             if let content = backgroundAlerts.notification(
                 for: hit, lineText: segment.text, appIsActive: isAppActive, now: now, utcOffsetSeconds: utcOffsetSeconds
             ) {
-                postNotification?(content)
+                postAwayAlert(content)
                 postedAlertNotificationIDs.insert(content.identifier)
                 if !isAppActive, !notificationsBlocked { keywordsNotifiedWhileAway.insert(hit.match.alertID) }
             }
@@ -1298,12 +1311,11 @@ public final class LiveCaptionViewModel {
     }
 
     public func launch(pending: AppAction?) async {
-        if let lighter = takeModelLoadCrash() {
-            modelLoadCrash = (settings.whisperModelVariant, lighter)
+        if takeModelLoadCrash() {
             switch pending {
             case .speak(let text): reportSpeak(speak(text))
             case .showBigText: isShowingBigText = true
-            // The lighter model's offer starts nothing, but "stop captions"
+            // The recovery card starts nothing, but "stop captions"
             // is still a pause by hand for the openings after this one.
             case .stopCaptions: pauseByHand()
             case .startCaptions, nil: break
@@ -1373,7 +1385,7 @@ public final class LiveCaptionViewModel {
         case .startCaptions:
             captionsAskedToFront = true
             captionsHeldForRecording = false
-            modelLoadCrash = nil
+            if !usesRemoteCaptions { modelLoadCrash = nil }
             forgetHandPause()
             // Paused while the phone talks: captions come back by themselves
             // when it's done. Opening the microphone now would caption the
@@ -1417,21 +1429,40 @@ public final class LiveCaptionViewModel {
 
     /// Read once per run, and only for a load of the model in use: a
     /// recording transcribed with another model leaves its own note.
-    private func takeModelLoadCrash() -> String? {
+    private func takeModelLoadCrash() -> Bool {
         let current = settings.whisperModelVariant
-        guard modelLoadingMarker.takeAtLaunch(current: current), settings.engine == .whisperKit else { return nil }
+        let remote = usesRemoteCaptions
+        let eligible = remote || settings.engine == .whisperKit
+        guard modelLoadingMarker.takeAtLaunch(current: current, keepingMatch: eligible), eligible else { return false }
         let check = DeviceModelTable.check(measurement: DeviceModelAdvisor.timingToKeep(from: settings.deviceModelCheck, onDevice: DeviceModelTable.currentDeviceName))
-        return ModelLoadCrash.lighter(current: current, language: settings.spokenLanguage, check: check)
+        let lighter = ModelLoadCrash.lighter(current: current, language: settings.spokenLanguage, check: check)
+        guard remote || WhisperModelCatalog.option(for: current) != nil else {
+            modelLoadingMarker.release()
+            return false
+        }
+        modelLoadCrash = (current, lighter)
+        return !remote
+    }
+
+    func retryCrashedModel(_ variant: String) async {
+        guard visibleModelLoadCrash == variant else { return }
+        if usesRemoteCaptions {
+            modelLoadCrash = nil
+            await retry()
+        } else {
+            await start()
+        }
     }
 
     public func acceptModelLoadCrashOffer() async {
         guard let lighter = modelLoadCrashOffer else { return }
         await setWhisperModel(lighter, byHand: true)
-        await start()
+        guard settings.whisperModelVariant == lighter else { return }
+        if settings.engine == .whisperKit { await start() } else if phase.failure != nil { await retry() }
     }
 
     public func start() async {
-        modelLoadCrash = nil
+        if !usesRemoteCaptions { modelLoadCrash = nil }
         forgetHandPause()
         await pipeline.start(settings: settings)
         historySessionDidChangePhase()
@@ -1746,6 +1777,13 @@ public final class LiveCaptionViewModel {
         beamRestart?.cancel()
         settings.engine = kind
         persist()
+        if kind == .whisperKit, visibleModelLoadCrash != nil {
+            // Switching engines must not implicitly retry the last failed load.
+            takenUpRestart?.cancel()
+            takenUpRestart = nil
+            await stopCaptions(byHand: false)
+            return
+        }
         await restartIfRunning()
     }
 
@@ -2109,6 +2147,7 @@ public final class LiveCaptionViewModel {
         guard let option = backupModelOption else { return .notNeeded }
         let variant = option.variant
         let needsOnlyTokenizer = modelStore.isInstalled(variant)
+        if usesRemoteCaptions, variant == pipeline.heldBackupVariant, needsOnlyTokenizer { return .heldAfterCrash }
         return BackupModel.status(
             engine: settings.engine,
             installed: modelStore.isBackupReady(variant),
@@ -2649,7 +2688,14 @@ public final class LiveCaptionViewModel {
     /// drop what doesn't fit, and the word just added is the one the family
     /// is waiting to see spelled right.
     public func addVocabularyTerm(_ term: String) {
-        let cleaned = VocabularyHints.normalized([term] + settings.vocabulary)
+        // A correction or name alert can promote a saved hint. At the limit,
+        // keep the spelling the reader chose and never displace another term.
+        var hint = term
+        if settings.vocabulary.count >= VocabularyHints.maximumTerms {
+            guard let saved = VocabularyHints.listedEntry(matching: term, in: settings.vocabulary) else { return }
+            hint = saved
+        }
+        let cleaned = VocabularyHints.normalized([hint] + settings.vocabulary)
         guard cleaned != settings.vocabulary else { return }
         settings.vocabulary = cleaned
         vocabularyChanged()
@@ -3446,13 +3492,7 @@ public final class LiveCaptionViewModel {
         // Disk first: if the delete fails, the conversation on screen keeps
         // saving to the record that is still there. Nothing can queue an
         // autosave in between, since this runs on the main actor.
-        let summaries = historyStore.listSummaries()
-        let summary = summaries.first { $0.id == id }
-        try historyWriter.deleteNow(id: id)
-        if let summary {
-            let next = summaries.filter { $0.startedAt > summary.startedAt }.map(\.startedAt).min()
-            journal?.removeCaptionLines(of: summary, running: id == historySessionID, nextStartedAt: next)
-        }
+        try historyWriter.deleteNow(id: id, journal: journal)
         ExportScratchFolder.standard.withdraw([id])
         ExportScratchFolder.standard.clear(keeping: openedHistoryIDs.subtracting([id]))
         closedHistorySessions.removeAll { $0.id == id }
@@ -3495,12 +3535,13 @@ public final class LiveCaptionViewModel {
     /// Deletes every saved conversation, including the one in progress.
     public func deleteAllConversations() throws {
         let everyConversation = Set(historyStore.listSummaries().map(\.id)).union(openedHistoryIDs).union([historySessionID])
+        // Keep History available for a retry if the journal cannot be cleared.
+        guard deleteMarkedCaptionLines() else { throw CocoaError(.fileWriteUnknown) }
         try historyWriter.deleteAllNow()
         ExportScratchFolder.standard.withdraw(everyConversation)
         ExportScratchFolder.standard.clear()
         recentConversation = nil
         let audioDeletionFailed = problemAudio?.deleteAll() == false
-        deleteMarkedCaptionLines()
         closedHistorySessions = []
         forgetCurrentConversation()
         refreshSavingTrouble()
@@ -3515,8 +3556,9 @@ public final class LiveCaptionViewModel {
     /// Deletes the caption lines marked problems kept in the journal, and
     /// nothing else in it. With saving off there may be no conversation
     /// or audio clip to delete in History.
-    public func deleteMarkedCaptionLines() {
-        journal?.removeEntries(where: ProblemSnapshot.isCaptionLine)
+    @discardableResult
+    public func deleteMarkedCaptionLines() -> Bool {
+        journal?.removeEntries(where: ProblemSnapshot.isCaptionLine) ?? true
     }
 
     private func forgetCurrentConversation() {
