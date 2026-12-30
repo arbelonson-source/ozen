@@ -14,8 +14,9 @@ public enum HistorySubtitles {
         }
         return spoken.indices.map { index in
             let start = starts[index]
-            let next = index + 1 < starts.count ? starts[index + 1] : lastEnd(record, after: start)
-            let end = min(max(next, start), start + longestCueSeconds)
+            let recorded = spoken[index].recordingEndSeconds.flatMap { record.fromRecording && $0 > start ? $0 : nil }
+            let next = index + 1 < starts.count ? starts[index + 1] : lastEnd(record, after: start, recorded: recorded)
+            let end = min(max(next, start), recorded ?? (start + longestCueSeconds))
             return TranscribedLine(startSeconds: start, endSeconds: end, text: spoken[index].text, speaker: speaker(spoken[index]))
         }
     }
@@ -24,8 +25,8 @@ public enum HistorySubtitles {
         TranscriptFormats.srt(lines(of: record), languageCode: record.languageCode(orCurrent: languageCode))
     }
 
-    private static func lastEnd(_ record: TranscriptSessionRecord, after start: Double) -> Double {
-        guard let endedAt = record.endedAt, endedAt.isFinite, endedAt - record.startedAt > start else { return start + lastCueSeconds }
+    private static func lastEnd(_ record: TranscriptSessionRecord, after start: Double, recorded: Double?) -> Double {
+        guard let endedAt = record.endedAt, endedAt.isFinite, endedAt - record.startedAt > start else { return recorded ?? (start + lastCueSeconds) }
         return endedAt - record.startedAt
     }
 

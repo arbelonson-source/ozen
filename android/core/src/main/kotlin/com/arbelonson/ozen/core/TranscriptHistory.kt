@@ -53,7 +53,11 @@ class SavedSegment(
      * existed follow the conversation's.
      */
     val languageCode: String? = null,
+    recordingEndSeconds: Double? = null,
 ) {
+    /** Seconds from the start of the recording, when the transcriber supplied an end. */
+    val recordingEndSeconds = recordingEndSeconds?.takeIf { it.isFinite() }
+
     /**
      * The engine's confidence in the line when it was saved. Only a real
      * number is kept: JSON can't hold "not a number" or infinity, and one
@@ -72,16 +76,17 @@ class SavedSegment(
         confidence: Float? = this.confidence,
         scoredBy: CaptionConfidence.Scorer? = this.scoredBy,
         languageCode: String? = this.languageCode,
-    ): SavedSegment = SavedSegment(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode)
+        recordingEndSeconds: Double? = this.recordingEndSeconds,
+    ): SavedSegment = SavedSegment(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode, recordingEndSeconds)
 
     override fun equals(other: Any?): Boolean =
         other is SavedSegment && id == other.id && text == other.text && speakerName == other.speakerName &&
             speakerClusterID == other.speakerClusterID && startTimestamp == other.startTimestamp &&
             isCommitted == other.isCommitted && isStarred == other.isStarred && confidence == other.confidence &&
-            scoredBy == other.scoredBy && languageCode == other.languageCode
+            scoredBy == other.scoredBy && languageCode == other.languageCode && recordingEndSeconds == other.recordingEndSeconds
 
     override fun hashCode(): Int =
-        listOf(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode).hashCode()
+        listOf(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode, recordingEndSeconds).hashCode()
 
     override fun toString(): String = "SavedSegment(id=$id, text=$text, speakerName=$speakerName, isStarred=$isStarred)"
 
@@ -91,6 +96,7 @@ class SavedSegment(
         speakerName?.let { put("speakerName", it) }
         speakerClusterID?.let { put("speakerClusterID", it) }
         put("startTimestamp", historyNumber(startTimestamp))
+        recordingEndSeconds?.let { put("recordingEndSeconds", historyNumber(it)) }
         put("isCommitted", isCommitted)
         put("isStarred", isStarred)
         confidence?.let { put("confidence", JsonPrimitive(it)) }
@@ -116,6 +122,7 @@ class SavedSegment(
                 speakerName = lenientHistory { container.optional("speakerName")?.asHistoryString() },
                 speakerClusterID = lenientHistory { container.optional("speakerClusterID")?.asHistoryInt() },
                 startTimestamp = container.required("startTimestamp").asHistoryDouble(),
+                recordingEndSeconds = lenientHistory { container.optional("recordingEndSeconds")?.asHistoryDouble() },
                 isCommitted = container.required("isCommitted").asHistoryBoolean(),
                 isStarred = lenientHistory { container.optional("isStarred")?.asHistoryBoolean() } ?: false,
                 confidence = lenientHistory { container.optional("confidence")?.asHistoryFloat() },
