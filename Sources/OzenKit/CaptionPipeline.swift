@@ -2834,6 +2834,10 @@ public final class CaptionPipeline {
         coveredSettings?.soundAlerts = preferences
         onSoundAlertsAvailabilityChange?()
         if !preferences.isEnabled {
+            if soundsOnlyAskedDuringCall {
+                soundsOnlyAskedDuringCall = false
+                soundsOnlyRequestPending = false
+            }
             soundsOnlyRetryTask?.cancel()
             soundsOnlyRetryTask = nil
             if soundsOnlyChosen {
