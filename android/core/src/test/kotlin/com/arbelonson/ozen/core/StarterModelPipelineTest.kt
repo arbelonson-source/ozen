@@ -260,6 +260,50 @@ class StarterModelPipelineTest {
     }
 
     @Test
+    fun `Download now covers the advertised model without downloading an extra starter`() = runTest {
+        val (rig, pipeline) = rig(network = NetworkConditions.cellular)
+        pipeline.start(chosen())
+        assertEquals(EngineUnavailability.Kind.WaitingForWiFi, pipeline.phase.failure?.engineUnavailability?.kind)
+        pipeline.approveCellularDownload()
+        assertEquals(0, rig.base.prepareCount)
+        assertEquals(listOf(true), rig.model.cellularAllowedSeen)
+        assertTrue(pipeline.phase.isListening)
+        pipeline.stop()
+    }
+
+    @Test
+    fun `Download now follows the chosen model behind an installed starter and ends before handover`() = runTest {
+        val (rig, pipeline) = rig(network = NetworkConditions.cellular)
+        rig.base.pendingDownload = null
+        pipeline.start(chosen())
+        pipeline.approveCellularDownload()
+        assertTrue(eventually { pipeline.builtInHandOvers == 1 })
+        assertEquals(listOf(false), rig.base.cellularAllowedSeen)
+        assertEquals(listOf(true, false), rig.model.cellularAllowedSeen)
+        pipeline.stop()
+    }
+
+    @Test
+    fun `turning mobile data off revokes Download now behind an installed starter`() = runTest {
+        val gate = PrepareGate()
+        val (rig, pipeline) = rig(network = NetworkConditions.cellular, modelGate = gate)
+        rig.base.pendingDownload = null
+        pipeline.start(chosen())
+        try {
+            pipeline.approveCellularDownload()
+            assertTrue(eventually { rig.model.heldPrepares == 1 })
+            assertTrue(pipeline.coversWithStarter)
+            pipeline.setAllowCellularModelDownload(true)
+            pipeline.setAllowCellularModelDownload(false)
+            assertEquals(listOf(true, true, false), rig.model.cellularAllowedSeen)
+            assertFalse(pipeline.cellularDownloadApproved)
+        } finally {
+            gate.open()
+            pipeline.stop()
+        }
+    }
+
+    @Test
     fun `on mobile data with the setting off nothing downloads, Base included, and captions wait for Wi-Fi`() = runTest {
         val (rig, pipeline) = rig(network = NetworkConditions.cellular)
         pipeline.start(chosen().apply { allowCellularModelDownload = false })
