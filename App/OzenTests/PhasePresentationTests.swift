@@ -440,9 +440,7 @@ struct PhasePresentationTests {
             #expect(state.roundTone == tone, "\(name)")
             #expect(state.lineMark == mark, "\(name)")
             #expect(!state.title.isEmpty, "\(name)")
-            if state.action == .pause {
-                #expect(state.lineDetail == nil, "\(name)")
-            } else if state.action != .none {
+            if state.action != .none {
                 #expect(state.lineDetail?.contains("הקישו") == true, "\(name) does not say what a tap does")
             }
             if let detail = state.stateDetail { #expect(state.lineDetail?.contains(detail) == true, "\(name) lost its reason") }

@@ -68,18 +68,26 @@ extension OzenScreenshotUITests {
     }
 
     private func checkSecureConnectionStatus(_ language: String) {
-        let titles = ["english": "Can’t make a secure connection", "german": "Sichere Verbindung nicht möglich", "hebrew": "אי אפשר ליצור חיבור מאובטח"]
+        let words = [
+            "english": ("Can’t make a secure connection", "The network may need a sign-in or be blocking the service"),
+            "german": ("Sichere Verbindung nicht möglich", "Das Netzwerk verlangt vielleicht eine Anmeldung oder blockiert den Dienst"),
+            "hebrew": ("אי אפשר ליצור חיבור מאובטח", "ייתכן שהרשת דורשת התחברות או חוסמת את השירות"),
+        ]
+        guard let (title, reason) = words[language] else { return XCTFail("\(language): no words to look for") }
         let app = launchAtLargestText(language, ["-uiTestSecureLinkFailed"])
         let bar = app.descendants(matching: .any)["controlBar"]
-        let text = bar.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", titles[language] ?? "")).firstMatch
-        XCTAssertTrue(text.waitForExistence(timeout: 20), "\(language): no status line (bar texts: \(bar.staticTexts.allElementsBoundByIndex.map(\.label)))")
+        // At this size the state stands beside the round button and is part of it.
+        let status = bar.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", title, title)).firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 20), "\(language): the bar does not say that the connection failed (its buttons: \(bar.buttons.allElementsBoundByIndex.map { "\($0.label) / \($0.value ?? "")" }))")
         Thread.sleep(forTimeInterval: 1)
         keepPicture(app, "\(language)-largest-text-secure-connection")
-        if text.exists {
-            assertInsideScreen(app, text, "\(language): the secure connection status line")
-            let needed = textSize(text.label, style: .footnote, width: text.frame.width + 1).height
-            XCTAssertGreaterThanOrEqual(text.frame.height, needed * 0.9, "\(language): the status line is shorter than its words need (\(text.label))")
-        }
+        assertInsideScreen(app, status, "\(language): the secure connection status")
+        let titleNeeds = textSize(title, style: .subheadline, width: status.frame.width - 74 - 14).height
+        XCTAssertGreaterThanOrEqual(status.frame.height, titleNeeds * 0.9, "\(language): the status is shorter than its words need")
+        let settings = app.buttons["settingsButton"]
+        assertInsideScreen(app, settings, "\(language): Settings below the reason")
+        let reasonNeeds = textSize(reason, style: .footnote, width: app.windows.firstMatch.frame.width - 32).height
+        XCTAssertGreaterThanOrEqual(settings.frame.minY - status.frame.maxY, reasonNeeds * 0.9, "\(language): there is no room for the reason between the status and the buttons")
         app.terminate()
     }
 

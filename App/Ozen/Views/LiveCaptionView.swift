@@ -43,6 +43,9 @@ struct LiveCaptionView: View {
     /// hid mid-walk took the focus with it.
     @State private var hardwareKeyboardConnected = HardwareKeyboard.isConnected
     @State private var controlBarHeight: CGFloat = 96
+    /// The sound level with Reduce Motion, shared by the bar and the screen
+    /// before the first words, so that one timer serves both.
+    @State private var secondlyLevel = SecondlySoundLevel()
     /// Where the captions and the buttons sit while the phone is half
     /// folded, so no line runs across the fold (see `FoldSplit`).
     @State private var foldSplit: FoldSplit?
@@ -1395,7 +1398,7 @@ struct LiveCaptionView: View {
         return VStack(alignment: .leading, spacing: 12) {
             // Model download progress stays on the status control.
             CaptionWelcomeHeader(mode: mode, theme: theme, captionSize: liveDisplay.fontSize,
-                                 limitedHeight: transcriptViewportHeight > 0 && room < 360, viewModel: viewModel)
+                                 limitedHeight: transcriptViewportHeight > 0 && room < 360, viewModel: viewModel, secondly: secondlyLevel)
             // Set up weeks ago, or by a helper, Amharic is otherwise never warned about.
             if let note = SpokenLanguageNote.text(for: viewModel.settings.spokenLanguage) {
                 Text(note)
@@ -1927,11 +1930,13 @@ struct LiveCaptionView: View {
         return CaptionBar(
             viewModel: viewModel,
             current: current,
+            microphone: barMicrophone,
             detail: barDetail(current),
             failureReason: failureReason(current),
             theme: theme,
             solid: solidControls,
             isShown: !controlsHidden,
+            secondly: secondlyLevel,
             onPress: { perform(current.action) },
             onOpen: open,
             onClear: { clearQuestion = viewModel.clearQuestion }
@@ -1947,6 +1952,13 @@ struct LiveCaptionView: View {
         case .history: showingHistory = true
         case .microphone: showingMicPicker = true
         }
+    }
+
+    private var barMicrophone: AudioInputDescriptor? {
+        #if DEBUG
+        if let microphone = ScreenshotFixtures.microphone { return microphone }
+        #endif
+        return viewModel.selectedInput
     }
 
     private func failureReason(_ current: PhasePresentation) -> String {

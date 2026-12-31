@@ -1,11 +1,38 @@
 import SwiftUI
 
+@MainActor
+@Observable
+final class SecondlySoundLevel {
+    private(set) var shown: Float = 0
+    @ObservationIgnored private var loudest: Float = 0
+    @ObservationIgnored private var latest: Float = 0
+    @ObservationIgnored private var turn = 0
+
+    static func runs(reduceMotion: Bool, isShown: Bool, scenePhase: ScenePhase) -> Bool {
+        reduceMotion && isShown && scenePhase != .background
+    }
+
+    func hear(_ level: Float) {
+        latest = level
+        loudest = max(loudest, level)
+    }
+
+    func run(every pause: Duration = .seconds(1)) async {
+        turn += 1
+        let mine = turn
+        while mine == turn, !Task.isCancelled {
+            shown = max(loudest, latest)
+            loudest = 0
+            try? await Task.sleep(for: pause)
+        }
+    }
+}
+
 struct LiveSoundLevel<Content: View>: View {
     let viewModel: LiveCaptionViewModel
+    let secondly: SecondlySoundLevel
     @ViewBuilder let content: (CGFloat) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var loudest: Float = 0
-    @State private var lastSecond: Float = 0
 
     private var level: Float {
         #if DEBUG
@@ -15,17 +42,10 @@ struct LiveSoundLevel<Content: View>: View {
     }
 
     var body: some View {
-        content(CGFloat(min(1, max(0, reduceMotion ? lastSecond : level))))
+        content(CGFloat(min(1, max(0, reduceMotion ? secondly.shown : level))))
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: level)
             .wantsLiveInputLevel()
-            .onChange(of: level, initial: true) { _, now in loudest = max(loudest, now) }
-            .task(id: reduceMotion) {
-                while reduceMotion, !Task.isCancelled {
-                    lastSecond = max(loudest, level)
-                    loudest = 0
-                    try? await Task.sleep(for: .seconds(1))
-                }
-            }
+            .onChange(of: level, initial: true) { _, now in secondly.hear(now) }
             .accessibilityHidden(true)
     }
 }

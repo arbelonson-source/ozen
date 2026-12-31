@@ -86,6 +86,12 @@ enum ScreenshotFixtures {
     /// silence while its words say "Listening".
     static let soundLevel: Float? = ProcessInfo.processInfo.arguments.contains("-uiTestScreenshots") ? 0.8 : nil
 
+    static let microphone: AudioInputDescriptor? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let flag = arguments.firstIndex(of: "-uiTestMicrophone"), flag + 1 < arguments.count else { return nil }
+        return AudioInputDescriptor(uid: "screenshot", portName: arguments[flag + 1], portType: .bluetooth)
+    }()
+
     @MainActor
     static func viewModel(variant: Variant) -> LiveCaptionViewModel {
         // As an app that iOS ended while listening would have left it: the

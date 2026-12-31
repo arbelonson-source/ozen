@@ -23,6 +23,7 @@ struct CaptionRow: View {
     @Environment(\.openURL) private var openURL
     @ScaledMetric(relativeTo: .subheadline) private var nameSize: Double = 15
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
     @State private var starPulse = false
 
     /// What the scroll view leaves free on each side of the captions. The
@@ -108,7 +109,7 @@ struct CaptionRow: View {
             emphasizingNumbers: display.emphasizeNumbers,
             languageCode: languageCode,
             size: display.fontSize,
-            numberColor: segment.isCommitted ? theme.numberText : nil,
+            numberColor: segment.isSettled ? theme.numberText : nil,
             uncertainWords: marksUncertainWords && segment.isCommitted ? segment.uncertainWords : [],
             linkingPhoneNumbers: segment.isSettled,
             boxingNumbers: theme.boxesNumbers
@@ -116,7 +117,9 @@ struct CaptionRow: View {
         .font(.system(size: display.fontSize, weight: display.boldText ? .bold : .semibold))
         .contentTransition(fadesNewWords ? .interpolate : .identity)
         .animation(fadesNewWords ? .easeOut(duration: 0.25) : nil, value: segment.text)
-        .foregroundStyle(segment.isCommitted ? theme.text : theme.pendingText)
+        // Quiet alone commits a line that the recognizer can still change:
+        // it stays grey until it is really finished.
+        .foregroundStyle(segment.isSettled ? theme.text : theme.pendingText)
         .tint(theme.numberText)
         .boxingNumbers(theme.boxesNumbers, color: theme.numberText, fontSize: display.fontSize)
         .multilineTextAlignment(.leading)
@@ -124,10 +127,17 @@ struct CaptionRow: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// A line in the margin means important. Only with Increase Contrast,
-    /// which draws words still being heard as strongly as finished ones, does
-    /// a thinner one stand beside those: nothing else tells them apart there.
-    private var marksPending: Bool { !segment.isSettled && theme.pendingText == theme.text }
+    /// A line in the margin means important. A thinner one stands beside
+    /// words still being heard only where their grey doesn't tell: Increase
+    /// Contrast draws them as strongly as finished ones, and Differentiate
+    /// Without Color asks for a shape.
+    static func marksPending(settled: Bool, sameColor: Bool, withoutColor: Bool) -> Bool {
+        !settled && (sameColor || withoutColor)
+    }
+
+    private var marksPending: Bool {
+        Self.marksPending(settled: segment.isSettled, sameColor: theme.pendingText == theme.text, withoutColor: withoutColor)
+    }
 
     @ViewBuilder
     private var gutterLine: some View {

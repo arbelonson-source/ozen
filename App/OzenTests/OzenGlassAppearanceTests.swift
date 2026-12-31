@@ -53,7 +53,8 @@ struct OzenGlassAppearanceTests {
             }
             for tone in PhasePresentation.RoundTone.allCases {
                 let disc = bar.disc(tone)
-                #expect(ContrastRatio.between(disc.sign, disc.fill) >= 4.5, "\(choice) \(tone)")
+                let active = (tone == .accent || tone == .plain) && choice != .light
+                #expect(ContrastRatio.between(disc.sign, disc.fill) >= (active ? 7 : 4.5), "\(choice) \(tone)")
                 if tone != .quiet { #expect(ContrastRatio.between(disc.fill, bar.surface) >= 4.5, "\(choice) \(tone)") }
             }
         }

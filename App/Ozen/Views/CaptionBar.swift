@@ -10,6 +10,7 @@ struct CaptionBar: View {
 
     let viewModel: LiveCaptionViewModel
     let current: PhasePresentation
+    let microphone: AudioInputDescriptor?
     /// What the line under the state says.
     let detail: String?
     /// Read by VoiceOver with a fault, whose reason would otherwise only be a hint.
@@ -19,27 +20,49 @@ struct CaptionBar: View {
     let solid: Bool
     /// Hidden, the bar must not keep the microphone's level coming.
     let isShown: Bool
+    let secondly: SecondlySoundLevel
     let onPress: () -> Void
     let onOpen: (Item) -> Void
     let onClear: () -> Void
+    /// Where each named button stands, for the layout tests.
+    var onPlace: ((String, CGRect) -> Void)?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var width: CGFloat = 0
+    /// Held sideways the words get two lines each; whether that cut some off.
+    @State private var titleIsCut = false
+    @State private var detailIsCut = false
+    @State private var showingWholeText = false
 
     private var colors: CaptionBarColors { theme.bar }
 
+    /// No named button is narrower: where four of them and the round one
+    /// don't fit, the names go below it.
+    static let buttonWidth: CGFloat = 60
+    static let sideMargin: CGFloat = 3
+    static let roundSize: CGFloat = 74
+
     // MARK: Which of the three shapes
 
-    /// Held sideways, height is what the captions need: everything in one
-    /// row, the words at its leading end.
+    /// Held sideways, height is what the captions need.
+    private var sideways: Bool { verticalSizeClass == .compact }
+    private var disc: CGFloat { sideways ? 64 : Self.roundSize }
+    private var textLines: Int? { sideways ? 2 : nil }
+
+    /// Everything in one row then, the words at its leading end.
     private var inOneRow: Bool {
-        verticalSizeClass == .compact && width >= (dynamicTypeSize >= .xxLarge ? 700 : 560)
+        sideways && width >= (dynamicTypeSize >= .xxLarge ? 700 : 560)
     }
 
-    private var largeText: Bool { dynamicTypeSize.isAccessibilitySize && verticalSizeClass != .compact }
+    private var largeText: Bool { dynamicTypeSize.isAccessibilitySize && !sideways }
+
+    /// How much smaller than the others a name may get before the row
+    /// counts as too narrow for it.
+    private var smallestName: CGFloat { dynamicTypeSize < .xLarge ? 0.7 : 0.84 }
 
     /// The state's words follow the text size further than the names under
     /// the buttons, but leave room for the newest caption on a narrow phone.
@@ -54,8 +77,6 @@ struct CaptionBar: View {
                 oneRow
             } else if largeText {
                 wordsBesideButton
-            } else if dynamicTypeSize < .xLarge {
-                wordsAboveButtons
             } else {
                 ViewThatFits(in: .horizontal) {
                     wordsAboveButtons
@@ -65,12 +86,22 @@ struct CaptionBar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("controlBar")
-        .padding(.top, verticalSizeClass == .compact ? 8 : 14)
-        .padding(.bottom, verticalSizeClass == .compact ? 4 : 6)
+        .padding(.top, sideways ? 8 : 14)
+        .padding(.bottom, sideways ? 4 : 6)
         .foregroundStyle(theme.chrome)
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { width = $0 }
         .background { surface }
+        .task(id: runsSecondly) { if runsSecondly { await secondly.run() } }
+        .alert(current.title, isPresented: $showingWholeText) {
+            Button(tr("סגירה", "Close"), role: .cancel) {}
+        } message: {
+            Text(detail ?? "")
+        }
+    }
+
+    private var runsSecondly: Bool {
+        SecondlySoundLevel.runs(reduceMotion: reduceMotion, isShown: isShown && current.roundSign == .level, scenePhase: scenePhase)
     }
 
     private var surface: some View {
@@ -89,7 +120,7 @@ struct CaptionBar: View {
     }
 
     private var wordsAboveButtons: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: sideways ? 4 : 10) {
             VStack(spacing: 3) {
                 if canClear {
                     ViewThatFits(in: .horizontal) {
@@ -114,17 +145,17 @@ struct CaptionBar: View {
             // Text can't be asked how wide it wants to be here: one long
             // line would look as if nothing fits.
             .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity)
-            .padding(.horizontal, 16)
-            CaptionBarRow {
+            .padding(.horizontal, 19)
+            CaptionBarRow(least: Self.buttonWidth, smallest: smallestName) {
                 item(.settings)
                 item(.say)
-                roundButton(size: 74)
+                roundButton(size: disc)
                 item(.history)
                 item(.microphone)
             }
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, Self.sideMargin)
         .frame(maxWidth: horizontalSizeClass == .regular ? 720 : .infinity)
     }
 
@@ -133,7 +164,7 @@ struct CaptionBar: View {
         let beside = detail.flatMap { $0.count <= PhasePresentation.statusDetailCapacity ? $0 : nil }
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
-                roundButton(size: 74) {
+                roundButton(size: disc) {
                     VStack(alignment: .leading, spacing: 2) {
                         title(alignment: .leading)
                         if let beside { words(beside, alignment: .leading) }
@@ -143,7 +174,7 @@ struct CaptionBar: View {
             }
             if let detail, beside == nil { detailText(detail, alignment: .leading) }
             ViewThatFits(in: .horizontal) {
-                CaptionBarRow {
+                CaptionBarRow(least: Self.buttonWidth, smallest: smallestName) {
                     item(.settings)
                     item(.say)
                     item(.history)
@@ -168,21 +199,22 @@ struct CaptionBar: View {
                 if let detail { detailText(detail, alignment: .leading) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            CaptionBarRow(least: 82) {
+            CaptionBarRow(least: 82, smallest: smallestName) {
                 item(.settings)
                 item(.say)
-                roundButton(size: 64)
+                roundButton(size: disc)
                 item(.history)
                 item(.microphone)
             }
             .fixedSize(horizontal: true, vertical: false)
-            if canClear || detail == nil {
+            // As much room as short words, which keeps the buttons in the
+            // middle; a reason, or large words, need more than half of it.
+            let centered = (detail?.count ?? 0) <= PhasePresentation.statusDetailCapacity && dynamicTypeSize < .xLarge
+            if canClear || centered {
                 Group {
                     if canClear { clearButton(above: 20, below: 20) } else { Color.clear.frame(height: 1) }
                 }
-                // As much room as the words, which keeps the buttons in the
-                // middle; large words need more than half of it.
-                .frame(maxWidth: detail == nil && dynamicTypeSize < .xLarge ? .infinity : nil, alignment: .trailing)
+                .frame(maxWidth: centered ? .infinity : nil, alignment: .trailing)
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -192,8 +224,8 @@ struct CaptionBar: View {
     // MARK: The words
 
     /// The round button says the same to VoiceOver, so words that stand by
-    /// themselves are only for the eye. Where a tap doesn't pause, they can
-    /// be tapped too: they say "Tap to try again".
+    /// themselves are only for the eye. They can be tapped too, since they
+    /// say "Tap to pause".
     private func standingTitle(alignment: Alignment) -> some View {
         title(alignment: alignment)
             .contentShape(Rectangle())
@@ -204,28 +236,27 @@ struct CaptionBar: View {
     private func title(alignment: Alignment) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             mark
-            Text(current.title)
+            CappedText(text: current.title, lines: textLines) { titleIsCut = $0 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(theme.chrome)
                 .multilineTextAlignment(alignment == .leading ? .leading : .center)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: alignment)
     }
 
     private func words(_ detail: String, alignment: Alignment) -> some View {
-        Text(hintOnItsOwnLine(detail))
+        CappedText(text: hintOnItsOwnLine(detail), lines: textLines) { detailIsCut = $0 }
             .font(.footnote)
             .foregroundStyle(theme.pendingText)
             .multilineTextAlignment(alignment == .leading ? .leading : .center)
-            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: alignment)
     }
 
     /// What a tap does comes last, after a dot: it reads better below the
-    /// reason than broken off in the middle of a line.
+    /// reason than broken off in the middle of a line. Not with only two
+    /// lines for both.
     private func hintOnItsOwnLine(_ detail: String) -> String {
-        guard current.action != .none, current.action != .pause,
+        guard current.action != .none, !sideways,
               let dot = detail.range(of: " · ", options: .backwards) else { return detail }
         return detail.replacingCharacters(in: dot, with: "\n")
     }
@@ -237,9 +268,14 @@ struct CaptionBar: View {
             .accessibilityHidden(true)
     }
 
+    /// Words cut short show the rest first; the round button still does what
+    /// they say.
     private func pressWords() {
-        guard current.action != .none, current.action != .pause else { return }
-        onPress()
+        if sideways, titleIsCut || detailIsCut {
+            showingWholeText = true
+        } else if current.action != .none {
+            onPress()
+        }
     }
 
     @ViewBuilder
@@ -292,6 +328,7 @@ struct CaptionBar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(QuietPress())
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onPlace?("clear", $0) }
         .padding(.top, -above)
         .padding(.bottom, -below)
         .accessibilityLabel(tr("ניקוי הכתוביות מהמסך", "Clear the captions from the screen"))
@@ -353,7 +390,7 @@ struct CaptionBar: View {
         case .level:
             Group {
                 if isShown {
-                    LiveSoundLevel(viewModel: viewModel) { SoundLevelBars(level: $0).fill(color) }
+                    LiveSoundLevel(viewModel: viewModel, secondly: secondly) { SoundLevelBars(level: $0).fill(color) }
                 } else {
                     SoundLevelBars(level: 0).fill(color)
                 }
@@ -387,7 +424,9 @@ struct CaptionBar: View {
             // stops it at once instead of opening the sheet.
             let say = tr("להגיד", "Say"), stop = tr("עצירה", "Stop")
             let speaking = viewModel.isSpeaking
-            named(speaking ? stop : say, speaking ? "stop.fill" : "text.bubble", item, beside: beside, roomFor: speaking ? say : stop)
+            // Room for both names: a button must never move under a finger
+            // when the phone starts or stops speaking.
+            named(speaking ? stop : say, speaking ? "stop.fill" : "text.bubble", item, beside: beside, roomFor: [say, stop])
                 .accessibilityLabel(speaking ? tr("עצירת הדיבור", "Stop speaking") : tr("להגיד משהו בקול", "Say something out loud"))
                 .accessibilityIdentifier("typeToSpeakButton")
         case .history:
@@ -395,32 +434,35 @@ struct CaptionBar: View {
                 .accessibilityLabel(tr("היסטוריה", "History"))
                 .accessibilityIdentifier("historyButton")
         case .microphone:
-            let input = viewModel.selectedInput
-            named(input.map(MicPickerView.shortName) ?? tr("מיקרופון", "Microphone"),
-                  input.map { $0.portType == .builtInMic ? "mic" : MicPickerView.icon(for: $0.portType) } ?? "mic", item, beside: beside)
+            // A device can have any name. It gets the room of the word
+            // "Microphone" and ends in "…", so it never moves the others.
+            let word = tr("מיקרופון", "Microphone")
+            named(microphone.map(MicPickerView.shortName) ?? word,
+                  microphone.map { $0.portType == .builtInMic ? "mic" : MicPickerView.icon(for: $0.portType) } ?? "mic", item, beside: beside, roomFor: [word], smallest: microphone == nil ? 0.7 : 0.85)
                 .accessibilityLabel(tr("בחירת מיקרופון", "Choose microphone"))
-                .accessibilityValue(input?.portName ?? "")
+                .accessibilityValue(microphone?.portName ?? "")
                 .accessibilityIdentifier("micPickerButton")
         }
     }
 
-    private func named(_ name: String, _ symbol: String, _ item: Item, beside: Bool, roomFor other: String? = nil) -> some View {
+    private func named(_ name: String, _ symbol: String, _ item: Item, beside: Bool, roomFor names: [String]? = nil, smallest: CGFloat = 0.7) -> some View {
         let layout = beside ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 6))
         return Button { onOpen(item) } label: {
             layout {
                 BarSymbol(name: symbol)
-                ZStack(alignment: Alignment(horizontal: .center, vertical: .firstTextBaseline)) {
-                    // A name made smaller to fit stands on the same line as
-                    // the others.
-                    Text(verbatim: " ").accessibilityHidden(true)
-                    // Room for both of its names: a button must never move
-                    // under a finger when the phone starts or stops speaking.
-                    if let other { Text(other).hidden().accessibilityHidden(true) }
-                    Text(name)
+                // The hidden names decide the width and the line that the
+                // shown one stands on, also when it is made smaller to fit.
+                ZStack {
+                    ForEach(names ?? [name], id: \.self) { Text($0) }
+                }
+                .hidden()
+                .accessibilityHidden(true)
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: Alignment(horizontal: beside ? .leading : .center, vertical: .firstTextBaseline)) {
+                    Text(name).minimumScaleFactor(smallest)
                 }
                 .font(.footnote.weight(.medium))
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
             }
             .foregroundStyle(theme.chrome)
             .padding(.horizontal, beside ? 10 : 2)
@@ -428,6 +470,7 @@ struct CaptionBar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(QuietPress())
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onPlace?("\(item)", $0) }
         .accessibilityShowsLargeContentViewer {
             Label(name, systemImage: symbol)
         }
@@ -435,17 +478,18 @@ struct CaptionBar: View {
 }
 
 /// Equal room for the named buttons, with the round one, when there is one,
-/// exactly in the middle. It asks for the room the longest name needs, a
-/// little smaller than the others at most, so `ViewThatFits` can tell when
-/// the names no longer fit.
-private struct CaptionBarRow: Layout {
+/// exactly in the middle. It asks for the room the longest name needs at its
+/// smallest, and never less than `least` for a button, so `ViewThatFits` can
+/// tell when they no longer fit.
+struct CaptionBarRow: Layout {
     var least: CGFloat = 0
+    var smallest: CGFloat = 1
 
     private func round(_ subviews: Subviews) -> Int? { subviews.count == 5 ? 2 : nil }
 
     private func natural(_ subviews: Subviews) -> CGFloat {
         let middle = round(subviews)
-        let widest = subviews.indices.filter { $0 != middle }.map { min(130, subviews[$0].sizeThatFits(.unspecified).width * 0.84) }.max() ?? 0
+        let widest = subviews.indices.filter { $0 != middle }.map { subviews[$0].sizeThatFits(.unspecified).width * smallest }.max() ?? 0
         let named = CGFloat(subviews.count - (middle == nil ? 0 : 1))
         return max(least, widest) * named + (middle.map { subviews[$0].sizeThatFits(.unspecified).width } ?? 0)
     }
@@ -469,6 +513,33 @@ private struct CaptionBarRow: Layout {
             view.place(at: CGPoint(x: x + width / 2, y: bounds.midY), anchor: .center, proposal: ProposedViewSize(width: width, height: nil))
             x += width
         }
+    }
+}
+
+/// Text that says whether its line limit cut something off.
+private struct CappedText: View {
+    let text: String
+    let lines: Int?
+    let onCut: (Bool) -> Void
+    @State private var whole: CGFloat = 0
+    @State private var shown: CGFloat = 0
+
+    private var isCut: Bool { lines != nil && whole > shown + 1 }
+
+    var body: some View {
+        Text(text)
+            .lineLimit(lines)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.height } action: { shown = $0 }
+            .background {
+                if lines != nil {
+                    Text(text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.height } action: { whole = $0 }
+                }
+            }
+            .onChange(of: isCut, initial: true) { _, cut in onCut(cut) }
     }
 }
 

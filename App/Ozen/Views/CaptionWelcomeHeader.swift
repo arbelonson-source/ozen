@@ -10,6 +10,7 @@ struct CaptionWelcomeHeader: View {
     var limitedHeight = false
     /// Nil where nothing listens, as in the layout tests: the level rests.
     var viewModel: LiveCaptionViewModel?
+    var secondly = SecondlySoundLevel()
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 18
     @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 32
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -46,7 +47,7 @@ struct CaptionWelcomeHeader: View {
         let color = mode == .listening ? Color(rgb: theme.bar.accent) : theme.pendingText
         Group {
             if mode == .listening, let viewModel {
-                LiveSoundLevel(viewModel: viewModel) { CaptionWelcomeWaves(mode: mode, level: $0).fill(color) }
+                LiveSoundLevel(viewModel: viewModel, secondly: secondly) { CaptionWelcomeWaves(mode: mode, level: $0).fill(color) }
             } else {
                 CaptionWelcomeWaves(mode: mode).fill(color)
             }

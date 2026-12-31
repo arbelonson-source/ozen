@@ -84,7 +84,32 @@ struct LiveCaptionSpeakerLayoutTests {
         #expect(try ink(marked: true, committed: true) > 36)
     }
 
-    private func marginInk(_ row: CaptionRow) throws -> (left: Int, right: Int) {
+    @Test("A line that only went quiet looks like one still being heard until the recognizer has finished it")
+    func quietIsNotFinished() throws {
+        func brightest(_ phase: Phase) throws -> UInt8 {
+            let line = TranscriptSegment(
+                id: UUID(), text: "Hello", isCommitted: phase != .pending, speakerClusterID: nil,
+                startTimestamp: 0, lastUpdateTimestamp: 1, isProvisionalCommit: phase == .provisional
+            )
+            return try self.gray(CaptionRow(
+                segment: line, speakerName: nil, showsSpeakerLabel: false, display: DisplayPreferences(fontSize: 30, theme: .dark),
+                theme: CaptionTheme(.dark), isKeywordHit: false, isStarred: false, isUncertain: false, languageCode: "en"
+            )).values.max() ?? 0
+        }
+        let heard = try brightest(.pending)
+        #expect(try brightest(.provisional) == heard)
+        #expect(try brightest(.settled) > heard + 20)
+    }
+
+    @Test("Words still being heard get their line in the margin where color alone would tell them apart, and no finished ones do")
+    func pendingShapeWithoutColor() {
+        #expect(CaptionRow.marksPending(settled: false, sameColor: false, withoutColor: true))
+        #expect(CaptionRow.marksPending(settled: false, sameColor: true, withoutColor: false))
+        #expect(!CaptionRow.marksPending(settled: false, sameColor: false, withoutColor: false))
+        #expect(!CaptionRow.marksPending(settled: true, sameColor: true, withoutColor: true))
+    }
+
+    private func gray(_ row: CaptionRow) throws -> (values: [UInt8], width: Int, height: Int) {
         let view = row.frame(width: column).padding(.horizontal, 20).background(Color.black)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 1
@@ -102,14 +127,18 @@ struct LiveCaptionSpeakerLayoutTests {
         let bitmap = try #require(rendered)
         let width = bitmap.width
         let pointer = try #require(bitmap.data)
-        let gray = Array(UnsafeRawBufferPointer(start: pointer, count: bitmap.bytesPerRow * bitmap.height))
         try #require(width > 40 && bitmap.bytesPerRow == width)
-        let wordsDrawn = (0..<bitmap.height).contains { y in
+        return (Array(UnsafeRawBufferPointer(start: pointer, count: width * bitmap.height)), width, bitmap.height)
+    }
+
+    private func marginInk(_ row: CaptionRow) throws -> (left: Int, right: Int) {
+        let (gray, width, height) = try self.gray(row)
+        let wordsDrawn = (0..<height).contains { y in
             gray[(y * width + 20)..<(y * width + width - 20)].contains { $0 > 128 }
         }
         try #require(wordsDrawn, "The renderer must draw the words before measuring the margins")
         func ink(from edge: Int) -> Int {
-            (0..<bitmap.height).reduce(0) { count, y in
+            (0..<height).reduce(0) { count, y in
                 let start = y * width + edge
                 return count + gray[start..<(start + 16)].filter { $0 > 128 }.count
             }

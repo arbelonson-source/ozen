@@ -120,11 +120,11 @@ struct PhasePresentation {
     }
 
     /// The line under the state's words. The round button has no words of
-    /// its own, so what a tap does is said here, except while listening:
-    /// "Listening" stands there for hours.
+    /// its own, so what a tap does is said here, in every state that has
+    /// something to press. Not every reason ends with it by itself.
     var lineDetail: String? {
         switch action {
-        case .pause: return stateDetail
+        case .pause: return [stateDetail, tr("הקישו כדי להשהות", "Tap to pause")].compactMap { $0 }.joined(separator: " · ")
         case .retrySounds: return [detail, tr("הקישו כדי לנסות שוב", "Tap to try again")].compactMap { $0 }.joined(separator: " · ")
         default: return detail
         }
