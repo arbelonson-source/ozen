@@ -167,7 +167,7 @@ struct SettingsThemePicker: View {
 
     private var selectionRing: some View {
         RoundedRectangle(cornerRadius: 15, style: .continuous)
-            .strokeBorder(OzenPalette.sheen, lineWidth: 2.5)
+            .strokeBorder(OzenPalette.ink, lineWidth: 2.5)
             .overlay(alignment: .topTrailing) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 18, weight: .bold))

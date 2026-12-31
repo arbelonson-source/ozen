@@ -24,7 +24,7 @@ struct LiveCaptionRowLayoutTests {
         return { width in host.sizeThatFits(in: CGSize(width: width, height: .infinity)) }
     }
 
-    @Test("adding a star and a question mark to a keyword line leaves its words the same room at maximum size")
+    @Test("adding Starred and Unclear to an important line leaves its words the same room at maximum size")
     func extraMarksDoNotRewrapWords() {
         for (language, word) in [("en", "Hello"), ("he", "שלום")] {
             let size = DisplayPreferences.maximumFontSize
@@ -51,12 +51,19 @@ struct LiveCaptionRowLayoutTests {
             #expect(abs(markedSize(narrowColumn).width - narrowColumn) <= 0.5)
             #expect(abs(marked.width - upper) <= 0.5)
             #expect(marked.height >= 3 * CGFloat(size))
-            #expect(marked.height <= plain.height + 12)
-            #expect(abs(marked.height - bell.height) <= 1, "\(language) with all three marks: \(marked), with the bell: \(bell)")
+            let one = rowSize(word, language: language, size: size)(upper)
+            let important = rowSize(word, language: language, size: size, keyword: true)(upper)
+            let all = rowSize(word, language: language, size: size, keyword: true, moreMarks: true)(upper)
+            let more = all.height - important.height
+            #expect(important.height > one.height)
+            #expect(more >= 44)
+            #expect(abs(marked.height - plain.height - (all.height - one.height)) <= 1)
+            #expect(markedSize(lower).height - marked.height >= CGFloat(size) / 2)
+            #expect(abs(marked.height - bell.height - more) <= 1, "\(language) with all three marks: \(marked), with Important: \(bell)")
         }
     }
 
-    @Test("a question mark that can be tapped takes no more room than one that can't, at every caption size")
+    @Test("an Unclear label that can be tapped takes no more room than one that can't, at every caption size")
     func tappableMarkTakesNoRoom() {
         for size in [DisplayPreferences.minimumFontSize, 34, DisplayPreferences.maximumFontSize] {
             for (language, text) in [("en", "Take two pills after dinner"), ("he", "שני כדורים אחרי ארוחת הערב")] {

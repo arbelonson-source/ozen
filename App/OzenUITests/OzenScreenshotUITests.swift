@@ -648,7 +648,7 @@ final class OzenScreenshotUITests: XCTestCase {
             // of the screen (run 37720563770); the device's has all of it.
             capture(XCUIScreen.main.screenshot(), name: "\(size.name)-controls-visible")
             let screen = app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1)
-            for identifier in ["settingsButton", "micPickerButton"] {
+            for identifier in ["settingsButton", "typeToSpeakButton", "historyButton", "clearButton"] {
                 let frame = app.descendants(matching: .any)[identifier].firstMatch.frame
                 XCTAssertTrue(screen.contains(frame), "\(size.name): \(identifier) runs off the screen (\(frame) in \(screen))")
             }
@@ -679,7 +679,7 @@ final class OzenScreenshotUITests: XCTestCase {
             XCTAssertTrue(line.exists, "fold: the first line was lost turning to \(orientation.rawValue)")
             XCTAssertTrue(showControlBarFreshly(app), "fold: the buttons cannot be reached after turning to \(orientation.rawValue)")
             let screen = app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1)
-            for identifier in ["settingsButton", "micPickerButton"] {
+            for identifier in ["settingsButton", "typeToSpeakButton", "historyButton", "clearButton"] {
                 let frame = app.descendants(matching: .any)[identifier].firstMatch.frame
                 XCTAssertTrue(screen.contains(frame), "fold: \(identifier) runs off the screen after turning to \(orientation.rawValue) (\(frame) in \(screen))")
             }
@@ -887,7 +887,7 @@ final class OzenScreenshotUITests: XCTestCase {
         }
         capture(app, name: "\(pictures)-controls")
         checkCaptionsShowBetweenWarningAndBar(app, "caption screen")
-        for identifier in ["settingsButton", "micPickerButton", "transcriptScroll"] {
+        for identifier in ["settingsButton", "typeToSpeakButton", "historyButton", "clearButton", "transcriptScroll"] {
             // "transcriptScroll" names the captions inside the scroll view,
             // which at this size run longer than an iPhone SE's screen; the
             // scroll view holding them is what has to fit.
@@ -1506,8 +1506,13 @@ final class OzenScreenshotUITests: XCTestCase {
         if revealControls.waitForExistence(timeout: 2) {
             revealControls.tap()
         }
+        XCTAssertTrue(showControlBarFreshly(app))
+        app.buttons["settingsButton"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10))
         let micPickerButton = app.descendants(matching: .any)["micPickerButton"]
         XCTAssertTrue(micPickerButton.waitForExistence(timeout: 10), "english: the mic picker button never appeared")
+        XCTAssertTrue(micPickerButton.isHittable)
+        XCTAssertGreaterThanOrEqual(micPickerButton.frame.height, 44)
         micPickerButton.tap()
         XCTAssertTrue(app.descendants(matching: .any)["micPickerScreen"].waitForExistence(timeout: 10), "english: mic picker never appeared")
         capture(app, name: "english-mic-picker")
@@ -1627,7 +1632,7 @@ final class OzenScreenshotUITests: XCTestCase {
                                "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
         app.launch()
         let replyID = "typeToSpeakButton"
-        let controls = ["micPickerButton", replyID, "clearButton", "settingsButton"]
+        let controls = ["settingsButton", replyID, "historyButton", "clearButton"]
             .map { app.descendants(matching: .any)[$0] }
         let say = controls[1]
         XCTAssertTrue(say.waitForExistence(timeout: 15))
@@ -2168,8 +2173,13 @@ final class OzenScreenshotUITests: XCTestCase {
             revealControls.tap()
         }
 
+        XCTAssertTrue(showControlBarFreshly(app))
+        app.buttons["settingsButton"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10))
         let micPickerButton = app.descendants(matching: .any)["micPickerButton"]
         XCTAssertTrue(micPickerButton.waitForExistence(timeout: 10), "secondary screens: the mic picker button never appeared")
+        XCTAssertTrue(micPickerButton.isHittable)
+        XCTAssertGreaterThanOrEqual(micPickerButton.frame.height, 44)
         micPickerButton.tap()
         let micPickerScreen = app.descendants(matching: .any)["micPickerScreen"]
         XCTAssertTrue(micPickerScreen.waitForExistence(timeout: 10), "secondary screens: mic picker never appeared")

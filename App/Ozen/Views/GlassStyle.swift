@@ -25,7 +25,6 @@ enum OzenPalette {
     static let skyFill = Color.black
     static let oceanSky = Color.white
     static let barOpacity = 1.0
-    static let sheen = LinearGradient(colors: [ink, ink], startPoint: .top, endPoint: .bottom)
 }
 
 extension EnvironmentValues {
@@ -69,20 +68,4 @@ extension View {
     func ozenGlassButton(prominent: Bool = false) -> some View {
         buttonStyle(OzenButtonStyle(kind: prominent ? .main : .grey, height: 56))
     }
-
-    func ozenGlass(in shape: some Shape, interactive: Bool = false, fallback: Material = .ultraThinMaterial, sheen: LinearGradient? = nil) -> some View {
-        background(OzenPalette.paper)
-    }
-
-    func ozenGlassFlows(_ id: String, in namespace: Namespace.ID) -> some View { self }
-
-    func ozenGlassBar(tint: Color, solid: Bool, sheen: LinearGradient) -> some View {
-        background(tint)
-    }
-}
-
-struct OzenGlassGroup<Content: View>: View {
-    var spacing: CGFloat? = nil
-    @ViewBuilder let content: Content
-    var body: some View { content }
 }

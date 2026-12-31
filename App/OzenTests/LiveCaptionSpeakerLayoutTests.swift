@@ -36,7 +36,11 @@ struct LiveCaptionSpeakerLayoutTests {
             let marked = measure(row(text, language: language, name: "A", size: size, marked: true), at: .accessibility5)
             #expect(abs(marked.width - column) <= 0.5)
             #expect(plain.height > 3 * CGFloat(size))
-            #expect(abs(marked.height - plain.height) <= 12, "\(language) plain \(plain), marked \(marked)")
+            let short = measure(row("A", language: language, name: "A", size: size), at: .accessibility5)
+            let labeled = measure(row("A", language: language, name: "A", size: size, marked: true), at: .accessibility5)
+            let headingGrowth = labeled.height - short.height
+            #expect(headingGrowth >= 44)
+            #expect(abs(marked.height - plain.height - headingGrowth) <= 1, "\(language) plain \(plain), marked \(marked)")
         }
     }
 

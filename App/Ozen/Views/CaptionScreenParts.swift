@@ -1,9 +1,7 @@
 import SwiftUI
 import OzenKit
 
-/// Pending speech keeps a stroke in the reading margin even when Increase
-/// Contrast gives it the same colour as finished speech. The words keep
-/// their weight and width when the stroke goes away.
+/// The margin mark distinguishes unfinished words without relying on color.
 struct CaptionRow: View {
     let segment: TranscriptSegment
     let speakerName: String?
@@ -17,81 +15,25 @@ struct CaptionRow: View {
     var marksUncertainWords = false
     /// The spoken language's code, for a line with no letters of its own.
     let languageCode: String
-    /// Tapping the question mark; nil where the phone can't say it aloud.
+    /// Tapping the uncertainty label; nil where the phone can't say it aloud.
     var onAskToRepeat: (() -> Void)?
     @Environment(\.openURL) private var openURL
-    @ScaledMetric(relativeTo: .subheadline) private var nameSize: Double = 16
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var starPulse = false
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+    @Environment(\.colorSchemeContrast) private var contrast
 
-    // The scroll view gives each side 20 points. Keep the speaker dot
-    // and pending stroke on the same axis inside the leading margin.
-    private static let margin: CGFloat = 16
-    private static let dot: CGFloat = 10
-    /// The question mark is 14 to 24 points; a finger gets 44.
-    private static let markReach: CGFloat = 15
+    private var grey: Color { Color(white: theme.colorScheme == .dark ? 0.74 : 0.32) }
 
-    private var heading: String? { showsSpeakerLabel ? speakerName : nil }
-
-    private var headingSize: Double {
-        let preferred = max(16, nameSize, display.fontSize * 0.5)
-        return min(preferred, display.fontSize * 0.8, 32)
+    private var heading: String {
+        var parts: [String] = []
+        if showsSpeakerLabel, let speakerName { parts.append(speakerName) }
+        if isKeywordHit { parts.append(tr("חשוב", "Important")) }
+        if isStarred { parts.append(tr("מסומן", "Starred")) }
+        return parts.joined(separator: " · ")
     }
 
-    private var markCount: Int {
-        (isStarred ? 1 : 0) + (isKeywordHit ? 1 : 0) + (isUncertain ? 1 : 0)
-    }
-
-    @ViewBuilder
-    private var marks: some View {
-        if isStarred {
-            Image(systemName: "star.fill")
-                .foregroundStyle(Color.yellow.readable(on: theme.colorScheme))
-                .symbolEffect(.bounce, value: starPulse)
-        }
-        if isKeywordHit {
-            Image(systemName: "bell.fill")
-                .foregroundStyle(theme.text)
-        }
-        if isUncertain {
-            // One tap where the doubt is: the hold menu has the same request,
-            // but a shaky hand misses it and nothing on screen tells of it.
-            if let onAskToRepeat {
-                Button(action: onAskToRepeat) {
-                    uncertainMark
-                        .padding(Self.markReach)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(-Self.markReach)
-            } else {
-                uncertainMark
-            }
-        }
-    }
-
-    private var uncertainMark: some View {
-        Image(systemName: "questionmark.circle")
-            .foregroundStyle(theme.pendingText)
-    }
-
-    private func speakerHeading(_ name: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Self.margin - Self.dot) {
-            Circle()
-                .frame(width: Self.dot, height: Self.dot)
-            Text(name)
-                .font(.system(size: headingSize, weight: .semibold))
-                .multilineTextAlignment(.leading)
-                .lineSpacing(headingSize * 0.1)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if markCount > 0 {
-                HStack(spacing: 6) { marks }
-                    .font(.system(size: min(22, headingSize)))
-                    .fixedSize()
-            }
-        }
-        .foregroundStyle(SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: name, slots: speakerSlots, on: theme.colorScheme))
+    private var headingColor: Color {
+        guard display.colorEachSpeaker, showsSpeakerLabel, let speakerName else { return grey }
+        return SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: speakerName, slots: speakerSlots, on: theme.colorScheme)
     }
 
     private var words: some View {
@@ -100,67 +42,50 @@ struct CaptionRow: View {
             emphasizingNumbers: display.emphasizeNumbers,
             languageCode: languageCode,
             size: display.fontSize,
-            numberColor: segment.isCommitted ? theme.numberText : nil,
+            numberColor: nil,
             uncertainWords: marksUncertainWords && segment.isCommitted ? segment.uncertainWords : [],
             linkingPhoneNumbers: segment.isSettled,
-            boxingNumbers: theme.boxesNumbers
+            boxingNumbers: false
         )
         .font(.system(size: display.fontSize, weight: display.boldText ? .bold : .medium))
         .contentTransition(.identity)
-        .foregroundStyle(segment.isCommitted ? theme.text : theme.pendingText)
-        .tint(theme.numberText)
-        .boxingNumbers(theme.boxesNumbers, color: theme.numberText, fontSize: display.fontSize)
+        .foregroundStyle(segment.isSettled ? theme.text : grey)
+        .tint(segment.isSettled ? theme.text : grey)
         .multilineTextAlignment(.leading)
         .lineSpacing(display.fontSize * 0.15)
         .fixedSize(horizontal: false, vertical: true)
-        .background {
-            if isKeywordHit {
-                let field = RoundedRectangle(cornerRadius: 8, style: .continuous)
-                field
-                    .fill(theme.keyword?.field ?? Color(rgb: CaptionColors.highlightField(onDark: theme.colorScheme == .dark)))
-                    .overlay {
-                        if let keyword = theme.keyword {
-                            field.strokeBorder(keyword.edge, lineWidth: 1.5)
-                        }
-                    }
-                    .padding(.horizontal, -6)
-                    .padding(.vertical, -3)
-            }
-        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: max(5, display.fontSize * 0.12)) {
-            if let heading { speakerHeading(heading) }
-            HStack(alignment: markCount > 1 ? .top : .firstTextBaseline, spacing: 8) {
-                // A repeated speaker has no heading. Keep all the marks
-                // in one narrow column beside those words.
-                if heading == nil, markCount > 0 {
-                    VStack(spacing: 2) { marks }
-                        .font(.system(size: min(24, max(14, display.fontSize * 0.5))))
-                        .frame(width: min(30, max(18, display.fontSize * 0.65)))
-                        .fixedSize()
-                }
-                words
+        VStack(alignment: .leading, spacing: 3) {
+            if !heading.isEmpty {
+                Text(heading)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(headingColor)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.leading, Self.margin)
-            .background(alignment: .leading) {
-                if !segment.isSettled {
-                    Capsule()
-                        .fill(display.theme == .highContrast ? Color.white : Color.green.readable(on: theme.colorScheme))
-                        .frame(width: 3)
-                        .frame(width: Self.dot)
-                        .padding(.vertical, 2)
-                        .transition(.identity)
+            if isUncertain {
+                let unclear = tr("לא ברור", "Unclear")
+                if let onAskToRepeat {
+                    Button(unclear, action: onAskToRepeat)
+                        .buttonStyle(OzenButtonStyle())
+                } else {
+                    Text(unclear)
+                        .font(.body)
+                        .padding(.horizontal, 2)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .foregroundStyle(grey)
                 }
             }
+            words
+                .overlay(alignment: .leading) {
+                    if !segment.isSettled && (differentiate || contrast == .increased || display.theme == .highContrast) {
+                        Rectangle().fill(theme.text).frame(width: 3).padding(.leading, -10)
+                    }
+                }
         }
-        .padding(.leading, -Self.margin)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
-        .onChange(of: isStarred) { _, starred in
-            if starred && !reduceMotion { starPulse.toggle() }
-        }
         // Each line reads the way its own words do, whatever language the
         // buttons around it are in: Hebrew from the right, English from
         // the left.
@@ -300,7 +225,7 @@ struct NameSpeakerSheet: View {
                             let saved = speaker.name
                             let chosen = saved == chosenName
                             savedChoice(speaker) {
-                                Label(saved, systemImage: chosen ? "checkmark.circle.fill" : "person.wave.2")
+                                Text(saved)
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -372,32 +297,12 @@ struct NameSpeakerSheet: View {
     }
 }
 
-// Alerts can sit over a sheet. Keep the theme's tint over a solid base
-// so text behind an alert never shows through its words.
-private struct CaptionAlertBackground: View {
-    let tint: Color
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        shape.fill(Color(uiColor: .systemBackground))
-            .overlay(shape.fill(tint))
-    }
-}
-
-/// The sound-event banner: big icon, the Hebrew name, importance colour.
-/// Tapping dismisses. Critical alerts (sirens, smoke detector) are red and
-/// stay longer; everything else is calm.
 struct SoundAlertBanner: View {
     let alert: SoundAlert
     /// The time a sound heard while the app was away was heard: said
     /// instead of "Heard just now", and it doesn't hop.
     var heardAt: String? = nil
     let onDismiss: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .title3) private var iconSize: CGFloat = 30
-    @State private var rung = false
-
     private var heardWhileAway: String? {
         heardAt.map(Self.heardWhileAway(at:))
     }
@@ -412,13 +317,7 @@ struct SoundAlertBanner: View {
     }
 
     private var soundAndTime: some View {
-        let layout = BannerIconLayout.layout(at: dynamicTypeSize)
-        return layout {
-            Image(systemName: alert.event.systemImage)
-                .font(.system(size: min(iconSize, 40), weight: .semibold))
-                .frame(minHeight: 32)
-                .symbolEffect(.bounce, value: rung)
-                .onAppear { if !reduceMotion, heardAt == nil { rung = true } }
+        Group {
             VStack(alignment: .leading, spacing: 4) {
                 BannerTitle(alert.event.name, style: .sound)
                 Text(heardWhileAway ?? (alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
@@ -436,21 +335,13 @@ struct SoundAlertBanner: View {
             BannerFrame {
                 soundAndTime
             } close: {
-                Image(systemName: "xmark")
-                    .font(.headline)
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .frame(width: 44, height: 44)
-                    .padding(.trailing, 6)
-                    .opacity(BannerPalette.subtitleOpacity)
+                Text(tr("סגירה", "Close")).font(.headline).padding(6)
             }
             .frame(maxWidth: .infinity)
-            // White on the system orange of a doorbell alert is under 3:1;
-            // the deeper shade keeps the words readable at a glance.
-            .background(CaptionAlertBackground(tint: SoundAlertsView.tint(alert.event.importance).deepShade.opacity(BannerPalette.fillAlpha)))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
+            .foregroundStyle(alert.event.importance == .critical ? OzenPalette.danger : OzenPalette.ink)
+            .background(OzenPalette.paper)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OzenButtonStyle())
         .accessibilityLabel(heardWhileAway.map { "\(alert.event.name). \($0)" } ?? Self.spoken(alert))
         .accessibilityHint(tr("הקישו לסגירה", "Tap to close"))
     }
@@ -584,18 +475,17 @@ struct KeywordHitPill: View {
 
     var body: some View {
         Button(action: onDismiss) {
-            Label(text, systemImage: "text.badge.star")
+            Text(text)
                 .font(.headline)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .frame(minHeight: 44)
-                .background(CaptionAlertBackground(tint: Color(rgb: CaptionColors.keywordHighlight).opacity(CaptionColors.keywordPillAlpha)))
-                .foregroundStyle(.black)
+                .background(OzenPalette.paper)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OzenButtonStyle())
         .accessibilityLabel(Text(Self.spokenLabel(hit.match, speaker: speakerName, line: line, languageCode: languageCode)))
         .accessibilityHint(tr("הקישו לסגירה", "Tap to close"))
         .accessibilityIdentifier("keywordHitPill")

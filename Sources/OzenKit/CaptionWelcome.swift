@@ -32,7 +32,7 @@ public enum CaptionWelcome: Equatable, Sendable {
         case .preparing: tr("כשהמודל יהיה מוכן, ההאזנה תתחיל אוטומטית.", "Listening starts automatically when the model is ready.")
         case .listening: tr("כשמישהו ידבר, המילים יופיעו כאן בזמן אמת.", "When someone talks, the words will appear here in real time.")
         case .paused: nil
-        default: tr("אפשר לבחור מיקרופון בכפתור המיקרופון שבתחתית המסך, ולהחליף את מנוע התמלול בהגדרות.", "You can choose a microphone with the microphone button at the bottom, and change the transcription engine in Settings.")
+        default: tr("בהגדרות אפשר לבחור מיקרופון ולהחליף את מנוע התמלול.", "You can choose a microphone and change the transcription engine in Settings.")
         }
     }
 }

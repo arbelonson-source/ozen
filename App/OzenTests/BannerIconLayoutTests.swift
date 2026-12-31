@@ -92,7 +92,7 @@ struct BannerIconLayoutTests {
         UIFont.preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: category)).lineHeight
     }
 
-    @Test("every caption-screen banner puts its icon above the words at the three largest text sizes")
+    @Test("every caption-screen banner gives text and dismissal separate rows at the three largest sizes")
     func everyBannerStacksIconAboveWords() {
         let sizes: [(DynamicTypeSize, UIContentSizeCategory)] = [
             (.accessibility3, .accessibilityExtraLarge),
@@ -101,20 +101,19 @@ struct BannerIconLayoutTests {
         ]
         for (size, category) in sizes {
             let icon = 0.8 * UIFontMetrics(forTextStyle: .headline).scaledValue(for: 26, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+            let close = max(44, lineHeight(.body, category: category) - 1)
             let title = lineHeight(.headline, category: category)
             let note = lineHeight(.subheadline, category: category)
             let card = WarningCard(systemImage: "battery.25percent", title: "Hi", detail: "Ok", tint: .red, closeIdentifier: "close", onClose: {})
-            #expect(height(card, at: size) >= icon + 8 + title + 24, "warning card \(size)")
+            #expect(height(card, at: size) >= close + note + title + 24, "warning card \(size)")
             let mic = MicrophoneDropBanner(title: "Hi", detail: "Ok", onChooseMicrophone: {}, onDismiss: {})
-            #expect(height(mic, at: size) >= icon + 8 + title + 24, "microphone banner \(size)")
+            #expect(height(mic, at: size) >= close + note + title + 24, "microphone banner \(size)")
             let cut = ListeningCutBanner(text: "Ok", onDismiss: {})
             #expect(height(cut, at: size) >= icon + 8 + note + 64, "listening cut banner \(size)")
             let again = RepeatNotHeardBanner(text: "Ok", onDismiss: {})
             #expect(height(again, at: size) >= icon + 8 + note + 64, "repeat not heard banner \(size)")
-            // Wide enough for its words on one line each, so only the icon
-            // above them can make it this tall.
             let doorbell = SoundAlertBanner(alert: SoundAlert(event: SoundEventCatalog.events[0], confidence: 1, timestamp: 0), onDismiss: {})
-            #expect(height(doorbell, at: size, width: 2_000) >= 30 + 8 + lineHeight(.title3, category: category) + note + 24, "sound banner \(size)")
+            #expect(height(doorbell, at: size, width: 2_000) >= close + lineHeight(.title3, category: category) + note + 24, "sound banner \(size)")
         }
     }
 

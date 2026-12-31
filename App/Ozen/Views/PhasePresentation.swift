@@ -61,13 +61,13 @@ struct PhasePresentation {
         }
     }
 
-    /// Pause and Continue differ by shape, not only by colour or words.
-    var actionImage: String {
+    var actionWord: String {
         switch action {
-        case .pause: "pause.fill"
-        case .resume, .start: "play.fill"
-        case .stopSpeaking: "stop.fill"
-        default: systemImage
+        case .start: tr("התחלה", "Start")
+        case .resume: tr("המשך", "Resume")
+        case .pause: tr("השהיה", "Pause")
+        case .retry: tr("נסו שוב", "Try again")
+        default: actionLabel ?? title
         }
     }
 
@@ -381,7 +381,7 @@ struct PhasePresentation {
         case .audioSessionFailed where failure.silentInput != nil:
             self.init(
                 title: CaptionProblemText.microphoneSilent,
-                detail: tr("בדקו את מתג ההשתקה, ואז הקישו כדי לנסות שוב או בחרו מיקרופון אחר למטה", "Check the mute switch, then tap to retry or choose another microphone below"),
+                detail: tr("בדקו את מתג ההשתקה, ואז הקישו כדי לנסות שוב או בחרו מיקרופון אחר בהגדרות", "Check the mute switch, then tap to retry or choose another microphone in Settings"),
                 systemImage: "mic.slash", tint: .red, action: .retry
             )
 

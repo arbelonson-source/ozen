@@ -75,7 +75,7 @@ struct MicPickerView: View {
                     // with everything else instead of overlapping it.
                     if viewModel.availableInputs.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Label(tr("אין מיקרופונים זמינים", "No microphones available"), systemImage: "mic.slash")
+                            Text(tr("אין מיקרופונים זמינים", "No microphones available"))
                                 .font(.headline)
                             Text(tr("אם האפליקציה עדיין עולה, חכו רגע. אחרת, חברו אוזניות או מיקרופון חיצוני והקישו על רענון.", "If the app is still starting up, wait a moment. Otherwise, connect headphones or an external microphone and tap refresh."))
                                 .font(.footnote)
@@ -87,7 +87,7 @@ struct MicPickerView: View {
                         Button {
                             viewModel.refreshInputs()
                         } label: {
-                            Label(tr("רענון", "Refresh"), systemImage: "arrow.clockwise")
+                            Text(tr("רענון", "Refresh"))
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
@@ -97,7 +97,7 @@ struct MicPickerView: View {
                         choice(input)
                     }
                     if let switchWarning = settled?.warning(ifCurrent: check) {
-                        Label(switchWarning, systemImage: "exclamationmark.triangle.fill")
+                        Text(switchWarning)
                             .foregroundStyle(.readable(.orange))
                             .font(.subheadline)
                             .fixedSize(horizontal: false, vertical: true)
@@ -139,12 +139,14 @@ struct MicPickerView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(tr("סגירה", "Close")) { dismiss() }
+                        .buttonStyle(OzenButtonStyle())
+                        .fixedSize()
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         viewModel.refreshInputs()
                     } label: {
-                        Label(tr("רענון", "Refresh"), systemImage: "arrow.clockwise")
+                        Text(tr("רענון", "Refresh"))
                     }
                 }
             }
@@ -170,7 +172,6 @@ struct MicPickerView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .listRowBackground(isSelected ? OzenPalette.teal.opacity(contrast == .increased ? 0.18 : 0.09) : nil)
     }
 
     private var meterNote: some View {
@@ -360,7 +361,7 @@ struct LevelMeter: View {
                     .fill(Color.primary.opacity(contrast == .increased ? 0.65 : 0.32))
                     .frame(height: geometry.size.height / 4)
                 LevelMarks()
-                    .fill(signalColors)
+                    .fill(Color.primary)
                     .mask(alignment: .leading) {
                         Rectangle().frame(width: geometry.size.width * CGFloat(shown))
                             .animation(reduceMotion ? nil : .easeOut(duration: window.rising ? 0.055 : 0.16), value: shown)
@@ -402,17 +403,6 @@ struct LevelMeter: View {
     private static func spoken(_ level: Float) -> String {
         let percent = NumberText.numeral(Int((level * 100).rounded()))
         return tr("%1 אחוז", "%1 percent", args: ["\(percent)"])
-    }
-
-    private var signalColors: LinearGradient {
-        let teal = colorScheme == .light ? Color(red: 0, green: 0.41, blue: 0.45) : Color.teal
-        let green = Color.green.readable(on: colorScheme)
-        return LinearGradient(stops: [
-            .init(color: teal, location: 0),
-            .init(color: green, location: 0.52),
-            .init(color: green, location: 0.82),
-            .init(color: Color.orange.readable(on: colorScheme), location: 0.88)
-        ], startPoint: .leading, endPoint: .trailing)
     }
 }
 

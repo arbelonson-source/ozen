@@ -51,15 +51,23 @@ struct CaptionWelcomeHeaderLayoutTests {
         }
     }
 
-    @Test("The waveform distinguishes listening from quiet states without color or motion")
+    @Test("Words distinguish listening from each quiet state without color or motion")
     func quietDotsAndListeningBarsDifferByShape() {
-        let bounds = CGRect(x: 0, y: 0, width: 260, height: 112)
-        let live = CaptionWelcomeWaves(mode: .listening).path(in: bounds).boundingRect
-        #expect(live.height >= 44)
-        for mode in [CaptionWelcome.idle, .paused, .preparing, .other] {
-            let quiet = CaptionWelcomeWaves(mode: mode).path(in: bounds).boundingRect
-            #expect(quiet.height >= 4 && quiet.height <= 16)
-            #expect(quiet.minX == live.minX && quiet.maxX == live.maxX)
+        for language in UILanguage.allCases {
+            Localization.$override.withValue(language) {
+                let live = CaptionWelcome.listening
+                #expect(!live.title.isEmpty)
+                for mode in [CaptionWelcome.idle, .paused, .preparing, .other] {
+                    #expect(!mode.title.isEmpty)
+                    #expect(mode.title != live.title)
+                    #expect(mode.hint != live.hint)
+                    for state in [mode, live] {
+                        let size = measure(state, width: 280, vertical: .compact, direction: .rightToLeft)
+                        #expect(size.height >= 28)
+                        #expect(size.width <= 280.5)
+                    }
+                }
+            }
         }
     }
 }

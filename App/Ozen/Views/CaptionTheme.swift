@@ -53,11 +53,6 @@ struct CaptionTheme {
         let badgeBottom: Color
     }
 
-    var controlSheen: LinearGradient {
-        guard choice == .ocean || choice == .paper else { return OzenPalette.sheen }
-        return LinearGradient(colors: [numberText, chrome], startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-
     func controlColors(for mode: CaptionWelcome, solid: Bool) -> ControlColors? {
         guard !solid, mode == .idle || mode == .listening || mode == .paused else { return nil }
         switch choice {
