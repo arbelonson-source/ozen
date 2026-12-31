@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Share
@@ -54,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -67,6 +69,7 @@ import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.HebrewTime
+import com.arbelonson.ozen.core.HelperContact
 import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.KeywordPill
 import com.arbelonson.ozen.core.PhoneModel
@@ -82,6 +85,7 @@ import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.IconBadge
 import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.PrimaryButton
+import com.arbelonson.ozen.ui.TonalButton
 import kotlinx.coroutines.launch
 
 /**
@@ -170,6 +174,19 @@ internal fun PhoneSoundStoppedBanner(onDismiss: () -> Unit) {
         "",
         Modifier.politeAfterAlerts(PhoneSound.stoppedNotice, mergeDescendants = true),
     ) { BannerClose(tr("סגירה", "Close"), LocalContentColor.current, onDismiss) }
+}
+
+/** The status line says to ask whoever set up the phone; this writes to them. It stays until the problem is gone. */
+@Composable
+internal fun HelperMessageButton(message: String) {
+    val uris = LocalUriHandler.current
+    TonalButton(
+        HelperContact.buttonTitle(),
+        // A phone with no messages app: the words on the status line still say what to do.
+        onClick = { runCatching { uris.openUri(message) } },
+        modifier = Modifier.fillMaxWidth().testTag("helper-message"),
+        icon = Icons.Rounded.Sms,
+    )
 }
 
 /** Asking them to repeat was spoken into a phone whose media volume is off or very low; the close button puts this away. */

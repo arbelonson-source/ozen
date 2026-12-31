@@ -12,6 +12,7 @@ class ProblemSnapshotTest {
     @Test
     fun `says which engine, model and microphone were running, and what the captions last said`() {
         val settings = AppSettings.default.copy().apply { whisperModelVariant = "small" }
+        settings.helperPhone = "0501234567"
         val stats = PipelineStats()
         stats.engineRestarts = 2
         val segments = (1..6).map { segment("line $it", committed = it < 6) }
@@ -24,6 +25,7 @@ class ProblemSnapshotTest {
             device = "thermal 1",
             utcOffsetSeconds = 0,
         )
+        assertTrue(lines.none { settings.helperPhone in it })
         assertEquals("PROBLEM MARKED: engine whisperKit model small lang he microphone AirPods [bluetooth]", lines[0])
         assertTrue(lines[1].contains("restarts 2"))
         assertEquals("  thermal 1", lines[2])

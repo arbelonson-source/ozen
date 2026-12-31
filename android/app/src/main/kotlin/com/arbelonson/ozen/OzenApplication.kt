@@ -15,7 +15,7 @@ import com.arbelonson.ozen.core.errorGuardedScope
 import java.io.File
 
 class OzenApplication : Application() {
-    val settings by lazy { SettingsHolder(SettingsStore(File(filesDir, "ozen-settings.json"))) }
+    val settings by lazy { SettingsHolder(SettingsStore(File(filesDir, "ozen-settings.json"), File(noBackupFilesDir, "ozen-helper"))) }
     val homeServerCode by lazy { HomeServerCodeStore(File(noBackupFilesDir, "home-server-code"), KeystoreCodeCipher(), settings) }
     val cloudKeys by lazy { CloudKeyStore(File(noBackupFilesDir, "cloud-keys"), KeystoreCodeCipher("ozen-cloud-keys")) }
     val pairing by lazy { PairingRequests(homeServerCode).also { it.onPaired = { engineSettings.pairedWithAComputer() } } }

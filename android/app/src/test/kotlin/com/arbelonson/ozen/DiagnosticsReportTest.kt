@@ -104,7 +104,9 @@ class DiagnosticsReportTest {
     fun `the report sent from the caption screen is its own line on top of the diagnostics report, which stays as it was`() {
         val line = "Ozen on this phone: a captions problem was marked at 14:02."
         val journal = listOf("10-10 21:40:03 PROBLEM MARKED: engine whisperKit")
-        val report = helperReport(line, facts(journal = journal))
+        val settings = AppSettings.default.apply { helperPhone = "0501234567" }
+        val report = helperReport(line, facts(settings = settings, journal = journal))
+        assertTrue(settings.helperPhone !in report)
         assertEquals(line, report.lines().first())
         assertEquals(DiagnosticsReport.text(facts(journal = journal)), report.substringAfter("\n"))
     }

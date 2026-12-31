@@ -275,7 +275,9 @@ public struct DisplayPreferences: Codable, Sendable, Equatable {
 /// in a later build must not throw away the enrolled speaker profiles a
 /// previous build saved, so anything absent from the file on disk takes
 /// its default instead of failing the whole decode.
-public struct AppSettings: Codable, Sendable, Equatable {
+public struct AppSettings: Codable, Sendable, Equatable, CustomStringConvertible {
+    public var description: String { "AppSettings" }
+
     public var engine: TranscriptionEngineKind {
         get { storedEngine.value }
         set { storedEngine.set(newValue) }
@@ -403,6 +405,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// Models whose "Captions ran late" offer was put away on a phone; see
     /// `ModelFitWatch`.
     public var modelFitOfferDismissed: [ModelFitDismissal]
+
+    /// The phone of whoever set this phone up, as they typed it, for the
+    /// button that writes to them (see `HelperContact`). Empty for none.
+    public var helperPhone = ""
 
     public static let betterModelOfferSnoozeDays = [3, 14, 60]
 
@@ -669,7 +675,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case quickPhrases, speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage
         case notifyWhenInBackground, allowCellularModelDownload, storedHistoryRetention = "historyRetention"
         case quietHours
-        case nameAlertOfferDismissed, betterModelOfferDeclines, betterModelOfferSnoozedUntil, deviceModelCheck, modelFitOfferDismissed
+        case nameAlertOfferDismissed, betterModelOfferDeclines, betterModelOfferSnoozedUntil, deviceModelCheck, modelFitOfferDismissed, helperPhone
     }
 
     public init(from decoder: any Decoder) throws {
@@ -726,6 +732,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         betterModelOfferSnoozedUntil = container.lenient(Double.self, forKey: .betterModelOfferSnoozedUntil)
         deviceModelCheck = container.lenient(DeviceModelCheck.self, forKey: .deviceModelCheck)
         modelFitOfferDismissed = container.lenient([ModelFitDismissal].self, forKey: .modelFitOfferDismissed) ?? []
+        helperPhone = container.lenient(String.self, forKey: .helperPhone) ?? ""
     }
 
     /// The model behind the engine in use, for saved conversations and
@@ -778,23 +785,30 @@ public struct SettingsStore: Sendable {
     /// can't be moved aside is treated the same way until it can be.
     public func load() -> AppSettings {
         standInBox.withLock { (state: inout StandInBox.State) -> AppSettings in
-            state = StandInBox.State(wasReset: state.wasReset)
-            switch read() {
-            case .missing:
+            var settings = loadSettings(&state)
+            state.localPhone = readPhone()
+            settings.helperPhone = state.localPhone ?? ""
+            return settings
+        }
+    }
+
+    private func loadSettings(_ state: inout StandInBox.State) -> AppSettings {
+        state = StandInBox.State(wasReset: state.wasReset)
+        switch read() {
+        case .missing:
+            return .default
+        case .unreadable:
+            state = StandInBox.State(settings: Self.unreadableStandIn, unreadable: true, wasReset: state.wasReset)
+            return Self.unreadableStandIn
+        case .read(let data):
+            if let settings = decoded(data) { return settings }
+            do {
+                try setAside()
+                state.wasReset = true
                 return .default
-            case .unreadable:
+            } catch {
                 state = StandInBox.State(settings: Self.unreadableStandIn, unreadable: true, wasReset: state.wasReset)
                 return Self.unreadableStandIn
-            case .read(let data):
-                if let settings = decoded(data) { return settings }
-                do {
-                    try setAside()
-                    state.wasReset = true
-                    return .default
-                } catch {
-                    state = StandInBox.State(settings: Self.unreadableStandIn, unreadable: true, wasReset: state.wasReset)
-                    return Self.unreadableStandIn
-                }
             }
         }
     }
@@ -899,50 +913,89 @@ public struct SettingsStore: Sendable {
 
     private func write(_ settings: AppSettings, takingUp: Bool) throws -> AppSettings {
         try standInBox.withLock { (state: inout StandInBox.State) throws -> AppSettings in
-            var written = settings
-            if let base = state.settings {
-                switch read() {
-                case .unreadable(let error):
-                    state.unreadable = true
-                    throw SettingsFileUnreadable(underlying: error)
-                case .missing:
-                    state.unreadable = false
-                case .read(let data):
-                    state.unreadable = false
-                    if let saved = decoded(data) {
-                        written = try SettingsJSON.merged(base: base, mine: settings, theirs: saved)
-                    } else {
-                        do {
-                            try setAside()
-                            state.wasReset = true
-                        } catch {
-                            state.unreadable = true
-                            throw SettingsFileUnreadable(underlying: error)
-                        }
-                    }
-                }
-            } else {
-                state.keptNo.removeAll { !settings[keyPath: $0] }
-                for answer in state.keptNo { written[keyPath: answer] = false }
+            var portable = settings
+            portable.helperPhone = ""
+            let phone = settings.helperPhone
+            if phone != (state.localPhone ?? "") {
+                try writePhone(phone)
+                state.localPhone = phone
             }
-            let data = try JSONEncoder().encode(written)
-            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: fileURL, options: .privateFile)
-            guard state.settings != nil else { return settings }
-            guard written != settings else {
-                state.settings = nil
-                return settings
-            }
-            guard takingUp else {
-                state.settings = settings
-                return settings
-            }
-            state.settings = nil
-            state.keptNo = Self.standInAnswers.filter { settings[keyPath: $0] && !written[keyPath: $0] }
-            var held = written
-            for answer in state.keptNo { held[keyPath: answer] = true }
+            var held = try writeSettings(portable, takingUp: takingUp, state: &state)
+            if state.localPhone == nil && takingUp { state.localPhone = readPhone() }
+            held.helperPhone = state.localPhone ?? phone
             return held
         }
+    }
+
+    private var phoneFolder: URL {
+        fileURL.deletingPathExtension().appendingPathExtension("helper")
+    }
+
+    private func readPhone() -> String? {
+        do {
+            return try String(contentsOf: phoneFolder.appendingPathComponent("number"), encoding: .utf8)
+        } catch CocoaError.fileReadNoSuchFile {
+            return ""
+        } catch {
+            return nil
+        }
+    }
+
+    private func writePhone(_ phone: String) throws {
+        var folder = phoneFolder
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #if canImport(Darwin)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        #endif
+        try Data(phone.utf8).write(to: folder.appendingPathComponent("number"), options: .privateFile)
+    }
+
+    private func writeSettings(_ settings: AppSettings, takingUp: Bool, state: inout StandInBox.State) throws -> AppSettings {
+        var written = settings
+        if let base = state.settings {
+            switch read() {
+            case .unreadable(let error):
+                state.unreadable = true
+                throw SettingsFileUnreadable(underlying: error)
+            case .missing:
+                state.unreadable = false
+            case .read(let data):
+                state.unreadable = false
+                if let saved = decoded(data) {
+                    written = try SettingsJSON.merged(base: base, mine: settings, theirs: saved)
+                } else {
+                    do {
+                        try setAside()
+                        state.wasReset = true
+                    } catch {
+                        state.unreadable = true
+                        throw SettingsFileUnreadable(underlying: error)
+                    }
+                }
+            }
+        } else {
+            state.keptNo.removeAll { !settings[keyPath: $0] }
+            for answer in state.keptNo { written[keyPath: answer] = false }
+        }
+        let data = try JSONEncoder().encode(written)
+        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: fileURL, options: .privateFile)
+        guard state.settings != nil else { return settings }
+        guard written != settings else {
+            state.settings = nil
+            return settings
+        }
+        guard takingUp else {
+            state.settings = settings
+            return settings
+        }
+        state.settings = nil
+        state.keptNo = Self.standInAnswers.filter { settings[keyPath: $0] && !written[keyPath: $0] }
+        var held = written
+        for answer in state.keptNo { held[keyPath: answer] = true }
+        return held
     }
 
     private enum FileRead {
@@ -978,7 +1031,9 @@ public struct SettingsStore: Sendable {
     }
 
     private func decoded(_ data: Data) -> AppSettings? {
-        try? JSONDecoder().decode(AppSettings.self, from: data)
+        var settings = try? JSONDecoder().decode(AppSettings.self, from: data)
+        settings?.helperPhone = ""
+        return settings
     }
 
     /// POSIX `rename` replaces an older copy in one step and refuses to
@@ -1013,6 +1068,7 @@ private final class StandInBox: @unchecked Sendable {
         var keptNo: [WritableKeyPath<AppSettings, Bool>] = []
         /// A damaged file was moved aside (see `wasReset`).
         var wasReset = false
+        var localPhone: String?
     }
 
     private let lock = NSLock()

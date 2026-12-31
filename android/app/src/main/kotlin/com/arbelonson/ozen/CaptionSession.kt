@@ -1770,7 +1770,7 @@ class CaptionSession(
         return DiagnosticsFacts(
             phase = pipeline.phase,
             activeEngine = pipeline.activeEngineKind,
-            settings = settings.current.value.copy(),
+            settings = settings.current.value.copy().apply { helperPhone = "" },
             showing = Localization.language,
             homeServerCodeSaved = homeServerCode.read() != null,
             selectedInput = pipeline.availableInputs.firstOrNull { it.uid == pipeline.selectedInputUID },
@@ -1835,7 +1835,7 @@ class CaptionSession(
         checkBuiltInRecognition()
         val now = System.currentTimeMillis() / 1_000.0
         val lines = ProblemSnapshot.lines(
-            settings = settings.current.value,
+            settings = settings.current.value.copy().apply { helperPhone = "" },
             activeEngine = pipeline.activeEngineKind,
             input = pipeline.availableInputs.firstOrNull { it.uid == pipeline.selectedInputUID },
             stats = pipeline.stats,

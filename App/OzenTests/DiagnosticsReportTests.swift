@@ -32,6 +32,7 @@ struct DiagnosticsReportTests {
     @Test("Local checks are visible while sharing waits for a report")
     func localChecksBeforeSharing() {
         let model = viewModel()
+        model.helperPhone = "0501234567"
         var report = DiagnosticsView.ReportState()
         report.assemble(viewModel: model, journalLines: journal, notificationReach: nil, builtInRecognition: nil)
         #expect(!report.canShare)
@@ -40,6 +41,7 @@ struct DiagnosticsReportTests {
         #expect(!report.canShare)
         report.assemble(viewModel: model, journalLines: journal, notificationReach: .full, builtInRecognition: "ready")
         #expect(report.canShare)
+        #expect(!report.text.contains("0501234567"))
         #expect(report.text.contains("model state: verified tokenizer cached: false vocabulary: "))
         #expect(report.text.contains("built-in recognition: ready"))
         #expect(report.text.contains(journal[0]))

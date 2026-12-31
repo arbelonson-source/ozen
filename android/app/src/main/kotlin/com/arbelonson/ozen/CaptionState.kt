@@ -8,6 +8,7 @@ import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ControlBarAutoHide
 import com.arbelonson.ozen.core.EngineUnavailability
+import com.arbelonson.ozen.core.HelperContact
 import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.KeywordHit
@@ -207,6 +208,16 @@ data class CaptionScreenState(
      */
     val aroundTheLines: CaptionScreenState
         get() = copy(lines = emptyList(), lineCount = 0, lastActivityAt = null)
+
+    /**
+     * Opens a written message to whoever set up the phone, while something
+     * only they can fix has stopped the captions or has the phone covering
+     * for another engine. Null the rest of the time, and with no number.
+     */
+    fun helperMessage(phone: String): String? {
+        val covering = coverReason?.takeIf { coveringForCloud }?.let { EngineUnavailability(it, coverDetail.orEmpty()) }
+        return HelperContact.problem(phase.failure?.engineUnavailability ?: covering)?.let { HelperContact.messageUrl(phone, it) }
+    }
 
     /** Not merely listening: a call holding captions leaves them stopped, as `captionsAreRunning` on the iPhone. */
     val captionsRunning: Boolean

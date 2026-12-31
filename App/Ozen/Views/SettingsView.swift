@@ -150,6 +150,7 @@ struct SettingsView: View {
                 languageSection.id(SettingsSection.appLanguage)
                 historySection.id(SettingsSection.history)
                 helperSettingsNote
+                helperPhoneSection
                 engineSection.id(SettingsSection.engine)
                 engineOptions.id(SettingsSection.engineOptions(viewModel.settings.engine))
                 vocabularySection.id(SettingsSection.vocabulary)
@@ -335,6 +336,19 @@ struct SettingsView: View {
             Label(tr("ההגדרות מכאן והלאה מיועדות למי שהגדיר את הטלפון", "The settings from here on are for whoever set up the phone"), systemImage: "wrench.and.screwdriver")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    private var helperPhoneSection: some View {
+        Section {
+            TextField(tr("מספר טלפון לקבלת הודעות", "Your phone number"), text: Binding(get: { viewModel.helperPhone }, set: { viewModel.helperPhone = $0 }))
+                // A filled field is read as its value alone, with no name.
+                .accessibilityLabel(tr("מספר טלפון לקבלת הודעות", "Your phone number"))
+                .keyboardType(.phonePad)
+                .textContentType(.telephoneNumber)
+                .accessibilityIdentifier("helperPhoneField")
+        } footer: {
+            Text(tr("כשיש בעיה בכתוביות שדורשת עזרה ממי שהגדיר את הטלפון, יופיע במסך הכתוביות כפתור להכנת הודעה עם תיאור הבעיה. המספר נשמר רק בטלפון הזה.", "When captions need something only you can fix, the caption screen shows a button that writes you a message with the problem. The number stays on this phone."))
         }
     }
 

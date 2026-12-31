@@ -24,10 +24,26 @@ class SettingsStoreUnreadableTest {
 
     private fun personal(): AppSettings = AppSettings.default.copy().apply {
         speakerProfiles = listOf(SpeakerProfile(name = "Dana", embedding = floatArrayOf(0.1f, 0.2f, 0.3f)))
+        helperPhone = "0501234567"
         vocabulary = listOf("Noa")
         wordFixes = listOf(WordFix("dona", "Dana"))
         hasCompletedOnboarding = true
         speechRate = 0.6f
+    }
+
+    @Test
+    fun helperSurvivesReset() {
+        val store = SettingsStore(file)
+        val saved = personal()
+        store.save(saved)
+        assertFalse(file.readText().contains(saved.helperPhone))
+        file.writeText("{ broken")
+        val session = store.load()
+        assertTrue(store.wasReset)
+        assertEquals(saved.helperPhone, session.helperPhone)
+        session.helperPhone = ""
+        store.save(session)
+        assertEquals("", SettingsStore(file).load().helperPhone)
     }
 
     private fun lock() = assertTrue(file.setReadable(false, false))
@@ -95,6 +111,7 @@ class SettingsStoreUnreadableTest {
 
         val back = SettingsStore(file).load()
         assertEquals(listOf("Dana"), back.speakerProfiles.map { it.name })
+        assertEquals("0501234567", back.helperPhone)
         assertEquals(listOf("Avi", "Noa"), back.vocabulary)
         assertEquals(listOf(WordFix("dona", "Dana")), back.wordFixes)
         assertTrue(back.hasCompletedOnboarding)

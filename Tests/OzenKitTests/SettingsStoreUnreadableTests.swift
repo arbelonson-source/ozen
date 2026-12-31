@@ -13,11 +13,30 @@ struct SettingsStoreUnreadableTests {
     private func personal() -> AppSettings {
         var settings = AppSettings.default
         settings.speakerProfiles = [SpeakerProfile(name: "Dana", embedding: [0.1, 0.2, 0.3])]
+        settings.helperPhone = "0501234567"
         settings.vocabulary = ["Noa"]
         settings.wordFixes = [WordFix(heard: "dona", written: "Dana")]
         settings.hasCompletedOnboarding = true
         settings.speechRate = 0.6
         return settings
+    }
+
+    @Test("the helper stays on this phone through a reset and can be cleared")
+    func helperSurvivesReset() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("ozen-settings.json")
+        let store = SettingsStore(fileURL: url)
+        let saved = personal()
+        try store.save(saved)
+        #expect(try !Data(contentsOf: url).contains(Data(saved.helperPhone.utf8)))
+        try Data("{ broken".utf8).write(to: url)
+        var session = store.load()
+        #expect(store.wasReset)
+        #expect(session.helperPhone == saved.helperPhone)
+        session.helperPhone = ""
+        try store.save(session)
+        #expect(SettingsStore(fileURL: url).load().helperPhone.isEmpty)
     }
 
     private func lock(_ url: URL) throws {
@@ -99,6 +118,7 @@ struct SettingsStoreUnreadableTests {
 
         let back = SettingsStore(fileURL: url).load()
         #expect(back.speakerProfiles.map(\.name) == ["Dana"])
+        #expect(back.helperPhone == "0501234567")
         #expect(back.vocabulary == ["Avi", "Noa"])
         #expect(back.wordFixes == [WordFix(heard: "dona", written: "Dana")])
         #expect(back.hasCompletedOnboarding)

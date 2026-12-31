@@ -7,6 +7,7 @@ struct ProblemSnapshotTests {
     @Test("says which engine, model and microphone were running, and what the captions last said")
     func lines() throws {
         var settings = AppSettings.default
+        settings.helperPhone = "0501234567"
         settings.whisperModelVariant = "small"
         var stats = PipelineStats()
         stats.engineRestarts = 2
@@ -22,6 +23,7 @@ struct ProblemSnapshotTests {
             device: "thermal 1",
             utcOffsetSeconds: 0
         )
+        #expect(!lines.joined().contains(settings.helperPhone))
         try #require(lines.count == 3 + ProblemSnapshot.lineCount)
         #expect(lines[0] == "PROBLEM MARKED: engine whisperKit model small lang he microphone AirPods [bluetooth]")
         #expect(lines[1].contains("restarts 2"))
