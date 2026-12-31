@@ -1051,6 +1051,7 @@ struct LiveCaptionView: View {
                 .frame(maxWidth: horizontalSizeClass == .regular ? CaptionLayout.tabletMaxWidth : .infinity)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("transcriptScroll")
+                .modifier(captionRotors)
             }
             .scrollIndicators(viewModel.segments.isEmpty ? .automatic : .hidden)
             .coordinateSpace(name: transcriptViewportSpace)
@@ -1304,6 +1305,18 @@ struct LiveCaptionView: View {
             .foregroundStyle(theme.chrome)
             .transition(.banner(from: .top, reduceMotion: reduceMotion))
         }
+    }
+
+    private var captionRotors: CaptionRotors {
+        guard voiceOverRunning else { return CaptionRotors(starred: [], turns: []) }
+        let segments = viewModel.segments
+        let first = firstDrawnIndex
+        let lines = segments[first...]
+        let previous = first > 0 ? segments[first - 1] : nil
+        return CaptionRotors(
+            starred: CaptionRotor.starredLines(lines, starred: viewModel.starredSegmentIDs),
+            turns: viewModel.display.showSpeakerNames ? CaptionRotor.speakerTurns(lines, after: previous, name: viewModel.displayName(for:)) : []
+        )
     }
 
     /// The newest lines (see `CaptionLayout.onScreenLineLimit`), each with
