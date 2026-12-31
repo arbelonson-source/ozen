@@ -1,0 +1,16 @@
+{
+ "about": "The recordings download.py fetches for training and the exam. dataset_manifest.py adds each set's revision, clips and hours from the copy on disk. weight: how many times as often as the others a training set is heard, as in README.md's train_encoder.py command. terms: what this project has been told; read a set's own page before adding one. Under others: what is heard but not counted there.",
+ "sets": [
+  {"repo": "ivrit-ai/crowd-recital-whisper-training", "use": "train", "files": "data/train-*.parquet", "weight": 3, "why": "Hebrew read aloud, so the words are known exactly", "terms": "ivrit.ai licence, which allows training; accept it on the set's page"},
+  {"repo": "ivrit-ai/whisper-training", "use": "train", "files": "data/train-*.parquet", "weight": 1, "why": "the bulk of the training speech", "terms": "ivrit.ai licence, which allows training; accept it on the set's page"},
+  {"repo": "ivrit-ai/crowd-transcribe-v5", "use": "train", "files": "data/train-*.parquet", "weight": 1, "why": "recorded speech written down by volunteers", "terms": "ivrit.ai licence, which allows training; accept it on the set's page"},
+  {"repo": "ivrit-ai/eval-d1", "use": "exam", "files": "data/*.parquet", "why": "talks, held out", "terms": "ivrit.ai licence; accept it on the set's page"},
+  {"repo": "ivrit-ai/eval-whatsapp", "use": "exam", "files": "data/*.parquet", "why": "voice notes, held out", "terms": "ivrit.ai licence; accept it on the set's page"}
+ ],
+ "others": [
+  {"name": "OpenSLR-28 rooms and noises", "from": "EaseZh/rirs_noises", "use": "train: its simulated rooms and point-source noises; exam: its real rooms and their noise"},
+  {"name": "KAN broadcasts", "from": "imvladikon/hebrew_speech_kan", "use": "exam"},
+  {"name": "FLEURS Hebrew", "from": "google/fleurs, he_il", "use": "exam", "terms": "CC BY 4.0"},
+  {"name": "DEMAND noises", "use": "exam"}
+ ]
+}

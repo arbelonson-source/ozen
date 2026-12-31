@@ -9,6 +9,7 @@ has the why and the current status.
 | Script | What it does |
 | --- | --- |
 | `download.py` | Fetches the base model, its CTranslate2 copy, the three ivrit.ai training sets, two ivrit.ai test sets and OpenSLR-28's rooms and noises into `hf/` and `rirs/`, about 33 GB. OpenSLR's own site was too slow from a rented machine, so the rooms come from a byte-identical copy on Hugging Face. |
+| `dataset_manifest.py` | Writes `manifest.json`: for every set in `datasets.json`, its revision, clip counts, hours and reasons for exclusions. Checks every readable exam recording against the clips accepted for training. Identical audio file bytes stop the run. Re-encoded copies can go undetected. Commit the file with the model it describes. |
 | `build_exam.py` | Saves the same 16-bit audio for every model in `exam/`. Each of 400 KAN validation clips and 300 FLEURS test sentences gets five versions. One is clean, two use recorded room responses and noise at 15 and 5 dB, one adds household noise at 5 dB and one adds another Hebrew voice at 10 dB. There are also 60 noise-only clips. |
 | `train_encoder.py` | Trains on clean clips or adds room echo and noise, noise alone or another voice. It varies the volume and applies the home server's `speech_gain`. Saves `step-N` folders and stops at `--steps`, `--minutes`, or when a file named `STOP` appears next to `--out`. |
 | `score.sh` | Converts a saved step to CTranslate2 float16 and runs the exam on it. |
@@ -41,6 +42,7 @@ export OZEN_HUB="$PWD/hf" OZEN_RIRS="$PWD/rirs/RIRS_NOISES"
 export HF_HUB_CACHE="$OZEN_HUB" OZEN_DEMAND="$HOME/ozen-accuracy/demand"
 source ./env.sh
 venv/bin/python download.py
+venv/bin/python dataset_manifest.py
 ```
 
 `download.py` leaves three exam inputs for you to supply. Use the Hugging
