@@ -13,6 +13,9 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -719,6 +722,11 @@ class TranscriptHistoryStore(
     private val summariesDirectory: File get() = File(directory, SUMMARIES_FOLDER_NAME)
 
     private val sweepPending = AtomicBoolean(!sweepsOnOpen)
+
+    private val lastExpiryFailed = MutableStateFlow(false)
+
+    /** Whether automatic deletion last left behind something it should have removed. */
+    internal val expiryFailed: Boolean get() = lastExpiryFailed.value
 
     init {
         if (sweepsOnOpen) sweepStrayTemporaries()
@@ -1503,6 +1511,7 @@ class TranscriptHistoryStore(
         if (!exists) return
         if (journal == null) {
             Files.delete(file.toPath())
+            clearExpiryFailureIfEmpty()
             return
         }
         // The queue may include an earlier expiry that had no next
@@ -1524,7 +1533,15 @@ class TranscriptHistoryStore(
             throw IOException("Could not prepare journal cleanup", error)
         }
         Files.delete(file.toPath())
-        pending.finish(listOf(target), log)
+        if (pending.finish(listOf(target), log)) clearExpiryFailureIfEmpty()
+    }
+
+    private fun clearExpiryFailureIfEmpty() {
+        if (!expiryFailed) return
+        val files = directory.listFiles() ?: return
+        if (files.none { it.extension == "json" || it.name == ".pending-caption-removals" || it.name == ".pending-expiry-removals" }) {
+            lastExpiryFailed.value = false
+        }
     }
 
     /**
@@ -1571,7 +1588,12 @@ class TranscriptHistoryStore(
     }
 
     /** A search has no retention scan. Only a full listing can report zero damaged files. */
-    data class Listing(val summaries: List<TranscriptSessionSummary>, val damagedDates: List<Double>?, val unreadable: Int)
+    data class Listing(
+        val summaries: List<TranscriptSessionSummary>,
+        val damagedDates: List<Double>?,
+        val unreadable: Int,
+        val expiryFailed: StateFlow<Boolean> = MutableStateFlow(false),
+    )
 
     fun historyForDisplay(query: String, protecting: Set<UUID>): Listing {
         if (query.isNotBlank()) return Listing(search(query), null, 0)
@@ -1580,6 +1602,7 @@ class TranscriptHistoryStore(
             files.mapNotNull { it.summary }.sortedByDescending { it.startedAt },
             files.mapNotNull { it.modified },
             files.count { it.id != null && it.summary == null },
+            lastExpiryFailed.asStateFlow(),
         )
     }
 
@@ -1588,6 +1611,7 @@ class TranscriptHistoryStore(
         val files = retentionFiles(protecting, cutoff, log)
         val expired = files.filter { it.expires(cutoff, onlyDamaged) && it.id !in protecting }
         val targets = mutableMapOf<File, PendingCaptionRemovals.Target>()
+        var leftInJournal = false
         val pending = journal?.let {
             // A shared hundredth gives neither conversation an exclusive time window.
             val starts = files.mapNotNull { it.summary?.journalWindow(false)?.start }.sorted()
@@ -1606,13 +1630,20 @@ class TranscriptHistoryStore(
             // Reserve the retry record before deleting anything, even when
             // there may not be room for a second copy of the journal.
             try {
-                pendingCleanup(journal, targets.values.toList())
+                pendingCleanup(journal, targets.values.toList(), log) { leftInJournal = true }
             } catch (_: Exception) {
+                // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
-                return@synchronized 0
+                if (!PendingCaptionRemovals.clean(targets.values, journal, checkOnly = true)) {
+                    log("journal cleanup blocked expiry")
+                    if (!onlyDamaged) lastExpiryFailed.value = expired.isNotEmpty()
+                    return@synchronized 0
+                }
+                null
             }
         }
         val removed = mutableListOf<PendingCaptionRemovals.Target>()
+        var failed = false
         for (entry in expired) {
             val file = entry.file
             try {
@@ -1625,24 +1656,43 @@ class TranscriptHistoryStore(
                 }
                 removeCaches(file)
             } catch (_: Exception) {
+                failed = true
                 log("delete failed: ${file.name}")
             }
         }
-        pending?.finish(removed, log)
+        // A sweep limited to damaged files cannot clear a previous expiry failure.
+        if (pending?.finish(removed, log) == false) leftInJournal = true
+        if (!onlyDamaged) lastExpiryFailed.value = failed || leftInJournal
         deleted
     }
 
-    private fun pendingCleanup(journal: SessionJournal, adding: List<PendingCaptionRemovals.Target>): PendingCaptionRemovals {
+    private fun pendingCleanup(journal: SessionJournal, adding: List<PendingCaptionRemovals.Target>, log: (String) -> Unit, leftBehind: () -> Unit = {}): PendingCaptionRemovals {
         // Only a legacy open window needs a scan. Without a reliable successor use the ID alone.
         val starts by lazy { manualJournalWindows().values.map { it.start } }
-        return PendingCaptionRemovals(directory, journal, adding) { start ->
-            starts.asSequence().filter { it >= start }.minOrNull()?.let { TranscriptSessionSummary.JournalWindow(start, it) }
+        fun bound(start: Double) = starts.asSequence().filter { it >= start }.minOrNull()?.let {
+            TranscriptSessionSummary.JournalWindow(start, it)
         }
+        val alternate = File(directory, ".pending-expiry-removals")
+        val primary = try {
+            PendingCaptionRemovals(directory, journal, adding, boundOpenWindow = ::bound)
+        } catch (_: Exception) {
+            log("using a separate expiry record")
+            return PendingCaptionRemovals(directory, journal, adding, alternate, ::bound)
+        }
+        // Retry any unfinished work even if the original record is usable again.
+        if (alternate.exists()) {
+            try {
+                if (!PendingCaptionRemovals(directory, journal, emptyList(), alternate, ::bound).finish(emptyList(), log)) leftBehind()
+            } catch (_: Exception) {
+                log("could not read pending expiry")
+            }
+        }
+        return primary
     }
 
     internal fun retryJournalCleanup(journal: SessionJournal, log: (String) -> Unit) = synchronized(lock) {
         try {
-            pendingCleanup(journal, emptyList()).finish(emptyList(), log)
+            pendingCleanup(journal, emptyList(), log).finish(emptyList(), log)
         } catch (_: Exception) {
             log("could not read pending journal cleanup")
         }
@@ -1664,6 +1714,7 @@ class TranscriptHistoryStore(
             System.err.println("History cache delete failed: ${summariesDirectory.name}")
             for (entry in summariesDirectory.listFiles() ?: emptyArray()) removeCache(entry)
         }
+        lastExpiryFailed.value = false
     }
 
     /**

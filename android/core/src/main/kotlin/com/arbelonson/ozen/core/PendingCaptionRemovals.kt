@@ -18,6 +18,7 @@ internal class PendingCaptionRemovals(
     directory: File,
     private val journal: SessionJournal,
     adding: List<Target>,
+    private val file: File = File(directory, ".pending-caption-removals"),
     boundOpenWindow: (Double) -> TranscriptSessionSummary.JournalWindow?,
 ) {
     class Target(val stem: String, val window: TranscriptSessionSummary.JournalWindow?) {
@@ -30,7 +31,6 @@ internal class PendingCaptionRemovals(
         }
     }
 
-    private val file = File(directory, ".pending-caption-removals")
     private val pending: List<Target>
 
     init {
@@ -68,13 +68,19 @@ internal class PendingCaptionRemovals(
         }
     }
 
-    fun finish(deleted: List<Target>, log: (String) -> Unit) {
-        val all = pending + deleted
-        val ids = all.mapTo(mutableSetOf()) { UUID.fromString(it.stem) }
-        if (journal.removeCaptionLines(ids, all.mapNotNull { it.window })) {
-            file.delete()
-        } else {
-            log("journal cleanup will retry")
+    companion object {
+        fun clean(targets: Collection<Target>, journal: SessionJournal, checkOnly: Boolean = false): Boolean {
+            val ids = targets.mapTo(mutableSetOf()) { UUID.fromString(it.stem) }
+            return journal.removeCaptionLines(ids, targets.mapNotNull { it.window }, checkOnly)
         }
+    }
+
+    fun finish(deleted: List<Target>, log: (String) -> Unit): Boolean {
+        if (clean(pending + deleted, journal)) {
+            file.delete()
+            return true
+        }
+        log("journal cleanup will retry")
+        return false
     }
 }

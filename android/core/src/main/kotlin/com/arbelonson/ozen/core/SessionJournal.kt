@@ -104,7 +104,7 @@ class SessionJournal(
         removeCaptionLines(conversationIds, emptyList())
     }
 
-    internal fun removeCaptionLines(ids: Set<UUID>, windows: List<TranscriptSessionSummary.JournalWindow>): Boolean {
+    internal fun removeCaptionLines(ids: Set<UUID>, windows: List<TranscriptSessionSummary.JournalWindow>, checkOnly: Boolean = false): Boolean {
         if (ids.isEmpty() && windows.isEmpty()) return true
         val ranges = mutableListOf<TranscriptSessionSummary.JournalWindow>()
         for (window in windows.sortedBy { it.start }) {
@@ -118,7 +118,7 @@ class SessionJournal(
             }
         }
         var blockConversation: UUID? = null
-        return remove { at, text ->
+        return remove(checkOnly) { at, text ->
             if (ProblemSnapshot.isHeader(text)) {
                 blockConversation = ProblemSnapshot.conversationId(text)
                 false
@@ -134,7 +134,7 @@ class SessionJournal(
         }
     }
 
-    private fun remove(shouldRemove: (Double, String) -> Boolean): Boolean =
+    private fun remove(checkOnly: Boolean = false, shouldRemove: (Double, String) -> Boolean): Boolean =
         synchronized(lock) {
             flush(file)
             val entries = try {
@@ -145,6 +145,7 @@ class SessionJournal(
                 return@synchronized false
             }
             val kept = entries.filter { !shouldRemove(it.at, it.text) }
+            if (checkOnly) return@synchronized kept.size == entries.size && pendingLines[file].isNullOrEmpty()
             pendingLines[file]?.let { pending ->
                 val left = pending.filter { line ->
                     val tab = line.indexOf('\t')

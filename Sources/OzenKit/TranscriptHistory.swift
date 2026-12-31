@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// One committed or pending caption line as saved to disk. `speakerName` is
 /// a snapshot of whatever was actually shown onscreen at save time (a
@@ -617,6 +618,19 @@ extension TranscriptSessionSummary {
     }
 }
 
+/// Shared by every copy of one store. Reading the notice on screen
+/// must not wait for a sweep's disk work under the store lock.
+@Observable
+private final class TranscriptExpiryStatus: @unchecked Sendable {
+    private let lock = NSRecursiveLock()
+    private var value = false
+
+    var failed: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
 /// An atomic replace of one file by another.
 private func moveOverFile(_ from: String, _ to: String) -> Bool {
     rename(from, to) == 0
@@ -641,6 +655,11 @@ public struct TranscriptHistoryStore: Sendable {
     private let encodedLines = TranscriptEncodedLines()
     private let searchLines = TranscriptSearchLines()
     private let lock: NSRecursiveLock
+    private let expiryStatus = TranscriptExpiryStatus()
+
+    /// Whether the last automatic deletion could not remove what had
+    /// expired. Kept in memory only.
+    public var lastAutomaticExpiryFailed: Bool { expiryStatus.failed }
 
     /// Test-only: runs between an edit's read of a conversation file and its
     /// write, to let a test land another writer in that gap.
@@ -1811,7 +1830,11 @@ public struct TranscriptHistoryStore: Sendable {
         removeCaches(forRecordFile: url)
         guard exists else { return }
         try FileManager.default.removeItem(at: url)
-        pending?.finish(deleted: targets, log: log)
+        guard pending?.finish(deleted: targets, log: log) != false, expiryStatus.failed,
+              let files = try? FileManager.default.contentsOfDirectory(atPath: directoryURL.path),
+              !files.contains(where: { $0.hasSuffix(".json") || $0 == ".pending-caption-removals" || $0 == ".pending-expiry-removals" })
+        else { return }
+        expiryStatus.failed = false
     }
 
     // A missing start makes time-only marks ambiguous. Explicit owners
@@ -1892,6 +1915,7 @@ public struct TranscriptHistoryStore: Sendable {
         }
         var pending: PendingCaptionRemovals?
         var targets: [URL: PendingCaptionRemovals.Target] = [:]
+        var leftInJournal = false
         if let journal {
             // A shared hundredth gives neither conversation an exclusive time window.
             let starts = files.compactMap { $0.summary.map { TranscriptSessionSummary.journalTime($0.startedAt) } }.sorted()
@@ -1909,13 +1933,19 @@ public struct TranscriptHistoryStore: Sendable {
             // Reserve the retry record before deleting anything, even when
             // there may not be room for a second copy of the journal.
             do {
-                pending = try pendingCleanup(journal, adding: Array(targets.values))
+                pending = try pendingCleanup(journal, adding: Array(targets.values), log: log) { leftInJournal = true }
             } catch {
+                // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
-                return (0, [])
+                guard PendingCaptionRemovals.clean(Array(targets.values), in: journal, checkOnly: true) else {
+                    log("journal cleanup blocked expiry")
+                    if !onlyDamaged { expiryStatus.failed = !expired.isEmpty }
+                    return (0, [])
+                }
             }
         }
         var removed: [PendingCaptionRemovals.Target] = []
+        var failed = false
         for file in expired {
             let url = file.url
             do {
@@ -1930,26 +1960,45 @@ public struct TranscriptHistoryStore: Sendable {
                 memory.forget(url)
                 removeCaches(forRecordFile: url)
             } catch {
+                failed = true
                 log("delete failed: \(url.lastPathComponent)")
             }
         }
-        pending?.finish(deleted: removed, log: log)
+        // A sweep of damaged files alone says nothing about expired conversations.
+        if pending?.finish(deleted: removed, log: log) == false { leftInJournal = true }
+        if !onlyDamaged { expiryStatus.failed = failed || leftInJournal }
         return (deleted, deletedIDs)
     }
 
-    private func pendingCleanup(_ journal: SessionJournal, adding targets: [PendingCaptionRemovals.Target]) throws -> PendingCaptionRemovals {
+    private func pendingCleanup(_ journal: SessionJournal, adding targets: [PendingCaptionRemovals.Target], log: (String) -> Void, leftBehind: () -> Void = {}) throws -> PendingCaptionRemovals {
         // Only a legacy open window needs a scan. Without a reliable successor use the ID alone.
         lazy var starts = manualRemovalSummaries().values.map { TranscriptSessionSummary.journalTime($0.startedAt) }
-        return try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: targets) { start in
-            starts.lazy.filter { $0 >= start }.min() ?? start
+        func reserve(_ items: [PendingCaptionRemovals.Target], at url: URL? = nil) throws -> PendingCaptionRemovals {
+            try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: items, retryFile: url) { start in
+                starts.lazy.filter { $0 >= start }.min() ?? start
+            }
         }
+        let alternate = directoryURL.appendingPathComponent(".pending-expiry-removals")
+        let primary: PendingCaptionRemovals
+        do {
+            primary = try reserve(targets)
+        } catch {
+            log("using a separate expiry record")
+            return try reserve(targets, at: alternate)
+        }
+        // Retry any unfinished work even if the original record is usable again.
+        if FileManager.default.fileExists(atPath: alternate.path) {
+            do { if try !reserve([], at: alternate).finish(deleted: [], log: log) { leftBehind() } }
+            catch { log("could not read pending expiry") }
+        }
+        return primary
     }
 
     func retryJournalCleanup(_ journal: SessionJournal, log: (String) -> Void) {
         lock.lock()
         defer { lock.unlock() }
         do {
-            try pendingCleanup(journal, adding: []).finish(deleted: [], log: log)
+            try pendingCleanup(journal, adding: [], log: log).finish(deleted: [], log: log)
         } catch {
             log("could not read pending journal cleanup")
         }
@@ -1990,6 +2039,7 @@ public struct TranscriptHistoryStore: Sendable {
                 removeCache(summariesURL.appendingPathComponent(name))
             }
         }
+        expiryStatus.failed = false
     }
 
     /// Bytes used by conversations and their summaries.

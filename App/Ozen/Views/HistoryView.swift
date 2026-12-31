@@ -108,6 +108,29 @@ struct HistoryView: View {
         }
     }
 
+    /// Its own section, so the saving section's disclosure can't hide it.
+    /// With deletion set to never, no sweep runs to clear an old failure.
+    @ViewBuilder
+    private var expiryFailureSection: some View {
+        if viewModel.historyStore.lastAutomaticExpiryFailed, viewModel.historyRetention != .forever {
+            Section {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tr("המחיקה נכשלה", "Deletion failed"))
+                            .font(.body.weight(.medium))
+                        Text(tr("מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.", "What wasn’t deleted is still saved on the phone. You can try again."))
+                            .font(.footnote)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .foregroundStyle(.readable(.red))
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
     /// A menu button holds one line, so at the largest text sizes its value
     /// was cut to the first and last letters. There the row opens a page
     /// with the choices and shows the value wrapped under its name, as in
@@ -412,6 +435,7 @@ struct HistoryView: View {
                 speakerFilterSection
                 if search.showsAll {
                     historyActions
+                    expiryFailureSection
                     savingSection
                     onThisDaySection
                 }

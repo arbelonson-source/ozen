@@ -174,6 +174,139 @@ struct HistoryRetentionTests {
         #expect(store.load(id: live.id) != nil)
     }
 
+    private func markedConversations(in store: TranscriptHistoryStore, at dir: URL, rewriteRefused: Bool, markOld: Bool = true) throws
+        -> (journal: SessionJournal, old: TranscriptSessionRecord, live: TranscriptSessionRecord, recent: TranscriptSessionRecord) {
+        let journal = SessionJournal(fileURL: dir.appendingPathComponent("journal.log"), flushAfter: 600) { data, url in
+            if rewriteRefused { throw CocoaError(.fileWriteOutOfSpace) }
+            try data.write(to: url, options: .privateFile)
+        }
+        let old = conversation(startedDaysAgo: 40, endedDaysAgo: 40)
+        let live = conversation(startedDaysAgo: 35, endedDaysAgo: 35)
+        let recent = conversation(startedDaysAgo: 3, endedDaysAgo: 3)
+        for (record, label) in [(old, "old"), (live, "live"), (recent, "recent")] {
+            try store.save(record)
+            if record.id == old.id && !markOld { continue }
+            journal.append("PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation \(record.id.uuidString)", at: record.startedAt)
+            journal.append("  line (1): \(label)", at: record.startedAt)
+        }
+        return (journal, old, live, recent)
+    }
+
+    @Test("Manual deletion clears the warning only after journal cleanup", arguments: [false, true])
+    func manualDeletionAfterFailedExpiry(blocked: Bool) throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (journal, old, live, recent) = try markedConversations(in: store, at: dir, rewriteRefused: blocked)
+        let queues = [".pending-caption-removals", ".pending-expiry-removals"].map { dir.appendingPathComponent($0) }
+        for url in queues { try Data("broken".utf8).write(to: url) }
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal) == 0)
+        #expect(store.lastAutomaticExpiryFailed)
+        for url in queues { try FileManager.default.removeItem(at: url) }
+        for id in [recent.id, live.id] {
+            try store.delete(id: id, journal: journal, log: { _ in })
+            #expect(store.lastAutomaticExpiryFailed)
+        }
+        try store.delete(id: old.id, journal: journal, log: { _ in })
+        #expect(store.load(id: old.id) == nil)
+        #expect(store.lastAutomaticExpiryFailed == blocked)
+    }
+
+    @Test("Caption lines the journal can't drop show as a failed deletion until a retry drops them")
+    func journalLeftBehindShowsAsFailed() throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (journal, old, live, _) = try markedConversations(in: store, at: dir, rewriteRefused: true)
+        let before = journal.entries().map(\.text)
+
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal) == 1)
+        #expect(store.load(id: old.id) == nil)
+        #expect(journal.entries().map(\.text) == before)
+        #expect(store.lastAutomaticExpiryFailed)
+
+        // Nothing is left to expire, and the retry fails again.
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal) == 0)
+        #expect(store.lastAutomaticExpiryFailed)
+        #expect(store.deleteUnreadable(modifiedBefore: now - 30 * day, journal: journal) == 0)
+        #expect(store.lastAutomaticExpiryFailed)
+
+        let writable = SessionJournal(fileURL: dir.appendingPathComponent("journal.log"))
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: writable) == 0)
+        #expect(writable.entries().map(\.text) == before.filter { $0 != "  line (1): old" })
+        #expect(!store.lastAutomaticExpiryFailed)
+    }
+
+    @Test("When the retry record is unusable, expiry reserves an alternate one", arguments: [false, true], [false, true])
+    func expiryWithoutRetry(directoryAtQueue: Bool, journalBlocked: Bool) throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (journal, old, live, recent) = try markedConversations(in: store, at: dir, rewriteRefused: journalBlocked)
+        let queue = dir.appendingPathComponent(".pending-caption-removals")
+        if directoryAtQueue { try FileManager.default.createDirectory(at: queue, withIntermediateDirectories: false) }
+        let marker = directoryAtQueue ? queue.appendingPathComponent("kept") : queue
+        try Data("not json".utf8).write(to: marker)
+        let before = journal.entries().map(\.text)
+        let deleted = store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal)
+        #expect(deleted == 1)
+        #expect(store.lastAutomaticExpiryFailed == journalBlocked)
+        #expect(store.load(id: old.id) == nil)
+        #expect(store.load(id: live.id) != nil)
+        #expect(store.load(id: recent.id) != nil)
+        let cleaned = before.filter { $0 != "  line (1): old" }
+        #expect(journal.entries().map(\.text) == (journalBlocked ? before : cleaned))
+        #expect(try Data(contentsOf: marker) == Data("not json".utf8))
+        let alternate = dir.appendingPathComponent(".pending-expiry-removals")
+        #expect(FileManager.default.fileExists(atPath: alternate.path) == journalBlocked)
+        guard journalBlocked else { return }
+
+        try FileManager.default.removeItem(at: marker)
+        if directoryAtQueue { try FileManager.default.removeItem(at: queue) }
+        // The usual record works again, but the alternate one still can't be finished.
+        _ = store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal)
+        #expect(store.lastAutomaticExpiryFailed)
+        try store.delete(id: live.id)
+        try store.delete(id: recent.id)
+        #expect(store.lastAutomaticExpiryFailed)
+        let reopened = SessionJournal(fileURL: dir.appendingPathComponent("journal.log"))
+        TranscriptHistoryStore(directoryURL: dir).retryJournalCleanup(reopened, log: { _ in })
+        #expect(reopened.entries().map(\.text) == cleaned)
+        #expect(!FileManager.default.fileExists(atPath: alternate.path))
+    }
+
+    @Test("Without either retry record, only unmarked conversations can expire", arguments: [false, true], [false, true])
+    func expiryBlockedWithoutAnyRetry(markOld: Bool, refuseRewrite: Bool) throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (journal, old, live, recent) = try markedConversations(in: store, at: dir, rewriteRefused: refuseRewrite, markOld: markOld)
+        let markers = try [".pending-caption-removals", ".pending-expiry-removals"].map { name in
+            let blocker = dir.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: false)
+            let marker = blocker.appendingPathComponent("kept")
+            try Data("not json".utf8).write(to: marker)
+            return marker
+        }
+        let before = journal.entries().map(\.text)
+        var logged: [String] = []
+        let result = store.deleteExpiredFiles(before: now - 30 * day, protecting: [live.id], onlyDamaged: false, journal: journal) { logged.append($0) }
+        #expect(result.count == (markOld ? 0 : 1))
+        #expect(result.ids == (markOld ? [] : [old.id]))
+        #expect((store.load(id: old.id) != nil) == markOld)
+        for record in [live, recent] { #expect(store.load(id: record.id) != nil) }
+        #expect(journal.entries().map(\.text) == before)
+        for marker in markers { #expect(try Data(contentsOf: marker) == Data("not json".utf8)) }
+        #expect(logged.contains("journal cleanup blocked expiry") == markOld)
+        _ = store.listSummaries()
+        #expect(store.lastAutomaticExpiryFailed == markOld)
+
+        if refuseRewrite {
+            try store.deleteAll()
+        } else {
+            for marker in markers { try FileManager.default.removeItem(at: marker.deletingLastPathComponent()) }
+            _ = store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal)
+            #expect(store.load(id: old.id) == nil)
+        }
+        #expect(!store.lastAutomaticExpiryFailed)
+    }
+
     @Test("the writer says which conversations it deleted")
     func writerNamesWhatItDeleted() throws {
         let (store, dir) = makeStore()

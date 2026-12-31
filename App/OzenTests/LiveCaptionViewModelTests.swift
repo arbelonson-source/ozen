@@ -1,4 +1,5 @@
 import Testing
+import os
 @testable import Ozen
 @testable import OzenKit
 import OzenPlatform
@@ -4420,7 +4421,27 @@ struct LiveCaptionViewModelHistoryRetentionTests {
         journal.append("  line (1): words from long ago", at: now - 40 * day + 11)
 
         viewModel.historyRetention = .month
+        func observeNotice() -> OSAllocatedUnfairLock<Bool> {
+            let change = OSAllocatedUnfairLock(initialState: false)
+            _ = withObservationTracking {
+                viewModel.historyStore.lastAutomaticExpiryFailed
+            } onChange: { change.withLock { $0 = true } }
+            return change
+        }
+        let queues = [".pending-caption-removals", ".pending-expiry-removals"].map {
+            directory.appendingPathComponent("history").appendingPathComponent($0)
+        }
+        for url in queues { try Data("broken".utf8).write(to: url) }
+        let failure = observeNotice()
+        #expect(await viewModel.deleteExpiredHistory() == 0)
+        #expect(viewModel.historyStore.lastAutomaticExpiryFailed)
+        #expect(failure.withLock { $0 })
+
+        for url in queues { try FileManager.default.removeItem(at: url) }
+        let recovery = observeNotice()
         #expect(await viewModel.deleteExpiredHistory() == 1)
+        #expect(!viewModel.historyStore.lastAutomaticExpiryFailed)
+        #expect(recovery.withLock { $0 })
         let kept = journal.entries().map(\.text)
         #expect(!kept.contains { $0.contains("words from long ago") })
         #expect(kept.contains { $0.hasPrefix("PROBLEM MARKED") })

@@ -196,6 +196,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -331,7 +332,7 @@ fun HistoryScreen(
     LaunchedEffect(reloads, search.query) {
         val revision = reloads
         if (searching) delay(250)
-        val (summaries, damagedDates, unreadable) = conversations.historyForDisplay(search.query)
+        val (summaries, damagedDates, unreadable, expiryFailed) = conversations.historyForDisplay(search.query)
         val list = withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis() / 1_000.0
             HistoryList(
@@ -344,6 +345,7 @@ fun HistoryScreen(
                 size = if (searching) "" else ByteSize.text(conversations.sizeOnDisk()),
                 hasDeletableItems = !searching && (summaries.isNotEmpty() || unreadable > 0 || conversations.hasPendingDeletion()),
                 onThisDate = if (searching) emptyList() else OnThisDay.matches(summaries, now, ::localOffset).take(3),
+                expiryFailed = expiryFailed,
             )
         }
         loaded = list
@@ -398,6 +400,7 @@ fun HistoryScreen(
         if (shown == null) {
             LoadingNote()
         } else {
+            val expiryFailed by shown.expiryFailed.collectAsState()
             val chosen = speakerFilter
             val days = remember(shown, chosen, search.isCurrent) {
                 HistoryDays.grouped(search.results(shown.summaries), now = shown.now, preserveOrder = searching, utcOffsetSeconds = ::localOffset)
@@ -505,6 +508,9 @@ fun HistoryScreen(
                             )
                         }
                     }
+                }
+                if (search.showsAll && expiryFailed && retention != HistoryRetention.Forever) {
+                    item(key = "expiryFailed") { ExpiryFailedNotice() }
                 }
                 if (search.showsAll) item(key = "saving") {
                     var open by rememberSaveable { mutableStateOf(!saving) }
@@ -638,6 +644,7 @@ private class HistoryList(
     val size: String,
     val hasDeletableItems: Boolean,
     val onThisDate: List<TranscriptSessionSummary>,
+    val expiryFailed: StateFlow<Boolean>,
 )
 
 @Composable
@@ -1404,19 +1411,31 @@ internal fun NotSavedToHistory(title: String, onClose: () -> Unit) {
     )
 }
 
+private fun deletionFailedTitle() = tr("המחיקה נכשלה", "Deletion failed")
+
+private fun deletionFailedMessage() = tr(
+    "מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.",
+    "What wasn’t deleted is still saved on the phone. You can try again.",
+)
+
+@Composable
+private fun ExpiryFailedNotice() {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(deletionFailedTitle(), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+        Text(deletionFailedMessage(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+    }
+}
+
 @Composable
 internal fun DeletionFailed(onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(tr("המחיקה נכשלה", "Deletion failed")) },
-        text = {
-            DialogText(
-                tr(
-                    "מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.",
-                    "What wasn’t deleted is still saved on the phone. You can try again.",
-                ),
-            )
-        },
+        title = { Text(deletionFailedTitle()) },
+        text = { DialogText(deletionFailedMessage()) },
         confirmButton = { TextButton(onClick = onClose) { Text(tr("סגירה", "Close")) } },
     )
 }
