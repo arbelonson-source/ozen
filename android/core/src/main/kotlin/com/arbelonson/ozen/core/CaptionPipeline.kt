@@ -1566,6 +1566,7 @@ class CaptionPipeline(
     }
 
     fun stop() {
+        onCallEvent?.invoke(CallEvent.CaptionsEnded)
         cellularApproval = null
         stopCount += 1
         forgetCloudWaitRestart()
@@ -1760,15 +1761,64 @@ class CaptionPipeline(
         }
     }
 
-    fun pause() {
+    /** [forSpeech]: only while the phone says a phrase, and nobody's wish. */
+    fun pause(forSpeech: Boolean = false) {
         startAfterTranscription = null
         if (!phase.isListening) return
+        if (!forSpeech) onCallEvent?.invoke(CallEvent.CaptionsEnded)
         pauseCount += 1
         listeningSince = null
         saveFitMeasurements()
         tearDownSession()
         phase = PipelinePhase.Paused
     }
+
+    // region Calls
+
+    /** What a call has to know of the captions; see [CallCaptions]. */
+    internal sealed interface CallEvent {
+        /** The person stopped or paused them, or chose sounds only. */
+        data object CaptionsEnded : CallEvent
+
+        /** A real phone call took the microphone, or gave it back. */
+        data class PhoneCall(val began: Boolean) : CallEvent
+    }
+
+    internal var onCallEvent: ((CallEvent) -> Unit)? = null
+    internal val isInPhoneCall: Boolean get() = systemInterrupted
+
+    /**
+     * Pauses in whatever state captions are, because they are about to hear
+     * someone else: a call began, or ended. The line being written is
+     * finished, and nothing heard so far is kept to be captioned again
+     * later: a word from the room must not turn up in the call, nor the
+     * caller's in the room.
+     */
+    internal fun pauseForCall() {
+        startAfterTranscription = null
+        pauseCount += 1
+        listeningSince = null
+        saveFitMeasurements()
+        cancelScheduledRetry()
+        tearDownSession()
+        recentAudio.clear()
+        discardReplay()
+        phase = PipelinePhase.Paused
+    }
+
+    /**
+     * The caller is gone, and their last sentence may still be on its way
+     * through the recognizer.
+     */
+    internal suspend fun waitForLastWords() {
+        val run = runID
+        repeat((LAST_WORDS_SECONDS * 20).toInt()) {
+            if (runID != run || !phase.isListening || systemInterrupted || canSwitchBack(switchBackAfterAnsweredChecks)) return
+            delay(50.milliseconds)
+        }
+    }
+
+    // endregion
 
     /** The engines stay loaded through a stop or a pause, so the timing of the counted passes is handed over now. */
     private fun saveFitMeasurements() {
@@ -2834,7 +2884,13 @@ class CaptionPipeline(
         // a marked problem's clip and from the home computer's replay, and
         // was never kept at all when the session ended first.
         onChunk = { chunk -> if (runID == run) recentAudio.append(chunk) },
+        // In a call the source is the caller. The sound detector stays on
+        // the room, and so does the check that the microphone still delivers.
+        room = if (soundDetector == null) null else audio.roomSound,
+        onRoomChunk = { if (runID == run) roomChunks += 1 },
     )
+
+    private var roomChunks = 0
 
     private fun abandon(fan: FlowAudioFanOut?) {
         fan?.cancel()
@@ -2842,7 +2898,7 @@ class CaptionPipeline(
     }
 
     private fun startCaptureOrNull(): Flow<FloatArray>? = try {
-        audio.startCapture()
+        audio.startRoomCapture()
     } catch (error: Exception) {
         null
     }
@@ -2925,12 +2981,20 @@ class CaptionPipeline(
     /** Whether the phone still has the voice of [of]: one heard long ago has been let go, and naming it would do nothing. */
     fun hasVoice(of: TranscriptSegment): Boolean = of.speakerClusterID?.let { clusterer.cluster(it) } != null
 
-    fun displayName(forSegment: TranscriptSegment): String = clusterer.displayName(forSegment.speakerClusterID)
+    fun displayName(forSegment: TranscriptSegment): String =
+        callerLines[forSegment.id] ?: clusterer.displayName(forSegment.speakerClusterID)
+
+    /**
+     * Lines of a call and the name its caller typed, which is all that is
+     * known of them: the voices saved on this phone don't name a caller.
+     */
+    internal var callerLines: Map<UUID, String> = emptyMap()
 
     /** [displayName] as the voices are named now, for a save made on another thread (see [EmbeddingClusterer.displayNames]). */
     fun speakerNames(): (TranscriptSegment) -> String {
         val names = clusterer.displayNames()
-        return { names(it.speakerClusterID) }
+        val callers = callerLines
+        return { callers[it.id] ?: names(it.speakerClusterID) }
     }
 
     /**
@@ -4289,7 +4353,7 @@ class CaptionPipeline(
     private fun checkAudioIsArriving(elapsedTicks: Int = 1) {
         if (!phase.isListening && !(connectionPendingRun != null && connectionPendingRun == runID)) return
         val stalled = audioWatchdog.tick(
-            statsData.audioChunksReceived,
+            if (fanOut?.hearsRoomApart == true) roomChunks else statsData.audioChunksReceived,
             systemInterrupted,
             elapsedTicks,
         )
@@ -5415,7 +5479,13 @@ class CaptionPipeline(
             resetVisibility()
             visibility.startAt(recentAudio.totalAppended - sessionAudioStart)
         }
+        val changed = active != systemInterrupted
         systemInterrupted = active
+        interruptionTaken(active)
+        if (changed) onCallEvent?.invoke(CallEvent.PhoneCall(active))
+    }
+
+    private fun interruptionTaken(active: Boolean) {
         if (active) {
             otherAppHoldTask?.cancel()
             cancelScheduledRetry()
@@ -6412,6 +6482,9 @@ class CaptionPipeline(
         private const val WINDOWS_TO_CONFIRM_SPEAKER_CHANGE = 2
         private const val MAX_SPLIT_ROUTES = 64
         private const val EMBEDDING_WINDOW_SECONDS = 1.5
+
+        /** How long the end of a call waits for its last words. */
+        private const val LAST_WORDS_SECONDS = 4.0
         private const val SAMPLE_RATE = 16_000.0
         internal const val REPLAY_MARGIN_SECONDS = 2.0
         private const val REPLAY_PAUSE_STEPS = 7

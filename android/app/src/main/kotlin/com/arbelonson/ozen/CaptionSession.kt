@@ -351,7 +351,7 @@ class CaptionSession(
             override val isPaused get() = pipeline.phase == PipelinePhase.Paused
             override val duringCall get() = interruptedBySystem
 
-            override fun pause() = pipeline.pause()
+            override fun pause() = pipeline.pause(forSpeech = true)
 
             override fun resume() {
                 scope.launch { pipeline.resume(chosenSettings()) }

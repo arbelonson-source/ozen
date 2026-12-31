@@ -26,8 +26,8 @@ public final class CallSound: @unchecked Sendable {
     }
 
     /// Whether `sendRoom` reaches the caller. The line opens it once the
-    /// call is connected, and closes it for mute and at
-    /// the end. Closed at first.
+    /// call is connected, and closes it for mute and at the end. Closed at
+    /// first.
     public var sendsRoom: Bool {
         get { lock.withLock { open && !finished } }
         set { lock.withLock { open = newValue } }
@@ -74,6 +74,16 @@ public final class CallSound: @unchecked Sendable {
         return stream
     }
 
+    /// The listener stopped. Said at once rather than when its task gets
+    /// round to ending: what the caller says in between would go to nobody.
+    public func stopListening() {
+        let last = lock.withLock {
+            defer { listener = nil }
+            return listener?.sink
+        }
+        last?.finish()
+    }
+
     /// The call is over: the listener's stream ends once it is read.
     public func finish() {
         let last = lock.withLock {
@@ -95,8 +105,12 @@ public final class CallSound: @unchecked Sendable {
 /// microphone, for the sound detector, and the microphone also goes to the
 /// caller for as long as the call's `CallSound` lets it.
 ///
-/// `enter` and `leave` are for `CallCaptions`; they take effect at the next
-/// `startCapture`.
+/// A call goes on when captions don't: while their model loads, or when they
+/// can't start at all. The caller still has to hear the person, so in a call
+/// the microphone stays open here even while nobody captures.
+///
+/// `enter` and `leave` are for `CallCaptions`. What `startCapture` gives
+/// changes at the next `startCapture`.
 @MainActor
 @Observable
 public final class CallAudioSwitch: AudioCapturing {
@@ -104,17 +118,35 @@ public final class CallAudioSwitch: AudioCapturing {
     @ObservationIgnored private var call: CallSound?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored public private(set) var roomSound: AsyncStream<[Float]>?
+    @ObservationIgnored public var onCaptureLost: (@MainActor () -> Void)?
+    /// Open for the caller alone.
+    @ObservationIgnored private var holding = false
+    @ObservationIgnored private var sessionEndsAfterCall = false
     /// The microphone is running, in a call or not.
     public private(set) var isCapturing = false
 
     public init(_ microphone: any AudioCapturing) {
         self.microphone = microphone
+        onCaptureLost = microphone.onCaptureLost
+        microphone.onCaptureLost = { [weak self] in
+            guard let self else { return }
+            if holding { letGo(); hold() } else { onCaptureLost?() }
+        }
     }
 
     public var isInCall: Bool { call != nil }
 
-    public func enter(_ call: CallSound) { self.call = call }
-    public func leave() { call = nil }
+    public func enter(_ call: CallSound) {
+        self.call = call
+        if !isCapturing { hold() }
+    }
+
+    public func leave() {
+        call = nil
+        guard holding else { return }
+        letGo()
+        if sessionEndsAfterCall { endSession() }
+    }
 
     public var availableInputs: [AudioInputDescriptor] { microphone.availableInputs }
     public var selectedInputUID: String? { microphone.selectedInputUID }
@@ -129,51 +161,84 @@ public final class CallAudioSwitch: AudioCapturing {
         get { microphone.onInputRemoved }
         set { microphone.onInputRemoved = newValue }
     }
-    public var onCaptureLost: (@MainActor () -> Void)? {
-        get { microphone.onCaptureLost }
-        set { microphone.onCaptureLost = newValue }
-    }
 
     public func requestPermission() async -> AudioPermission { await microphone.requestPermission() }
-    public func prepareSession(preferredInputUID: String?) async throws {
-        try await microphone.prepareSession(preferredInputUID: preferredInputUID)
-    }
-    public func endSession() { microphone.endSession() }
     public func selectInput(uid: String) throws { try microphone.selectInput(uid: uid) }
     public func refreshInputs() { microphone.refreshInputs() }
 
+    public func prepareSession(preferredInputUID: String?) async throws {
+        try await microphone.prepareSession(preferredInputUID: preferredInputUID)
+        sessionEndsAfterCall = false
+        if call != nil, !isCapturing { hold() }
+    }
+
+    public func endSession() {
+        // Captions gave the session up; the caller still needs it.
+        sessionEndsAfterCall = holding
+        if !holding { microphone.endSession() }
+    }
+
     public func startCapture() throws -> AsyncStream<[Float]> {
-        endTasks()
-        let room = try microphone.startCapture()
-        isCapturing = true
+        let room = try openMicrophone()
         guard let call else { return room }
-        let (caller, callerSink) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(AudioFanOut.defaultBufferLimit))
-        let (heard, heardSink) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(AudioFanOut.defaultBufferLimit))
-        roomSound = heard
-        let pace = CallPace(sink: callerSink)
+        let (caller, sink) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(AudioFanOut.defaultBufferLimit))
+        let pace = CallPace(sink: sink)
+        roomSound = carry(room, to: call, pace: pace)
         let listening = call.listen()
-        tasks = [
-            Task { for await chunk in listening { pace.callerSaid(chunk) } },
-            Task {
-                for await chunk in room {
-                    heardSink.yield(chunk)
-                    call.sendRoom(chunk)
-                    pace.timePassed(chunk.count)
-                }
-                heardSink.finish()
-                callerSink.finish()
-            },
-        ]
+        tasks.append(Task { for await chunk in listening { pace.callerSaid(chunk) } })
         return caller
     }
 
+    /// For whoever wants the room and nothing else, call or no call: sound
+    /// alerts on their own, and a voice being enrolled.
+    public func startRoomCapture() throws -> AsyncStream<[Float]> {
+        let room = try openMicrophone()
+        return call.map { carry(room, to: $0) } ?? room
+    }
+
     public func stopCapture() {
+        letGo()
+        hold()
+    }
+
+    private func openMicrophone() throws -> AsyncStream<[Float]> {
+        if holding { letGo() } else { endTasks() }
+        let room = try microphone.startCapture()
+        isCapturing = true
+        return room
+    }
+
+    private func hold() {
+        guard let call, let room = try? microphone.startCapture() else { return }
+        holding = true
+        isCapturing = true
+        tasks = [Task { for await chunk in room { call.sendRoom(chunk) } }]
+    }
+
+    private func letGo() {
         microphone.stopCapture()
+        holding = false
         isCapturing = false
         endTasks()
     }
 
+    /// The room for the sound detector, while it also goes to the caller.
+    private func carry(_ room: AsyncStream<[Float]>, to call: CallSound, pace: CallPace? = nil) -> AsyncStream<[Float]> {
+        let (heard, sink) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(AudioFanOut.defaultBufferLimit))
+        tasks.append(Task {
+            for await chunk in room {
+                sink.yield(chunk)
+                call.sendRoom(chunk)
+                pace?.timePassed(chunk.count)
+            }
+            sink.finish()
+            pace?.finish()
+        })
+        return heard
+    }
+
     private func endTasks() {
+        call?.stopListening()
         tasks.forEach { $0.cancel() }
         tasks = []
         roomSound = nil
@@ -200,6 +265,8 @@ private final class CallPace: @unchecked Sendable {
             _ = sink.yield(samples)
         }
     }
+
+    func finish() { sink.finish() }
 
     func timePassed(_ samples: Int) {
         lock.withLock {

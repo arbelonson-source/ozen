@@ -651,6 +651,11 @@ public struct SocketRefused: Error, Equatable, Sendable {
     }
 }
 
+public enum SocketFrame: Sendable, Equatable {
+    case text(String)
+    case data(Data)
+}
+
 /// One open connection to the server. The real one wraps
 /// `URLSessionWebSocketTask` (OzenPlatform); tests script a fake.
 public protocol HomeServerSocket: Sendable {
@@ -659,10 +664,17 @@ public protocol HomeServerSocket: Sendable {
     /// The next text frame; throws once the connection is closed, as
     /// `SocketClosed` when the other side gave a code.
     func receive() async throws -> String
+    /// The next frame of either kind, for a connection that carries sound
+    /// both ways (see `HomeCallLine`); `receive` skips everything but text.
+    func receiveFrame() async throws -> SocketFrame
     /// Returns when the server answers a ping; throws if the connection
     /// closes first.
     func ping() async throws
     func close() async
+}
+
+extension HomeServerSocket {
+    public func receiveFrame() async throws -> SocketFrame { .text(try await receive()) }
 }
 
 public protocol HomeServerConnecting: Sendable {
