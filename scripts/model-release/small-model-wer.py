@@ -21,6 +21,22 @@ import time
 from pathlib import Path
 
 
+def fill_in_language(model, vocabulary):
+    """Some fine-tunes were saved without the table of languages, and the
+    library stops on the empty table. The vocabulary still has the tokens."""
+    settings = model.generation_config
+    if getattr(settings, "lang_to_id", None):
+        return
+    hebrew, transcribe, plain = (vocabulary.get(token) for token in ("<|he|>", "<|transcribe|>", "<|notimestamps|>"))
+    if None not in (hebrew, transcribe, plain) and max(hebrew, transcribe, plain) < model.config.vocab_size:
+        settings.is_multilingual = True
+        settings.lang_to_id = {"<|he|>": hebrew}
+        settings.task_to_id = {"transcribe": transcribe}
+        settings.no_timestamps_token_id = plain
+    elif hasattr(settings, "lang_to_id"):
+        del settings.lang_to_id
+
+
 def transcribe(model, processor, samples, torch):
     inputs = processor(samples, sampling_rate=16000, return_tensors="pt", return_attention_mask=True)
     options = {}
@@ -52,6 +68,8 @@ def main():
     torch.set_num_threads(args.threads)
     processor = WhisperProcessor.from_pretrained(args.model)
     model = WhisperForConditionalGeneration.from_pretrained(args.model, use_safetensors=True, dtype=torch.float32).eval()
+    print(f"as saved: {model.generation_config.to_json_string()[:3000]}", file=sys.stderr)
+    fill_in_language(model, processor.tokenizer.get_vocab())
 
     heard = spent = 0.0
     for ref in refs:
@@ -66,7 +84,7 @@ def main():
         heard += len(samples) / rate
         spent += took
         (args.out / f"{Path(ref['file']).stem}.txt").write_text(text + "\n", encoding="utf-8")
-        print(f"{ref['file']}: {took:.1f} s", file=sys.stderr)
+        print(f"{ref['file']}: {took:.1f} s: {text}", file=sys.stderr)
 
     # Linux counts this in kilobytes, macOS in bytes.
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
