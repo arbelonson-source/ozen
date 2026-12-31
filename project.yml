@@ -87,7 +87,8 @@ targets:
         # An iPad app has to turn every way, upside down included, to run
         # side by side with other apps.
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        UIBackgroundModes: [audio]
+        # voip: a push from the family's home computer wakes Ozen for a call.
+        UIBackgroundModes: [audio, voip]
         NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
     settings:
@@ -102,6 +103,13 @@ targets:
         # Empty except in testflight.yml, which names the App Store
         # profile for each target; one command-line setting can't.
         PROVISIONING_PROFILE_SPECIFIER: "$(OZEN_APP_PROFILE)"
+        # Needs Push Notifications turned on for the App ID, and a profile
+        # made after that.
+        CODE_SIGN_ENTITLEMENTS: App/Ozen/Ozen.entitlements
+        OZEN_PUSH_ENVIRONMENT: development
+      configs:
+        Release:
+          OZEN_PUSH_ENVIRONMENT: production
 
   OzenCaptionsWidget:
     type: app-extension
