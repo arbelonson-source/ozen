@@ -164,7 +164,7 @@ struct LiveCaptionView: View {
     }
 
     var presentation: PhasePresentation {
-        viewModel.calls.isConnected && viewModel.phase.isListening ? .duringCall : phasePresentation
+        viewModel.calls.currentCall != nil && viewModel.phase.isListening ? .duringCall : phasePresentation
     }
 
     private var phasePresentation: PhasePresentation {
@@ -233,7 +233,7 @@ struct LiveCaptionView: View {
     private func scrollFadeMask(top: Bool) -> some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: top ? (verticalSizeClass == .compact ? 16 : 90) : 0)
+                .frame(height: top ? (verticalSizeClass == .compact || showsCallStrip ? 16 : 90) : 0)
             Color.black
             if fadesUnderBar {
                 let reserved = reservedBottomSpace
@@ -1829,7 +1829,7 @@ struct LiveCaptionView: View {
             } else if let call = calls.currentCall {
                 CallBar(
                     call: call, since: calls.connectedSince, microphoneIsOn: viewModel.callHearsMicrophone,
-                    isMuted: calls.line.isMuted, isQuiet: calls.line.isQuiet, endsSoon: calls.line.endsSoon, theme: theme,
+                    isMuted: calls.line.isMuted, isQuiet: calls.line.isQuiet, nobodySpeaks: calls.nobodySpeaks, endsSoon: calls.line.endsSoon, theme: theme,
                     onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
                 )
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))

@@ -40,9 +40,9 @@ struct SimpleCallScreen: View {
         }
 
         static func now(isConnected: Bool, captionsRun: Bool, failure: PipelineFailure?, hasWords: Bool, ended: CallsModel.Ended?) -> Moment {
-            if let ended { return .ended(title: ended.ending.title, detail: ended.ending.detail) }
+            if let ended { return .ended(title: ended.ending.title, detail: ended.ending == .lineLost ? CallText.connectionLost : ended.ending.detail) }
             guard isConnected else { return .connecting }
-            // Over words that are already there too: no new ones follow.
+            // After words that are already there too: no new ones follow.
             if let failure { return .noWords(why: why(failure)) }
             if hasWords { return .reading }
             return captionsRun ? .waitingForWords : .gettingReady
@@ -60,11 +60,13 @@ struct SimpleCallScreen: View {
 
     let title: String
     let moment: Moment
+    /// The person can't hear that. Said where the next words will appear,
+    /// and gone with them.
+    var nobodySpeaks = false
     let lines: [TranscriptSegment]
     let display: DisplayPreferences
     let theme: CaptionTheme
     let languageCode: String
-    var asksToTapAgain = false
     let onHangUp: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -83,20 +85,26 @@ struct SimpleCallScreen: View {
             let size = Self.fontSize(for: space.size, chosen: display.fontSize)
             Group {
                 if sideways {
-                    HStack(spacing: 16) {
+                    HStack(spacing: 32) {
                         middle(size: size)
                         VStack(spacing: 12) {
                             who
                             Spacer(minLength: 0)
                             hangUp
                         }
-                        .frame(width: min(280, space.size.width * 0.34))
+                        .frame(width: min(260, space.size.width * 0.32))
+                        .padding(.trailing, 12)
                     }
                 } else {
                     VStack(spacing: 12) {
                         who
                         middle(size: size)
+                        // Away from the words, where a finger scrolls, and
+                        // from the edges, where a hand holds the phone.
                         hangUp
+                            .padding(.top, 24)
+                            .padding(.horizontal, 32)
+                            .padding(.bottom, space.safeAreaInsets.bottom > 0 ? 0 : 16)
                     }
                 }
             }
@@ -106,6 +114,7 @@ struct SimpleCallScreen: View {
         }
         .background(theme.background.ignoresSafeArea())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: moment)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: nobodySpeaks)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityIdentifier("simpleCallScreen")
@@ -129,33 +138,50 @@ struct SimpleCallScreen: View {
             .accessibilityIdentifier("simpleCallWho")
     }
 
+    private var detail: String? {
+        moment.detail ?? (nobodySpeaks && (moment == .waitingForWords || moment == .reading) ? CallText.nobodySpeaks : nil)
+    }
+
     @ViewBuilder
     private func middle(size: Double) -> some View {
-        if let line = moment.line {
-            VStack(spacing: size * 0.35) {
+        if lines.isEmpty {
+            saying(size: size)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
+        } else {
+            SimpleCallWords(
+                lines: lines, display: large(size), theme: theme, languageCode: languageCode,
+                saying: [moment.line, detail].compactMap { $0 }.joined(separator: " "), isOver: isOver
+            ) {
+                saying(size: size)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, size * 0.3)
+            }
+            .transition(.opacity)
+        }
+    }
+
+    private func saying(size: Double) -> some View {
+        VStack(spacing: size * 0.35) {
+            if let line = moment.line {
                 Text(line)
                     .font(.system(size: size * 0.72, weight: .semibold))
                     .foregroundStyle(theme.text)
-                if let detail = moment.detail {
-                    Text(detail)
-                        .font(.system(size: size * 0.55, weight: .medium))
-                        .foregroundStyle(theme.pendingText)
-                }
-                if moment.isWaiting {
-                    WaitingDots(size: size * 0.24)
-                        .foregroundStyle(theme.pendingText)
-                }
             }
-            .multilineTextAlignment(.center)
-            .minimumScaleFactor(0.5)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .transition(.opacity)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("simpleCallLine")
-        } else {
-            SimpleCallWords(lines: lines, display: large(size), theme: theme, languageCode: languageCode)
-                .transition(.opacity)
+            if let detail {
+                Text(detail)
+                    .font(.system(size: size * 0.55, weight: .medium))
+                    .foregroundStyle(theme.pendingText)
+                    .transition(.opacity)
+            } else if moment.isWaiting {
+                WaitingDots(size: size * 0.24)
+                    .foregroundStyle(theme.pendingText)
+            }
         }
+        .multilineTextAlignment(.center)
+        .minimumScaleFactor(0.5)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("simpleCallLine")
     }
 
     private func large(_ size: Double) -> DisplayPreferences {
@@ -169,7 +195,7 @@ struct SimpleCallScreen: View {
     @ViewBuilder
     private var hangUp: some View {
         // Its room stays when the call is over, so nothing jumps.
-        SecondTapHangUp(theme: theme, asks: asksToTapAgain, onHangUp: onHangUp)
+        SimpleHangUpButton(theme: theme, onHangUp: onHangUp)
             .opacity(isOver ? 0 : 1)
             .allowsHitTesting(!isOver)
             .accessibilityHidden(isOver)
@@ -199,29 +225,34 @@ private struct WaitingDots: View {
 /// The caller's words, newest at the bottom. A finger can pull the earlier
 /// ones back; a few seconds after it lets go the newest are there again, so
 /// a stray touch can't leave the person on old words.
-private struct SimpleCallWords: View {
+private struct SimpleCallWords<Saying: View>: View {
     let lines: [TranscriptSegment]
     let display: DisplayPreferences
     let theme: CaptionTheme
     let languageCode: String
+    /// What Ozen itself says after the last words, if anything.
+    let saying: String
+    let isOver: Bool
+    @ViewBuilder let sayingView: Saying
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var heldAt = 0
     @State private var isHeld = false
 
-    private static let shown = 60
-    private static let returnsAfter: Duration = .seconds(8)
+    private let shown = 60
+    private let returnsAfter: Duration = .seconds(8)
     private let end = "simpleCallEnd"
 
     private struct Newest: Equatable {
         let id: UUID?
         let text: String?
+        let saying: String
     }
 
     var body: some View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: display.fontSize * 0.5) {
-                    ForEach(lines.suffix(Self.shown)) { line in
+                    ForEach(lines.suffix(shown)) { line in
                         CaptionRow(
                             segment: line, speakerName: nil, showsSpeakerLabel: false, display: display, theme: theme,
                             isKeywordHit: false, isStarred: false, isUncertain: false,
@@ -230,6 +261,7 @@ private struct SimpleCallWords: View {
                         // No phone number to tap by accident.
                         .allowsHitTesting(false)
                     }
+                    if !saying.isEmpty { sayingView.transition(.opacity) }
                     Color.clear.frame(height: 1).id(end)
                 }
                 .padding(.leading, 12)
@@ -248,12 +280,14 @@ private struct SimpleCallWords: View {
                 if !scrolling { heldAt += 1 }
             }
             .onAppear { reader.scrollTo(end, anchor: .bottom) }
-            .onChange(of: Newest(id: lines.last?.id, text: lines.last?.text)) { _, _ in
+            .onChange(of: Newest(id: lines.last?.id, text: lines.last?.text, saying: saying)) { _, _ in
+                // That the call is over is always shown.
+                if isOver { isHeld = false }
                 if !isHeld { follow(reader) }
             }
             .task(id: heldAt) {
                 guard isHeld else { return }
-                try? await Task.sleep(for: Self.returnsAfter)
+                try? await Task.sleep(for: returnsAfter)
                 guard !Task.isCancelled else { return }
                 isHeld = false
                 follow(reader)
@@ -271,38 +305,15 @@ private struct SimpleCallWords: View {
     }
 }
 
-/// The first tap fills it with red, and the second hangs up; left alone, it
-/// calms down after a few seconds. The words on it never change: "tap again"
-/// after a stray touch would be an order to end the call. Only VoiceOver,
-/// which can't show the red, says it. See `SecondTap`.
-struct SecondTapHangUp: View {
+/// One tap, as on any phone. See `FirstTouches` for what guards it.
+struct SimpleHangUpButton: View {
     let theme: CaptionTheme
     let onHangUp: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var tap = SecondTap()
-    @State private var asks: Bool
-    @State private var round = 0
-
-    init(theme: CaptionTheme, asks: Bool = false, onHangUp: @escaping () -> Void) {
-        self.theme = theme
-        self.onHangUp = onHangUp
-        _asks = State(initialValue: asks)
-    }
-
-    private func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+    @State private var touches = FirstTouches(since: ProcessInfo.processInfo.systemUptime)
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        let red = Color.red.readable(on: theme.colorScheme)
         Button {
-            if tap.tap(at: now()) {
-                asks = false
-                onHangUp()
-            } else if tap.isWaiting(at: now()), !asks {
-                asks = true
-                round += 1
-                Announcement.post(CallText.tapAgainToHangUp)
-            }
+            if touches.count(at: ProcessInfo.processInfo.systemUptime) { onHangUp() }
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "phone.down.fill").accessibilityHidden(true)
@@ -310,25 +321,14 @@ struct SecondTapHangUp: View {
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
             }
-            .font(.title2.weight(.bold))
-            .dynamicTypeSize(DynamicTypeSize.large...DynamicTypeSize.accessibility2)
+            .font(.title.weight(.bold))
+            .dynamicTypeSize(DynamicTypeSize.large...DynamicTypeSize.accessibility1)
             .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: 76)
-            .foregroundStyle(asks ? .white : red)
-            .background(asks ? Color.red.deepShade : theme.chrome.opacity(theme.cardFill), in: shape)
-            .overlay(shape.strokeBorder(asks ? .clear : red.opacity(0.7), lineWidth: 2))
-            .contentShape(shape)
+            .frame(maxWidth: .infinity, minHeight: 84)
         }
-        .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: asks)
-        .frame(maxWidth: 560)
+        .buttonStyle(CallButtonStyle(fill: Color.red.deepShade, words: .white, edge: .clear))
+        .frame(maxWidth: 460)
         .accessibilityLabel(CallText.hangUp)
-        .accessibilityHint(asks ? CallText.tapAgainToHangUp : "")
         .accessibilityIdentifier("simpleCallHangUp")
-        .task(id: round) {
-            guard round > 0 else { return }
-            try? await Task.sleep(for: .seconds(SecondTap.waits))
-            if !Task.isCancelled { asks = false }
-        }
     }
 }

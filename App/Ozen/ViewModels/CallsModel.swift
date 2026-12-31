@@ -35,6 +35,8 @@ public final class CallsModel {
         var screenReaderRuns: @MainActor () -> Bool = { false }
         var postNotification: @MainActor (AlertNotificationContent) -> Void = { _ in }
         var withdrawNotification: @MainActor (String) -> Void = { _ in }
+        /// Nobody has spoken for a while, since the given time.
+        var isSilent: @MainActor (TimeInterval) -> Bool = { _ in false }
         var answered: @MainActor () -> Void = {}
         var over: @MainActor () -> Void = {}
         var now: @MainActor () -> TimeInterval = { Date().timeIntervalSince1970 }
@@ -45,6 +47,8 @@ public final class CallsModel {
     static let ringSeconds: TimeInterval = 3
     static let ringsPerNotification = 4
     static let newLinkSeconds: TimeInterval = 15
+    static let silentAfter: TimeInterval = 5
+    static let silenceCheckSeconds: TimeInterval = 0.5
 
     public let line: any CallLine
     public private(set) var ended: Ended?
@@ -53,6 +57,9 @@ public final class CallsModel {
     /// Changes when a call ends by itself, for one soft buzz.
     public private(set) var endCue: UUID?
     public private(set) var newLink = NewLink.idle
+    /// Connected, and no speech for five seconds: a caller who says nothing,
+    /// or a line without sound. The line alone knows only the second.
+    public private(set) var nobodySpeaks = false
     /// Set when a call starts, so turning the switch during one changes the
     /// next call and not the screen being read.
     private var usesSimpleScreen = false
@@ -63,6 +70,7 @@ public final class CallsModel {
     @ObservationIgnored private var askedToHangUp = false
     @ObservationIgnored private var ringing: Task<Void, Never>?
     @ObservationIgnored private var hiding: Task<Void, Never>?
+    @ObservationIgnored private var listeningForSilence: Task<Void, Never>?
     @ObservationIgnored private var linkMaking: Task<Void, Never>?
 
     /// Made after `CallCaptions`, whose place as the line's listener it
@@ -194,8 +202,28 @@ public final class CallsModel {
         startRinging(call)
     }
 
+    private func watchForSilence() {
+        listeningForSilence?.cancel()
+        listeningForSilence = Task { [weak self, sleep = around.sleep] in
+            while self?.checkForSilence() == true {
+                do { try await sleep(Self.silenceCheckSeconds) } catch { return }
+            }
+        }
+    }
+
+    private func checkForSilence() -> Bool {
+        guard let since = connectedSince else { return false }
+        let silent = line.isQuiet || around.isSilent(since)
+        if nobodySpeaks != silent { nobodySpeaks = silent }
+        return true
+    }
+
     private func changed(to phase: CallPhase) {
         defer { previous = phase }
+        if !phase.isConnected {
+            listeningForSilence?.cancel()
+            nobodySpeaks = false
+        }
         switch phase {
         case .idle:
             stopRinging()
@@ -213,6 +241,7 @@ public final class CallsModel {
             stopRinging()
             if previous.call?.id != call.id { usesSimpleScreen = around.settings().usesSimpleScreen }
             around.answered()
+            watchForSilence()
             around.note("call began")
         case .ended(let call, let reason):
             stopRinging()

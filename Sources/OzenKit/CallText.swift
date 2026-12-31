@@ -44,7 +44,6 @@ public enum CallText {
     public static var endsSoon: String { tr("השיחה תסתיים בעוד דקה, אחרי ארבע שעות.", "The call ends in a minute, after four hours.") }
     public static var connected: String { tr("השיחה התחברה, ושומעים אתכם.", "The call is connected. The caller can hear you.") }
     public static var listeningToCall: String { tr("מאזינה לשיחה", "Listening to the call") }
-    public static var pauseEndsCall: String { tr("השהיה וסיום השיחה", "Pause and end the call") }
     public static func speakerInCall(_ text: String) -> String { tr("%1 (בשיחה)", "%1 (in the call)", args: ["\(text)"]) }
     public static var unnamedSpeaker: String { tr("הצד השני בשיחה", "The caller") }
     public static var sayTitle: String { tr("להגיד בשיחה", "Say in the call") }
@@ -95,11 +94,12 @@ public enum CallText {
     public static var computerDown: String { tr("כל השיחות עוברות דרך המחשב בבית. כשהוא או האינטרנט שלו לא פועלים, אי אפשר להתקשר לטלפון הזה.", "Every call goes through the home computer. While it or its internet is down, this phone can’t be called.") }
     public static var wordsWillAppear: String { tr("השיחה מחוברת. המילים יופיעו כאן.", "Connected. Words will appear here.") }
     public static var wordsOnTheirWay: String { tr("השיחה מחוברת. עוד רגע המילים יופיעו.", "Connected. One moment, the words are coming.") }
-    public static var tapAgainToHangUp: String { tr("לניתוק, הקישו שוב", "Tap again to hang up") }
     public static var sayNoteLine: String { tr("הטלפון אומר את זה בקול, ומי שמתקשר שומע דרך המיקרופון.", "The phone says it out loud, and the caller hears it through the microphone.") }
     public static var noWords: String { tr("השיחה מחוברת, אבל אין מילים כרגע.", "Connected, but there are no words right now.") }
     public static var noWordsMicrophone: String { tr("לאוזן אין הרשאה למיקרופון.", "Ozen isn’t allowed to use the microphone.") }
     public static var noWordsInternet: String { tr("אין אינטרנט.", "There’s no internet.") }
     public static var noWordsComputer: String { tr("המחשב בבית לא עונה.", "The home computer isn’t answering.") }
     public static var noWordsOther: String { tr("הכתוביות לא פועלות.", "Captions aren’t working.") }
+    public static var nobodySpeaks: String { tr("אף אחד לא מדבר כרגע.", "Nobody is speaking right now.") }
+    public static var connectionLost: String { tr("החיבור נותק.", "The connection was lost.") }
 }

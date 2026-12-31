@@ -110,22 +110,12 @@ struct CallPresentationTests {
         }
     }
 
-    @Test("one brush of the hand never hangs up, a shaky double tap counts once, and a second tap does")
-    func secondTap() {
-        var hangUp = SecondTap()
-        func tap(_ time: TimeInterval) -> Bool { hangUp.tap(at: time) }
-        #expect(!hangUp.isWaiting(at: 10))
-        #expect(!tap(10))
-        #expect(hangUp.isWaiting(at: 10.1))
-        #expect(!tap(10.2), "the same shaky tap")
-        #expect(tap(11))
-        #expect(!hangUp.isWaiting(at: 11))
-        #expect(!tap(20))
-        #expect(hangUp.isWaiting(at: 25.5), "a slow hand still has time")
-        #expect(!hangUp.isWaiting(at: 26), "it calms down by itself")
-        #expect(!tap(26.5), "too late: this is a first tap again")
-        #expect(tap(27.5))
-        #expect(!tap(30))
-        #expect(!tap(29), "a clock set back starts over")
+    @Test("a tap in the first two seconds after the screen came up doesn't hang up, and every one after that does")
+    func firstTouches() {
+        let touches = FirstTouches(since: 10)
+        #expect(!touches.count(at: 10))
+        #expect(!touches.count(at: 11.9))
+        #expect(touches.count(at: 12))
+        #expect(touches.count(at: 600))
     }
 }

@@ -566,6 +566,11 @@ public final class CaptionPipeline {
     /// model writes a sentence's first word a second or two after it
     /// began, and a switch back in that gap lost the sentence's start.
     private var lastSpeechAt: TimeInterval?
+    /// Nobody has spoken for `seconds`, counted from `start` at the
+    /// earliest. Not while sound waits unheard: that may be speech.
+    public func nobodySpoke(for seconds: TimeInterval, since start: TimeInterval) -> Bool {
+        phase.isListening && !isReadingVoice && now() - max(start, lastSpeechAt ?? start) >= seconds
+    }
     /// The run whose voice analysis is going on. Audio waits unheard until
     /// it ends (the first model load can take tens of seconds), so an old
     /// `lastSpeechAt` doesn't mean the room is quiet.

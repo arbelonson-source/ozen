@@ -149,30 +149,15 @@ public enum CallEnding: Sendable, Equatable, CaseIterable {
     public var buzzes: Bool { [.callerLeft, .lineLost, .phoneCall, .captionsStopped].contains(self) }
 }
 
-/// Hanging up on the simple screen takes a second tap, so a brush of the
-/// hand or a cheek doesn't end the call. Tapping again is also what a person
-/// does when a first tap seems to do nothing, so there is nothing to learn.
-public struct SecondTap: Sendable, Equatable {
-    /// A shaking hand's double tap counts as one.
-    static let earliest: TimeInterval = 0.35
-    /// Long enough for a slow hand to come back to the button.
-    public static let waits: TimeInterval = 6
-    private var firstAt: TimeInterval?
+/// Hanging up takes one tap, as on any phone: a second one to confirm would
+/// be a question. What guards the button is where it is, and that it hears
+/// nothing right after its screen came up, while a hand may still be on its
+/// way to something that was there before.
+public struct FirstTouches: Sendable, Equatable {
+    public static let unheardFor: TimeInterval = 2
+    private let since: TimeInterval
 
-    public init() {}
+    public init(since: TimeInterval) { self.since = since }
 
-    public func isWaiting(at now: TimeInterval) -> Bool {
-        firstAt.map { (0..<Self.waits).contains(now - $0) } ?? false
-    }
-
-    /// True for the tap that counts.
-    public mutating func tap(at now: TimeInterval) -> Bool {
-        guard isWaiting(at: now), let firstAt else {
-            self.firstAt = now
-            return false
-        }
-        guard now - firstAt >= Self.earliest else { return false }
-        self.firstAt = nil
-        return true
-    }
+    public func count(at now: TimeInterval) -> Bool { now - since >= Self.unheardFor }
 }

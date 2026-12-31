@@ -572,6 +572,7 @@ public final class LiveCaptionViewModel {
             screenReaderRuns: { UIAccessibility.isVoiceOverRunning },
             postNotification: { owner.viewModel?.postAwayAlert($0) },
             withdrawNotification: { withdrawNotification?($0) },
+            isSilent: { [pipeline] in pipeline.nobodySpoke(for: CallsModel.silentAfter, since: $0) },
             answered: { owner.viewModel?.startCaptionsForCall() },
             over: { owner.viewModel?.putCaptionsBackAfterCall() },
             note: { owner.viewModel?.note($0) }

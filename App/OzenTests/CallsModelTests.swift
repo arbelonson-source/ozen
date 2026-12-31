@@ -44,6 +44,8 @@ struct CallsModelTests {
         var interrupted = false
         var captionsRun = true
         var quietHour = false
+        var silent = false
+        var silentSince: [TimeInterval] = []
         var screenReader = false
         var posted: [AlertNotificationContent] = []
         var withdrawn: [String] = []
@@ -61,6 +63,10 @@ struct CallsModelTests {
                 screenReaderRuns: { [unowned self] in self.screenReader },
                 postNotification: { [unowned self] in self.posted.append($0) },
                 withdrawNotification: { [unowned self] in self.withdrawn.append($0) },
+                isSilent: { [unowned self] in
+                    self.silentSince.append($0)
+                    return self.silent
+                },
                 now: { [unowned self] in self.now },
                 sleep: { try await clock.sleep($0) },
                 note: { [unowned self] in self.notes.append($0) }
@@ -337,6 +343,32 @@ struct CallsModelTests {
         #expect(phone.line.said.isEmpty)
     }
 
+    @Test("nobody speaking shows, whether the caller is quiet or the line has no sound, and goes with the next word and with the call")
+    func nobodySpeaks() async {
+        let world = World()
+        world.silent = true
+        world.line.connectsAtOnce = false
+        world.line.ring(name: "Dana", id: "a")
+        #expect(!world.model.nobodySpeaks)
+        world.model.answer()
+        #expect(!world.model.nobodySpeaks, "not while it connects")
+        world.line.connect(at: 1_000)
+        #expect(await world.until { world.model.nobodySpeaks })
+        #expect(world.silentSince.allSatisfy { $0 == 1_000 }, "what the room said before the call doesn't count")
+        world.silent = false
+        #expect(await world.until {
+            world.clock.pass(CallsModel.silenceCheckSeconds)
+            return !world.model.nobodySpeaks
+        })
+        world.line.goQuiet()
+        #expect(await world.until {
+            world.clock.pass(CallsModel.silenceCheckSeconds)
+            return world.model.nobodySpeaks
+        })
+        world.line.end(.callerLeft)
+        #expect(!world.model.nobodySpeaks)
+    }
+
     @Test("the microphone starts on for each call and turns off and on again")
     func microphone() {
         let world = World()
@@ -436,6 +468,8 @@ struct CallScreenWordsTests {
             #expect(moment(captions: false, words: true) == .reading)
             let ended = CallsModel.Ended(call: IncomingCall(id: "a"), ending: .callerLeft, at: 0, seconds: 3, wasAnswered: true)
             #expect(moment(connected: false, words: true, ended: ended) == .ended(title: "Call ended", detail: "The caller hung up."))
+            let lost = CallsModel.Ended(call: IncomingCall(id: "a"), ending: .lineLost, at: 0, seconds: 3, wasAnswered: true)
+            #expect(moment(connected: false, ended: lost) == .ended(title: "Call ended", detail: "The connection was lost."))
         }
     }
 
@@ -462,9 +496,13 @@ struct CallScreenWordsTests {
         let engines: [EngineUnavailability.Kind?] = [nil, .noInternet, .homeServerUnreachable]
         for language in UILanguage.allCases {
             Localization.$override.withValue(language) {
-                var said = [CallText.connecting, CallText.wordsOnTheirWay, CallText.wordsWillAppear, CallText.noWords, CallText.hangUp, CallText.noWordsMicrophone]
+                var said = [CallText.connecting, CallText.wordsOnTheirWay, CallText.wordsWillAppear, CallText.noWords, CallText.nobodySpeaks, CallText.connectionLost, CallText.hangUp, CallText.noWordsMicrophone]
                 said += engines.map { SimpleCallScreen.Moment.why(PipelineFailure(kind: .engineUnavailable, detail: "", engineUnavailability: $0.map { EngineUnavailability(kind: $0, detail: "") })) }
-                for ending in CallEnding.allCases where ending != .missed { said += [ending.title, ending.detail ?? ""] }
+                for ending in CallEnding.allCases where ending != .missed {
+                    let ended = CallsModel.Ended(call: IncomingCall(id: "a"), ending: ending, at: 0, seconds: 3, wasAnswered: true)
+                    let shown = moment(ended: ended)
+                    said += [shown.line ?? "", shown.detail ?? ""]
+                }
                 for line in said { #expect(!line.contains { "?？؟;".contains($0) }, "\(language): \(line)") }
             }
         }

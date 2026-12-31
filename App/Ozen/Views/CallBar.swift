@@ -11,6 +11,7 @@ struct CallBar: View {
     let microphoneIsOn: Bool
     let isMuted: Bool
     let isQuiet: Bool
+    var nobodySpeaks = false
     let endsSoon: Bool
     let theme: CaptionTheme
     let onMicrophone: () -> Void
@@ -54,6 +55,7 @@ struct CallBar: View {
         .padding(.horizontal, 10)
         .padding(.top, 6)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: isQuiet)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: nobodySpeaks)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: since)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("callBar")
@@ -78,6 +80,8 @@ struct CallBar: View {
             }
             if isQuiet {
                 note(CallText.quietLine, systemImage: "speaker.slash.fill")
+            } else if nobodySpeaks {
+                note(CallText.nobodySpeaks, systemImage: "ellipsis", calm: true)
             }
             if endsSoon {
                 note(CallText.endsSoon, systemImage: "hourglass")
@@ -89,20 +93,28 @@ struct CallBar: View {
         .accessibilityIdentifier("callBarStatus")
     }
 
+    @ViewBuilder
     private func status(time: String) -> some View {
+        let time = Text(verbatim: time).monospacedDigit().foregroundStyle(live).fontWeight(.semibold)
         let microphone = Text(microphoneIsOn ? CallText.microphoneOn : CallText.microphoneOff)
             .foregroundStyle(microphoneIsOn ? theme.pendingText : warning)
             .fontWeight(microphoneIsOn ? .regular : .semibold)
-        return (Text(verbatim: time).monospacedDigit().foregroundStyle(live).fontWeight(.semibold)
-            + Text(verbatim: " · ").foregroundStyle(theme.pendingText) + microphone)
-            .font(.subheadline)
-            .fixedSize(horizontal: false, vertical: true)
+        Group {
+            if large {
+                time
+                microphone
+            } else {
+                time + Text(verbatim: " · ").foregroundStyle(theme.pendingText) + microphone
+            }
+        }
+        .font(.subheadline)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func note(_ text: String, systemImage: String) -> some View {
+    private func note(_ text: String, systemImage: String, calm: Bool = false) -> some View {
         Label(text, systemImage: systemImage)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(warning)
+            .font(.subheadline.weight(calm ? .regular : .semibold))
+            .foregroundStyle(calm ? theme.pendingText : warning)
             .fixedSize(horizontal: false, vertical: true)
             .transition(.opacity)
     }

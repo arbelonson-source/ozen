@@ -90,6 +90,7 @@ struct SimpleCallHost: View {
                     isConnected: calls.isConnected, captionsRun: viewModel.captionsAreRunning,
                     failure: viewModel.phase.failure, hasWords: !lines.isEmpty, ended: ended
                 ),
+                nobodySpeaks: calls.nobodySpeaks,
                 lines: lines,
                 display: viewModel.display,
                 theme: theme,

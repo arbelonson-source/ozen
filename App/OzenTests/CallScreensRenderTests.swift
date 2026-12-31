@@ -24,7 +24,7 @@ struct CallScreensRenderTests {
 
     enum State: String, CaseIterable, Sendable {
         case ringing, connecting, connected, quiet, muted, missed, callerLeft, declined, newLink
-        case simpleConnecting, simpleReady, simpleNoWords, simpleWords, simpleHangUp, simpleEnded
+        case simpleConnecting, simpleReady, simpleReadySilent, simpleNoWords, simpleWords, simpleSilent, simpleEnded, simpleLost
         case ringingOverSheet, saying, sayingWithoutCall, settingsOff, settingsOn, ownNumber, callLink, callLinkProblem
     }
 
@@ -119,9 +119,11 @@ struct CallScreensRenderTests {
             line.connectsAtOnce = false
             line.ring(from: "+972501234567", source: .line)
             model.calls.answer()
-        case .simpleReady, .simpleWords, .simpleHangUp, .simpleEnded:
-            simple(words: state != .simpleReady)
+        case .simpleReady, .simpleReadySilent, .simpleWords, .simpleSilent, .simpleEnded, .simpleLost:
+            simple(words: ![.simpleReady, .simpleReadySilent].contains(state))
             talk(source: .line)
+            if [.simpleReadySilent, .simpleSilent].contains(state) { line.goQuiet() }
+            if state == .simpleLost { line.end(.lineLost) }
             if state == .simpleEnded { line.end(.callerLeft) }
         case .settingsOff, .sayingWithoutCall, .simpleNoWords: break
         case .settingsOn, .ownNumber, .callLink: model.callSettings.takesCalls = true
@@ -135,13 +137,7 @@ struct CallScreensRenderTests {
                 title: CallPresentation.title(IncomingCall(id: "a", source: .line, from: "+972501234567")), moment: .noWords(why: CallText.noWordsComputer),
                 lines: [], display: model.display, theme: CaptionTheme(model.display.theme), languageCode: "he", onHangUp: {}
             ).readingDirection(of: model.uiLanguage))
-        case .simpleHangUp:
-            let theme = CaptionTheme(model.display.theme)
-            return AnyView(SimpleCallScreen(
-                title: CallPresentation.title(line.phase.call ?? IncomingCall(id: "a")), moment: .reading,
-                lines: model.callLines, display: model.display, theme: theme, languageCode: "he", asksToTapAgain: true, onHangUp: {}
-            ).readingDirection(of: model.uiLanguage))
-        case .simpleConnecting, .simpleReady, .simpleWords, .simpleEnded:
+        case .simpleConnecting, .simpleReady, .simpleReadySilent, .simpleWords, .simpleSilent, .simpleLost, .simpleEnded:
             return AnyView(SimpleCallHost(viewModel: model))
         case .settingsOff, .settingsOn:
             return AnyView(NavigationStack { Form { CallsSection(viewModel: model) { Text(CallText.section).textCase(nil) } }.headerProminence(.increased) }.readingDirection(of: model.uiLanguage))
