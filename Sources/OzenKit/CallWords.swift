@@ -7,7 +7,7 @@ import Foundation
 public enum CallWords {
     /// At least so many lines have room, and so many with the phone sideways.
     public static let wholeLines = 7
-    public static let wholeLinesSideways = 3
+    public static let wholeLinesSideways = 5
     /// Smaller than this it isn't a screen of very large words any more, and
     /// on the smallest screens fewer lines have to do.
     public static let smallest = 30.0
@@ -31,15 +31,21 @@ public enum CallWords {
     /// How many whole lines fit, counted from the newest one up. The
     /// paragraphs' numbers of lines, the oldest first.
     public static func linesShown(in room: Double, lineHeight: Double, paragraphs: [Int]) -> Int {
-        var shown = 0, left = room + 0.5
+        shown(in: room, lineHeight: lineHeight, paragraphs: paragraphs).lines
+    }
+
+    /// The same, and the height those lines and the spaces between them take.
+    public static func shown(in room: Double, lineHeight: Double, paragraphs: [Int]) -> (lines: Int, height: Double) {
+        var shown = 0, height = 0.0
         for (above, lines) in paragraphs.reversed().enumerated() {
-            if above > 0 { left -= lineHeight * paragraphGap }
-            let fit = min(lines, max(0, Int(left / lineHeight)))
+            let from = height + (above > 0 ? lineHeight * paragraphGap : 0)
+            let fit = min(lines, max(0, Int((room + 0.5 - from) / lineHeight)))
+            guard fit > 0 else { break }
             shown += fit
+            height = from + Double(fit) * lineHeight
             guard fit == lines else { break }
-            left -= Double(fit) * lineHeight
         }
-        return shown
+        return (shown, height)
     }
 }
 
