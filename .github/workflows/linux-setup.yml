@@ -5,6 +5,7 @@ on:
     paths:
       - server/setup.sh
       - 'server/*.py'
+      - server/call-page.html
       - server/requirements.txt
       - LICENSE
       - scripts/test-linux-setup.sh
