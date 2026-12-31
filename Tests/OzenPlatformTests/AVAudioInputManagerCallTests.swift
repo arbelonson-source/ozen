@@ -151,6 +151,21 @@ struct AVAudioInputManagerCallTests {
         manager.stopCapture()
     }
 
+    /// Turning the loudspeaker off means nothing to a session whose category
+    /// has its place there.
+    @Test("in a call the ear is asked for with a category that has one")
+    func theEarNeedsItsCategory() throws {
+        let session = AVAudioSession.sharedInstance()
+        manager.callVoice.begin(CallSound())
+        for leftBehind in [AVAudioSession.CategoryOptions?.none, .some([.defaultToSpeaker, .allowBluetoothA2DP])] {
+            if let leftBehind { try session.setCategory(.playAndRecord, mode: .default, options: leftBehind) } else { try session.setCategory(.playback) }
+            manager.defaultToTheEar()
+            #expect(session.category == .playAndRecord && !session.categoryOptions.contains(.defaultToSpeaker))
+            #expect(session.categoryOptions.contains(.allowBluetoothA2DP), "hearing aids stay")
+        }
+        manager.callVoice.end()
+    }
+
     @Test("captions that start during a call activate nothing and wait for the call's session", .timeLimit(.minutes(1)))
     func startedDuringTheCall() async throws {
         manager.callTurn.callRings()

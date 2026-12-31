@@ -90,17 +90,14 @@ struct CallLayoutTests {
         var visible: CGRect { CGRect(x: frame.minX, y: frame.maxY - lineHeight * Double(drawn), width: frame.width, height: lineHeight * Double(drawn)) }
     }
 
-    private func newest(on screen: DrawnScreen, _ seen: Comment) throws -> Words {
-        let part = try #require(screen.part("newestWords"), seen), text = CaptionLayout.displayText(part.label, languageCode: "he")
-        let size = try #require((30...96).map(Double.init).last { size in
-            let lines = CallWordsLayout.broken(text, size: size, width: part.frame.width, rightToLeft: true).count
-            return abs(Double(lines) * CallWordsLayout.lineHeight(size) - part.frame.height) < 1
-        }, "no size gives \(part.frame.height). \(seen)")
-        let height = CallWordsLayout.lineHeight(size)
+    private func newest(on screen: DrawnScreen, _ layout: CallWordsLayout, _ seen: Comment) throws -> Words {
+        let part = try #require(screen.part("newestWords"), seen), size = try #require(layout.chosenSize, seen)
+        let height = CallWordsLayout.lineHeight(size), count = part.frame.height / height
+        #expect(abs(count - count.rounded()) < 0.05, "\(count) lines. \(seen)")
         // Upright, the name stands above the words, and sideways beside them.
         let who = try #require(screen.part("simpleCallWho"), seen).frame
         let top = who.intersects(CGRect(x: part.frame.minX, y: 0, width: part.frame.width, height: 10_000)) ? who.maxY : 0
-        let drawn = (0..<Int((part.frame.height / height).rounded())).prefix { above in
+        let drawn = (0..<Int(count.rounded())).prefix { above in
             let line = CGRect(x: part.frame.minX, y: part.frame.maxY - height * Double(above + 1), width: part.frame.width, height: height)
             return line.minY >= top && screen.ink(in: line.insetBy(dx: 0, dy: height * 0.25)).isThere
         }.count
@@ -113,13 +110,13 @@ struct CallLayoutTests {
         try await app.talk(saying: Self.words)
         for alarm in [false, true] {
             if alarm { app.pipeline.hearSoundForScreenshots("smoke_detector") }
-            let screen = try draw(SimpleCallHost(viewModel: app.model), room, text)
+            let layout = CallWordsLayout(), screen = try draw(SimpleCallHost(viewModel: app.model, layout: layout), room, text)
             defer { screen.close() }
             _ = await screen.waitFor { $0.part("simpleCallHangUp") != nil && $0.part("newestWords")?.label.contains("זה מתאים לך") == true }
             try await Task.sleep(for: .milliseconds(450))
             let seen: Comment = "\(room.name) \(text.rawValue) \(screen.parts)"
             let hangUp = try check(screen.part("simpleCallHangUp"), "Hang up", in: room, seen)
-            let newest = try newest(on: screen, seen).lastLine
+            let newest = try newest(on: screen, layout, seen).lastLine
             #expect(!newest.intersects(hangUp), seen)
             #expect(room.usable.contains(newest), seen)
             #expect(hangUp.minY - newest.maxY >= 20 || hangUp.minX - newest.maxX >= 12 || newest.minX - hangUp.maxX >= 12, seen)
@@ -132,20 +129,20 @@ struct CallLayoutTests {
         }
     }
 
-    @Test("somebody who speaks without a pause fills the screen with whole lines, at least seven, or three sideways, and with no part of one above them", arguments: Room.all, sizes)
+    @Test("somebody who speaks without a pause fills the screen with whole lines, at least seven, or five sideways, and with no part of one above them", arguments: Room.all, sizes)
     func wholeLines(_ room: Room, _ text: UIContentSizeCategory) async throws {
         let app = try await App(simple: true)
         if text == .accessibilityExtraExtraExtraLarge { app.model.display.fontSize = 64 }
         app.model.display.theme = .highContrast
         try await app.talk(saying: (0..<12).map { "עדיין קבלו את הצעות הרשויות, צייתו לכל השלטים והקשיבו היטב לאזהרות מספר \($0)" })
-        let screen = try draw(SimpleCallHost(viewModel: app.model), room, text)
+        let layout = CallWordsLayout(), screen = try draw(SimpleCallHost(viewModel: app.model, layout: layout), room, text)
         defer { screen.close() }
         _ = await screen.waitFor { $0.part("simpleCallHangUp") != nil && $0.part("newestWords")?.label.contains("11") == true }
         try await Task.sleep(for: .milliseconds(450))
         let seen: Comment = "\(room.name) \(text.rawValue) \(screen.parts)"
-        let words = try newest(on: screen, seen), who = try #require(screen.part("simpleCallWho"), seen).frame
+        let words = try newest(on: screen, layout, seen), who = try #require(screen.part("simpleCallWho"), seen).frame
         let sideways = room.size.width > room.size.height
-        #expect(words.drawn >= (sideways ? 3 : 7), "\(words) \(seen)")
+        #expect(words.drawn >= (sideways ? 5 : 7), "\(words) \(seen)")
         #expect(words.size >= 30, "\(words) \(seen)")
         #expect(room.usable.contains(words.visible), "\(words) \(seen)")
         #expect(!words.visible.intersects(who), "\(words) \(seen)")
@@ -158,6 +155,16 @@ struct CallLayoutTests {
         #expect(screen.part("newestWords")?.frame == words.frame, "a silence moves nothing. \(screen.parts)")
         let note = try #require(screen.part("simpleCallNote")).frame
         #expect(!note.intersects(words.visible) && room.usable.contains(note), "\(screen.parts)")
+        #expect(screen.parts.filter(\.isButton).map(\.identifier) == ["simpleCallHangUp"], "one button. \(screen.parts)")
+
+        let button = try #require(screen.part("simpleCallHangUp"), seen).frame
+        app.line.end(.callerLeft)
+        #expect(await screen.waitFor { $0.part("simpleCallLine")?.label.contains(CallText.callerLeft) == true }, "\(screen.parts)")
+        try await Task.sleep(for: .milliseconds(500))
+        let end = try newest(on: screen, layout, "the end. \(screen.parts)")
+        #expect(end.frame == words.frame && end.size == words.size && end.drawn == words.drawn, "the end moves nothing: \(words) \(end)")
+        let said = try #require(screen.part("simpleCallLine")).frame
+        #expect(room.usable.contains(said) && !said.intersects(words.visible) && said.intersects(button), "in the button's place: \(said) \(button) \(screen.parts)")
     }
 
     @Test("while words come in and are corrected they keep one size and one color, and only grow by whole lines")
@@ -166,7 +173,7 @@ struct CallLayoutTests {
         app.model.display.theme = .highContrast
         try await app.talk(saying: ["שלום"])
         let room = try #require(Room.all.first { $0.name == "small iPhone" })
-        let screen = try draw(SimpleCallHost(viewModel: app.model), room, .large)
+        let layout = CallWordsLayout(), screen = try draw(SimpleCallHost(viewModel: app.model, layout: layout), room, .large)
         defer { screen.close() }
         var sizes: Set<Double> = [], colors: [Int] = [], bottoms: Set<CGFloat> = [], before: CGFloat = 0
         for row in 0..<4 {
@@ -178,7 +185,7 @@ struct CallLayoutTests {
                 #expect(await screen.waitFor { $0.part("newestWords")?.label.hasSuffix(text) == true }, "\(text) \(screen.parts)")
                 guard count % 3 == 0 || last else { continue }
                 try await Task.sleep(for: .milliseconds(400))
-                let now = try newest(on: screen, "\(screen.parts)")
+                let now = try newest(on: screen, layout, "\(screen.parts)")
                 sizes.insert(now.size)
                 bottoms.insert(now.frame.maxY)
                 colors.append(screen.ink(in: now.lastLine).strongest)
@@ -199,19 +206,19 @@ struct CallLayoutTests {
         app.engine.emit(TranscriptToken(utteranceID: UUID(), text: "שומעים אותי?", isFinal: true, timestamp: 9))
         try #require(await eventually { app.model.callLines.count == 2 })
         let tall = try #require(Room.all.first { $0.name == "iPhone" }), low = try #require(Room.all.first { $0.name == "sideways" })
-        let screen = try draw(SimpleCallHost(viewModel: app.model), tall, .large)
+        let layout = CallWordsLayout(), screen = try draw(SimpleCallHost(viewModel: app.model, layout: layout), tall, .large)
         defer { screen.close() }
         #expect(await screen.waitFor { $0.part("newestWords")?.label == "שומעים אותי?" && $0.part("earlierWords") != nil }, "\(screen.parts)")
         var sizes: [Double] = []
         for room in [tall, low, tall] {
             screen.turn(to: room.size, safe: room.safe)
             try await Task.sleep(for: .milliseconds(600))
-            let words = try newest(on: screen, "\(room.name) \(screen.parts)"), hangUp = try #require(screen.part("simpleCallHangUp")).frame
+            let words = try newest(on: screen, layout, "\(room.name) \(screen.parts)"), hangUp = try #require(screen.part("simpleCallHangUp")).frame
             #expect(words.drawn == 1 && room.usable.contains(words.frame), "\(room.name) \(words) \(screen.parts)")
             #expect(!words.frame.intersects(hangUp), "\(room.name) \(screen.parts)")
             sizes.append(words.size)
         }
-        #expect(sizes[0] == sizes[2] && sizes.allSatisfy { $0 >= 50 }, "\(sizes)")
+        #expect(sizes[0] == sizes[2] && sizes[0] >= 50 && sizes[1] >= 45, "\(sizes)")
     }
 
     @Test("a line that was cut to fit is never squeezed or shortened", arguments: [30.0, 41, 57, 96])
@@ -223,20 +230,62 @@ struct CallLayoutTests {
         ]
         for text in sentences {
             for width in [288.0, 343, 370, 1_000] {
-                let rightToLeft = CaptionLayout.readsRightToLeft(text, languageCode: "he")
-                let lines = CallWordsLayout.broken(CaptionLayout.displayText(text, languageCode: "he"), size: size, width: width, rightToLeft: rightToLeft)
+                let row = TranscriptSegment(id: UUID(), text: text, isCommitted: true, speakerClusterID: nil, startTimestamp: 0, lastUpdateTimestamp: 1, confidence: nil)
+                let lines = CallWordsLayout().paragraphs(of: [row], size: size, width: width, languageCode: "he", isHeld: false).flatMap { $0.lines.map(\.text) }
                 for line in lines {
                     let drawn = UIHostingController(rootView: Text(verbatim: line).font(.system(size: size, weight: .bold)).fixedSize()).sizeThatFits(in: CGSize(width: 10_000, height: 10_000))
                     #expect(drawn.width <= width, "\(size) \(width) \(line)")
                     #expect(drawn.height <= CallWordsLayout.lineHeight(size) + 0.5, "\(size) \(line)")
                 }
                 func letters(_ text: String) -> String { String(text.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) && $0.properties.generalCategory != .format }) }
-                #expect(letters(lines.joined()) == letters(CaptionLayout.displayText(text, languageCode: "he")), "no letter is lost")
+                #expect(letters(lines.joined()) == letters(CaptionLayout.flowingText(text, languageCode: "he")), "no letter is lost")
             }
         }
     }
 
-    @Test("under a finger the words stay as they are, and a guess that gets shorter leaves its last line free")
+    @Test("sentences run on in one paragraph, however long it gets, and a word that comes in moves no other word sideways")
+    func runsOn() async throws {
+        let app = try await App(simple: true)
+        app.model.display.theme = .highContrast
+        let sentences = "זה הטיעון. נשים מומלץ לכל אחד. מומלץ בחום לקרוא שוב. מטייל נחפתי לצאת מהבית. היום יורד גשם. מחר יהיה יפה."
+        try await app.talk(saying: [sentences + " " + sentences])
+        let room = try #require(Room.all.first { $0.name == "iPhone" })
+        let layout = CallWordsLayout(), screen = try draw(SimpleCallHost(viewModel: app.model, layout: layout), room, .large)
+        defer { screen.close() }
+        #expect(await screen.waitFor { $0.part("newestWords") != nil })
+        try await Task.sleep(for: .milliseconds(400))
+        let words = try newest(on: screen, layout, "\(screen.parts)"), size = words.size
+        let all = layout.newestFirst(layout.paragraphs(of: app.model.callLines, size: size, width: words.frame.width, languageCode: "he", isHeld: false)).flatMap(\.lines).reversed().map(\.text)
+        for (line, next) in zip(all, all.dropFirst()) {
+            let first = try #require(next.split(separator: " ").first)
+            #expect(CallWordsLayout.width(of: "\(line) \(first)", size: size) > words.frame.width * 0.97, "\(first) would have had room after \(line)")
+        }
+
+        // The last line and a new one get words in the same moment. From
+        // then on every line stands where it will stay, sideways: only its
+        // height changes, and only up.
+        let id = UUID()
+        app.engine.emit(TranscriptToken(utteranceID: id, text: "אחר", isFinal: false, timestamp: 1.2))
+        #expect(await screen.waitFor { $0.part("newestWords")?.label.hasSuffix("אחר") == true })
+        try await Task.sleep(for: .milliseconds(400))
+        app.engine.emit(TranscriptToken(utteranceID: id, text: "אחר כך נוסעים כולם ביחד לירושלים", isFinal: false, timestamp: 1.4))
+        #expect(await screen.waitFor { $0.part("newestWords")?.label.hasSuffix("לירושלים") == true })
+        func right() -> CGFloat? {
+            (0..<40).map { CGFloat($0) * 2 }.first { inset in
+                screen.ink(in: CGRect(x: words.frame.maxX - inset - 2, y: words.visible.minY, width: 2, height: words.visible.height)).isThere
+            }
+        }
+        var edges: Set<CGFloat> = []
+        for _ in 0..<8 {
+            edges.insert(try #require(right()))
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        try await Task.sleep(for: .milliseconds(400))
+        edges.insert(try #require(right()))
+        #expect(edges.count == 1, "the first letters stood at \(edges)")
+    }
+
+    @Test("under a finger the words stay as they are, and a guess that gets shorter leaves its lines free")
     func layoutKeepsStill() {
         let layout = CallWordsLayout(), id = UUID()
         func rows(_ text: String) -> [TranscriptSegment] {
@@ -249,8 +298,62 @@ struct CallLayoutTests {
         #expect(long.count == 3 || long.count == 2)
         #expect(lines("עדיין קבלו את הצעות הרשויות וגם את כל השאר", held: true) == long)
         let shorter = lines("עדיין")
-        #expect(shorter.count == 2 && shorter.last == "")
+        #expect(shorter.count == long.count && shorter.dropFirst().allSatisfy(\.isEmpty))
         #expect(lines("עדיין קבלו את הצעות הרשויות").count == long.count)
+    }
+
+    @Test("over any other screen the call takes a place of its own: no button of that screen lies under it, during the call and as it ends", arguments: Room.all, sizes)
+    func besideAnotherScreen(_ room: Room, _ text: UIContentSizeCategory) async throws {
+        for typing in [true, false] {
+            let app = try await App(simple: false)
+            try await app.talk(saying: Self.words)
+            let screen = typing
+                ? try draw(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), room, text)
+                : try draw(SettingsView(viewModel: app.model).alertOverlay(for: app.model), room, text)
+            defer { screen.close() }
+            func others(_ screen: DrawnScreen) -> [DrawnScreen.Part] {
+                screen.parts.filter { $0.isButton && !$0.identifier.hasPrefix("call") && $0.frame.minY < room.size.height / 2 }
+            }
+            // The system leaves out what is beyond the simulator's own
+            // screen, and in a wide window that is Close.
+            let hasClose = room.size.width <= UIScreen.main.bounds.width
+            func isThere(_ screen: DrawnScreen) -> Bool {
+                hasClose ? others(screen).contains { $0.label == tr("סגירה", "Close") } : !others(screen).isEmpty
+            }
+            for over in [false, true] {
+                if over { app.line.end(.callerLeft) }
+                let name = over ? "callEndedText" : "callHangUp"
+                #expect(await screen.waitFor { $0.part(name) != nil && isThere($0) }, "\(typing) \(over) \(screen.parts)")
+                try await Task.sleep(for: .milliseconds(500))
+                let seen: Comment = "\(typing) \(over) \(room.name) \(text.rawValue) \(screen.parts)"
+                let call = screen.parts.filter { $0.identifier.hasPrefix("call") }
+                #expect(call.allSatisfy { room.usable.contains($0.frame) }, seen)
+                #expect(isThere(screen), seen)
+                for button in others(screen) {
+                    #expect(button.frame.minY >= room.usable.minY, "\(button) \(seen)")
+                    #expect(!call.contains { $0.frame.insetBy(dx: 1, dy: 1).intersects(button.frame) }, "\(button) lies under the call. \(seen)")
+                }
+            }
+        }
+    }
+
+    @Test("a word from the list that is heard while an answer is typed in a call hides neither the call nor where the words go")
+    func alertBesideTheCall() async throws {
+        let app = try await App(simple: false)
+        try await app.talk(saying: Self.words)
+        let room = try #require(Room.all.first { $0.name == "iPhone" })
+        let screen = try draw(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), room, .large)
+        defer { screen.close() }
+        #expect(await screen.waitFor { $0.part("sayInCallNote") != nil })
+        app.model.addKeywordAlert(phrase: "תרופה")
+        app.say("קחי את התרופה עכשיו")
+        #expect(await eventually(within: .seconds(5)) { app.model.claimAttentionForNewKeywordHits() != nil })
+        #expect(await screen.waitFor { $0.part("keywordHitPill") != nil }, "\(screen.parts)")
+        try await Task.sleep(for: .milliseconds(500))
+        let pill = try #require(screen.part("keywordHitPill"), "\(screen.parts)").frame
+        for name in ["sayInCallNote", "callHangUp", "callMicrophone"] {
+            #expect(!pill.intersects(try #require(screen.part(name), "\(screen.parts)").frame), "\(name) \(screen.parts)")
+        }
     }
 
     @Test("with the real keyboard up, the words being typed, muting and hanging up are above it", arguments: sizes)
@@ -276,44 +379,42 @@ struct CallLayoutTests {
         #expect(free.intersects(caret) && caret.maxY <= free.maxY, "caret \(caret) \(seen)")
         let bar = try #require(screen.part("callHangUp"), seen).frame
         #expect(!bar.intersects(caret), seen)
+        let hide = try #require(screen.part("hideReplyKeyboard"), seen).frame
+        #expect(free.contains(hide) && hide.minY >= bar.maxY - 1, "the button that hides the keyboard is \(hide). \(seen)")
     }
 
-    @Test("a call by link has the loudspeaker in reach and apart from hanging up, on both screens; an ordinary call leaves it to the iPhone", arguments: Room.all, sizes)
+    @Test("a call by link has the loudspeaker in reach on the full screen and apart from hanging up; the simple screen and an ordinary call have none", arguments: Room.all, sizes)
     func loudspeaker(_ room: Room, _ text: UIContentSizeCategory) async throws {
-        for simple in [true, false] {
-            let app = try await App(simple: simple)
-            let voice = CallVoice(), phone = EarOrLoud()
-            voice.hardware = phone
-            app.model.calls.voice = voice
-            #expect(app.model.calls.loudspeaker == nil, "no call")
-            try await app.talk(saying: Self.words)
-            voice.begin(CallSound())
-            let screen = simple ? try draw(SimpleCallHost(viewModel: app.model), room, text) : try draw(LiveCaptionView(viewModel: app.model), room, text)
-            defer { screen.close() }
-            let speakerName = simple ? "simpleCallLoudspeaker" : "callLoudspeaker", hangUpName = simple ? "simpleCallHangUp" : "callHangUp"
-            _ = await screen.waitFor { $0.part(hangUpName) != nil && $0.part(speakerName) != nil && $0.parts.contains { $0.label.contains("זה מתאים לך") } }
-            try await Task.sleep(for: .milliseconds(700))
-            let seen: Comment = "\(simple) \(room.name) \(text.rawValue) \(screen.parts)"
-            let speaker = try check(screen.part(speakerName), "Loudspeaker", in: room, seen)
-            let hangUp = try check(screen.part(hangUpName), "Hang up", in: room, seen)
-            #expect(!speaker.intersects(hangUp), seen)
-            if simple { #expect(hangUp.minY - speaker.maxY >= 20, seen) }
-            let newest = simple ? try newest(on: screen, seen).lastLine : try #require(screen.parts.first { $0.label.contains("זה מתאים לך") }, seen).frame
-            #expect(!newest.intersects(speaker) && !newest.intersects(hangUp) && room.usable.contains(newest), seen)
-            if !simple { #expect(!speaker.intersects(try #require(screen.part("callMicrophone"), seen).frame), seen) }
-            for isOn in [true, false, true] {
-                #expect(screen.press(speakerName), seen)
-                #expect(await screen.waitFor { _ in app.model.calls.loudspeaker?.isOn == isOn && phone.voiceOutputs == [isOn ? .phoneSpeaker : .earpiece] }, seen)
-            }
-
-            app.line.end(.callerLeft)
-            voice.end()
-            #expect(!app.model.calls.isAloud, "off again for the next call")
-            app.model.calls.closeEnded()
-            app.line.ring(from: "0501234567", source: .line, id: "b")
-            app.model.calls.answer()
-            #expect(app.model.calls.isConnected && app.model.calls.loudspeaker == nil)
+        let app = try await App(simple: false)
+        let voice = CallVoice(), phone = EarOrLoud()
+        voice.hardware = phone
+        app.model.calls.voice = voice
+        #expect(app.model.calls.loudspeaker == nil, "no call")
+        try await app.talk(saying: Self.words)
+        voice.begin(CallSound())
+        let screen = try draw(LiveCaptionView(viewModel: app.model), room, text)
+        defer { screen.close() }
+        _ = await screen.waitFor { $0.part("callHangUp") != nil && $0.part("callLoudspeaker") != nil && $0.parts.contains { $0.label.contains("זה מתאים לך") } }
+        try await Task.sleep(for: .milliseconds(700))
+        let seen: Comment = "\(room.name) \(text.rawValue) \(screen.parts)"
+        let speaker = try check(screen.part("callLoudspeaker"), "Loudspeaker", in: room, seen)
+        let hangUp = try check(screen.part("callHangUp"), "Hang up", in: room, seen)
+        #expect(!speaker.intersects(hangUp), seen)
+        let newest = try #require(screen.parts.first { $0.label.contains("זה מתאים לך") }, seen).frame
+        #expect(!newest.intersects(speaker) && !newest.intersects(hangUp) && room.usable.contains(newest), seen)
+        #expect(!speaker.intersects(try #require(screen.part("callMicrophone"), seen).frame), seen)
+        for isOn in [true, false, true] {
+            #expect(screen.press("callLoudspeaker"), seen)
+            #expect(await screen.waitFor { _ in app.model.calls.loudspeaker?.isOn == isOn && phone.voiceOutputs == [isOn ? .phoneSpeaker : .earpiece] }, seen)
         }
+
+        app.line.end(.callerLeft)
+        voice.end()
+        #expect(!app.model.calls.isAloud, "off again for the next call")
+        app.model.calls.closeEnded()
+        app.line.ring(from: "0501234567", source: .line, id: "b")
+        app.model.calls.answer()
+        #expect(app.model.calls.isConnected && app.model.calls.loudspeaker == nil)
     }
 
     @Test("Answer and Decline are on the screen, whole and apart, while a call rings", arguments: Room.all, sizes)

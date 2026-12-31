@@ -53,6 +53,10 @@ public final class CallCaptions {
     /// the caller hears nothing, and no sound in the room can alert. It is
     /// started over again and again meanwhile. Captions of the caller go on.
     public var roomIsSilent: Bool { audio.roomIsSilent }
+    /// Why `roomIsSilent`: the person hasn't allowed Ozen to hear the
+    /// microphone, or hasn't been asked yet. False when the microphone is
+    /// allowed and just doesn't work, which nobody can do much about.
+    public var microphoneIsNotAllowed: Bool { audio.isNotAllowed }
 
     @ObservationIgnored private let line: any CallLine
     @ObservationIgnored private let audio: CallAudioSwitch
@@ -250,6 +254,17 @@ public final class CallCaptions {
     }
 }
 
+/// Where the caller's own voice plays when a call begins. Chosen once in
+/// Settings, for a person who shouldn't have to choose in every call.
+public enum CallerVoice: String, Codable, Sendable, CaseIterable {
+    /// Only where one person listens: the earpiece, headphones, hearing aids.
+    case ear
+    /// On the loudspeaker, unless headphones or hearing aids are connected.
+    case aloud
+    /// Not at all. Captions don't depend on it.
+    case off
+}
+
 /// `showsCallerWhatWasHeard`: the caller sees the captions of what they say,
 /// and can repeat a word that came out wrong.
 public struct CallSettings: Codable, Sendable, Equatable {
@@ -258,16 +273,21 @@ public struct CallSettings: Codable, Sendable, Equatable {
     public var showsCallerWhatWasHeard: Bool
     /// During a call only who is calling, very large captions and one button.
     public var usesSimpleScreen: Bool
+    public var callerVoice: CallerVoice
 
-    public init(takesCalls: Bool = false, nameShownToCallers: String = "", showsCallerWhatWasHeard: Bool = true, usesSimpleScreen: Bool = false) {
+    public init(
+        takesCalls: Bool = false, nameShownToCallers: String = "", showsCallerWhatWasHeard: Bool = true,
+        usesSimpleScreen: Bool = false, callerVoice: CallerVoice = .ear
+    ) {
         self.takesCalls = takesCalls
         self.nameShownToCallers = nameShownToCallers
         self.showsCallerWhatWasHeard = showsCallerWhatWasHeard
         self.usesSimpleScreen = usesSimpleScreen
+        self.callerVoice = callerVoice
     }
 
     private enum CodingKeys: String, CodingKey {
-        case takesCalls, nameShownToCallers, showsCallerWhatWasHeard, usesSimpleScreen
+        case takesCalls, nameShownToCallers, showsCallerWhatWasHeard, usesSimpleScreen, callerVoice
     }
 
     public init(from decoder: any Decoder) throws {
@@ -276,7 +296,8 @@ public struct CallSettings: Codable, Sendable, Equatable {
             takesCalls: container.lenient(Bool.self, forKey: .takesCalls) ?? false,
             nameShownToCallers: container.lenient(String.self, forKey: .nameShownToCallers) ?? "",
             showsCallerWhatWasHeard: container.lenient(Bool.self, forKey: .showsCallerWhatWasHeard) ?? true,
-            usesSimpleScreen: container.lenient(Bool.self, forKey: .usesSimpleScreen) ?? false
+            usesSimpleScreen: container.lenient(Bool.self, forKey: .usesSimpleScreen) ?? false,
+            callerVoice: container.lenient(CallerVoice.self, forKey: .callerVoice) ?? .ear
         )
     }
 }

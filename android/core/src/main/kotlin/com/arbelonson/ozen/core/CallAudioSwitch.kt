@@ -157,6 +157,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     private val capturing = MutableStateFlow(false)
     private val reaching = MutableStateFlow(false)
     private var room: Channel<FloatArray>? = null
+    private var callersPace: CallPace? = null
 
     // Open for the caller alone.
     private var holding: Job? = null
@@ -177,6 +178,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     private var soundArrived = false
     private var secondsWithoutSound = 0
     private val silentRoom = MutableStateFlow(false)
+    private val notAllowed = MutableStateFlow(false)
     internal var onRoomSilent: (() -> Unit)? = null
 
     /**
@@ -185,6 +187,12 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
      * room. Over with the first real sound.
      */
     val roomIsSilent: StateFlow<Boolean> get() = silentRoom
+
+    /**
+     * In a call, and the person hasn't allowed Ozen to hear the microphone.
+     * The room is silent then from the start.
+     */
+    val isNotAllowed: StateFlow<Boolean> get() = notAllowed
 
     /** The microphone is running, in a call or not. */
     val isCapturing: StateFlow<Boolean> get() = capturing
@@ -210,11 +218,17 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
         this.scope = scope
         forgetSilence()
         microphone.microphoneOnly = true
+        notAllowed.value = !microphone.isAllowed
+        if (notAllowed.value) {
+            sayRoomIsSilent()
+            scope.launch { microphone.requestPermission() }
+        }
         if (!capturing.value) hold()
     }
 
     fun leave() {
         call = null
+        notAllowed.value = false
         forgetSilence()
         startingOver?.cancel()
         microphone.onCaptureLost = onCaptureLost
@@ -231,12 +245,31 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
 
     override fun silenceIsCall(): Boolean = microphone.silenceIsCall()
 
-    override suspend fun requestPermission(): AudioPermission = microphone.requestPermission()
+    override val isAllowed: Boolean get() = microphone.isAllowed
 
+    /**
+     * In a call captions need no permission, and don't wait for one: a call
+     * answered on the lock screen can't even show the question. It is asked
+     * as the call begins, and what comes of it is noticed within a second.
+     */
+    override suspend fun requestPermission(): AudioPermission =
+        if (call == null) microphone.requestPermission() else AudioPermission.Granted
+
+    /**
+     * In a call a session that can't be set up is no error: captions hear
+     * the caller and need no microphone. It is tried again meanwhile.
+     */
     override suspend fun prepareSession(preferredInputUID: String?) {
         this.preferredInputUID = preferredInputUID
         hasPrepared = true
-        microphone.prepareSession(preferredInputUID)
+        try {
+            microphone.prepareSession(preferredInputUID)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (call == null) throw error
+            return
+        }
         if (call != null && !capturing.value) startAgain()
     }
 
@@ -268,7 +301,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
      */
     override fun startRoomCapture(): Flow<FloatArray> {
         val call = call ?: return startCapture()
-        return roomOf(call).map { it.samples }
+        return roomOf(call, needsMicrophone = true).map { it.samples }
     }
 
     override fun stopCapture() {
@@ -306,18 +339,34 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     }
 
     // The room while captions capture in a call. The microphone can start
-    // over under whoever collects, and as long as it is gone they wait.
-    private fun roomOf(call: CallSound): Flow<CapturedChunk> {
+    // over under whoever collects, and as long as it is gone they wait. One
+    // that can't be opened at all, which a recorder may say only once it is
+    // read, ends it if [needsMicrophone]. Captions of the caller don't: it
+    // is tried again as if it had been lost.
+    private fun roomOf(call: CallSound, needsMicrophone: Boolean): Flow<CapturedChunk> {
         letGoOfHold()
         restarts?.close()
-        val first = open()
         val starts = Channel<Unit>(Channel.CONFLATED)
         restarts = starts
+        val first = try {
+            open()
+        } catch (error: Exception) {
+            if (needsMicrophone) {
+                restarts = null
+                throw error
+            }
+            startOver(lost = true)
+            emptyFlow()
+        }
         return flow {
             var source = first
             var heard = false
             while (true) {
-                source.catch { if (!heard && source === first) throw it }.collect { chunk ->
+                source.catch {
+                    if (heard || source !== first) return@catch
+                    if (needsMicrophone) throw it
+                    if (restarts === starts) startOver(lost = true)
+                }.collect { chunk ->
                     heard = true
                     carry(chunk, call)
                     emit(chunk)
@@ -349,6 +398,8 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     // caller go on without a microphone, and the next round tries again.
     private fun startOver(lost: Boolean = false) {
         val mine = call ?: return
+        // Forbidden, it can't start: only the permission changes that.
+        if (notAllowed.value) return
         val input = if (hasPrepared) preferredInputUID else microphone.selectedInputUID
         startingOver?.cancel()
         startingOver = scope?.launch {
@@ -411,6 +462,11 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     /** For [CallCaptions], once a second during a call. */
     internal fun secondPassed() {
         if (call == null) return
+        if (notAllowed.value && microphone.isAllowed) {
+            notAllowed.value = false
+            startOver(lost = true)
+        }
+        if (!soundArrived) callersPace?.secondWithoutMicrophone()
         secondsWithoutSound = if (soundArrived) 0 else secondsWithoutSound + 1
         soundArrived = false
         if (secondsWithoutSound < LONGEST_WITHOUT_SOUND) return
@@ -420,12 +476,15 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
 
     private fun roomStaysSilent() {
         silentRounds += 1
-        if (!silentRoom.value) {
-            silentRoom.value = true
-            onRoomSilent?.invoke()
-        }
+        sayRoomIsSilent()
         // At once, then less and less often, but for as long as the call.
         if (silentRounds and (silentRounds - 1) == 0 || silentRounds % 8 == 0) startOver()
+    }
+
+    private fun sayRoomIsSilent() {
+        if (silentRoom.value) return
+        silentRoom.value = true
+        onRoomSilent?.invoke()
     }
 
     private fun forgetSilence() {
@@ -436,7 +495,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     }
 
     private fun callerSound(call: CallSound): Flow<FloatArray> {
-        val source = roomOf(call)
+        val source = roomOf(call, needsMicrophone = false)
         room?.close()
         val heard = Channel<FloatArray>(AudioFanOut.DEFAULT_BUFFER_LIMIT, BufferOverflow.DROP_OLDEST)
         room = heard
@@ -445,6 +504,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
         // captions were getting ready, so the buffer is as long as theirs.
         return channelFlow {
             val pace = CallPace { trySend(it) }
+            callersPace = pace
             val caller = launch { listening.collect(pace::callerSaid) }
             try {
                 source.collect { chunk ->
@@ -452,6 +512,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
                     pace.timePassed(chunk.samples.size)
                 }
             } finally {
+                if (callersPace === pace) callersPace = null
                 caller.cancel()
                 heard.close()
             }
@@ -472,10 +533,12 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
  */
 private class CallPace(private val out: (FloatArray) -> Unit) {
     private var quiet = 0
+    private var hasSaidMore = false
 
     @Synchronized
     fun callerSaid(samples: FloatArray) {
         quiet = 0
+        hasSaidMore = true
         out(samples)
     }
 
@@ -483,6 +546,16 @@ private class CallPace(private val out: (FloatArray) -> Unit) {
     fun timePassed(samples: Int) {
         quiet += samples
         if (quiet > GRACE) out(FloatArray(samples))
+    }
+
+    /**
+     * Once a second while the microphone, which counts the time otherwise,
+     * delivers nothing. A second in which the caller spoke is no silence.
+     */
+    @Synchronized
+    fun secondWithoutMicrophone() {
+        if (!hasSaidMore) out(FloatArray(16_000))
+        hasSaidMore = false
     }
 
     private companion object {

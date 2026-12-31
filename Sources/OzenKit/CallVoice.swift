@@ -86,9 +86,14 @@ public protocol CallVoiceHardware: AnyObject {
 
 /// The caller's own voice, for a person who hears some of it. It plays by
 /// itself only where one person listens: the earpiece, headphones, hearing
-/// aids. The loudspeaker is a choice made in each call, on the iPhone's call
-/// screen or in Ozen, because a person who can't hear it has no way of
-/// knowing that everyone around them does.
+/// aids. The loudspeaker is a choice, in Settings for every call or in the
+/// call itself, because a person who can't hear it has no way of knowing
+/// that everyone around them does.
+///
+/// So being on the loudspeaker proves no choice. Headphones that disconnect,
+/// a sound of another app or one of Ozen's own can send a call there. Then
+/// the voice is silent at once, the ear is asked for again, and it plays on
+/// only where one person listens. Without that it stays silent.
 ///
 /// Captions don't depend on any of this: they read the call's sound itself.
 @MainActor
@@ -104,22 +109,37 @@ public final class CallVoice {
 
     @ObservationIgnored public weak var hardware: (any CallVoiceHardware)?
     @ObservationIgnored public var onEar: (@MainActor (Bool) -> Void)?
+    /// Read as each call begins.
+    @ObservationIgnored public var setting: @MainActor () -> CallerVoice = { .ear }
     @ObservationIgnored let queue = CallVoiceQueue()
     @ObservationIgnored private var sound: CallSound?
     @ObservationIgnored private var isChosen = false
     @ObservationIgnored private var cancelsEcho = false
     @ObservationIgnored private var phoneIsSpeaking = false
     @ObservationIgnored private var hasBorrowedLoudspeaker = false
+    @ObservationIgnored private var isOff = false
+    /// Where Ozen itself has just sent the sound. iOS reports that later and
+    /// with the reason it gives for a button, so until it has arrived, or
+    /// `moveLasts` is over, a report is no person's doing.
+    @ObservationIgnored private var move: (aloud: Bool, began: TimeInterval)?
+    static let moveLasts = 1.0
+    @ObservationIgnored private let now: @MainActor () -> TimeInterval
 
-    public init() {}
+    public init(now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) { self.now = now }
 
     /// The call is connected.
     public func begin(_ sound: CallSound) {
         guard self.sound !== sound else { return }
         end()
         self.sound = sound
+        let setting = setting()
+        isOff = setting == .off
         sound.voice = { [queue] in queue.add($0) }
         hardware?.playVoice(from: queue, cancellingEcho: false)
+        if setting == .aloud, let hardware, hardware.voiceOutputs.allSatisfy({ $0 == .earpiece || $0 == .phoneSpeaker }) {
+            isChosen = true
+            send(aloud: true)
+        }
         decide()
     }
 
@@ -128,29 +148,42 @@ public final class CallVoice {
         sound.voice = nil
         self.sound = nil
         if isChosen || hasBorrowedLoudspeaker { hardware?.useLoudspeaker(false) }
-        (isChosen, cancelsEcho, phoneIsSpeaking, hasBorrowedLoudspeaker) = (false, false, false, false)
+        (isChosen, cancelsEcho, phoneIsSpeaking, hasBorrowedLoudspeaker, isOff, move) = (false, false, false, false, false, nil)
         hardware?.playVoice(from: nil, cancellingEcho: false)
         decide()
     }
 
     /// Ozen's own button. A call on the iPhone's call screen has one there.
     public func setAloud(_ aloud: Bool) {
-        guard sound != nil, aloud != isAloud else { return }
+        guard sound != nil, aloud != isAloud || aloud != isChosen else { return }
         isChosen = aloud
         hasBorrowedLoudspeaker = false
-        hardware?.useLoudspeaker(aloud)
+        send(aloud: aloud)
         decide()
     }
 
-    /// The sound goes somewhere else now. During a call nothing sends it to
-    /// an iPhone's loudspeaker but a choice. On an iPad it is always there,
-    /// so only `byPerson` counts, which is what iOS says about a button.
+    /// The sound goes somewhere else now. `byPerson` is what iOS says about
+    /// a button, and about everything Ozen does itself.
     public func routeChanged(byPerson: Bool) {
         guard let hardware, sound != nil else { return }
-        if !hasBorrowedLoudspeaker {
-            if !hardware.voiceOutputs.contains(.phoneSpeaker) { isChosen = false } else if byPerson || hardware.hasEarpiece { isChosen = true }
+        let isLoud = hardware.voiceOutputs.contains(.phoneSpeaker)
+        if let move, move.aloud == isLoud || now() - move.began >= Self.moveLasts { self.move = nil }
+        if move == nil, !hasBorrowedLoudspeaker {
+            if !isLoud {
+                isChosen = false
+            } else if byPerson {
+                isChosen = true
+            } else if !isChosen, hardware.hasEarpiece {
+                // A reply is being said there: after it, the ear is asked for.
+                if phoneIsSpeaking { hasBorrowedLoudspeaker = true } else { send(aloud: false) }
+            }
         }
         decide()
+    }
+
+    private func send(aloud: Bool) {
+        move = (aloud, now())
+        hardware?.useLoudspeaker(aloud)
     }
 
     /// The phone says a typed reply aloud. In a call the caller hears it
@@ -159,19 +192,19 @@ public final class CallVoice {
     public func phoneSpeaks(_ speaks: Bool) {
         guard let hardware, sound != nil, speaks != phoneIsSpeaking else { return }
         phoneIsSpeaking = speaks
-        if speaks, hardware.voiceOutputs == [.earpiece] {
+        if speaks, hardware.voiceOutputs == [.earpiece] || (hardware.voiceOutputs == [.phoneSpeaker] && hardware.hasEarpiece && !isChosen) {
             hasBorrowedLoudspeaker = true
-            hardware.useLoudspeaker(true)
+            send(aloud: true)
         } else if !speaks, hasBorrowedLoudspeaker {
             hasBorrowedLoudspeaker = false
-            hardware.useLoudspeaker(false)
+            send(aloud: false)
         }
         decide()
     }
 
     private func decide() {
         let outputs = sound == nil ? [] : hardware?.voiceOutputs ?? []
-        let isHeard = !phoneIsSpeaking && !outputs.isEmpty
+        let isHeard = !phoneIsSpeaking && !outputs.isEmpty && (!isOff || isChosen)
             && outputs.allSatisfy { Self.isPrivate($0) || ($0 == .phoneSpeaker && isChosen) }
         // First the echo: the voice is never on the loudspeaker without it.
         let cancels = isHeard && outputs.contains(.phoneSpeaker)

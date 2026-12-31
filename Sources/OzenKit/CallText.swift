@@ -108,4 +108,12 @@ public enum CallText {
     public static var sayNoteLineMuted: String { tr("המיקרופון כבוי. הטלפון אומר את זה בקול, אבל מי שמתקשר לא שומע.", "The microphone is off. The phone says it out loud, but the caller doesn’t hear it.") }
     public static var answerHint: String { tr("עונה לשיחה. הדברים של מי שמתקשר יופיעו כאן.", "Answers the call. The caller’s words appear here.") }
     public static var callerUnheard: String { tr("לא שומעים אתכם כרגע.", "The caller can’t hear you right now.") }
+    public static var microphoneForCalls: String { tr("מי שמתקשר שומע אתכם דרך המיקרופון, וצריך לאשר אותו פעם אחת.", "Callers hear you through the microphone. It has to be allowed once.") }
+    public static var microphoneRefused: String { tr("לאוזן אין הרשאה למיקרופון, ולכן לא ישמעו אתכם בשיחות.", "Ozen isn’t allowed to use the microphone, so callers won’t hear you.") }
+    public static var goOn: String { tr("המשך", "Continue") }
+    public static var callerVoice: String { tr("הקול של מי שמתקשר", "The caller’s voice") }
+    public static var callerVoiceEar: String { tr("ליד האוזן", "At the ear") }
+    public static var callerVoiceLoud: String { tr("ברמקול", "On the loudspeaker") }
+    public static var callerVoiceNone: String { tr("בלי קול", "No voice") }
+    public static var callerVoiceNote: String { tr("הכתוביות מופיעות בכל מקרה. ״ליד האוזן״ הוא גם באוזניות ובמכשירי שמיעה. ברמקול שומעים גם מי שנמצאים מסביב.", "Captions appear either way. At the ear includes headphones and hearing aids. On the loudspeaker, people nearby hear it too.") }
 }

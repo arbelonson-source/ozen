@@ -40,6 +40,8 @@ struct CallsModelTests {
     private final class World {
         let line = FakeCallLine()
         let clock = HandClock()
+        /// For the moment after a call in which nothing typed is said.
+        let replies = HandClock()
         var settings = CallSettings(takesCalls: true)
         var interrupted = false
         var captionsRun = true
@@ -55,7 +57,7 @@ struct CallsModelTests {
         private(set) var model: CallsModel!
 
         init() {
-            let clock = clock
+            let clock = clock, replies = replies
             model = CallsModel(line: line, around: CallsModel.Surroundings(
                 settings: { [unowned self] in self.settings },
                 isInterrupted: { [unowned self] in self.interrupted },
@@ -70,7 +72,7 @@ struct CallsModelTests {
                 },
                 callerHears: { [unowned self] in self.callerHears },
                 now: { [unowned self] in self.now },
-                sleep: { try await clock.sleep($0) },
+                sleep: { try await ($0 == CallsModel.repliesWaitSeconds ? replies : clock).sleep($0) },
                 note: { [unowned self] in self.notes.append($0) }
             ))
         }
@@ -500,6 +502,25 @@ struct CallsModelTests {
         #expect(await check(true))
         world.line.end(.callerLeft)
         #expect(!world.model.callerUnheard)
+    }
+
+    @Test("for two seconds after a call by link nothing typed is said aloud, and only after such a call")
+    func repliesWait() async {
+        let world = World()
+        world.talk()
+        #expect(!world.model.repliesWait)
+        world.line.end(.callerLeft)
+        #expect(world.model.repliesWait)
+        #expect(await eventually {
+            world.replies.pass(CallsModel.repliesWaitSeconds)
+            return !world.model.repliesWait
+        })
+        world.talk(source: .line, from: "0501234567")
+        world.line.end(.callerLeft)
+        #expect(!world.model.repliesWait, "its replies were always said aloud")
+        world.line.ring(name: "Dana", id: "c")
+        world.line.end(.callerLeft)
+        #expect(!world.model.repliesWait, "never answered")
     }
 
     @Test("a call answered before the first unlock takes up the person's screen once the settings can be read; the switch alone changes only the next call")

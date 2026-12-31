@@ -86,13 +86,17 @@ struct CallInterfaceTests {
     }
 
     @Test func callsAreOffInSettingsUntilTurnedOnAndAreSaved() throws {
-        #expect(AppSettings.default.calls == CallSettings(takesCalls: false, nameShownToCallers: "", showsCallerWhatWasHeard: true, usesSimpleScreen: false))
+        #expect(AppSettings.default.calls == CallSettings(takesCalls: false, nameShownToCallers: "", showsCallerWhatWasHeard: true, usesSimpleScreen: false, callerVoice: .ear))
         var settings = AppSettings.default
-        settings.calls = CallSettings(takesCalls: true, nameShownToCallers: "Noa", showsCallerWhatWasHeard: false, usesSimpleScreen: true)
+        settings.calls = CallSettings(takesCalls: true, nameShownToCallers: "Noa", showsCallerWhatWasHeard: false, usesSimpleScreen: true, callerVoice: .aloud)
         let saved = try JSONEncoder().encode(settings)
         #expect(String(decoding: saved, as: UTF8.self).contains(#""usesSimpleScreen":true"#))
+        #expect(String(decoding: saved, as: UTF8.self).contains(#""callerVoice":"aloud""#))
         #expect(try JSONDecoder().decode(AppSettings.self, from: saved).calls == settings.calls)
-        let damaged = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"calls":{"takesCalls":"yes","usesSimpleScreen":7,"nameShownToCallers":"Noa"}}"#.utf8))
+        let damaged = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"calls":{"takesCalls":"yes","usesSimpleScreen":7,"callerVoice":"shouted","nameShownToCallers":"Noa"}}"#.utf8))
         #expect(damaged.calls == CallSettings(nameShownToCallers: "Noa"))
+        let older = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"calls":{"takesCalls":true}}"#.utf8))
+        #expect(older.calls == CallSettings(takesCalls: true) && older.calls.callerVoice == .ear, "settings from before there was a choice")
+        #expect(CallerVoice.allCases.map(\.rawValue) == ["ear", "aloud", "off"], "Android saves the same words")
     }
 }

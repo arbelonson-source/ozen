@@ -37,6 +37,7 @@ private struct AlertOverlay: ViewModifier {
     @State private var shownHit: KeywordHit?
     @State private var shownHitAt = Date()
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.colorSchemeContrast) private var contrast
     /// A banner or pill that hid itself on its timer left a VoiceOver or
@@ -68,66 +69,109 @@ private struct AlertOverlay: ViewModifier {
 
     private func lets(_ alert: SoundAlert) -> Bool { !urgentOnly || alert.event.importance == .critical }
 
-    func body(content: Content) -> some View {
-        content
-            .overlay(alignment: .top) {
-                if shown != nil || shownHit != nil {
-                    PresentedAlertStack(soundID: shown?.id, keywordID: shownHit?.id) {
-                        if let shown {
-                            let close: () -> Void = {
-                                guard self.shown?.id == shown.id else { return }
-                                withAnimation(reduceMotion ? nil : .default) { self.shown = nil }
-                                viewModel.dismissSoundAlert(id: shown.id)
-                            }
-                            SoundAlertBanner(alert: shown, onDismiss: close)
-                                .accessibilityAddTraits(.isHeader)
-                                .accessibilityAction(.escape) { close() }
-                                .transition(.banner(from: .top, reduceMotion: reduceMotion))
-                        }
-                        if let shownHit {
-                            let line = viewModel.segments.first { $0.id == shownHit.segmentID }
-                            let close: () -> Void = {
-                                guard self.shownHit?.id == shownHit.id else { return }
-                                withAnimation(reduceMotion ? nil : .default) { self.shownHit = nil }
-                            }
-                            KeywordHitPill(
-                                hit: shownHit, speakerName: viewModel.speakerName(for: shownHit),
-                                line: line?.text,
-                                languageCode: line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode,
-                                onDismiss: close
-                            )
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityAction(.escape) { close() }
-                            .transition(.banner(from: .top, reduceMotion: reduceMotion))
-                        }
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilitySortPriority(1)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if let call = viewModel.calls.ringingCall {
-                    CallRingingCard(call: call, onAnswer: { viewModel.calls.answer() }, onDecline: { viewModel.calls.decline() })
-                        .padding(.top, 8)
-                        .transition(.banner(from: .top, reduceMotion: reduceMotion))
+    /// Answered, and over: said here too, or a call that ends while an
+    /// answer is typed would only make its bar go away.
+    private var endedInTheWay: CallsModel.Ended? {
+        urgentOnly ? nil : viewModel.calls.endedCard.flatMap { $0.wasAnswered ? $0 : nil }
+    }
+
+    /// A place of its own above the screen: laid over it, the call covered
+    /// what the screen has at its top, such as Close. Whatever stays open
+    /// over a call, or is opened during one, never covers muting and
+    /// hanging up either.
+    @ViewBuilder
+    private var callAbove: some View {
+        let calls = viewModel.calls
+        if calls.ringingCall != nil || callInTheWay != nil || endedInTheWay != nil {
+            VStack(spacing: 0) {
+                if let call = calls.ringingCall {
+                    CallRingingCard(call: call, onAnswer: { calls.answer() }, onDecline: { calls.decline() })
                 } else if let call = callInTheWay {
-                    // Whatever stays open over a call, or is opened during
-                    // one, never covers muting and hanging up.
                     CallBar(viewModel: viewModel, call: call, theme: CaptionTheme(viewModel.display.theme, system: systemScheme, contrast: contrast), isCompact: true)
-                        .padding(.bottom, 6)
-                        .transition(.banner(from: .top, reduceMotion: reduceMotion))
+                } else if let ended = endedInTheWay {
+                    CallEndedCard(ended: ended, newLink: .idle, link: nil, onNewLink: {}, onClose: { calls.closeEnded() })
                 }
             }
-            .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: viewModel.calls.ringingCall?.id)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: callInTheWay?.id)
-            .overlay {
-                AlertFlashOverlay(
-                    alert: viewModel.currentScreenSoundAlert.flatMap { lets($0) ? $0 : nil },
-                    standIn: urgentOnly ? nil : viewModel.flashInsteadOfBuzz, ring: viewModel.calls.ringCue
-                )
+            // Sideways, with the keyboard up, every point counts.
+            .padding(.top, verticalSizeClass == .compact ? 0 : 8)
+            .padding(.bottom, verticalSizeClass == .compact ? 2 : 6)
+            .frame(maxWidth: .infinity)
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .transition(.banner(from: .top, reduceMotion: reduceMotion))
+        }
+    }
+
+    /// Under the call, an alert takes a place of its own too: over the
+    /// screen it hid where typed words go. Not where there is no height for
+    /// both, sideways and at the largest text.
+    private var alertsHaveAPlace: Bool {
+        callInTheWay != nil && verticalSizeClass != .compact && !dynamicTypeSize.isAccessibilitySize
+    }
+
+    @ViewBuilder
+    private var alertStack: some View {
+        if shown != nil || shownHit != nil {
+            PresentedAlertStack(soundID: shown?.id, keywordID: shownHit?.id) {
+                if let shown {
+                    let close: () -> Void = {
+                        guard self.shown?.id == shown.id else { return }
+                        withAnimation(reduceMotion ? nil : .default) { self.shown = nil }
+                        viewModel.dismissSoundAlert(id: shown.id)
+                    }
+                    SoundAlertBanner(alert: shown, onDismiss: close)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityAction(.escape) { close() }
+                        .transition(.banner(from: .top, reduceMotion: reduceMotion))
+                }
+                if let shownHit {
+                    let line = viewModel.segments.first { $0.id == shownHit.segmentID }
+                    let close: () -> Void = {
+                        guard self.shownHit?.id == shownHit.id else { return }
+                        withAnimation(reduceMotion ? nil : .default) { self.shownHit = nil }
+                    }
+                    KeywordHitPill(
+                        hit: shownHit, speakerName: viewModel.speakerName(for: shownHit),
+                        line: line?.text,
+                        languageCode: line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode,
+                        onDismiss: close
+                    )
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityAction(.escape) { close() }
+                    .transition(.banner(from: .top, reduceMotion: reduceMotion))
+                }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilitySortPriority(1)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+        }
+    }
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            callAbove
+            if alertsHaveAPlace {
+                alertStack
+                    .padding(.bottom, 8)
+                    .background(Color(.systemGroupedBackground))
+                    .layoutPriority(1)
+            }
+            alerts(over: content)
+        }
+        .overlay {
+            AlertFlashOverlay(
+                alert: viewModel.currentScreenSoundAlert.flatMap { lets($0) ? $0 : nil },
+                standIn: urgentOnly ? nil : viewModel.flashInsteadOfBuzz, ring: viewModel.calls.ringCue
+            )
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: viewModel.calls.ringingCall?.id)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: callInTheWay?.id)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: endedInTheWay?.id)
+    }
+
+    private func alerts(over content: Content) -> some View {
+        content
+            .overlay(alignment: .top) { if !alertsHaveAPlace { alertStack } }
             .onAppear {
                 // Answered while an alarm was on the screen: this one opens
                 // over it, and must not start out empty.
