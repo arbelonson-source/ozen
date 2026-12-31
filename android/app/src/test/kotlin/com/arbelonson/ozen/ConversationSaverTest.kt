@@ -146,6 +146,27 @@ class ConversationSaverTest {
     }
 
     @Test
+    fun `a call's length in History is the call's own, not from its first words to its last`() {
+        start()
+        val began = clock
+        saver.startNew("Call with Dana", at = began)
+        clock += 60
+        say("Hi, sorry, I was looking for my glasses")
+        clock += 30
+        saver.save(ended = false)
+        assertEquals(began, saved().single().startedAt, "while it goes on it already has its start")
+        clock += 210
+        val over = clock
+        clock += 4
+        saver.startNew(null, at = over)
+        assertEquals(300.0, saved().single().durationSeconds)
+        clock += 20
+        say("That was Dana")
+        stop()
+        assertEquals(300.0, saved().single { it.title == "Call with Dana" }.durationSeconds, "the room's talk after it doesn't change it")
+    }
+
+    @Test
     fun `a name given to a call in History stays through the call's later saves`() {
         start()
         saver.startNew("Call with Dana")

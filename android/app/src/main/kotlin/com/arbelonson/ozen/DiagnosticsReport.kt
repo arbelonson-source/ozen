@@ -24,6 +24,7 @@ import java.time.format.DateTimeParseException
 import java.time.format.FormatStyle
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 import kotlin.math.roundToInt
 
 /** What the diagnostics screen and its report read, taken at one moment. */
@@ -122,6 +123,9 @@ interface DiagnosticsSource {
 
     /** The journal as the report for whoever helps her takes it: caption rows only from the newest marked problem. */
     fun readHelperJournal(): DiagnosticsJournal = readJournal()
+
+    /** Which lines a problem marked now would leave out because somebody said them in a call. */
+    fun callLinesLeftOut(held: UUID? = null): CallLinesLeftOut = CallLinesLeftOut.None
 
     /** The microphone's level this moment, read far more often than the rest. */
     fun inputLevelNow(): Float = diagnostics().inputLevel

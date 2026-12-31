@@ -123,6 +123,9 @@ class ConversationSaver(
     /** The name of the call being captioned, for its conversation in History; null when there is none. */
     private var callTitle: String? = null
 
+    /** When the call began. Its length in History is the call's, with the waiting before the first words. */
+    private var callBegan: Double? = null
+
     /** How many times the screen was cleared: a clear still waiting for its save does nothing once another cleared the screen first. */
     private var clears = 0
 
@@ -225,7 +228,7 @@ class ConversationSaver(
     private fun recording(ended: Boolean, endedAt: Double?, names: (TranscriptSegment) -> String?): Recording? {
         if (!settings().saveHistory) return null
         val shown = shownSince(lines().let { if (it is ChunkedList<TranscriptSegment>) it else it.toList() })
-        val startedAt = ConversationBreak.start(listeningSince = this.startedAt, firstLineAt = shown.firstOrNull()?.startTimestamp) ?: return null
+        val startedAt = callBegan ?: ConversationBreak.start(listeningSince = this.startedAt, firstLineAt = shown.firstOrNull()?.startTimestamp) ?: return null
         val kept = end?.takeIf { it.first == id && !isListening() }?.second
         val endsAt = if (ended) (endedAt ?: kept ?: now()).also { end = id to it } else kept
         val using = transcribing()
@@ -346,11 +349,13 @@ class ConversationSaver(
     /**
      * A call begins a conversation of its own, saved under [title], and what
      * is said in the room after it ([title] null) is another. The lines stay
-     * on screen, as after a long quiet.
+     * on screen, as after a long quiet. [at] is when the call began or ended.
      */
-    fun startNew(title: String?) {
-        if (currentLines.isEmpty()) forgetCurrent() else closeInTurn(endedAt = currentLines.maxOf { it.lastUpdateTimestamp })?.let { whenWritten(it) }
+    fun startNew(title: String?, at: Double = now()) {
+        val ends = if (callTitle != null) at else currentLines.maxOfOrNull { it.lastUpdateTimestamp }
+        if (currentLines.isEmpty()) forgetCurrent() else closeInTurn(endedAt = ends)?.let { whenWritten(it) }
         callTitle = title
+        callBegan = at.takeIf { title != null }
         startNewConversation()
     }
 

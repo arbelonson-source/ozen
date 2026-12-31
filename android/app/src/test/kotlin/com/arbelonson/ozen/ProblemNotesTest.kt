@@ -1,9 +1,11 @@
 package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.TranscriptSegment
 import com.arbelonson.ozen.core.UILanguage
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -64,5 +66,35 @@ class ProblemNotesTest {
     fun `the diagnostics note claims the caption lines only when they are kept`() = english {
         assertTrue(ProblemNotes.diagnostics(keptCaptions = true).contains("last few caption lines"))
         assertFalse(ProblemNotes.diagnostics(keptCaptions = false).contains("caption lines"))
+    }
+
+    @Test
+    fun `when every line was from a call the note doesn't say that lines were kept`() = english {
+        assertEquals(
+            "The problem’s details were saved, on the phone only. Nothing from the call was added to the details.",
+            ProblemNotes.marked(keptSound = false, keptCaptions = true, leftOut = CallLinesLeftOut.All),
+        )
+        val withSound = ProblemNotes.marked(keptSound = true, keptCaptions = true, leftOut = CallLinesLeftOut.All)
+        assertFalse("lines" in withSound, withSound)
+        assertTrue("the last 30 seconds of sound" in withSound && withSound.endsWith("Nothing from the call was added to the details."), withSound)
+    }
+
+    @Test
+    fun `lines from the room beside a call's are named, and the call's are said to be left out`() = english {
+        val note = ProblemNotes.marked(keptSound = false, keptCaptions = true, leftOut = CallLinesLeftOut.Some)
+        assertTrue("the last few lines were saved" in note && note.endsWith("Nothing from the call was added to the details."), note)
+        assertEquals(ProblemNotes.marked(keptSound = false, keptCaptions = false), ProblemNotes.marked(keptSound = false, keptCaptions = false, leftOut = CallLinesLeftOut.All), "saving is off: the reason stays that")
+    }
+
+    @Test
+    fun `which lines are left out follows the newest few and the one that was held`() {
+        val lines = List(8) { TranscriptSegment(id = UUID.randomUUID(), text = "$it", isCommitted = true, startTimestamp = it.toDouble(), lastUpdateTimestamp = it.toDouble()) }
+        fun of(call: IntRange, held: Int? = null) = CallLinesLeftOut.of(lines, held?.let { lines[it].id }) { lines.indexOf(it) in call }
+        assertEquals(CallLinesLeftOut.All, of(0..7))
+        assertEquals(CallLinesLeftOut.Some, of(5..7))
+        assertEquals(CallLinesLeftOut.None, of(0..2), "a call from before the lines the problem is about")
+        assertEquals(CallLinesLeftOut.Some, of(0..2, held = 1))
+        assertEquals(CallLinesLeftOut.None, of(0..2, held = 5))
+        assertEquals(CallLinesLeftOut.None, CallLinesLeftOut.of(emptyList(), null) { true })
     }
 }

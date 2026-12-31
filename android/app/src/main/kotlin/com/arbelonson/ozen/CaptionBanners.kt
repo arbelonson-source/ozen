@@ -102,7 +102,7 @@ import kotlinx.coroutines.launch
  * own row in Diagnostics.
  */
 @Composable
-internal fun ProblemMarkedDialog(keptSound: Boolean, keptCaptions: Boolean, report: (suspend () -> String)? = null, onDismiss: () -> Unit) {
+internal fun ProblemMarkedDialog(keptSound: Boolean, keptCaptions: Boolean, leftOut: CallLinesLeftOut = CallLinesLeftOut.None, report: (suspend () -> String)? = null, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var building by remember { mutableStateOf(false) }
@@ -124,7 +124,7 @@ internal fun ProblemMarkedDialog(keptSound: Boolean, keptCaptions: Boolean, repo
         title = { Text(tr("הבעיה סומנה", "Problem marked")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                DialogText(ProblemNotes.marked(keptSound, keptCaptions), Modifier.weight(1f, fill = false))
+                DialogText(ProblemNotes.marked(keptSound, keptCaptions, leftOut), Modifier.weight(1f, fill = false))
                 if (report != null) {
                     PrimaryButton(
                         tr("שליחה למי שעוזר לכם", "Send to whoever helps you"),

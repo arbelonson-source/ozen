@@ -34,6 +34,7 @@ import com.arbelonson.ozen.core.CallSettings
 import com.arbelonson.ozen.core.HomeCallLine
 import com.arbelonson.ozen.core.IncomingCall
 import com.arbelonson.ozen.core.CallLine
+import com.arbelonson.ozen.core.CallPhase
 import com.arbelonson.ozen.core.SoundEventCatalog
 import com.arbelonson.ozen.core.CaptionAnnouncer
 import com.arbelonson.ozen.core.CaptionConfidence
@@ -921,7 +922,9 @@ class CaptionSession(
         settings = ::callSettings,
         newConversation = { call ->
             lastCallWords.value = if (call == null) callLines(CaptionState.screen.value.lines, calls.lineBefore) else null
-            conversations.startNew(call?.let(CallTexts::history))
+            // The end was a moment ago: the caller's last words were waited for.
+            val at = if (call == null) (calls.screen.value as? CallScreen.Over)?.at else (this.callLine.phase.value as? CallPhase.Connected)?.since
+            conversations.startNew(call?.let(CallTexts::history), at ?: secondsNow())
         },
     )
 
@@ -1985,6 +1988,8 @@ class CaptionSession(
     }
 
     /** From a line's hold menu: that line goes in the report too, marked as the one held. */
+    override fun callLinesLeftOut(held: UUID?) = CallLinesLeftOut.of(pipeline.segments, held, pipeline::isOfCall)
+
     suspend fun markProblem(heldLine: UUID?): Boolean {
         val note = noteProblem(heldLine)
         if (note.sound.isEmpty()) return note.keep()

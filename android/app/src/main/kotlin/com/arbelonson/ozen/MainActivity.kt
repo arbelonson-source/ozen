@@ -835,6 +835,7 @@ private fun OzenApp(
                                 }.takeIf { app.captions.canAskToRepeat() },
                                 repeatSilentNotice = repeatSilentNotice,
                                 onDismissRepeatSilent = { repeatSilentNotice = null },
+                                callLinesLeftOut = app.captions::callLinesLeftOut,
                                 onSay = { if (state.speaking) app.captions.stopSpeaking() else {
                                     app.captions.dismissReplyNotSpoken()
                                     saying = true
@@ -1175,6 +1176,7 @@ private fun CaptionScreen(
     onDismissMissedSound: (UUID) -> Unit = {},
     onFontSize: (Double) -> Unit,
     onOpenConversation: (UUID) -> Unit,
+    callLinesLeftOut: (UUID?) -> CallLinesLeftOut = { CallLinesLeftOut.None },
     onDismissRecent: () -> Unit,
     onDismissBattery: () -> Unit,
     onClear: ClearAgain.(keepingHistory: Boolean) -> Boolean,
@@ -1206,6 +1208,7 @@ private fun CaptionScreen(
     var pinchScale by remember { mutableDoubleStateOf(1.0) }
     val pinchedSize = DisplayPreferences.fontSize(display.fontSize, pinchScale)
     val density = LocalDensity.current
+    var markLeftOut by rememberSaveable { mutableStateOf(CallLinesLeftOut.None) }
     val drawnSize = DrawnCaptionSize.label(pinchedSize) { with(density) { it.sp.toDp().value.toDouble() } }
     // One object until the settings or the pinch change: the settings come
     // from the shared module, which Compose can't see into, so it compares
@@ -1333,7 +1336,7 @@ private fun CaptionScreen(
         )
     }
     problemMarked?.let { keptSound ->
-        ProblemMarkedDialog(keptSound, markedWithCaptions, report = { onSendReport(problemMarkedAt) }, onDismiss = { problemMarked = null })
+        ProblemMarkedDialog(keptSound, markedWithCaptions, markLeftOut, report = { onSendReport(problemMarkedAt) }, onDismiss = { problemMarked = null })
     }
     var following by rememberSaveable { mutableStateOf(true) }
     var countWhenLeft by rememberSaveable { mutableIntStateOf(0) }
@@ -1369,9 +1372,11 @@ private fun CaptionScreen(
                 if (following && !atEnd) countWhenLeft = lineCount
                 following = atEnd
             }
+            val leftOut = callLinesLeftOut(line)
     }
     LaunchedEffect(hasLines) { if (!hasLines) following = true }
     LaunchedEffect(following, countWhenLeft) { CaptionState.readingBack(countWhenLeft.takeIf { !following }) }
+                markLeftOut = leftOut
     val scope = rememberCoroutineScope()
     var latestMark by remember { mutableIntStateOf(0) }
     val markHeldLine: (UUID) -> Unit = { line ->

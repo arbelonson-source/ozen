@@ -19,6 +19,7 @@ import java.io.File
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -52,6 +53,25 @@ class DiagnosticsScreenDeviceTest {
         remove.performScrollTo().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete the caption lines kept here").fetchSemanticsNodes().isEmpty() }
         assertEquals(2, attempts.get())
+    }
+
+    @Test
+    fun markingAProblemWhenEveryLineWasFromACallSaysThatNothingOfItWasAdded() {
+        val savingBefore = app.settings.current.value.saveHistory
+        val source = object : DiagnosticsSource by app.captions {
+            override suspend fun markProblem() = false
+
+            override fun callLinesLeftOut(held: UUID?) = CallLinesLeftOut.All
+        }
+        try {
+            app.settings.change { it.saveHistory = true }
+            compose.runOnUiThread { compose.activity.setContent { DiagnosticsScreen(source, onClose = {}) } }
+            compose.onNodeWithText("Mark a problem now").performScrollTo().performClick()
+            compose.onNode(hasText("Nothing from the call was added to the details.", substring = true) and hasAnyAncestor(isDialog())).assertExists()
+            assertTrue(compose.onAllNodesWithText("last few lines were saved", substring = true).fetchSemanticsNodes().isEmpty())
+        } finally {
+            app.settings.change { it.saveHistory = savingBefore }
+        }
     }
 
     @Test
