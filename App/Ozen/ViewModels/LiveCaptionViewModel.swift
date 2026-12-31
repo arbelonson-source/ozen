@@ -198,6 +198,10 @@ public final class LiveCaptionViewModel {
 
     private let settingsStore: SettingsStore
     private let audioManager: AVAudioInputManager?
+    private let readMicrophoneAccess: @MainActor () -> MicrophoneAccess
+    /// Whether the iPhone lets Ozen use the microphone. It is changed in the
+    /// phone's own settings, so it is read again on coming back from there.
+    public private(set) var microphoneAccess: MicrophoneAccess
     private let synthesizer: (any SpeechSynthesizing)?
     /// Pauses captions while the phone talks, and decides when they may
     /// come back (see `SpeechPauseCoordinator`).
@@ -480,7 +484,8 @@ public final class LiveCaptionViewModel {
             callAudio: callAudio,
             makeCallLine: { computer in
                 callLine ?? HomeCallLine(connector: URLSessionHomeServerConnector(), client: LiveCaptionViewModel.homeServerClient, computer: computer)
-            }
+            },
+            readMicrophoneAccess: { MicrophoneAccess.now(for: audio) }
         )
         builtInWorksOnDevice = { AppleSpeechEngine.worksOnDevice(languageCode: $0) }
         if callLine == nil {
@@ -522,6 +527,7 @@ public final class LiveCaptionViewModel {
         callAudio: CallAudioSwitch? = nil,
         callSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         makeCallLine: ((@escaping @MainActor () async -> CallComputer?) -> any CallLine)? = nil,
+        readMicrophoneAccess: @escaping @MainActor () -> MicrophoneAccess = { .allowed },
         callsAround: CallsModel.Surroundings? = nil
     ) {
         let modelStore = modelStore ?? WhisperModelStore(
@@ -545,6 +551,8 @@ public final class LiveCaptionViewModel {
         })
         self.knownSoundIdentifiers = knownSoundIdentifiers
         self.audioManager = audioManager
+        self.readMicrophoneAccess = readMicrophoneAccess
+        microphoneAccess = readMicrophoneAccess()
         self.synthesizer = synthesizer
         self.postNotification = postNotification
         self.withdrawNotification = withdrawNotification
@@ -820,6 +828,7 @@ public final class LiveCaptionViewModel {
     // MARK: - Alerts while the app isn't on screen
 
     public func sceneActivityChanged(isActive: Bool) {
+        if isActive { refreshMicrophoneAccess() }
         if isActive != isAppActive {
             note(isActive ? "app back on screen" : "app left the screen (phase \(pipeline.phase.isListening ? "listening" : "not listening"))")
             if !isActive { journal?.flush() }
@@ -3944,6 +3953,18 @@ public final class LiveCaptionViewModel {
 
     /// Asks for notifications as calls are turned on: iOS asks once, and a
     /// call that rings while Ozen is away shows nowhere else.
+    public func refreshMicrophoneAccess() {
+        let access = readMicrophoneAccess()
+        if microphoneAccess != access { microphoneAccess = access }
+    }
+
+    /// The iPhone's own question. It is asked once ever: later the answer is
+    /// changed in the phone's settings.
+    public func askForTheMicrophone() async {
+        _ = await pipeline.requestMicrophonePermission()
+        refreshMicrophoneAccess()
+    }
+
     public func askToNotifyAboutCalls() async {
         _ = await AlertNotifier.shared.requestAuthorization()
         refreshNotificationsAllowed()
@@ -3984,7 +4005,6 @@ public final class LiveCaptionViewModel {
         let phoneRinging = make(calls.line, .init(
             takesCalls: { [weak self] in self?.mayTakeCalls ?? false },
             callerText: { CallPresentation.who($0) },
-            lockScreenCaptionsShow: { [weak self] in self?.lockScreenCaptionsShowing ?? false },
             newestWords: { [weak self] in self?.newestCallWords },
             // A push that started Ozen brought no screen, and only a screen
             // says when it goes away. Taken for being on one, an alarm heard
@@ -3995,7 +4015,7 @@ public final class LiveCaptionViewModel {
             },
             isInFront: { [weak self] in self?.isAppActive ?? false },
             computer: { [weak self] in self?.settingsStore.isUnreadable == false ? await self?.callComputer() : nil },
-            post: { [weak self] in self?.postNotification?($0) },
+            post: { [weak self] in self?.postAwayAlert($0) },
             withdraw: { [weak self] in self?.withdrawNotification?($0) }
         ))
         self.phoneRinging = phoneRinging
@@ -4038,9 +4058,7 @@ public final class LiveCaptionViewModel {
     /// What fits a notice, for a phone that stayed locked. Nil when the
     /// person keeps captions off the lock screen.
     private var newestCallWords: String? {
-        guard settings.display.lockScreenCaptions else { return nil }
-        let lines = LockScreenCaptions.lines(from: callLines, languageCode: settings.languageCode) { _ in nil }
-        return lines.isEmpty ? nil : lines.map(\.text).joined(separator: "\n")
+        settings.display.lockScreenCaptions ? CallWordsOutside.sentence(in: callLines) : nil
     }
 
     private func callComputer() async -> CallComputer? {

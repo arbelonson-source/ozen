@@ -24,6 +24,16 @@ struct PhoneRingingTests {
     private let pushes = FakePushes()
     private let awake = FakeBackgroundWork()
 
+    private final class Outside {
+        var isInFront = true
+        var words: String?
+        var posted: [AlertNotificationContent] = []
+        var withdrawn = 0
+    }
+
+    private let outside = Outside()
+    private let clock = StepClock()
+
     private func ringing(takesCalls: Bool = true) -> PhoneRinging {
         line.connectsAtOnce = false
         let microphone = FakeCallMicrophone()
@@ -31,10 +41,11 @@ struct PhoneRingingTests {
             line: line, turn: CallSessionTurn(microphone), screen: screen, pushes: pushes,
             around: .init(
                 takesCalls: { takesCalls }, callerText: { _ in "Unknown number" },
-                lockScreenCaptionsShow: { false }, newestWords: { nil },
-                isInFront: { true }, post: { _ in }, withdraw: { _ in }
+                newestWords: { [outside] in outside.words }, isInFront: { [outside] in outside.isInFront },
+                post: { [outside] in outside.posted.append($0) }, withdraw: { [outside] _ in outside.withdrawn += 1 }
             ),
-            staysAwake: awake
+            staysAwake: awake,
+            sleep: { [clock] in try await clock.sleep($0) }
         )
     }
 
@@ -61,6 +72,44 @@ struct PhoneRingingTests {
         pushes.push("c")
         awake.expire()
         #expect(!awake.isHeld, "iOS ends an app that doesn't let go in time")
+        line.end(.callerLeft)
+        _ = ringing
+    }
+
+    private func pass(_ looks: Int) async {
+        for _ in 0..<looks {
+            await soon("it looks around") { clock.waits.contains(0.4) }
+            clock.pass(0.4)
+            for _ in 0..<20 { await Task.yield() }
+        }
+    }
+
+    @Test func acceptWithoutOzenComingUpPutsTheWordsInANoticeUntilTheCallIsOver() async {
+        let ringing = ringing()
+        outside.isInFront = false
+        pushes.push("a")
+        await soon("the ring has its limit") { !clock.waits.isEmpty }
+        #expect(!clock.waits.contains(0.4), "nobody has answered yet")
+        screen.accept()
+        await pass(2)
+        #expect(outside.posted.count == 1 && !line.phase.isConnected, "within a second of Accept, not of the connection")
+        line.connect()
+        outside.words = "Hi, it's Dana."
+        await pass(5)
+        #expect(outside.posted.map(\.body) == ["", "Hi, it's Dana."])
+        line.end(.callerLeft)
+        #expect(outside.withdrawn == 1)
+        _ = ringing
+    }
+
+    @Test func aCallAnsweredOnOzensOwnCardNeedsNoNotice() async {
+        let ringing = ringing()
+        line.open()
+        line.ring(name: "Dana")
+        line.answer()
+        line.connect()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(clock.waits.isEmpty && outside.posted.isEmpty)
         line.end(.callerLeft)
         _ = ringing
     }

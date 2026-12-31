@@ -2,17 +2,19 @@ import Foundation
 import Testing
 import UserNotifications
 @testable import Ozen
-import OzenKit
+@testable import OzenKit
 
 private final class SlowNotificationService: NotificationRequests, @unchecked Sendable {
     private let lock = NSLock()
     private var calls: [String] = []
+    private var requests: [UNNotificationRequest] = []
     private let gate = DispatchSemaphore(value: 0)
     let delivered: [(identifier: String, date: Date)]
 
     init(delivered: [(identifier: String, date: Date)] = []) { self.delivered = delivered }
 
     var log: [String] { lock.withLock { calls } }
+    var added: [UNNotificationRequest] { lock.withLock { requests } }
 
     func answer() { gate.signal() }
 
@@ -24,6 +26,7 @@ private final class SlowNotificationService: NotificationRequests, @unchecked Se
 
     func add(_ request: UNNotificationRequest, completion: @escaping @Sendable ((any Error)?) -> Void) {
         record("add \(request.identifier)")
+        lock.withLock { requests.append(request) }
         completion(nil)
     }
 
@@ -79,6 +82,26 @@ struct AlertNotifierTests {
 
         #expect(await waitFor { service.log.count == 2 })
         #expect(service.log == ["delivered", "removeDelivered sound-doorbell"])
+    }
+
+    @Test("the caller's words come up without a sound at every change, also when no notice is there yet")
+    func theWordsOfACallComeUp() async throws {
+        let service = SlowNotificationService()
+        let notifier = AlertNotifier(center: service)
+        service.answer()
+        let words = AlertNotificationContent(identifier: CallWordsOutside.identifier, title: "Tap here", body: "Hi, it's Dana.", threadIdentifier: "status", isUrgent: true)
+
+        notifier.post(words.quietly(comingUp: true))
+        #expect(await waitFor { service.added.count == 1 })
+        let shown = try #require(service.added.first?.content)
+        #expect(shown.body == "Hi, it's Dana." && shown.sound == nil && shown.interruptionLevel == .active)
+        #expect(service.added.first?.trigger == nil, "now, not later")
+        #expect(service.log == ["add \(words.identifier)"], "and without asking first what is there")
+
+        notifier.post(words.quietly())
+        notifier.post(words)
+        #expect(await waitFor { service.added.count == 2 })
+        #expect(service.added.last?.content.sound != nil, "a quiet update of a notice that isn't there stays away")
     }
 
     @Test("a quiet update asked for before a removal cannot bring the removed notice back")

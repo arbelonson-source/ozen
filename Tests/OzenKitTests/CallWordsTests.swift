@@ -9,7 +9,11 @@ struct CallWordsTests {
         struct Shown: Decodable { let name: String, room: Double, lineHeight: Double, paragraphs: [Int], shown: Int }
         let wholeLines: Int, wholeLinesSideways: Int
         let smallest: Double, paragraphGap: Double, pauseSeconds: Double, spokenWordsPerSecond: Double, returnsAfterSeconds: Double
-        let sizes: [Size], shown: [Shown]
+        struct Paragraph: Decodable {
+            struct Step: Decodable { let text: String, lines: [String], finish: Bool? }
+            let name: String, room: Int, steps: [Step]
+        }
+        let sizes: [Size], shown: [Shown], lines: [Paragraph]
     }
 
     private static func data() throws -> Data {
@@ -61,6 +65,34 @@ struct CallWordsTests {
             #expect(joined.map(\.text) == entry["paragraphs"] as? [String], "\(name)")
             #expect(joined.first?.id == ids["a"], "\(name)")
         }
+    }
+
+    @Test("a line that has moved up stays as it is, and the lines never get fewer while the words are corrected")
+    func lines() throws {
+        let table = try JSONDecoder().decode(Table.self, from: Self.data())
+        #expect(table.lines.count >= 8)
+        for entry in table.lines {
+            var lines = CallLines()
+            for step in entry.steps {
+                lines.update(step.text) { $0.count <= entry.room }
+                if step.finish == true { lines.finish() }
+                #expect(lines.lines == step.lines, "\(entry.name): \(step.text)")
+            }
+        }
+    }
+
+    @Test("while a long speech comes in word by word, no line above the last ever changes, and no letter is lost")
+    func neverMoves() {
+        var lines = CallLines(), before: [String] = []
+        let words = (0..<200).map { String(repeating: "abcdefgh", count: 1 + $0 % 2).prefix(2 + $0 * 7 % 13) + ($0 % 9 == 8 ? "." : "") }
+        for count in 1...words.count {
+            let text = words.prefix(count).joined(separator: " ")
+            lines.update(text) { $0.count <= 18 }
+            #expect(lines.lines.count >= before.count && lines.lines.starts(with: before.dropLast()))
+            #expect(lines.lines.joined(separator: " ") == text)
+            before = lines.lines
+        }
+        #expect(before.count > 80)
     }
 
     @Test("the words of a paragraph never move because more rows come after it")

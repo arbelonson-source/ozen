@@ -1,5 +1,6 @@
 import OzenKit
 import SwiftUI
+import UIKit
 
 /// Over the captions during a call: who, how long, whether the microphone is
 /// on, and hang up. Slim, since the captions are what the person came for.
@@ -20,6 +21,10 @@ struct CallBar: View {
     /// Over another screen, which needs the room.
     var isCompact = false
     var loudspeaker: CallsModel.Loudspeaker?
+    /// The iPhone doesn't let Ozen use the microphone, and only its own
+    /// settings can change that.
+    var opensSettings = false
+    @Environment(\.openURL) private var openURL
     let onMicrophone: () -> Void
     let onHangUp: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -74,6 +79,20 @@ struct CallBar: View {
                     .accessibilityIdentifier("callMicrophoneNote")
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .padding(.bottom, 4)
+                if opensSettings, !isCompact {
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    } label: {
+                        Text(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"))
+                            .font(.subheadline.weight(.semibold))
+                            .underline()
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .accessibilityIdentifier("callOpensSettings")
+                }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -233,7 +252,7 @@ extension CallBar {
             call: call, since: calls.connectedSince, microphoneIsOn: viewModel.callHearsMicrophone,
             isMuted: calls.line.isMuted, isQuiet: calls.line.isQuiet, nobodySpeaks: calls.nobodySpeaks,
             roomUnheard: viewModel.callRoomIsUnheard, callerUnheard: viewModel.callerCannotHear, endsSoon: calls.line.endsSoon,
-            theme: theme, isCompact: isCompact, loudspeaker: calls.loudspeaker, onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
+            theme: theme, isCompact: isCompact, loudspeaker: calls.loudspeaker, opensSettings: viewModel.microphoneAccess == .refused, onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
         )
     }
 }

@@ -64,6 +64,9 @@ final class SimpleCallWindow {
 
 struct SimpleCallHost: View {
     let viewModel: LiveCaptionViewModel
+    /// Kept here: captions that stop for a moment take the words away, and
+    /// back again they stand as they did.
+    var layout = CallWordsLayout()
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -97,7 +100,7 @@ struct SimpleCallHost: View {
                 display: viewModel.display,
                 theme: theme,
                 languageCode: viewModel.settings.languageCode,
-                loudspeaker: calls.loudspeaker,
+                layout: layout,
                 onHangUp: { calls.hangUp() }
             )
             .preferredColorScheme(theme.preferredScheme)
