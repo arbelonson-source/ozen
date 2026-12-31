@@ -70,6 +70,8 @@ public final class HomeCallLine: CallLine {
     @ObservationIgnored private var reconnectAfterCall = false
     @ObservationIgnored private var failures = 0
     @ObservationIgnored private var device: (pushToken: String?, sandbox: Bool)?
+    /// A computer was given the address this phone is woken at.
+    @ObservationIgnored public var onComputerKnows: (@MainActor (CallComputer, _ pushToken: String, _ sandbox: Bool) -> Void)?
 
     private struct Connection {
         let socket: any HomeServerSocket
@@ -132,8 +134,9 @@ public final class HomeCallLine: CallLine {
     }
 
     private func tellDevice() {
-        guard let device else { return }
-        connection?.outbox.put(CallMessage.device(pushToken: device.pushToken, sandbox: device.sandbox))
+        guard let device, let connection else { return }
+        connection.outbox.put(CallMessage.device(pushToken: device.pushToken, sandbox: device.sandbox))
+        if let token = device.pushToken, let connectedTo { onComputerKnows?(connectedTo, token, device.sandbox) }
     }
 
     /// The app is back, or a push came for a call the computer hasn't

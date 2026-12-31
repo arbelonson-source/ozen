@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Ozen
 @testable import OzenKit
 @testable import OzenPlatform
@@ -17,6 +18,12 @@ private final class NoBackgroundWork: BackgroundWorkHolding {
     func end() {}
 }
 
+@MainActor
+private final class KeptData { var data: Data? }
+
+@MainActor
+private final class CurrentComputer { var value = CallComputer(address: "wss://home.example", pairingCode: "1234") }
+
 /// The whole path with everything real but Apple's part and the network: the
 /// app away, a push, the phone's call screen, the home computer's line, the
 /// microphone's session, captions, History, and back.
@@ -30,23 +37,32 @@ struct PhoneCallInAppTests {
         let socket = CallSocket()
         let connector: CallConnector
         let clock = StepClock()
+        /// Where the farewell to a computer goes, and what is kept of it.
+        let oldComputer = CallConnector([])
+        let kept = KeptData()
+        let computer = CurrentComputer()
         let screen = FakeCallScreen()
         let pushes = FakePushes()
         let engine = FakeEngine()
         let loading = PrepareGate()
         let heard = Heard()
+        /// A call in another app was answered and goes on.
+        let anotherCall = TestSwitch(false)
         let microphone: AVAudioInputManager
         let history: TranscriptHistoryStore
         let pipeline: CaptionPipeline
         let model: LiveCaptionViewModel
+        private let settingsFile: URL
 
-        init(computerIsUp: Bool = true, listsMicrophones: Bool = true, startedByThePush: Bool = false) throws {
+        init(computerIsUp: Bool = true, listsMicrophones: Bool = true, startedByThePush: Bool = false, settingsLocked: Bool = false, takesCalls: Bool = true) throws {
             connector = computerIsUp ? CallConnector(socket) : CallConnector([])
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-ring-\(UUID())", isDirectory: true)
             let store = SettingsStore(fileURL: folder.appendingPathComponent("settings.json"))
             var settings = AppSettings.default
-            settings.calls.takesCalls = true
+            settings.calls.takesCalls = takesCalls
             try store.save(settings)
+            settingsFile = folder.appendingPathComponent("settings.json")
+            if settingsLocked { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: settingsFile.path) }
             history = TranscriptHistoryStore(directoryURL: folder.appendingPathComponent("history", isDirectory: true))
             microphone = AVAudioInputManager(retry: AudioReactivationRetry(delays: [0, 0]), wait: { _ in }, activate: {}, deactivate: { _ in })
             microphone.standIn = .init(run: { _ in }, inputs: listsMicrophones ? [AudioInputDescriptor(uid: "own", portName: "iPhone", portType: .builtInMic)] : [])
@@ -55,22 +71,37 @@ struct PhoneCallInAppTests {
             let audio = CallAudioSwitch(microphone), engine = engine
             pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder())
             model = LiveCaptionViewModel(
-                settingsStore: store, pipeline: pipeline, historyStore: history,
+                settingsStore: store, pipeline: pipeline, historyStore: history, audioManager: microphone,
                 callAudio: audio,
-                makeCallLine: { [connector, clock] _ in
+                makeCallLine: { [connector, clock, current = computer] computer in
                     HomeCallLine(connector: connector, sleep: { try await clock.sleep($0) }) {
-                        CallComputer(address: "wss://home.example", pairingCode: "1234")
+                        _ = await computer()
+                        return current.value
                     }
                 }
             )
             if !startedByThePush { model.sceneActivityChanged(isActive: false) }
             model.isInBackground = { startedByThePush }
-            model.ringOnThePhone { [microphone, screen, pushes] in
-                PhoneRinging(line: $0, turn: microphone.callTurn, screen: screen, pushes: pushes, around: $1, staysAwake: NoBackgroundWork())
+            microphone.isAnotherCallOn = { [anotherCall] in anotherCall.isOn }
+            model.ringOnThePhone { [microphone, screen, pushes, clock, computer, oldComputer, kept] line, around in
+                var around = around
+                around.computer = { computer.value }
+                around.isAnotherCallOn = microphone.isAnotherCallOn
+                return PhoneRinging(line: line, turn: microphone.callTurn, screen: screen, pushes: pushes, around: around, staysAwake: NoBackgroundWork(),
+                    farewell: CallFarewell(connector: oldComputer, load: { kept.data }, save: { kept.data = $0 }, sleep: { try await clock.sleep($0) }),
+                    sleep: { try await clock.sleep($0) })
             }
         }
 
         var line: any CallLine { model.calls.line }
+
+        /// The passcode after a restart.
+        func unlock() throws {
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: settingsFile.path)
+            DispatchQueue.global().async {
+                NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+            }
+        }
 
         func openFirstScreen() async {
             model.sceneActivityChanged(isActive: true)
@@ -200,6 +231,74 @@ struct PhoneCallInAppTests {
         await soon("the card") { app.model.calls.ringingCall?.id == "a" && app.model.calls.ringCue != nil }
         app.model.calls.answer()
         await soon("answered here") { app.socket.said.contains("answer a") }
+    }
+
+    @Test("the screens hear that this iPhone can be woken only once the computer has its address, and a computer that was replaced is told to forget it")
+    func wokenByWhom() async throws {
+        let app = try App()
+        #expect(!app.model.calls.canBeWoken)
+        app.pushes.onToken?("00ab", false)
+        #expect(!app.model.calls.canBeWoken, "no computer has it")
+        app.model.sceneActivityChanged(isActive: true)
+        await soon("the computer has the address") { app.model.calls.canBeWoken && app.socket.sentTexts.contains { $0.contains("00ab") } }
+        #expect(app.kept.data != nil && app.oldComputer.urls.isEmpty)
+
+        app.computer.value = CallComputer(address: "wss://new.example", pairingCode: "5678")
+        app.model.callsChanged()
+        await soon("the old one is told, or asked for") { app.oldComputer.urls.first?.hasPrefix("wss://home.example") == true }
+        app.model.callSettings.takesCalls = false
+        #expect(!app.model.calls.canBeWoken)
+    }
+
+    @Test("a late push for a call that is over doesn't cost the real one that rings")
+    func latePush() async throws {
+        let app = try App()
+        app.pushes.push("b", from: Self.number)
+        await soon("the line is up") { app.line.state == .ready }
+        app.socket.call("b", "ringing", Self.more)
+        let pings = app.socket.pings
+        app.pushes.push("a", from: "0529999999")
+        #expect(app.pushes.handled == 2 && app.screen.shown.values.map(\.number) == [Self.number])
+        await soon("the computer is asked whether it is still there") { app.socket.pings > pings }
+        #expect(app.line.phase.call?.id == "b" && app.line.phase.isBusy && !app.socket.said.contains("decline b"))
+        let answer = app.screen.accept()
+        await soon("the real one is answered") { app.socket.said.contains("answer b") }
+        app.socket.call("b", "connected", Self.more)
+        await soon("and connects") { answer.result == .connected }
+        let asked = app.socket.pings
+        app.pushes.push("c", from: "0529999999")
+        for _ in 0..<100 { await Task.yield() }
+        #expect(app.socket.pings == asked && app.line.phase.isConnected, "a slow answer would cost the call")
+        app.screen.endCall()
+    }
+
+    @Test("a push after a restart, before the first unlock, rings, and the call connects once the phone is unlocked")
+    func beforeTheFirstUnlock() async throws {
+        let app = try App(settingsLocked: true)
+        #expect(!app.model.settings.calls.takesCalls && app.pushes.isRegistered, "nobody can say that calls are off")
+        app.pushes.push("a", from: Self.number)
+        #expect(app.screen.shown.values.map(\.number) == [Self.number] && app.pushes.handled == 1)
+        app.model.callsChanged()
+        let answer = app.screen.accept()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(app.line.phase.isBusy && app.connector.urls.isEmpty && answer.result == .waiting)
+        try app.unlock()
+        await soon("the saved settings are back") { app.model.settings.calls.takesCalls }
+        await soon("the computer is asked") { !app.socket.sentTexts.isEmpty }
+        app.socket.call("a", "ringing", Self.more)
+        await soon("the answer is sent") { app.socket.said.contains("answer a") }
+        app.socket.call("a", "connected", Self.more)
+        await soon("the call connects") { answer.result == .connected }
+        app.screen.endCall()
+    }
+
+    @Test("calls that turn out to be off after the first unlock ask nothing more of Apple")
+    func offAfterTheFirstUnlock() async throws {
+        let app = try App(settingsLocked: true, takesCalls: false)
+        #expect(app.pushes.isRegistered)
+        try app.unlock()
+        await soon("it is taken back") { !app.pushes.isRegistered }
+        #expect(app.line.state == .off && app.connector.urls.isEmpty)
     }
 
     @Test("turning calls off has the computer forget this phone before the line closes")

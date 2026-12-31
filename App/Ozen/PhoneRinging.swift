@@ -12,6 +12,7 @@ final class PhoneRinging {
         var callRings: @MainActor () -> Void = {}
         var isAnotherCallOn: @MainActor () -> Bool = { false }
         var isInFront: @MainActor () -> Bool
+        var computer: @MainActor () async -> CallComputer? = { nil }
         var post: @MainActor (AlertNotificationContent) -> Void
         var withdraw: @MainActor (String) -> Void
     }
@@ -20,6 +21,9 @@ final class PhoneRinging {
     private let outside: CallWordsOutside
     private let staysAwake: any BackgroundWorkHolding
     private let callRings: @MainActor () -> Void
+    private let computer: @MainActor () async -> CallComputer?
+    private let farewell: CallFarewell?
+    private var askingForComputer: Task<Void, Never>?
 
     init(
         line: any CallLine,
@@ -27,13 +31,16 @@ final class PhoneRinging {
         screen: any SystemCallScreen,
         pushes: any CallPushes,
         around: Surroundings,
-        staysAwake: any BackgroundWorkHolding = DeviceBackgroundWork(name: "Ozen incoming call")
+        staysAwake: any BackgroundWorkHolding = DeviceBackgroundWork(name: "Ozen incoming call"),
+        farewell: CallFarewell? = nil,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         ringer = CallRinger(
             line: line, screen: screen, pushes: pushes, turn: turn,
             takesCalls: around.takesCalls,
             caller: { SystemCaller(number: CallerNumber.forContacts($0.from), text: around.callerText($0)) },
-            isAnotherCallOn: around.isAnotherCallOn
+            isAnotherCallOn: around.isAnotherCallOn,
+            sleep: sleep
         )
         outside = CallWordsOutside(.init(
             isInFront: around.isInFront, isShownElsewhere: around.lockScreenCaptionsShow,
@@ -41,12 +48,15 @@ final class PhoneRinging {
         ))
         self.staysAwake = staysAwake
         callRings = around.callRings
+        computer = around.computer
+        self.farewell = farewell
+        (line as? HomeCallLine)?.onComputerKnows = { [farewell] in farewell?.computerKnows($0, pushToken: $1, sandbox: $2) }
         let next = line.onPhaseChange
         line.onPhaseChange = { [weak self] phase in
             next?(phase)
             self?.changed(to: phase)
         }
-        ringer.settingsChanged()
+        settingsChanged()
     }
 
     convenience init(line: any CallLine, audio: AVAudioInputManager, phoneCalls: PhoneCallMonitor?, around: Surroundings) {
@@ -55,21 +65,38 @@ final class PhoneRinging {
         audio.isAnotherCallOn = around.isAnotherCallOn
         self.init(
             line: line, turn: audio.callTurn,
-            screen: PhoneCallScreen(icon: Self.icon), pushes: PhoneCallPushes(), around: around
+            screen: PhoneCallScreen(icon: Self.icon), pushes: PhoneCallPushes(), around: around,
+            farewell: CallFarewell(connector: URLSessionHomeServerConnector(), client: LiveCaptionViewModel.homeServerClient, load: CallFarewellStore.load, save: CallFarewellStore.save)
         )
         phoneCalls?.ownCalls = { [weak ringer] in ringer?.screenCalls ?? [] }
         phoneCalls?.onAnswered = { [weak audio] in audio?.anotherCallWasAnswered() }
     }
 
-    func settingsChanged() { ringer.settingsChanged() }
+    func settingsChanged() {
+        ringer.settingsChanged()
+        askingForComputer?.cancel()
+        guard ringer.isRegistered else {
+            farewell?.callsAreOff()
+            return
+        }
+        askingForComputer = Task { [weak self, computer] in
+            guard let computer = await computer(), !Task.isCancelled else { return }
+            self?.farewell?.computerIs(computer)
+        }
+    }
 
-    func appCameToFront() { outside.cameToFront() }
+    func appCameToFront() {
+        outside.cameToFront()
+        farewell?.tryNow()
+    }
 
     private func changed(to phase: CallPhase) {
         switch phase {
         case .ringing:
             staysAwake.begin { [weak self] in self?.staysAwake.end() }
             callRings()
+            // Perhaps a computer that isn't in use any more woke the phone.
+            farewell?.tryNow()
         case .connecting:
             break
         case .connected:
