@@ -1,493 +1,495 @@
-"""Opt-in, incoming-only SIP prototype. No listener is started on import."""
+"""Private FastAGI and AudioSocket bridge for an incoming-only Asterisk instance."""
 
 import asyncio
 import hashlib
+import hmac
 import ipaddress
+import os
+from pathlib import Path
 import re
 import secrets
-import ssl
+import shutil
+import socket
 import struct
-from urllib.request import parse_http_list, parse_keqv_list
+import sys
+import tempfile
+import time
+import uuid
 
-import numpy as np
-
-
-# Windowed sinc at 3.7 kHz. Preserve the delay line across packet boundaries.
-_TAPS = np.sinc(np.arange(-64, 65) * (3700 / 8000)) * np.blackman(129)
-_TAPS /= _TAPS.sum()
-
-
-class Audio:
-    def __init__(self, pt):
-        self.alaw = pt == 8
-        self.rx = np.zeros(128)
-        self.tx = np.zeros(128)
-
-    def decode(self, packet):
-        x = np.frombuffer(packet, np.uint8).astype(np.int32) ^ (85 if self.alaw else 255)
-        segment = (x >> 4) & 7
-        low = (x & 15) << 4
-        if self.alaw:
-            samples = np.where(segment == 0, low + 8, (low + 264) << np.maximum(segment - 1, 0))
-            samples = np.where(x & 128, samples, -samples)
-        else:
-            samples = (((low >> 1) + 132) << segment) - 132
-            samples = np.where(x & 128, -samples, samples)
-        up = np.zeros(samples.size * 2)
-        up[::2] = samples * 2
-        block = np.concatenate((self.rx, up))
-        self.rx = block[-128:].copy()
-        return np.convolve(block, _TAPS, "valid").round().clip(-32768, 32767).astype("<i2").tobytes()
-
-    def encode(self, pcm):
-        block = np.concatenate((self.tx, np.frombuffer(pcm, "<i2")))
-        self.tx = block[-128:].copy()
-        x = np.convolve(block, _TAPS, "valid")[::2].round().clip(-32768, 32767).astype(np.int32)
-        if self.alaw:
-            magnitude = np.where(x < 0, -1 - x, x)
-            mask = np.where(x < 0, 85, 213)
-        else:
-            magnitude = np.minimum(np.abs(x), 32635) + 132
-            mask = np.where(x < 0, 127, 255)
-        segment = np.maximum(np.frexp(magnitude)[1] - 8, 0)
-        shift = np.maximum(segment + 3, 4 if self.alaw else 3)
-        code = (segment << 4) | ((magnitude >> shift) & 15)
-        return (code ^ mask).astype(np.uint8).tobytes()
+LOCAL = "127.0.0.1"
+REFUSED = "The phone company refused sign-in twice. Check the user name and password. Trying again in one hour."
+OFFLINE = "The phone line is offline. Check the internet and the phone company's server settings."
+MEDIA = "The phone call lost sound. Check Asterisk and the home network."
 
 
-class Jitter:
-    def __init__(self):
-        self.next = None
-        self.frames = {}
-        self.started = False
-
-    def put(self, sequence, packet):
-        if self.next is None or (not self.frames and 32 <= (sequence - self.next) % 65536 < 32768):
-            self.next = sequence
-        if not self.started and 0 < (self.next - sequence) % 65536 < 4:
-            if all((seq - sequence) % 65536 < 32 for seq in self.frames):
-                self.next = sequence
-        if (sequence - self.next) % 65536 < 32:
-            self.frames.setdefault(sequence, packet)
-
-    def pop(self):
-        self.started = True
-        packet = self.frames.pop(self.next, None)
-        self.next = (self.next + 1) % 65536
-        return packet
+def private_file(path, text):
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        f.write(text)
 
 
-def token():
-    return secrets.token_hex(12)
+def configuration(root, line):
+    host, user = line.domain, line.user
+    ip, port = line.provider
+    if (
+        not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", host)
+        or not re.fullmatch(r"[a-zA-Z0-9+_.-]{1,100}", user)
+        or not re.fullmatch(r"[^\s;#\\\x00-\x1f]{1,256}", line.password)
+        or not 1 <= port <= 65535
+        or not line.agi_port
+        or not line.audio_port
+    ):
+        raise ValueError("Check the provider name, port and login.")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+        route.connect((str(ipaddress.IPv4Address(ip)), port))
+        bind = route.getsockname()[0]
+    if not ipaddress.ip_address(bind).is_private or (line.srtp and line.tls is None):
+        raise ValueError("The line needs a private home network.")
+    tls = line.tls is not None
+    transport = "tls" if tls else "udp"
+    server = host if port == (5061 if tls else 5060) else f"{host}:{port}"
+    uri = f"sip:{server};transport={transport}".replace(";", r"\;")
+    for name in ("run", "data", "log", "keys", "spool"):
+        (root / name).mkdir(mode=0o700)
+    files = {
+        "asterisk.conf": f"""[directories]
+astetcdir => {root}
+astmoddir => {next((p for p in Path("/usr/lib").glob("*/asterisk/modules") if (p / "chan_pjsip.so").exists()), "/usr/lib/asterisk/modules")}
+astvarlibdir => {root}/data
+astdbdir => {root}/data
+astdatadir => /usr/share/asterisk
+astkeydir => {root}/keys
+astagidir => {root}/data
+astspooldir => {root}/spool
+astrundir => {root}/run
+astlogdir => {root}/log
+astcachedir => {root}/data
+[options]
+nocolor=yes
+[files]
+astctlpermissions=0600
+""",
+        "modules.conf": "[modules]\nautoload=no\n"
+        + "".join(f"load => {module}.so\n" for module in MODULES.split()),
+        "logger.conf": "[logfiles]\nconsole => error,warning\n",
+        "manager.conf": "[general]\nenabled=no\nwebenabled=no\n",
+        "http.conf": "[general]\nenabled=no\n",
+        "rtp.conf": "[general]\nrtpstart=18000\nrtpend=18100\nstrictrtp=yes\nicesupport=no\n",
+        "extensions.conf": f"""[incoming]
+exten => _[+0-9].,1,Goto(s,1)
+exten => {user},1,Goto(s,1)
+exten => s,1,Set(JITTERBUFFER(adaptive)=200)
+ same => n,AGI(agi://127.0.0.1:{line.agi_port}/line,{line.token},${{CALLERID(num-pres)}},${{PJSIP_HEADER(read,Privacy)}})
+ same => n,Hangup()
+""",
+        "password.conf": f"[login]\ntype=auth\nauth_type=userpass\nusername={user}\npassword={line.password}\n",
+        "pjsip.conf": f"""[global]
+type=global
+endpoint_identifier_order=ip
+keep_alive_interval=20
+[wire]
+type=transport
+protocol={transport}
+bind={bind}:15060
+{"verify_server=yes" if tls else ""}
+{"ca_list_file=/etc/ssl/certs/ca-certificates.crt" if tls else ""}
+#include "password.conf"
+[company]
+type=registration
+transport=wire
+outbound_auth=login
+server_uri={uri}
+client_uri=sip:{user}@{host}
+contact_user={user}
+expiration=120
+retry_interval=10
+auth_rejection_permanent=yes
+forbidden_retry_interval=0
+fatal_retry_interval=0
+max_random_initial_delay=0
+[peers]
+type=aor
+contact={uri}
+qualify_frequency=20
+qualify_timeout=4
+[inbound]
+type=endpoint
+context=incoming
+aors=peers
+transport=wire
+identify_by=ip
+trust_id_inbound=yes
+disallow=all
+allow=g722,ulaw,alaw
+allow_transfer=no
+direct_media=no
+rtp_symmetric=yes
+rewrite_contact=yes
+force_rport=yes
+rtp_keepalive=15
+timers=yes
+timers_min_se=90
+media_encryption={"sdes" if tls else "no"}
+media_encryption_optimistic={"yes" if tls and not line.srtp else "no"}
+[provider]
+type=identify
+endpoint=inbound
+srv_lookups=yes
+match={host}
+""",
+    }
+    for conf in ("udptl", "acl", "features", "cel", "cdr", "pjproject"):
+        files[conf + ".conf"] = "[general]\n"
+    files["acl.conf"] = ""
+    for name, content in files.items():
+        private_file(root / name, content)
 
 
-def authorization(challenge, user, password, uri):
-    scheme, _, params = challenge.partition(" ")
-    fields = {k.lower(): v for k, v in parse_keqv_list(parse_http_list(params)).items()}
-    algorithm = fields.get("algorithm", "MD5").upper()
-    if scheme.lower() != "digest" or algorithm not in ("SHA-256", "MD5"):
+MODULES = """
+res_pjproject res_sorcery_config res_sorcery_memory res_sorcery_astdb
+res_sorcery_realtime res_pjsip res_pjsip_authenticator_digest
+res_pjsip_outbound_authenticator_digest res_pjsip_endpoint_identifier_ip
+res_pjsip_outbound_registration res_pjsip_session res_pjsip_sdp_rtp
+res_pjsip_nat res_pjsip_caller_id res_pjsip_header_funcs
+res_rtp_asterisk res_srtp res_speech res_pjsip_pubsub res_timing_timerfd chan_pjsip pbx_config res_agi
+res_audiosocket app_audiosocket func_callerid func_jitterbuffer
+codec_alaw codec_ulaw codec_g722 codec_resample
+"""
+
+
+async def packet(reader):
+    kind, size = struct.unpack("!BH", await reader.readexactly(3))
+    if size > 6400:
         raise ValueError
-    if "auth" not in fields.get("qop", "auth").lower().replace(" ", "").split(","):
-        raise ValueError
-    realm, nonce = fields["realm"], fields["nonce"]
-    if any('"' in v or "\\" in v for v in fields.values()):
-        raise ValueError
-
-    def digest(value):
-        return hashlib.new(algorithm.replace("-", "").lower(), value.encode()).hexdigest()
-
-    cnonce = token()
-    first = digest(f"{user}:{realm}:{password}")
-    last = digest(f"REGISTER:{uri}")
-    response = digest(f"{first}:{nonce}:00000001:{cnonce}:auth:{last}")
-    opaque = f', opaque="{fields["opaque"]}"' if "opaque" in fields else ""
-    return (f'Digest username="{user}", realm="{realm}", nonce="{nonce}", uri="{uri}", '
-            f'algorithm={algorithm}, response="{response}", qop=auth, nc=00000001, '
-            f'cnonce="{cnonce}"{opaque}')
+    return kind, await reader.readexactly(size)
 
 
-def parse(data):
-    head, _, body = data.decode().partition("\r\n\r\n")
-    lines = head.split("\r\n")
-    headers = {}
-    for line in lines[1:]:
-        key, value = line.split(":", 1)
-        key = key.lower()
-        if key in headers or not value.isprintable():
-            raise ValueError
-        headers[key] = value.strip()
-    if int(headers.get("content-length", 0)) != len(body.encode()):
-        raise ValueError
-    return lines[0], headers, body
+def upsample(data):
+    pcm = bytearray(len(data) * 2)
+    pcm[0::4] = pcm[2::4] = data[::2]
+    pcm[1::4] = pcm[3::4] = data[1::2]
+    return bytes(pcm)
 
 
-def offer(body, ip):
-    lines = body.splitlines()
-    media, = [line for line in lines if line.startswith("m=")]
-    address, = [line for line in lines if line.startswith("c=")]
-    kind, port, profile, *formats = media.split()
-    if (address != f"c=IN IP4 {ip}" or kind != "m=audio" or profile != "RTP/AVP"
-            or not 1024 <= int(port) <= 65535
-            or any(line in ("a=sendonly", "a=recvonly", "a=inactive") or
-                   (line.startswith("a=ptime:") and line != "a=ptime:20") for line in lines)):
-        raise ValueError
-    for fmt in formats:
-        if fmt in ("0", "8"):
-            codec = "PCMU" if fmt == "0" else "PCMA"
-            for line in lines:
-                if line.startswith(f"a=rtpmap:{fmt} ") and line.split()[1].upper() != codec + "/8000":
-                    raise ValueError
-            return int(fmt), int(port)
-    raise ValueError
+def downsample(data):
+    return struct.pack("<160h", *((a + b) // 2 for a, b in struct.iter_unpack("<hh", data)))
 
 
-class UDP(asyncio.DatagramProtocol):
-    def __init__(self, receive):
-        self.datagram_received = receive
+async def command(responses, writer, text):
+    writer.write(text.encode() + b"\n")
+    answer = await asyncio.wait_for(responses.get(), 5)
+    if not answer.startswith(b"200 result=0"):
+        raise ConnectionError
 
 
-async def endpoint(peer, receive):
-    transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
-        lambda: UDP(receive), remote_addr=peer)
-    return transport
+class Session:
+    def __init__(self, line, caller):
+        self.line = line
+        self.caller = caller
+        self.key = uuid.uuid4()
+        self.audio = asyncio.get_running_loop().create_future()
+        self.responses = asyncio.Queue(4)
+        self.answered = asyncio.Event()
+        self.out = bytearray()
+
+    async def channel(self, reader):
+        while True:
+            data = await reader.readline()
+            if not data or data.startswith(b"HANGUP"):
+                return
+            if self.audio.done() or self.responses.full():
+                return
+            self.responses.put_nowait(data)
+
+    async def control(self, writer):
+        async for event in self.caller:
+            if isinstance(event, bytes):
+                if self.audio.done() and len(event) % 2 == 0:
+                    self.out.extend(event)
+                    del self.out[:-6400]
+            elif event["type"] == "ringing":
+                await command(self.responses, writer, "EXEC Ringing")
+            elif event["type"] == "connected":
+                await command(self.responses, writer, "EXEC Answer 0,i")
+                self.line.pending[self.key.bytes] = self.audio
+                self.answered.set()
+                writer.write(f"EXEC AudioSocket {self.key},{LOCAL}:{self.line.audio_port}\n".encode())
+
+            elif event["type"] in ("ended", "busy", "unavailable"):
+                return
+
+    async def play(self, writer):
+        loop = asyncio.get_running_loop()
+        due = loop.time()
+        while True:
+            data = bytes(320)
+            if len(self.out) >= 640:
+                data = downsample(self.out[:640])
+                del self.out[:640]
+            writer.write(b"\x10\x01@" + data)
+            await asyncio.wait_for(writer.drain(), 2)
+            due = max(loop.time(), due + 0.02)
+            await asyncio.sleep(due - loop.time())
+
+    async def receive(self, reader):
+        while True:
+            kind, data = await packet(reader)
+            if kind == 3:
+                continue
+            if kind == 0:
+                return
+            if kind != 16 or not data or len(data) % 2:
+                raise ValueError
+            self.caller.send_sound(upsample(data))
+
+    async def media(self):
+        await self.answered.wait()
+        rx, tx = await asyncio.wait_for(asyncio.shield(self.audio), 5)
+        tasks = [asyncio.create_task(self.play(tx)), asyncio.create_task(self.receive(rx))]
+        try:
+            ended, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in ended:
+                task.result()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def run(self, reader, writer):
+        tasks = [
+            asyncio.create_task(coro)
+            for coro in (self.control(writer), self.channel(reader), self.media())
+        ]
+        try:
+            ended, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in ended:
+                task.result()
+            if self.key.bytes in self.line.pending and tasks[1] in ended:
+                self.line.problem(MEDIA)
+        except (ValueError, asyncio.TimeoutError):
+            self.line.problem(MEDIA)
+        finally:
+            self.line.pending.pop(self.key.bytes, None)
+            if self.audio.done() and not self.audio.cancelled():
+                self.audio.result()[1].close()
+            self.caller.hang_up()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class PhoneLine:
-    def __init__(self, provider, user, domain, password, relay, *, tls=None):
-        ip, port = provider
-        if (str(ipaddress.IPv4Address(ip)) != ip or not 1 <= port <= 65535
-                or not re.fullmatch(r"[+\w.-]+", user, re.ASCII)
-                or not re.fullmatch(r"[a-zA-Z0-9.-]+", domain) or not password):
-            raise ValueError("Invalid phone line settings")
-        if tls is not None and (not tls.check_hostname or tls.verify_mode != ssl.CERT_REQUIRED):
-            raise ValueError("TLS requires certificate and host name verification")
-        self.tls, self.domain = tls, domain
-        self.provider = provider
-        self.user, self.password, self.relay = user, password, relay
-        self.uri = f"sip:{domain}"
-        self.account = f"<sip:{user}@{domain}>"
-        self.registration, self.tag = token(), token()
-        self.serial = 0
-        self.valid_until = 0
-        self.call = self.timer = self.sip = None
-        self.recent = {}
-        self.tasks = set()
+    def __init__(
+        self, provider, user, domain, password, relay, *, tls=None, srtp=False, note_problem=None
+    ):
+        self.provider, self.user, self.domain, self.password = provider, user, domain, password
+        self.relay, self.tls, self.srtp = relay, tls, srtp
+        self.note_problem = note_problem
+        self.login, self.lost = asyncio.Event(), asyncio.Event()
+        self.valid_until, self.refused = 0, False
+        self.token = secrets.token_hex(32)
+        self.pending, self.tasks = {}, set()
+        self.closing = False
+        self.sip = self.process = self.folder = self.monitor = None
+        self.servers = []
+        self.status = {"line": False, "message": "Checking the phone line."}
+
+    def is_closing(self):
+        return self.closing or self.lost.is_set()
+
+    def problem(self, message):
+        self.status.update(line=False, message=message)
+        if self.relay is not None and hasattr(self.relay, "status"):
+            self.relay.status = {**(self.relay.status or {}), **self.status}
+            for phone in getattr(self.relay, "phones", ()):
+                phone.put_text({**self.relay.status, "type": "call_status"})
+        callback = self.note_problem
+        for name in ("ozen_server", "__main__"):
+            callback = callback or getattr(sys.modules.get(name), "note_problem", None)
+        if callback:
+            callback(message, "phone_line")
+
+    async def listen(self):
+        for handler in (self.agi, self.audio):
+            server = await asyncio.start_server(self.wrap(handler), LOCAL, 0, limit=8192)
+            self.servers.append(server)
+        self.agi_port, self.audio_port = (s.sockets[0].getsockname()[1] for s in self.servers)
+
+    def wrap(self, handler):
+        async def client(reader, writer):
+            task = asyncio.current_task()
+            self.tasks.add(task)
+            try:
+                if not await handler(reader, writer):
+                    writer.close()
+            except (OSError, ValueError, asyncio.IncompleteReadError, asyncio.TimeoutError):
+                writer.close()
+            except Exception:
+                self.problem("The call could not reach Ozen. Check the home computer and try again.")
+                writer.close()
+            finally:
+                self.tasks.discard(task)
+                if handler == self.agi or task.cancelling():
+                    writer.close()
+
+        return client
+
+    async def audio(self, reader, writer):
+        kind, key = await asyncio.wait_for(packet(reader), 3)
+        if kind == 1 and key in self.pending:
+            self.pending.pop(key).set_result((reader, writer))
+            return True
+
+    async def agi(self, reader, writer):
+        env = {}
+        async with asyncio.timeout(3):
+            for _ in range(64):
+                raw = await reader.readline()
+                if not raw:
+                    return
+                if not raw.strip():
+                    break
+                field, value = raw.decode().strip().split(":", 1)
+                env[field] = value.strip()
+            else:
+                return
+        if (
+            not hmac.compare_digest(env.get("agi_arg_1", "").encode(), self.token.encode())
+            or self.valid_until <= asyncio.get_running_loop().time()
+            or self.relay is None
+        ):
+            return
+        number = env.get("agi_callerid", "")
+        if (
+            not env.get("agi_arg_2", "").startswith("allowed")
+            or env.get("agi_arg_3", "").lower() not in ("", "none")
+            or not re.fullmatch(r"\+?[0-9]{3,20}", number)
+        ):
+            number = ""
+        caller = self.relay.offer("line", name="Phone caller", number=number)
+        await Session(self, caller).run(reader, writer)
+
+    async def cli(self, command):
+        proc = await asyncio.create_subprocess_exec(
+            *self.args,
+            "-rx",
+            command,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            data, _ = await asyncio.wait_for(proc.communicate(), 3)
+            return data.decode(errors="replace")
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await asyncio.wait_for(proc.wait(), 3)
 
     async def start(self):
-        self.loop = asyncio.get_running_loop()
-        if self.tls:
-            reader, self.sip = await asyncio.wait_for(asyncio.open_connection(
-                *self.provider, ssl=self.tls, server_hostname=self.domain, limit=8192), 10)
-            self.track(self.read_tls(reader))
-        else:
-            self.sip = await endpoint(self.provider, self.receive)
-        self.ip, port = self.sip.get_extra_info("sockname")
-        self.local = f"{self.ip}:{port}"
-        self.contact = f"sip:{self.user}@{self.local}"
-        if self.tls:
-            self.contact += ";transport=tls"
-        self.register()
-
-    def track(self, coroutine):
-        task = self.loop.create_task(coroutine)
-        self.tasks.add(task)
-        task.add_done_callback(self.tasks.discard)
-
-    async def read_tls(self, reader):
         try:
-            while True:
-                head = await reader.readuntil(b"\r\n\r\n")
-                size, = re.findall(rb"(?im)^Content-Length:[ \t]*(\d+)[ \t]*\r$", head)
-                if len(head) + int(size) > 8192:
-                    break
-                self.receive(head + await reader.readexactly(int(size)), self.provider)
-                await self.sip.drain()
-        except (OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
-            pass
-        self.timer.cancel()
-        self.valid_until = 0
-        self.sip.close()
-        if self.call:
-            self.call.finish(remote=True)
+            if not sys.platform.startswith("linux") or os.getuid() == 0:
+                raise PermissionError("Run the phone line as an ordinary user.")
+            self.exe = shutil.which("asterisk") or "/usr/sbin/asterisk"
+            if not os.access(self.exe, os.X_OK):
+                raise FileNotFoundError
+            self.folder = tempfile.TemporaryDirectory(prefix="ozen-line-")
+            root = Path(self.folder.name)
+            await self.listen()
+            configuration(root, self)
+            self.args = (self.exe, "-C", str(root / "asterisk.conf"))
+            identity = hashlib.sha256(f"{self.user}@{self.domain}".encode()).hexdigest()
+            state = Path.home() / ".ozen-calls"
+            state.mkdir(mode=0o700, exist_ok=True)
+            if state.is_symlink() or state.stat().st_uid != os.getuid() or state.stat().st_mode & 0o077:
+                raise PermissionError
+            self.pause = state / ("retry-" + identity)
+            if self.pause.exists() and time.time() - self.pause.stat().st_mtime < 3600:
+                self.refused = True
+                self.problem(REFUSED)
+                self.login.set()
+                return
+            await self.launch()
+            self.sip = self
+            self.monitor = asyncio.create_task(self.watch())
+        except Exception:
+            self.problem(
+                "Cannot start the phone line. Check the Asterisk installation and private settings."
+            )
+            await self.close()
+            raise
 
-    def send(self, packet):
-        if self.tls:
-            if not self.sip.is_closing():
-                self.sip.write(packet)
-        else:
-            self.sip.sendto(packet)
+    async def launch(self):
+        self.process = await asyncio.create_subprocess_exec(
+            *self.args,
+            "-fn",
+            cwd=self.folder.name,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+
+    async def stop(self):
+        if self.process and self.process.returncode is None:
+            self.process.terminate()
+            try:
+                await asyncio.wait_for(self.process.wait(), 4)
+            except asyncio.TimeoutError:
+                self.process.kill()
+                await asyncio.wait_for(self.process.wait(), 3)
+
+    async def restart(self):
+        await self.stop()
+        await self.launch()
+
+    async def watch(self):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 12
+        attempts = 0
+        try:
+            while self.process.returncode is None:
+                await asyncio.sleep(0.5 if not self.login.is_set() else 3)
+                state = await self.cli("pjsip show registrations")
+                if re.search(r"\bRegistered\b", state):
+                    contacts = await self.cli("pjsip show contacts")
+                    if "Unavail" in contacts:
+                        if loop.time() >= deadline:
+                            break
+                        continue
+                    self.valid_until = loop.time() + 48
+                    self.status.update(line=True, message="The line is signed in.")
+                    self.login.set()
+                    deadline = self.valid_until
+                    attempts = 0
+                elif "Rejected" in state:
+                    if attempts:
+                        self.refused = True
+                        self.pause.touch(mode=0o600)
+                        break
+                    attempts += 1
+                    await self.restart()
+                elif loop.time() >= deadline:
+                    break
+        except (OSError, asyncio.TimeoutError):
+            pass
+        self.valid_until = 0
+        self.problem(REFUSED if self.refused else OFFLINE)
+        self.login.set()
+        self.lost.set()
 
     async def close(self):
+        self.closing = True
         self.valid_until = 0
-        if self.timer:
-            self.timer.cancel()
-        if self.call:
-            self.call.finish()
-            if self.call:
-                self.call.retry.cancel()
-                self.call = None
-        if self.sip:
-            self.sip.close()
+        self.lost.set()
+        self.status["line"] = False
+        self.login.set()
+        for server in self.servers:
+            server.close()
+        if self.monitor:
+            self.monitor.cancel()
+            await asyncio.gather(self.monitor, return_exceptions=True)
         for task in self.tasks:
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
+        await self.stop()
+        if self.folder:
+            self.folder.cleanup()
         self.password = None
-        self.recent.clear()
-
-    def via(self):
-        transport = "TLS" if self.tls else "UDP"
-        return f"SIP/2.0/{transport} {self.local};branch=z9hG4bK{token()};rport"
-
-    def schedule(self, seconds):
-        if self.timer:
-            self.timer.cancel()
-        self.timer = self.loop.call_later(seconds, self.register)
-
-    def register(self, auth=""):
-        self.serial += 1
-        self.pending = self.via()
-        self.challenged = bool(auth)
-        self.send((f"REGISTER {self.uri} SIP/2.0\r\nVia: {self.pending}\r\nMax-Forwards: 70\r\n"
-                   f"From: {self.account};tag={self.tag}\r\nTo: {self.account}\r\n"
-                   f"Call-ID: {self.registration}\r\nCSeq: {self.serial} REGISTER\r\n"
-                   f"Contact: <{self.contact}>\r\nExpires: 300\r\n{auth}Content-Length: 0\r\n\r\n").encode())
-        self.schedule(30)
-
-    def registered(self, status, h):
-        if (not self.pending or h["call-id"] != self.registration
-                or h["cseq"] != f"{self.serial} REGISTER"
-                or self.pending.split(";rport")[0] != h["via"].split(";rport")[0]):
-            return
-        if status == "401" and not self.challenged:
-            auth = authorization(h["www-authenticate"], self.user, self.password, self.uri)
-            self.register(f"Authorization: {auth}\r\n")
-        elif status == "200" and self.challenged:
-            contact = h["contact"]
-            if not contact.startswith(f"<{self.contact}>") or "," in contact:
-                return
-            match = re.search(r";expires=(\d+)", contact)
-            seconds = min(300, int(match[1] if match else h["expires"]))
-            self.pending = None
-            self.valid_until = self.loop.time() + seconds
-            self.schedule(max(0.5, seconds * 0.8) if seconds > 0 else 30)
-
-    def reply(self, h, status, to, body=""):
-        content = "Content-Type: application/sdp\r\n" if body else ""
-        data = (f"SIP/2.0 {status}\r\nVia: {h['via']}\r\nFrom: {h['from']}\r\nTo: {to}\r\n"
-                f"Call-ID: {h['call-id']}\r\nCSeq: {h['cseq']}\r\nContact: <{self.contact}>\r\n"
-                f"{content}Content-Length: {len(body.encode())}\r\n\r\n{body}").encode()
-        self.send(data)
-        return data
-
-    def remember(self, key, response):
-        if len(self.recent) >= 64:
-            self.recent.pop(next(iter(self.recent)))
-        self.recent[key] = (self.loop.time() + 32, response)
-        if len(self.recent) == 1:
-            self.loop.call_later(32, self.expire_replies)
-
-    def expire_replies(self):
-        now = self.loop.time()
-        self.recent = {key: item for key, item in self.recent.items() if item[0] > now}
-        if self.recent:
-            self.loop.call_at(min(item[0] for item in self.recent.values()), self.expire_replies)
-
-    def receive(self, data, peer):
-        if peer != self.provider or len(data) > 8192:
-            return
-        try:
-            line, h, body = parse(data)
-            method, target, version = line.split(" ", 2)
-            if method == "SIP/2.0":
-                self.registered(target, h)
-                return
-            number, verb = h["cseq"].split()
-            if (verb != method or version != "SIP/2.0" or target != self.contact
-                    or not 0 <= int(number) < 2**31):
-                return
-            key = (h["call-id"], h["from"], number, h["via"])
-            transaction = (method, key, h["to"])
-            cached = self.recent.get(transaction)
-            if cached and self.loop.time() < cached[0]:
-                self.send(cached[1])
-                return
-            call = self.call
-            if method == "INVITE":
-                if call and key == call.key:
-                    self.send(call.response)
-                    return
-                if self.loop.time() >= self.valid_until or ";tag=" in h["to"]:
-                    return
-                to = h["to"] + ";tag=" + token()
-                if call:
-                    self.remember(transaction, self.reply(h, "486 Busy Here", to))
-                    return
-                try:
-                    if h["content-type"].lower() != "application/sdp":
-                        raise ValueError
-                    pt, port = offer(body, peer[0])
-                    contact = re.fullmatch(r"<(sip:[^<>\s]+)>", h["contact"])
-                    if not contact or "record-route" in h or ";tag=" not in h["from"]:
-                        raise ValueError
-                except (KeyError, ValueError, IndexError):
-                    self.reply(h, "488 Not Acceptable Here", to)
-                    return
-                if not hasattr(self.relay, "offer") and not self.relay.links:
-                    self.reply(h, "480 Temporarily Unavailable", to)
-                    return
-                self.call = Caller(self, key, h, to, contact[1], pt, port)
-                self.track(self.call.run())
-            elif call and key[:2] == call.key[:2]:
-                if method == "CANCEL" and key == call.key and not call.accepted:
-                    self.remember(transaction, self.reply(h, "200 OK", call.to))
-                    call.finish("487 Request Terminated")
-                elif h["to"] == call.to and call.accepted:
-                    if method == "ACK" and number == call.key[2]:
-                        call.acked = True
-                        call.retry.cancel()
-                        if call.closed:
-                            call.release()
-                    elif method == "BYE" and int(number) > int(call.key[2]):
-                        self.remember(transaction, self.reply(h, "200 OK", call.to))
-                        if call.closed:
-                            call.release(remote=True)
-                        else:
-                            call.finish(remote=True)
-        except (ValueError, KeyError, IndexError, OverflowError):
-            return
-
-
-class Caller:
-    """In-memory caller side of the link relay."""
-
-    def __init__(self, line, key, headers, to, target, pt, port):
-        self.line, self.key, self.headers = line, key, headers
-        self.to, self.target, self.pt = to, target, pt
-        self.peer = (line.provider[0], port)
-        if hasattr(line.relay, "offer"):
-            self.caller = line.relay.offer("line", name="Phone caller")
-            self.send_sound = self.caller.send_sound
-            self.hang_up = self.caller.hang_up
-        else:
-            self.caller = line.relay.ring("Phone caller", line.relay.links[0])
-            self.send_sound = lambda pcm: line.relay.sound_from_caller(self.caller, pcm)
-            self.hang_up = lambda: line.relay.caller_left(self.caller)
-        self.accepted = self.closed = False
-        self.acked = False
-        self.expiry = line.loop.call_later(45, self.finish)
-        self.response = line.reply(headers, "100 Trying", headers["to"])
-        self.media = self.clock = self.retry = None
-        self.audio, self.jitter = Audio(pt), Jitter()
-        self.outgoing = bytearray()
-        self.sequence = secrets.randbits(16)
-        self.timestamp, self.source = secrets.randbits(32), secrets.randbits(32)
-        self.remote_source = self.play_at = None
-
-    async def run(self):
-        try:
-            async for event in self.caller:
-                if self.closed:
-                    break
-                await self.send(event)
-        except OSError:
-            pass
-        finally:
-            self.finish()
-
-    async def send(self, frame):
-        if self.closed:
-            return
-        if isinstance(frame, bytes):
-            if self.accepted and len(frame) % 2 == 0 and len(self.outgoing) + len(frame) <= 64000:
-                self.outgoing.extend(frame)
-            return
-        event = frame
-        kind = event["type"]
-        if kind == "ringing" and not self.accepted:
-            self.response = self.line.reply(self.headers, "180 Ringing", self.to)
-        elif kind == "connected" and not self.accepted:
-            media = await endpoint(self.peer, self.receive)
-            if self.closed:
-                media.close()
-                return
-            self.media = media
-            ip, port = media.get_extra_info("sockname")
-            body = (f"v=0\r\no=- {secrets.randbits(60)} 1 IN IP4 {ip}\r\ns=-\r\nc=IN IP4 {ip}\r\nt=0 0\r\n"
-                    f"m=audio {port} RTP/AVP {self.pt}\r\na=ptime:20\r\na=sendrecv\r\n")
-            self.expiry.cancel()
-            self.accepted = True
-            self.response = self.line.reply(self.headers, "200 OK", self.to, body)
-            self.retry = self.line.loop.call_later(0.5, self.confirm, 1, 31.5)
-            self.deadline = self.line.loop.time()
-            self.tick()
-        elif kind in ("busy", "ended", "unavailable"):
-            self.finish("480 Temporarily Unavailable" if kind == "unavailable" or
-                        event.get("reason") == "no_answer" else "486 Busy Here")
-
-    def confirm(self, delay, remaining):
-        if remaining <= 0:
-            self.acked = True
-            if self.closed:
-                self.release()
-            else:
-                self.finish()
-            return
-        self.line.send(self.response)
-        self.retry = self.line.loop.call_later(min(delay, remaining), self.confirm,
-                                               min(4, delay * 2), remaining - delay)
-
-    def receive(self, data, peer):
-        if (peer != self.peer or len(data) != 172 or data[0] != 128
-                or data[1] & 127 != self.pt or self.closed):
-            return
-        _, _, seq, _, source = struct.unpack_from("!BBHII", data)
-        now = self.line.loop.time()
-        if self.remote_source is None:
-            self.remote_source = source
-        if self.remote_source != source:
-            return
-        self.jitter.put(seq, data[12:])
-        if self.jitter.frames and (self.play_at is None or now - self.play_at > 0.1):
-            self.play_at = now + 0.06
-
-    def tick(self):
-        now = self.line.loop.time()
-        if self.jitter.frames and now >= self.play_at:
-            self.play_at = now
-            packet = self.jitter.pop()
-            silence = bytes([213 if self.pt else 255]) * 160
-            self.send_sound(self.audio.decode(packet or silence))
-        if len(self.outgoing) >= 640:
-            header = struct.pack("!BBHII", 128, self.pt, self.sequence, self.timestamp, self.source)
-            self.media.sendto(header + self.audio.encode(self.outgoing[:640]))
-            del self.outgoing[:640]
-            self.sequence = (self.sequence + 1) % 65536
-        self.timestamp = (self.timestamp + 160) % 2**32
-        self.deadline = max(now + 0.01, self.deadline + 0.02)
-        self.clock = self.line.loop.call_at(self.deadline, self.tick)
-
-    def finish(self, status="480 Temporarily Unavailable", remote=False):
-        if self.closed:
-            return
-        self.expiry.cancel()
-        self.closed = True
-        if self.clock:
-            self.clock.cancel()
-            self.media.close()
-        self.hang_up()
-        if self.accepted and not self.acked and not remote:
-            return
-        self.release(remote, status)
-
-    def release(self, remote=False, status=None):
-        line = self.line
-        if self.retry:
-            self.retry.cancel()
-        if not self.accepted:
-            self.response = line.reply(self.headers, status, self.to)
-        elif not remote:
-            line.send((f"BYE {self.target} SIP/2.0\r\nVia: {line.via()}\r\nMax-Forwards: 70\r\n"
-                             f"From: {self.to}\r\nTo: {self.headers['from']}\r\nCall-ID: {self.key[0]}\r\n"
-                             "CSeq: 1 BYE\r\nContent-Length: 0\r\n\r\n").encode())
-        line.remember(("INVITE", self.key, self.headers["to"]), self.response)
-        line.call = None

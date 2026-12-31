@@ -1,44 +1,63 @@
-# Answering a forwarded phone call
+# Answering a forwarded call at home
 
-**Prototype only.** We tried it with a fake provider on the same computer. We have never tried it with a real provider. There is no switch in the app yet. Importing the module starts nothing.
+**Prototype. Do not depend on it for an emergency.** All tests use private networks and simulated phone companies. No commercial phone line or physical phone has been tried.
 
-## What the person would need
+## Setting up the home computer
 
-- An existing internet phone line with a number that can receive calls, a provider that allows a separate SIP device, and that device's login. Ozen does not supply a number.
-- If the usual number is different, forwarding from that number to the internet line. Check the forwarding cost and the provider's fallback first. Keep a way to turn forwarding off.
-- A home computer that stays awake and online, and a paired phone with calls enabled and Ozen open or listening. The provider must be able to reach the addresses advertised by the computer. A link for web calls does not carry SIP or phone audio.
+1. Use an always-on Linux computer and an existing SIP line from a provider that permits your own device. Ask the questions below before paying or enabling forwarding.
+2. Install Asterisk from the Linux distribution's package manager. On Ubuntu 24.04 run `sudo apt update` then `sudo apt install asterisk`. On a dedicated computer, prevent the distribution's example phone system from listening by disabling its service with `sudo systemctl disable --now asterisk`. If this computer already handles calls, leave its service alone and use a different computer. Install behind the router, with no public ports forwarded.
+3. Run Ozen as an ordinary user. The home setup needs the provider's server name, login and password. Keep the calls folder private (700) and the settings file private (600). The Linux package must include PJSIP, FastAGI, AudioSocket and the codecs listed below. Ozen starts a separate private Asterisk process. There is no need to edit the system dialplan.
+4. Check that the line shows as signed in and that a paired phone rings on a direct test call. Only then forward calls from the usual number. Test with the computer off too. Arrange voicemail or another fallback. Never forward back to the first number, which could start a loop.
 
-**No emergency calls.** The computer cannot dial any number. Keep the usual phone service for emergencies. Forwarding voice calls does not bring text messages or SMS login codes into Ozen. A caller's number may be hidden, changed during forwarding or forged. The prototype always shows “Phone caller”. Do not use it to verify identity.
+The bridge alone has no setup screen and stays off until started by the home calls service. Phone and setup features are in separate changes. Keep ordinary phone service for emergency calls. Text messages and SMS login codes do not follow a forwarded voice call. When the computer sleeps or loses internet, the provider decides whether the caller hears ringing, an error or voicemail. Forwarding fees may continue.
 
-If the computer sleeps, loses internet or shuts down, Ozen cannot answer. The provider might keep trying an old address until it expires. The caller may reach voicemail, hear ringing or get an error, depending on the provider. Forwarding can remain active even when Ozen is off. If the computer is online but no phone can answer, the relay reports unavailable.
+## Questions for the phone company
 
-## From ringing to hanging up
+1. Can we use our own SIP device behind a home router without opening ports? Will you return sound to the address and port it comes from?
+2. What server names should we use? Which other addresses can send calls or sound?
+3. How often must we sign in? Do you check the connection in between? What if an old sign-in is still listed?
+4. How many wrong passwords cause a block, for how long and who can remove it?
+5. When a mobile forwards a call, will we see the original caller's number? Ask the mobile company too.
+6. Can the call ring for 45 seconds? Can we turn voicemail off? Will mobile voicemail answer first?
+7. What happens if the computer is off? Can we avoid forwarding back to the mobile?
+8. Is there a time limit for calls or a limit on silence?
+9. Can you provide G.711 with 20 ms packets and encryption for both sign-in and sound?
+10. Can you block all outgoing calls, including premium and international calls, and set a spending cap?
+11. What does each incoming or forwarded minute cost? Can we try the service for a month?
 
-1. The computer sends REGISTER to one configured server. After a Digest challenge and a successful reply for its own contact, it renews at 80% of the granted time, up to a five-minute registration. An expired registration cannot receive new calls. See [RFC 3261 §§10.2–10.3](https://datatracker.ietf.org/doc/html/rfc3261#section-10.2).
-2. An INVITE to that contact carries a description of the proposed sound stream. The computer picks one offered format it understands. This prototype accepts a single two-way IPv4 stream on the provider's own address, with 20 ms packets. It declines an incompatible offer. See [RFC 3264 §§5–6](https://datatracker.ietf.org/doc/html/rfc3264#section-6).
-3. The computer acts like the caller on a link. It asks the relay to ring with the source set to line. No web link is needed. The same paired phones can ring and the first answer wins. Ringing gives the provider 180. Only the relay's connected message opens audio and sends 200 with the chosen format and port. A decline, busy line, cancellation or 45 seconds without an answer ends ringing without sending microphone audio.
-4. The provider confirms with ACK. Audio passes both ways. A remote BYE ends the relay call. A phone hang-up stops audio immediately and sends BYE after ACK or the acknowledgment timeout. See [RFC 3261 §§9, 13 and 15](https://datatracker.ietf.org/doc/html/rfc3261#section-13). The adapter never sends INVITE. It cannot transfer, dial back, display text on a telephone or read typed replies aloud.
-5. Ozen on the phone handles captions. The adapter records no sound and writes no call log. Short audio queues and a bounded cache for repeated requests live in memory. The phone's History settings and the provider's records are separate. Unlike the web page, an ordinary phone cannot show a notice about captions. Tell callers how the call works.
+## התקנה במחשב הביתי
 
-## Sound
+זהו אב טיפוס שנבדק ברשת פרטית בלבד. אין להסתמך עליו במצב חירום. צריך מחשב לינוקס שנשאר דולק ומחובר לאינטרנט וקו טלפון קיים מסוג SIP. הודעות טקסט וקודי אימות לא עוברים בהפניית שיחות.
 
-[RFC 3551 §§4.5.14 and 6](https://datatracker.ietf.org/doc/html/rfc3551#section-4.5.14) assigns G.711 μ-law to payload 0 and A-law to 8, both mono at 8 kHz. Each 160-byte packet becomes 320 signed 16-bit little-endian samples at 16 kHz. A low-pass filter smooths upsampling and removes high frequencies before downsampling. It keeps its history between packets. Doubling the rate cannot restore frequencies lost on the phone line.
+מתקינים את Asterisk ממאגר החבילות של מערכת ההפעלה. באובונטו 24.04 מריצים `sudo apt update` ואחר כך `sudo apt install asterisk`. במחשב ייעודי מכבים את שירות ברירת המחדל באמצעות `sudo systemctl disable --now asterisk`. אם המחשב כבר משמש לשיחות, לא מכבים את השירות ובוחרים מחשב אחר. אין לפתוח פורטים בנתב.
 
-[RFC 3550 §5.1](https://datatracker.ietf.org/doc/html/rfc3550#section-5.1) defines the RTP sequence number, timestamp and source identifier. The 60 ms initial wait, 32-packet window and silence for missing packets between received frames are prototype choices. The clock advances by 160 ticks per 20 ms. The receiver accepts only the negotiated audio type. It ignores separate keypad events as defined in [RFC 4733 §2](https://datatracker.ietf.org/doc/html/rfc4733#section-2). Tones already mixed into speech remain audible.
+מפעילים את Ozen בחשבון רגיל, בלי הרשאות מנהל. בהגדרת הקו מזינים את שם השרת, שם המשתמש והסיסמה שקיבלתם מחברת הטלפון. רק לחשבון שמפעיל את Ozen צריכה להיות גישה לקובץ. בודקים שהקו מחובר וששיחה ישירה מצלצלת בטלפון המקושר. רק אז מפעילים הפניית שיחות ובודקים גם מה קורה כשהמחשב כבוי. אין להפנות בחזרה למספר המקורי, כדי שהשיחה לא תעבור שוב ושוב בין הקווים.
 
-## Login and risks
+## מה לשאול את חברת הטלפון לפני שמשלמים
 
-The caller of the Python API supplies the login in memory. The module never writes it to disk or logs it. Python cannot guarantee erasure from memory. A released version should keep a separate incoming-only password in the operating system's credential store, never in a link, command line, pairing file or repository.
+1. אפשר להשתמש בציוד SIP משלנו מאחורי נתב ביתי בלי לפתוח פורטים? האם הקול חוזר לאותה כתובת ולאותו פורט שמהם הוא נשלח?
+2. מה שמות השרתים שצריך להגדיר? מאילו כתובות נוספות יכולות להגיע שיחות או קול?
+3. באיזו תדירות צריך לחדש את החיבור? האם אתם בודקים אותו בין החידושים? מה קורה אם חיבור ישן עדיין רשום?
+4. אחרי כמה ניסיונות עם סיסמה שגויה הקו נחסם, לכמה זמן ומי יכול לשחרר את החסימה?
+5. בשיחה שמופנית מהנייד, האם נראה את המספר של מי שהתקשר במקור? כדאי לשאול גם את חברת הסלולר.
+6. אפשר לתת לטלפון לצלצל במשך 45 שניות? אפשר לכבות את התא הקולי? האם התא הקולי בנייד יענה קודם?
+7. מה קורה כשהמחשב כבוי? אפשר לוודא שהשיחה לא תופנה בחזרה לנייד?
+8. האם שיחה מתנתקת אחרי זמן מסוים או אחרי פרק זמן של שקט?
+9. האם יש תמיכה בקידוד G.711 במקטעים של 20 אלפיות השנייה ובהצפנה גם של ההתחברות וגם של הקול?
+10. אפשר לחסום את כל השיחות היוצאות, כולל שיחות לחו״ל ולמספרים בתעריף מיוחד, ולהגדיר תקרת הוצאה?
+11. כמה עולה דקה של שיחה נכנסת או מופנית? אפשר לנסות את השירות לחודש?
 
-- **Toll fraud.** A stolen login could let someone use a different device to make paid calls. Disable outbound and premium calls at the provider. This adapter sends only registration, replies and hang-ups to the configured server. It ignores redirects and transfer requests.
-- **Strangers calling the port.** The signaling socket is tied to one address and port. Calls require a live registration and matching destination. Audio goes only to that same IP and the negotiated port. Do not expose a general SIP listener or forward router ports to this prototype. Anyone who knows the telephone number can still call through the provider.
-- **Forged or repeated packets.** The adapter checks registration transactions and call identifiers, recognizes recent retransmissions, and drops duplicate and late audio within its window. These checks cannot authenticate UDP senders. A forged packet could still interrupt a call or inject sound. Digest authenticates the login, not each message. It uses a fresh client nonce and qop auth with SHA-256 or legacy MD5. Prefer SHA-256. See [RFC 8760 §2](https://datatracker.ietf.org/doc/html/rfc8760#section-2) and [RFC 7616 §3.4](https://datatracker.ietf.org/doc/html/rfc7616#section-3.4).
-- **Listening in.** Plain SIP over UDP exposes signaling. Optional TLS over TCP checks the server certificate and domain. It protects only that signaling connection. See [RFC 3261 §26.2.1](https://datatracker.ietf.org/doc/html/rfc3261#section-26.2.1) and [Python's TLS socket requirements](https://docs.python.org/3/library/ssl.html#ssl.SSLContext.wrap_socket). **Audio is always unencrypted RTP.** The standard library has no SRTP implementation. Before use on an untrusted network, add authenticated key exchange and a maintained SRTP library with integrity and replay protection as described in [RFC 3711 §3.3.2](https://datatracker.ietf.org/doc/html/rfc3711#section-3.3.2).
+## What crosses each connection
 
-## Trying the prototype locally
+Asterisk is a separate [GPLv2 program](https://github.com/asterisk/asterisk/blob/20/LICENSE). Ozen starts the installed executable with a private configuration and talks to it over two loopback TCP sockets. No Asterisk code is linked into Ozen.
 
-From `server`, run `python3 -m unittest -v test_phone_line` with Python 3.11 or later, NumPy and the OpenSSL command for making a disposable test certificate. The fake provider binds only to loopback. The tests need no real number, account or payment.
+- The provider handles forwarding. [PJSIP registration](https://docs.asterisk.org/Configuration/Channel-Drivers/SIP/Configuring-res_pjsip/Configuring-Outbound-Registrations/) uses the provider name. With a standard port the URI omits the port so DNS can select the service. [IP identification](https://docs.asterisk.org/Asterisk_20_Documentation/API_Documentation/Module_Configuration/res_pjsip_endpoint_identifier_ip/) uses the provider name and SRV results. A separate incoming server outside those results will be rejected. The current setup also requires an IPv4 address for the name. Reconnect to pick up changed addresses.
+- The generated dialplan passes a fresh 256-bit secret to [FastAGI](https://docs.asterisk.org/Asterisk_20_Documentation/API_Documentation/Dialplan_Applications/AGI/). The bridge checks it and registration before offering a line call. Asterisk supplies the caller ID from the trusted identity or From. Restricted presentation and privacy requests suppress the number. Diversion identifies a forwarded line and is never used as the caller. Caller ID is not proof of identity.
+- The relay rings the paired phones. An early hang-up cancels ringing. Only a connected event triggers [Answer](https://docs.asterisk.org/Asterisk_20_Documentation/API_Documentation/Dialplan_Applications/Answer/) and [AudioSocket](https://docs.asterisk.org/Asterisk_20_Documentation/API_Documentation/Dialplan_Applications/AudioSocket/). A fresh single-use UUID associates the media socket with that call. Closing either side ends the call. The incoming context always finishes with Hangup.
+- The [wire protocol](https://docs.asterisk.org/Configuration/Channel-Drivers/AudioSocket/) uses a type byte and a two-byte big-endian length. The application uses type 0x10, little-endian 8 kHz mono signed samples. The bridge converts to and from 16 kHz for the relay, ignores digit events, queues at most 200 ms of replies and sends silence when the microphone is quiet. Asterisk handles G.711, G.722, jitter, RTP and session refreshes. The 8 kHz application limits wideband fidelity. No typed replies are spoken. The bridge saves no audio.
+- The home service supplies the password. Runtime configuration and the control socket live in private directories. Files containing the login and call token have mode 600. A crash can leave those files behind. Processes running as the same account or administrator can read them. After two rejections the line writes a time marker without the password and refuses to retry for an hour. Network failures and provider rejections are different problems.
+- The module list excludes Dial, call origination, transfers, the manager and HTTP access. The only SIP listener binds to the selected private interface. There are no router port mappings to configure. Qualify and keepalive run every 20 seconds. Symmetric RTP follows the media source. IP checks and a router cannot authenticate forged UDP packets. Use TLS with server verification. On TLS the bridge offers SDES-SRTP and permits plain audio unless `srtp=True` makes encryption mandatory. Plain UDP is for isolated tests. Neither protects the ordinary telephone network end to end. Have the provider block outbound use even if someone obtains the login.
 
-There is no automatic startup or configuration file. On the relay's event loop, construct `PhoneLine((ip, port), user, domain, password, calls, tls=context)` with the existing Calls instance. Use `ssl.create_default_context()` for verified signaling. Omitting the context selects UDP for a controlled test network. Only `await line.start()` opens the connection. Shut it down with `await line.close()`. If TLS drops, start a new instance. There is no fallback to UDP.
+## Reproducing the checks
 
-The adapter calls `calls.offer("line", name="Phone caller")`. On a link-only relay without that method, it uses the current link in memory and shares the link's quiet periods. Neither path sends a key to the provider. It requires one directly reachable SIP server, a single Digest challenge and contact, no intermediate route list, and symmetric RTP on the advertised port. There is no router traversal, renegotiation, RTCP reporting or complete SIP retry handling. Do not rely on it for real calls.
+Run `python3 -m unittest test_phone_line` in `server` with Python 3.11 or newer. The tests use fake loopback connections. Run `bash scripts/phone-line-proof.sh` separately on a Linux Docker host with free private subnets 172.29.91.0/24 and 172.29.92.0/24. Allow about 40 minutes. The build downloads official images and Ubuntu packages. The test networks are internal, with no published ports. Only the simulated provider can originate calls. The proof uses an existing Hebrew sample, disposable credentials and a simulated phone. The review cases and corrected controls are printed separately. A passing lab call does not guarantee that a particular provider will work.
