@@ -448,12 +448,49 @@ with your actual Funnel address.
   `--lan` and scan the new QR code. Only someone with the pairing code gets
   captions. Away from Wi-Fi the phone uses about 120 MB of mobile data an hour.
 
+## Calls
+
+**In development.** The computer can carry a call from a web page to a
+phone. A relative opens a private link in any browser, types a name and
+talks. The phone gets the call as if it were another microphone, so
+captions, name alerts and History can work on it.
+
+What it can't do yet:
+
+- **No Ozen app takes calls yet**, on iPhone or Android. Until one does,
+  the computer makes no link and answers every request as before.
+- Ordinary phone calls don't arrive this way.
+- **It is not for emergencies.** The page says so too.
+- The caller needs the [away-from-home address](#reaching-it-from-the-phone),
+  because browsers give the microphone only to `https` pages.
+
+The computer passes the sound on. It doesn't transcribe, record or save a
+call, and the log says only that one began, that it ended and how long it
+was. The phone keeps the text in History, and if it uses an online speech
+service, that service hears the caller. The page tells callers both.
+
+- **The link is the key.** It has 128 random bits and is not the pairing
+  code. Anyone who has it can ring. A phone can ask for a new link, and the
+  old one stops at once. After three calls in ten minutes that nobody took,
+  the link goes quiet for ten minutes, then for twenty, up to an hour.
+- **Limits.** One call at a time, 45 seconds of ringing, four hours a call,
+  eight callers waiting to say hello. They are separate from the limits for
+  phones and captions, so a crowd at the page can't take their places.
+- **Files.** `call-links.json` holds the link and `call-devices.json` holds
+  what is needed to wake a phone for a call. Both sit beside the
+  certificate, readable only by your account on Linux. Keep them private.
+- **Turning it off.** Start the server with `--no-calls`.
+
+The code is in `calls.py` and `call-page.html`. The top of `calls.py`
+explains how another part of the server can place a call.
+
 ## Security notes
 
 - **Two ports.** By default the server listens on all IPv4 addresses
   (`--host 0.0.0.0`) on port 8765 for plain `ws://` and port 8766 for
-  `wss://` with the computer's own certificate. Ozen exposes no web
-  page, admin port or file access. The Windows firewall rules are for private
+  `wss://` with the computer's own certificate. Ozen exposes no admin
+  port or file access, and no web page except the [call page](#calls), which
+  exists only once a phone has asked for calls. The Windows firewall rules are for private
   networks only, and Linux setup adds no rule.
 - **The plain port is open on the home network too.** A phone that was paired
   by typing the address in, or before the encrypted port existed, sends the
