@@ -49,6 +49,7 @@ class Home(test_calls.RealCase, test_call_push.PushService):
         self.addCleanup(self.media.close)
         self.media.bind((LOCAL, 0))
         self.media.setblocking(False)
+        self.enterContext(patch.object(test_calls.S, "problem_dir", str(self.home)))
         self.options = {"cert_dir": str(self.home)}
         self.server = None
         self.open = []
@@ -247,6 +248,31 @@ class Home(test_calls.RealCase, test_call_push.PushService):
         with patch.object(test_calls.C, "RING_SECONDS", .4):
             await self.ring("missed")
             await self.expect("SIP/2.0 480")
+        await self.ring("retry")
+        lost = await self.phone()
+        await self.state(lost, "ringing")
+        registration = json.dumps(dict(type="device", push="ab" * 32, sandbox=True))
+        await lost.send(registration)
+        lost.transport.pause_reading()
+        started = time.monotonic()
+        await lost.send(json.dumps(dict(type="answer", id=self.call_id)))
+        ok = await self.expect("SIP/2.0 200")
+        self.signal("ACK", "retry", re.search(r"To: .*?(;tag=\w+)", ok)[1])
+        self.destination = LOCAL, int(re.search(r"m=audio (\d+)", ok)[1])
+        lost.transport.abort()
+        await until(lambda: not self.hub.phones)
+        ws = await self.phone()
+        await ws.send(registration)
+        self.answered = started
+        await ws.send(json.dumps(dict(type="answer", id=self.call_id)))
+        await self.state(ws, "connected")
+        self.assertLess(time.monotonic() - started, 10)
+        await self.speech(ws)
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(self.reader.read(1), .1)
+        await ws.send(json.dumps(dict(type="hang_up", id=self.call_id)))
+        await self.expect("BYE ")
+        await ws.close()
         await self.ring("early")
         ws = await self.answer(True, "early")
         await self.speech(ws)
@@ -311,3 +337,41 @@ class Home(test_calls.RealCase, test_call_push.PushService):
         with patch("builtins.input") as ask:
             self.assertFalse(await home_calls.setup())
             ask.assert_not_called()
+
+    async def test_refusals_survive_restart(self):
+        await self.setup_line()
+        page = self.home / "pairing.html"
+        page.write_text("<h1>Pair</h1>")
+        await super().asyncSetUp()
+        await self.register(True)
+        await self.register(True)
+        import home_calls
+        await until(lambda: home_calls.quiet_seconds() > 3590)
+        await until(lambda: "refused the password" in page.read_text())
+        self.hub.note_wake("Could not wake the phone.")
+        self.hub.note_wake("")
+        self.assertEqual(page.read_text().count("refused the password"), 1)
+        self.assertNotIn("line was", page.read_text())
+        ws = await self.phone()
+        status = await self.frame(ws)
+        self.assertIn("refused the password", status["message"])
+        await ws.close()
+        self.server.cancel()
+        await until(self.server.done)
+        await super().asyncSetUp()
+        await until(lambda: self.hub.status and "refused the password" in self.hub.status["message"])
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(self.connections.get(), .2)
+
+    async def test_two_new_attempts_after_each_hour(self):
+        import home_calls
+        with patch.object(home_calls, "now", return_value=10000) as clock:
+            for start in (10000, 13600):
+                clock.return_value = start
+                self.assertEqual(home_calls.quiet_seconds(), 0)
+                home_calls.record_refusal()
+                self.assertEqual(home_calls.quiet_seconds(), 0)
+                home_calls.record_refusal()
+                self.assertEqual(home_calls.quiet_seconds(), 3600)
+                clock.return_value += 3599
+                self.assertEqual(home_calls.quiet_seconds(), 1)

@@ -1688,17 +1688,70 @@ def tls_context(folder):
     return lan_tls.server_context(folder)
 
 
+# The library reads everything that has arrived before anything else gets a
+# turn, and a frame with nothing in it costs as much as a full one: a quarter
+# of a megabyte of empty pings held up everyone's captions for two seconds.
+# A phone sends a few such frames a minute, and its sound comes in far larger
+# ones.
+SMALL_FRAME = 128
+MOST_SMALL_FRAMES = 200
+SMALL_FRAMES_SECONDS = 10
+
+
+def frame_limit():
+    """Options for the library that end a connection which sends a flood of
+    pings or of tiny frames, counted before the first of them is answered."""
+    try:
+        if int(websockets.__version__.split(".")[0]) < 14:
+            return {}
+        from websockets.asyncio.server import ServerConnection
+        from websockets.exceptions import ProtocolError
+    except (ImportError, AttributeError):
+        return {}
+
+    class Connection(ServerConnection):
+        def __init__(self, protocol, *args, **kwargs):
+            super().__init__(protocol, *args, **kwargs)
+            read, small, since = protocol.recv_frame, 0, time.monotonic()
+
+            def recv_frame(frame):
+                nonlocal small, since
+                if len(frame.data) < SMALL_FRAME:
+                    small += 1
+                    if small > MOST_SMALL_FRAMES:
+                        now = time.monotonic()
+                        if now - since < SMALL_FRAMES_SECONDS:
+                            self.transport.abort()
+                            raise ProtocolError("too many small frames")
+                        small, since = 1, now
+                read(frame)
+
+            protocol.recv_frame = recv_frame
+
+    return {"create_connection": Connection}
+
+
 def open_calls(args):
     """Calls are apart from captions: whatever stops them turns off only
     them."""
     if getattr(args, "no_calls", True):
         return None
+
+    def note(text):
+        if text:
+            note_problem(text, "calls")
+        else:
+            problem_gone("calls")
+
     try:
         from calls import Calls
-        return Calls(args.cert_dir, SERVER_RELEASE)
+        calls = Calls(args.cert_dir, SERVER_RELEASE, note=note)
     except Exception as error:
         log.error("calls are off: %s", error)
+        note("Calls can't reach the phone, because that part of Ozen did not start. Captions still work. Run setup again.")
         return None
+    problem_gone("calls")
+    return calls
 
 
 GOODBYE_SECONDS = 3.0
@@ -1733,7 +1786,7 @@ async def serve(args, transcriber, token, make_enhancer, general=None):
     stop = asyncio.Event()
     stop_signals(asyncio.get_running_loop(), stop)
     calls = open_calls(args)
-    requests = {"process_request": calls.answer_request} if calls else {}
+    options = {**frame_limit(), **({"process_request": calls.answer_request} if calls else {})}
 
     def connection(ws):
         if calls and calls.takes(ws):
@@ -1744,7 +1797,7 @@ async def serve(args, transcriber, token, make_enhancer, general=None):
         try:
             await servers.enter_async_context(
                 websockets.serve(connection, args.host, args.port, max_size=2**22, ping_interval=10, ping_timeout=20,
-                                 **requests))
+                                 **options))
         except OSError as error:
             if port_is_taken(error):
                 raise port_taken_exit(args.port, args.cert_dir) from None
@@ -1755,7 +1808,7 @@ async def serve(args, transcriber, token, make_enhancer, general=None):
                      args.host, args.port, transcriber.name, transcriber.unload_after / 60)
         else:
             log.info("listening on %s:%d with %s", args.host, args.port, transcriber.name)
-        await listen_encrypted(args, connection, servers, requests)
+        await listen_encrypted(args, connection, servers, options)
         if general is not None:
             log.info("other languages than Hebrew use %s, loaded when such a phone connects and freed after %.0f idle "
                      "minutes", general.name, general.unload_after / 60)
@@ -1789,7 +1842,7 @@ async def serve(args, transcriber, token, make_enhancer, general=None):
         os._exit(0)
 
 
-async def listen_encrypted(args, connection, servers, requests=None):
+async def listen_encrypted(args, connection, servers, options=None):
     if not args.tls_port:
         link_status.clear(args.cert_dir)
         return
@@ -1797,7 +1850,7 @@ async def listen_encrypted(args, connection, servers, requests=None):
         context = tls_context(args.cert_dir)
         await servers.enter_async_context(
             websockets.serve(connection, args.host, args.tls_port, ssl=context, max_size=2**22, ping_interval=10,
-                             ping_timeout=20, **(requests or {})))
+                             ping_timeout=20, **(options or {})))
     except Exception as error:
         # Whatever stops the encrypted port (a missing library, a port taken,
         # certificate files that can't be read) must not stop the plain one.

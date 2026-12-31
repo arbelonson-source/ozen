@@ -464,6 +464,17 @@ The pairing page shows the last check. Paired phones on the calls connection
 receive one `call_status` frame per check with `line` and `push` booleans,
 `phones` (registered count), `checked` (Unix seconds) and a short `message`.
 
+After two password refusals, Ozen waits an hour before the next pair of
+attempts. Restarting keeps that pause. The pairing page shows the problem
+in place of the summary.
+
+A paired phone can send `{"type":"device","push":null,"forget":"<token>"}`
+on a new connection to remove that registration. Omitting `forget` removes
+the registration named earlier on the same connection. After losing the
+connection during Answer, a woken phone can send the same answer again
+within ten seconds. Send the device registration first if it was already
+identified. Once phone audio arrives, losing the connection ends the call.
+
 Limits during development
 
 - Use a test build that supports calls. Keep forwarding off. Only local
@@ -481,13 +492,19 @@ service, that service hears the caller. The page tells callers both.
 - **The link is the key.** It has 128 random bits and is not the pairing
   code. Anyone who has it can ring. A phone can ask for a new link, and the
   old one stops at once. After three calls in ten minutes that nobody took,
-  the link goes quiet for ten minutes, then for twenty, up to an hour.
+  the link goes quiet for ten minutes, then for twenty, up to an hour. After
+  six within three hours it goes quiet for three. An answered call starts
+  the count again.
 - **Limits.** One call at a time, 45 seconds of ringing, four hours a call,
   eight callers waiting to say hello. They are separate from the limits for
   phones and captions, so a crowd at the page can't take their places.
 - **Files.** `call-links.json` holds the link and `call-devices.json` holds
   what is needed to wake a phone for a call. Both sit beside the
   certificate, readable only by your account on Linux. Keep them private.
+- **When something fails.** If this part of the server can't start, or a
+  phone can't be woken for a call, the pairing page says so. A connection
+  that has gone dead is given up after about half a minute, sooner while
+  someone talks, and the line is free again.
 - **Turning it off.** Start the server with `--no-calls`.
 
 The code is in `calls.py` and `call-page.html`. The top of `calls.py`
@@ -526,7 +543,8 @@ explains how another part of the server can place a call.
 - **Connection limits in current source.** The server replies to wrong
   codes at most once per second across all connections. When the queue
   of 32 fills, it drops further wrong attempts without a reply or log
-  entry. Correct codes skip that queue. Up to 16 sessions can run at
+  entry. Correct codes skip that queue. A connection that sends a flood of
+  empty or tiny messages is cut. Up to 16 sessions can run at
   once. A further paired phone gets a “busy” reply and can use a
   downloaded backup. Build 129 lacks these two limits.
 - **Audio and connections.** Above two minutes of queued audio, the

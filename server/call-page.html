@@ -88,7 +88,7 @@ footer strong { color: var(--ink); }
 </head>
 <body>
 <main id="main" tabindex="-1">
-  <header aria-live="assertive" aria-atomic="true">
+  <header id="head" aria-live="assertive" aria-atomic="true">
     <h1 id="title">Call by link</h1>
     <p id="detail"></p>
   </header>
@@ -315,6 +315,8 @@ const MORE = {};
 const RIGHT_TO_LEFT = ["he", "ar"];
 const VOICES = { he: "he-IL", ar: "ar-SA", ru: "ru-RU", am: "am-ET", hi: "hi-IN", zh: "zh-CN" };
 const SILENT_AFTER = 5000;
+// The computer says every five seconds that the line is alive.
+const DEAD_AFTER_SECONDS = 15;
 
 function pickLanguage(wanted) {
   for (const tag of wanted) {
@@ -336,10 +338,11 @@ const TEXT = {
              "Talk here, and your words appear as text on the other person's phone. They answer by voice or in writing."),
   opening: tr("מתחברים", "Connecting"),
   allow: tr("אם הדפדפן מבקש גישה למיקרופון, יש לאשר.", "If the browser asks for the microphone, allow it."),
-  ringing: tr("מצלצל", "Ringing"),
-  ringingDetail: tr("הטלפון בצד השני מצלצל. עדיין לא שומעים אותך.", "The other phone is ringing. They can't hear you yet."),
+  ringing: tr("מתקשרים", "Calling"),
+  ringingDetail: tr("מנסים להגיע לטלפון בצד השני. עדיין לא שומעים אותך.", "Trying to reach the other phone. They can't hear you yet."),
   connected: tr("השיחה התחילה", "Connected"),
   talk: tr("השיחה התחילה, אפשר לדבר. המיקרופון שלך פועל.", "You're connected and can talk now. Your microphone is on."),
+  reading: tr("התשובה מוקראת עכשיו. עד הסוף לא שומעים אותך.", "Reading the reply aloud. They can't hear you until it ends."),
   mute: tr("השתקה", "Mute"),
   unmute: tr("ביטול השתקה", "Unmute"),
   muted: tr("המיקרופון שלך כבוי. לא שומעים אותך.", "Your microphone is off. They can't hear you."),
@@ -370,7 +373,7 @@ const TEXT = {
 };
 for (const [id, text] of Object.entries({
   "name-label": tr("השם שלך", "Your name"),
-  "name-hint": tr("השם יופיע בטלפון של הצד השני. הוא נשמר רק בדפדפן הזה.", "It shows on the other person's phone. It's saved only in this browser."),
+  "name-hint": tr("השם יופיע בטלפון של הצד השני, וייתכן שיישמר שם.", "It shows on the other person's phone and may be saved there."),
   "dial": tr("להתקשר", "Call"),
   "heard-label": tr("מה שהטלפון בצד השני הבין", "What the other phone understood"),
   "heard-hint": tr("אם מילה חשובה לא נכונה, כדאי לומר אותה שוב.", "If an important word is wrong, say it again."),
@@ -390,6 +393,7 @@ let call = null;
 const hide = (...ids) => ids.forEach((id) => { $(id).hidden = true; });
 
 function show(title, detail) {
+  $("head").setAttribute("aria-live", "assertive");
   $("title").textContent = title;
   $("detail").textContent = detail;
 }
@@ -435,7 +439,15 @@ function languageOf(text) {
   return language;
 }
 const canSpeak = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
-const spoken = new Set();
+// What is being read, and when to stop waiting for its end: some browsers
+// never say that they finished.
+const spoken = new Map();
+function finishedReading(words) {
+  if (!spoken.delete(words) || spoken.size || !call) return;
+  // The last word is still in the room for a moment.
+  call.listensFrom = performance.now() + 300;
+  call.showMicrophone();
+}
 function readAloud(text) {
   const code = languageOf(text), voices = canSpeak ? speechSynthesis.getVoices() : [];
   const voice = voices.find((each) => voiceCode(each.lang) === code);
@@ -445,9 +457,11 @@ function readAloud(text) {
   const words = new SpeechSynthesisUtterance(text);
   words.lang = voice ? voice.lang : VOICES[code] || code;
   if (voice) words.voice = voice;
-  spoken.add(words);
-  words.onend = words.onerror = () => spoken.delete(words);
+  const before = Math.max(performance.now(), ...spoken.values());
+  spoken.set(words, before + 3000 + 150 * text.length);
+  words.onend = words.onerror = () => finishedReading(words);
   speechSynthesis.speak(words);
+  if (call) call.showMicrophone();
   return true;
 }
 
@@ -467,7 +481,9 @@ class PageCall {
   constructor(name) {
     this.name = name;
     this.connected = this.muted = this.over = false;
-    this.lastFrame = this.lastSound = 0;
+    this.secondsWithoutWord = 0;
+    this.lastFrame = this.lastSound = this.listensFrom = 0;
+    spoken.clear();
     // The browser allows sound and the microphone only when the tap itself
     // asks for them, so all of these come before the first wait.
     this.context = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
@@ -530,13 +546,27 @@ class PageCall {
       this.opened = true;
       this.send({ type: "hello", name: this.name, language });
     };
+    this.watch = setInterval(() => this.look(), 1000);
     this.socket.onmessage = (event) => {
+      this.secondsWithoutWord = 0;
       if (this.over) return;
       if (typeof event.data === "string") this.told(JSON.parse(event.data));
       else if (this.connected) this.speaker.port.postMessage(event.data, [event.data]);
     };
-    this.socket.onclose = () => this.opened ? this.finish(TEXT.lost, TEXT.lostDetail)
-      : this.finish(TEXT.unreachable, TEXT.unreachableDetail);
+    this.socket.onclose = () => this.lose();
+  }
+
+  lose() {
+    if (this.opened) this.finish(TEXT.lost, TEXT.lostDetail);
+    else this.finish(TEXT.unreachable, TEXT.unreachableDetail);
+  }
+
+  // Counted here and not taken from the clock: a page that slept for an hour
+  // first gets to read what is waiting for it.
+  look() {
+    for (const [words, until] of spoken) if (performance.now() > until) finishedReading(words);
+    if (++this.secondsWithoutWord > DEAD_AFTER_SECONDS) this.lose();
+    else if (this.connected) this.checkMicrophone();
   }
 
   send(frame) {
@@ -578,7 +608,6 @@ class PageCall {
     $("aloud-choice").hidden = !canSpeak;
     if (navigator.vibrate) navigator.vibrate([120, 80, 120]);
     this.keepAwake();
-    this.watch = setInterval(() => this.checkMicrophone(), 1000);
   }
 
   async keepAwake() {
@@ -594,7 +623,9 @@ class PageCall {
     if (this.hidden && now - this.lastFrame > 2000) this.missed = true;
     this.lastFrame = now;
     if (new Int16Array(buffer).some((sample) => sample > 2 || sample < -2)) this.lastSound = now;
-    if (!this.connected || this.muted) return;
+    // The page's own voice reading a reply would come back as the caller's
+    // words on the other phone.
+    if (!this.connected || this.muted || spoken.size || now < this.listensFrom) return;
     // A microphone that gives nothing sends nothing: the other phone then
     // says that the line is quiet, which the person there can't hear.
     if (now - this.lastSound > 2000 || this.socket.readyState !== WebSocket.OPEN) return;
@@ -603,7 +634,7 @@ class PageCall {
   }
 
   checkMicrophone() {
-    const silent = !this.muted && performance.now() - this.lastSound > SILENT_AFTER;
+    const silent = !this.muted && !spoken.size && performance.now() - this.lastSound > SILENT_AFTER;
     if (silent) notice(TEXT.silent);
     else if (noticeShown === TEXT.silent) notice(this.said || "");
   }
@@ -631,8 +662,16 @@ class PageCall {
     this.stream.getAudioTracks().forEach((track) => { track.enabled = !muted; });
     this.lastSound = performance.now();
     showMuted(muted);
-    $("detail").textContent = muted ? TEXT.muted : TEXT.talk;
+    this.showMicrophone();
+    $("head").setAttribute("aria-live", "assertive");
     if (noticeShown === TEXT.silent) notice(this.said || "");
+  }
+
+  showMicrophone() {
+    if (!this.connected) return;
+    // Not announced while a reply is read: a screen reader would talk over it.
+    $("head").setAttribute("aria-live", "off");
+    $("detail").textContent = this.muted ? TEXT.muted : spoken.size ? TEXT.reading : TEXT.talk;
   }
 
   hangUp() {
@@ -677,7 +716,11 @@ $("start").addEventListener("submit", (event) => {
 });
 $("hang").addEventListener("click", () => { if (call) call.hangUp(); });
 $("mute").addEventListener("click", () => { if (call) call.setMuted(!call.muted); });
-$("aloud").addEventListener("change", () => { if (!$("aloud").checked && canSpeak) speechSynthesis.cancel(); });
+$("aloud").addEventListener("change", () => {
+  if ($("aloud").checked || !canSpeak) return;
+  speechSynthesis.cancel();
+  for (const words of [...spoken.keys()]) finishedReading(words);
+});
 document.addEventListener("click", () => { if (call && call.context.state !== "running") call.context.resume().catch(() => {}); });
 document.addEventListener("visibilitychange", () => {
   if (!call) return;

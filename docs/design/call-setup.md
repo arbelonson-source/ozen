@@ -24,7 +24,7 @@ cd ~/ozen-server
 venv/bin/python home_calls.py setup
 ```
 
-Enter the server name, user name and password when asked. The password stays invisible as you type. If the company gave you a different secure port, add it after the name, as in `phone.example:5062`. The usual secure port is 5061. If sign-in fails, check the details with the company. Ozen keeps any previous settings.
+Enter the server name, user name and password when asked. The password stays invisible as you type. If the company gave you a different secure port, add it after the name, as in `phone.example:5062`. The usual secure port is 5061. If sign-in fails, check the details with the company. Ozen keeps any previous settings. After two password refusals, Ozen waits an hour before trying again. Restarting the computer does not shorten the wait. Check the user name and password before trying setup again.
 
 After a successful check, start Ozen again. For a Linux service, run `systemctl --user start ozen-server.service`. If you normally run `./run.sh`, start it that way instead. In another terminal in the same folder run
 

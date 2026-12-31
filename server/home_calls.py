@@ -18,7 +18,7 @@ from line_check import LineCheck
 
 log = logging.getLogger("ozen")
 PRIVATE = "Use the account that runs Ozen. Keep the calls folder private (700) and its files private (600)."
-REFUSED = "The phone company refused sign-in. Check the user name, password and incoming line."
+REFUSED = "The phone company refused the password, so check the user name and password."
 OFF = "The phone line is off."
 
 
@@ -55,6 +55,29 @@ def explain(error):
     return "Check the server name, port, user name and password."
 
 
+def now():
+    return time.time()
+
+
+def refusals():
+    try:
+        return json.loads(private(folder() / "refusals.json"))
+    except FileNotFoundError:
+        return []
+
+
+def quiet_seconds():
+    attempts = refusals()
+    return max(0, attempts[-1] + 3600 - now()) if len(attempts) == 2 else 0
+
+
+def record_refusal():
+    attempts = refusals()
+    if len(attempts) == 2:
+        attempts = []
+    link_status.atomic_write(folder() / "refusals.json", json.dumps(attempts + [now()]))
+
+
 class LoginRefused(Exception):
     pass
 
@@ -73,9 +96,12 @@ async def sign_in(settings, hub):
         await line.start()
         await line.login.wait()
         if line.refused:
+            record_refusal()
             raise LoginRefused
         if line.valid_until <= loop.time():
             raise ConnectionError
+        if refusals():
+            link_status.atomic_write(folder() / "refusals.json", "[]")
         return line
     except BaseException:
         await line.close()
@@ -86,6 +112,9 @@ async def setup():
     try:
         folder().mkdir(mode=0o700, exist_ok=True)
         private(folder(), directory=True)
+        if quiet_seconds():
+            print(REFUSED, "Wait until the one-hour pause ends before trying again.")
+            return False
         server = input("Phone company server (name or name:port): ").strip()
         user = input("User name: ").strip()
         with warnings.catch_warnings():
@@ -162,6 +191,12 @@ class HomeCalls:
         while True:
             try:
                 private(folder(), directory=True)
+                pause = quiet_seconds()
+                if pause:
+                    self.problem = REFUSED
+                    self.changed.set()
+                    await asyncio.sleep(pause)
+                    continue
                 settings = json.loads(private(folder() / "line.json"))
                 line = await asyncio.wait_for(sign_in(settings, self.hub), 15)
                 self.check.line = line
@@ -179,11 +214,14 @@ class HomeCalls:
                             pass
                 finally:
                     await line.close()
+                if line.refused:
+                    record_refusal()
+                    raise LoginRefused
                 self.problem = "The line disconnected. Trying again."
             except Exception as error:
                 self.problem = explain(error)
                 if isinstance(error, LoginRefused):
-                    delay = 180
+                    delay = 1
             self.check.line = None
             self.changed.set()
             await asyncio.sleep(delay)
@@ -201,12 +239,17 @@ class HomeCalls:
         while True:
             self.changed.clear()
             status = await self.check.check(self.problem)
+            if self.changed.is_set():
+                continue
             status.update(type="call_status", phones=len(self.hub.devices))
             self.hub.status = status
             for phone in self.hub.phones:
                 phone.put_text(status)
             try:
+                problem = self.problem if self.problem != OFF else ""
                 await asyncio.to_thread(self.save, status)
+                if not self.changed.is_set():
+                    self.hub.note_line(problem or "")
             except Exception:
                 log.warning("Could not update the call status on the pairing page.")
             try:

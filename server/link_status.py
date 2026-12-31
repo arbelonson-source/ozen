@@ -66,8 +66,9 @@ def read_text(folder, name, line):
 
 
 def notice_block(folder):
+    summary = "" if read_text(folder, LAST_FILE, 0) == "calls" else read_text(folder, CALL_FILE, 0)
     return (block(START, END, read_text(folder, PROBLEM_FILE, 0), "#b00020")
-            + block(CALL_START, CALL_END, read_text(folder, CALL_FILE, 0), "inherit")
+            + block(CALL_START, CALL_END, summary, "inherit")
             + block(LAST_START, LAST_END, read_text(folder, LAST_FILE, 1), "#b00020"))
 
 
