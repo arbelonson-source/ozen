@@ -828,6 +828,7 @@ public final class LiveCaptionViewModel {
     // MARK: - Alerts while the app isn't on screen
 
     public func sceneActivityChanged(isActive: Bool) {
+        if isActive { refreshMicrophoneAccess() }
         if isActive != isAppActive {
             note(isActive ? "app back on screen" : "app left the screen (phase \(pipeline.phase.isListening ? "listening" : "not listening"))")
             if !isActive { journal?.flush() }
