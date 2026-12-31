@@ -156,6 +156,9 @@ service fails, Ozen won't switch to a phone model for Amharic.
    check again when captions start. An accepted key may still have a
    spending limit or no remaining credit.
 
+**In development.** Ozen ignores invisible formatting marks when you
+paste a key. These can come along when you copy from right-to-left text.
+
 Ozen saves a separate key for each service. Switching services keeps the
 other keys. To remove one from this device, select its service and choose
 **Delete key**. To revoke the key itself, use the provider's website.

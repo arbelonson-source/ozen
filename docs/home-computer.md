@@ -41,6 +41,10 @@ A first install downloads about 1.6 GB for Turbo alone or 4.6 GB for
 both speech models. Allow extra data for Python and other software.
 The total download size varies.
 
+**In development.** Windows setup shows the estimate for the speech
+files before downloading them. It also works in folders with an
+apostrophe in the name.
+
 1. **Download [Ozen-Home-Setup.cmd](https://github.com/arbelonson-source/ozen/releases/latest/download/Ozen-Home-Setup.cmd) on the computer.**
    To send the link from the phone, open **Settings**, then **Transcription engine**
    (manoa timlul) and choose **Home computer** (ha-machshev ba-bayit).
