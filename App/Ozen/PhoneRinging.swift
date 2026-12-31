@@ -9,6 +9,7 @@ final class PhoneRinging {
         var callerText: @MainActor (IncomingCall) -> String
         var lockScreenCaptionsShow: @MainActor () -> Bool
         var newestWords: @MainActor () -> String?
+        var callRings: @MainActor () -> Void = {}
         var isInFront: @MainActor () -> Bool
         var post: @MainActor (AlertNotificationContent) -> Void
         var withdraw: @MainActor (String) -> Void
@@ -17,6 +18,7 @@ final class PhoneRinging {
     let ringer: CallRinger
     private let outside: CallWordsOutside
     private let staysAwake: any BackgroundWorkHolding
+    private let callRings: @MainActor () -> Void
 
     init(
         line: any CallLine,
@@ -36,6 +38,7 @@ final class PhoneRinging {
             words: around.newestWords, post: around.post, withdraw: around.withdraw
         ))
         self.staysAwake = staysAwake
+        callRings = around.callRings
         let next = line.onPhaseChange
         line.onPhaseChange = { [weak self] phase in
             next?(phase)
@@ -61,6 +64,7 @@ final class PhoneRinging {
         switch phase {
         case .ringing:
             staysAwake.begin { [weak self] in self?.staysAwake.end() }
+            callRings()
         case .connecting:
             break
         case .connected:

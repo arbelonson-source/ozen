@@ -62,6 +62,12 @@ public final class CallsModel {
     /// next call and not the screen being read.
     private var usesSimpleScreen = false
 
+    /// Whether the iPhone's own call screen has this call, or had its chance
+    /// to: then nothing here rings, buzzes or notifies for it.
+    @ObservationIgnored var phoneRings: @MainActor (IncomingCall) -> Bool = { $0.source == .line }
+    /// The last call that rang here.
+    @ObservationIgnored private var rangHere: String?
+
     @ObservationIgnored private let around: Surroundings
     @ObservationIgnored private var previous = CallPhase.idle
     @ObservationIgnored private var isAppActive = true
@@ -88,7 +94,7 @@ public final class CallsModel {
 
     /// The call that rings here, on Ozen's own card.
     public var ringingCall: IncomingCall? {
-        guard case .ringing(let call) = line.phase, call.source == .link else { return nil }
+        guard case .ringing(let call) = line.phase, !phoneRings(call) else { return nil }
         return call
     }
 
@@ -227,7 +233,7 @@ public final class CallsModel {
             stopRinging()
         case .ringing(let call):
             clearLast()
-            if call.source == .link { startRinging(call) }
+            if !phoneRings(call) { startRinging(call) }
         case .connecting(let call):
             clearLast()
             stopRinging()
@@ -264,7 +270,7 @@ public final class CallsModel {
         let ending = CallEnding(reason, answered: answered, hungUpBy: by)
         ended = Ended(call: call, ending: ending, at: now, seconds: seconds, wasAnswered: answered)
         if let seconds { around.note("call ended after \(Int(seconds)) s") }
-        if call.source == .link, !answered { settleNotification(call, ending, at: now) }
+        if rangHere == call.id, !answered { settleNotification(call, ending, at: now) }
         if ending.buzzes { endCue = UUID() }
         guard let wait = ending.hidesAfter(simple: usesSimpleScreen), usesSimpleScreen || !around.screenReaderRuns() else { return }
         hiding = Task { [weak self, sleep = around.sleep] in
@@ -291,6 +297,7 @@ public final class CallsModel {
     /// screen, a notification again and again without it.
     private func startRinging(_ call: IncomingCall) {
         ringing?.cancel()
+        rangHere = call.id
         ringing = Task { [weak self, sleep = around.sleep] in
             var round = 0
             while !Task.isCancelled, self?.ringOnce(call, round: round) == true {
@@ -308,6 +315,11 @@ public final class CallsModel {
             around.postNotification(CallPresentation.ringingNotice(call))
         }
         return true
+    }
+
+    /// The iPhone couldn't show the call that rings, so it rings here.
+    func ringHere() {
+        if let call = ringingCall { startRinging(call) }
     }
 
     private func stopRinging() {
