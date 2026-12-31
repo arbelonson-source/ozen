@@ -2001,11 +2001,12 @@ class CaptionSession(
             activeEngine = pipeline.activeEngineKind,
             input = pipeline.availableInputs.firstOrNull { it.uid == pipeline.selectedInputUID },
             stats = pipeline.stats,
-            segments = pipeline.segments,
+            // A caller's words and voice are never kept beside the conversation.
+            segments = pipeline.segmentsOutsideCalls,
             device = deviceState(),
             utcOffsetSeconds = utcOffsetAt(now),
             includeCaptions = settings.current.value.saveHistory,
-            held = heldLine?.let { id -> pipeline.segments.firstOrNull { it.id == id } },
+            held = heldLine?.let { id -> pipeline.segmentsOutsideCalls.firstOrNull { it.id == id } },
             conversationId = conversations.currentId,
             conversationOf = { segment ->
                 pipeline.segments.indexOfFirst { it.id == segment.id }.takeIf { it >= 0 }?.let { conversations.conversationOfLine(it) }

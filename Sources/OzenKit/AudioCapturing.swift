@@ -48,6 +48,7 @@ public protocol AudioCapturing: AnyObject {
     func startCapture() throws -> AsyncStream<[Float]>
     var roomSound: AsyncStream<[Float]>? { get }
     func startRoomCapture() throws -> AsyncStream<[Float]>
+    func startTimedCapture() throws -> AsyncStream<RecordedChunk>
     func stopCapture()
     func endSession()
     func selectInput(uid: String) throws
@@ -62,6 +63,7 @@ extension AudioCapturing {
     public var inputInUse: String? { nil }
     public var roomSound: AsyncStream<[Float]>? { nil }
     public func startRoomCapture() throws -> AsyncStream<[Float]> { try startCapture() }
+    public func startTimedCapture() throws -> AsyncStream<RecordedChunk> { RecordedChunk.untimed(try startCapture()) }
 }
 
 public extension AudioCapturing {

@@ -13,6 +13,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.AudioRouting
+import android.media.AudioTimestamp
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AudioEffect
@@ -31,6 +32,7 @@ import com.arbelonson.ozen.core.CapturedChunk
 import com.arbelonson.ozen.core.EnergyVoiceDetector
 import com.arbelonson.ozen.core.PhoneSound
 import com.arbelonson.ozen.core.PhoneSoundListening
+import com.arbelonson.ozen.core.RecordedTime
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlinx.coroutines.channels.awaitClose
@@ -148,6 +150,15 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     // [sharing] is the screen sharing a phone-sound recording hears through; null for a microphone.
     private class Source(val record: AudioRecord, val sharing: MediaProjection?) {
         val playback: Boolean get() = sharing != null
+        private val stamp = AudioTimestamp()
+        private var framesRead = 0L
+
+        /** When the first of the [count] samples just read was recorded. */
+        fun began(count: Int): Long {
+            val told = record.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS
+            val at = if (told) stamp.framePosition to stamp.nanoTime else null
+            return RecordedTime.began(System.nanoTime(), count, framesRead, RATE, at, record.bufferSizeInFrames).also { framesRead += count }
+        }
     }
 
     // A blocked read may outlive the bounded join. Its worker must never
@@ -161,6 +172,15 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     private val active = AtomicReference<Recording?>()
     private val record: AudioRecord? get() = active.get()?.source?.record
     override val capturingPlayback: Boolean get() = active.get()?.source?.playback == true
+
+    /** In a call the room is what counts: the phone's own sound waits, still shared, until it is over. */
+    override var microphoneOnly: Boolean
+        get() = phoneSound.microphoneOnly
+        set(value) {
+            if (value == phoneSound.microphoneOnly) return
+            phoneSound.microphoneOnly = value
+            if (phoneSound.active) sourceVersion++
+        }
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = inputsChanged()
@@ -180,7 +200,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     private val routingListener = AudioRouting.OnRoutingChangedListener { main.post { routingChanged() } }
 
     internal fun routingChanged() {
-        val now = if (phoneSound.active) null else routedInput(record?.routedDevice?.id, deviceIds)
+        val now = if (phoneSound.heard) null else routedInput(record?.routedDevice?.id, deviceIds)
         if (now == inputInUse) return
         inputInUse = now
         onInputsChanged?.invoke()
@@ -260,12 +280,13 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
                     if (running) main.post { routingChanged() }
                 },
                 heard = { from, buffer, read ->
+                    val began = from.began(read)
                     if (running) {
                         val chunk = FloatArray(read) { buffer[it] / 32768f }
                         inputLevel = EnergyVoiceDetector.meterLevel(EnergyVoiceDetector.rms(chunk))
                         // Its source is told here, where it is recorded: by the time a
                         // waiting chunk is read, the recording may be of something else.
-                        trySend(CapturedChunk(chunk, from.playback))
+                        trySend(CapturedChunk(chunk, from.playback, began))
                     }
                 },
                 running = { running },
@@ -403,7 +424,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
             return openFailed(generation)
         }
         try {
-            if (shared == null) selectedInputUID?.let { uid -> devices[uid]?.let { made.setPreferredDevice(it) } }
+            if (shared == null) phoneSound.microphone(selectedInputUID)?.let { uid -> devices[uid]?.let { made.setPreferredDevice(it) } }
             made.startRecording()
             made.addOnRoutingChangedListener(routingListener, main)
         } catch (error: RuntimeException) {
@@ -414,7 +435,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     }
 
     /** What a recording opened now would hear through: the sharing while the phone's sound is on, else the microphone (null). */
-    private fun wantedSharing(): MediaProjection? = projection.takeIf { phoneSound.active }
+    private fun wantedSharing(): MediaProjection? = projection.takeIf { phoneSound.heard }
 
     /**
      * A failed phone-sound open hands back to the microphone right away, with the usual
@@ -422,7 +443,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
      * open is rarely transient. Only the session that failed ([generation]) is ended.
      */
     private fun openFailed(generation: Int): Source? {
-        if (phoneSound.active) main.post { if (generation == sourceVersion) projectionEnded() }
+        if (phoneSound.heard) main.post { if (generation == sourceVersion) projectionEnded() }
         return null
     }
 

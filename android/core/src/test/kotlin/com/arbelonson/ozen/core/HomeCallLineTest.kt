@@ -23,6 +23,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+/** Heard by the microphone at this moment. */
+internal fun CallSound.sendRoom(samples: FloatArray) = sendRoom(samples, System.nanoTime())
+
 /** The home computer's end of a call line, played by a test. */
 internal class CallSocket(private val helloReply: String? = READY) : HomeServerSocket {
     private val frames = Channel<SocketFrame>(Channel.UNLIMITED)
@@ -461,6 +464,65 @@ class HomeCallLineTest {
         assertEquals(CallPhase.Ended(dana, CallEndReason.LineLost), setup.phase)
         setup.line.clearEnded()
         assertEquals(CallPhase.Idle, setup.phase)
+    }
+
+    @Test
+    fun `an answer whose line drops goes out again by itself, and the call connects`() = runTest {
+        val first = CallSocket()
+        val second = CallSocket()
+        val setup = Setup(this, first, second)
+        setup.open()
+        first.call("a", "ringing", ""","name":"Dana"""")
+        runCurrent()
+        setup.line.answer()
+        runCurrent()
+        assertEquals(listOf("answer a"), first.said)
+        first.drop()
+        runCurrent()
+        assertEquals(CallPhase.Connecting(dana), setup.phase)
+        setup.pass(1)
+        assertEquals(CallLineState.Ready, setup.state)
+        second.call("a", "ringing", ""","name":"Dana"""")
+        runCurrent()
+        assertEquals(listOf("answer a"), second.said)
+        second.call("a", "connected")
+        runCurrent()
+        assertTrue(setup.phase.isConnected)
+        assertEquals(3, setup.phases.size)
+    }
+
+    @Test
+    fun `a computer that stops saying it is there ends the call and is connected to again`() = runTest {
+        val first = CallSocket()
+        val setup = Setup(this, first, CallSocket())
+        setup.connect(first)
+        first.deliver(SocketFrame.Text("""{"type":"alive"}"""))
+        setup.pass(14)
+        first.deliver(SocketFrame.Data(ByteArray(640)))
+        setup.pass(14)
+        assertEquals(CallPhase.Connected(dana, 1_000.0), setup.phase)
+        assertFalse(first.isClosed)
+        setup.pass(1)
+        assertEquals(CallPhase.Ended(dana, CallEndReason.LineLost), setup.phase)
+        assertNull(setup.line.sound)
+        assertTrue(first.isClosed)
+        setup.pass(1)
+        assertEquals(CallLineState.Ready, setup.state)
+        assertEquals(2, setup.connector.urls.size)
+    }
+
+    @Test
+    fun `the computer hears which phone this is before anything else, and a kept answer after its ring`() = runTest {
+        val socket = CallSocket()
+        val setup = Setup(this, socket)
+        setup.line.registerDevice("abc", sandbox = false)
+        setup.line.open(IncomingCall("p", source = CallSource.Line))
+        setup.line.answer()
+        runCurrent()
+        assertEquals(listOf("device"), socket.said)
+        socket.call("p", "ringing", ""","source":"line"""")
+        runCurrent()
+        assertEquals(listOf("device", "answer p"), socket.said)
     }
 
     @Test

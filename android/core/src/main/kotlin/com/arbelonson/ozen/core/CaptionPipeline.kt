@@ -430,7 +430,13 @@ class CaptionPipeline(
      * captions stop.
      */
     private val recentAudio = RecentAudio(seconds = 30.0, sampleRate = 16_000.0)
-    val recentAudioSamples: FloatArray get() = recentAudio.samples()
+
+    /**
+     * For a marked problem's clip: never a call's sound, which is somebody
+     * else's voice in their own home.
+     */
+    val recentAudioSamples: FloatArray get() = if (recentAudioIsOfCall) FloatArray(0) else recentAudio.samples()
+    private var recentAudioIsOfCall = false
 
     /**
      * What a home computer that vanished took with it: see [prepareReplay].
@@ -1784,6 +1790,45 @@ class CaptionPipeline(
         data class PhoneCall(val began: Boolean) : CallEvent
     }
 
+    private data class CallNow(val label: String, val earlier: Set<UUID>)
+
+    // Lines of calls that are over, with what stands over them or "" when
+    // their caller gave no name.
+    private var callLines: Map<UUID, String> = emptyMap()
+
+    // The call going on: every line that wasn't there before it is its own.
+    private var callNow: CallNow? = null
+
+    internal fun callBegan(label: String) {
+        callIsOver()
+        val earlier = segments.mapTo(HashSet()) { it.id }
+        callLines = callLines.filterKeys { it in earlier }
+        callNow = CallNow(label, earlier)
+    }
+
+    /** After the call's last line. Its sound is forgotten however it ended. */
+    internal fun callIsOver() {
+        val call = callNow ?: return
+        callLines = callLines + segments.filter { it.id !in call.earlier }.associate { it.id to call.label }
+        callNow = null
+        if (recentAudioIsOfCall) recentAudio.clear()
+        recentAudioIsOfCall = false
+    }
+
+    private fun caller(id: UUID, lines: Map<UUID, String>, call: CallNow?): String? =
+        lines[id] ?: call?.takeIf { id !in it.earlier }?.label
+
+    /** Said in a call, by the caller: it stays out of whatever is sent or kept beside the conversation itself. */
+    fun isOfCall(segment: TranscriptSegment): Boolean = caller(segment.id, callLines, callNow) != null
+
+    val segmentsOutsideCalls: List<TranscriptSegment> get() = segments.filterNot(::isOfCall)
+
+    /** The microphone is dead while captions hear a caller and go on; see [CallAudioSwitch]. */
+    internal fun roomWentSilent() {
+        statsData.audioStalls += 1
+        logEvent(PipelineEvent.Kind.MicrophoneStalled)
+    }
+
     internal var onCallEvent: ((CallEvent) -> Unit)? = null
     internal val isInPhoneCall: Boolean get() = systemInterrupted
 
@@ -2871,10 +2916,19 @@ class CaptionPipeline(
         return if (stopCount == stops) startCaptureOrNull() else null
     }
 
-    private fun audioFanOut(source: Flow<CapturedChunk>, run: UUID) = FlowAudioFanOut(
+    private fun audioFanOut(source: Flow<CapturedChunk>, run: UUID): FlowAudioFanOut {
+        val room = audio.roomSound
+        if (room == null && recentAudioIsOfCall) recentAudio.clear()
+        recentAudioIsOfCall = room != null
+        val fan = fanOut(source, room, run)
+        if (room != null && soundDetector == null) scope.launch { fan.outputs[2].collect {} }
+        return fan
+    }
+
+    private fun fanOut(source: Flow<CapturedChunk>, room: Flow<FloatArray>?, run: UUID) = FlowAudioFanOut(
         source,
         scope,
-        count = if (soundDetector == null) 2 else 3,
+        count = if (soundDetector == null && room == null) 2 else 3,
         onGlitch = { if (runID == run) statsData.glitchedAudioChunks += 1 },
         onFailure = { error ->
             if (runID == run) fail(PipelineFailure.Kind.AudioSessionFailed, describe(error))
@@ -2885,12 +2939,9 @@ class CaptionPipeline(
         // was never kept at all when the session ended first.
         onChunk = { chunk -> if (runID == run) recentAudio.append(chunk) },
         // In a call the source is the caller. The sound detector stays on
-        // the room, and so does the check that the microphone still delivers.
-        room = if (soundDetector == null) null else audio.roomSound,
-        onRoomChunk = { if (runID == run) roomChunks += 1 },
+        // the room.
+        room = room,
     )
-
-    private var roomChunks = 0
 
     private fun abandon(fan: FlowAudioFanOut?) {
         fan?.cancel()
@@ -2982,19 +3033,16 @@ class CaptionPipeline(
     fun hasVoice(of: TranscriptSegment): Boolean = of.speakerClusterID?.let { clusterer.cluster(it) } != null
 
     fun displayName(forSegment: TranscriptSegment): String =
-        callerLines[forSegment.id] ?: clusterer.displayName(forSegment.speakerClusterID)
-
-    /**
-     * Lines of a call and the name its caller typed, which is all that is
-     * known of them: the voices saved on this phone don't name a caller.
-     */
-    internal var callerLines: Map<UUID, String> = emptyMap()
+        // What the caller typed is all that is known of them: the voices
+        // saved on this phone don't name a caller.
+        caller(forSegment.id, callLines, callNow).orEmpty().ifEmpty { clusterer.displayName(forSegment.speakerClusterID) }
 
     /** [displayName] as the voices are named now, for a save made on another thread (see [EmbeddingClusterer.displayNames]). */
     fun speakerNames(): (TranscriptSegment) -> String {
         val names = clusterer.displayNames()
-        val callers = callerLines
-        return { callers[it.id] ?: names(it.speakerClusterID) }
+        val lines = callLines
+        val call = callNow
+        return { caller(it.id, lines, call).orEmpty().ifEmpty { names(it.speakerClusterID) } }
     }
 
     /**
@@ -4352,8 +4400,11 @@ class CaptionPipeline(
      */
     private fun checkAudioIsArriving(elapsedTicks: Int = 1) {
         if (!phase.isListening && !(connectionPendingRun != null && connectionPendingRun == runID)) return
+        // In a call these are the caller's chunks. The microphone is
+        // [CallAudioSwitch]'s to watch then, and no reason to stop captions.
+        if (fanOut?.hearsRoomApart == true) return
         val stalled = audioWatchdog.tick(
-            if (fanOut?.hearsRoomApart == true) roomChunks else statsData.audioChunksReceived,
+            statsData.audioChunksReceived,
             systemInterrupted,
             elapsedTicks,
         )
@@ -5674,6 +5725,9 @@ class CaptionPipeline(
             soundPolicy.preferences = settings.soundAlerts
         }
         if (isRecordingVoice || soundDetector == null || !soundPolicy.preferences.isEnabled) return
+        // Captions end here as much as with a pause, and a call must not go
+        // on without them, with the microphone still open to the caller.
+        if (!broughtBack) onCallEvent?.invoke(CallEvent.CaptionsEnded)
         if (systemInterrupted) {
             soundsOnlyAskedDuringCall = true
             soundsOnlyAskedBack = broughtBack

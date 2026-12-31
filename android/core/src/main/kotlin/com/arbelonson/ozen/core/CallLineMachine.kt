@@ -12,12 +12,15 @@ package com.arbelonson.ozen.core
  *
  * A call a push announced is [expected] until the computer itself says it
  * rings. Until then an answer is kept, not sent, and a connection that
- * fails doesn't end the call.
+ * fails doesn't end the call. So is an answered call whose connection
+ * dropped before the computer confirmed it: the person has said yes, and
+ * need not say it again.
  */
 internal class CallLineMachine {
     var phase: CallPhase = CallPhase.Idle
         private set(value) {
             if (field == value) return
+            if (!value.isBusy || value.call?.id != field.call?.id) secondsWithoutLife = null
             field = value
             seconds = 0
             silentSeconds = 0
@@ -38,6 +41,12 @@ internal class CallLineMachine {
     // Since the line came up for an expected call; null while it is down.
     private var secondsWithoutWord: Int? = null
 
+    // Since the computer's last sign of life in this call: its word, or the
+    // caller's sound. Null until it has said so once, because an older
+    // computer never does.
+    private var secondsWithoutLife: Int? = null
+    private var lineDied = false
+
     // Calls that are over here, the latest few. A phone that connects again
     // while the others still ring is told of the call again, and must not
     // ring for what was already declined on it.
@@ -45,11 +54,14 @@ internal class CallLineMachine {
 
     val isQuiet: Boolean get() = phase.isConnected && silentSeconds >= QUIET_AFTER
 
-    fun announced(call: IncomingCall) {
+    fun announced(call: IncomingCall, mayRing: Boolean) {
         if (phase.isBusy || phase.call?.id == call.id) return
         val before = over.lastOrNull { it.first == call.id }
         if (before != null) {
             phase = CallPhase.Ended(call, before.second)
+        } else if (!mayRing) {
+            // The computer hears of it when it says that this call rings.
+            end(call, CallEndReason.Declined)
         } else {
             phase = CallPhase.Ringing(call)
             expected = true
@@ -70,6 +82,7 @@ internal class CallLineMachine {
         val now = phase
         when (message) {
             is CallMessage.Ready, is CallMessage.Refused, is CallMessage.Link -> Unit
+            CallMessage.Alive -> if (now.isBusy) secondsWithoutLife = 0
             is CallMessage.Ringing -> return rings(message.call, mayRing)
             is CallMessage.Connected ->
                 if (now is CallPhase.Connecting && now.call.id == message.id && !expected) phase = CallPhase.Connected(now.call, at)
@@ -119,17 +132,19 @@ internal class CallLineMachine {
      * when nothing will try again.
      */
     fun lineLost(forGood: Boolean = false) {
+        secondsWithoutLife = null
         val now = phase
         val call = now.call?.takeIf { now.isBusy } ?: return
-        if (expected && !forGood) {
-            secondsWithoutWord = null
-        } else if (now is CallPhase.Ringing) {
-            // It may ring again once the line is back, so it isn't over.
-            expected = false
-            phase = CallPhase.Ended(call, CallEndReason.LineLost)
-        } else {
-            end(call, CallEndReason.LineLost)
-        }
+        if (now.isConnected) return end(call, CallEndReason.LineLost)
+        if (now is CallPhase.Connecting && !forGood) expected = true
+        if (expected && !forGood) secondsWithoutWord = null else unconfirmed(call)
+    }
+
+    // Never connected, and nobody here turned it away: it isn't over, and
+    // rings again if the computer says so once the line is back.
+    private fun unconfirmed(call: IncomingCall) {
+        expected = false
+        phase = CallPhase.Ended(call, CallEndReason.LineLost)
     }
 
     fun clearEnded() {
@@ -138,6 +153,7 @@ internal class CallLineMachine {
 
     fun soundArrived() {
         silentSeconds = 0
+        if (secondsWithoutLife != null) secondsWithoutLife = 0
     }
 
     fun secondPassed(): List<String> {
@@ -145,6 +161,12 @@ internal class CallLineMachine {
         val call = now.call?.takeIf { now.isBusy } ?: return emptyList()
         seconds += 1
         silentSeconds += 1
+        secondsWithoutLife = secondsWithoutLife?.plus(1)
+        if ((secondsWithoutLife ?: 0) >= LONGEST_WITHOUT_LIFE) {
+            lineDied = true
+            lineLost()
+            return emptyList()
+        }
         val waited = secondsWithoutWord
         if (expected && waited != null) {
             secondsWithoutWord = waited + 1
@@ -156,11 +178,14 @@ internal class CallLineMachine {
         if (now is CallPhase.Ringing && seconds >= LONGEST_RING) {
             end(call, CallEndReason.NoAnswer)
         } else if (now is CallPhase.Connecting && seconds >= LONGEST_ANSWER) {
-            end(call, CallEndReason.LineLost)
+            unconfirmed(call)
             return listOf(CallMessage.hangUp(call.id))
         }
         return emptyList()
     }
+
+    /** The computer went silent, once: its connection is of no use any more. */
+    fun takeLineDied(): Boolean = lineDied.also { lineDied = false }
 
     fun takeChanges(): List<CallPhase> = changes.toList().also { changes.clear() }
 
@@ -180,5 +205,8 @@ internal class CallLineMachine {
         /** The computer speaks of a ringing call right after `ready`. */
         const val LONGEST_SILENCE_ABOUT_CALL = 3
         const val QUIET_AFTER = 5
+
+        /** The computer says every 5 s that it is there. */
+        const val LONGEST_WITHOUT_LIFE = 15
     }
 }
