@@ -104,7 +104,7 @@ struct SettingsView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.caption)
+        .font(.footnote)
         .foregroundStyle(.secondary)
         .accessibilityHidden(true)
     }
@@ -123,7 +123,7 @@ struct SettingsView: View {
     @ViewBuilder
     private var busyIndicator: some View {
         if reduceMotion {
-            Image(systemName: "hourglass")
+            Text(tr("רק רגע", "Just a moment"))
         } else {
             ProgressView()
         }
@@ -236,6 +236,8 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(tr("סגירה", "Close"), action: close)
+                        .buttonStyle(OzenButtonStyle())
+                        .fixedSize()
                         .keyboardShortcut(.cancelAction)
                 }
             }
@@ -378,7 +380,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(engineName(kind))
                         Text(Self.engineSummary(kind, spokenLanguage: viewModel.settings.spokenLanguage))
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                     .tag(kind)
@@ -436,10 +438,9 @@ struct SettingsView: View {
                         if await viewModel.acceptBetterModelOffer() { pendingBetterModel = recommended }
                     }
                 } label: {
-                    Label(viewModel.settings.spokenLanguage == .hebrew
+                    Text(viewModel.settings.spokenLanguage == .hebrew
                           ? tr("המודל הזה טועה בהרבה מילים בעברית. הקישו כדי לעבור למודל ״\u{2068}%1\u{2069}״, %2", "This model gets many Hebrew words wrong. Tap to switch to %1, %2", args: ["\(recommended.displayName)", "\(recommended.sizeLabel)"])
-                          : tr("המודל הזה אומן לעברית בלבד. הקישו כדי לעבור למודל ״\u{2068}%1\u{2069}״, %2", "This model was trained for Hebrew only. Tap to switch to %1, %2", args: ["\(recommended.displayName)", "\(recommended.sizeLabel)"]),
-                          systemImage: "sparkles")
+                          : tr("המודל הזה אומן לעברית בלבד. הקישו כדי לעבור למודל ״\u{2068}%1\u{2069}״, %2", "This model was trained for Hebrew only. Tap to switch to %1, %2", args: ["\(recommended.displayName)", "\(recommended.sizeLabel)"]))
                 }
                 .accessibilityIdentifier("switchToRecommendedModel")
             }
@@ -802,7 +803,7 @@ struct SettingsView: View {
                     .accessibilityIdentifier("homeServerBeamSlider")
                 sliderEnds(tr("מהיר יותר", "Faster"), tr("מדויק יותר", "More accurate"))
                 Text(tr("ההבדל בזמן ההמתנה קטן מאוד, חלקיק שנייה. עדיף להשאיר על 5, אלא אם אתם יודעים מה אתם עושים.", "The difference in waiting time is very small, a fraction of a second. Leave it at 5 unless you know what you’re doing."))
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
                 if Int(viewModel.homeServerBeam) != AppSettings.default.homeServerBeam {
                     Button(tr("חזרה להגדרה הרגילה", "Back to the usual setting")) {
@@ -1229,7 +1230,7 @@ struct SettingsView: View {
             // ten-letter Hebrew word, and it broke before its last letter
             // beside the switch at the largest sizes on a 375-point phone.
             Toggle(tr("הסתרת הכפתורים בזמן ההאזנה", "Hide the buttons while captions are running"), isOn: $viewModel.display.autoHideControls)
-            Toggle(tr("סימן שאלה ליד שורות שהמנוע לא בטוח בהן, ונקודות מתחת למילים שבספק", "Question mark next to lines the engine isn’t sure about, and dots under the doubtful words"), isOn: $viewModel.display.markUncertainLines)
+            Toggle(tr("״לא ברור״ ליד שורות שהמנוע לא בטוח בהן, ונקודות מתחת למילים שבספק", "“Unclear” next to lines the engine isn’t sure about, and dots under the doubtful words"), isOn: $viewModel.display.markUncertainLines)
             if viewModel.display.markUncertainLines, viewModel.settings.engine == .cloud {
                 Text(tr("התמלול בענן לא מדווח כמה הוא בטוח, ולכן כשמשתמשים בו, שום דבר לא מסומן.", "Cloud transcription doesn’t report how sure it is, so with it nothing is marked."))
                     .font(.footnote)
@@ -1241,7 +1242,7 @@ struct SettingsView: View {
             }
             Toggle(tr("VoiceOver מקריא שורות חדשות", "VoiceOver reads new lines aloud"), isOn: $viewModel.display.announceNewLines)
         } footer: {
-            Text(tr("סימן שאלה ליד שורה אומר שייתכן שהיא לא נשמעה נכון. מספרים כמו שעה, כמות כדורים או מספר טלפון מודגשים בצבע אחר, כדי שלא יתפספסו. הקשה על סימן השאלה, או לחיצה ארוכה על כל שורה, מאפשרת לבקש שיחזרו עליה. כש־VoiceOver פועל, כל שורה שהסתיימה מוקראת או נשלחת לצג ברייל מעצמה. אחרי רבע שעה בלי דיבור המסך ננעל כרגיל, והכתוביות וההתראות ממשיכות. כשהכתוביות פועלות לבד, הכפתורים שבתחתית נעלמים אחרי כמה שניות כדי לא להסתיר את השורה החדשה; נגיעה במסך מחזירה אותם. השורות האחרונות מופיעות גם במסך הנעילה, בלי לפתוח את הנעילה, ולכן כל מי שמסתכל בטלפון יכול לקרוא אותן.", "A question mark next to a line means it may not have been heard correctly. Numbers like the time, a pill count, or a phone number are highlighted in another color so they aren’t missed. Tap the question mark, or press and hold any line, to ask for it to be repeated. When VoiceOver is on, every finished line is read aloud or sent to a braille display on its own. After a quarter hour without speech the screen locks as usual, and captions and alerts keep going. While captions are running on their own, the buttons at the bottom drop away after a few seconds so they don’t hide the new line; touching the screen brings them back. The last lines also appear on the lock screen without unlocking the phone; anyone looking at the phone can read them."))
+            Text(tr("״לא ברור״ ליד שורה אומר שייתכן שהיא לא נשמעה נכון. מספרים כמו שעה, כמות כדורים או מספר טלפון מודגשים, כדי שלא יתפספסו. הקשה על ״לא ברור״, או לחיצה ארוכה על כל שורה, מאפשרת לבקש שיחזרו עליה. כש־VoiceOver פועל, כל שורה שהסתיימה מוקראת או נשלחת לצג ברייל מעצמה. אחרי רבע שעה בלי דיבור המסך ננעל כרגיל, והכתוביות וההתראות ממשיכות. כשהכתוביות פועלות לבד, הכפתורים שבתחתית נעלמים אחרי כמה שניות כדי לא להסתיר את השורה החדשה; נגיעה במסך מחזירה אותם. השורות האחרונות מופיעות גם במסך הנעילה, בלי לפתוח את הנעילה, ולכן כל מי שמסתכל בטלפון יכול לקרוא אותן.", "“Unclear” means a line may not have been heard correctly. Numbers like the time, a pill count, or a phone number are in bold so they aren’t missed. Tap “Unclear”, or press and hold any line, to ask for it to be repeated. When VoiceOver is on, every finished line is read aloud or sent to a braille display on its own. After a quarter hour without speech the screen locks as usual, and captions and alerts keep going. While captions are running on their own, the buttons at the bottom drop away after a few seconds so they don’t hide the new line; touching the screen brings them back. The last lines also appear on the lock screen without unlocking the phone; anyone looking at the phone can read them."))
         }
         .task(id: scenePhase) {
             // Again on coming back from the Settings app, as for notifications.
@@ -1555,14 +1556,14 @@ struct SettingsView: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Image(systemName: "pencil")
+                    Text(tr("עריכה", "Edit"))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OzenButtonStyle())
             .foregroundStyle(.primary)
             .accessibilityHint(tr("הקישו כדי לשנות את השם", "Tap to change the name"))
 
@@ -1928,11 +1929,8 @@ struct CaptionSizeControl: View {
                 step: 2
             ) {
                 Text(tr("גודל טקסט", "Text size"))
-            } minimumValueLabel: {
-                Image(systemName: "textformat.size.smaller")
-            } maximumValueLabel: {
-                Image(systemName: "textformat.size.larger")
             }
+            .tint(.primary)
             .accessibilityValue(SliderSpeech.textSize(viewModel.display.fontSize, in: Localization.language))
             .accessibilityHint(SliderSpeech.textSizeHint(in: Localization.language))
             .accessibilityIdentifier(identifier)
@@ -1953,22 +1951,15 @@ struct CaptionSizeControl: View {
                 emphasizingNumbers: viewModel.display.emphasizeNumbers,
                 languageCode: Localization.language.speechVoiceCode,
                 size: viewModel.display.fontSize,
-                numberColor: previewTheme.numberText,
-                boxingNumbers: previewTheme.boxesNumbers
+                numberColor: nil
             )
                 .font(.system(size: viewModel.display.fontSize, weight: viewModel.display.boldText ? .bold : .medium))
-                .boxingNumbers(previewTheme.boxesNumbers, color: previewTheme.numberText, fontSize: viewModel.display.fontSize)
                 .multilineTextAlignment(.leading)
                 .lineSpacing(viewModel.display.fontSize * 0.15)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .background(previewTheme.background, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.75 : 0.22))
-                        .allowsHitTesting(false)
-                }
                 .foregroundStyle(previewTheme.text)
         }
     }

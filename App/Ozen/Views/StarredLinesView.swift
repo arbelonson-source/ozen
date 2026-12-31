@@ -82,7 +82,7 @@ struct StarredLinesView: View {
                     ProgressView(waiting)
                 }
             } else if content.sections.isEmpty {
-                ContentUnavailableView(tr("אין שורות מסומנות", "No starred lines"), systemImage: "star", description: Text(tr("לחיצה ארוכה על שורה בזמן השיחה מסמנת אותה כחשובה.", "Press and hold a line during the conversation to mark it as important.")))
+                ContentUnavailableView { Text(tr("אין שורות מסומנות", "No starred lines")) } description: { Text(tr("לחיצה ארוכה על שורה בזמן השיחה מסמנת אותה כחשובה.", "Press and hold a line during the conversation to mark it as important.")) }
             } else {
                 List {
                     ForEach(content.sections) { section in

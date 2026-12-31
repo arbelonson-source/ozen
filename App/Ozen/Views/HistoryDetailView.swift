@@ -161,7 +161,7 @@ struct HistoryDetailView: View {
             List {
                 if record.cutShort {
                     Section {
-                        Label(TranscriptSessionRecord.cutShortNote, systemImage: "exclamationmark.triangle")
+                        Text(TranscriptSessionRecord.cutShortNote)
                             .accessibilityElement(children: .combine)
                     }
                 }
@@ -263,7 +263,7 @@ struct HistoryDetailView: View {
         Button {
             fixingLine = segment
         } label: {
-            Label(tr("תיקון מילה", "Fix a word"), systemImage: "character.cursor.ibeam")
+            Text(tr("תיקון מילה", "Fix a word"))
         }
     }
 
@@ -276,9 +276,9 @@ struct HistoryDetailView: View {
             refreshAfterChange()
         } label: {
             if segment.isStarred {
-                Label(tr("הסרת הסימון", "Remove the star"), systemImage: "star.slash")
+                Text(tr("הסרת הסימון", "Remove the star"))
             } else {
-                Label(tr("סימון כחשובה", "Mark as important"), systemImage: "star")
+                Text(tr("סימון כחשובה", "Mark as important"))
             }
         }
     }
@@ -310,7 +310,7 @@ struct HistoryDetailView: View {
         Button {
             PrivateClipboard.copy(CaptionLayout.copiedText(text))
         } label: {
-            Label(tr("העתקה", "Copy"), systemImage: "doc.on.doc")
+            Text(tr("העתקה", "Copy"))
         }
     }
 
@@ -335,28 +335,8 @@ struct HistoryDetailView: View {
         if backwards { previousSteps += 1 } else { nextSteps += 1 }
     }
 
-    @ViewBuilder
-    private func stepSymbol(_ name: String, taps: Int) -> some View {
-        if reduceMotion {
-            Image(systemName: name)
-        } else {
-            Image(systemName: name)
-                .symbolEffect(.bounce, value: taps)
-        }
-    }
-
     private func nextMatchLabel(_ text: String) -> some View {
-        HStack(spacing: 8) {
-            if matches.count == 1 {
-                stepSymbol("star.fill", taps: nextSteps)
-            } else if !isSearch {
-                Image(systemName: "star.fill")
-            }
-            Text(text)
-                .contentTransition(reduceMotion ? .identity : .numericText(value: Double(currentMatch + 1)))
-                .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.10), value: scrollRequest)
-            if matches.count > 1 { stepSymbol("chevron.down", taps: nextSteps) }
-        }
+        Text(text).fixedSize(horizontal: true, vertical: false)
     }
 
     private var nextMatchButton: some View {
@@ -370,7 +350,7 @@ struct HistoryDetailView: View {
             ViewThatFits(in: .horizontal) {
                 nextMatchLabel(title)
                 nextMatchLabel(count)
-                stepSymbol(matches.count > 1 ? "chevron.down" : "star.fill", taps: nextSteps)
+                Text(tr("הבא", "Next"))
             }
             .monospacedDigit()
             .lineLimit(1)
@@ -388,7 +368,7 @@ struct HistoryDetailView: View {
                     Button {
                         step(backwards: true)
                     } label: {
-                        stepSymbol("chevron.up", taps: previousSteps)
+                        Text(tr("הקודם", "Previous"))
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -405,14 +385,15 @@ struct HistoryDetailView: View {
                     subject: Text(tr("שיחה מתוך אוזן", "Conversation from Ozen")),
                     message: Text(Date(timeIntervalSince1970: record.startedAt).formatted(inAppLanguage: .abbreviated, time: .shortened, utcOffsetSeconds: record.utcOffsetSeconds))
                 ) {
-                    Label(tr("שיתוף", "Share"), systemImage: "square.and.arrow.up")
+                    Text(tr("שיתוף", "Share"))
                 }
+                .buttonStyle(OzenButtonStyle())
                 .disabled(exportedText == nil)
             }
             ToolbarItem(placement: .secondaryAction) {
                 if let subtitlesURL {
                     ShareLink(item: subtitlesURL) {
-                        Label(tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"), systemImage: "captions.bubble")
+                        Text(tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"))
                     }
                 }
             }
@@ -421,14 +402,14 @@ struct HistoryDetailView: View {
                     newTitle = record.title ?? ""
                     renaming = true
                 } label: {
-                    Label(tr("מתן שם לשיחה", "Name this conversation"), systemImage: "pencil")
+                    Text(tr("מתן שם לשיחה", "Name this conversation"))
                 }
             }
             ToolbarItem(placement: .secondaryAction) {
                 Button(role: .destructive) {
                     confirmingDelete = true
                 } label: {
-                    Label(tr("מחיקה", "Delete"), systemImage: "trash")
+                    Text(tr("מחיקה", "Delete"))
                 }
             }
         }
@@ -451,7 +432,7 @@ struct HistoryDetailView: View {
         Group {
             if cantRead {
                 ContentUnavailableView {
-                    Label(tr("אי אפשר לקרוא את השיחה כרגע", "The conversation can’t be read just now"), systemImage: "clock.arrow.circlepath")
+                    Text(tr("אי אפשר לקרוא את השיחה כרגע", "The conversation can’t be read just now"))
                 } description: {
                     Text(tr("השיחה עדיין שמורה בטלפון. מנסים שוב בעוד כמה שניות.", "It’s still saved on the phone. Trying again in a few seconds."))
                 } actions: {
@@ -463,7 +444,7 @@ struct HistoryDetailView: View {
             } else if let record {
                 transcriptList(record)
             } else {
-                ContentUnavailableView(tr("השיחה לא נמצאה", "Conversation not found"), systemImage: "questionmark.folder")
+                ContentUnavailableView { Text(tr("השיחה לא נמצאה", "Conversation not found")) }
             }
         }
         .navigationTitle(record?.title ?? tr("שיחה", "Conversation"))
@@ -477,6 +458,7 @@ struct HistoryDetailView: View {
             arrivalTask?.cancel()
             arrivedLineID = nil
         }
+        .tint(.primary)
         .toolbar { toolbarContent }
         .onChange(of: waitHasFocus) { wasOnTheWait, isOnTheWait in
             focusMoves.count = HistoryOpening.personMovesWhileLoading(after: focusMoves.count, stillLoading: !hasLoaded, wasOnTheWait: wasOnTheWait, isOnTheWait: isOnTheWait)
@@ -755,6 +737,7 @@ struct HistoryDetailView: View {
 }
 
 private struct SavedLineHighlight: View {
+    @Environment(\.ozenDisplay) private var displayPreferences
     @Environment(\.colorScheme) private var colorScheme
     let isSelected: Bool
     let showsField: Bool
@@ -762,7 +745,7 @@ private struct SavedLineHighlight: View {
     var body: some View {
         Color(uiColor: .secondarySystemGroupedBackground)
             .overlay {
-                if showsField { Color(rgb: CaptionColors.highlightField(onDark: colorScheme == .dark)) }
+                if showsField { Color.primary.opacity(0.12) }
             }
             .overlay(alignment: .leading) {
                 if isSelected {
@@ -780,9 +763,9 @@ private struct SavedLineHighlight: View {
 /// Keep the words in one column in the transcript and both jump lists.
 /// Only the short details above them compete for a place on the same line.
 struct SavedLineContent: View {
+    @Environment(\.ozenDisplay) private var displayPreferences
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var starPulse = false
     let segment: SavedSegment
     let slots: SpeakerColorSlots
     let time: String?
@@ -831,22 +814,17 @@ struct SavedLineContent: View {
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
         .environment(\.layoutDirection, CaptionLayout.readsRightToLeft(segment.text, languageCode: languageCode) ? .rightToLeft : .leftToRight)
-        .onChange(of: segment.isStarred) { _, starred in
-            if starred && !reduceMotion { starPulse.toggle() }
-        }
     }
 
     @ViewBuilder private var details: some View {
         if segment.isStarred || isUncertain {
             HStack(spacing: 6) {
                 if segment.isStarred {
-                    Image(systemName: "star.fill")
-                        .foregroundStyle(Color.yellow.readable(on: colorScheme))
-                        .symbolEffect(.bounce, value: starPulse)
+                    Text(tr("מסומן", "Starred")).fontWeight(.semibold)
                 }
                 if isUncertain {
-                    Image(systemName: "questionmark.circle")
-                        .foregroundStyle(.secondary)
+                    Text(tr("לא ברור", "Unclear"))
+                        .foregroundStyle(OzenPalette.secondary)
                 }
             }
             .accessibilityHidden(true)
@@ -859,7 +837,7 @@ struct SavedLineContent: View {
         if showsSpeaker, let name = segment.speakerName {
             Text(name)
                 .fontWeight(.semibold)
-                .foregroundStyle(SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: name, slots: slots, on: colorScheme))
+                .foregroundStyle(displayPreferences.colorEachSpeaker ? SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: name, slots: slots, on: colorScheme) : OzenPalette.secondary)
         }
     }
 }
@@ -896,6 +874,7 @@ struct NumberLineLabel: View {
 
 /// Who said how much, at the top of a saved conversation.
 private struct ConversationSummarySection: View {
+    @Environment(\.ozenDisplay) private var displayPreferences
     @Environment(\.colorScheme) private var colorScheme
     let stats: ConversationStats
     let slots: SpeakerColorSlots
@@ -925,7 +904,7 @@ private struct ConversationSummarySection: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     ProgressView(value: stats.wordFraction(of: speaker))
-                        .tint(SpeakerColor.color(forClusterID: speaker.clusterID, speakerName: speaker.name, slots: slots, on: colorScheme))
+                        .tint(displayPreferences.colorEachSpeaker ? SpeakerColor.color(forClusterID: speaker.clusterID, speakerName: speaker.name, slots: slots, on: colorScheme) : OzenPalette.secondary)
                         .accessibilityHidden(true)
                 }
                 .accessibilityElement(children: .combine)

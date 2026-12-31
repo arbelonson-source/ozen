@@ -162,7 +162,7 @@ struct MicPickerView: View {
             } label: {
                 InputRow(input: input, isSelected: isSelected)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OzenButtonStyle())
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
 
@@ -195,12 +195,6 @@ struct MicPickerView: View {
 
     private func tip(_ title: String, symbol: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            if !dynamicTypeSize.isAccessibilitySize {
-                Image(systemName: symbol)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28)
-                    .accessibilityHidden(true)
-            }
             Text(title)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -259,10 +253,6 @@ private struct InputRow: View {
                 }
             } else {
                 HStack(spacing: 12) {
-                    Image(systemName: MicPickerView.icon(for: input.portType))
-                        .font(.title3)
-                        .frame(width: 28)
-                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         name
                         type
@@ -291,13 +281,8 @@ private struct InputRow: View {
     }
 
     private var selection: some View {
-        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-            .foregroundStyle(isSelected ? AnyShapeStyle(ReadableColor.readable(.green)) : AnyShapeStyle(.secondary))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
-            .font(.title2)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .fixedSize()
+        Text(isSelected ? tr("נבחר", "Selected") : "")
+            .font(.subheadline.weight(.semibold))
             .accessibilityHidden(true)
     }
 }

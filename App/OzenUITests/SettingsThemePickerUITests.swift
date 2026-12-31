@@ -18,8 +18,11 @@ extension OzenScreenshotUITests {
             XCTAssertEqual(dark.label, firstName)
             XCTAssertTrue(dark.isSelected)
             XCTAssertFalse(yellow.isSelected)
-            XCTAssertLessThan(abs(dark.frame.midY - yellow.frame.midY), 2)
-            if variant == "english" {
+            if abs(dark.frame.midY - yellow.frame.midY) >= 2 {
+                XCTAssertLessThanOrEqual(dark.frame.maxY, yellow.frame.minY)
+                XCTAssertEqual(dark.frame.minX, yellow.frame.minX, accuracy: 1)
+                XCTAssertEqual(dark.frame.maxX, yellow.frame.maxX, accuracy: 1)
+            } else if variant == "english" {
                 XCTAssertLessThanOrEqual(dark.frame.maxX, yellow.frame.minX)
             } else {
                 XCTAssertLessThanOrEqual(yellow.frame.maxX, dark.frame.minX)
@@ -39,10 +42,13 @@ extension OzenScreenshotUITests {
                     from.press(forDuration: 0, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
                 }
                 XCTAssertTrue(choice.isHittable)
+                let originalFrame = choice.frame
                 choice.tap()
                 let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: choice)
                 XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
                 XCTAssertEqual(dark.isSelected, theme == "dark")
+                XCTAssertEqual(choice.frame.height, originalFrame.height, accuracy: 1)
+                XCTAssertEqual(choice.frame.width, originalFrame.width, accuracy: 1)
                 let url = URL(fileURLWithPath: "/tmp/ozen-screenshots/\(variant)-theme-\(theme).png")
                 try app.screenshot().pngRepresentation.write(to: url)
             }
