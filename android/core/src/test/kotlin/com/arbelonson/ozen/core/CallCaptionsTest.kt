@@ -6,6 +6,7 @@ import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
@@ -15,6 +16,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -34,6 +36,9 @@ private class BeatDetector : SoundEventDetecting {
         }
     }
 }
+
+/** [Reading] is how a real phone's recorder fails: it says so only once it is read. */
+enum class BrokenMicrophone { Start, Reading, Session, SessionBeforeAnyInputWasFound }
 
 /** The captions, the microphone and a call line, put together as the app does, with no screen. */
 private class World(
@@ -74,6 +79,25 @@ private class World(
         line.ring(name, source = source)
         line.answer()
         assertTrue(line.phase.value.isConnected)
+    }
+
+    fun breakMicrophone(how: BrokenMicrophone) {
+        when (how) {
+            BrokenMicrophone.Start -> microphone.startError = TestError()
+            BrokenMicrophone.Reading -> microphone.captureFlow = { flow { throw TestError() } }
+            BrokenMicrophone.Session -> microphone.prepareError = TestError()
+            BrokenMicrophone.SessionBeforeAnyInputWasFound -> {
+                microphone.prepareError = TestError()
+                microphone.availableInputs = emptyList()
+            }
+        }
+    }
+
+    fun repairMicrophone() {
+        microphone.startError = null
+        microphone.captureFlow = null
+        microphone.prepareError = null
+        microphone.availableInputs = FakeAudioCapturer().availableInputs
     }
 
     fun pass(seconds: Double) {
@@ -362,7 +386,7 @@ class CallCaptionsTest {
         val world = World(this)
         world.microphone.prepareError = TestError()
         world.call()
-        world.soon("captions fail") { world.pipeline.phase.failure != null }
+        listening(world, 1)
         world.pass(1.5)
         assertFalse(world.calls.roomIsSilent.value || world.calls.microphoneIsOn.value)
         world.pass(1.5)
@@ -374,6 +398,108 @@ class CallCaptionsTest {
         world.room(0.75f)
         world.soon("the person at the caller's") { 0.75f in world.line.toCaller }
         assertTrue(world.calls.microphoneIsOn.value)
+    }
+
+    @Test
+    fun `a microphone that cannot open at the start costs none of the caller's words`() = runTest {
+        for (broken in BrokenMicrophone.entries) {
+            val world = World(this)
+            world.breakMicrophone(broken)
+            world.call()
+            listening(world, 1)
+            world.caller(0.5f)
+            assertTrue(0.5f in world.hears, "$broken")
+            world.say(UUID.randomUUID(), "hello")
+            assertEquals(listOf("hello"), world.pipeline.segments.map { it.text }, "$broken")
+            assertFalse(world.calls.microphoneIsOn.value || world.audio.isCapturing.value, "$broken")
+            world.pass(3.5)
+            assertTrue(world.calls.roomIsSilent.value && !world.calls.microphoneIsOn.value, "$broken")
+            assertFalse(world.calls.microphoneIsNotAllowed.value, "$broken")
+            assertEquals(PipelinePhase.Listening, world.pipeline.phase, "$broken")
+            assertTrue(world.hears.size >= 32_000 && world.hears.takeLast(16_000).all { it == 0f }, "$broken: no silence")
+            world.repairMicrophone()
+            world.pass(3.0)
+            assertTrue(world.audio.isCapturing.value, "$broken")
+            world.room(0.75f)
+            assertTrue(world.calls.microphoneIsOn.value && !world.calls.roomIsSilent.value, "$broken")
+            assertTrue(0.75f in world.detector.samplesSeen && 0.75f in world.line.toCaller, "$broken")
+            assertEquals(1, world.engine.streamsStarted, "$broken")
+            world.line.end(CallEndReason.CallerLeft)
+            world.soon("off") { world.pipeline.phase == PipelinePhase.Idle }
+        }
+    }
+
+    @Test
+    fun `a microphone still broken after the call is the usual failure`() = runTest {
+        for (broken in BrokenMicrophone.entries) {
+            val world = World(this)
+            world.pipeline.start(world.settings)
+            listening(world, 1)
+            world.breakMicrophone(broken)
+            world.call()
+            listening(world, 2)
+            world.line.end(CallEndReason.CallerLeft)
+            world.soon("the usual failure, $broken") { world.pipeline.phase.failure?.kind == PipelineFailure.Kind.AudioSessionFailed }
+            assertFalse(world.audio.isCapturing.value || world.calls.roomIsSilent.value, "$broken")
+        }
+    }
+
+    @Test
+    fun `a caller is captioned also without leave to hear the room`() = runTest {
+        for (isAskedMeanwhile in listOf(false, true)) {
+            val world = World(this)
+            world.microphone.permissionAnswer = AudioPermission.Denied
+            if (isAskedMeanwhile) {
+                world.microphone.permissionGate = PrepareGate()
+                world.microphone.permissionGateOnCalls = (1..9).toSet()
+            }
+            world.microphone.startError = TestError()
+            world.call()
+            assertTrue(world.calls.roomIsSilent.value && world.calls.microphoneIsNotAllowed.value)
+            listening(world, 1)
+            world.caller(0.5f)
+            assertTrue(0.5f in world.hears)
+            assertTrue("requestPermission" in world.microphone.calls)
+            world.pass(4.0)
+            assertTrue(world.calls.roomIsSilent.value && world.calls.microphoneIsNotAllowed.value && !world.calls.microphoneIsOn.value)
+            val tries = { world.microphone.calls.count { it == "startCapture" || it == "prepareSession" } }
+            val before = tries()
+            world.pass(60.0)
+            assertEquals(before, tries(), "nothing is tried while it is forbidden")
+            world.microphone.startError = null
+            world.microphone.permissionAnswer = AudioPermission.Granted
+            world.pass(1.5)
+            assertTrue(!world.calls.microphoneIsNotAllowed.value && world.audio.isCapturing.value)
+            world.room(0.75f)
+            assertTrue(world.calls.microphoneIsOn.value && 0.75f in world.line.toCaller && !world.calls.roomIsSilent.value)
+            assertEquals(1, world.engine.streamsStarted)
+            world.line.end(CallEndReason.CallerLeft)
+            world.soon("off") { world.pipeline.phase == PipelinePhase.Idle }
+            world.microphone.permissionGateOnCalls = emptySet()
+            world.microphone.permissionAnswer = AudioPermission.Denied
+            world.pipeline.start(world.settings)
+            assertEquals(PipelineFailure.Kind.MicrophonePermissionDenied, world.pipeline.phase.failure?.kind)
+            assertFalse(world.calls.microphoneIsNotAllowed.value)
+        }
+    }
+
+    @Test
+    fun `with no call what the microphone cannot do is said as before`() = runTest {
+        val microphone = FakeAudioCapturer()
+        val audio = CallAudioSwitch(microphone)
+        microphone.prepareError = TestError()
+        assertFailsWith<TestError> { audio.prepareSession(null) }
+        microphone.startError = TestError()
+        assertFailsWith<TestError> { audio.startCapture() }
+        assertFailsWith<TestError> { audio.startTaggedCapture() }
+        assertFailsWith<TestError> { audio.startRoomCapture() }
+        audio.enter(CallSound {}, backgroundScope)
+        assertFailsWith<TestError> { audio.startRoomCapture() }
+        microphone.startError = null
+        microphone.captureFlow = { flow { throw TestError() } }
+        assertFailsWith<TestError> { audio.startRoomCapture().collect {} }
+        audio.leave()
+        assertFailsWith<TestError> { audio.startTaggedCapture().collect {} }
     }
 
     @Test

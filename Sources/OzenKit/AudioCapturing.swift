@@ -39,6 +39,7 @@ public protocol AudioCapturing: AnyObject {
     /// expected meanwhile, so the stall watch holds off.
     var isRecoveringSession: Bool { get }
 
+    var isAllowed: Bool { get }
     func requestPermission() async -> AudioPermission
     /// Configures and activates the audio session and enumerates inputs.
     /// Safe to call more than once.
@@ -62,6 +63,7 @@ extension AudioCapturing {
     public func endSession() {}
     public var inputInUse: String? { nil }
     public var roomSound: AsyncStream<[Float]>? { nil }
+    public var isAllowed: Bool { true }
     public func startRoomCapture() throws -> AsyncStream<[Float]> { try startCapture() }
     public func startTimedCapture() throws -> AsyncStream<RecordedChunk> { RecordedChunk.untimed(try startCapture()) }
 }

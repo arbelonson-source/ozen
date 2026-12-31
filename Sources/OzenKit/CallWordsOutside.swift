@@ -89,11 +89,12 @@ public final class CallWordsOutside {
         let body = around.words() ?? ""
         let needsSound = !hasSounded && looksAway >= Self.looksBeforeSound
         guard body != shown || needsSound else { return }
-        let notice = AlertNotificationContent(
+        var notice = AlertNotificationContent(
             identifier: Self.identifier, title: tr("לחצו כאן כדי לקרוא את השיחה", "Tap here to read the call"),
             body: body, threadIdentifier: "status", isUrgent: true
         )
-        around.post(needsSound ? notice : notice.quietly(comingUp: true))
+        notice.comesUp = true
+        around.post(needsSound ? notice : notice.quietly())
         shown = body
         looksSinceNotice = 0
         if needsSound { hasSounded = true }

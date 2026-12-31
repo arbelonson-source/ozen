@@ -25,6 +25,66 @@ public struct RecordedChunk: Sendable, Equatable {
     }
 }
 
+/// Says when each piece of the microphone's sound was recorded, for a
+/// microphone that doesn't tell, or only now and then. That decides whether
+/// something was said before an unmute, so it may only be wrong towards too
+/// early.
+///
+/// The moment a piece arrives isn't good enough: a muted word that was held
+/// up on its way would look as if it was said after the unmute. But samples
+/// are recorded without a gap and are counted here, so every arrival gives a
+/// moment the count began at the latest. The earliest of those moments
+/// holds for all pieces, and one that was held up, for however long, changes
+/// nothing. What stays unknown is the shortest way any piece ever took, and
+/// `reserve` is longer than that, through a headset too.
+///
+/// Where sound was lost, the count falls behind and pieces look older than
+/// they are, until ten seconds without a hold-up have shown the new moment.
+public final class RoomClock: @unchecked Sendable {
+    static let reserve = 0.3
+    /// How long arrivals are watched before the first answer: a reader that
+    /// starts late has caught up by then.
+    static let firstWatch = 0.5
+    static let watch = 10.0
+    /// A pause this long between two arrivals starts the watch over.
+    static let holdUp = 1.0
+
+    private let lock = NSLock()
+    private let now: @Sendable () -> TimeInterval
+    private var samples = 0
+    private var countBegan: TimeInterval?
+    private var watchBegan = 0.0
+    private var earliestInWatch = 0.0
+    private var lastArrival: TimeInterval?
+
+    public init(now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) { self.now = now }
+
+    /// For the next `count` samples. `told` is what the microphone says.
+    public func began(_ count: Int, told: TimeInterval?) -> TimeInterval? {
+        lock.withLock {
+            let arrival = now()
+            let start = Double(samples) / 16_000
+            samples += count
+            let latest = arrival - Double(samples) / 16_000
+            if let lastArrival, arrival - lastArrival <= Self.holdUp {
+                earliestInWatch = min(earliestInWatch, latest)
+            } else {
+                watchBegan = arrival
+                earliestInWatch = latest
+            }
+            lastArrival = arrival
+            if arrival - watchBegan >= (countBegan == nil ? Self.firstWatch : Self.watch) {
+                countBegan = earliestInWatch
+                watchBegan = arrival
+                earliestInWatch = latest
+            }
+            countBegan = countBegan.map { min($0, latest) }
+            if let told { return min(told, arrival - Double(count) / 16_000) }
+            return countBegan.map { $0 + start - Self.reserve }
+        }
+    }
+}
+
 /// Both directions of one connected call's sound, 16 kHz mono. Safe from
 /// any thread: the caller's sound arrives from the network and the room's
 /// from the microphone, neither on the main thread.
@@ -202,6 +262,9 @@ public final class CallAudioSwitch: AudioCapturing {
     /// zeros, for seconds: neither the sound alerts nor the caller hear the
     /// room. Over with the first real sound.
     public private(set) var roomIsSilent = false
+    /// In a call, and the person hasn't allowed Ozen to hear the
+    /// microphone. The room is silent then from the start.
+    public private(set) var isNotAllowed = false
 
     /// The microphone gets the very callback, never a stand-in for the
     /// latest one: a late word that an old recording was lost must not
@@ -228,11 +291,17 @@ public final class CallAudioSwitch: AudioCapturing {
         self.call = call
         reachesCaller = false
         forgetSilence()
+        isNotAllowed = !microphone.isAllowed
+        if isNotAllowed {
+            sayRoomIsSilent()
+            Task { [microphone] in _ = await microphone.requestPermission() }
+        }
         if !isCapturing { try? startMicrophone() }
     }
 
     public func leave() {
         call = nil
+        isNotAllowed = false
         forgetSilence()
         startingOver?.cancel()
         microphone.onCaptureLost = onCaptureLost
@@ -255,13 +324,28 @@ public final class CallAudioSwitch: AudioCapturing {
         set { microphone.onInputRemoved = newValue }
     }
 
-    public func requestPermission() async -> AudioPermission { await microphone.requestPermission() }
+    public var isAllowed: Bool { microphone.isAllowed }
+
+    /// In a call captions need no permission, and don't wait for one: a call
+    /// answered on the lock screen can't even show the question. It is asked
+    /// as the call begins, and what comes of it is noticed within a second.
+    public func requestPermission() async -> AudioPermission {
+        call == nil ? await microphone.requestPermission() : .granted
+    }
+
     public func selectInput(uid: String) throws { try microphone.selectInput(uid: uid) }
     public func refreshInputs() { microphone.refreshInputs() }
 
+    /// In a call a session that can't be set up is no error: captions hear
+    /// the caller and need no microphone. It is tried again meanwhile.
     public func prepareSession(preferredInputUID: String?) async throws {
         preferredInput = preferredInputUID
-        try await microphone.prepareSession(preferredInputUID: preferredInputUID)
+        do {
+            try await microphone.prepareSession(preferredInputUID: preferredInputUID)
+        } catch {
+            guard call != nil else { throw error }
+            return
+        }
         sessionEndsAfterCall = false
         if call != nil, !isCapturing { try? startMicrophone() }
     }
@@ -301,6 +385,8 @@ public final class CallAudioSwitch: AudioCapturing {
     }
 
     /// The room for the sound detector, while it also goes to the caller.
+    /// With a `pace` it is for captions of the caller, which go on without
+    /// a microphone: it is tried again as if it had been lost.
     private func startFeed(pace: CallPace?) throws -> AsyncStream<[Float]> {
         if holding { letGo() } else { endTasks() }
         let (heard, sink) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(AudioFanOut.defaultBufferLimit))
@@ -308,8 +394,11 @@ public final class CallAudioSwitch: AudioCapturing {
         do {
             try startMicrophone()
         } catch {
-            endTasks()
-            throw error
+            guard pace != nil else {
+                endTasks()
+                throw error
+            }
+            startOver(lost: true)
         }
         return heard
     }
@@ -343,6 +432,8 @@ public final class CallAudioSwitch: AudioCapturing {
     /// answer is a reason for no sound at all. If it fails, captions of the
     /// caller go on without a microphone, and the next round tries again.
     private func startOver(lost: Bool = false) {
+        // Forbidden, it can't start: only the permission changes that.
+        guard !isNotAllowed else { return }
         let call = call
         let input = preferredInput ?? microphone.selectedInputUID
         startingOver?.cancel()
@@ -397,6 +488,11 @@ public final class CallAudioSwitch: AudioCapturing {
     /// For `CallCaptions`, once a second during a call.
     func secondPassed() {
         guard call != nil else { return }
+        if isNotAllowed, microphone.isAllowed {
+            isNotAllowed = false
+            startOver(lost: true)
+        }
+        if !soundArrived { feed?.pace?.secondWithoutMicrophone() }
         secondsWithoutSound = soundArrived ? 0 : secondsWithoutSound + 1
         soundArrived = false
         // While the system still brings the microphone up, nothing is wrong
@@ -409,14 +505,17 @@ public final class CallAudioSwitch: AudioCapturing {
 
     private func roomStaysSilent() {
         silentRounds += 1
-        if !roomIsSilent {
-            roomIsSilent = true
-            onRoomSilent?()
-        }
+        sayRoomIsSilent()
         // The system's own recovery is under way.
         guard !microphone.isRecoveringSession else { return }
         // At once, then less and less often, but for as long as the call.
         if silentRounds & (silentRounds - 1) == 0 || silentRounds % 8 == 0 { startOver() }
+    }
+
+    private func sayRoomIsSilent() {
+        guard !roomIsSilent else { return }
+        roomIsSilent = true
+        onRoomSilent?()
     }
 
     private func forgetSilence() {
@@ -438,12 +537,14 @@ private final class CallPace: @unchecked Sendable {
     private let lock = NSLock()
     private let sink: AsyncStream<[Float]>.Continuation
     private var quiet = 0
+    private var hasSaidMore = false
 
     init(sink: AsyncStream<[Float]>.Continuation) { self.sink = sink }
 
     func callerSaid(_ samples: [Float]) {
         lock.withLock {
             quiet = 0
+            hasSaidMore = true
             _ = sink.yield(samples)
         }
     }
@@ -454,6 +555,15 @@ private final class CallPace: @unchecked Sendable {
         lock.withLock {
             quiet += samples
             if quiet > Self.grace { _ = sink.yield([Float](repeating: 0, count: samples)) }
+        }
+    }
+
+    /// Once a second while the microphone, which counts the time otherwise,
+    /// delivers nothing. A second in which the caller spoke is no silence.
+    func secondWithoutMicrophone() {
+        lock.withLock {
+            if !hasSaidMore { _ = sink.yield([Float](repeating: 0, count: 16_000)) }
+            hasSaidMore = false
         }
     }
 }
