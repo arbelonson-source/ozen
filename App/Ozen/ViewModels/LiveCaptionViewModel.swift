@@ -918,14 +918,14 @@ public final class LiveCaptionViewModel {
         Task { await reclaimMicrophone() }
     }
 
-    /// For "Try again" while a call or another app holds the microphone
-    /// sound alerts need. While it does, nothing changes, so its end still
-    /// starts them: marked as over here, a call longer than their retries
-    /// (about ten minutes) left them off for good.
-    func retrySoundsDuringCall() async {
-        guard isInterruptedBySystem, !isCallInProgress else { return }
-        if let reclaimAudioSession, await !reclaimAudioSession() { return }
-        if isInterruptedBySystem { systemInterruptionChanged(began: false) }
+    /// For "Try again" while the microphone sound alerts need is taken.
+    /// During a call nothing changes, so its end still starts them: marked
+    /// as over here, a call longer than their retries (about ten minutes)
+    /// left them off for good. iOS may never say that another app let go
+    /// of the microphone, so there the retries begin now.
+    func retryInterruptedSounds() async {
+        guard !isCallInProgress else { return }
+        await reclaimMicrophone()
     }
 
     /// Returns once the microphone was taken back or found still held.
