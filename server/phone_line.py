@@ -4,6 +4,9 @@ import asyncio
 import hashlib
 import hmac
 import ipaddress
+import logging.handlers
+import math
+import operator
 import os
 from pathlib import Path
 import re
@@ -22,6 +25,12 @@ OFFLINE = "The phone line is offline. Check the internet and the phone company's
 MEDIA = "The phone call lost sound. Check Asterisk and the home network."
 
 
+class PrivateLog(logging.handlers.RotatingFileHandler):
+    def _open(self):
+        fd = os.open(self.baseFilename, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        return os.fdopen(fd, "a", encoding="utf-8")
+
+
 def private_file(path, text):
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
         f.write(text)
@@ -30,10 +39,22 @@ def private_file(path, text):
 def configuration(root, line):
     host, user = line.domain, line.user
     ip, port = line.provider
+    if not isinstance(user, str) or not 1 <= len(user) <= 100:
+        raise ValueError("The phone user name must have 1 to 100 characters.")
+    bad = re.search(r"[^a-zA-Z0-9+_.*-]", user)
+    if bad:
+        raise ValueError(f"The phone user name cannot contain {bad[0]!r}. Ask for another login.")
+    if user.startswith("_") or user in ("s", "h", "i", "t"):
+        raise ValueError("The phone user name matches a reserved dialplan extension.")
+    if not isinstance(line.password, str) or not 1 <= len(line.password) <= 256:
+        raise ValueError("The phone password must have 1 to 256 characters.")
+    if not line.password.isprintable():
+        raise ValueError("The phone password contains a control character. Check for a line break.")
+    if line.password != line.password.strip():
+        raise ValueError("The phone password starts or ends with a space. Check the copied text.")
+    password = line.password.replace(";", r"\;")
     if (
         not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", host)
-        or not re.fullmatch(r"[a-zA-Z0-9+_.-]{1,100}", user)
-        or not re.fullmatch(r"[^\s;#\\\x00-\x1f]{1,256}", line.password)
         or not 1 <= port <= 65535
         or not line.agi_port
         or not line.audio_port
@@ -65,12 +86,13 @@ astlogdir => {root}/log
 astcachedir => {root}/data
 [options]
 nocolor=yes
+debug=1
 [files]
 astctlpermissions=0600
 """,
         "modules.conf": "[modules]\nautoload=no\n"
         + "".join(f"load => {module}.so\n" for module in MODULES.split()),
-        "logger.conf": "[logfiles]\nconsole => error,warning\n",
+        "logger.conf": "[logfiles]\nconsole => error,warning,debug\n",
         "manager.conf": "[general]\nenabled=no\nwebenabled=no\n",
         "http.conf": "[general]\nenabled=no\n",
         "rtp.conf": "[general]\nrtpstart=18000\nrtpend=18100\nstrictrtp=yes\nicesupport=no\n",
@@ -81,7 +103,7 @@ exten => s,1,Set(JITTERBUFFER(adaptive)=200)
  same => n,AGI(agi://127.0.0.1:{line.agi_port}/line,{line.token},${{CALLERID(num-pres)}},${{PJSIP_HEADER(read,Privacy)}})
  same => n,Hangup()
 """,
-        "password.conf": f"[login]\ntype=auth\nauth_type=userpass\nusername={user}\npassword={line.password}\n",
+        "password.conf": f"[login]\ntype=auth\nauth_type=userpass\nusername={user}\npassword= {password}\n",
         "pjsip.conf": f"""[global]
 type=global
 endpoint_identifier_order=ip
@@ -91,6 +113,7 @@ type=transport
 protocol={transport}
 bind={bind}:15060
 {"verify_server=yes" if tls else ""}
+{"method=tlsv1_2" if tls else ""}
 {"ca_list_file=/etc/ssl/certs/ca-certificates.crt" if tls else ""}
 #include "password.conf"
 [company]
@@ -119,10 +142,12 @@ transport=wire
 identify_by=ip
 trust_id_inbound=yes
 disallow=all
-allow=g722,ulaw,alaw
+allow=g722,alaw,ulaw
+incoming_call_offer_pref=local_first
 allow_transfer=no
 direct_media=no
 rtp_symmetric=yes
+asymmetric_rtp_codec=yes
 rewrite_contact=yes
 force_rport=yes
 rtp_keepalive=15
@@ -163,15 +188,43 @@ async def packet(reader):
     return kind, await reader.readexactly(size)
 
 
-def upsample(data):
-    pcm = bytearray(len(data) * 2)
-    pcm[0::4] = pcm[2::4] = data[::2]
-    pcm[1::4] = pcm[3::4] = data[1::2]
-    return bytes(pcm)
+def coefficients():
+    taps = []
+    for i in range(-64, 65):
+        x = math.pi * i * 3700 / 8000
+        window = 0.42 + 0.5 * math.cos(math.pi * i / 64) + 0.08 * math.cos(math.pi * i / 32)
+        taps.append(window * (math.sin(x) / x if i else 1))
+    total = sum(taps)
+    return tuple(t / total for t in taps)
 
 
-def downsample(data):
-    return struct.pack("<160h", *((a + b) // 2 for a, b in struct.iter_unpack("<hh", data)))
+TAPS = coefficients()
+
+
+class Resampler:
+    """3.7 kHz Blackman-windowed sinc, with a separate delay line each way."""
+
+    def __init__(self):
+        self.rx = self.tx = (0,) * 128
+
+    @staticmethod
+    def filter(block, stride):
+        def sample(i):
+            value = sum(map(operator.mul, TAPS, block[i : i + 129]))
+            return max(-32768, min(32767, round(value)))
+
+        count = (len(block) - 128) // stride
+        return struct.pack(f"<{count}h", *(sample(i * stride) for i in range(count)))
+
+    def up(self, data):
+        block = self.rx + tuple(v for (x,) in struct.iter_unpack("<h", data) for v in (2 * x, 0))
+        self.rx = block[-128:]
+        return self.filter(block, 1)
+
+    def down(self, data):
+        block = self.tx + struct.unpack(f"<{len(data) // 2}h", data)
+        self.tx = block[-128:]
+        return self.filter(block, 2)
 
 
 async def command(responses, writer, text):
@@ -190,6 +243,7 @@ class Session:
         self.responses = asyncio.Queue(4)
         self.answered = asyncio.Event()
         self.out = bytearray()
+        self.audio_filter = Resampler()
 
     async def channel(self, reader):
         while True:
@@ -215,16 +269,24 @@ class Session:
                 writer.write(f"EXEC AudioSocket {self.key},{LOCAL}:{self.line.audio_port}\n".encode())
 
             elif event["type"] in ("ended", "busy", "unavailable"):
+                if not self.answered.is_set():
+                    reason = event.get("reason", event["type"])
+                    cause = {"busy": 17, "declined": 16, "no_answer": 19}.get(reason, 34)
+                    writer.write(f"EXEC Hangup {cause}\n".encode())
+                    await writer.drain()
                 return
 
     async def play(self, writer):
         loop = asyncio.get_running_loop()
         due = loop.time()
         while True:
-            data = bytes(320)
             if len(self.out) >= 640:
-                data = downsample(self.out[:640])
+                data = self.audio_filter.down(self.out[:640])
                 del self.out[:640]
+            elif any(self.audio_filter.tx):
+                data = self.audio_filter.down(bytes(640))
+            else:
+                data = bytes(320)
             writer.write(b"\x10\x01@" + data)
             await asyncio.wait_for(writer.drain(), 2)
             due = max(loop.time(), due + 0.02)
@@ -237,9 +299,10 @@ class Session:
                 continue
             if kind == 0:
                 return
-            if kind != 16 or not data or len(data) % 2:
+            if kind != 16 or len(data) % 2:
                 raise ValueError
-            self.caller.send_sound(upsample(data))
+            if data:
+                self.caller.send_sound(self.audio_filter.up(data))
 
     async def media(self):
         await self.answered.wait()
@@ -268,9 +331,14 @@ class Session:
         except (ValueError, asyncio.TimeoutError):
             self.line.problem(MEDIA)
         finally:
-            self.line.pending.pop(self.key.bytes, None)
+            if self.key.bytes in self.line.pending:
+                # A hang-up can beat Asterisk's media connection by a few milliseconds.
+                self.audio.cancel()
+                asyncio.get_running_loop().call_later(6, self.line.pending.pop, self.key.bytes, None)
             if self.audio.done() and not self.audio.cancelled():
-                self.audio.result()[1].close()
+                tx = self.audio.result()[1]
+                tx.write(bytes(3))
+                tx.close()
             self.caller.hang_up()
             for task in tasks:
                 task.cancel()
@@ -289,8 +357,11 @@ class PhoneLine:
         self.token = secrets.token_hex(32)
         self.pending, self.tasks = {}, set()
         self.closing = False
+        self.active = 0
         self.sip = self.process = self.folder = self.monitor = None
         self.servers = []
+        self.auth_failed = False
+        self.logs = None
         self.status = {"line": False, "message": "Checking the phone line."}
 
     def is_closing(self):
@@ -336,7 +407,11 @@ class PhoneLine:
     async def audio(self, reader, writer):
         kind, key = await asyncio.wait_for(packet(reader), 3)
         if kind == 1 and key in self.pending:
-            self.pending.pop(key).set_result((reader, writer))
+            audio = self.pending.pop(key)
+            if audio.cancelled():
+                writer.write(bytes(3))
+                return
+            audio.set_result((reader, writer))
             return True
 
     async def agi(self, reader, writer):
@@ -366,7 +441,11 @@ class PhoneLine:
         ):
             number = ""
         caller = self.relay.offer("line", name="Phone caller", number=number)
-        await Session(self, caller).run(reader, writer)
+        self.active += 1
+        try:
+            await Session(self, caller).run(reader, writer)
+        finally:
+            self.active -= 1
 
     async def cli(self, command):
         proc = await asyncio.create_subprocess_exec(
@@ -401,6 +480,7 @@ class PhoneLine:
             state.mkdir(mode=0o700, exist_ok=True)
             if state.is_symlink() or state.stat().st_uid != os.getuid() or state.stat().st_mode & 0o077:
                 raise PermissionError
+            self.log_path = state / "asterisk.log"
             self.pause = state / ("retry-" + identity)
             if self.pause.exists() and time.time() - self.pause.stat().st_mtime < 3600:
                 self.refused = True
@@ -410,6 +490,10 @@ class PhoneLine:
             await self.launch()
             self.sip = self
             self.monitor = asyncio.create_task(self.watch())
+        except ValueError as error:
+            self.problem(str(error))
+            await self.close()
+            raise
         except Exception:
             self.problem(
                 "Cannot start the phone line. Check the Asterisk installation and private settings."
@@ -417,24 +501,57 @@ class PhoneLine:
             await self.close()
             raise
 
+    async def read_log(self, stream):
+        login_sent = False
+        handler = PrivateLog(self.log_path, maxBytes=65536, backupCount=1, delay=True)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+        try:
+            async for raw in stream:
+                text = raw.decode(errors="replace").strip()
+                if "res_pjsip_outbound_registration.c:" in text:
+                    if "Sending authenticated REGISTER to server" in text:
+                        login_sent = True
+                    elif "Fatal response" in text:
+                        self.auth_failed = login_sent and bool(
+                            re.search(r"Fatal response '(401|403)' received", text)
+                        )
+                        login_sent = False
+                    elif "Scheduling outbound registration" in text:
+                        login_sent = False
+                if not re.search(r" (ERROR|WARNING)\[", text):
+                    continue
+                text = text.replace(self.password, "[hidden]").replace(self.token, "[hidden]")
+                if "password" in text.lower() or "authorization" in text.lower():
+                    continue
+                handler.emit(logging.LogRecord("line", logging.WARNING, "", 0, text[:512], (), None))
+        finally:
+            handler.close()
+
     async def launch(self):
+        self.auth_failed = False
         self.process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-I",
+            str(Path(__file__).with_name("asterisk_guard.py")),
             *self.args,
-            "-fn",
             cwd=self.folder.name,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
         )
+        self.logs = asyncio.create_task(self.read_log(self.process.stdout))
 
     async def stop(self):
         if self.process and self.process.returncode is None:
-            self.process.terminate()
+            self.process.stdin.close()
             try:
-                await asyncio.wait_for(self.process.wait(), 4)
+                await asyncio.wait_for(self.process.wait(), 8)
             except asyncio.TimeoutError:
                 self.process.kill()
                 await asyncio.wait_for(self.process.wait(), 3)
+
+        if self.logs:
+            await asyncio.wait_for(self.logs, 3)
 
     async def restart(self):
         await self.stop()
@@ -444,27 +561,42 @@ class PhoneLine:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + 12
         attempts = 0
+        delay = 1
         try:
             while self.process.returncode is None:
                 await asyncio.sleep(0.5 if not self.login.is_set() else 3)
-                state = await self.cli("pjsip show registrations")
+                try:
+                    state = await self.cli("pjsip show registrations")
+                except (OSError, asyncio.TimeoutError):
+                    if not self.active:
+                        break
+                    state = ""
+                if self.active:
+                    self.valid_until = loop.time() + 48
+                    continue
                 if re.search(r"\bRegistered\b", state):
-                    contacts = await self.cli("pjsip show contacts")
-                    if "Unavail" in contacts:
-                        if loop.time() >= deadline:
-                            break
-                        continue
+                    delay = 1
                     self.valid_until = loop.time() + 48
                     self.status.update(line=True, message="The line is signed in.")
                     self.login.set()
                     deadline = self.valid_until
                     attempts = 0
                 elif "Rejected" in state:
+                    if not self.auth_failed:
+                        if loop.time() >= deadline:
+                            break
+                        await asyncio.sleep(delay)
+                        delay = min(4, delay * 2)
+                        if not self.active:
+                            self.valid_until = 0
+                            await self.restart()
+                        continue
                     if attempts:
                         self.refused = True
                         self.pause.touch(mode=0o600)
                         break
                     attempts += 1
+                    self.valid_until = 0
                     await self.restart()
                 elif loop.time() >= deadline:
                     break

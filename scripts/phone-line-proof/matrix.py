@@ -97,7 +97,7 @@ class Provider:
             def digest(value):
                 return algorithm(value.encode()).hexdigest()
 
-            a1, a2 = digest(f"alice:prov:{o.get('password', 'pw')}"), digest(f"REGISTER:{f['uri']}")
+            a1, a2 = digest(f"{f['username']}:prov:{o.get('password', 'pw')}"), digest(f"REGISTER:{f['uri']}")
             good = (
                 digest(f"{a1}:{f['nonce']}:{a2}")
                 if o.get("noqop")
@@ -351,4 +351,5 @@ async def main():
     writer.close()
 
 
-asyncio.run(main() if sys.argv[1] == "company" else client())
+if __name__ == "__main__":
+    asyncio.run(main() if sys.argv[1] == "company" else client())

@@ -16,13 +16,13 @@ cleanup() {
     if $remove_kam; then docker image rm "$kam" >/dev/null; fi
 }
 trap cleanup EXIT
-if ! docker image inspect "$kam" >/dev/null 2>&1; then
+if [ "${1:-}" != regressions ] && ! docker image inspect "$kam" >/dev/null 2>&1; then
     docker pull "$kam"
     remove_kam=true
 fi
 docker build -t "$img" - <<'EOF'
 FROM ubuntu:24.04
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends asterisk python3 iproute2 iptables conntrack kamailio dnsmasq-base
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends asterisk python3 iproute2 iptables conntrack kamailio dnsmasq-base openssl ca-certificates
 EOF
 docker network create --internal --subnet 172.29.91.0/24 $prefix-inside
 docker network create --internal --subnet 172.29.92.0/24 $prefix-outside
@@ -40,20 +40,25 @@ iptables -P FORWARD DROP
 iptables -A FORWARD -s 172.29.91.0/24 -j ACCEPT
 iptables -A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 cat /proc/sys/net/ipv4/ip_forward'
-for role in home company; do
-    tar -cf - -C "$PWD/server" phone_line.py -C "$PWD/scripts/phone-line-proof" "$role.py" matrix.py compare.py -C "$PWD/scripts/model-release/clips" 00.wav |
-        docker exec -i "$prefix-$role" tar xf - -C /tmp
-done
-docker exec -d -u nobody -w /tmp "$prefix-company" sh -c 'timeout 500 python3 -u matrix.py company >/tmp/results 2>&1'
-sleep 2
-docker exec -u nobody -w /tmp "$prefix-home" timeout 480 python3 -u matrix.py home
-docker exec "$prefix-company" cat /tmp/results
-docker exec "$prefix-company" grep -q 'wrong password attempts 2' /tmp/results
 d() { docker exec "$prefix-$1" sh -ec "$2"; }
 p() { docker exec -u nobody $prefix-company asterisk -C /tmp/provider/asterisk.conf -rx "$*"; }
 provider() { docker exec -d -u nobody $prefix-company sh -c 'asterisk -fn -C /tmp/provider/asterisk.conf >/tmp/astlog 2>&1'; }
 calls() { p channel originate PJSIP/alice extension "$1@proof"; }
 report() { d home 'tail -6 /tmp/home-log'; }
+files() {
+    tar -cf - -C "$PWD/server" phone_line.py asterisk_guard.py \
+        -C "$PWD/scripts/phone-line-proof" home.py company.py matrix.py compare.py peer.py \
+        -C "$PWD/scripts/model-release/clips" 00.wav
+}
+source scripts/phone-line-proof/regress.sh
+regressions
+fresh
+docker exec -d -u nobody -w /tmp "$prefix-company" sh -c 'timeout 500 python3 -u matrix.py company >/tmp/results 2>&1'
+sleep 2
+docker exec -u nobody -w /tmp "$prefix-home" timeout 480 python3 -u matrix.py home
+docker exec "$prefix-company" cat /tmp/results
+docker exec "$prefix-company" grep -q 'wrong password attempts 2' /tmp/results
+if [ "${1:-}" = regressions ]; then exit 0; fi
 contact() {
     for i in $(seq 1 85); do
         if p pjsip show contacts | grep -q "alice@$1:"; then return; fi
@@ -61,9 +66,6 @@ contact() {
     done
     report; exit 1
 }
-for role in home company; do
-    d "$role" 'mkdir -p /tmp/test; chown nobody /tmp/test'
-done
 docker exec -u nobody -e HOME=/tmp/test -w /tmp $prefix-company python3 company.py
 provider
 sleep 2
@@ -88,7 +90,7 @@ docker start "$prefix-kam"
 docker run --name $prefix-kclient --network $prefix-inside --ip 172.29.91.6 --cap-add NET_ADMIN --pull never -d $img sleep 3600
 docker exec $prefix-kclient ip route replace default via 172.29.91.2
 docker exec $prefix-kclient sh -ec 'mkdir -p /tmp/test; chown nobody /tmp/test'
-docker exec $prefix-home tar -cf - -C /tmp phone_line.py home.py |docker exec -i $prefix-kclient tar xf - -C /tmp
+docker exec $prefix-home tar -cf - -C /tmp phone_line.py asterisk_guard.py home.py |docker exec -i $prefix-kclient tar xf - -C /tmp
 docker exec -d -w /tmp -u nobody -e HOME=/tmp/test $prefix-kclient sh -c 'python3 home.py 172.29.92.4 >/tmp/klog 2>&1'
 sleep 4
 docker exec $prefix-kclient cat /tmp/klog

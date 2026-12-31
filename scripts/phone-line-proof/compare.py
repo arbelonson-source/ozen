@@ -1,6 +1,25 @@
 import array
 import math
+import sys
 import wave
+
+
+if sys.argv[1:] == ["filter"]:
+    audio = array.array("h", open("/tmp/received", "rb").read())
+    assert len(audio) > 80000
+    block = audio[32000:48000]
+
+    def amplitude(hz):
+        phase = 2 * math.pi * hz / 16000
+        return math.hypot(
+            sum(x * math.cos(i * phase) for i, x in enumerate(block)),
+            sum(x * math.sin(i * phase) for i, x in enumerate(block)),
+        ) / 8000
+
+    voice, image = amplitude(3000), amplitude(5000)
+    print("3 kHz tone", round(voice), "5 kHz image", round(image))
+    assert voice > 7000 and image < 100
+    sys.exit(0)
 
 
 def samples(raw):
