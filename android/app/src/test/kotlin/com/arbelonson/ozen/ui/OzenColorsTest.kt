@@ -109,12 +109,11 @@ class OzenColorsTest {
     }
 
     @Test
-    fun accentIsBlueNotTheBaselinePurple() {
+    fun accentIsPureBlackOrWhite() {
         for ((variant, scheme) in variants) {
             val argb = scheme.primary.toArgb()
-            val red = (argb shr 16) and 0xFF
-            val blue = argb and 0xFF
-            assertTrue(blue > red + 40, "$variant primary must be blue")
+            assertEquals(if (variant.startsWith("dark")) Color.White else Color.Black, scheme.primary)
+            assertEquals(scheme.surface, scheme.onPrimary)
             assertNotEquals(0xFF6750A4.toInt(), argb, variant)
             assertNotEquals(0xFFD0BCFF.toInt(), argb, variant)
         }

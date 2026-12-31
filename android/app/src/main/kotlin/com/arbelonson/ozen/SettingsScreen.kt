@@ -819,6 +819,17 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
     CaptionSizeControl(display) { size -> settings.change { it.display = it.display.copy(fontSize = size) } }
     SettingsGroup(dividerInset = 56.dp) {
         item {
+            val system = phoneAsksForMoreContrast()
+            SettingSwitchRow(
+                tr("כפתורים בניגודיות גבוהה", "High-contrast buttons"),
+                display.usesHighContrastButtons(system),
+                { on -> settings.change { it.display = it.display.copy(highContrastButtons = on) } },
+                modifier = Modifier.testTag("highContrastButtons"),
+                enabled = !system,
+                subtitle = if (system) tr("מופעל בהגדרות הניגודיות של הטלפון", "Enabled by the phone’s contrast setting") else null,
+            )
+        }
+        item {
             SettingSwitchRow(tr("טקסט מודגש", "Bold text"), display.boldText, { on -> settings.change { it.display = it.display.copy(boldText = on) } }, icon = Icons.Rounded.FormatBold)
         }
         item {
@@ -831,6 +842,12 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
     SettingsGroup(dividerInset = 56.dp) {
         item {
             SettingSwitchRow(tr("הצגת שמות הדוברים", "Show speaker names"), display.showSpeakerNames, { on -> settings.change { it.display = it.display.copy(showSpeakerNames = on) } }, icon = Icons.Rounded.RecordVoiceOver)
+        }
+        item {
+            SettingSwitchRow(
+                tr("צבע לכל דובר", "A color for each speaker"), display.colorEachSpeaker,
+                { on -> settings.change { it.display = it.display.copy(colorEachSpeaker = on) } },
+            )
         }
         item {
             SettingSwitchRow(tr("המסך לא נכבה בזמן ההאזנה", "Screen doesn’t turn off while listening"), display.keepScreenAwake, { on -> settings.change { it.display = it.display.copy(keepScreenAwake = on) } }, icon = Icons.Rounded.LightMode)

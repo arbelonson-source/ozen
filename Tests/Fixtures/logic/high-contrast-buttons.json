@@ -1,0 +1,9 @@
+[
+  {"display": {}, "system": false, "saved": false, "effective": false},
+  {"display": {"highContrastButtons": false}, "system": false, "saved": false, "effective": false},
+  {"display": {"highContrastButtons": true}, "system": false, "saved": true, "effective": true},
+  {"display": {"highContrastButtons": false}, "system": true, "saved": false, "effective": true},
+  {"display": {"highContrastButtons": true}, "system": true, "saved": true, "effective": true},
+  {"display": {"highContrastButtons": null}, "system": true, "saved": false, "effective": true},
+  {"display": {"highContrastButtons": "true"}, "system": false, "saved": false, "effective": false}
+]

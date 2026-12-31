@@ -28,9 +28,11 @@ object OzenShapes {
 
 internal val LocalOzenHighContrast = compositionLocalOf { false }
 
+internal val LocalStrongButtons = compositionLocalOf { false }
+
 @Composable
-fun OzenTheme(dark: Boolean, highContrast: Boolean = false, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalOzenHighContrast provides highContrast) {
+fun OzenTheme(dark: Boolean, highContrast: Boolean = false, strongButtons: Boolean = highContrast, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalOzenHighContrast provides highContrast, LocalStrongButtons provides strongButtons) {
         MaterialTheme(
             colorScheme = OzenColors.scheme(dark, highContrast),
             typography = OzenTypography.of(MaterialTheme.typography),

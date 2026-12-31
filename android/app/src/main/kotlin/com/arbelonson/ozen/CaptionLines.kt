@@ -444,7 +444,7 @@ private fun CaptionLineContent(
  */
 @Composable
 private fun SpeakerLabel(name: String, line: CaptionLine, display: DisplayPreferences, look: CaptionTheme, onAskToRepeat: (() -> Unit)?) {
-    val colour = SpeakerColour.of(line.speakerCluster, name, look.isLight, line.speakerSlot)
+    val colour = if (display.colorEachSpeaker) SpeakerColour.of(line.speakerCluster, name, look.isLight, line.speakerSlot) else look.pendingText
     val labelSize = maxOf(16.0, display.fontSize * 0.5).sp
     Row(
         modifier = Modifier.fillMaxWidth()

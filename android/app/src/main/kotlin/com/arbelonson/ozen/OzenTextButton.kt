@@ -1,5 +1,9 @@
 package com.arbelonson.ozen
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.text.font.FontWeight
+import com.arbelonson.ozen.ui.LocalStrongButtons
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
@@ -15,7 +19,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.arbelonson.ozen.ui.OzenSpacing
 
-internal val TextButtonShape: Shape = RoundedCornerShape(20.dp)
+internal val TextButtonShape: Shape = RoundedCornerShape(12.dp)
 private val ButtonLabel = TextStyle(textAlign = TextAlign.Center, lineBreak = LineBreak.Heading)
 
 @Composable
@@ -30,7 +34,8 @@ internal fun TextButton(
     modifier = modifier.heightIn(min = OzenSpacing.MinTouch),
     enabled = enabled,
     shape = TextButtonShape,
+    border = if (LocalStrongButtons.current && enabled) BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else null,
     contentPadding = contentPadding,
 ) {
-    ProvideTextStyle(ButtonLabel) { content() }
+    ProvideTextStyle(if (LocalStrongButtons.current) ButtonLabel.copy(fontWeight = FontWeight.Bold) else ButtonLabel) { content() }
 }

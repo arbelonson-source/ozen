@@ -3580,6 +3580,9 @@ class CaptionScreenDeviceTest {
             val label = dana.onFirst().fetchSemanticsNode().boundsInRoot
             val first = lineText("Good morning").fetchSemanticsNode().boundsInRoot
             assertTrue("label $label, line $first", label.bottom <= first.top + 1f)
+            assertEquals(labelColour("Dana"), labelColour("Speaker 2"))
+            app.settings.change { it.display = it.display.copy(colorEachSpeaker = true) }
+            compose.waitForIdle()
             // Each person on screen gets a colour of their own (see SpeakerColorSlots).
             val slots = SpeakerColorSlots.of(listOf(0 to "Dana", 1 to "Speaker 2"))
             assertEquals(SpeakerColour.of(0, "Dana", light = false, slots.slot(0, "Dana")), labelColour("Dana"))
