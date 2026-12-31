@@ -1,0 +1,188 @@
+package com.arbelonson.ozen
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.os.SystemClock
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.arbelonson.ozen.core.CallEndReason
+import com.arbelonson.ozen.core.CallLineState
+import com.arbelonson.ozen.core.CallPhase
+import com.arbelonson.ozen.core.CallText
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.Rule
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CallsDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private var session: CallTestSession? = null
+    private val lockedBefore = CallActivity.locked
+
+    @After
+    fun putBack() {
+        CallActivity.locked = lockedBefore
+        session?.close()
+    }
+
+    private fun begin(simple: Boolean = false) = CallTestSession(simple).also { session = it }
+
+    private fun waitFor(what: String, done: () -> Boolean) {
+        val gives = SystemClock.elapsedRealtime() + 15_000
+        while (!done()) {
+            assertTrue("no $what", SystemClock.elapsedRealtime() < gives)
+            SystemClock.sleep(50)
+        }
+    }
+
+    private fun CallTestSession.note(): Notification? =
+        app.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.tag == CallNotifications.TAG }?.notification
+
+    private fun Notification.press(title: String) = actions.single { it.title.toString() == title }.actionIntent.send()
+
+    private fun exists(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun aCallRingsOverTheScreenIsAnsweredThereAndHungUpInTheBar() {
+        val s = begin()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitForIdle()
+            assertFalse("a card with no call", exists(RINGING_CARD) || exists(CALL_BAR))
+            s.ring()
+            compose.onNodeWithTag(RINGING_CARD).assertIsDisplayed()
+            assertNull("a notification under the card", s.note())
+            compose.onNodeWithTag(ANSWER_CALL).performClick()
+            waitFor("bar") { exists(CALL_BAR) }
+            compose.onNodeWithTag(MUTE_CALL).performClick()
+            compose.runOnIdle { assertTrue(s.line.isMuted.value) }
+            compose.onNodeWithTag(HANG_UP).performClick()
+            waitFor("note that it is over") { exists(CALL_OVER) }
+            compose.runOnIdle { assertEquals(CallEndReason.HungUp, (s.line.phase.value as CallPhase.Ended).reason) }
+        }
+    }
+
+    @Test
+    fun decliningOffersANewLinkAndMakesItOnlyAfterTheWarning() {
+        val s = begin()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            s.ring()
+            compose.onNodeWithTag(DECLINE_CALL).performClick()
+            waitFor("offer") { exists(NEW_LINK_AFTER_DECLINE) }
+            compose.onNodeWithTag(NEW_LINK_AFTER_DECLINE).performClick()
+            compose.waitForIdle()
+            assertEquals(0, s.line.linksMade)
+        }
+    }
+
+    @Test
+    fun awayFromTheAppACallIsANotificationWhoseDeclineEndsIt() {
+        val s = begin()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.moveToState(Lifecycle.State.CREATED)
+            s.ring()
+            waitFor("notification") { s.note() != null }
+            val note = s.note()!!
+            assertEquals(CallText.ringing, note.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            assertEquals(listOf(CallText.decline, CallText.answer), note.actions.map { it.title.toString() })
+            assertFalse("the lock screen's copy names the caller", note.publicVersion.extras.keySet().any { "Dana" in note.publicVersion.extras.get(it).toString() })
+            assertNull("asks for the whole screen", note.fullScreenIntent)
+            note.press(CallText.decline)
+            waitFor("decline") { s.line.phase.value is CallPhase.Ended }
+            waitFor("ring to go") { s.note() == null }
+        }
+    }
+
+    @Test
+    fun theNotificationsAnswerOpensTheAppOnAnUnlockedPhone() {
+        val s = begin()
+        CallActivity.locked = { false }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.moveToState(Lifecycle.State.CREATED)
+            s.ring()
+            waitFor("notification") { s.note() != null }
+            s.note()!!.press(CallText.answer)
+            waitFor("call") { s.line.phase.value.isConnected }
+            waitFor("bar") { exists(CALL_BAR) }
+            assertFalse(exists(SIMPLE_CALL))
+        }
+    }
+
+    @Test
+    fun theNotificationsAnswerOpensOnlyTheCallOnALockedPhone() {
+        val s = begin()
+        CallActivity.locked = { true }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.moveToState(Lifecycle.State.CREATED)
+            s.ring()
+            waitFor("notification") { s.note() != null }
+            s.note()!!.press(CallText.answer)
+            waitFor("the call alone") { s.line.phase.value.isConnected && exists(SIMPLE_CALL) }
+            assertFalse("the rest of the app over the lock", exists(CALL_BAR))
+            s.onMain { s.line.end(CallEndReason.CallerLeft) }
+            waitFor("the call's screen to close") { !exists(SIMPLE_CALL) }
+        }
+    }
+
+    @Test
+    fun aCallMissedWhileAwayLeavesANoteThatGoesOnceTheAppIsOpened() {
+        val s = begin()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.moveToState(Lifecycle.State.CREATED)
+            s.ring()
+            waitFor("notification") { s.note() != null }
+            s.onMain { s.line.end(CallEndReason.NoAnswer) }
+            waitFor("missed note") { s.note()?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() == CallText.missed }
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            waitFor("missed note to go") { s.note() == null }
+            waitFor("card") { exists(CALL_OVER) }
+        }
+    }
+
+    @Test
+    fun theSimpleScreenHasOneButtonDeafAtFirstThatHangsUpAtOnceAndGoesAwayByItself() {
+        val s = begin(simple = true)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            s.ring()
+            waitFor("simple screen") { exists(SIMPLE_CALL) }
+            assertFalse(exists(RINGING_CARD))
+            compose.onNodeWithTag(ANSWER_CALL).performClick()
+            waitFor("call") { s.line.phase.value.isConnected && exists(HANG_UP) }
+            assertFalse("more than one button", exists(MUTE_CALL) || exists(CALL_ALOUD) || exists(DECLINE_CALL))
+            compose.onNodeWithTag(HANG_UP).performClick()
+            compose.waitForIdle()
+            assertTrue("the second tap of a double tap on Answer ended the call", s.line.phase.value.isConnected)
+            SystemClock.sleep(FirstTouches.UNHEARD_MILLIS)
+            compose.onNodeWithTag(HANG_UP).performClick()
+            waitFor("end") { s.line.phase.value is CallPhase.Ended }
+            waitFor("the screen to go back by itself") { !exists(SIMPLE_CALL) }
+        }
+    }
+
+    @Test
+    fun turnedOffInSettingsTheLineClosesAndStaysClosedThroughLeavingAndComingBack() {
+        val s = begin()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            waitFor("line to open") { s.line.state.value == CallLineState.Ready }
+            s.app.settings.change { it.calls = it.calls.copy(takesCalls = false) }
+            waitFor("line to close") { s.line.state.value == CallLineState.Off }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitForIdle()
+            assertEquals(CallLineState.Off, s.line.state.value)
+            assertFalse(exists(RINGING_CARD) || exists(CALL_BAR) || exists(CALL_OVER))
+        }
+    }
+}
