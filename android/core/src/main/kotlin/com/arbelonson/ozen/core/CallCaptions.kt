@@ -239,7 +239,7 @@ class CallCaptions(
     // on. Only what is on this phone's screen: a line held back for a hidden
     // voice never gets here.
     private fun follow(call: IncomingCall) {
-        pipeline.callBegan(if (call.name.isEmpty()) "" else speaker(call))
+        pipeline.callBegan(if (call.source == CallSource.Link && call.name.isNotEmpty()) speaker(call) else "")
         following?.cancel()
         following = null
         if (call.source != CallSource.Link) return
@@ -247,7 +247,7 @@ class CallCaptions(
             var told = ""
             while (isActive) {
                 if (settings().calls.showsCallerWhatWasHeard) {
-                    val heard = pipeline.segments.takeLast(HEARD_LINES).filter(pipeline::isOfCall).joinToString(" ") { it.text }
+                    val heard = pipeline.newestLinesOfThisCall(HEARD_LINES).joinToString(" ") { it.text }
                     if (heard != told) {
                         told = heard
                         line.heard(heard)

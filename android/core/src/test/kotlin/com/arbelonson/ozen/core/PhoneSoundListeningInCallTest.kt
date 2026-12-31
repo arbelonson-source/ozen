@@ -20,4 +20,16 @@ class PhoneSoundListeningInCallTest {
         assertTrue(sound.heard)
         assertEquals("usb", sound.leave())
     }
+
+    @Test
+    fun `an interruption that began in a call is over when the system says so, whatever is heard by then`() {
+        val sound = PhoneSoundListening()
+        assertTrue(sound.takes(silenced = true) && sound.takes(silenced = false))
+        sound.begin(null)
+        assertFalse(sound.takes(silenced = true))
+        sound.microphoneOnly = true
+        assertTrue(sound.takes(silenced = true))
+        sound.microphoneOnly = false
+        assertTrue(sound.takes(silenced = false))
+    }
 }

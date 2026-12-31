@@ -14,6 +14,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -22,6 +23,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -145,6 +148,42 @@ class AndroidAudioCaptureDeviceTest {
         assertEquals(listOf(true, false), told.toList())
         capture.stopCapture()
         withTimeout(3_000) { heard.await() }
+    }
+
+    @Test
+    fun aPieceSaysWhenItWasRecordedAlsoOnAPhoneThatDoesNotTell(): Unit = runBlocking {
+        for (tells in listOf(true, false)) {
+            val capture = AndroidAudioCapture(context)
+            if (!tells) capture.recorderClock = { null }
+            withContext(Dispatchers.Main) { capture.prepareSession(null) }
+            val heard = withTimeout(20_000) {
+                capture.startTaggedCapture().map { it.beganNanos to System.nanoTime() }.take(30).toList()
+            }
+            capture.stopCapture()
+            if (!tells) assertNull(heard.first().first)
+            val told = heard.mapNotNull { (began, now) -> began?.let { it to now } }
+            assertTrue("$tells: only ${told.size} of 30 said it", told.size >= 15)
+            assertTrue("$tells: later than it was read", told.all { (began, now) -> now - began >= 90_000_000 })
+            assertTrue("$tells: seconds old", told.all { (began, now) -> now - began < 3_000_000_000 })
+            assertTrue("$tells: went back", told.zipWithNext().all { (one, next) -> next.first >= one.first })
+        }
+    }
+
+    @Test
+    fun aCallThatBeganInAnOzenCallIsOverAlsoWhenThePhonesSoundIsHeardAgain() {
+        val capture = AndroidAudioCapture(context)
+        val told = CopyOnWriteArrayList<Boolean>()
+        instrumentation.runOnMainSync {
+            capture.onInterruption = { told += it }
+            capture.phoneSound.begin(null)
+            capture.silencedChanged(true)
+            assertEquals(emptyList<Boolean>(), told.toList())
+            capture.microphoneOnly = true
+            capture.silencedChanged(true)
+            capture.microphoneOnly = false
+            capture.silencedChanged(false)
+        }
+        assertEquals(listOf(true, false), told.toList())
     }
 
     @Test

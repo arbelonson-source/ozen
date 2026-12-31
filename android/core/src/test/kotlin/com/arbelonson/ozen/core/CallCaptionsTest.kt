@@ -53,9 +53,17 @@ private class World(
     )
     val settings = AppSettings.default.apply { calls = CallSettings(takesCalls = true) }
     val conversations = mutableListOf<String>()
-    val calls = CallCaptions(test.backgroundScope, line, audio, pipeline, { settings }, { "${it.name} (in the call)" }) { call ->
+
+    /** Whose words over their lines were asked for. */
+    val asked = mutableListOf<String>()
+    val calls = CallCaptions(test.backgroundScope, line, audio, pipeline, { settings }, ::words) { call ->
         val lines = pipeline.segments.filter { it.isCommitted }.joinToString("/") { it.text }
         conversations += "${call?.name ?: "-"} after $lines"
+    }
+
+    private fun words(call: IncomingCall): String {
+        asked += call.name
+        return "${call.name} (in the call)"
     }
 
     val hears: List<Float> get() = engine.samplesSeen.toList()
@@ -721,6 +729,36 @@ class CallCaptionsTest {
         world.pass(5.0)
         assertTrue(world.pipeline.segments.isEmpty())
         assertTrue(world.line.heardTexts.isEmpty())
+    }
+
+    @Test
+    fun `a caller never sees what the caller before them said`() = runTest {
+        val world = World(this)
+        world.call("Dana")
+        listening(world, 1)
+        world.say(UUID.randomUUID(), "hello")
+        world.pass(1.0)
+        assertEquals("hello", world.line.heardTexts.last())
+        world.line.end(CallEndReason.CallerLeft)
+        world.soon("off") { world.pipeline.phase == PipelinePhase.Idle }
+        val before = world.line.heardTexts.size
+        world.call("Noa")
+        listening(world, 2)
+        world.pass(1.0)
+        world.say(UUID.randomUUID(), "good evening")
+        world.pass(1.0)
+        assertEquals(listOf("good evening"), world.line.heardTexts.drop(before))
+        assertEquals(listOf("hello", "good evening"), world.pipeline.segments.map { it.text })
+    }
+
+    @Test
+    fun `the words for a caller are asked only for a link's`() = runTest {
+        val world = World(this)
+        world.call("The bank", CallSource.Line)
+        listening(world, 1)
+        world.say(UUID.randomUUID(), "hello")
+        assertTrue(world.asked.isEmpty())
+        assertFalse("in the call" in world.pipeline.displayName(world.pipeline.segments.single()))
     }
 
     @Test
