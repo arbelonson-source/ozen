@@ -446,6 +446,8 @@ function finishedReading(words) {
   if (!spoken.delete(words) || spoken.size || !call) return;
   // The last word is still in the room for a moment.
   call.listensFrom = performance.now() + 300;
+  // What the microphone gave meanwhile says nothing about whether it works.
+  call.lastSound = call.listensFrom;
   call.showMicrophone();
 }
 function readAloud(text) {
@@ -564,7 +566,10 @@ class PageCall {
   // Counted here and not taken from the clock: a page that slept for an hour
   // first gets to read what is waiting for it.
   look() {
-    for (const [words, until] of spoken) if (performance.now() > until) finishedReading(words);
+    const now = performance.now();
+    for (const [words, until] of spoken) if (now > until) finishedReading(words);
+    // Some phones stop the microphone while they speak.
+    if (this.connected && !this.muted && spoken.size && now - this.lastFrame > 900) this.sendSound(new ArrayBuffer(6400));
     if (++this.secondsWithoutWord > DEAD_AFTER_SECONDS) this.lose();
     else if (this.connected) this.checkMicrophone();
   }
@@ -623,14 +628,19 @@ class PageCall {
     if (this.hidden && now - this.lastFrame > 2000) this.missed = true;
     this.lastFrame = now;
     if (new Int16Array(buffer).some((sample) => sample > 2 || sample < -2)) this.lastSound = now;
+    if (!this.connected || this.muted) return;
     // The page's own voice reading a reply would come back as the caller's
-    // words on the other phone.
-    if (!this.connected || this.muted || spoken.size || now < this.listensFrom) return;
+    // words on the other phone. Silence goes instead: with nothing at all
+    // that phone would say that the line is quiet, as if it were broken.
+    if (spoken.size || now < this.listensFrom) this.sendSound(new ArrayBuffer(buffer.byteLength));
     // A microphone that gives nothing sends nothing: the other phone then
     // says that the line is quiet, which the person there can't hear.
-    if (now - this.lastSound > 2000 || this.socket.readyState !== WebSocket.OPEN) return;
-    // On a slow connection old sound is worth less than new.
-    if (this.socket.bufferedAmount < 32000) this.socket.send(buffer);
+    else if (now - this.lastSound <= 2000) this.sendSound(buffer);
+  }
+
+  // On a slow connection old sound is worth less than new.
+  sendSound(buffer) {
+    if (this.socket.readyState === WebSocket.OPEN && this.socket.bufferedAmount < 32000) this.socket.send(buffer);
   }
 
   checkMicrophone() {

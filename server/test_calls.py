@@ -1706,6 +1706,24 @@ class RealAttacks(RealCase):
             pass
         self.assertEqual(told["text"], "still here")
 
+    async def test_long_silence_from_the_page_is_no_flood_and_reaches_the_phone(self):
+        phone = await self.phone()
+        caller = await self.dial(compression="deflate")
+        await phone.send(json.dumps({"type": "answer", "id": (await self.frame(phone))["id"]}))
+        self.assertEqual((await self.frame(phone))["state"], "connected")
+        self.assertTrue(caller.protocol.extensions, "a browser packs silence into a few bytes")
+        silent = 0
+        with mock.patch.object(C, "MOST_AHEAD_SECONDS", 100):
+            for _ in range(20):
+                for _ in range(20):
+                    await caller.send(bytes(1280))
+                while silent % (20 * 1280) or not silent:
+                    message = await asyncio.wait_for(phone.recv(), 5)
+                    silent += len(message) if isinstance(message, bytes) else 0
+                silent, whole = 0, silent
+                self.assertEqual(whole, 20 * 1280)
+        self.assertIsNotNone(self.hub.call)
+
     async def test_captions_stay_quick_while_callers_flood_the_page(self):
         await self.phone()
 
@@ -1955,6 +1973,7 @@ const mic = (level, seconds) => { for (let i = 0; i < seconds * 25; i++) {
   now += 40; made.nodes.microphone.port.onmessage({ data: new Int16Array(640).fill(level).buffer });
   if (now % 1000 === 0) timers.forEach((act) => act()); } };
 const sounds = (socket) => socket.sent.filter((each) => typeof each !== "string").length;
+const loud = (socket) => socket.sent.filter((each) => typeof each !== "string" && new Int16Array(each).some((sample) => sample)).length;
 """
 
 
@@ -2075,7 +2094,7 @@ class PageBehaviour(unittest.TestCase):
     def test_the_page_doesnt_send_its_own_reading_voice_as_the_callers(self):
         result = self.run_page("""
         const socket = await dial(); told(socket, { type: "connected", name: "Savta" }); mic(500, 1); made.spoken.length = 0;
-        const count = () => sounds(socket), detail = () => elements.detail.textContent;
+        const count = () => loud(socket), detail = () => elements.detail.textContent;
         result.before = detail(); let sent = count();
         told(socket, { type: "say", text: "I am at home" }); told(socket, { type: "say", text: "Come at five" });
         mic(500, 6); result.whileReading = [count() - sent, detail(), $("notice").textContent];
@@ -2093,6 +2112,39 @@ class PageBehaviour(unittest.TestCase):
         self.assertEqual(result["neverEnded"], [25, result["before"]], "some browsers never say that they finished")
         self.assertEqual(result["muted"], "Your microphone is off. They can't hear you.")
         self.assertEqual(result["notRead"], 25)
+
+    def test_while_it_reads_it_sends_silence_so_the_line_doesnt_seem_quiet(self):
+        result = self.run_page("""
+        const socket = await dial(), notice = () => $("notice").textContent; told(socket, { type: "connected" });
+        const during = (act) => { const all = sounds(socket), real = loud(socket); act(); return [sounds(socket) - all, loud(socket) - real, notice()]; };
+        const read = () => { told(socket, { type: "say", text: "a long answer ".repeat(9) }); return made.spoken.at(-1); };
+        const alive = (level, seconds) => { for (let i = 0; i < seconds; i += 2) { mic(level, 2); told(socket, { type: "alive" }); } };
+        mic(500, 1);
+        let words = read();
+        result.reading = during(() => alive(500, 10)); result.size = socket.sent.at(-1).byteLength;
+        words.onend(); mic(500, 0.32); result.back = during(() => mic(500, 1));
+        words = read(); result.canceller = during(() => alive(0, 10)); words.onend();
+        result.pauseAfter = during(() => mic(0, 4)); mic(500, 0.4); result.speaksAgain = during(() => mic(500, 1));
+        words = read(); alive(0, 10); words.onend(); mic(0, 7); result.reallyBroken = notice(); mic(500, 1); result.mended = notice();
+        words = read(); mic(500, 1); words.onerror(); mic(500, 0.32); result.cutByBrowser = during(() => mic(500, 1));
+        read(); read(); mic(500, 1); elements.aloud.checked = false; elements.aloud.listeners.change(); mic(500, 0.32);
+        result.cutByPerson = during(() => mic(500, 1)); elements.aloud.checked = true;
+        words = read(); result.noFramesAtAll = during(() => { for (let i = 0; i < 8; i++) { now += 1000; timers.forEach((act) => act()); } });
+        words.onend(); mic(500, 0.32); result.backAgain = during(() => mic(500, 1));
+        words = read(); elements.mute.listeners.click(); result.muted = during(() => alive(500, 4))""")
+        self.assertEqual(result["reading"], [250, 0, ""])
+        self.assertEqual(result["size"], 1280)
+        self.assertEqual(result["back"], [25, 25, ""])
+        self.assertEqual(result["canceller"], [250, 0, ""], "echo cancelling may leave nothing of the microphone")
+        self.assertEqual(result["pauseAfter"][2], "", "a pause after the reading is no broken microphone")
+        self.assertEqual(result["speaksAgain"], [25, 25, ""])
+        self.assertIn("No sound is coming from your microphone", result["reallyBroken"])
+        self.assertEqual(result["mended"], "")
+        for cut in ("cutByBrowser", "cutByPerson", "backAgain"):
+            self.assertEqual(result[cut], [25, 25, ""], cut)
+        self.assertGreaterEqual(result["noFramesAtAll"][0], 7, "a phone may stop the microphone while it speaks")
+        self.assertEqual(result["noFramesAtAll"][1:], [0, ""])
+        self.assertEqual(result["muted"][:2], [0, 0], "muted is muted")
 
     def test_the_language_comes_from_the_browser(self):
         for languages, expected in ((["he-IL"], ["he", "rtl"]), (["iw"], ["he", "rtl"]), (["fr-FR", "he"], ["he", "rtl"]),
