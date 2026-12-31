@@ -30,6 +30,8 @@ interface AudioCapturing {
 
     fun startCapture(): Flow<FloatArray>
 
+    val roomSound: Flow<FloatArray>? get() = null
+
     fun startTaggedCapture(): Flow<CapturedChunk> = startCapture().map { CapturedChunk(it, playback = false) }
 
     fun stopCapture()

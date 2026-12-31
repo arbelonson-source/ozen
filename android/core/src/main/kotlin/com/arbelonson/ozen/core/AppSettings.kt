@@ -422,6 +422,8 @@ class AppSettings(
      * button that writes to them (see `HelperContact`). Empty for none.
      */
     var helperPhone: String = "",
+    /** Calls by link through the home computer (see [CallLine]). Off until the person turns them on. */
+    var calls: CallSettings = CallSettings(),
 ) {
     /**
      * Text a newer version saved for [engine], [cloudProvider] or
@@ -640,6 +642,7 @@ class AppSettings(
             homeServerCodeId = homeServerCodeId,
             flashCameraLight = flashCameraLight,
             helperPhone = helperPhone,
+            calls = calls,
         )
         other.homeServerBeam = homeServerBeam
         other.vocabulary = vocabulary
@@ -655,7 +658,7 @@ class AppSettings(
         speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage, notifyWhenInBackground,
         allowCellularModelDownload, historyRetention, quietHours, nameAlertOfferDismissed, betterModelOfferDeclines,
         betterModelOfferSnoozedUntil, phoneModelFile, phoneSpeed, phoneLiveMeasurement, modelFitDismissed,
-        homeServerCertificatePin, homeServerCodeId, flashCameraLight, handPickedModelFile, helperPhone, unread,
+        homeServerCertificatePin, homeServerCodeId, flashCameraLight, handPickedModelFile, helperPhone, calls, unread,
     )
 
     override fun equals(other: Any?): Boolean = other is AppSettings && fields() == other.fields()
@@ -714,6 +717,7 @@ class AppSettings(
         homeServerCertificatePin?.let { put("homeServerCertificatePin", it) }
         put("flashCameraLight", flashCameraLight)
         put("helperPhone", helperPhone)
+        put("calls", calls.toJsonObject())
     }.toString()
 
     companion object {
@@ -892,6 +896,7 @@ class AppSettings(
                 homeServerCertificatePin = container.lenientString("homeServerCertificatePin")?.takeIf { CertificatePin.shape.matches(it) },
                 flashCameraLight = container.lenientBoolean("flashCameraLight") ?: defaults.flashCameraLight,
                 helperPhone = container.lenientString("helperPhone") ?: defaults.helperPhone,
+                calls = container.lenientObject("calls") { CallSettings.fromJsonObject(it as JsonObject) } ?: defaults.calls,
             )
             var threshold = container.lenientFloat("speakerSimilarityThreshold") ?: defaults.speakerSimilarityThreshold
             // The Settings slider's range; a file saying otherwise gets the nearest edge.
