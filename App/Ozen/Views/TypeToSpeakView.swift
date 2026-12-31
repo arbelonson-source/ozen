@@ -15,9 +15,7 @@ struct TypeToSpeakView: View {
     /// typed but not yet said.
     private var text: String { viewModel.typeToSpeakDraft }
     /// Keep the last spoken draft available even while typing the next one.
-    @State private var lastTyped: String?
-    /// The call `lastTyped` was sent in; nil when the phone said it.
-    @State private var sentInCall: String?
+    @State private var last = LastReply()
     @State private var replayShown = false
     @State private var replayTurns = 0
     @State private var editingPhrases = false
@@ -123,7 +121,10 @@ struct TypeToSpeakView: View {
                 outputs = $0
                 speakerPending = SpeakingOutputRoute.pendingChoice
             }
-            .onChange(of: sendsToCaller) { _, sends in callJustEnded = !sends }
+            .onChange(of: sendsToCaller) { _, sends in
+                callJustEnded = !sends
+                last = LastReply()
+            }
             .task(id: callJustEnded) {
                 guard callJustEnded else { return }
                 try? await Task.sleep(for: .seconds(2))
@@ -138,17 +139,17 @@ struct TypeToSpeakView: View {
             BigTextView(
                 text: $viewModel.typeToSpeakDraft,
                 display: viewModel.display,
-                canSpeak: sendsToCaller ? !isTooLong : viewModel.canSay(text),
-                // lastTyped drives "Play again", so it has to track whatever
+                canSpeak: !callJustEnded && (sendsToCaller ? !isTooLong : viewModel.canSay(text)),
+                // `last` drives "Play again", so it has to track whatever
                 // was actually spoken last, not just what speakTyped() sent
                 // -- otherwise "Play again" can replay a stale, unrelated
                 // phrase after this screen speaks a different one.
                 onSpeak: { phrase in
+                    guard !callJustEnded else { return }
                     if sendsToCaller {
                         sendToCaller(phrase)
                     } else if viewModel.speak(phrase) {
-                        lastTyped = phrase
-                        sentInCall = nil
+                        last.said(phrase)
                     }
                 }
             )
@@ -255,8 +256,8 @@ struct TypeToSpeakView: View {
                 }
             }
 
-            if let lastTyped {
-                sayAgainRow(lastTyped)
+            if let text = last.text {
+                sayAgainRow(text)
             }
 
             if !sendsToCaller, UILanguage.isUnreadable(text, otherwise: Localization.language) {
@@ -406,7 +407,7 @@ struct TypeToSpeakView: View {
                 if !reduceMotion { replayTurns += 1 }
             } label: {
                 Label {
-                    Text(sentInCall == nil ? phrase : CallText.sent(phrase))
+                    Text(last.wentToCaller ? CallText.sent(phrase) : phrase)
                         .contentTransition(reduceMotion ? .identity : .opacity)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: phrase)
                 } icon: {
@@ -462,12 +463,29 @@ struct TypeToSpeakView: View {
             return
         }
         guard viewModel.speak(phrase) else { return }
-        lastTyped = phrase
-        sentInCall = nil
+        last.said(phrase)
         // Left in the field, editable, rather than cleared: a typo caught
         // right after speaking otherwise meant retyping the whole
         // sentence. Matches the full-screen big-text pad, which never
         // clears itself either (see `BigTextView`).
+    }
+}
+
+/// The last reply, given again with one tap. It is forgotten as a call by
+/// link begins and ends: what was sent to a caller must not be offered to be
+/// said aloud in the room, nor the other way round.
+struct LastReply: Equatable {
+    private(set) var text: String?
+    private(set) var wentToCaller = false
+
+    mutating func said(_ text: String) {
+        self.text = text
+        wentToCaller = false
+    }
+
+    mutating func sent(_ text: String) {
+        self.text = text
+        wentToCaller = true
     }
 }
 
@@ -477,8 +495,7 @@ extension TypeToSpeakView {
     @discardableResult
     private func sendToCaller(_ phrase: String) -> Bool {
         guard viewModel.calls.send(phrase) else { return false }
-        lastTyped = phrase
-        sentInCall = viewModel.calls.currentCall?.id
+        last.sent(phrase)
         Announcement.post(CallText.sent(phrase))
         return true
     }

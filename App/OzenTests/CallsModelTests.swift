@@ -528,6 +528,16 @@ struct CallScreenWordsTests {
         #expect(CallLineStatus.words(for: .ready).help == .none)
     }
 
+    @Test("the last reply knows whether it went to the caller or was said aloud, and starts out empty")
+    func lastReply() {
+        var last = LastReply()
+        #expect(last.text == nil)
+        last.sent("on my way")
+        #expect(last.text == "on my way" && last.wentToCaller)
+        last.said("tea?")
+        #expect(last.text == "tea?" && !last.wentToCaller)
+    }
+
     @Test("during a call the big button gives way to a line that can't be pressed, since pausing would end the call")
     func noPauseDuringACall() {
         let shown = PhasePresentation.duringCall

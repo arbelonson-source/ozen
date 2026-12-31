@@ -291,47 +291,47 @@ struct LiveCaptionView: View {
             // shows its scroll bar and fades at the bottom, so the rest
             // of the warning reads as there to scroll to.
             VStack(spacing: 0) {
-            callStrip
-            GeometryReader { space in
-                let strip = bannerStripHeight(screen: space.size.height)
-                let cutOff = BannerStrip.isCutOff(banners: bannerHeight, shown: strip)
-                VStack(spacing: 0) {
-                    ScrollViewReader { reader in
-                        ScrollView {
-                            topBanners
-                                .id("bannerTop")
-                                .background {
-                                    GeometryReader { banners in
-                                        Color.clear
-                                            .onAppear { bannerHeight = banners.size.height }
-                                            .onChange(of: banners.size.height) { _, height in bannerHeight = height }
+                callStrip
+                GeometryReader { space in
+                    let strip = bannerStripHeight(screen: space.size.height)
+                    let cutOff = BannerStrip.isCutOff(banners: bannerHeight, shown: strip)
+                    VStack(spacing: 0) {
+                        ScrollViewReader { reader in
+                            ScrollView {
+                                topBanners
+                                    .id("bannerTop")
+                                    .background {
+                                        GeometryReader { banners in
+                                            Color.clear
+                                                .onAppear { bannerHeight = banners.size.height }
+                                                .onChange(of: banners.size.height) { _, height in bannerHeight = height }
+                                        }
                                     }
-                                }
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                            .scrollIndicators(cutOff ? .visible : .automatic)
+                            // A change in either direction fires the trigger. Turning
+                            // Reduce Motion on while clipped must leave it untouched.
+                            .scrollIndicatorsFlash(trigger: bannerIndicatorFlash)
+                            .onChange(of: cutOff) { _, clipped in
+                                if clipped && !reduceMotion { bannerIndicatorFlash.toggle() }
+                            }
+                            .onChange(of: visibleSoundAlert?.id) { _, id in
+                                if id != nil { reader.scrollTo("bannerTop", anchor: .top) }
+                            }
                         }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .scrollIndicators(cutOff ? .visible : .automatic)
-                        // A change in either direction fires the trigger. Turning
-                        // Reduce Motion on while clipped must leave it untouched.
-                        .scrollIndicatorsFlash(trigger: bannerIndicatorFlash)
-                        .onChange(of: cutOff) { _, clipped in
-                            if clipped && !reduceMotion { bannerIndicatorFlash.toggle() }
-                        }
-                        .onChange(of: visibleSoundAlert?.id) { _, id in
-                            if id != nil { reader.scrollTo("bannerTop", anchor: .top) }
-                        }
+                        .mask(bannerStripMask(cutOff: cutOff))
+                        .frame(height: strip)
+                        // The fade keeps the top line clear of the clock; under
+                        // a banner the captions start below it, and the fade
+                        // only hid the one line there was room for.
+                        transcript
+                            .simultaneousGesture(pinchToResize)
+                            .mask {
+                                if viewModel.segments.isEmpty { Color.black } else { scrollFadeMask(top: strip <= 0) }
+                            }
                     }
-                    .mask(bannerStripMask(cutOff: cutOff))
-                    .frame(height: strip)
-                    // The fade keeps the top line clear of the clock; under
-                    // a banner the captions start below it, and the fade
-                    // only hid the one line there was room for.
-                    transcript
-                        .simultaneousGesture(pinchToResize)
-                        .mask {
-                            if viewModel.segments.isEmpty { Color.black } else { scrollFadeMask(top: strip <= 0) }
-                        }
                 }
-            }
             }
             .padding(captionsPadding)
 
