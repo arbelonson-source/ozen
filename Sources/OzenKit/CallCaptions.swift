@@ -362,20 +362,24 @@ public struct CallSettings: Codable, Sendable, Equatable {
     /// During a call only who is calling, very large captions and one button.
     public var usesSimpleScreen: Bool
     public var callerVoice: CallerVoice
+    /// How long the simple screen stays once a call is over: whole seconds,
+    /// or `CallScreenStay.untilClosed`.
+    public var callScreenStaysSeconds: Int
 
     public init(
         takesCalls: Bool = false, nameShownToCallers: String = "", showsCallerWhatWasHeard: Bool = true,
-        usesSimpleScreen: Bool = false, callerVoice: CallerVoice = .ear
+        usesSimpleScreen: Bool = false, callerVoice: CallerVoice = .ear, callScreenStaysSeconds: Int = CallScreenStay.standard
     ) {
         self.takesCalls = takesCalls
         self.nameShownToCallers = nameShownToCallers
         self.showsCallerWhatWasHeard = showsCallerWhatWasHeard
         self.usesSimpleScreen = usesSimpleScreen
         self.callerVoice = callerVoice
+        self.callScreenStaysSeconds = callScreenStaysSeconds
     }
 
     private enum CodingKeys: String, CodingKey {
-        case takesCalls, nameShownToCallers, showsCallerWhatWasHeard, usesSimpleScreen, callerVoice
+        case takesCalls, nameShownToCallers, showsCallerWhatWasHeard, usesSimpleScreen, callerVoice, callScreenStaysSeconds
     }
 
     public init(from decoder: any Decoder) throws {
@@ -385,7 +389,8 @@ public struct CallSettings: Codable, Sendable, Equatable {
             nameShownToCallers: container.lenient(String.self, forKey: .nameShownToCallers) ?? "",
             showsCallerWhatWasHeard: container.lenient(Bool.self, forKey: .showsCallerWhatWasHeard) ?? true,
             usesSimpleScreen: container.lenient(Bool.self, forKey: .usesSimpleScreen) ?? false,
-            callerVoice: container.lenient(CallerVoice.self, forKey: .callerVoice) ?? .ear
+            callerVoice: container.lenient(CallerVoice.self, forKey: .callerVoice) ?? .ear,
+            callScreenStaysSeconds: CallScreenStay.known(container.lenient(Int.self, forKey: .callScreenStaysSeconds))
         )
     }
 }

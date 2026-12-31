@@ -133,15 +133,20 @@ public enum CallEnding: Sendable, Equatable, CaseIterable {
 
     /// What the person did themselves needs no closing. Anything else may
     /// have happened while they looked away, and they couldn't hear it. The
-    /// simple screen always goes back by itself.
-    public func hidesAfter(simple: Bool) -> TimeInterval? {
-        if simple { return 5 }
+    /// simple screen always goes back by itself. All that is without a
+    /// choice; after a call that was answered and then hung up, the time the
+    /// person chose counts instead, on both (see `CallScreenStay`).
+    public func hidesAfter(simple: Bool, stays: Int = CallScreenStay.standard) -> TimeInterval? {
+        if followsTheChoice, CallScreenStay.known(stays) != CallScreenStay.standard { return CallScreenStay.seconds(stays) }
+        if simple { return TimeInterval(CallScreenStay.standard) }
         switch self {
         case .hungUp, .answeredElsewhere: return 6
         case .declined: return 30
         case .missed, .callerLeft, .lineLost, .phoneCall, .captionsStopped: return nil
         }
     }
+
+    public var followsTheChoice: Bool { self == .hungUp || self == .callerLeft }
 
     /// Whether to buzz once: the person can't hear that nobody is there.
     public var buzzes: Bool { [.callerLeft, .lineLost, .phoneCall, .captionsStopped].contains(self) }
@@ -154,8 +159,12 @@ public enum CallEnding: Sendable, Equatable, CaseIterable {
 public struct FirstTouches: Sendable, Equatable {
     public static let unheardFor: TimeInterval = 2
     private let since: TimeInterval
+    private let unheardFor: TimeInterval
 
-    public init(since: TimeInterval) { self.since = since }
+    public init(since: TimeInterval, unheardFor: TimeInterval = Self.unheardFor) {
+        self.since = since
+        self.unheardFor = unheardFor
+    }
 
-    public func count(at now: TimeInterval) -> Bool { now - since >= Self.unheardFor }
+    public func count(at now: TimeInterval) -> Bool { now - since >= unheardFor }
 }

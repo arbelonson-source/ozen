@@ -84,7 +84,7 @@ public enum CallText {
     public static var ownNumberNeeds: String { tr("קודם צריך מספר נוסף מספק טלפון באינטרנט, ולחבר אותו לאוזן במחשב בבית. אחר כך מפנים אליו את כל השיחות.", "First get a second number from an internet phone provider and connect it to Ozen on the home computer. Then forward all calls to it.") }
     public static var forwardingTitle: String { tr("איך מפנים את כל השיחות לאוזן", "How to forward all calls to Ozen") }
     public static var simpleScreen: String { tr("מסך שיחה פשוט", "Simple call screen") }
-    public static var simpleScreenNote: String { tr("בשיחה מופיעים רק מי מתקשר, כתוביות גדולות מאוד וכפתור אחד לניתוק. בסוף השיחה הכול חוזר לבד.", "A call shows only who is calling, very large captions and one button to hang up. When it ends, everything goes back by itself.") }
+    public static var simpleScreenNote: String { tr("בשיחה מופיעים רק מי מתקשר, כתוביות גדולות מאוד וכפתור אחד לניתוק. אחריה הכול חוזר להיות כמו קודם.", "A call shows only who is calling, very large captions and one button to hang up. After it, everything is back as it was.") }
     public static var ownNumberIntro: String { tr("כולם ממשיכים להתקשר למספר הרגיל. ה־iPhone מצלצל כרגיל, ואחרי שעונים מופיעות המילים.", "Everyone keeps calling the usual number. The iPhone rings as usual, and after the call is answered the words appear.") }
     public static var onlyWhileOpen: String { tr("שיחה דרך הקישור מצלצלת רק כשאוזן פתוחה או מאזינה. שיחות שהגיעו כשהייתה סגורה לא מופיעות כאן.", "A call through the link rings only while Ozen is open or listening. Calls that came while it was closed aren’t shown here.") }
     public static var forwardingTry: String { tr("בקשו ממישהו להתקשר למספר הרגיל, וענו לשיחה.", "Ask someone to call the usual number, and answer the call.") }
@@ -116,6 +116,13 @@ public enum CallText {
     public static var callerVoiceLoud: String { tr("ברמקול", "On the loudspeaker") }
     public static var callerVoiceNone: String { tr("בלי קול", "No voice") }
     public static var callerVoiceNote: String { tr("הכתוביות מופיעות בכל מקרה. ״ליד האוזן״ הוא גם באוזניות ובמכשירי שמיעה. ברמקול שומעים גם מי שנמצאים מסביב.", "Captions appear either way. At the ear includes headphones and hearing aids. On the loudspeaker, people nearby hear it too.") }
+    public static var staysTitle: String { tr("כמה זמן מסך השיחה נשאר בסוף", "How long the call screen stays after a call") }
+    public static var staysNot: String { tr("בכלל לא", "Not at all") }
+    public static var staysFive: String { tr("5 שניות", "5 seconds") }
+    public static var staysTen: String { tr("10 שניות", "10 seconds") }
+    public static var staysThirty: String { tr("30 שניות", "30 seconds") }
+    public static var staysMinute: String { tr("דקה אחת", "1 minute") }
+    public static var staysUntilClosed: String { tr("עד שסוגרים אותו", "Until it’s closed") }
     public static var writtenInEndedCall: String { tr("הטקסט הזה נכתב בשיחה שהסתיימה. כדי לשלוח אותו בשיחה הזאת, שנו בו משהו.", "This was typed in a call that has ended. To send it in this call, change something in it.") }
     public static var microphoneAfterCall: String { tr("אפשר לאשר את המיקרופון אחרי השיחה.", "You can allow the microphone after the call.") }
 }

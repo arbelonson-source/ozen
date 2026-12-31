@@ -1,0 +1,66 @@
+{
+  "about": "How long the end of a call stays on the screen before it goes by itself. `simple` is the simple call screen, `card` the card over the captions. `today`: the seconds for each ending without a choice, null for until it is closed. The person can choose another time, `callScreenStaysSeconds` among the calls settings: whole seconds, or `untilClosed`. Only one of `choices` counts, anything else is `standard`. A choice other than `standard` counts for the endings in `covers`, on both screens alike; every other ending keeps its time. `chosen`: the seconds each choice gives. `times`: seconds since the end of the call. The time starts again whenever words of the call still come (`words`). `wordsIn` is when no more can come, which is when the next conversation begins; for a call that never connected it is 0. With the choice 0 the screen goes as soon as the words are in, but never in the first `closeWaits` seconds, where a second tap meant for Hang up would land on what is under it, and without new words never later than with `standard`. `goes` is when it goes, null for not by itself. `close`: whether a tap on the X counts, so long after the end of the call. `saved`: the calls settings in the saved file, and the choice they are read as.",
+  "choices": [0, 5, 10, 30, 60, -1],
+  "standard": 5,
+  "untilClosed": -1,
+  "closeWaits": 0.5,
+  "covers": ["hungUp", "callerLeft"],
+  "today": {
+    "hungUp": {"simple": 5, "card": 6},
+    "callerLeft": {"simple": 5, "card": null},
+    "lineLost": {"simple": 5, "card": null},
+    "phoneCall": {"simple": 5, "card": null},
+    "captionsStopped": {"simple": 5, "card": null},
+    "answeredElsewhere": {"simple": 5, "card": 6},
+    "declined": {"simple": 5, "card": 30},
+    "missed": {"simple": 5, "card": null}
+  },
+  "chosen": [
+    {"choice": 0, "seconds": 0.5},
+    {"choice": 10, "seconds": 10},
+    {"choice": 30, "seconds": 30},
+    {"choice": 60, "seconds": 60},
+    {"choice": -1, "seconds": null}
+  ],
+  "times": [
+    {"note": "nothing chosen, nothing more came", "ending": "hungUp", "simple": true, "choice": 5, "words": [], "wordsIn": 1.5, "goes": 5},
+    {"note": "a last word starts the time again", "ending": "hungUp", "simple": true, "choice": 5, "words": [1.25], "wordsIn": 2.75, "goes": 6.25},
+    {"note": "and so does each one after it", "ending": "callerLeft", "simple": true, "choice": 10, "words": [1, 3.5], "wordsIn": 5, "goes": 13.5},
+    {"note": "a word after the screen has gone brings nothing back", "ending": "hungUp", "simple": true, "choice": 5, "words": [7], "wordsIn": 8.5, "goes": 5},
+    {"note": "until it is closed", "ending": "callerLeft", "simple": true, "choice": -1, "words": [2], "wordsIn": 3.5, "goes": null},
+    {"note": "not at all, with nothing to wait for", "ending": "hungUp", "simple": true, "choice": 0, "words": [], "wordsIn": 0, "goes": 0.5},
+    {"note": "not at all, once the last words are in", "ending": "hungUp", "simple": true, "choice": 0, "words": [1.25], "wordsIn": 2.75, "goes": 2.75},
+    {"note": "not at all, and nothing says that the words are in", "ending": "callerLeft", "simple": true, "choice": 0, "words": [], "wordsIn": 8, "goes": 5},
+    {"note": "not at all, and words keep coming", "ending": "callerLeft", "simple": true, "choice": 0, "words": [4, 8.5], "wordsIn": 30, "goes": 13.5},
+    {"note": "a lost line keeps its time, whatever was chosen", "ending": "lineLost", "simple": true, "choice": -1, "words": [1], "wordsIn": 2.5, "goes": 6},
+    {"note": "a lost line with not at all chosen", "ending": "lineLost", "simple": true, "choice": 0, "words": [], "wordsIn": 1.5, "goes": 5},
+    {"note": "the card after one's own hang-up", "ending": "hungUp", "simple": false, "choice": 5, "words": [1.5], "wordsIn": 3, "goes": 7.5},
+    {"note": "the card after the caller hung up waits to be closed, as long as nothing else was chosen", "ending": "callerLeft", "simple": false, "choice": 5, "words": [1.5], "wordsIn": 3, "goes": null},
+    {"note": "the card with a time chosen", "ending": "callerLeft", "simple": false, "choice": 10, "words": [2], "wordsIn": 3.5, "goes": 12},
+    {"note": "the card with not at all chosen", "ending": "hungUp", "simple": false, "choice": 0, "words": [1], "wordsIn": 2.5, "goes": 2.5},
+    {"note": "a missed call never goes away unseen", "ending": "missed", "simple": false, "choice": 10, "words": [], "wordsIn": 0, "goes": null},
+    {"note": "a declined call keeps its time", "ending": "declined", "simple": false, "choice": 0, "words": [], "wordsIn": 0, "goes": 30}
+  ],
+  "close": [
+    {"after": 0, "counts": false},
+    {"after": 0.4, "counts": false},
+    {"after": 0.5, "counts": true},
+    {"after": 5, "counts": true},
+    {"after": 7200, "counts": true}
+  ],
+  "saved": [
+    {"note": "from before there was a choice", "calls": {"usesSimpleScreen": true}, "reads": 5},
+    {"note": "not at all", "calls": {"callScreenStaysSeconds": 0}, "reads": 0},
+    {"note": "ten seconds", "calls": {"callScreenStaysSeconds": 10}, "reads": 10},
+    {"note": "a minute", "calls": {"callScreenStaysSeconds": 60}, "reads": 60},
+    {"note": "until it's closed", "calls": {"callScreenStaysSeconds": -1}, "reads": -1},
+    {"note": "a time this version doesn't offer", "calls": {"callScreenStaysSeconds": 45}, "reads": 5},
+    {"note": "another negative number", "calls": {"callScreenStaysSeconds": -5}, "reads": 5},
+    {"note": "far too large", "calls": {"callScreenStaysSeconds": 90000000000000000000}, "reads": 5},
+    {"note": "half a second more", "calls": {"callScreenStaysSeconds": 10.5}, "reads": 5},
+    {"note": "a word", "calls": {"callScreenStaysSeconds": "10"}, "reads": 5},
+    {"note": "a switch", "calls": {"callScreenStaysSeconds": true}, "reads": 5},
+    {"note": "nothing", "calls": {"callScreenStaysSeconds": null}, "reads": 5},
+    {"note": "a damaged value leaves the others alone", "calls": {"usesSimpleScreen": true, "callerVoice": "off", "callScreenStaysSeconds": {}}, "reads": 5}
+  ]
+}
