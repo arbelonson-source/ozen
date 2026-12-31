@@ -87,15 +87,18 @@ public struct CallSettings: Codable, Sendable, Equatable {
     public var takesCalls: Bool
     public var nameShownToCallers: String
     public var showsCallerWhatWasHeard: Bool
+    /// During a call only who is calling, very large captions and one button.
+    public var usesSimpleScreen: Bool
 
-    public init(takesCalls: Bool = false, nameShownToCallers: String = "", showsCallerWhatWasHeard: Bool = true) {
+    public init(takesCalls: Bool = false, nameShownToCallers: String = "", showsCallerWhatWasHeard: Bool = true, usesSimpleScreen: Bool = false) {
         self.takesCalls = takesCalls
         self.nameShownToCallers = nameShownToCallers
         self.showsCallerWhatWasHeard = showsCallerWhatWasHeard
+        self.usesSimpleScreen = usesSimpleScreen
     }
 
     private enum CodingKeys: String, CodingKey {
-        case takesCalls, nameShownToCallers, showsCallerWhatWasHeard
+        case takesCalls, nameShownToCallers, showsCallerWhatWasHeard, usesSimpleScreen
     }
 
     public init(from decoder: any Decoder) throws {
@@ -103,7 +106,8 @@ public struct CallSettings: Codable, Sendable, Equatable {
         self.init(
             takesCalls: container.lenient(Bool.self, forKey: .takesCalls) ?? false,
             nameShownToCallers: container.lenient(String.self, forKey: .nameShownToCallers) ?? "",
-            showsCallerWhatWasHeard: container.lenient(Bool.self, forKey: .showsCallerWhatWasHeard) ?? true
+            showsCallerWhatWasHeard: container.lenient(Bool.self, forKey: .showsCallerWhatWasHeard) ?? true,
+            usesSimpleScreen: container.lenient(Bool.self, forKey: .usesSimpleScreen) ?? false
         )
     }
 }

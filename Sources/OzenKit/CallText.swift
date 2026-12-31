@@ -79,10 +79,8 @@ public enum CallText {
     public static var shareLink: String { tr("שיתוף הקישור", "Share the link") }
     public static var linkIntro: String { tr("בני משפחה או חברים מקישים על הקישור הפרטי שלכם בכל דפדפן, ומדברים. אוזן מצלצלת כאן.", "Relatives or friends tap your private link in any browser and talk. Ozen rings here.") }
     public static var linkNeeds: String { tr("צריך מחשב בבית שמחובר לאוזן, בכתובת שעובדת גם מחוץ לבית. המחשב מעביר את השיחה ולא מקליט אותה.", "It needs a home computer paired with Ozen, at an address that works away from home. The computer carries the call and doesn’t record it.") }
-    public static func callerNumber(_ text: String) -> String { tr("מספר: %1", "Number: %1", args: ["\(text)"]) }
     public static var unknownNumber: String { tr("מספר לא ידוע", "Unknown number") }
     public static var callFromUnknown: String { tr("שיחה ממספר לא ידוע", "Call from an unknown number") }
-    public static var sayNoteLine: String { tr("מה ששולחים מוקרא בקול בשיחה.", "What you send is read aloud in the call.") }
     public static var turnOffForwardingToo: String { tr("אם השיחות עדיין מופנות לכאן, צריך לכבות גם את ההפניה. אחרת השיחות המופנות לא יגיעו אליכם.", "If calls are still forwarded here, turn that off too. Otherwise the forwarded calls won’t reach you.") }
     public static var forwardingCost: String { tr("שיחות מופנות עלולות להשתמש בדקות מהחבילה שלכם, ולעלות כסף נוסף אם המספר בחו״ל. כדאי לשאול את חברת הטלפון.", "Forwarded calls may use minutes from your plan, and can cost extra to a number abroad. Ask your phone company.") }
     public static var ready: String { tr("הכול מוכן לשיחות.", "Ready for calls.") }
@@ -98,4 +96,10 @@ public enum CallText {
     public static var wordsWillAppear: String { tr("השיחה מחוברת. המילים יופיעו כאן.", "Connected. Words will appear here.") }
     public static var wordsOnTheirWay: String { tr("השיחה מחוברת. עוד רגע המילים יופיעו.", "Connected. One moment, the words are coming.") }
     public static var tapAgainToHangUp: String { tr("לניתוק, הקישו שוב", "Tap again to hang up") }
+    public static var sayNoteLine: String { tr("הטלפון אומר את זה בקול, ומי שמתקשר שומע דרך המיקרופון.", "The phone says it out loud, and the caller hears it through the microphone.") }
+    public static var noWords: String { tr("השיחה מחוברת, אבל אין מילים כרגע.", "Connected, but there are no words right now.") }
+    public static var noWordsMicrophone: String { tr("לאוזן אין הרשאה למיקרופון.", "Ozen isn’t allowed to use the microphone.") }
+    public static var noWordsInternet: String { tr("אין אינטרנט.", "There’s no internet.") }
+    public static var noWordsComputer: String { tr("המחשב בבית לא עונה.", "The home computer isn’t answering.") }
+    public static var noWordsOther: String { tr("הכתוביות לא פועלות.", "Captions aren’t working.") }
 }
