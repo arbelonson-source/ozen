@@ -45,6 +45,7 @@ class HomeCallLine(
     override val state = MutableStateFlow<CallLineState>(CallLineState.Off)
     override val link = MutableStateFlow<String?>(null)
     override val needsAwayAddress = MutableStateFlow(false)
+    override val reach = MutableStateFlow<CallReach?>(null)
     override val phase = MutableStateFlow<CallPhase>(CallPhase.Idle)
     override val isMuted = MutableStateFlow(false)
     override val isQuiet = MutableStateFlow(false)
@@ -202,6 +203,7 @@ class HomeCallLine(
     private fun dropLink() {
         link.value = null
         needsAwayAddress.value = false
+        reach.value = null
     }
 
     private fun use(path: String, of: CallComputer) {
@@ -284,6 +286,7 @@ class HomeCallLine(
                 is SocketFrame.Text -> {
                     val message = CallMessage.parse(frame.text) ?: continue
                     if (message is CallMessage.Link) use(message.path, computer)
+                    if (message is CallMessage.Reach) reach.value = message.reach
                     val rings = message !is CallMessage.Ringing || mayRing(message.call)
                     changeAnswering { received(message, rings, now()) }
                 }
@@ -365,6 +368,8 @@ class HomeCallLine(
         while (news.isNotEmpty()) {
             val next = news.removeFirst()
             phase.value = next
+            // Not as the sound starts: a mute from before the connection has to stay.
+            if (!next.isBusy) isMuted.value = false
             if (next.isConnected && machine.phase == next) startSound()
             onPhaseChange?.invoke(next)
         }
@@ -399,7 +404,7 @@ class HomeCallLine(
         val outbox = connection?.outbox ?: return
         sound = CallSound(toCaller = outbox::put)
         heardThisSecond = false
-        setMuted(false)
+        openMicrophone()
     }
 
     private fun endSound() {

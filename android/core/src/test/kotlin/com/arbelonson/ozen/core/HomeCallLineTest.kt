@@ -393,6 +393,28 @@ class HomeCallLineTest {
     }
 
     @Test
+    fun `a mute from before the connection stays, and ends with the call`() = runTest {
+        val socket = CallSocket()
+        val setup = Setup(this, socket)
+        setup.open()
+        socket.call("a", "ringing")
+        runCurrent()
+        setup.line.answer()
+        setup.line.setMuted(true)
+        socket.call("a", "connected")
+        runCurrent()
+        val sound = assertNotNull(setup.line.sound)
+        assertTrue(setup.line.isMuted.value && !sound.sendsRoom)
+        setup.line.setMuted(false)
+        assertTrue(sound.sendsRoom)
+        setup.line.setMuted(true)
+        socket.call("b", "ringing")
+        socket.call("a", "ended", ""","reason":"caller_left"""")
+        runCurrent()
+        assertFalse(setup.phase.isConnected || setup.line.isMuted.value)
+    }
+
+    @Test
     fun `a call nobody answered here never connects`() = runTest {
         val socket = CallSocket()
         val setup = Setup(this, socket)
@@ -464,6 +486,34 @@ class HomeCallLineTest {
         assertEquals(CallPhase.Ended(dana, CallEndReason.LineLost), setup.phase)
         setup.line.clearEnded()
         assertEquals(CallPhase.Idle, setup.phase)
+    }
+
+    @Test
+    fun `what the computer says about ordinary calls is known while it is there, and no frame disturbs a call`() = runTest {
+        val first = CallSocket()
+        val setup = Setup(this, first, CallSocket())
+        setup.connect(first)
+        assertNull(setup.line.reach.value)
+        first.deliver(SocketFrame.Text("""{"type":"call_status","line":true,"push":false,"message":"x","phones":2,"checked":null}"""))
+        runCurrent()
+        assertEquals(CallReach(line = true, push = false), setup.line.reach.value)
+        for (broken in listOf(
+            "", "{", "[]", "null", """{"type":7}""", """{"type":"call_status"}""", """{"type":"call_status","line":1,"push":true}""",
+            """{"type":"call","id":"a"}""", """{"type":"call","id":"a","state":"dancing"}""", """{"type":"weather","line":false}""",
+        )) {
+            first.deliver(SocketFrame.Text(broken))
+        }
+        first.deliver(SocketFrame.Data(byteArrayOf(1)))
+        first.deliver(SocketFrame.Data(ByteArray(0)))
+        first.call("a", "ending")
+        runCurrent()
+        assertTrue(setup.line.endsSoon.value)
+        assertTrue(setup.phase.isConnected)
+        assertFalse(first.isClosed)
+        assertEquals(CallReach(line = true, push = false), setup.line.reach.value)
+        first.drop()
+        runCurrent()
+        assertNull(setup.line.reach.value)
     }
 
     @Test

@@ -52,6 +52,12 @@ data class TranscriptSegment(
      * while the line is still on screen and in the same conversation.
      */
     val languageCode: String? = null,
+    /**
+     * Which call this was said in, counted while the app runs, or null in
+     * the room. Where it changes a new block of lines begins (see
+     * [CaptionLayout.startsAfterQuiet]). Set by the pipeline.
+     */
+    val call: Int? = null,
 ) {
     /**
      * Final because the engine said so, not by `commitStale`'s guess:

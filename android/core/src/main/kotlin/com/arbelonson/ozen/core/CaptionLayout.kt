@@ -448,10 +448,14 @@ object CaptionLayout {
      */
     const val QUIET_GAP_SECONDS: Double = 5.0 * 60
 
-    /** Whether [segment] began [QUIET_GAP_SECONDS] or more after [previous] last changed. */
+    /**
+     * Whether [segment] began [QUIET_GAP_SECONDS] or more after [previous]
+     * last changed, or a call began or ended between them: with no name
+     * over it yet, a line read as said by the caller before.
+     */
     fun startsAfterQuiet(segment: TranscriptSegment, previous: TranscriptSegment?): Boolean {
         if (previous == null) return false
-        return segment.startTimestamp - previous.lastUpdateTimestamp >= QUIET_GAP_SECONDS
+        return segment.call != previous.call || segment.startTimestamp - previous.lastUpdateTimestamp >= QUIET_GAP_SECONDS
     }
 
     /**

@@ -17,6 +17,8 @@ enum CallMessage: Sendable, Equatable {
     /// Every few seconds while a call rings or goes on here. Computers from
     /// before it never say so.
     case alive
+    /// Whether ordinary calls can get here; see `CallReach`.
+    case reach(CallReach)
 
     static let longestName = 40
     static let longestText = 500
@@ -33,6 +35,9 @@ enum CallMessage: Sendable, Equatable {
         case "error":
             self = .refused(code: frame["code"] as? String ?? "")
         case "alive": self = .alive
+        case "call_status":
+            guard let line = Self.flag(frame["line"]), let push = Self.flag(frame["push"]) else { return nil }
+            self = .reach(CallReach(line: line, push: push))
         case "link":
             guard let path = Self.path(frame["path"]) else { return nil }
             self = .link(path: path)
@@ -54,6 +59,12 @@ enum CallMessage: Sendable, Equatable {
 
     /// The link's own part of the address. It ends up in a link the person
     /// sends to their family, so only the shape the computer makes counts.
+    /// A real true or false: a number is none, though it would convert.
+    private static func flag(_ value: Any?) -> Bool? {
+        guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+        return value.boolValue
+    }
+
     private static func path(_ value: Any?) -> String? {
         guard let path = value as? String, path.hasPrefix("/call/") else { return nil }
         let key = path.dropFirst("/call/".count)

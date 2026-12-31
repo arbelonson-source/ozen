@@ -67,12 +67,15 @@ public final class CallSound: @unchecked Sendable {
     /// What the microphone heard. Goes out only if `sendsRoom` was on when
     /// it was recorded and still is: a piece can wait on its way here, and
     /// what was said while muted must not go out once the mute is over.
-    public func sendRoom(_ chunk: RecordedChunk) {
+    /// True when it went out.
+    @discardableResult
+    public func sendRoom(_ chunk: RecordedChunk) -> Bool {
         // Under the lock: once the line has closed the microphone, not even
         // a chunk that was already on its way goes out.
         lock.withLock {
-            guard !finished, !chunk.samples.isEmpty, let openSince, let began = chunk.began, began > openSince else { return }
+            guard !finished, !chunk.samples.isEmpty, let openSince, let began = chunk.began, began > openSince else { return false }
             send(chunk.samples)
+            return true
         }
     }
 
@@ -193,6 +196,8 @@ public final class CallAudioSwitch: AudioCapturing {
 
     /// The microphone is running, in a call or not.
     public private(set) var isCapturing = false
+    /// The newest piece of the room went out to the caller.
+    public private(set) var reachesCaller = false
     /// In a call the microphone has been delivering nothing, or nothing but
     /// zeros, for seconds: neither the sound alerts nor the caller hear the
     /// room. Over with the first real sound.
@@ -221,6 +226,7 @@ public final class CallAudioSwitch: AudioCapturing {
 
     public func enter(_ call: CallSound) {
         self.call = call
+        reachesCaller = false
         forgetSilence()
         if !isCapturing { try? startMicrophone() }
     }
@@ -315,6 +321,7 @@ public final class CallAudioSwitch: AudioCapturing {
         start = mine
         holding = feed == nil
         isCapturing = false
+        reachesCaller = false
         microphone.onCaptureLost = { [weak self] in
             if let self, start == mine { startOver(lost: true) }
         }
@@ -323,9 +330,11 @@ public final class CallAudioSwitch: AudioCapturing {
         tasks.append(Task { [weak self, feed] in
             for await chunk in room {
                 feed?.heard.yield(chunk.samples)
-                call.sendRoom(chunk)
+                let wentOut = call.sendRoom(chunk)
                 feed?.pace?.timePassed(chunk.samples.count)
-                self?.checkForSilence(chunk.samples)
+                guard let self else { continue }
+                if reachesCaller != wentOut { reachesCaller = wentOut }
+                checkForSilence(chunk.samples)
             }
         })
     }
@@ -351,6 +360,7 @@ public final class CallAudioSwitch: AudioCapturing {
         microphone.stopCapture()
         holding = false
         isCapturing = false
+        reachesCaller = false
         endTasks()
     }
 

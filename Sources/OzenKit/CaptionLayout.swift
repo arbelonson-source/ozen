@@ -351,10 +351,11 @@ extension CaptionLayout {
     public static let quietGapSeconds: TimeInterval = 5 * 60
 
     /// Whether `segment` began `quietGapSeconds` or more after `previous`
-    /// last changed.
+    /// last changed, or a call began or ended between them: with no name
+    /// over it yet, a line read as said by the caller before.
     public static func startsAfterQuiet(_ segment: TranscriptSegment, previous: TranscriptSegment?) -> Bool {
         guard let previous else { return false }
-        return segment.startTimestamp - previous.lastUpdateTimestamp >= quietGapSeconds
+        return segment.call != previous.call || segment.startTimestamp - previous.lastUpdateTimestamp >= quietGapSeconds
     }
 }
 

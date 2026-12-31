@@ -25,6 +25,7 @@ struct CallLineSharedCasesTests {
         case .ending(let id): "ending \(id)"
         case .ended(let id, let reason): "ended \(id) \(reason.rawValue)"
         case .alive: "alive"
+        case .reach(let reach): "reach line=\(reach.line) push=\(reach.push)"
         }
     }
 
