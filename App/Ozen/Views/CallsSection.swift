@@ -12,6 +12,10 @@ struct CallsSection<Header: View>: View {
     /// Calls were turned off here just now. If the phone still forwards its
     /// calls, they would lead nowhere, and only the phone itself knows.
     @State private var turnedOff = false
+    /// Before the iPhone's own question, why it comes.
+    @State private var explainsMicrophone = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
 
     private var on: Bool { viewModel.callSettings.takesCalls }
 
@@ -22,12 +26,30 @@ struct CallsSection<Header: View>: View {
                 set: { enabled in
                     withAnimation(reduceMotion ? nil : .default) { viewModel.callSettings.takesCalls = enabled }
                     turnedOff = !enabled
-                    if enabled { Task { await viewModel.askToNotifyAboutCalls() } }
+                    guard enabled else { return }
+                    // Now, and not when the first call is there.
+                    viewModel.refreshMicrophoneAccess()
+                    if viewModel.microphoneAccess == .notAsked {
+                        explainsMicrophone = true
+                    } else {
+                        Task { await viewModel.askToNotifyAboutCalls() }
+                    }
                 }
             )) {
                 Label(CallText.takeCalls, systemImage: "phone.badge.waveform")
             }
             .accessibilityIdentifier("takesCallsToggle")
+            .alert(tr("המיקרופון", "The microphone"), isPresented: $explainsMicrophone) {
+                Button(CallText.goOn) {
+                    Task {
+                        await viewModel.askForTheMicrophone()
+                        await viewModel.askToNotifyAboutCalls()
+                    }
+                }
+            } message: {
+                Text(CallText.microphoneForCalls)
+            }
+            .task(id: scenePhase) { viewModel.refreshMicrophoneAccess() }
             if turnedOff {
                 Label {
                     Text(CallText.turnOffForwardingToo).fixedSize(horizontal: false, vertical: true)
@@ -40,7 +62,11 @@ struct CallsSection<Header: View>: View {
                 .announcing(CallText.turnOffForwardingToo, whenTurningTrue: true, alsoWhenFirstShown: true)
             }
             if on {
-                CallLineStatus(state: viewModel.calls.line.state)
+                // Not "ready" while callers wouldn't hear anything.
+                if viewModel.microphoneAccess == .allowed || viewModel.calls.line.state != .ready {
+                    CallLineStatus(state: viewModel.calls.line.state)
+                }
+                if viewModel.microphoneAccess != .allowed { microphoneNote }
                 NavigationLink {
                     OwnNumberView(viewModel: viewModel)
                 } label: {
@@ -65,6 +91,33 @@ struct CallsSection<Header: View>: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+extension CallsSection {
+    private var microphoneNote: some View {
+        let refused = viewModel.microphoneAccess == .refused
+        let text = refused ? CallText.microphoneRefused : CallText.microphoneForCalls
+        return VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "mic.slash.fill")
+            }
+            .foregroundStyle(.readable(.orange))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("callMicrophoneAccess")
+            .announcing(text, whenTurningTrue: refused, alsoWhenFirstShown: true)
+            if refused {
+                Button(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings")) {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+                .accessibilityIdentifier("openMicrophoneSettings")
+            } else {
+                Button(tr("לאשר את המיקרופון", "Approve the microphone")) { Task { await viewModel.askForTheMicrophone() } }
+                    .accessibilityIdentifier("approveMicrophone")
+            }
         }
     }
 }
@@ -122,19 +175,14 @@ struct OwnNumberView: View {
     @Bindable var viewModel: LiveCaptionViewModel
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// The home computer's own parts: its phone line is signed in, and it
-    /// can send the push that wakes a phone. Nil until it says so.
-    var computerHasLine: Bool? = nil
-    var computerCanWake: Bool? = nil
-
-    private var ready: Bool {
-        Self.mayForward(phoneCanBeWoken: viewModel.calls.canBeWoken, computerHasLine: computerHasLine, computerCanWake: computerCanWake)
-    }
+    private var ready: Bool { Self.mayForward(phoneCanBeWoken: viewModel.calls.canBeWoken, computer: viewModel.calls.line.reach) }
 
     /// Forwarded calls ring nowhere else, so nobody is told to forward them
     /// before every part is known to work.
-    static func mayForward(phoneCanBeWoken: Bool, computerHasLine: Bool?, computerCanWake: Bool?) -> Bool {
-        phoneCanBeWoken && computerHasLine == true && computerCanWake == true
+    /// The computer has a line of its own at the phone company, and can wake
+    /// a phone. Nil until it says so.
+    static func mayForward(phoneCanBeWoken: Bool, computer: CallReach?) -> Bool {
+        phoneCanBeWoken && computer?.line == true && computer?.push == true
     }
 
     static var steps: [String] {
@@ -164,6 +212,7 @@ struct OwnNumberView: View {
             } footer: {
                 note([CallText.simpleScreenNote])
             }
+            beforehand
             if ready { forwarding }
             Section {
                 Text(CallText.forwardingTurnOff)
@@ -178,8 +227,8 @@ struct OwnNumberView: View {
         .accessibilityIdentifier("ownNumberScreen")
     }
 
-    @ViewBuilder
-    private var forwarding: some View {
+    /// Always there: it is what makes the rest ready.
+    private var beforehand: some View {
         Section {
             before(CallText.ownNumberNeeds, systemImage: "phone.badge.plus")
             before(CallText.providerCharges, systemImage: "creditcard")
@@ -187,6 +236,9 @@ struct OwnNumberView: View {
         } header: {
             heading(CallText.beforeForwarding)
         }
+    }
+
+    private var forwarding: some View {
         Section {
             ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
                 numbered(index + 1, step)
