@@ -101,6 +101,11 @@ struct HiddenVoiceGate: Sendable {
         return Observation(window: window, embedding: embedding, hidden: hidden, other: other)
     }
 
+    /// False once nobody is hidden from this position on.
+    func canJudge(_ embedding: [Float], at start: Int) -> Bool {
+        classify(embedding, at: start) != nil
+    }
+
     func isReader(_ embedding: [Float], unnamedScore: Float?, at start: Int) -> Bool {
         classify(embedding, unnamedScore: unnamedScore, at: start)?.window == .hidden
     }

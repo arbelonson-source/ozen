@@ -333,7 +333,7 @@ struct PhoneModelPauseTests {
         #expect(pipeline.keywordHits.map(\.segmentID) == [guest])
     }
 
-    enum ReaderChange: CaseIterable { case hidden, reveal, revealAfterStart, deleteAfterReveal, deleteAfterStart }
+    enum ReaderChange: CaseIterable { case hidden, reveal, revealAfterStart, deleteAfterReveal, deleteAfterChecks, deleteAfterStart }
 
     @Test("Edits through the first late caption keep buffered reader speech private", arguments: ReaderChange.allCases)
     func revealWhilePreparing(change: ReaderChange) async throws {
@@ -370,9 +370,10 @@ struct PhoneModelPauseTests {
         speak(0.5)
         #expect(await eventually { pipeline.recentAudioSamples.count == 48_000 })
         let late = change == .revealAfterStart || change == .deleteAfterStart
+        let deletesRevealed = change == .deleteAfterReveal || change == .deleteAfterChecks
         var profiles = settings.speakerProfiles
         if !late {
-            if change != .deleteAfterReveal {
+            if !deletesRevealed {
                 speak(-0.5)
                 #expect(await eventually { pipeline.recentAudioSamples.count == 96_000 })
             }
@@ -380,13 +381,16 @@ struct PhoneModelPauseTests {
                 profiles[0].hidden = false
                 pipeline.setSpeakerProfiles(profiles)
             }
-            if change == .deleteAfterReveal { speak(-0.5) }
+            if deletesRevealed { speak(-0.5) }
             speak(0.5)
             #expect(await eventually { pipeline.recentAudioSamples.count == 144_000 })
         }
         await gate.open()
         try #require(await eventually { pipeline.phase == .listening && replacement.samplesSeen.count >= 48_000 })
-        if late || change == .deleteAfterReveal {
+        if change == .deleteAfterChecks {
+            try #require(await eventually { pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount } >= 6 && !pipeline.isReadingVoice })
+        }
+        if late || deletesRevealed {
             if change == .revealAfterStart { profiles[0].hidden = false } else { profiles = [] }
             pipeline.setSpeakerProfiles(profiles)
         }

@@ -55,12 +55,30 @@ internal class CaptionPipelineVisibility {
         span?.holds(speech) ?: (speech.end > from && (!line.isSettled || speech.start < until))
     } == true
 
-    fun readerRanges(audio: RecentAudio, floor: Float) = voices.readerRanges(gate, origin, audio, floor)
+    /**
+     * Taken before an edit, Clear or a call resets the voice checks. The
+     * matches are the voice windows that are the reader's: two or more in a
+     * row, or a whole turn that would be hidden if it were a finished line.
+     * As on a line, it doesn't matter what the pause between two matches
+     * holds: a guest's short answer can be there.
+     */
+    class SaidSoFar(
+        val changing: Set<UUID>, val openLine: UUID?, val unclaimedFrom: Long, val readerSpokeLast: Boolean,
+        val matches: List<AudioSpan>, val nextCheck: (Long) -> Long?,
+    )
+
+    fun saidSoFar(changing: Set<UUID>, openLine: UUID?): SaidSoFar {
+        val checks = replay.starts()
+        return SaidSoFar(
+            changing, openLine, unclaimedFrom(openLine), readerSpokeLast(),
+            if (enabled) replay.readerMatches(gate, origin) else emptyList(),
+        ) { after -> checks.filter { it >= after }.minOrNull() }
+    }
 
     /** Where speech without a finished line starts, [openLine]'s own included. */
-    fun unclaimedFrom(openLine: UUID?): Long = minOf(unclaimedFrom, held[openLine]?.from ?: unclaimedFrom)
+    private fun unclaimedFrom(openLine: UUID?): Long = minOf(unclaimedFrom, held[openLine]?.from ?: unclaimedFrom)
 
-    fun readerSpokeLast(): Boolean = replay.readerSpokeLast(gate, origin)
+    private fun readerSpokeLast(): Boolean = replay.readerSpokeLast(gate, origin)
 
     fun setSpeakerProfiles(
         profiles: List<SpeakerProfile>, size: Int? = null, threshold: Float = HiddenVoice.HIDDEN_FROM,

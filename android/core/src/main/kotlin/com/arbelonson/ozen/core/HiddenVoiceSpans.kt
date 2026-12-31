@@ -1,5 +1,7 @@
 package com.arbelonson.ozen.core
 
+import java.util.UUID
+
 internal class HiddenVoiceSpans {
     private class Measurement(val embedding: FloatArray, val unnamed: Float?)
 
@@ -23,38 +25,37 @@ internal class HiddenVoiceSpans {
         }
     }
 
-    // A reader can be identified before the recognizer sends any words.
-    // Replay offsets are negative. Keep only the ranges, joining them over
-    // pauses only when every retained sample is below the speech floor.
-    fun readerRanges(gate: HiddenVoiceGate, origin: Long, audio: RecentAudio, floor: Float): List<AudioSpan> {
-        if (recent.isEmpty()) return emptyList()
-        val samples = audio.samples()
-        val first = audio.totalAppended - samples.size - origin
-        fun quiet(position: Long): Boolean {
-            val index = position - first
-            return index >= 0 && index < samples.size && kotlin.math.abs(samples[index.toInt()]) < floor
+    fun readerMatches(gate: HiddenVoiceGate, origin: Long): List<AudioSpan> {
+        val found = sortedSetOf<AudioSpan>(compareBy({ it.start }, { it.end }))
+        val turn = mutableListOf<AudioSpan>()
+        fun finishTurn() {
+            val id = UUID.randomUUID()
+            for (speech in turn) recent[speech]?.let { gate.heard(id, it.embedding, it.unnamed, speech.start - origin) }
+            if (gate.decision(id, true, 0.0) == HiddenVoice.Line.HIDE) found.addAll(turn)
+            gate.forget(id)
+            turn.clear()
         }
-        val matches = mutableListOf<AudioSpan>()
-        var count = 0
-        var start = 0L
-        var through = 0L
+        var before: AudioSpan? = null
         for ((speech, measurement) in recent) {
-            if (measurement == null || !gate.isReader(measurement.embedding, measurement.unnamed, speech.start)) {
-                count = 0
+            if (turn.isNotEmpty() && speech.start - turn.last().end >= HiddenVoiceReplay.PAUSE) finishTurn()
+            if (measurement == null || !gate.canJudge(measurement.embedding, speech.start - origin)) {
+                finishTurn()
+                before = null
                 continue
             }
-            if (count == 0 || through < speech.start) {
-                start = speech.start
-                while (quiet(start - 1)) start--
-                count = 0
+            turn.add(speech)
+            if (!gate.isReader(measurement.embedding, measurement.unnamed, speech.start - origin)) {
+                before = null
+                continue
             }
-            count++
-            through = speech.end
-            while (quiet(through)) through++
-            if (count >= HiddenVoice.WINDOWS_IN_A_ROW) matches.add(AudioSpan(origin + start, origin + through))
+            before?.let { found.addAll(listOf(it, speech)) }
+            before = speech
         }
-        return matches
+        finishTurn()
+        return found.toList()
     }
+
+    fun starts(): List<Long> = recent.keys.map { it.start }
 
     fun consume(span: AudioSpan, receive: (FloatArray, Float?) -> Unit) {
         if (recent.isEmpty() || span.end <= span.start) return

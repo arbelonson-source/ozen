@@ -78,6 +78,9 @@ internal class HiddenVoiceGate {
         samples[id]?.add(sample)
     }
 
+    /** False once nobody is hidden from this position on. */
+    fun canJudge(embedding: FloatArray, start: Long): Boolean = match(embedding, null, start) != null
+
     fun isReader(embedding: FloatArray, unnamed: Float?, start: Long): Boolean =
         match(embedding, unnamed, start)?.window == HiddenVoice.Window.HIDDEN
 

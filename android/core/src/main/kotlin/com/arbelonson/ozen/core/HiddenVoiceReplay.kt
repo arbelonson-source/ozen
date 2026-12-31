@@ -5,6 +5,14 @@ internal class HiddenVoiceReplay {
 
     private val spans = mutableListOf<AudioSpan>()
     private var delivered: List<AudioSpan> = emptyList()
+
+    // What a backup was given as silence in the reader's place.
+    private var muted: List<AudioSpan> = emptyList()
+
+    // Talk straight after the reader's that no voice check has covered. It
+    // can be theirs or a guest's: a line stays private with it only if
+    // nobody else is heard there.
+    private val unclear = mutableListOf<AudioSpan>()
     private val capacity = (CaptionPipeline.REPLAY_MAX_SECONDS * RecognitionRequestPolicy.SAMPLE_RATE).toLong()
     private var floor = 0L
     private var protectedThrough = 0L
@@ -17,6 +25,7 @@ internal class HiddenVoiceReplay {
             val until = minOf(start, it.end)
             if (from < until) AudioSpan(from, until) else null
         }
+        muted = delivered.mapNotNull { span -> span.copy(end = minOf(span.end, protectedThrough)).takeIf { it.start < it.end } }
     }
 
     val hasProtectedAudio: Boolean get() = protectedThrough > 0 && (spans.isNotEmpty() || delivered.isNotEmpty())
@@ -29,7 +38,13 @@ internal class HiddenVoiceReplay {
         tally(loudBlocks(start, end, audio, threshold))
 
     private fun tally(blocks: List<AudioSpan>) = Talk().also { talk ->
-        for (block in blocks) talk.add(block.end - block.start, readerSamples(block))
+        for (block in blocks) {
+            val known = readerSamples(block)
+            val silenced = minOf(known, muted.sumOf { block.shared(it) })
+            val size = block.end - block.start
+            val unknown = minOf(size - known, unclear.maxOfOrNull { block.shared(it) } ?: 0L)
+            talk.add(size, own = known - silenced, unheard = silenced + unknown)
+        }
     }
 
     /**
@@ -76,9 +91,14 @@ internal class HiddenVoiceReplay {
         var other = 0L
             private set
 
-        fun add(samples: Long, own: Long) {
+        /** Speech that is unclear, or that a backup never got. */
+        var unheard = 0L
+            private set
+
+        fun add(samples: Long, own: Long, unheard: Long) {
             reader += own
-            other += samples - own
+            this.unheard += unheard
+            other += samples - own - unheard
             if (first != Talker.NOBODY) return
             if (other >= SHORTEST_REPLY) first = Talker.SOMEONE_ELSE else if (reader >= LEAST_SPEECH) first = Talker.READER
         }
@@ -93,6 +113,45 @@ internal class HiddenVoiceReplay {
         floor = maxOf(floor, end - capacity)
         while (spans.isNotEmpty() && spans.first().end <= floor) spans.removeAt(0)
         if (spans.isNotEmpty() && spans.first().start < floor) spans[0] = spans.first().copy(start = floor)
+        // A backup can still owe the end of the window it was given.
+        unclear.removeAll { it.end <= floor && (delivered.isEmpty() || it.end <= delivered.first().start) }
+    }
+
+    /** Whether any of this can still be the reader's. */
+    fun touches(start: Long, end: Long): Boolean = AudioSpan(start, end).let { range ->
+        readerSamples(range) > 0 || unclear.any { range.shared(it) > 0 }
+    }
+
+    /**
+     * Keeps what the reader has already said private, without their voice
+     * print. Quiet around a match goes with it, sample by sample.
+     */
+    fun protect(matches: List<AudioSpan>, audio: RecentAudio, floor: Float, threshold: Float, nextCheck: (Long) -> Long?) {
+        val samples = if (matches.isEmpty()) FloatArray(0) else audio.samples()
+        val first = audio.totalAppended - samples.size
+        fun quiet(position: Long): Boolean {
+            val index = position - first
+            return index >= 0 && index < samples.size && kotlin.math.abs(samples[index.toInt()]) < floor
+        }
+        for (match in matches) {
+            var start = match.start
+            var through = match.end
+            while (quiet(start - 1)) start--
+            while (quiet(through)) through++
+            confirm(start, through)
+            // The end of a sentence can be too short for a voice check, or
+            // still waiting for one. A pause ends it. As much talk as a full
+            // window gets a check of its own, so a guest's longer reply is
+            // never taken for it.
+            val limit = minOf(match.end + WINDOW, audio.totalAppended, nextCheck(match.end) ?: Long.MAX_VALUE)
+            var tail = match.end
+            for (block in loudBlocks(match.end, limit, audio, threshold)) {
+                if (block.start - tail >= PAUSE) break
+                tail = block.end
+            }
+            if (tail > match.end && tail - match.end < WINDOW) unclear.add(AudioSpan(match.end, tail))
+        }
+        protectedThrough = audio.totalAppended
     }
 
     fun confirm(start: Long, end: Long) {
@@ -107,10 +166,6 @@ internal class HiddenVoiceReplay {
             right = maxOf(right, next.end)
         }
         spans.add(i, AudioSpan(left, right))
-    }
-
-    fun protect(end: Long) {
-        protectedThrough = end
     }
 
     fun skip(start: Long): Long {
@@ -131,17 +186,22 @@ internal class HiddenVoiceReplay {
 
     fun clear() {
         spans.clear()
+        unclear.clear()
         delivered = emptyList()
+        muted = emptyList()
         floor = 0L
         protectedThrough = 0L
     }
 
     companion object {
         private const val STEP = 1_600L
-        private const val PAUSE = 4_800L
+        private const val WINDOW = 24_000L
         private const val LEAST_SPEECH = 6_400L
 
         /** Less talk than this is a cough or a door, not an answer. */
         const val SHORTEST_REPLY = 3_200L
+
+        /** A shorter pause doesn't end a turn, as in the voice check. */
+        const val PAUSE = 4_800L
     }
 }
