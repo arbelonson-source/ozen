@@ -130,7 +130,7 @@ struct CaptionPipelineTokenTests {
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 1 })
         audio.push([0.25, -0.5, 0.75])
-        #expect(await eventually(within: .seconds(2)) { pipeline.recentAudioSamples.count == 24_003 })
+        #expect(await eventually { pipeline.recentAudioSamples.count == 24_003 })
         #expect(Array(pipeline.recentAudioSamples.suffix(3)) == [0.25, -0.5, 0.75])
         embedder.release()
         pipeline.stop()

@@ -87,12 +87,15 @@ class CallCaptions(
 
     /**
      * For the bar over the captions: the caller hears this phone's
-     * microphone right now. False while muted, and also for the moment the
-     * microphone itself is starting over.
+     * microphone right now. False while muted, while the microphone is
+     * starting over, and from the moment the call connects or a mute ends
+     * until the first piece of sound has really gone out: a tenth of a
+     * second, or about a second on a phone whose recorder doesn't say when
+     * it recorded.
      */
     val microphoneIsOn: StateFlow<Boolean> =
-        combine(line.phase, line.isMuted, audio.isCapturing, audio.roomIsSilent) { _, _, capturing, silent ->
-            capturing && !silent && line.sendsMicrophone
+        combine(line.phase, line.isMuted, audio.isCapturing, audio.reachesCaller, audio.roomIsSilent) { _, _, capturing, reaches, silent ->
+            capturing && reaches && !silent && line.sendsMicrophone
         }.stateIn(scope, SharingStarted.Eagerly, false)
 
     /**
@@ -239,7 +242,7 @@ class CallCaptions(
     // on. Only what is on this phone's screen: a line held back for a hidden
     // voice never gets here.
     private fun follow(call: IncomingCall) {
-        pipeline.callBegan(if (call.name.isEmpty()) "" else speaker(call))
+        pipeline.callBegan(if (call.source == CallSource.Link && call.name.isNotEmpty()) speaker(call) else "")
         following?.cancel()
         following = null
         if (call.source != CallSource.Link) return
@@ -247,7 +250,7 @@ class CallCaptions(
             var told = ""
             while (isActive) {
                 if (settings().calls.showsCallerWhatWasHeard) {
-                    val heard = pipeline.segments.takeLast(HEARD_LINES).filter(pipeline::isOfCall).joinToString(" ") { it.text }
+                    val heard = pipeline.newestLinesOfThisCall(HEARD_LINES).joinToString(" ") { it.text }
                     if (heard != told) {
                         told = heard
                         line.heard(heard)

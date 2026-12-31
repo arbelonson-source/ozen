@@ -483,6 +483,9 @@ public final class LiveCaptionViewModel {
             }
         )
         builtInWorksOnDevice = { AppleSpeechEngine.worksOnDevice(languageCode: $0) }
+        if callLine == nil {
+            ringOnThePhone { [phoneCalls] in PhoneRinging(line: $0, audio: audio, phoneCalls: phoneCalls, around: $1) }
+        }
         Task { @MainActor [weak self] in
             for await (address, release) in releases {
                 self?.homeServerAnswered(address: address, release: release)
@@ -823,6 +826,7 @@ public final class LiveCaptionViewModel {
         }
         isAppActive = isActive
         calls.appActivityChanged(isActive: isActive)
+        if isActive { phoneRinging?.appCameToFront() }
         callsChanged()
         openingChoice?.saveAgain()
         pipeline.watched = isActive
@@ -1456,6 +1460,11 @@ public final class LiveCaptionViewModel {
     /// only, or nothing. "Start captions" from Siri or the Control Center
     /// button always starts captions.
     private func startAsLeft(askedForCaptions: Bool = false) async {
+        // Opened by an answer on the iPhone's own call screen. The call
+        // brings its captions, and afterwards the phone is as quiet as
+        // before it: nobody opened Ozen to listen to the room.
+        let isHereForACall = phoneRinging?.ringer.ringsOnThePhone == true && (calls.currentCall != nil || !isAppActive)
+        guard askedForCaptions || !isHereForACall else { return }
         let now = Date().timeIntervalSince1970
         switch FirstAppearanceStart.decide(
             askedForCaptions: askedForCaptions,
@@ -3943,7 +3952,11 @@ public final class LiveCaptionViewModel {
     /// Opens or closes the line as the settings say, and connects again when
     /// the home computer's address or code changed.
     func callsChanged() {
-        guard let callCaptions else { return }
+        // First: the computer has to forget this phone before the line closes.
+        phoneRinging?.settingsChanged()
+        // Settings that can't be read don't say that calls are off, and a
+        // call may be ringing.
+        guard let callCaptions, !settingsStore.isUnreadable else { return }
         if settings.calls.takesCalls, postNotification != nil, callActionsLanguage != uiLanguage {
             callActionsLanguage = uiLanguage
             AlertNotifier.shared.registerCallActions { [weak self] in self?.calls.notificationAction($0, notice: $1) }
@@ -3960,7 +3973,83 @@ public final class LiveCaptionViewModel {
 
     @ObservationIgnored private var callActionsLanguage: UILanguage?
 
+    /// Calls on the iPhone's own call screen. Nil for a line made for a test
+    /// or a picture, which must not ring on a real phone.
+    @ObservationIgnored private var phoneRinging: PhoneRinging?
+    @ObservationIgnored var isInBackground: @MainActor () -> Bool = { UIApplication.shared.applicationState == .background }
+
+    /// The last step of being made: a push may be what started the app, and
+    /// is delivered the moment somebody listens for it.
+    func ringOnThePhone(_ make: (any CallLine, PhoneRinging.Surroundings) -> PhoneRinging) {
+        let phoneRinging = make(calls.line, .init(
+            takesCalls: { [weak self] in self?.mayTakeCalls ?? false },
+            callerText: { CallPresentation.who($0) },
+            lockScreenCaptionsShow: { [weak self] in self?.lockScreenCaptionsShowing ?? false },
+            newestWords: { [weak self] in self?.newestCallWords },
+            // A push that started Ozen brought no screen, and only a screen
+            // says when it goes away. Taken for being on one, an alarm heard
+            // during the call would show a banner to nobody.
+            callRings: { [weak self] in
+                guard let self, self.isAppActive, self.isInBackground() else { return }
+                self.sceneActivityChanged(isActive: false)
+            },
+            isInFront: { [weak self] in self?.isAppActive ?? false },
+            computer: { [weak self] in self?.settingsStore.isUnreadable == false ? await self?.callComputer() : nil },
+            post: { [weak self] in self?.postNotification?($0) },
+            withdraw: { [weak self] in self?.withdrawNotification?($0) }
+        ))
+        self.phoneRinging = phoneRinging
+        calls.phoneRings = { [ringer = phoneRinging.ringer] in ringer.phoneRings(for: $0) }
+        phoneRinging.ringer.onUnshown = { [weak self] in self?.calls.ringHere() }
+        calls.wakes = { [ringer = phoneRinging.ringer] in ringer.canBeWoken }
+        calls.mutesOnThePhone = { [ringer = phoneRinging.ringer] in ringer.mute($0) }
+        calls.voice = phoneRinging.voice
+        guard settingsStore.isUnreadable else { return }
+        firstUnlock = NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.takeUpSavedSettings() }
+        }
+        // Unlocked since the settings were read.
+        takeUpSavedSettings()
+    }
+
+    @ObservationIgnored private var firstUnlock: (any NSObjectProtocol)?
+
+    /// After a restart iOS keeps the settings locked until the first unlock.
+    /// Nobody can say then that calls are off, and a push that comes says
+    /// that they are on: only a computer that was given this phone's address
+    /// can send one.
+    private var mayTakeCalls: Bool { settings.calls.takesCalls || settingsStore.isUnreadable }
+
+    /// The saved settings, once they can be read, without waiting for the
+    /// next change to be saved.
+    private func takeUpSavedSettings() {
+        guard settingsStore.isUnreadable, let held = try? settingsStore.saveTakingUp(settings), !settingsStore.isUnreadable else { return }
+        if settingsSaveError != nil { settingsSaveError = nil }
+        if let firstUnlock { NotificationCenter.default.removeObserver(firstUnlock) }
+        firstUnlock = nil
+        if held != settings { takeUp(held) }
+        refreshSavingTrouble()
+        callsChanged()
+        calls.settingsWereRead()
+    }
+
+    /// What fits a notice, for a phone that stayed locked. Nil when the
+    /// person keeps captions off the lock screen.
+    private var newestCallWords: String? {
+        guard settings.display.lockScreenCaptions else { return nil }
+        let lines = LockScreenCaptions.lines(from: callLines, languageCode: settings.languageCode) { _ in nil }
+        return lines.isEmpty ? nil : lines.map(\.text).joined(separator: "\n")
+    }
+
     private func callComputer() async -> CallComputer? {
+        // A call that rings before the first unlock after a restart waits
+        // for it here, for as long as the ring or the answer lasts.
+        while settingsStore.isUnreadable {
+            guard (try? await Task.sleep(for: .seconds(1))) != nil else { return nil }
+            takeUpSavedSettings()
+        }
         let settings = settings
         guard let code = await Task.detached(priority: .userInitiated, operation: { HomeServerCodeStore.read() }).value,
               !settings.homeServerAddress.isEmpty else { return nil }

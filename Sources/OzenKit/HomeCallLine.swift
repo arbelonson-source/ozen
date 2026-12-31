@@ -40,6 +40,7 @@ public final class HomeCallLine: CallLine {
     public private(set) var state: CallLineState = .off
     public private(set) var link: URL?
     public private(set) var needsAwayAddress = false
+    public private(set) var reach: CallReach?
     public private(set) var phase: CallPhase = .idle
     public private(set) var isQuiet = false
     public private(set) var endsSoon = false
@@ -70,6 +71,8 @@ public final class HomeCallLine: CallLine {
     @ObservationIgnored private var reconnectAfterCall = false
     @ObservationIgnored private var failures = 0
     @ObservationIgnored private var device: (pushToken: String?, sandbox: Bool)?
+    /// A computer was given the address this phone is woken at.
+    @ObservationIgnored public var onComputerKnows: (@MainActor (CallComputer, _ pushToken: String, _ sandbox: Bool) -> Void)?
 
     private struct Connection {
         let socket: any HomeServerSocket
@@ -133,8 +136,9 @@ public final class HomeCallLine: CallLine {
     }
 
     private func tellDevice() {
-        guard let device else { return }
-        connection?.outbox.put(CallMessage.device(pushToken: device.pushToken, sandbox: device.sandbox))
+        guard let device, let connection else { return }
+        connection.outbox.put(CallMessage.device(pushToken: device.pushToken, sandbox: device.sandbox))
+        if let token = device.pushToken, let connectedTo { onComputerKnows?(connectedTo, token, device.sandbox) }
     }
 
     /// The app is back, or a push came for a call the computer hasn't
@@ -221,6 +225,7 @@ public final class HomeCallLine: CallLine {
     private func dropLink() {
         link = nil
         needsAwayAddress = false
+        reach = nil
     }
 
     private func use(path: String, of computer: CallComputer) {
@@ -289,6 +294,7 @@ public final class HomeCallLine: CallLine {
         await Self.read(socket, into: connection.incoming) { [weak self] message in
             guard let self, self.run == run else { return }
             if case .link(let path) = message { self.use(path: path, of: computer) }
+            if case .reach(let reach) = message { self.reach = reach }
             var rings = true
             if case .ringing(let call) = message { rings = self.mayRing(call) }
             self.change { $0.received(message, mayRing: rings, at: self.now()) }
@@ -359,6 +365,9 @@ public final class HomeCallLine: CallLine {
         tellingNews = true
         while !news.isEmpty {
             phase = news.removeFirst()
+            // Not as the sound starts: a mute from before the connection,
+            // which the iPhone's call screen offers, has to stay.
+            if !phase.isBusy, isMuted { isMuted = false }
             if phase.isConnected, machine.phase == phase { startSound() }
             onPhaseChange?(phase)
         }
@@ -392,7 +401,6 @@ public final class HomeCallLine: CallLine {
         let sound = CallSound { [outbox = connection.outbox] in outbox.put(sound: $0) }
         self.sound = sound
         connection.incoming.begin(sound)
-        isMuted = false
         openMicrophone()
     }
 

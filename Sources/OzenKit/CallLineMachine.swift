@@ -84,7 +84,7 @@ struct CallLineMachine: Sendable, Equatable {
     /// The frames to send back.
     mutating func received(_ message: CallMessage, mayRing: Bool, at now: TimeInterval) -> [String] {
         switch message {
-        case .ready, .refused, .link: return []
+        case .ready, .refused, .link, .reach: return []
         case .alive: if phase.isBusy { secondsWithoutLife = 0 }
         case .ringing(let call):
             if phase.isBusy, phase.call?.id == call.id {

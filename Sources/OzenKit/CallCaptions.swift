@@ -43,9 +43,12 @@ public final class CallCaptions {
     static let heardLines = 12
 
     /// For the bar over the captions: the caller hears this phone's
-    /// microphone right now. False while muted, and also for the moment the
-    /// microphone itself is starting over.
-    public var microphoneIsOn: Bool { line.sendsMicrophone && audio.isCapturing && !audio.roomIsSilent }
+    /// microphone right now. False while muted, while the microphone is
+    /// starting over, and from the moment the call connects or a mute ends
+    /// until the first piece of sound has really gone out: a tenth of a
+    /// second, or about a second on an Android phone whose recorder doesn't
+    /// say when it recorded.
+    public var microphoneIsOn: Bool { line.sendsMicrophone && audio.isCapturing && audio.reachesCaller && !audio.roomIsSilent }
     /// In this call the microphone delivers nothing, though it should be on:
     /// the caller hears nothing, and no sound in the room can alert. It is
     /// started over again and again meanwhile. Captions of the caller go on.
@@ -226,7 +229,7 @@ public final class CallCaptions {
     /// on. Only what is on this phone's screen: a line held back for a
     /// hidden voice never gets here.
     private func follow(_ call: IncomingCall) {
-        pipeline.callBegan(label: call.name.isEmpty ? "" : speaker(call))
+        pipeline.callBegan(label: call.source == .link && !call.name.isEmpty ? speaker(call) : "")
         following?.cancel()
         following = nil
         guard call.source == .link else { return }
@@ -235,7 +238,7 @@ public final class CallCaptions {
             while !Task.isCancelled {
                 guard let self else { return }
                 if settings().calls.showsCallerWhatWasHeard {
-                    let heard = pipeline.segments.suffix(Self.heardLines).filter(pipeline.isOfCall).map(\.text).joined(separator: " ")
+                    let heard = pipeline.newestLinesOfThisCall(Self.heardLines).map(\.text).joined(separator: " ")
                     if heard != told {
                         told = heard
                         line.heard(heard)

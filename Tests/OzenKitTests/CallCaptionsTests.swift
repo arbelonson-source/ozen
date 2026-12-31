@@ -50,6 +50,8 @@ private final class World {
     let conversations = Conversations()
     private(set) var calls: CallCaptions!
     var settings = AppSettings.default
+    /// Whose words over their lines were asked for.
+    private(set) var asked: [String] = []
 
     init(engines: [TranscriptionEngineKind: FakeEngine] = [.whisperKit: FakeEngine()], audioWatchdog: AudioStallWatchdog = .disabled) {
         microphone.requiresPreparedSession = true
@@ -69,7 +71,11 @@ private final class World {
         pipeline.switchBackSleep = { _ in try? await Task.sleep(for: .milliseconds(2)) }
         settings.calls.takesCalls = true
         calls = CallCaptions(
-            line: line, audio: audio, pipeline: pipeline, settings: { [unowned self] in settings }, speaker: { "\($0.name) (in the call)" },
+            line: line, audio: audio, pipeline: pipeline, settings: { [unowned self] in settings },
+            speaker: { [unowned self] in
+                asked.append($0.name)
+                return "\($0.name) (in the call)"
+            },
             sleep: { [clock] in try await clock.sleep($0) }
         ) { [conversations, pipeline] call in
             let lines = pipeline.segments.filter(\.isCommitted).map(\.text).joined(separator: "/")
@@ -411,6 +417,36 @@ struct CallCaptionsTests {
         #expect(!world.calls.roomIsSilent && world.calls.microphoneIsOn)
     }
 
+    @Test func theMicrophoneShowsOnOnlyOnceSoundReallyGoesOut() async throws {
+        let world = World()
+        defer { world.close() }
+        try await world.call()
+        try await world.listening()
+        func recorded(_ value: Float, at began: Double?) async {
+            let heard = world.detector.samplesHeard
+            world.microphone.push([Float](repeating: value, count: 1_600), began: began)
+            await soon("read") { world.detector.samplesHeard > heard }
+        }
+        let before = ProcessInfo.processInfo.systemUptime - 60
+        #expect(world.audio.isCapturing && !world.calls.microphoneIsOn)
+        await recorded(0.125, at: nil)
+        await recorded(0.125, at: before)
+        #expect(!world.calls.microphoneIsOn && world.line.toCaller.samples.isEmpty)
+        world.room(0.25)
+        await soon("on") { world.calls.microphoneIsOn }
+        #expect(world.line.toCaller.samples.contains(0.25))
+        world.line.isMuted = true
+        #expect(!world.calls.microphoneIsOn)
+        await recorded(0.5, at: ProcessInfo.processInfo.systemUptime)
+        world.line.isMuted = false
+        #expect(!world.calls.microphoneIsOn)
+        await recorded(0.5, at: before)
+        #expect(!world.calls.microphoneIsOn && !world.line.toCaller.samples.contains(0.5))
+        world.room(0.75)
+        await soon("on again") { world.calls.microphoneIsOn }
+        #expect(world.line.toCaller.samples.contains(0.75))
+    }
+
     @Test func aMuteInOzenIsNotASilentRoomAndASilentRoomShowsInAMuteToo() async throws {
         let world = World()
         defer { world.close() }
@@ -429,12 +465,28 @@ struct CallCaptionsTests {
         let world = World(engines: [.whisperKit: FakeEngine(availability: .unavailable(EngineUnavailability(kind: .modelLoadFailed, detail: "no model")))])
         defer { world.close() }
         try await world.call()
-        await soon("the microphone, for the caller alone") { world.calls.microphoneIsOn && world.pipeline.phase.failure != nil }
+        await soon("the microphone, for the caller alone") { world.audio.isCapturing && world.pipeline.phase.failure != nil }
         for _ in 0..<82 { world.room(0) }
         await soon("said") { world.calls.roomIsSilent }
         #expect(world.audio.isCapturing)
         world.line.end(.callerLeft)
         #expect(!world.calls.roomIsSilent)
+    }
+
+    @Test func onlyRealSoundEndsASilentRoomAlsoWhileTheSystemBringsTheMicrophoneBack() async throws {
+        let world = World()
+        defer { world.close() }
+        try await world.call()
+        try await world.listening()
+        for _ in 0..<82 { world.room(0) }
+        await soon("said") { world.calls.roomIsSilent }
+        world.microphone.isRecoveringSession = true
+        let heard = world.detector.samplesHeard
+        world.room(0)
+        await soon("the zeros are through") { world.detector.samplesHeard > heard }
+        #expect(world.calls.roomIsSilent && !world.calls.microphoneIsOn)
+        world.room(0.75)
+        await soon("heard") { !world.calls.roomIsSilent }
     }
 
     @Test func nothingRingsDuringARealPhoneCallAndWhatRangIsDeclined() async throws {
@@ -569,7 +621,7 @@ struct CallCaptionsTests {
         try await world.call()
         await soon("the reason") { world.pipeline.phase.failure?.engineUnavailability?.detail == "no model" }
         #expect(world.line.phase.isConnected)
-        await soon("the microphone, for the caller alone") { world.calls.microphoneIsOn }
+        await soon("the microphone, for the caller alone") { world.audio.isCapturing }
         await soon("the person at the caller's") {
             world.room(0.75)
             return world.line.toCaller.samples.contains(0.75)
@@ -733,6 +785,38 @@ struct CallCaptionsTests {
         #expect(world.pipeline.segments.isEmpty && world.line.heardTexts.isEmpty)
     }
 
+    @Test func aCallerNeverSeesWhatTheCallerBeforeThemSaid() async throws {
+        let world = World()
+        defer { world.close() }
+        try await world.call(from: "Dana")
+        try await world.listening()
+        world.engine.emit(token(UUID(), "hello", final: true))
+        await soon("a line") { world.pipeline.committedLineCount == 1 }
+        await world.look()
+        #expect(world.line.heardTexts.last == "hello")
+        world.line.end(.callerLeft)
+        await soon("off") { world.pipeline.phase == .idle }
+        let before = world.line.heardTexts.count
+        try await world.call(from: "Noa")
+        await soon("captions again") { world.pipeline.phase == .listening && world.engine.streamsStarted == 2 }
+        await world.look()
+        world.engine.emit(token(UUID(), "good evening", final: true))
+        await soon("a second line") { world.pipeline.committedLineCount == 2 }
+        await world.look()
+        #expect(Array(world.line.heardTexts.dropFirst(before)) == ["good evening"])
+        #expect(world.pipeline.segments.map(\.text) == ["hello", "good evening"])
+    }
+
+    @Test func theWordsForACallerAreAskedOnlyForALinks() async throws {
+        let world = World()
+        defer { world.close() }
+        try await world.call(from: "The bank", source: .line)
+        try await world.listening()
+        world.engine.emit(token(UUID(), "hello", final: true))
+        await soon("a line") { world.pipeline.committedLineCount == 1 }
+        #expect(world.asked.isEmpty && !world.pipeline.displayName(for: world.pipeline.segments[0]).contains("in the call"))
+    }
+
     @Test func anOrdinaryCallIsShownNothingAndALinesCallerNamesItsLines() async throws {
         let world = World()
         defer { world.close() }
@@ -752,6 +836,86 @@ struct CallCaptionsTests {
         #expect(world.pipeline.displayName(for: theirs) == "Dana (in the call)")
         #expect(world.pipeline.speakerNames()(theirs) == "Dana (in the call)")
         #expect(!world.pipeline.displayName(for: world.pipeline.segments[0]).contains("in the call"))
+    }
+
+    @Test func aCallersLineHasItsNameAndItsColorFromTheFirstMomentAndKeepsThem() async throws {
+        let world = World()
+        defer { world.close() }
+        try await world.call(from: "Dana")
+        try await world.listening()
+        var looks: [String] = []
+        world.pipeline.onCaptionsChanged = { [pipeline = world.pipeline] in
+            guard let line = pipeline.segments.last else { return }
+            let isHeaded = CaptionLayout.showsSpeakerLabel(for: line, after: nil, name: pipeline.displayName(for:))
+            looks.append("\(line.text): \(pipeline.displayName(for: line)), \(isHeaded), \(pipeline.speakerNames()(line))")
+        }
+        let id = UUID()
+        world.engine.emit(token(id, "hello", final: false))
+        await soon("the line") { !looks.isEmpty }
+        #expect(looks.first == "hello: Dana (in the call), true, Dana (in the call)")
+        let voice = try #require(world.pipeline.segments.first?.speakerClusterID)
+        world.pipeline.give([1, 0, 0], clusterID: 0, toLine: id)
+        world.engine.emit(token(id, "hello there", final: true))
+        await soon("finished") { world.pipeline.committedLineCount == 1 }
+        world.engine.emit(token(UUID(), "bye", final: true))
+        await soon("a second line") { world.pipeline.committedLineCount == 2 }
+        #expect(looks.allSatisfy { $0.hasSuffix(": Dana (in the call), true, Dana (in the call)") })
+        #expect(world.pipeline.segments.map(\.speakerClusterID) == [voice, voice])
+        world.line.end(.callerLeft)
+        await soon("off") { world.pipeline.phase == .idle }
+        world.pipeline.give([1, 0, 0], clusterID: 0, toLine: id)
+        #expect(world.pipeline.segments.map(\.speakerClusterID) == [voice, voice])
+        try await world.call(from: "Noa")
+        await soon("captions again") { world.pipeline.phase == .listening && world.engine.streamsStarted == 2 }
+        world.engine.emit(token(UUID(), "hi", final: true))
+        await soon("a third line") { world.pipeline.committedLineCount == 3 }
+        let theirs = try #require(world.pipeline.segments.last)
+        #expect(world.pipeline.displayName(for: theirs) == "Noa (in the call)" && theirs.speakerClusterID != voice)
+        #expect(world.pipeline.nameLine(theirs, name: "Dana") == .notNamed)
+    }
+
+    @Test func aLineNeverGoesOnUnderWhoeverSpokeBeforeTheCallBeganOrEnded() async throws {
+        let world = World()
+        defer { world.close() }
+        var begins: [String: Bool] = [:]
+        world.pipeline.onCaptionsChanged = { [pipeline = world.pipeline] in
+            let lines = pipeline.segments
+            guard let line = lines.last, begins[line.text] == nil else { return }
+            begins[line.text] = CaptionLayout.startsAfterQuiet(line, previous: lines.dropLast().last)
+        }
+        func say(_ words: String...) async {
+            for text in words {
+                let before = world.pipeline.committedLineCount
+                world.engine.emit(token(UUID(), text, final: true))
+                await soon("a line") { world.pipeline.committedLineCount == before + 1 }
+            }
+        }
+        func turn(_ streams: Int) async {
+            await soon("captions \(streams)") { world.pipeline.phase == .listening && world.engine.streamsStarted == streams }
+        }
+        await world.pipeline.start(settings: world.settings)
+        await turn(1)
+        await say("room", "room too")
+        try await world.call(from: "Dana")
+        await turn(2)
+        await say("dana", "dana too")
+        world.line.end(.callerLeft)
+        await turn(3)
+        await say("room again")
+        try await world.call(from: "")
+        await turn(4)
+        await say("nameless", "nameless too")
+        world.line.end(.callerLeft)
+        await turn(5)
+        try await world.call(from: "", source: .line)
+        await turn(6)
+        await say("phone", "phone too")
+        #expect(begins == [
+            "room": false, "room too": false, "dana": true, "dana too": false, "room again": true,
+            "nameless": true, "nameless too": false, "phone": true, "phone too": false,
+        ])
+        let locked = LockScreenCaptions.lines(from: world.pipeline.segments, languageCode: "en", count: 4) { world.pipeline.displayName(for: $0) }
+        #expect(locked.map(\.text) == ["phone", "phone too"])
     }
 
     // MARK: - The switch and the settings
@@ -841,7 +1005,9 @@ struct CallCaptionsTests {
         let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
         let calls = CallCaptions(line: line, audio: audio, pipeline: pipeline, settings: { .default }, speaker: { $0.name }, sleep: { [clock = StepClock()] in try await clock.sleep($0) }) { _ in }
         await soon("the first words") { engine.samplesSeen.first == 0.5 && pipeline.phase == .listening }
-        #expect(calls.microphoneIsOn)
+        #expect(audio.isCapturing && !calls.microphoneIsOn)
+        microphone.push([0.25])
+        await soon("the person at the caller's") { calls.microphoneIsOn }
         line.hangUp()
         await soon("off") { pipeline.phase == .idle }
     }

@@ -34,6 +34,8 @@ class PhoneSoundListening {
 
     val heedsMicrophoneSilence: Boolean get() = !heard
 
+    fun takes(silenced: Boolean): Boolean = !silenced || heedsMicrophoneSilence
+
     fun microphone(selected: String?): String? = if (active) returnTo else selected
 
     fun begin(from: String?) {

@@ -13,6 +13,7 @@ struct CallsInAppTests {
     private struct App {
         let line = FakeCallLine(state: .off)
         let engine = FakeEngine()
+        let microphone = FakeAudioCapturer()
         let synthesizer = FakeSynthesizer()
         let store: SettingsStore
         let history: TranscriptHistoryStore
@@ -28,7 +29,7 @@ struct CallsInAppTests {
             settings.calls = calls
             try store.save(settings)
             history = TranscriptHistoryStore(directoryURL: folder.appendingPathComponent("history", isDirectory: true))
-            let audio = CallAudioSwitch(FakeAudioCapturer()), engine = engine, line = line
+            let audio = CallAudioSwitch(microphone), engine = engine, line = line
             pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder())
             model = LiveCaptionViewModel(
                 settingsStore: store, pipeline: pipeline, historyStore: history, synthesizer: synthesizer,
@@ -262,11 +263,19 @@ struct CallsInAppTests {
         await app.say("hello", at: 1)
         let screen = try DrawnScreen(SimpleCallHost(viewModel: app.model), size: CGSize(width: 375, height: 667))
         defer { screen.close() }
-        try await Task.sleep(for: .seconds(1))
+        /// The room, as the microphone hears it for some seconds.
+        func room(for seconds: Double) async throws {
+            for _ in 0..<Int(seconds * 10) {
+                app.microphone.push((0..<1_600).map { sin(Float($0) / 8) * 0.2 })
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        try await room(for: 3)
         #expect(!screen.parts.contains { $0.label.contains(CallText.callerUnheard) }, "\(screen.parts)")
         app.line.isMuted = true
         #expect(await eventually(within: .seconds(5)) { screen.parts.contains { $0.label.contains(CallText.callerUnheard) } }, "\(screen.parts)")
         app.line.isMuted = false
+        try await room(for: 0.5)
         #expect(await eventually(within: .seconds(2)) { !screen.parts.contains { $0.label.contains(CallText.callerUnheard) } }, "\(screen.parts)")
     }
 

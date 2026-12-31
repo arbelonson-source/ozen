@@ -1609,36 +1609,59 @@ public final class CaptionPipeline {
         case phoneCall(Bool)
     }
 
-    /// Lines of calls that are over, with what stands over them or "" when
-    /// their caller gave no name.
-    private var callLines: [UUID: String] = [:]
+    private struct Caller {
+        /// Of their lines; see `TranscriptSegment.call`.
+        let call: Int
+        /// Stands over their lines; "" when they gave no name.
+        let label: String
+        /// `speakerClusterID` of a named caller's lines, below every voice
+        /// heard here. Their name and its color are there from a line's
+        /// first moment, instead of once the voice analysis knows it, and
+        /// no line of someone in the room shares them.
+        let voice: Int?
+    }
+
+    /// Lines of calls that are over.
+    private var callLines: [UUID: Caller] = [:]
     /// The call going on: every line that wasn't there before it is its own.
-    private var callNow: (label: String, earlier: Set<UUID>)?
+    private var callNow: (caller: Caller, earlier: Set<UUID>)?
+    private var callsSoFar = 0
 
     func callBegan(label: String) {
         callIsOver()
         let earlier = Set(segments.map(\.id))
         callLines = callLines.filter { earlier.contains($0.key) }
-        callNow = (label, earlier)
+        let lowest = segments.compactMap(\.speakerClusterID).min() ?? 0
+        callsSoFar += 1
+        callNow = (Caller(call: callsSoFar, label: label, voice: label.isEmpty ? nil : min(lowest, 0) - 1), earlier)
     }
 
     /// After the call's last line. Its sound is forgotten however it ended.
     func callIsOver() {
         guard let call = callNow else { return }
-        for line in segments where !call.earlier.contains(line.id) { callLines[line.id] = call.label }
+        for line in segments where !call.earlier.contains(line.id) { callLines[line.id] = call.caller }
         callNow = nil
         if recentAudioIsOfCall { recentAudio.clear() }
         recentAudioIsOfCall = false
     }
 
-    private nonisolated static func caller(of id: UUID, in lines: [UUID: String], now call: (label: String, earlier: Set<UUID>)?) -> String? {
-        lines[id] ?? call.flatMap { $0.earlier.contains(id) ? nil : $0.label }
+    private nonisolated static func caller(of id: UUID, in lines: [UUID: Caller], now call: (caller: Caller, earlier: Set<UUID>)?) -> Caller? {
+        lines[id] ?? call.flatMap { $0.earlier.contains(id) ? nil : $0.caller }
     }
+
+    private func caller(of line: UUID) -> Caller? { Self.caller(of: line, in: callLines, now: callNow) }
 
     /// Said in a call, by the caller: it stays out of whatever is sent or
     /// kept beside the conversation itself.
     public func isOfCall(_ segment: TranscriptSegment) -> Bool {
         Self.caller(of: segment.id, in: callLines, now: callNow) != nil
+    }
+
+    /// Those among the last `count` lines that were said in the call going
+    /// on. Nothing of an earlier caller.
+    func newestLinesOfThisCall(_ count: Int) -> [TranscriptSegment] {
+        guard let call = callNow else { return [] }
+        return segments.suffix(count).filter { !call.earlier.contains($0.id) }
     }
 
     public var segmentsOutsideCalls: [TranscriptSegment] { segments.filter { !isOfCall($0) } }
@@ -2865,7 +2888,7 @@ public final class CaptionPipeline {
     public func displayName(for segment: TranscriptSegment) -> String {
         // What the caller typed is all that is known of them: the voices
         // saved on this phone don't name a caller.
-        let caller = Self.caller(of: segment.id, in: callLines, now: callNow) ?? ""
+        let caller = Self.caller(of: segment.id, in: callLines, now: callNow)?.label ?? ""
         return caller.isEmpty ? clusterer.displayName(forClusterID: segment.speakerClusterID) : caller
     }
 
@@ -2874,7 +2897,7 @@ public final class CaptionPipeline {
     public func speakerNames() -> @Sendable (TranscriptSegment) -> String {
         let names = clusterer.displayNames()
         return { [callLines, callNow] in
-            let caller = Self.caller(of: $0.id, in: callLines, now: callNow) ?? ""
+            let caller = Self.caller(of: $0.id, in: callLines, now: callNow)?.label ?? ""
             return caller.isEmpty ? names($0.speakerClusterID) : caller
         }
     }
@@ -4386,14 +4409,14 @@ public final class CaptionPipeline {
 
     /// `embedding` is nil when none of `clusterID`'s own windows was clear:
     /// the print of the voice the line had before is not theirs either.
-    private func give(_ embedding: [Float]?, clusterID: Int, toLine currentUtteranceID: UUID, isClear: Bool = true) {
+    func give(_ embedding: [Float]?, clusterID: Int, toLine currentUtteranceID: UUID, isClear: Bool = true) {
         if let embedding {
             keepPrint(VoicePrint(embedding: embedding, isClear: isClear), ofLine: currentUtteranceID)
         } else if utteranceEmbeddings.removeValue(forKey: currentUtteranceID) != nil {
             utteranceEmbeddingOrder.removeAll { $0 == currentUtteranceID }
         }
         // A line the user moved to another person stays there.
-        if correctedUtterances.contains(currentUtteranceID) { return }
+        if correctedUtterances.contains(currentUtteranceID) || caller(of: currentUtteranceID)?.voice != nil { return }
         utteranceClusterAssignments[currentUtteranceID] = clusterID
         // Writing an unchanged value still tells every observer the
         // transcript changed and redraws the caption list, every 1.5 s
@@ -4436,13 +4459,17 @@ public final class CaptionPipeline {
     /// looked for through every line said.
     private func upsert(_ shown: TranscriptSegment, isNew: Bool = false) {
         guard !withheldLines.contains(shown.id) else { return }
-        let segment = withHandFixes(shown)
+        var segment = withHandFixes(shown)
+        let caller = caller(of: segment.id)
+        segment.call = caller?.call
+        if let voice = caller?.voice { segment.speakerClusterID = voice }
         if !isNew, let index = segments.lastIndex(where: { $0.id == segment.id }) {
             // The voice analysis and the user name the speaker on the shown
             // line only; the stabilizer's copy, committed after a pause,
             // has none or the one from before, and put that one back.
-            var segment = segment
-            segment.speakerClusterID = utteranceClusterAssignments[segment.id] ?? segments[index].speakerClusterID ?? segment.speakerClusterID
+            if caller?.voice == nil {
+                segment.speakerClusterID = utteranceClusterAssignments[segment.id] ?? segments[index].speakerClusterID ?? segment.speakerClusterID
+            }
             // Every write redraws the whole caption list, and a line being
             // written is read again several times a second (see `give`).
             if !segments[index].readsTheSame(as: segment) { segments[index] = segment }

@@ -282,10 +282,12 @@ struct CallLayoutTests {
     func loudspeaker(_ room: Room, _ text: UIContentSizeCategory) async throws {
         for simple in [true, false] {
             let app = try await App(simple: simple)
-            var isOn = false
-            app.model.calls.playsCaller = { CallsModel.Loudspeaker(isOn: isOn) { isOn = $0 } }
+            let voice = CallVoice(), phone = EarOrLoud()
+            voice.hardware = phone
+            app.model.calls.voice = voice
             #expect(app.model.calls.loudspeaker == nil, "no call")
             try await app.talk(saying: Self.words)
+            voice.begin(CallSound())
             let screen = simple ? try draw(SimpleCallHost(viewModel: app.model), room, text) : try draw(LiveCaptionView(viewModel: app.model), room, text)
             defer { screen.close() }
             let speakerName = simple ? "simpleCallLoudspeaker" : "callLoudspeaker", hangUpName = simple ? "simpleCallHangUp" : "callHangUp"
@@ -299,10 +301,14 @@ struct CallLayoutTests {
             let newest = simple ? try newest(on: screen, seen).lastLine : try #require(screen.parts.first { $0.label.contains("זה מתאים לך") }, seen).frame
             #expect(!newest.intersects(speaker) && !newest.intersects(hangUp) && room.usable.contains(newest), seen)
             if !simple { #expect(!speaker.intersects(try #require(screen.part("callMicrophone"), seen).frame), seen) }
-            app.model.calls.loudspeaker?.set(true)
-            #expect(app.model.calls.loudspeaker?.isOn == true)
+            for isOn in [true, false, true] {
+                #expect(screen.press(speakerName), seen)
+                #expect(await screen.waitFor { _ in app.model.calls.loudspeaker?.isOn == isOn && phone.voiceOutputs == [isOn ? .phoneSpeaker : .earpiece] }, seen)
+            }
 
             app.line.end(.callerLeft)
+            voice.end()
+            #expect(!app.model.calls.isAloud, "off again for the next call")
             app.model.calls.closeEnded()
             app.line.ring(from: "0501234567", source: .line, id: "b")
             app.model.calls.answer()

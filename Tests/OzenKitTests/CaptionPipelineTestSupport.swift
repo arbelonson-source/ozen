@@ -129,11 +129,13 @@ final class FakeAudioCapturer: AudioCapturing {
     /// pipeline has taken.
     private(set) var chunksPushed = 0
 
-    func push(_ samples: [Float]) {
+    func push(_ samples: [Float]) { push(samples, began: ProcessInfo.processInfo.systemUptime) }
+
+    func push(_ samples: [Float], began: Double?) {
         guard isCapturing else { return }
         chunksPushed += 1
         continuation?.yield(samples)
-        timedContinuation?.yield(RecordedChunk(samples: samples, began: ProcessInfo.processInfo.systemUptime))
+        timedContinuation?.yield(RecordedChunk(samples: samples, began: began))
     }
 
     func simulateRouteChange(inputs: [AudioInputDescriptor]) {

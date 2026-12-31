@@ -4,6 +4,15 @@ import UIKit
 @testable import Ozen
 @testable import OzenKit
 
+/// A phone that plays the caller's voice at the ear, or aloud.
+@MainActor
+final class EarOrLoud: CallVoiceHardware {
+    let hasEarpiece = true
+    private(set) var voiceOutputs: [SpeakingOutput.Kind] = [.earpiece]
+    func playVoice(from queue: CallVoiceQueue?, cancellingEcho: Bool) {}
+    func useLoudspeaker(_ on: Bool) { voiceOutputs = [on ? .phoneSpeaker : .earpiece] }
+}
+
 @MainActor
 final class DrawnScreen {
     struct Part: CustomStringConvertible {

@@ -22,6 +22,8 @@ struct CallScreensRenderTests {
         }
     }
 
+    private static var phoneKey: UInt8 = 0
+
     enum State: String, CaseIterable, Sendable {
         case ringing, connecting, connected, quiet, muted, missed, callerLeft, declined, newLink
         case simpleConnecting, simpleReady, simpleReadySilent, simpleNoWords, simpleWords, simpleSilent, simpleRoomUnheard, simpleReadyRoomUnheard, simpleEnded, simpleLost, simpleLong, simpleLongSpeech, simpleLoudspeaker, loudspeaker, roomUnheard
@@ -82,6 +84,14 @@ struct CallScreensRenderTests {
             model.calls.answer()
             line.connect(at: Date().timeIntervalSince1970 - seconds)
         }
+        func plays(aloud: Bool) {
+            let voice = CallVoice(), phone = EarOrLoud()
+            objc_setAssociatedObject(voice, &Self.phoneKey, phone, .OBJC_ASSOCIATION_RETAIN)
+            voice.hardware = phone
+            model.calls.voice = voice
+            voice.begin(CallSound())
+            voice.setAloud(aloud)
+        }
         func simple(words: Bool) {
             model.callSettings.usesSimpleScreen = true
             model.startCallForScreenshots(IncomingCall(id: "a", source: .line, from: "+972501234567"))
@@ -99,10 +109,10 @@ struct CallScreensRenderTests {
             model.calls.answer()
         case .connected, .saying: talk()
         case .loudspeaker:
-            model.calls.playsCaller = { CallsModel.Loudspeaker(isOn: true) { _ in } }
+            plays(aloud: true)
             talk()
         case .simpleLoudspeaker:
-            model.calls.playsCaller = { CallsModel.Loudspeaker(isOn: false) { _ in } }
+            plays(aloud: false)
             simple(words: true)
             talk(2)
         case .quiet:
