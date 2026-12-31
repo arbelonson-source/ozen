@@ -35,10 +35,14 @@ struct LiveCaptionView: View {
     /// own, so they don't cover the newest line (see `ControlBarAutoHide`).
     @State private var controlsHidden = false
     @State private var lastTouchAt = Date().timeIntervalSince1970
+    #if DEBUG
+    @State private var delayRehideUntil: Date?
+    #endif
     /// A keyboard keeps the bar: Tab walks its buttons, and a bar that
     /// hid mid-walk took the focus with it.
     @State private var hardwareKeyboardConnected = HardwareKeyboard.isConnected
     @State private var controlBarHeight: CGFloat = 96
+    @Namespace private var barGlass
     @State private var barWidth: CGFloat = 0
     /// Where the captions and the buttons sit while the phone is half
     /// folded, so no line runs across the fold (see `FoldSplit`).
@@ -55,6 +59,7 @@ struct LiveCaptionView: View {
     @State private var lineCountWhenUnpinned = 0
     /// The line VoiceOver is on (see `CaptionLayout.readsBack`).
     @AccessibilityFocusState private var focusedLine: UUID?
+    @State private var readingFocus = CaptionLayout.ReadingFocus()
     @State private var speechResume = SpeechResume()
     /// Advanced every half minute, so a long quiet can let the phone lock
     /// (see `ScreenAwakePolicy`) and the install-expiry warning appears on
@@ -156,7 +161,7 @@ struct LiveCaptionView: View {
         return expiresAt
     }
 
-    private var presentation: PhasePresentation {
+    var presentation: PhasePresentation {
         PhasePresentation(
             phase: viewModel.phase,
             engine: viewModel.pipeline.activeEngineKind,
@@ -173,6 +178,7 @@ struct LiveCaptionView: View {
             spokenLanguage: viewModel.settings.spokenLanguage,
             network: viewModel.pipeline.observedNetwork,
             soundsOnly: viewModel.isListeningForSoundsOnly,
+            soundsOnlyRequested: soundsOnlyRequested,
             builtInOffered: builtInOffered,
             modelGettingReady: viewModel.pipeline.waitingModelGettingReady,
             starterCover: viewModel.pipeline.coversWithStarter,
@@ -180,6 +186,10 @@ struct LiveCaptionView: View {
             pausedForRecording: viewModel.captionsHeldForRecording,
             soundAlertsPaused: viewModel.soundAlertsPausedForRecording
         )
+    }
+
+    private var soundsOnlyRequested: Bool {
+        viewModel.pipeline.soundsOnlyShown || viewModel.pipeline.soundsOnlyWaitsForCall
     }
 
     /// Apple's recognizer can caption while the model waits for Wi-Fi.
@@ -209,14 +219,36 @@ struct LiveCaptionView: View {
     /// keyword highlight or a colored number scrolling through here fades
     /// to true transparency instead of washing out toward the background's
     /// own color.
-    private var topScrollFadeMask: some View {
+    ///
+    /// On iOS 26 the lines fade out under the control bar too, as the
+    /// system's own bars do there: the bar covers them, but around its
+    /// rounded ends and under it whole words still stood at the edge of the
+    /// screen. The newest line rests above the bar and never fades.
+    private func scrollFadeMask(top: Bool) -> some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: verticalSizeClass == .compact ? 16 : 90)
+                .frame(height: top ? (verticalSizeClass == .compact ? 16 : 90) : 0)
             Color.black
+            if fadesUnderBar {
+                let reserved = reservedBottomSpace
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: min(Self.underBarFade, reserved))
+                Color.clear
+                    .frame(height: max(0, reserved - Self.underBarFade))
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(edges: .top)
+    }
+
+    private static let underBarFade: CGFloat = 40
+
+    /// Not where the bar is drawn solid: Increase Contrast and Reduce
+    /// Transparency ask for a plain edge. Not while following the newest
+    /// line either: a scroll too small to stop following would fade it.
+    private var fadesUnderBar: Bool {
+        guard #available(iOS 26.0, *) else { return false }
+        return !solidControls && foldSplit == nil && !isPinnedToBottom
     }
 
     /// The banners' strip on a screen `screen` points tall (see `BannerStrip`).
@@ -288,7 +320,7 @@ struct LiveCaptionView: View {
                     transcript
                         .simultaneousGesture(pinchToResize)
                         .mask {
-                            if strip > 0 || viewModel.segments.isEmpty { Color.black } else { topScrollFadeMask }
+                            if viewModel.segments.isEmpty { Color.black } else { scrollFadeMask(top: strip <= 0) }
                         }
                 }
             }
@@ -460,6 +492,10 @@ struct LiveCaptionView: View {
                     withAnimation(reduceMotion ? nil : .default) { installExpiryDismissed = true }
                 }
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
+            }
+            if let message = viewModel.helperMessageURL {
+                HelperMessageButton(message: message)
+                    .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if viewModel.showsHomeServerUpdateBanner {
                 HomeServerUpdateBanner(claim: viewModel.claimHomeServerUpdateAnnouncement, behindSettings: showingSettings) {
@@ -893,6 +929,43 @@ struct LiveCaptionView: View {
         viewModel.segments.isEmpty ? 0 : max(12, liveDisplay.fontSize * 0.6)
     }
 
+    private struct TranscriptMeasurement: Equatable {
+        let newestID: UUID
+        let words: String
+        let size: CGSize
+        let bottomSpace: CGFloat
+        let fontSize: Double
+        let typeSize: DynamicTypeSize
+    }
+
+    // A late speaker heading or a mark can wrap the same words onto
+    // another row. Measure once for the stack, including earlier speakers.
+    private var followCaptionGrowth: some View {
+        GeometryReader { stack in
+            if isPinnedToBottom, pinchScale == 1, let newest = viewModel.segments.last {
+                let measurement = TranscriptMeasurement(
+                    newestID: newest.id, words: newest.text, size: stack.size,
+                    bottomSpace: reservedBottomSpace, fontSize: viewModel.display.fontSize, typeSize: dynamicTypeSize
+                )
+                Color.clear.onChange(of: measurement) { old, new in
+                    // Word, bar and viewport changes already follow separately.
+                    guard new.size.height > old.size.height + 1,
+                          new.newestID == old.newestID, new.words == old.words,
+                          new.size.width == old.size.width, new.bottomSpace == old.bottomSpace,
+                          new.fontSize == old.fontSize, new.typeSize == old.typeSize,
+                          readingFocus.followsGrowth(
+                              pinned: isPinnedToBottom, readerScrolled: scrolledByTheReaderJustNow,
+                              focusedLineID: focusedLine, newestLineID: new.newestID
+                          ),
+                          stack.frame(in: .named(transcriptViewportSpace)).maxY > transcriptViewportHeight + 2 else { return }
+                    scrollToLatestIfPinned()
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private static let sentinelHeight: CGFloat = 1
 
     private var transcriptScroll: some View {
@@ -961,6 +1034,7 @@ struct LiveCaptionView: View {
                             }
                         }
                 }
+                .background { followCaptionGrowth }
                 .padding(.horizontal, 20)
                 .padding(.top, viewModel.segments.isEmpty ? 0 : 24)
                 // VoiceOver moved back to an earlier line: stop following, as
@@ -968,13 +1042,16 @@ struct LiveCaptionView: View {
                 // it back. Here rather than on the screen's long chain, which
                 // the compiler could no longer type-check.
                 .onChange(of: focusedLine) { _, line in
-                    guard isPinnedToBottom, CaptionLayout.readsBack(focusedLineID: line, newestLineID: viewModel.segments.last?.id) else { return }
+                    let newest = viewModel.segments.last?.id
+                    readingFocus.moved(to: line, newestLineID: newest)
+                    guard isPinnedToBottom, CaptionLayout.readsBack(focusedLineID: line, newestLineID: newest) else { return }
                     lineCountWhenUnpinned = viewModel.segments.count
                     withAnimation(reduceMotion ? nil : .default) { isPinnedToBottom = false }
                 }
                 .frame(maxWidth: horizontalSizeClass == .regular ? CaptionLayout.tabletMaxWidth : .infinity)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("transcriptScroll")
+                .modifier(captionRotors)
             }
             .scrollIndicators(viewModel.segments.isEmpty ? .automatic : .hidden)
             .coordinateSpace(name: transcriptViewportSpace)
@@ -1036,11 +1113,12 @@ struct LiveCaptionView: View {
             isStarred: viewModel.starredSegmentIDs.contains(segment.id),
             isUncertain: viewModel.display.markUncertainLines && CaptionConfidence.isUncertain(segment, engine: viewModel.transcribingSettings.engine, model: viewModel.transcribingSettings.whisperModelVariant),
             marksUncertainWords: viewModel.display.markUncertainLines,
-            languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode)
+            languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode),
+            onAskToRepeat: viewModel.canSay(LiveCaptionViewModel.repeatRequest) ? { viewModel.askToRepeat() } : nil
         )
         .id(segment.id)
         .accessibilityFocused($focusedLine, equals: segment.id)
-        // No plain-tap action: a finger brushing the text while reading, or
+        // No plain-tap action on the words: a finger brushing the text while reading, or
         // handing the phone over, used to open the naming sheet and its
         // keyboard mid-conversation. Naming lives in the hold menu below.
         .contextMenu {
@@ -1229,6 +1307,18 @@ struct LiveCaptionView: View {
         }
     }
 
+    private var captionRotors: CaptionRotors {
+        guard voiceOverRunning else { return CaptionRotors(starred: [], turns: []) }
+        let segments = viewModel.segments
+        let first = firstDrawnIndex
+        let lines = segments[first...]
+        let previous = first > 0 ? segments[first - 1] : nil
+        return CaptionRotors(
+            starred: CaptionRotor.starredLines(lines, starred: viewModel.starredSegmentIDs),
+            turns: viewModel.display.showSpeakerNames ? CaptionRotor.speakerTurns(lines, after: previous, name: viewModel.displayName(for:)) : []
+        )
+    }
+
     /// The newest lines (see `CaptionLayout.onScreenLineLimit`), each with
     /// its place in the whole transcript: the speaker label looks at the
     /// line before it, even the first one drawn.
@@ -1282,14 +1372,14 @@ struct LiveCaptionView: View {
         return fits ? option : nil
     }
 
-    private var welcomeMode: CaptionWelcome {
+    var welcomeMode: CaptionWelcome {
         // A call can leave the phase on listening while the microphone is unavailable.
         CaptionWelcome(
             phase: viewModel.phase,
             interrupted: viewModel.isInterruptedBySystem,
             heldForSpeech: viewModel.captionsHeldForSpeech,
             heldForRecording: viewModel.captionsHeldForRecording,
-            soundsOnly: viewModel.isListeningForSoundsOnly
+            soundsOnly: soundsOnlyRequested || viewModel.isListeningForSoundsOnly
         )
     }
 
@@ -1726,6 +1816,14 @@ struct LiveCaptionView: View {
     private var showControlsButton: some View {
         Button {
             revealControls()
+            #if DEBUG
+            // A single simulator query can outlast the five idle seconds.
+            // Only extend the window after the real hide and chevron tap.
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("-uiTestScreenshots"), arguments.contains("-uiTestDelayBarRehide") {
+                delayRehideUntil = Date().addingTimeInterval(120)
+            }
+            #endif
         } label: {
             Image(systemName: "chevron.up")
                 .font(.title3.weight(.semibold))
@@ -1761,6 +1859,9 @@ struct LiveCaptionView: View {
             now: Date().timeIntervalSince1970
         )
         guard hide != controlsHidden else { return }
+        #if DEBUG
+        if hide, let delayRehideUntil, Date() < delayRehideUntil { return }
+        #endif
         if reduceMotion {
             controlsHidden = hide
         } else {
@@ -1876,12 +1977,12 @@ struct LiveCaptionView: View {
     }
 
     private var barButtonRow: some View {
-        let width: CGFloat? = showsWholeBarWords ? nil : Self.barButtonMaximumWidth
+        // Share the space left by the primary button across all four controls.
+        // At large sizes use the whole words to decide between a row and the grid.
+        let width: CGFloat? = showsWholeBarWords ? nil : (statusOwnRow ? .infinity : Self.barButtonMaximumWidth)
         return HStack(alignment: .center, spacing: 8) {
             micButton(maxWidth: width)
-            if statusOwnRow {
-                Spacer(minLength: 0)
-            } else {
+            if !statusOwnRow {
                 statusControl
                     .frame(maxWidth: .infinity)
                     .layoutPriority(-1)
@@ -1906,13 +2007,21 @@ struct LiveCaptionView: View {
         }
     }
 
+    private func barSymbol(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.title2)
+            .frame(minHeight: 24)
+            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: name)
+            .accessibilityHidden(true)
+    }
+
     private func micButton(maxWidth: CGFloat?) -> some View {
         Button {
             showingMicPicker = true
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: MicPickerView.icon(for: viewModel.selectedInput?.portType ?? .other))
-                    .font(.title2)
+                barSymbol(MicPickerView.icon(for: viewModel.selectedInput?.portType ?? .other))
                 Text(viewModel.selectedInput.map(MicPickerView.shortName) ?? tr("מיקרופון", "Microphone"))
                     .font(.caption)
                     .lineLimit(1)
@@ -1948,7 +2057,7 @@ struct LiveCaptionView: View {
                 ZStack {
                     Image(systemName: viewModel.isSpeaking ? "keyboard" : "stop.fill")
                         .hidden()
-                    Image(systemName: viewModel.isSpeaking ? "stop.fill" : "keyboard")
+                    barSymbol(viewModel.isSpeaking ? "stop.fill" : "keyboard")
                 }
                 .font(.title2)
                 .accessibilityHidden(true)
@@ -1982,8 +2091,7 @@ struct LiveCaptionView: View {
             clearQuestion = viewModel.clearQuestion
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: "trash")
-                    .font(.title2)
+                barSymbol("trash")
                 Text(tr("ניקוי", "Clear"))
                     .font(.caption)
                     .lineLimit(1)
@@ -2003,8 +2111,7 @@ struct LiveCaptionView: View {
             showingSettings = true
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: "gearshape")
-                    .font(.title2)
+                barSymbol("gearshape")
                 Text(tr("הגדרות", "Settings"))
                     .font(.caption)
                     .lineLimit(1)
@@ -2046,6 +2153,7 @@ struct LiveCaptionView: View {
                 }
                 .ozenGlassButton(prominent: true)
                 .tint(colors?.fill ?? statusButtonFill(current))
+                .ozenGlassFlows("status", in: barGlass)
                 .accessibilityLabel(current.actionLabel ?? current.title)
                 .accessibilityValue(current.actionLabel == nil ? failureReason(current) : current.title)
                 .accessibilityHint(failureReason(current).isEmpty ? current.stateDetail ?? "" : "")
@@ -2065,11 +2173,24 @@ struct LiveCaptionView: View {
         // frame (the tap point of a standard tap) took in the explanation.
         .accessibilityElement(children: .contain)
         .frame(maxWidth: .infinity)
+        // Only when the button comes or goes. Its words change at once.
+        .animation(statusButtonMotion, value: current.action == .none)
+    }
+
+    /// Moves only where the glass itself flows (see `ozenGlassFlows`).
+    private var statusButtonMotion: Animation? {
+        guard #available(iOS 26.0, *), !solidControls, !reduceMotion else { return nil }
+        return .snappy(duration: 0.3)
     }
 
     private func failureReason(_ current: PhasePresentation) -> String {
         guard viewModel.phase.failure != nil, current.actionLabel == nil else { return "" }
-        return current.stateDetail ?? ""
+        return statusDetail(current) ?? ""
+    }
+
+    private func statusDetail(_ current: PhasePresentation) -> String? {
+        guard viewModel.phase.failure != nil, let detail = current.stateDetail else { return current.stateDetail }
+        return viewModel.stoppedCaptionCause?.includingSoundWarning(detail) ?? detail
     }
 
     /// Room for two lines of the button's words at the bar's largest text
@@ -2114,7 +2235,7 @@ struct LiveCaptionView: View {
     /// this holds only the detail.
     @ViewBuilder
     private func statusStateLine(_ current: PhasePresentation, color: Color) -> some View {
-        let detail = current.stateDetail
+        let detail = statusDetail(current)
         if current.actionLabel != nil || detail != nil {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if current.actionLabel != nil {
@@ -2319,7 +2440,7 @@ struct LiveCaptionView: View {
             : tr("להוריד עכשיו", "Download now")
     }
 
-    private func perform(_ action: PhasePresentation.Action) {
+    func perform(_ action: PhasePresentation.Action) {
         switch action {
         case .none:
             break
@@ -2330,10 +2451,26 @@ struct LiveCaptionView: View {
             if viewModel.isInterruptedBySystem {
                 viewModel.reclaimMicrophoneAfterCall()
             } else {
-                Task { await viewModel.togglePause() }
+                Task {
+                    // Capture may have stopped between the tap and this task.
+                    guard !soundsOnlyRequested || viewModel.isListeningForSoundsOnly else { return }
+                    await viewModel.togglePause()
+                }
             }
         case .stopSpeaking:
             viewModel.stopSpeaking()
+        case .retrySounds:
+            Task {
+                guard soundsOnlyRequested, !viewModel.isListeningForSoundsOnly,
+                      !viewModel.captionsHeldForSpeech, !viewModel.captionsHeldForRecording,
+                      !viewModel.pipeline.isRecordingVoice else { return }
+                if viewModel.isInterruptedBySystem {
+                    await viewModel.retryInterruptedSounds()
+                } else if viewModel.pipeline.soundsOnlyShown {
+                    // A temporary refusal must keep the night and its retries.
+                    await viewModel.listenForSoundsOnly(broughtBack: true)
+                }
+            }
         case .retry:
             Task { await viewModel.retry() }
         case .openSystemSettings:

@@ -3,8 +3,8 @@
 This page covers the audio, captions and settings Ozen uses, how long it
 keeps them and [how to delete them](#how-to-delete-each-thing). It describes
 [App Store version 0.4.1](https://apps.apple.com/app/id6821325968) and the
-[GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
-of Ozen 0.4.1 (130) for iPhone and iPad and 0.4.130 for Android.
+[GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131)
+of Ozen 0.4.2 (131) for iPhone and iPad and 0.4.131 for Android.
 
 ## The short version
 
@@ -38,12 +38,21 @@ be-shartei apel) in Settings lets it send audio to Apple when the device
 cannot recognize the chosen language locally. If local recognition is
 available, Ozen still uses it.
 
+### Captions for sound from other apps on Android
+
+On Android 10 or later, **Sound playing on this phone** asks for screen
+sharing permission. Ozen takes only the audio. Calls and some apps block
+capture. The same captioning choice applies as for your microphone. With
+the phone's own model, audio stays on the phone. If you use cloud captions
+or your home computer, that service or computer receives the audio from
+the other app too. Stop captions to end capture.
+
 ### Speaking a reply on Android
 
 Android builds 128 and 129 can use an online voice to read a reply
 aloud. The speech service may send your text off the phone.
 
-In build 130, Ozen checks for an installed voice that the speech
+In builds 130 and 131, Ozen checks for an installed voice that the speech
 service says can work offline. If Ozen can’t select one for your language,
 the reply stays on screen and the speech service doesn’t receive the text.
 The service controls how it processes any text it receives.
@@ -63,7 +72,9 @@ both options to keep those details off the lock screen.
 | What | Where it lives | How long |
 | --- | --- | --- |
 | Saved conversations | Ozen's storage, including copies for search and previews | Until you delete them or automatic deletion runs |
-| Settings, saved speakers' voice prints, names and alert words, word fixes | One settings file in Ozen's storage | Until you change or delete them |
+| Settings, saved speakers' voice prints, names and alert words, word fixes | The current settings file in Ozen's storage | Until you change or delete them |
+| Copy of damaged settings, which may contain names and voice prints | A separate file in Ozen's storage | Until you delete it or a later damaged file replaces it |
+| **In development.** The phone number of whoever set up the phone, if you add one | A separate file in Ozen's storage, outside backups | Until you clear it, or delete the app |
 | Cloud keys and the home computer's pairing code | Apple Keychain or encrypted Android storage outside backups | Until you delete them |
 | Up to three sounds heard while you were away | Sound type, time and an internal number in Ozen's storage | Up to 12 hours or until you return to the app |
 | Sound from a marked problem | Short clips in Ozen's storage | The newest 5, subject to automatic deletion |
@@ -149,10 +160,16 @@ If you import a recording, the original stays where you kept it. The
 numbers are part of the settings, with the same backup and transfer rules
 as conversations.
 
-Deleting a saved speaker removes their voice prints. Earlier conversations
-can still show the name in History, search results and exports. Delete any
-conversations you no longer want to keep. Copies you already shared stay
-with their recipients.
+Deleting a saved speaker removes their voice prints from the current
+settings. Earlier conversations can still show the name in History, search
+results and exports. Delete any conversations you no longer want to keep.
+Copies you already shared stay with their recipients.
+
+If Ozen resets damaged settings, the old file can still hold names and
+voice prints, including those of someone you later delete. To remove
+that file, open **Settings → Saved speakers** and tap **Delete damaged
+settings copy**, then **Delete**. This leaves your current settings and
+saved speakers in place. The button appears only when Ozen finds a copy.
 
 ### The journal
 
@@ -191,6 +208,12 @@ on a new device.
 The settings file can hold the home computer's address and certificate
 fingerprint. The pairing code is stored separately.
 
+**In development.** Whoever sets up the phone can add their own phone
+number. If captions stop for something only they can fix, a button opens
+the messages app with that number and a short text about the problem.
+Nothing is sent until you send it. Ozen leaves the number out of
+diagnostics reports and problem marks.
+
 ## How to delete each thing
 
 | To delete | Where |
@@ -201,6 +224,7 @@ fingerprint. The pairing code is stored separately.
 | One saved speaker's voice prints | **Settings** (hagdarot) → **Saved speakers** (dovrim shmurim). On iPhone or iPad, swipe the name to reveal **Delete**. On Android, look beside or below the name. Tap **Delete**, then confirm with **Delete** |
 | One marked-problem clip | **Settings** → **Diagnostics** (avchun). Swipe the clip on iPhone or iPad or press and hold on Android, then choose **Delete** |
 | Caption lines in the journal | **Diagnostics** → **Delete the caption lines kept here** (mechikat shurot ha-ktuviyot she-nishmeru kan). It shows only when there are some |
+| **In development.** The phone number of whoever set up the phone | **Settings** → **Your phone number** (mispar telefon le-kabalat hoda'ot). Clear the field |
 | A cloud key | **Settings** → **Cloud transcription** (timlul ba-anan) → **Delete key** (mechikat ha-mafteach) |
 | The home computer's pairing code | **Settings** → **Home computer** (ha-machshev ba-bayit) → **Delete code** (mechikat ha-kod) |
 | A speech model | Stop captions. On iPhone or iPad, open **Settings** → **Model**, swipe the model and choose **Delete**. On Android, use **Delete** under **Speech model on the phone** in Settings |
@@ -215,7 +239,7 @@ when History is empty. Clear the search and any speaker filter first.
 attempt.**
 
 Deleting one conversation also asks Ozen to remove its caption lines
-from the journal. In 0.4.1, if the phone cannot finish that step, the
+from the journal. In 0.4.1 and 0.4.2, if the phone cannot finish that step, the
 lines can remain in Diagnostics after the conversation disappears from
 History. Check the text before sharing a report. Delete any problem clip
 separately. The rest of the journal

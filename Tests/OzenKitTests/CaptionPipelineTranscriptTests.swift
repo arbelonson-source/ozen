@@ -36,6 +36,50 @@ struct CaptionPipelineTokenTests {
         #expect(woken.raised)
     }
 
+    @Test("a pass that reads the same words again doesn't wake what draws the captions; a new word and the finished line do")
+    func unchangedPassDrawsNothing() async {
+        let engine = FakeEngine()
+        let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        let line = UUID()
+        func pass(_ text: String, final: Bool = false, at time: TimeInterval, confidence: Float) {
+            engine.emit(TranscriptToken(utteranceID: line, text: text, isFinal: final, timestamp: time, confidence: confidence))
+        }
+        pass("two pills", at: 1_000, confidence: 0.8)
+        #expect(await eventually { pipeline.segments.count == 1 })
+
+        let woken = Flag()
+        withObservationTracking { _ = pipeline.segments } onChange: { woken.raised = true }
+        var passes = 0
+        pipeline.onCaptionsChanged = { passes += 1 }
+        pass("two pills", at: 1_000.6, confidence: 0.7)
+        #expect(await eventually { passes == 1 })
+        #expect(!woken.raised)
+
+        pass("two pills now", at: 1_001.2, confidence: 0.7)
+        #expect(await eventually { pipeline.segments.first?.text == "two pills now" })
+        #expect(woken.raised)
+
+        pass("two pills now", final: true, at: 1_001.4, confidence: 0.6)
+        #expect(await eventually { pipeline.segments.first?.isCommitted == true })
+        #expect(pipeline.segments.first?.confidence == 0.6)
+        #expect(pipeline.segments.first?.lastUpdateTimestamp == 1_001.4)
+    }
+
+    @Test("a line that keeps reading the same still moves its time, so listening isn't taken for a quiet room")
+    func unchangedPassesKeepTheTime() async {
+        let engine = FakeEngine()
+        let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        let line = UUID()
+        for time in stride(from: 1_000.0, through: 1_005, by: 0.5) {
+            engine.emit(token(line, "two pills", at: time))
+        }
+        #expect(await eventually { (pipeline.segments.first?.lastUpdateTimestamp ?? 0) >= 1_004 })
+    }
+
     @Test("a finished line can be rewritten by hand, a line still being heard cannot")
     func replaceTextOnlyOnFinishedLines() async {
         let engine = FakeEngine()
@@ -86,7 +130,7 @@ struct CaptionPipelineTokenTests {
         audio.push([Float](repeating: 0.5, count: 24_000))
         #expect(await eventually { embedder.callsStarted == 1 })
         audio.push([0.25, -0.5, 0.75])
-        #expect(await eventually(within: .seconds(2)) { pipeline.recentAudioSamples.count == 24_003 })
+        #expect(await eventually { pipeline.recentAudioSamples.count == 24_003 })
         #expect(Array(pipeline.recentAudioSamples.suffix(3)) == [0.25, -0.5, 0.75])
         embedder.release()
         pipeline.stop()
@@ -177,6 +221,22 @@ struct CaptionPipelineTokenTests {
         #expect(!pipeline.stats.hasOpenLine)
     }
 
+    @Test("A busy decoder does not move a pending voice check past its usual deadline")
+    func staleCommitKeepsVoiceDeadline() async throws {
+        let engine = FakeEngine()
+        let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine], now: { 1_000 })
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)]
+        await pipeline.start(settings: settings)
+        engine.hasUndecodedSpeech = true
+        engine.emit(token(UUID(), "Tomorrow at ten", at: 1_000))
+        try #require(await eventually { pipeline.stats.tokensReceived == 1 })
+        #expect(pipeline.segments.isEmpty)
+        pipeline.commitStaleSegments(now: 1_000 + CaptionStabilizer.defaultSilenceCommitThreshold)
+        #expect(pipeline.segments.first?.isProvisionalCommit == true)
+    }
+
     @Test("while listening, the stale timer commits such a line by itself", .timeLimit(.minutes(1)))
     func staleTimerRunsWhileListening() async {
         let engine = FakeEngine()
@@ -189,6 +249,46 @@ struct CaptionPipelineTokenTests {
         clock.advance(CaptionStabilizer.defaultSilenceCommitThreshold + 0.5)
         #expect(await eventually { pipeline.segments.first?.isCommitted == true })
         #expect(pipeline.phase.isListening)
+    }
+
+    private func startWithBusyPreview(finalQueued: Bool) async throws -> (CaptionPipeline, FakeEngine) {
+        let engine = FakeEngine()
+        let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine], now: { 1_000 })
+        await pipeline.start(settings: .default)
+        engine.emit(token(UUID(), "מילה", at: 1_000))
+        try #require(await eventually { pipeline.segments.count == 1 })
+        if finalQueued { engine.countFinalWithoutDelivering() } else { engine.hasUndecodedSpeech = true }
+        return (pipeline, engine)
+    }
+
+    @Test("a quiet preview stays open while its engine is busy, and closes as soon as it no longer is", arguments: [true, false])
+    func staleCommitWaitsForBusyEngine(finalQueued: Bool) async throws {
+        let (pipeline, engine) = try await startWithBusyPreview(finalQueued: finalQueued)
+        defer { pipeline.stop() }
+        pipeline.commitStaleSegments(now: 1_008)
+        #expect(pipeline.segments.first?.isCommitted == false)
+
+        if finalQueued {
+            engine.emit(token(UUID(), "", final: true, at: 1_008), counted: false)
+            try #require(await eventually { pipeline.stats.tokensReceived == 2 })
+            #expect(pipeline.segments.first?.isCommitted == false)
+        } else {
+            engine.hasUndecodedSpeech = false
+        }
+        pipeline.commitStaleSegments(now: 1_008)
+        #expect(pipeline.segments.first?.isCommitted == true)
+    }
+
+    @Test("an engine that stays busy cannot keep a preview open past two silence thresholds", arguments: [true, false])
+    func staleCommitStopsWaitingForStuckEngine(finalQueued: Bool) async throws {
+        let (pipeline, _) = try await startWithBusyPreview(finalQueued: finalQueued)
+        defer { pipeline.stop() }
+        pipeline.commitStaleSegments(now: 1_008)
+        #expect(pipeline.segments.first?.isCommitted == false)
+
+        pipeline.commitStaleSegments(now: 1_000 + 2 * CaptionStabilizer.defaultSilenceCommitThreshold)
+        #expect(pipeline.segments.first?.isCommitted == true)
+        #expect(pipeline.segments.first?.isProvisionalCommit == true)
     }
 
     @Test("a live update, a pause, then the engine's final: the line stays open until the final arrives")

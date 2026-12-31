@@ -19,9 +19,10 @@ struct OpeningAfterTheAppWasEndedTests {
         pending: AppAction? = nil,
         audio: FakeAudioCapturer = FakeAudioCapturer(),
         disk: OpeningChoiceDisk = .standard,
+        pipeline suppliedPipeline: CaptionPipeline? = nil,
         beforeLaunch: (LiveCaptionViewModel) -> Void = { _ in }
     ) async -> LiveCaptionViewModel {
-        let pipeline = CaptionPipeline(
+        let pipeline = suppliedPipeline ?? CaptionPipeline(
             audio: audio,
             engineFactory: { settings in FakeEngine(kind: settings.engine) },
             embedder: FakeEmbedder(),
@@ -82,6 +83,137 @@ struct OpeningAfterTheAppWasEndedTests {
         let after = await opened()
         #expect(after.pipeline.isListeningForSoundsOnly, "sounds alone did not come back: \(after.phase)")
         #expect(!after.phase.isListening)
+    }
+
+    @Test("Only an explicit choice keeps sound alerts alone once the phone has room for captions", arguments: [false, true])
+    func soundsDuringStorageWait(choose: Bool) async throws {
+        let storage = FakeStorage(megabytes: 300)
+        let engine = FakeEngine()
+        engine.pendingDownload = 626
+        let audio = FakeAudioCapturer()
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder(),
+            soundDetector: FakeSoundDetector(), audioWatchdog: .disabled,
+            network: FakeNetworkMonitor(.wifi), availableStorageBytes: { storage.available() }
+        )
+        defer { pipeline.stop() }
+        let model = await opened(pipeline: pipeline)
+        try #require(model.phase.failure?.engineUnavailability?.kind == .notEnoughStorage)
+        try #require(model.isListeningForSoundsOnly && !pipeline.soundsOnlyChosen)
+        #expect(model.canChooseSoundsOnly)
+        #expect(!onDisk().soundsOnlyChosen)
+        #expect(model.soundsOnlyStarts == 0)
+        if choose {
+            await model.listenForSoundsOnly()
+            #expect(!model.canChooseSoundsOnly)
+            let starts = audio.calls.filter { $0 == "startCapture" }.count
+            await model.listenForSoundsOnly()
+            #expect(audio.calls.filter { $0 == "startCapture" }.count == starts)
+        }
+
+        storage.set(megabytes: 20_000)
+        await pipeline.appDidBecomeActive()
+        #expect(model.phase.isListening == !choose)
+        #expect(model.isListeningForSoundsOnly == choose)
+        #expect(pipeline.soundsOnlyChosen == choose)
+        #expect(onDisk().soundsOnlyChosen == choose)
+        #expect(model.soundsOnlyStarts == (choose ? 1 : 0))
+        #expect(engine.prepareCount == (choose ? 0 : 1))
+        #expect(audio.isCapturing)
+    }
+
+    @Test("A sounds-only tap waiting for a fit measurement belongs to the current captions", arguments: [false, true])
+    func delayedSoundsOnlyTap(restart: Bool) async throws {
+        let audio = FakeAudioCapturer()
+        let engine = FakeEngine()
+        let gate = PrepareGate()
+        let waiting = TestSwitch(false)
+        engine.duringFitMeasurement = {
+            guard !waiting.isOn else { return }
+            waiting.isOn = true
+            await gate.wait()
+        }
+        let pipeline = CaptionPipeline(
+            audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder(),
+            soundDetector: FakeSoundDetector(), audioWatchdog: .disabled
+        )
+        defer { pipeline.stop() }
+        let model = await opened(pipeline: pipeline)
+        try #require(model.phase.isListening && model.canChooseSoundsOnly)
+
+        let choosing = Task { await model.listenForSoundsOnly() }
+        let held = await eventually { waiting.isOn }
+        if held, restart {
+            await model.perform(.stopCaptions)
+            #expect(model.phase == .idle)
+            #expect(!audio.isCapturing)
+            await model.perform(.startCaptions)
+            #expect(model.phase.isListening)
+        }
+        await gate.open()
+        await choosing.value
+        try #require(held)
+        #expect(model.phase.isListening == restart)
+        #expect(model.isListeningForSoundsOnly == !restart)
+        #expect(pipeline.soundsOnlyChosen == !restart)
+        #expect(onDisk().soundsOnlyChosen == !restart)
+        #expect(model.soundsOnlyStarts == (restart ? 0 : 1))
+        #expect(audio.isCapturing)
+    }
+
+    @Test("The sounds-only button stays available during caption setup but waits for its own microphone")
+    func soundsOnlyButtonDuringSetup() async throws {
+        let audio = FakeAudioCapturer()
+        audio.requiresPreparedSession = true
+        audio.holdPrepare = true
+        let model = await opened(pending: .stopCaptions, audio: audio)
+        defer {
+            audio.holdPrepare = false
+            audio.releasePrepare()
+            model.pipeline.stop()
+        }
+        let starting = Task { await model.start() }
+        try #require(await eventually { audio.isHoldingPrepare && model.phase.isTransitioning })
+        #expect(model.canChooseSoundsOnly)
+        audio.holdPrepare = false
+        audio.releasePrepare()
+        await starting.value
+        await model.perform(.stopCaptions)
+
+        audio.holdPrepare = true
+        let choosing = Task { await model.listenForSoundsOnly() }
+        try #require(await eventually { audio.isHoldingPrepare })
+        #expect(!model.canChooseSoundsOnly)
+        #expect(model.soundsOnlyStarts == 0)
+        audio.holdPrepare = false
+        await model.listenForSoundsOnly()
+        audio.releasePrepare()
+        await choosing.value
+        #expect(!model.canChooseSoundsOnly)
+        #expect(model.soundsOnlyStarts == 1)
+        #expect(model.isListeningForSoundsOnly)
+        #expect(audio.preparedFor.count == 2)
+        await model.perform(.stopCaptions)
+        #expect(model.canChooseSoundsOnly)
+        #expect(!audio.isCapturing)
+    }
+
+    @Test("A choice waiting for a call cannot be made twice and Stop cancels it")
+    func soundsOnlyButtonDuringCall() async {
+        let audio = FakeAudioCapturer()
+        let model = await opened(pending: .stopCaptions, audio: audio)
+        defer { model.pipeline.stop() }
+        model.pipeline.systemInterruptionChanged(active: true)
+        #expect(model.canChooseSoundsOnly)
+        await model.listenForSoundsOnly()
+        #expect(model.pipeline.soundsOnlyWaitsForCall)
+        #expect(!model.canChooseSoundsOnly)
+        #expect(model.soundsOnlyStarts == 0)
+        await model.perform(.stopCaptions)
+        model.pipeline.systemInterruptionChanged(active: false)
+        #expect(!model.pipeline.soundsOnlyWaitsForCall)
+        #expect(model.canChooseSoundsOnly)
+        #expect(!audio.isCapturing)
     }
 
     @Test("captions started again after a pause start on their own next time")

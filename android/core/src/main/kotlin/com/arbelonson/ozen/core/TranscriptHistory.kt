@@ -5,6 +5,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.attribute.FileTime
 import java.text.BreakIterator
@@ -12,6 +13,9 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -53,7 +57,11 @@ class SavedSegment(
      * existed follow the conversation's.
      */
     val languageCode: String? = null,
+    recordingEndSeconds: Double? = null,
 ) {
+    /** Seconds from the start of the recording, when the transcriber supplied an end. */
+    val recordingEndSeconds = recordingEndSeconds?.takeIf { it.isFinite() }
+
     /**
      * The engine's confidence in the line when it was saved. Only a real
      * number is kept: JSON can't hold "not a number" or infinity, and one
@@ -72,16 +80,17 @@ class SavedSegment(
         confidence: Float? = this.confidence,
         scoredBy: CaptionConfidence.Scorer? = this.scoredBy,
         languageCode: String? = this.languageCode,
-    ): SavedSegment = SavedSegment(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode)
+        recordingEndSeconds: Double? = this.recordingEndSeconds,
+    ): SavedSegment = SavedSegment(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode, recordingEndSeconds)
 
     override fun equals(other: Any?): Boolean =
         other is SavedSegment && id == other.id && text == other.text && speakerName == other.speakerName &&
             speakerClusterID == other.speakerClusterID && startTimestamp == other.startTimestamp &&
             isCommitted == other.isCommitted && isStarred == other.isStarred && confidence == other.confidence &&
-            scoredBy == other.scoredBy && languageCode == other.languageCode
+            scoredBy == other.scoredBy && languageCode == other.languageCode && recordingEndSeconds == other.recordingEndSeconds
 
     override fun hashCode(): Int =
-        listOf(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode).hashCode()
+        listOf(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode, recordingEndSeconds).hashCode()
 
     override fun toString(): String = "SavedSegment(id=$id, text=$text, speakerName=$speakerName, isStarred=$isStarred)"
 
@@ -91,6 +100,7 @@ class SavedSegment(
         speakerName?.let { put("speakerName", it) }
         speakerClusterID?.let { put("speakerClusterID", it) }
         put("startTimestamp", historyNumber(startTimestamp))
+        recordingEndSeconds?.let { put("recordingEndSeconds", historyNumber(it)) }
         put("isCommitted", isCommitted)
         put("isStarred", isStarred)
         confidence?.let { put("confidence", JsonPrimitive(it)) }
@@ -116,6 +126,7 @@ class SavedSegment(
                 speakerName = lenientHistory { container.optional("speakerName")?.asHistoryString() },
                 speakerClusterID = lenientHistory { container.optional("speakerClusterID")?.asHistoryInt() },
                 startTimestamp = container.required("startTimestamp").asHistoryDouble(),
+                recordingEndSeconds = lenientHistory { container.optional("recordingEndSeconds")?.asHistoryDouble() },
                 isCommitted = container.required("isCommitted").asHistoryBoolean(),
                 isStarred = lenientHistory { container.optional("isStarred")?.asHistoryBoolean() } ?: false,
                 confidence = lenientHistory { container.optional("confidence")?.asHistoryFloat() },
@@ -712,6 +723,11 @@ class TranscriptHistoryStore(
 
     private val sweepPending = AtomicBoolean(!sweepsOnOpen)
 
+    private val lastExpiryFailed = MutableStateFlow(false)
+
+    /** Whether automatic deletion last left behind something it should have removed. */
+    internal val expiryFailed: Boolean get() = lastExpiryFailed.value
+
     init {
         if (sweepsOnOpen) sweepStrayTemporaries()
     }
@@ -1043,10 +1059,22 @@ class TranscriptHistoryStore(
     }
 
     /** The conversation files in the directory, without reading them. */
-    private fun recordFiles(): List<File> {
+    private fun recordFiles(forDeletion: Boolean = false): List<File> {
         sweepIfPending()
-        return directory.listFiles()?.filter { it.extension == "json" } ?: emptyList()
+        val files = directory.listFiles()
+        if (files == null && forDeletion && !historyFolderIsMissing()) {
+            throw IOException("Could not list saved conversations")
+        }
+        return files?.filter { it.extension == "json" } ?: emptyList()
     }
+
+    /**
+     * Also when a file is in the place of a folder above it: nothing can be
+     * saved there, so nothing is left to delete.
+     */
+    private fun historyFolderIsMissing(): Boolean =
+        Files.notExists(directory.toPath(), NOFOLLOW_LINKS) ||
+            generateSequence(directory.absoluteFile.parentFile) { it.parentFile }.firstOrNull { it.exists() }?.let { Files.isRegularFile(it.toPath()) } == true
 
     private fun readBytes(file: File): ByteArray? = try {
         file.readBytes()
@@ -1093,7 +1121,7 @@ class TranscriptHistoryStore(
             val container = parseHistoryBytes(data).asHistoryObject()
             val format = container.required("format").asHistoryInt()
             val summary = TranscriptSessionSummary.fromJsonElement(container.required("summary"))
-            if (format == SUMMARY_FORMAT) summary else null
+            summary.takeIf { format == SUMMARY_FORMAT && (it.segmentCount == 0 || it.lastLineAt != null) }
         }
     }
 
@@ -1483,6 +1511,7 @@ class TranscriptHistoryStore(
         if (!exists) return
         if (journal == null) {
             Files.delete(file.toPath())
+            clearExpiryFailureIfEmpty()
             return
         }
         // The queue may include an earlier expiry that had no next
@@ -1504,7 +1533,15 @@ class TranscriptHistoryStore(
             throw IOException("Could not prepare journal cleanup", error)
         }
         Files.delete(file.toPath())
-        pending.finish(listOf(target), log)
+        if (pending.finish(listOf(target), log)) clearExpiryFailureIfEmpty()
+    }
+
+    private fun clearExpiryFailureIfEmpty() {
+        if (!expiryFailed) return
+        val files = directory.listFiles() ?: return
+        if (files.none { it.extension == "json" || it.name == ".pending-caption-removals" || it.name == ".pending-expiry-removals" }) {
+            lastExpiryFailed.value = false
+        }
     }
 
     /**
@@ -1551,7 +1588,12 @@ class TranscriptHistoryStore(
     }
 
     /** A search has no retention scan. Only a full listing can report zero damaged files. */
-    data class Listing(val summaries: List<TranscriptSessionSummary>, val damagedDates: List<Double>?, val unreadable: Int)
+    data class Listing(
+        val summaries: List<TranscriptSessionSummary>,
+        val damagedDates: List<Double>?,
+        val unreadable: Int,
+        val expiryFailed: StateFlow<Boolean> = MutableStateFlow(false),
+    )
 
     fun historyForDisplay(query: String, protecting: Set<UUID>): Listing {
         if (query.isNotBlank()) return Listing(search(query), null, 0)
@@ -1560,14 +1602,16 @@ class TranscriptHistoryStore(
             files.mapNotNull { it.summary }.sortedByDescending { it.startedAt },
             files.mapNotNull { it.modified },
             files.count { it.id != null && it.summary == null },
+            lastExpiryFailed.asStateFlow(),
         )
     }
 
     internal fun deleteExpiredFiles(cutoff: Double, protecting: Set<UUID>, onlyDamaged: Boolean, journal: SessionJournal?, log: (String) -> Unit): Int = synchronized(lock) {
         var deleted = 0
         val files = retentionFiles(protecting, cutoff, log)
-        val expired = files.filter { it.expires(cutoff, onlyDamaged) && it.id !in protecting }
+        var expired = files.filter { it.expires(cutoff, onlyDamaged) && it.id !in protecting }
         val targets = mutableMapOf<File, PendingCaptionRemovals.Target>()
+        var leftInJournal = false
         val pending = journal?.let {
             // A shared hundredth gives neither conversation an exclusive time window.
             val starts = files.mapNotNull { it.summary?.journalWindow(false)?.start }.sorted()
@@ -1586,13 +1630,23 @@ class TranscriptHistoryStore(
             // Reserve the retry record before deleting anything, even when
             // there may not be room for a second copy of the journal.
             try {
-                pendingCleanup(journal, targets.values.toList())
+                pendingCleanup(journal, targets.values.toList(), log) { leftInJournal = true }
             } catch (_: Exception) {
+                // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
-                return@synchronized 0
+                if (!PendingCaptionRemovals.clean(targets.values, journal, checkOnlyBefore = cutoff)) {
+                    log("journal cleanup blocked expiry")
+                    leftInJournal = true
+                    expired = expired.filter { entry ->
+                        val target = targets[entry.file] ?: return@filter true
+                        PendingCaptionRemovals.clean(listOf(target), journal, checkOnlyBefore = cutoff)
+                    }
+                }
+                null
             }
         }
         val removed = mutableListOf<PendingCaptionRemovals.Target>()
+        var failed = false
         for (entry in expired) {
             val file = entry.file
             try {
@@ -1605,25 +1659,47 @@ class TranscriptHistoryStore(
                 }
                 removeCaches(file)
             } catch (_: Exception) {
+                failed = true
                 log("delete failed: ${file.name}")
             }
         }
-        pending?.finish(removed, log)
+        // A sweep limited to damaged files cannot clear a previous expiry failure.
+        if (pending?.finish(removed, log) == false) leftInJournal = true
+        if (!onlyDamaged) lastExpiryFailed.value = failed || leftInJournal
         deleted
     }
 
-    private fun pendingCleanup(journal: SessionJournal, adding: List<PendingCaptionRemovals.Target>): PendingCaptionRemovals {
+    private fun pendingCleanup(journal: SessionJournal, adding: List<PendingCaptionRemovals.Target>, log: (String) -> Unit, leftBehind: () -> Unit = {}): PendingCaptionRemovals {
         // Only a legacy open window needs a scan. Without a reliable successor use the ID alone.
         val starts by lazy { manualJournalWindows().values.map { it.start } }
-        return PendingCaptionRemovals(directory, journal, adding) { start ->
-            starts.asSequence().filter { it >= start }.minOrNull()?.let { TranscriptSessionSummary.JournalWindow(start, it) }
+        fun bound(start: Double) = starts.asSequence().filter { it >= start }.minOrNull()?.let {
+            TranscriptSessionSummary.JournalWindow(start, it)
         }
+        val alternate = File(directory, ".pending-expiry-removals")
+        val primary = try {
+            PendingCaptionRemovals(directory, journal, adding, boundOpenWindow = ::bound)
+        } catch (_: Exception) {
+            log("using a separate expiry record")
+            return PendingCaptionRemovals(directory, journal, adding, alternate, ::bound)
+        }
+        // Retry any unfinished work even if the original record is usable again.
+        if (alternate.exists()) {
+            try {
+                if (!PendingCaptionRemovals(directory, journal, emptyList(), alternate, ::bound).finish(emptyList(), log)) leftBehind()
+            } catch (_: Exception) {
+                log("could not read pending expiry")
+            }
+        }
+        return primary
     }
 
     internal fun retryJournalCleanup(journal: SessionJournal, log: (String) -> Unit) = synchronized(lock) {
         try {
-            pendingCleanup(journal, emptyList()).finish(emptyList(), log)
+            var leftBehind = false
+            val pending = pendingCleanup(journal, emptyList(), log) { leftBehind = true }
+            lastExpiryFailed.value = !pending.finish(emptyList(), log) || leftBehind
         } catch (_: Exception) {
+            lastExpiryFailed.value = false
             log("could not read pending journal cleanup")
         }
     }
@@ -1632,7 +1708,7 @@ class TranscriptHistoryStore(
         shared.bumpAll()
         synchronized(memory) { memory.clear() }
         encodedLines.forget()
-        for (file in recordFiles()) Files.delete(file.toPath())
+        for (file in recordFiles(forDeletion = true)) Files.delete(file.toPath())
         // A save the system cut short (the app killed between writing the
         // copy and moving it into place) leaves that copy, her words, here.
         for (leftover in PrivateFileWrites.leftovers(directory)) removeCache(leftover)
@@ -1644,6 +1720,7 @@ class TranscriptHistoryStore(
             System.err.println("History cache delete failed: ${summariesDirectory.name}")
             for (entry in summariesDirectory.listFiles() ?: emptyArray()) removeCache(entry)
         }
+        lastExpiryFailed.value = false
     }
 
     /**
@@ -1691,7 +1768,9 @@ class TranscriptHistoryStore(
                 if (!word.startsWith(prefix)) continue
                 val stem = word.substring(prefix.length)
                 val length = historyGraphemes(stem).size
-                if (length < 3) continue
+                // Keep shin in short names: dropping it turns Shlomo into "why".
+                val minimum = if (prefix == "\u05E9") 4 else 3
+                if (length < minimum) continue
                 // When the stem can itself take a prefix, a second prefix
                 // indicates a variant. Keep literal names with shorter stems.
                 if (length >= 4) allowTypedPrefix = false

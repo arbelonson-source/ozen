@@ -27,6 +27,7 @@ data class CaptionTheme(
     val chrome: Color,
     val isLight: Boolean,
     val boxesNumbers: Boolean = false,
+    val keyword: CaptionColours.Keyword? = null,
 ) {
     internal fun controlColors(theme: Theme, base: ColorScheme, highContrast: Boolean): ColorScheme {
         if (highContrast || (theme != Theme.Paper && theme != Theme.Ocean)) return base
@@ -58,6 +59,7 @@ data class CaptionTheme(
                     numberText = look.numberText.colour(),
                     chrome = look.chrome.colour(),
                     isLight = look.isLight,
+                    keyword = look.keyword,
                     boxesNumbers = theme == Theme.HighContrast,
                 )
             }

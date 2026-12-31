@@ -24,6 +24,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -150,6 +151,56 @@ class HistoryBrowseDeviceTest {
         compose.runOnIdle { scale.value = 1.3f }
         compose.waitUntil(5_000) { results.fetchSemanticsNodes().isNotEmpty() }
         assertEquals(before, firstVisibleResult())
+    }
+
+    @Test
+    fun failedScheduledDeletionShowsWhileCompactSettingsStayCollapsed() {
+        val row = TranscriptSessionSummary(
+            id = UUID.randomUUID(), startedAt = System.currentTimeMillis() / 1_000.0, endedAt = null, segmentCount = 1,
+            preview = "Clinic", engine = TranscriptionEngineKind.HomeServer,
+        )
+        val failed = kotlinx.coroutines.flow.MutableStateFlow(true)
+        val retention = mutableStateOf(HistoryRetention.Month)
+        compose.runOnUiThread {
+            val app = compose.activity.application as OzenApplication
+            val conversations = object : SavedConversations by app.captions.savedConversations {
+                override suspend fun historyForDisplay(query: String) =
+                    TranscriptHistoryStore.Listing(listOf(row), emptyList(), 0, expiryFailed = failed)
+
+                override val lastSaveFailure: String? = null
+                override fun sizeOnDisk() = 0L
+            }
+            compose.activity.setContent {
+                val height = LocalWindowInfo.current.containerSize.height
+                if (height > 0) CompositionLocalProvider(LocalDensity provides Density(height / 800f, 1.3f)) {
+                    OzenTheme(dark = true) {
+                        HistoryScreen(conversations, true, retention.value, false, false, 30.0, onClose = {}, languageCode = "en")
+                    }
+                }
+            }
+        }
+        val title = tr("המחיקה נכשלה", "Deletion failed")
+        val message = tr(
+            "מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.",
+            "What wasn’t deleted is still saved on the phone. You can try again.",
+        )
+        val settings = tr("שמירת שיחות", "Saving conversations")
+        val control = tr("מחיקה אוטומטית", "Automatic deletion")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(title).assertIsDisplayed()
+        compose.onNodeWithText(message).assertIsDisplayed()
+        compose.onNodeWithText(settings).assertIsDisplayed()
+        compose.onNodeWithText(control).assertDoesNotExist()
+        compose.onNode(isDialog()).assertDoesNotExist()
+
+        compose.runOnIdle { failed.value = false }
+        compose.onNodeWithText(title).assertDoesNotExist()
+        compose.runOnIdle { failed.value = true }
+        compose.onNodeWithText(title).assertIsDisplayed()
+        compose.runOnIdle { retention.value = HistoryRetention.Forever }
+        compose.onNodeWithText(title).assertDoesNotExist()
+        compose.onNodeWithText(message).assertDoesNotExist()
+        compose.onNodeWithText(settings).assertIsDisplayed()
     }
 
     @Test

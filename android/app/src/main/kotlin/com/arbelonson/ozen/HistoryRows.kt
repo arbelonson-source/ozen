@@ -281,10 +281,14 @@ object HistoryTexts {
     )
 
     /** Said before Delete all: it takes the conversations the footer promises to keep, and can't be undone. */
-    fun deleteAllMessage(): String = tr(
-        "כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. גם קטעי קול ושורות כתוביות שנשמרו בסימון בעיה יימחקו. אי אפשר לבטל את זה.",
-        "This deletes every saved conversation, including those with a starred line or a name, and the current one. It also deletes sound clips and caption lines from marked problems. This can’t be undone.",
-    )
+    fun deleteAllMessage(unreadable: Int = 0): String {
+        val message = tr(
+            "כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. גם קטעי קול ושורות כתוביות שנשמרו בסימון בעיה יימחקו. אי אפשר לבטל את זה.",
+            "This deletes every saved conversation, including those with a starred line or a name, and the current one. It also deletes sound clips and caption lines from marked problems. This can’t be undone.",
+        )
+        if (unreadable <= 0) return message
+        return tr("גם שיחות שלא ניתן לקרוא יימחקו, כולל שיחות שנשמרו בגרסה חדשה יותר.", "Unreadable conversations will be deleted, even those saved by a newer version.") + "\n\n" + message
+    }
 
     /**
      * Said before clearing the captions: where the lines go, or that they

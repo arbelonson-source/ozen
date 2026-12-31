@@ -475,33 +475,48 @@ final class OzenScreenshotUITests: XCTestCase {
         ]
         for config in configs {
             let app = XCUIApplication()
-            app.launchArguments = ["-uiTestScreenshots", "hebrewLargeText"] + (config.category.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? [])
+            app.launchArguments = ["-uiTestScreenshots", "hebrewLargeText", "-uiTestDelayBarRehide"] + (config.category.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? [])
             app.launch()
+            defer {
+                XCUIDevice.shared.orientation = .portrait
+                app.terminate()
+            }
             if config.landscape { XCUIDevice.shared.orientation = .landscapeLeft }
 
             let transcript = app.descendants(matching: .any)["transcriptScroll"]
             XCTAssertTrue(transcript.waitForExistence(timeout: 10), "\(config.name): the transcript never appeared")
             let reveal = app.descendants(matching: .any)["showControlsButton"]
-            XCTAssertTrue(reveal.waitForExistence(timeout: 20), "\(config.name): the control bar never auto-hid")
-            let settings = app.descendants(matching: .any)["settingsButton"]
-            for _ in 0..<20 {
-                if settings.isHittable { break }
-                if reveal.exists, reveal.isHittable { reveal.tap() }
-                Thread.sleep(forTimeInterval: 0.3)
+            guard reveal.waitForExistence(timeout: 20) else {
+                XCTFail("\(config.name): the control bar never auto-hid")
+                continue
             }
-            XCTAssertTrue(settings.isHittable, "\(config.name): the bar never came back")
+            reveal.tap()
             // The slide and the scroll back to the newest line both animate.
             Thread.sleep(forTimeInterval: 1.5)
-            let rows = app.descendants(matching: .any).matching(identifier: "captionRow").allElementsBoundByIndex
-            guard let last = rows.first(where: { $0.label.contains("עוד לא ברור לי אם") }) else {
-                XCTFail("\(config.name): the newest caption row is not on the screen")
-                return
+            // Read the line and the top of the whole bar in the same layout.
+            func elements(_ node: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+                [node] + node.children.flatMap { elements($0) }
             }
+            let screen = try app.snapshot()
+            XCTAssertEqual(screen.frame.width > screen.frame.height, config.landscape, config.name)
+            let nodes = elements(screen)
             capture(XCUIScreen.main.screenshot(), name: "newest-line-\(config.name)")
-            XCTAssertTrue(settings.isHittable, "\(config.name): the bar went away again before the check")
-            XCTAssertLessThanOrEqual(last.frame.maxY, settings.frame.minY + 1, "\(config.name): the newest line (\(last.frame)) is under the bar (settings button \(settings.frame))")
-            XCUIDevice.shared.orientation = .portrait
-            app.terminate()
+            guard !nodes.contains(where: { $0.identifier == "showControlsButton" }),
+                  let bar = nodes.first(where: { $0.identifier == "controlBar" }),
+                  !bar.frame.isEmpty, screen.frame.contains(bar.frame) else {
+                XCTFail("\(config.name): the bar did not stay on screen after the tap")
+                continue
+            }
+            guard let last = nodes.first(where: { $0.identifier == "captionRow" && $0.label.contains("עוד לא ברור לי אם") }),
+                  !last.frame.isEmpty, screen.frame.intersects(last.frame) else {
+                XCTFail("\(config.name): the newest caption row is not on the screen")
+                continue
+            }
+            // The bar background extends 12 points above its accessibility group.
+            let top = bar.frame.minY - 12
+            XCTAssertLessThanOrEqual(last.frame.maxY, top + 1, "\(config.name): the newest line (\(last.frame)) is under the bar (\(bar.frame))")
+            let settings = app.descendants(matching: .any)["settingsButton"]
+            tapBarButtonWhenReachable(app, settings, config.name, opens: "settingsScreen")
         }
     }
 
@@ -1253,6 +1268,27 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertLessThan(knob.frame.midX, width / 2, "settings direction: a switch sits on the right, so Settings is laid out left to right")
     }
 
+    func testShowCompletedVoiceImportOnOpeningSettings() {
+        let app = XCUIApplication()
+        continueAfterFailure = false
+        app.launchArguments = ["-uiTestScreenshots", "english", "-uiTestPaused", "-uiTestPendingVoiceImport"]
+        app.launch()
+        defer { app.terminate() }
+        let settings = app.buttons["settingsButton"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        tapBarButtonWhenReachable(app, settings, "voice import", opens: "settingsScreen")
+        let summary = app.alerts.staticTexts["Added: Dana"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 10))
+        app.alerts.buttons["OK"].tap()
+        XCTAssertTrue(summary.waitForNonExistence(timeout: 5))
+        barControl(app, named: "Close").tap()
+        XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForNonExistence(timeout: 10))
+        openSettings(app, "voice import acknowledged")
+        let button = scrollDownUntilVisible(app, identifier: "importRecordingsButton", maxSwipes: 30)
+        XCTAssertTrue(button.exists && button.isEnabled)
+        XCTAssertFalse(summary.exists)
+    }
+
     func testHideOnlyOneSavedSpeaker() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "galleryDark", "-uiTestWalk", "savedVoices"]
@@ -1585,6 +1621,50 @@ final class OzenScreenshotUITests: XCTestCase {
             flipButton.tap()
             capture(app, name: "big-text-accessibility-text-flipped")
         }
+    }
+
+    func testCaptionControlsKeepTheirPlacesDuringAReply() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "english", "-uiTestPaused", "-uiTestHoldReply",
+                               "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        app.launch()
+        let replyID = "typeToSpeakButton"
+        let controls = ["micPickerButton", replyID, "clearButton", "settingsButton"]
+            .map { app.descendants(matching: .any)[$0] }
+        let say = controls[1]
+        XCTAssertTrue(say.waitForExistence(timeout: 15))
+        let before = controls.map(\.frame)
+        let row = before.sorted { $0.minX < $1.minX }
+        if app.windows.firstMatch.frame.width < 600 {
+            for (left, right) in zip(row, row.dropFirst()) {
+                XCTAssertEqual(left.width, right.width, accuracy: 1)
+                XCTAssertEqual(right.minX - left.maxX, 8, accuracy: 1)
+            }
+        }
+        for frame in row {
+            XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 44)
+        }
+        capture(app, name: "reply-controls-before")
+
+        say.tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText(String(repeating: "Please give me a moment to read the rest of your message. ", count: 4))
+        let composerStop = app.buttons["stopSpeakingButton"]
+        XCTAssertFalse(composerStop.isEnabled)
+        app.buttons["Play"].tap()
+        XCTAssertTrue(composerStop.isEnabled)
+        barControl(app, named: "Close").tap()
+        let stop = app.buttons.matching(identifier: replyID)
+            .matching(NSPredicate(format: "label == %@", "Stop speaking")).firstMatch
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        XCTAssertEqual(controls.map(\.frame), before)
+        capture(app, name: "reply-controls-speaking")
+
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(say.label, "Say something out loud")
+        XCTAssertEqual(controls.map(\.frame), before)
     }
 
     /// Stop used to appear where Play had been the moment the phone began

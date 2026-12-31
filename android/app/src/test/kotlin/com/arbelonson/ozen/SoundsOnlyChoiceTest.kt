@@ -1,6 +1,13 @@
 package com.arbelonson.ozen
 
 import android.content.SharedPreferences
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -98,5 +105,19 @@ class SoundsOnlyChoiceTest {
     @Test
     fun `sounds kept only for a recording that stopped by themselves are still not the saved choice`() {
         assertEquals(false, toSave(handedOver = true, stoppedByItself = true))
+    }
+
+    @Test
+    fun `every row saves what the table says, or leaves the saved choice as it was`() {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/sounds-only-choice-to-save.json")
+        val rows = Json.parseToJsonElement(file.readText(Charsets.UTF_8)).jsonObject.getValue("rows").jsonArray.map { it.jsonObject }
+        assertTrue(rows.size >= 7)
+        val wrong = rows.mapNotNull { row ->
+            fun flag(key: String) = row.getValue(key).jsonPrimitive.boolean
+            val saved = SoundsOnlyChoice.toSave(flag("chosen"), flag("handedOver"), flag("stoppedByItself"), flag("waitingForCall"))
+            val expected = row.getValue("expected").takeUnless { it is JsonNull }?.jsonPrimitive?.boolean
+            "${row.getValue("name").jsonPrimitive.content}: $saved, expected $expected".takeIf { saved != expected }
+        }
+        assertEquals(emptyList(), wrong)
     }
 }

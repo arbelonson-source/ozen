@@ -180,6 +180,21 @@ check() { # check NAME CONDITION-COMMAND...
     "$@" || { echo "FAIL $name"; fails=$((fails + 1)); return 0; }
     echo "ok   $name"
 }
+prep_old_options() {
+    mkdir -p "$1/ozen" "$1/cfg/systemd/user"
+    printf '%s\n' '    venv/bin/python ozen_server.py --host 127.0.0.1 "$@" || status=$?' > "$1/ozen/run.sh"
+    printf '[Service]\nExecStart="%s/ozen/run.sh" --final-model "my choice"\n' "$1" > "$1/cfg/systemd/user/ozen-server.service"
+}
+PREP=prep_old_options run_case options 0 "ozen-server.service" 11264 7.5 100 --service
+opts="$work/options/ozen/options.txt"
+check options-host grep -qF -- '--host 127.0.0.1' "$opts"
+check options-service grep -qF -- 'my choice' "$opts"
+check options-launch grep -qF -- '@options.txt "$@"' "$work/options/ozen/run.sh"
+printf '%s\n' '--host 127.0.0.1' '--beam 3' > "$opts"
+cp "$opts" "$work/saved"
+run_case options 0 "ozen-server.service" 11264 7.5 100 --service
+check options-unchanged cmp "$opts" "$work/saved"
+
 uninst() { # uninst DIR ARGS... ; stdin is closed, output in $work/uninst.out
     local d="$1"; shift
     env -i HOME="$d/home" PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="${UN_HOME:-$d/ozen}" XDG_CONFIG_HOME="$d/cfg" \
@@ -397,6 +412,7 @@ cat > "$d/bin/venv-python" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
     -c) case "$2" in *secrets*) echo stub-code-1234 ;; esac ;;
+    */pairing.py) echo "No home address" >&2; exit 1 ;;
     */wait_ready.py) [[ -e "$STUB_ANSWERS" ]] || exit 1 ;;
 esac
 exit 0
@@ -421,6 +437,9 @@ st=0
 env -i HOME="$d/home" USER=tester PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="$d/ozen" XDG_CONFIG_HOME="$d/cfg" HF_HOME="$d/hf" \
     STUB_ANSWERS="$d/answers" STUB_SYSTEMCTL_LOG="$d/systemctl.log" bash "$root/server/setup.sh" --service < /dev/null > "$d.out" 2>&1 || st=$?
 check svc-over-plain-exits-0 test "$st" = 0
+check pairing-failure-explained grep -q "No home address" "$d.out"
+check pairing-failure-manual-code grep -q "Pairing code:  stub-code-1234" "$d.out"
+check pairing-failure-manual-steps grep -q "Settings, Transcription engine, Home computer" "$d.out"
 check svc-over-plain-restarts-service grep -q "restart ozen-server" "$d/systemctl.log"
 check svc-over-plain-earlier-server-stopped test ! -d "/proc/$earlier"
 kill -KILL -- "-$earlier" 2>/dev/null || true

@@ -854,6 +854,7 @@ private fun OzenApp(
                                 awayAlertsOn = current.notifyWhenInBackground,
                                 soundAlertsOn = current.soundAlerts.isEnabled,
                                 homeComputer = current.homeServerAddress.takeIf { current.engine == TranscriptionEngineKind.HomeServer },
+                                helperPhone = current.helperPhone,
                             )
                         }
                     }
@@ -1136,6 +1137,7 @@ private fun CaptionScreen(
     awayAlertsOn: Boolean,
     soundAlertsOn: Boolean,
     homeComputer: String? = null,
+    helperPhone: String = "",
 ) {
     onScreenPartComposed?.invoke("screen")
     // A new word composes the lines, not the screen around them: that reads
@@ -1497,7 +1499,8 @@ private fun CaptionScreen(
                             if (index >= 0) scope.launch { list.scrollToItem(index) }
                         }
                     }
-                    ArrivingBanner(Unit.takeIf { state.savingTrouble }) { SavingTroubleBanner(state.savingTroubleUnreadable, state.savingTroubleOnlyUnreadable, onDismissSavingTrouble) }
+                    ArrivingBanner(state.helperMessage(helperPhone)) { HelperMessageButton(it) }
+                    ArrivingBanner(Unit.takeIf { state.savingTrouble }) { SavingTroubleBanner(state.savingTroubleUnreadable, state.savingTroubleOnlyUnreadable, onDismissSavingTrouble, state.savingTroubleReset) }
                     ArrivingBanner(homeComputer?.takeIf { state.homeUpdate.showsBanner(TranscriptionEngineKind.HomeServer, it) }) { address ->
                         val openExternal = rememberOpenExternal()
                         HomeComputerOutOfDateBanner(

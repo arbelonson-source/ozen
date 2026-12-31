@@ -3,7 +3,7 @@
 The phone can write captions on its own. If it gets warm or falls behind,
 you can ask a computer you own to write the captions instead.
 
-This guide covers [GitHub release v0.4.130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130).
+This guide covers [GitHub release v0.4.131](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131).
 If you use [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129),
 see [Keeping it updated](#keeping-it-updated) before running setup again.
 
@@ -40,6 +40,10 @@ you use other spoken languages. See
 A first install downloads about 1.6 GB for Turbo alone or 4.6 GB for
 both speech models. Allow extra data for Python and other software.
 The total download size varies.
+
+**In development.** Windows setup shows the estimate for the speech
+files before downloading them. It also works in folders with an
+apostrophe in the name.
 
 1. **Download [Ozen-Home-Setup.cmd](https://github.com/arbelonson-source/ozen/releases/latest/download/Ozen-Home-Setup.cmd) on the computer.**
    To send the link from the phone, open **Settings**, then **Transcription engine**
@@ -87,11 +91,11 @@ The setup log normally goes to
 ## Setting it up on Linux
 
 On Windows, use the [Windows installer](#setting-it-up-on-windows) for
-home Wi-Fi. Under WSL, the QR code may point to an internal address
-your phone can't reach.
+home Wi-Fi. Under WSL, build 131 can suggest an address your phone can’t reach.
+The current source skips that address.
 
 On Linux, use the **Source code** archive from the
-[release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130).
+[release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131).
 The separate `ozen-home-server.zip` is for Windows and lacks `setup.sh`.
 Extract the source and open a terminal in its `server` folder. You'll need
 Python 3 with `venv` (on Ubuntu, `sudo apt install python3-venv`).
@@ -103,8 +107,7 @@ Choose one command to run [setup.sh](../server/setup.sh).
   slow for live captions.
 
 For automatic startup with systemd, add `--service` to the command.
-Setup replaces an existing `ozen-server.service` file. Keep custom model
-options in a [service override](../server/README.md#starting-with-the-computer).
+[Save your custom settings before updating](#keeping-it-updated).
 
 Setup installs in `~/ozen-server` by default. It downloads the model,
 starts the server in the background and waits up to five minutes for
@@ -293,15 +296,26 @@ Get the [newest release](https://github.com/arbelonson-source/ozen/releases/late
 when updating. Updating in the same folder normally keeps the
 pairing code and certificate. If either changes, scan the new QR code.
 
-**Before updating**, save any options you added to `run.cmd` or `run.sh`.
-Setup replaces these files and can start the server immediately. If you
-added `--host 127.0.0.1` there, the server can start listening on the home
-network again. Reapply your options and restart the server after setup.
+**Build 131** replaces `run.cmd` on Windows and `run.sh` on Linux. With
+`--service`, it also replaces the Linux service file. Save custom options
+before updating.
 
-On Linux, `--service` also replaces `ozen-server.service`. To keep your
-options through updates, move them into a
-[service override](../server/README.md#starting-with-the-computer)
-before running setup.
+**Current source** keeps server options in `C:\ozen\options.txt` on
+Windows or `~/ozen-server/options.txt` on Linux. Put one option and its
+value on each line, then restart the server. For example, to accept
+connections only from this computer, add `--host 127.0.0.1`. Use quotes
+around values with spaces. Options are read as text, without running
+commands.
+
+The first update copies options from the server command in `run.cmd`
+or `run.sh` and from the Linux service's `ExecStart` line for that
+launcher. Setup leaves an existing `options.txt` alone. It still replaces
+the launchers and, with `--service`, the service file. Keep other service
+changes in a [separate override](../server/README.md#starting-with-the-computer).
+
+Older installers ignore `options.txt`. Save your changes first and avoid
+running an older installer if you rely on a network restriction. It can
+start the server on the home network immediately.
 
 - **Windows.** Download a fresh `Ozen-Home-Setup.cmd` and double-click it.
   The installer downloads the server ZIP for its own release.

@@ -29,10 +29,13 @@ struct TypeToSpeakView: View {
     /// headset or hearing aid takes them, and the person across the table
     /// hears nothing.
     @State private var outputs: [SpeakingOutput] = []
+    @State private var speakerPending = false
     private var routeNotice: String? { SpeakingRoute.notice(outputs: outputs) }
     @FocusState private var focus: ReplyField?
     @State private var focusOnAppearance: ReplyField? = .draft
     @State private var keyboardVisible = false
+    /// The reply without the new line that the Send key made of itself.
+    @State private var beforeSend: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -110,7 +113,10 @@ struct TypeToSpeakView: View {
             // isn't announced twice.
             .watchingMediaVolume(while: !showingBigText) { mediaVolume = $0 }
             .announcing(silentNotice ?? "", whenTurningTrue: silentNotice != nil)
-            .watchingSpeakingRoute(while: !showingBigText) { outputs = $0 }
+            .watchingSpeakingRoute(while: !showingBigText) {
+                outputs = $0
+                speakerPending = SpeakingOutputRoute.pendingChoice
+            }
             .onChange(of: routeNotice) { _, notice in
                 if let notice, !showingBigText { Announcement.post(notice) }
             }
@@ -210,10 +216,14 @@ struct TypeToSpeakView: View {
             }
 
             if let routeNotice {
-                SpeakingRouteNotice(notice: routeNotice) {
-                    let chosen = SpeakingOutputRoute.useSpeaker()
+                SpeakingRouteNotice(notice: routeNotice, pending: speakerPending) {
+                    if speakerPending {
+                        SpeakingOutputRoute.cancelPendingChoice()
+                    } else {
+                        SpeakingOutputRoute.useSpeaker { Announcement.post(SpeakingRoute.speakerChosenAnnouncement) }
+                    }
+                    speakerPending = SpeakingOutputRoute.pendingChoice
                     outputs = SpeakingOutputRoute.outputs()
-                    if chosen { Announcement.post(SpeakingRoute.speakerChosenAnnouncement) }
                 }
             }
 
@@ -245,13 +255,27 @@ struct TypeToSpeakView: View {
         let shortOnSpace = verticalSizeClass == .compact || dynamicTypeSize.isAccessibilitySize
         let lines = shortOnSpace && keyboardVisible ? 2 : 4
         let prompt = tr("הקלידו מה להגיד…", "Type what to say…")
-        return TextField(prompt, text: $viewModel.typeToSpeakDraft, axis: .vertical)
+        // Asked at every edit: iOS corrects the last word as Send is pressed,
+        // and compared only as they are drawn the two look like one change.
+        let typed = Binding { viewModel.typeToSpeakDraft } set: { edited in
+            if beforeSend == nil, Self.isReturn(from: viewModel.typeToSpeakDraft, to: edited) { beforeSend = viewModel.typeToSpeakDraft }
+            viewModel.typeToSpeakDraft = edited
+        }
+        return TextField(prompt, text: typed, axis: .vertical)
             .accessibilityLabel(prompt)
             .font(.title2)
             .lineLimit(1...lines)
             .focused($focus, equals: .draft)
             .submitLabel(.send)
             .onSubmit(speakTyped)
+            // A field that grows over several lines gets the Send key as a
+            // new line, and onSubmit never hears of it.
+            .onChange(of: beforeSend) { _, before in
+                guard let before else { return }
+                beforeSend = nil
+                viewModel.typeToSpeakDraft = before
+                speakTyped()
+            }
             .textFieldStyle(.plain)
             .frame(minHeight: 44)
             .padding(.horizontal, 14)
@@ -265,6 +289,10 @@ struct TypeToSpeakView: View {
                 shape.strokeBorder(focused ? Color.accentColor : Color(.separator), lineWidth: focused ? 2 : 1)
                     .allowsHitTesting(false)
             }
+    }
+
+    private static func isReturn(from before: String, to after: String) -> Bool {
+        after.indices.contains { after[$0] == "\n" && after[..<$0] + after[after.index(after: $0)...] == before[...] }
     }
 
     // Never swap Play for Stop under a finger, or push Big Letters down
@@ -288,6 +316,7 @@ struct TypeToSpeakView: View {
                 bigTextButton(inline: false)
             }
         }
+        .labelStyle(ListActionLabel())
         .controlSize(.large)
         .buttonBorderShape(.roundedRectangle(radius: Self.actionRadius))
         .font(.headline)

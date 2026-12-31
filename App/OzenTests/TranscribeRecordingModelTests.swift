@@ -493,6 +493,53 @@ struct TranscribeRecordingModelTests {
         #expect(host.captionsPhase == .listening)
     }
 
+    @Test("answering Stop after completion cannot cancel returning captions")
+    func lateStopAfterRecordingFinishes() async {
+        let host = RecordingHostFake()
+        host.installed = [recommended]
+        host.captionsPhase = .listening
+        let first = self.first
+        let screen = model(host: host, transcriber: RecordingTranscriberFake { _, _ in
+            .finished(lines: [first], endMissing: false)
+        })
+        await screen.load()
+        await screen.stopCaptions()
+        screen.start()
+        let answer = screen.stop
+        host.duringToggle = {
+            host.duringToggle = nil
+            guard case .done = screen.state else {
+                Issue.record("The recording should already be finished")
+                return
+            }
+            answer()
+            #expect(!Task.isCancelled)
+        }
+        await screen.runFinished()
+        #expect(host.toggles == 2)
+        #expect(host.saved.count == 1)
+        await screen.close()
+    }
+
+    @Test("an answer to an earlier Stop question cannot cancel a retry of the same file")
+    func staleStopAfterRetry() async {
+        let host = RecordingHostFake()
+        host.installed = [recommended]
+        let transcriber = RecordingTranscriberFake()
+        let screen = model(host: host, transcriber: transcriber)
+        await screen.load()
+        screen.start()
+        let answer = screen.stop
+        screen.stop()
+        await screen.runFinished()
+        #expect(ready(screen) != nil)
+        screen.start()
+        answer()
+        await screen.runFinished()
+        #expect(transcriber.requests.count == 1)
+        await screen.close()
+    }
+
     @Test("with sound alerts on, captions turn to sounds only for the recording and come back after")
     func keepsSoundsListening() async throws {
         let host = RecordingHostFake()

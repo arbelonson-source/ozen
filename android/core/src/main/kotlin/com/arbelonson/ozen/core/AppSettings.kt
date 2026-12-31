@@ -3,8 +3,10 @@ package com.arbelonson.ozen.core
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.floor
@@ -415,6 +417,11 @@ class AppSettings(
     var flashCameraLight: Boolean = false,
     /** Selects the encrypted code file committed with this address. Older installations use the original file. */
     var homeServerCodeId: UUID? = null,
+    /**
+     * The phone of whoever set this phone up, as they typed it, for the
+     * button that writes to them (see `HelperContact`). Empty for none.
+     */
+    var helperPhone: String = "",
 ) {
     /**
      * Text a newer version saved for [engine], [cloudProvider] or
@@ -632,6 +639,7 @@ class AppSettings(
             homeServerCertificatePin = homeServerCertificatePin,
             homeServerCodeId = homeServerCodeId,
             flashCameraLight = flashCameraLight,
+            helperPhone = helperPhone,
         )
         other.homeServerBeam = homeServerBeam
         other.vocabulary = vocabulary
@@ -647,14 +655,14 @@ class AppSettings(
         speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage, notifyWhenInBackground,
         allowCellularModelDownload, historyRetention, quietHours, nameAlertOfferDismissed, betterModelOfferDeclines,
         betterModelOfferSnoozedUntil, phoneModelFile, phoneSpeed, phoneLiveMeasurement, modelFitDismissed,
-        homeServerCertificatePin, homeServerCodeId, flashCameraLight, handPickedModelFile, unread,
+        homeServerCertificatePin, homeServerCodeId, flashCameraLight, handPickedModelFile, helperPhone, unread,
     )
 
     override fun equals(other: Any?): Boolean = other is AppSettings && fields() == other.fields()
 
     override fun hashCode(): Int = fields().hashCode()
 
-    override fun toString(): String = "AppSettings(${fields()})"
+    override fun toString(): String = "AppSettings"
 
     /**
      * The JSON written to disk. Throws when a number in it is not finite
@@ -705,6 +713,7 @@ class AppSettings(
         homeServerCodeId?.let { put("homeServerCodeId", it.toString()) }
         homeServerCertificatePin?.let { put("homeServerCertificatePin", it) }
         put("flashCameraLight", flashCameraLight)
+        put("helperPhone", helperPhone)
     }.toString()
 
     companion object {
@@ -882,6 +891,7 @@ class AppSettings(
                 homeServerCodeId = container.lenientString("homeServerCodeId")?.takeIf { settingsUuidPattern.matches(it) }?.let(UUID::fromString),
                 homeServerCertificatePin = container.lenientString("homeServerCertificatePin")?.takeIf { CertificatePin.shape.matches(it) },
                 flashCameraLight = container.lenientBoolean("flashCameraLight") ?: defaults.flashCameraLight,
+                helperPhone = container.lenientString("helperPhone") ?: defaults.helperPhone,
             )
             var threshold = container.lenientFloat("speakerSimilarityThreshold") ?: defaults.speakerSimilarityThreshold
             // The Settings slider's range; a file saying otherwise gets the nearest edge.
@@ -913,7 +923,20 @@ class AppSettings(
  * rather than reaching for the app's folders internally, purely so tests
  * can point it at a temp file instead of touching real app storage.
  */
-class SettingsStore(private val file: File) {
+class SettingsStore(
+    private val file: File,
+    private val phoneFile: File = File(file.absoluteFile.parentFile, "${file.name}.helper"),
+) {
+    private var localPhone: String? = null
+
+    private fun readPhone(): String? = try {
+        Files.readAllBytes(phoneFile.toPath()).decodeToString()
+    } catch (_: NoSuchFileException) {
+        ""
+    } catch (_: Exception) {
+        null
+    }
+
     /**
      * The settings this store handed out or was last given in place of a
      * file it couldn't read, as JSON; null when the caller holds what the
@@ -925,13 +948,21 @@ class SettingsStore(private val file: File) {
      * Whether the file is there but couldn't be read at the last [load], or
      * at the last [save] that had to read it first: the settings in use then
      * stand in for it, and the caption screen says so before anything is
-     * saved. A missing file (a first run) or a damaged one is not that. It
-     * stays so until a later [save] or [load] finds the file readable.
+     * saved. A missing file (a first run) or a damaged one that was moved
+     * aside is not that. It stays so until a later [save] or [load] finds the file readable.
      * With [saveTakingUp] the caller still holds defaults until the write
      * succeeds and it can take up the recovered settings.
      */
     @Volatile
     var isUnreadable: Boolean = false
+        private set
+
+    /**
+     * Whether this store has moved a damaged file aside, at a [load] or a
+     * later [save]. It stays so for as long as the store lives.
+     */
+    @Volatile
+    var wasReset: Boolean = false
         private set
 
     /**
@@ -943,25 +974,40 @@ class SettingsStore(private val file: File) {
      *
      * A file that is there but can't be read right now (a read error) isn't
      * damaged and stays where it is: [unreadableStandIn] only stands in for
-     * it, and [save] never writes that over it.
+     * it, and [save] never writes that over it. A damaged file that can't
+     * be moved aside is treated the same way until it can be.
      */
     @Synchronized
     fun load(): AppSettings {
+        val settings = loadSettings()
+        localPhone = readPhone()
+        settings.helperPhone = localPhone.orEmpty()
+        return settings
+    }
+
+    private fun loadSettings(): AppSettings {
         standIn = null
         keptNo.clear()
         isUnreadable = false
         val data = when (val read = read()) {
             FileRead.Missing -> return AppSettings.default
-            is FileRead.Unreadable -> {
-                isUnreadable = true
-                standIn = settingsJson(unreadableStandIn())
-                return unreadableStandIn()
-            }
+            is FileRead.Unreadable -> return standInForUnreadable()
             is FileRead.Bytes -> read.data
         }
         decoded(data)?.let { return it }
-        setAside()
-        return AppSettings.default
+        return try {
+            setAside()
+            wasReset = true
+            AppSettings.default
+        } catch (_: Exception) {
+            standInForUnreadable()
+        }
+    }
+
+    private fun standInForUnreadable(): AppSettings {
+        isUnreadable = true
+        standIn = settingsJson(unreadableStandIn())
+        return unreadableStandIn()
     }
 
     /**
@@ -993,6 +1039,28 @@ class SettingsStore(private val file: File) {
      */
     val damagedCopy: File
         get() = File(file.absoluteFile.parentFile, "${file.nameWithoutExtension}.damaged.json")
+
+    /** Only regular files count as a damaged copy. Leave links alone. */
+    @get:Synchronized
+    val hasDamagedCopy: Boolean
+        get() = Files.isRegularFile(damagedCopy.toPath(), LinkOption.NOFOLLOW_LINKS)
+
+    /**
+     * Removes the damaged copy, for use only once the person has confirmed.
+     * True when it is gone or there was none. A folder or a link there is
+     * left alone.
+     */
+    @Synchronized
+    fun deleteDamagedCopy(): Boolean = try {
+        val path = damagedCopy.toPath()
+        val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        if (attributes.isRegularFile) Files.delete(path)
+        attributes.isRegularFile
+    } catch (_: NoSuchFileException) {
+        true
+    } catch (_: Exception) {
+        false
+    }
 
     /**
      * Creates the folder first: on a fresh install the app's folder may
@@ -1047,6 +1115,19 @@ class SettingsStore(private val file: File) {
     }
 
     private fun write(settings: AppSettings, takingUp: Boolean): AppSettings {
+        val phone = settings.helperPhone
+        if (phone != localPhone.orEmpty()) {
+            PrivateFileWrites.write(phoneFile, phone.encodeToByteArray())
+            localPhone = phone
+        }
+        val portable = if (phone.isEmpty()) settings else settings.copy().apply { helperPhone = "" }
+        val held = writeSettings(portable, takingUp)
+        if (localPhone == null && takingUp) localPhone = readPhone()
+        if (held === portable && localPhone.orEmpty() == phone) return settings
+        return held.copy().apply { helperPhone = localPhone.orEmpty() }
+    }
+
+    private fun writeSettings(settings: AppSettings, takingUp: Boolean): AppSettings {
         val base = standIn
         if (base == null) {
             keptNo.retainAll { it.get(settings) }
@@ -1066,7 +1147,13 @@ class SettingsStore(private val file: File) {
             is FileRead.Bytes -> {
                 val saved = decoded(read.data)
                 if (saved == null) {
-                    setAside()
+                    try {
+                        setAside()
+                        wasReset = true
+                    } catch (error: Exception) {
+                        isUnreadable = true
+                        throw SettingsFileUnreadableException(error)
+                    }
                     mine
                 } else {
                     val merged = mergedSettingsJson(base, mine, settingsJson(saved)) ?: mine
@@ -1118,17 +1205,18 @@ class SettingsStore(private val file: File) {
         generateSequence(file.absoluteFile.parentFile) { it.parentFile }.firstOrNull { it.exists() }?.isFile == true
 
     private fun decoded(data: ByteArray): AppSettings? = try {
-        AppSettings.fromJson(String(data, Charsets.UTF_8))
+        AppSettings.fromJson(String(data, Charsets.UTF_8)).apply { helperPhone = "" }
     } catch (_: Exception) {
         null
     }
 
+    /**
+     * An atomic move is a plain rename: it replaces an older copy in one
+     * step and refuses to put a file where a folder is. Without it,
+     * replacing deletes the destination first, an empty folder included.
+     */
     private fun setAside() {
-        try {
-            damagedCopy.delete()
-            Files.move(file.toPath(), damagedCopy.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: Exception) {
-        }
+        Files.move(file.toPath(), damagedCopy.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 }
 

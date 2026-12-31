@@ -113,15 +113,21 @@ internal fun DrawScope.drawPendingMarker(colour: Color) {
 
 // Draw the field into the surrounding space so a keyword does not
 // narrow the caption or move its words onto different lines.
-internal fun DrawScope.drawKeywordField(light: Boolean) {
+internal fun DrawScope.drawKeywordField(light: Boolean, keyword: CaptionColours.Keyword? = null) {
     val side = 6.dp.toPx()
     val edge = 3.dp.toPx()
-    drawRoundRect(
-        CaptionColours.highlightField(dark = !light).colour(),
-        topLeft = Offset(-side, -edge),
-        size = Size(size.width + side * 2, size.height + edge * 2),
-        cornerRadius = CornerRadius(8.dp.toPx()),
-    )
+    val radius = 8.dp.toPx()
+    val bounds = Size(size.width + side * 2, size.height + edge * 2)
+    val field = keyword?.field ?: CaptionColours.highlightField(dark = !light)
+    drawRoundRect(field.colour(), Offset(-side, -edge), bounds, CornerRadius(radius))
+    if (keyword != null) {
+        val stroke = 1.5.dp.toPx()
+        val inset = stroke / 2
+        drawRoundRect(
+            keyword.edge.colour(), Offset(-side + inset, -edge + inset),
+            Size(bounds.width - stroke, bounds.height - stroke), CornerRadius(radius - inset), Stroke(stroke),
+        )
+    }
 }
 
 fun DrawScope.drawNumberBoxes(layout: TextLayoutResult, colour: Color) {

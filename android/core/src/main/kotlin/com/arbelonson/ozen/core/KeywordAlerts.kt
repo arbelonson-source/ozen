@@ -767,7 +767,7 @@ object HebrewText {
         "الهام" to setOf("للهام"),
         // "Generous" (so Reem), "we have" (Dina), India (Hind), "her
         // mouth" (Maha).
-        "ريم" to setOf("كريم", "وكريم"),
+        "ريم" to setOf("كريم", "وكريم", "فكريم"),
         "دينا" to setOf("لدينا", "ولدينا", "فلدينا"),
         "هند" to setOf("الهند", "والهند", "بالهند", "للهند"),
         "مها" to setOf("فمها"),
@@ -1057,6 +1057,7 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
      */
     private class Plan(phrase: String) {
         val words = HebrewText.phraseWords(phrase)
+        val isSingleMona = words.singleOrNull() == "مني" && 'ى' in phrase
         val isHan = HebrewText.containsHan(phrase)
         val isInflectable = words.size == 1 && words[0] in HebrewText.inflectableOfferedWords
         val variants = if (isInflectable) HebrewText.spellingVariants[words[0]] ?: emptySet() else emptySet()
@@ -1076,8 +1077,8 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
     private inner class CaptionWord(val raw: String) {
         val normalized = HebrewText.normalizeCaptionWord(raw)
         val trimmed = trimmingEdgePunctuation(raw)
-        val endsSentence = raw.lastOrNull { it !in "\"'”’»›)]}\u05F3\u05F4" }
-            ?.let { it in ".!?\u2026" } == true
+        val blocksNameJoin = raw.lastOrNull { it !in "\"'”’»›)]}\u05F3\u05F4" }
+            ?.let { it in ".!?\u2026,\u060C" } == true
         private val readings = HashMap<String, Reading>(2)
 
         fun readFor(phrase: String, plan: Plan): Reading = readings.getOrPut(phrase) { Reading(this, plan) }
@@ -1100,7 +1101,12 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
             else -> HebrewText.isNameCaseForm(normalized, plan.words[0]) || HebrewText.isLatinNameWithS(normalized, plan.words[0], captionLanguage)
         }
 
-        val startsPhrase: Boolean = !plan.isHan && (
+        // "From me" also follows "and" or "so". A full name or an
+        // alert explicitly saved with ya still accepts either spelling.
+        private val isFromMe: Boolean
+            get() = (normalized == "مني" || normalized == "ومني" || normalized == "فمني") && 'ي' in raw
+
+        val startsPhrase: Boolean = !plan.isHan && !(plan.isSingleMona && isFromMe) && (
             HebrewText.stripAttachedPrefixOrVariant(raw, normalized, plan.words[0]) ||
                 HebrewText.startsSavedPhrase(normalized, plan.words[0], single = plan.words.size == 1)
             )
@@ -1143,7 +1149,7 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
     }
 
     /**
-     * The words of [text], split at spaces and word joiners, each the same
+     * The words of [text], split at spaces, joiners and pauses, each the same
      * object as the last call's word at that place when it reads the same,
      * so the words a line already had cost nothing.
      */
@@ -1156,7 +1162,8 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
             if (isBetweenWords(codePoint)) {
                 if (start >= 0) words.add(captionWord(text, start, index, words.size))
                 start = -1
-            } else if (start < 0) {
+            } else if (start < 0 || followsPause(text, index)) {
+                if (start >= 0) words.add(captionWord(text, start, index, words.size))
                 start = index
             }
             index += Character.charCount(codePoint)
@@ -1279,7 +1286,7 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
                     if (word.normalized.isEmpty() || next.normalized.isEmpty()) continue
                     if (word.normalized in HebrewText.wordsThatTakeNoName) continue
                     if (next.normalized in HebrewText.wordsThatNeverEndAName) continue
-                    if (caption[index].endsSentence || !word.gluesWith(next)) continue
+                    if (caption[index].blocksNameJoin || !word.gluesWith(next)) continue
                     val matchedText = caption[index].trimmed + " " + caption[index + 1].trimmed
                     unordered.add(KeywordMatch(alert.id, phrase, matchedText, index) to sequence)
                     sequence += 1
@@ -1370,6 +1377,32 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
 
         private fun isBetweenWords(codePoint: Int) = isKeywordWhitespace(codePoint) || HebrewText.isWordJoiner(codePoint)
 
+        // Keep the pause on the first word. A comma between digits and
+        // the single dots in an abbreviation belong to the original word.
+        private fun followsPause(text: String, index: Int): Boolean {
+            if (index == 0 || index == text.length) return false
+            var start = index - 1
+            when (text[start]) {
+                ',', '\u060C', '\u2026' -> Unit
+                '.' -> {
+                    if (text[index] == '.') return false
+                    while (start > 0 && text[start - 1] == '.') start--
+                    if (index - start < 3) return false
+                }
+                else -> return false
+            }
+            if (!Character.isLetter(text.codePointAt(index))) return false
+            while (start > 0) {
+                val left = text.codePointBefore(start)
+                when (Character.getType(left).toByte()) {
+                    Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK ->
+                        start -= Character.charCount(left)
+                    else -> return Character.isLetter(left)
+                }
+            }
+            return false
+        }
+
         /**
          * Where the words [droppingCutOffWord] keeps end in [text], a line
          * with its direction marks taken out that [endsInCutOffWord]: the
@@ -1381,7 +1414,10 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
                 while (end > 0 && isBetweenWords(text.codePointBefore(end))) end -= Character.charCount(text.codePointBefore(end))
                 if (end == 0) return 0
                 var start = end
-                while (start > 0 && !isBetweenWords(text.codePointBefore(start))) start -= Character.charCount(text.codePointBefore(start))
+                while (start > 0 && !isBetweenWords(text.codePointBefore(start))) {
+                    start -= Character.charCount(text.codePointBefore(start))
+                    if (followsPause(text, start)) break
+                }
                 if (HebrewText.normalize(text.substring(start, end)).isNotEmpty()) return start
                 end = start
             }
@@ -1389,7 +1425,14 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
 
         internal fun droppingCutOffWord(text: String): String {
             if (!endsInCutOffWord(text)) return text
-            val words = splitOnKeywordWhitespace(HebrewText.separatingJoiners(HebrewText.removingDirectionMarks(text))).toMutableList()
+            val line = HebrewText.removingDirectionMarks(text)
+            val separated = buildString {
+                for (index in line.indices) {
+                    if (followsPause(line, index)) append(' ')
+                    append(line[index])
+                }
+            }
+            val words = splitOnKeywordWhitespace(HebrewText.separatingJoiners(separated)).toMutableList()
             val last = words.lastOrNull() ?: return text
             if (!(last.endsWith("...") || last.endsWith("…"))) return text
             while (words.isNotEmpty() && HebrewText.normalize(words.last()).isEmpty()) words.removeAt(words.lastIndex)

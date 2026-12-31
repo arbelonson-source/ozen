@@ -377,6 +377,11 @@ class CardsWaitForAlertsDeviceTest {
     fun theSavingTroubleBannerWaits() = staysQuietThenSays(SavingTroubleNotice.titleFor(false)) { SavingTroubleBanner(settingsUnreadable = false, onlyUnreadable = false, onDismiss = {}) }
 
     @Test
+    fun theSettingsResetBannerWaits() = staysQuietThenSays(SavingTroubleNotice.resetTitle) {
+        SavingTroubleBanner(settingsUnreadable = false, onlyUnreadable = false, onDismiss = {}, wasReset = true)
+    }
+
+    @Test
     fun theMicrophoneDropBannerWaits() = staysQuietThenSays("The microphone disconnected") {
         MicrophoneDropBanner("The microphone disconnected", "Captions use the phone's microphone.", onChooseMicrophone = {}, onDismiss = {})
     }

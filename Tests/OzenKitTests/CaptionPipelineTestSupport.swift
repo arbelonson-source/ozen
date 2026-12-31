@@ -17,15 +17,17 @@ final class FakeAudioCapturer: AudioCapturing {
     var inputInUse: String?
     var inputLevel: Float = 0
     var onInputsChanged: (@MainActor () -> Void)?
+    var onInputRemoved: (@MainActor (String) -> Void)?
     var onCaptureLost: (@MainActor () -> Void)?
     var isRecoveringSession = false
 
     var permissionAnswer: AudioPermission = .granted
     var prepareError: Error?
+    var inputSelectionError: Error?
     var startError: Error?
     /// Like the real session: capture can't start before one is prepared.
     var requiresPreparedSession = false
-    private var isPrepared = false
+    private(set) var isPrepared = false
     var calls: [String] = []
     /// Kept out of `calls` on purpose: tests read `calls.last` to see that
     /// capture was stopped, and handing the session back comes after that.
@@ -66,6 +68,7 @@ final class FakeAudioCapturer: AudioCapturing {
         }
         if let prepareError { throw prepareError }
         isPrepared = true
+        if let inputSelectionError { throw inputSelectionError }
         selectedInputUID = AudioRoutePolicy.resolveSelection(
             available: availableInputs, preferredUID: preferredInputUID, currentUID: selectedInputUID
         )
@@ -183,6 +186,13 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     var downloadWait: (@Sendable () async throws -> Void)?
     /// Runs when `cancelDownload` is asked, like a store withdrawing.
     var onCancelDownload: (@Sendable () async -> Void)?
+    var duringFitMeasurement: (@MainActor @Sendable () async -> Void)?
+
+    func fitPassMeasurement() async -> LivePassMeasurement? {
+        await duringFitMeasurement?()
+        return nil
+    }
+
     private var reporter: (@Sendable (EnginePreparationProgress) -> Void)?
     /// Sends a progress report through the callback of the latest
     /// `prepare`, even after that preparation has returned, like a download
@@ -483,10 +493,14 @@ final class GatedEmbedder: SpeakerEmbedding, @unchecked Sendable {
 /// Scripted sound classifier: the test pushes observations by hand.
 final class FakeSoundDetector: SoundEventDetecting, @unchecked Sendable {
     private let lock = NSLock()
-    private var continuation: AsyncStream<SoundObservation>.Continuation?
+    private var continuation: AsyncStream<[SoundObservation]>.Continuation?
     private(set) var chunksSeen = 0
 
     func observations(audio: AsyncStream<[Float]>) -> AsyncStream<SoundObservation> {
+        readings(audio: audio, availability: { _ in }).individualObservations()
+    }
+
+    func readings(audio: AsyncStream<[Float]>, availability: @escaping @Sendable (Bool) -> Void) -> AsyncStream<[SoundObservation]> {
         AsyncStream { continuation in
             lock.withLock { self.continuation = continuation }
             Task {
@@ -499,7 +513,11 @@ final class FakeSoundDetector: SoundEventDetecting, @unchecked Sendable {
     }
 
     func push(_ observation: SoundObservation) {
-        lock.withLock { continuation }?.yield(observation)
+        pushReading([observation])
+    }
+
+    func pushReading(_ reading: [SoundObservation]) {
+        lock.withLock { continuation }?.yield(reading)
     }
 
     /// The classifier giving up on its own, mid-session.

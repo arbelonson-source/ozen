@@ -8,6 +8,7 @@ import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ControlBarAutoHide
 import com.arbelonson.ozen.core.EngineUnavailability
+import com.arbelonson.ozen.core.HelperContact
 import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.KeywordHit
@@ -183,6 +184,8 @@ data class CaptionScreenState(
     /** The language she speaks, which a failure naming what the engine lacks says. */
     val spokenLanguage: UILanguage = UILanguage.Hebrew,
     val soundAlertsStopped: Boolean = false,
+    /** A separate warning for the loss of saved settings. */
+    val savingTroubleReset: Boolean = false,
 ) {
     val status: PhasePresentation
         get() = PhasePresentation(
@@ -205,6 +208,16 @@ data class CaptionScreenState(
      */
     val aroundTheLines: CaptionScreenState
         get() = copy(lines = emptyList(), lineCount = 0, lastActivityAt = null)
+
+    /**
+     * Opens a written message to whoever set up the phone, while something
+     * only they can fix has stopped the captions or has the phone covering
+     * for another engine. Null the rest of the time, and with no number.
+     */
+    fun helperMessage(phone: String): String? {
+        val covering = coverReason?.takeIf { coveringForCloud }?.let { EngineUnavailability(it, coverDetail.orEmpty()) }
+        return HelperContact.problem(phase.failure?.engineUnavailability ?: covering)?.let { HelperContact.messageUrl(phone, it) }
+    }
 
     /** Not merely listening: a call holding captions leaves them stopped, as `captionsAreRunning` on the iPhone. */
     val captionsRunning: Boolean
@@ -660,11 +673,11 @@ object CaptionState {
         state.update { it.copy(homeUpdate = it.homeUpdate.dismiss(address)) }
     }
 
-    fun savingTrouble(show: Boolean, settingsUnreadable: Boolean = false, onlyUnreadable: Boolean = false) {
+    fun savingTrouble(show: Boolean, settingsUnreadable: Boolean = false, onlyUnreadable: Boolean = false, reset: Boolean = false) {
         // Looked at again after every word: the screen is copied only when the warning changes.
         val now = state.value
-        if (now.savingTrouble == show && now.savingTroubleUnreadable == settingsUnreadable && now.savingTroubleOnlyUnreadable == onlyUnreadable) return
-        state.value = now.copy(savingTrouble = show, savingTroubleUnreadable = settingsUnreadable, savingTroubleOnlyUnreadable = onlyUnreadable)
+        if (now.savingTrouble == show && now.savingTroubleUnreadable == settingsUnreadable && now.savingTroubleOnlyUnreadable == onlyUnreadable && now.savingTroubleReset == reset) return
+        state.value = now.copy(savingTrouble = show, savingTroubleUnreadable = settingsUnreadable, savingTroubleOnlyUnreadable = onlyUnreadable, savingTroubleReset = reset)
     }
 
     /** A star given or taken away shows on the line at once, before the next captions. */

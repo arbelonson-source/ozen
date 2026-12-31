@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// One committed or pending caption line as saved to disk. `speakerName` is
 /// a snapshot of whatever was actually shown onscreen at save time (a
@@ -12,6 +13,8 @@ public struct SavedSegment: Codable, Sendable, Equatable, Identifiable {
     public var speakerName: String?
     public var speakerClusterID: Int?
     public var startTimestamp: TimeInterval
+    /// Seconds from the start of the recording, when the transcriber supplied an end.
+    public let recordingEndSeconds: TimeInterval?
     public var isCommitted: Bool
     /// Marked as important while it was said ("what the doctor said about
     /// the pills"), so it can be found again.
@@ -40,13 +43,15 @@ public struct SavedSegment: Codable, Sendable, Equatable, Identifiable {
         isStarred: Bool = false,
         confidence: Float? = nil,
         scoredBy: CaptionConfidence.Scorer? = nil,
-        languageCode: String? = nil
+        languageCode: String? = nil,
+        recordingEndSeconds: TimeInterval? = nil
     ) {
         self.id = id
         self.text = text
         self.speakerName = speakerName
         self.speakerClusterID = speakerClusterID
         self.startTimestamp = startTimestamp
+        self.recordingEndSeconds = recordingEndSeconds.flatMap { $0.isFinite ? $0 : nil }
         self.isCommitted = isCommitted
         self.isStarred = isStarred
         self.confidence = confidence.flatMap { $0.isFinite ? $0 : nil }
@@ -55,7 +60,7 @@ public struct SavedSegment: Codable, Sendable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode
+        case id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode, recordingEndSeconds
     }
 
     /// Lines saved before stars existed load as not starred. A value the
@@ -67,6 +72,7 @@ public struct SavedSegment: Codable, Sendable, Equatable, Identifiable {
         speakerName = container.lenient(String.self, forKey: .speakerName)
         speakerClusterID = container.lenient(Int.self, forKey: .speakerClusterID)
         startTimestamp = try container.decode(TimeInterval.self, forKey: .startTimestamp)
+        recordingEndSeconds = container.lenient(TimeInterval.self, forKey: .recordingEndSeconds).flatMap { $0.isFinite ? $0 : nil }
         isCommitted = try container.decode(Bool.self, forKey: .isCommitted)
         isStarred = container.lenient(Bool.self, forKey: .isStarred) ?? false
         confidence = container.lenient(Float.self, forKey: .confidence).flatMap { $0.isFinite ? $0 : nil }
@@ -612,6 +618,19 @@ extension TranscriptSessionSummary {
     }
 }
 
+/// Shared by every copy of one store. Reading the notice on screen
+/// must not wait for a sweep's disk work under the store lock.
+@Observable
+private final class TranscriptExpiryStatus: @unchecked Sendable {
+    private let lock = NSRecursiveLock()
+    private var value = false
+
+    var failed: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
 /// An atomic replace of one file by another.
 private func moveOverFile(_ from: String, _ to: String) -> Bool {
     rename(from, to) == 0
@@ -636,6 +655,11 @@ public struct TranscriptHistoryStore: Sendable {
     private let encodedLines = TranscriptEncodedLines()
     private let searchLines = TranscriptSearchLines()
     private let lock: NSRecursiveLock
+    private let expiryStatus = TranscriptExpiryStatus()
+
+    /// Whether the last automatic deletion could not remove what had
+    /// expired. Kept in memory only.
+    public var lastAutomaticExpiryFailed: Bool { expiryStatus.failed }
 
     /// Test-only: runs between an edit's read of a conversation file and its
     /// write, to let a test land another writer in that gap.
@@ -996,12 +1020,14 @@ public struct TranscriptHistoryStore: Sendable {
             removeLeftoverPatches()
             lock.unlock()
         }
-        guard let urls = try? FileManager.default.contentsOfDirectory(
+        return (try? listedRecordFiles()) ?? []
+    }
+
+    private func listedRecordFiles() throws -> [URL] {
+        let urls = try FileManager.default.contentsOfDirectory(
             at: directoryURL,
             includingPropertiesForKeys: [.contentModificationDateKey]
-        ) else {
-            return []
-        }
+        )
         return urls.filter { $0.pathExtension == "json" }
     }
 
@@ -1019,8 +1045,23 @@ public struct TranscriptHistoryStore: Sendable {
     /// is damaged for good and comes back nil.
     private static func decodeRecord(from data: Data) -> TranscriptSessionRecord? {
         if let record = try? JSONDecoder().decode(TranscriptSessionRecord.self, from: data) { return record }
-        guard let repaired = TornConversationFile.recovered(from: data) else { return nil }
+        guard let repaired = repairedRecord(from: data) else { return nil }
         return try? JSONDecoder().decode(TranscriptSessionRecord.self, from: repaired)
+    }
+
+    /// Older sorted files put the start after the lines. If the cut lost it,
+    /// fall back to the first readable caption's time, including when editing.
+    private static func repairedRecord(from data: Data) -> Data? {
+        guard let repaired = TornConversationFile.recovered(from: data) else { return nil }
+        guard var object = try? JSONSerialization.jsonObject(with: repaired) as? [String: Any],
+              object["startedAt"] == nil, let rows = object["segments"] as? [Any] else { return repaired }
+        for case let row as [String: Any] in rows {
+            guard let bytes = try? JSONSerialization.data(withJSONObject: row),
+                  let line = try? JSONDecoder().decode(SavedSegment.self, from: bytes) else { continue }
+            object["startedAt"] = line.startTimestamp
+            return try? TranscriptEncodedLines.encodeEdited(object)
+        }
+        return nil
     }
 
     private static func modificationDate(of url: URL) -> Date? {
@@ -1042,7 +1083,8 @@ public struct TranscriptHistoryStore: Sendable {
         guard Self.isFresh(cacheURL, forRecordFile: url),
               let data = try? Data(contentsOf: cacheURL),
               let cached = try? JSONDecoder().decode(CachedSummary.self, from: data),
-              cached.format == Self.summaryFormat
+              cached.format == Self.summaryFormat,
+              cached.summary.segmentCount == 0 || cached.summary.lastLineAt != nil
         else { return nil }
         return cached.summary
     }
@@ -1292,7 +1334,9 @@ public struct TranscriptHistoryStore: Sendable {
             var stems: [String] = []
             for prefix in Self.attachedPrefixes where word.hasPrefix(prefix) {
                 let stem = String(word.dropFirst(prefix.count))
-                if stem.count >= 3 { stems.append(stem) }
+                // Keep shin in short names: dropping it turns Shlomo into "why".
+                let minimum = prefix == "\u{05E9}" ? 4 : 3
+                if stem.count >= minimum { stems.append(stem) }
             }
             shortened = Self.expanded(stems)
             // When the stem can itself take a prefix, a second prefix
@@ -1635,10 +1679,10 @@ public struct TranscriptHistoryStore: Sendable {
             read = try? Data(contentsOf: url)
         }
         guard let data = read,
-              var object = ((try? JSONSerialization.jsonObject(with: data)) ?? TornConversationFile.recovered(from: data).flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
+              var object = ((try? JSONSerialization.jsonObject(with: data)) ?? Self.repairedRecord(from: data).flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
               patch(&object)
         else { return false }
-        let patched = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        let patched = try TranscriptEncodedLines.encodeEdited(object)
         betweenPatchReadAndWrite?()
         memory.forget(url)
         try patched.write(to: url, options: .privateFile)
@@ -1804,7 +1848,11 @@ public struct TranscriptHistoryStore: Sendable {
         removeCaches(forRecordFile: url)
         guard exists else { return }
         try FileManager.default.removeItem(at: url)
-        pending?.finish(deleted: targets, log: log)
+        guard pending?.finish(deleted: targets, log: log) != false, expiryStatus.failed,
+              let files = try? FileManager.default.contentsOfDirectory(atPath: directoryURL.path),
+              !files.contains(where: { $0.hasSuffix(".json") || $0 == ".pending-caption-removals" || $0 == ".pending-expiry-removals" })
+        else { return }
+        expiryStatus.failed = false
     }
 
     // A missing start makes time-only marks ambiguous. Explicit owners
@@ -1879,12 +1927,13 @@ public struct TranscriptHistoryStore: Sendable {
         var deleted = 0
         var deletedIDs: Set<UUID> = []
         let files = retentionFiles(protecting: protected, cutoff: cutoff, log: log)
-        let expired = files.filter { file in
+        var expired = files.filter { file in
             if let id = file.id, protected.contains(id) { return false }
             return file.expires(before: cutoff, onlyDamaged: onlyDamaged)
         }
         var pending: PendingCaptionRemovals?
         var targets: [URL: PendingCaptionRemovals.Target] = [:]
+        var leftInJournal = false
         if let journal {
             // A shared hundredth gives neither conversation an exclusive time window.
             let starts = files.compactMap { $0.summary.map { TranscriptSessionSummary.journalTime($0.startedAt) } }.sorted()
@@ -1902,13 +1951,22 @@ public struct TranscriptHistoryStore: Sendable {
             // Reserve the retry record before deleting anything, even when
             // there may not be room for a second copy of the journal.
             do {
-                pending = try pendingCleanup(journal, adding: Array(targets.values))
+                pending = try pendingCleanup(journal, adding: Array(targets.values), log: log) { leftInJournal = true }
             } catch {
+                // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
-                return (0, [])
+                if !PendingCaptionRemovals.clean(Array(targets.values), in: journal, checkOnlyBefore: cutoff) {
+                    log("journal cleanup blocked expiry")
+                    leftInJournal = true
+                    expired.removeAll { file in
+                        guard let target = targets[file.url] else { return false }
+                        return !PendingCaptionRemovals.clean([target], in: journal, checkOnlyBefore: cutoff)
+                    }
+                }
             }
         }
         var removed: [PendingCaptionRemovals.Target] = []
+        var failed = false
         for file in expired {
             let url = file.url
             do {
@@ -1923,29 +1981,58 @@ public struct TranscriptHistoryStore: Sendable {
                 memory.forget(url)
                 removeCaches(forRecordFile: url)
             } catch {
+                failed = true
                 log("delete failed: \(url.lastPathComponent)")
             }
         }
-        pending?.finish(deleted: removed, log: log)
+        // A sweep of damaged files alone says nothing about expired conversations.
+        if pending?.finish(deleted: removed, log: log) == false { leftInJournal = true }
+        if !onlyDamaged { expiryStatus.failed = failed || leftInJournal }
         return (deleted, deletedIDs)
     }
 
-    private func pendingCleanup(_ journal: SessionJournal, adding targets: [PendingCaptionRemovals.Target]) throws -> PendingCaptionRemovals {
+    private func pendingCleanup(_ journal: SessionJournal, adding targets: [PendingCaptionRemovals.Target], log: (String) -> Void, leftBehind: () -> Void = {}) throws -> PendingCaptionRemovals {
         // Only a legacy open window needs a scan. Without a reliable successor use the ID alone.
         lazy var starts = manualRemovalSummaries().values.map { TranscriptSessionSummary.journalTime($0.startedAt) }
-        return try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: targets) { start in
-            starts.lazy.filter { $0 >= start }.min() ?? start
+        func reserve(_ items: [PendingCaptionRemovals.Target], at url: URL? = nil) throws -> PendingCaptionRemovals {
+            try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: items, retryFile: url) { start in
+                starts.lazy.filter { $0 >= start }.min() ?? start
+            }
         }
+        let alternate = directoryURL.appendingPathComponent(".pending-expiry-removals")
+        let primary: PendingCaptionRemovals
+        do {
+            primary = try reserve(targets)
+        } catch {
+            log("using a separate expiry record")
+            return try reserve(targets, at: alternate)
+        }
+        // Retry any unfinished work even if the original record is usable again.
+        if FileManager.default.fileExists(atPath: alternate.path) {
+            do { if try !reserve([], at: alternate).finish(deleted: [], log: log) { leftBehind() } }
+            catch { log("could not read pending expiry") }
+        }
+        return primary
     }
 
     func retryJournalCleanup(_ journal: SessionJournal, log: (String) -> Void) {
         lock.lock()
         defer { lock.unlock() }
         do {
-            try pendingCleanup(journal, adding: []).finish(deleted: [], log: log)
+            var leftBehind = false
+            let pending = try pendingCleanup(journal, adding: [], log: log) { leftBehind = true }
+            expiryStatus.failed = !pending.finish(deleted: [], log: log) || leftBehind
         } catch {
+            expiryStatus.failed = false
             log("could not read pending journal cleanup")
         }
+    }
+
+    /// Also when a file is in the place of a folder above it: nothing can be
+    /// saved there, so nothing is left to delete.
+    private var historyFolderIsMissing: Bool {
+        var info = stat()
+        return lstat(directoryURL.path, &info) != 0 && (errno == ENOENT || errno == ENOTDIR)
     }
 
     public func deleteAll() throws {
@@ -1954,8 +2041,17 @@ public struct TranscriptHistoryStore: Sendable {
         memory.forgetAll()
         encodedLines.forget()
         searchLines.forget()
+        // Only a missing history folder counts as empty if listing fails.
+        let records: [URL]
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: directoryURL.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw CocoaError(.fileReadUnknown) }
+            records = try listedRecordFiles()
+        } catch where historyFolderIsMissing {
+            records = []
+        }
         removeLeftoverPatches()
-        for url in recordFiles() {
+        for url in records {
             try FileManager.default.removeItem(at: url)
         }
         // The caches are rebuilt from the conversations. A folder that can't
@@ -1967,6 +2063,7 @@ public struct TranscriptHistoryStore: Sendable {
                 removeCache(summariesURL.appendingPathComponent(name))
             }
         }
+        expiryStatus.failed = false
     }
 
     /// Bytes used by conversations and their summaries.

@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.core
 
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -61,6 +62,27 @@ data class TranscriptSegment(
 
     /** The language to show and read this line in: the one it was heard in, or the setting's when it carries none. */
     fun languageCode(orCurrent: String): String = languageCode ?: orCurrent
+
+    /**
+     * Whether showing [update] in place of this line would change nothing a
+     * reader sees. Another pass over the same words still moves the time and
+     * the confidence, and a line being written isn't marked by either; once
+     * it is finished they count, so a finished line is always written.
+     */
+    internal fun readsTheSame(update: TranscriptSegment): Boolean {
+        if (this == update) return true
+        if (isCommitted || update.isCommitted) return false
+        if (abs(update.lastUpdateTimestamp - lastUpdateTimestamp) >= SHOWN_TIME_MAY_LAG) return false
+        return this == update.copy(lastUpdateTimestamp = lastUpdateTimestamp, confidence = confidence, scoredBy = scoredBy)
+    }
+
+    internal companion object {
+        /**
+         * How far behind the newest pass the shown line's time may be.
+         * "Nothing has been said for a while" is measured from it, in minutes.
+         */
+        const val SHOWN_TIME_MAY_LAG = 2.0
+    }
 }
 
 /**
@@ -299,7 +321,7 @@ class CaptionStabilizer(
         if (liveAgreements.size > 4) {
             liveAgreements = HashMap(liveAgreements.filterKeys { it == token.utteranceID })
         }
-        return liveAgreements.getOrPut(token.utteranceID) { LiveAgreement() }.settle(token.text)
+        return liveAgreements.getOrPut(token.utteranceID) { LiveAgreement() }.settle(token.text, token.timestamp)
     }
 
     fun ingest(token: TranscriptToken): TranscriptSegment {
@@ -414,10 +436,11 @@ class CaptionStabilizer(
      * without re-scanning the whole transcript. Only ever looks at lines
      * that are still open, not every line ever said.
      */
-    fun commitStale(now: Double): List<TranscriptSegment> {
+    fun commitStale(now: Double, awaitingDecode: Boolean = false): List<TranscriptSegment> {
+        val threshold = if (awaitingDecode) 2 * silenceCommitThreshold else silenceCommitThreshold
         val justCommitted = ArrayList<TranscriptSegment>()
         for (index in openIndices.sorted()) {
-            if (now - stored[index].lastUpdateTimestamp >= silenceCommitThreshold) {
+            if (now - stored[index].lastUpdateTimestamp >= threshold) {
                 val line = stored[index].copy(isCommitted = true, isProvisionalCommit = true)
                 stored[index] = line
                 provisionalCommits.add(line.id)

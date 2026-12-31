@@ -1,6 +1,8 @@
 #if DEBUG
 import Foundation
+import Observation
 import OzenKit
+import OzenPlatform
 
 /// Builds a view model seeded with a canned conversation, for the UI test
 /// target to screenshot. Reuses the real production `CaptionPipeline` (real
@@ -22,6 +24,8 @@ enum ScreenshotFixtures {
         case onboarding
         /// The same walkthrough with Ozen set to English.
         case onboardingEnglish
+        /// The walkthrough with the app following the phone's languages.
+        case onboardingFromPhone
         /// And in German, whose words run longest: "Überspringen" beside
         /// "Weiter", "Hinzufügen" beside the name field.
         case onboardingGerman
@@ -89,6 +93,23 @@ enum ScreenshotFixtures {
         }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("ozen-screenshot-\(UUID().uuidString).json")
+        if VoiceOverWalkFixtures.steps.contains("unreadableHistory") {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-unreadable-\(UUID())", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? Data("{}".utf8).write(to: folder.appendingPathComponent("\(UUID()).json"))
+            let model = LiveCaptionViewModel(
+                settingsStore: SettingsStore(fileURL: url),
+                pipeline: CaptionPipeline(
+                    audio: AVAudioInputManager(),
+                    engineFactory: { _ in AppleSpeechEngine() },
+                    embedder: MFCCSpeakerEmbedder()
+                ),
+                historyStore: TranscriptHistoryStore(directoryURL: folder)
+            )
+            model.setAppLanguage(.english)
+            model.completeOnboarding()
+            return model
+        }
         let homeServerVariants: [Variant] = [.homeServer, .homeServerOutOfDate, .homeServerOutOfDateGerman]
         if homeServerVariants.contains(variant) || variant == .cloud || variant == .cloudEnglish || variant == .cloudLanguageFallbackEnglish {
             var seeded = AppSettings.default
@@ -98,10 +119,13 @@ enum ScreenshotFixtures {
         }
         let viewModel = LiveCaptionViewModel(
             settingsStore: SettingsStore(fileURL: url),
-            openingChoiceFile: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-opening-\(UUID().uuidString).json")
+            openingChoiceFile: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-opening-\(UUID().uuidString).json"),
+            synthesizer: ProcessInfo.processInfo.arguments.contains("-uiTestHoldReply") ? HeldReplyVoice() : nil
         )
 
         switch variant {
+        case .onboardingFromPhone:
+            return viewModel
         case .onboarding:
             viewModel.setAppLanguage(.hebrew)
             return viewModel
@@ -185,6 +209,9 @@ enum ScreenshotFixtures {
             viewModel.display.theme = .light
         case .english:
             viewModel.setAppLanguage(.english)
+            if ProcessInfo.processInfo.arguments.contains("-uiTestPendingVoiceImport") {
+                viewModel.recordingImport = RecordingImport.Result(added: ["Dana": 1])
+            }
         case .arabic:
             viewModel.setAppLanguage(.arabic)
         case .amharicBigCaptions, .hindiBigCaptions:
@@ -192,7 +219,7 @@ enum ScreenshotFixtures {
             viewModel.display.fontSize = 64
             viewModel.savesFailForScreenshots = true
             viewModel.pipeline.addLineForScreenshots(variant == .amharicBigCaptions ? ScriptCaptionSamples.amharic : ScriptCaptionSamples.hindi)
-        case .onboarding, .onboardingEnglish, .onboardingGerman:
+        case .onboarding, .onboardingFromPhone, .onboardingEnglish, .onboardingGerman:
             break
         case .quietHoursEnabled:
             viewModel.setAppLanguage(.hebrew)
@@ -251,6 +278,30 @@ enum ScreenshotFixtures {
 
         VoiceOverWalkFixtures.apply(to: viewModel)
         return viewModel
+    }
+}
+
+// A real utterance can finish while UI automation is still closing the composer.
+@MainActor
+@Observable
+private final class HeldReplyVoice: SpeechSynthesizing {
+    private var generation: Int?
+    var isSpeaking: Bool { generation != nil }
+    var isBusy: Bool { isSpeaking }
+    let hasHebrewVoice = true
+    @ObservationIgnored var onSpeakingChanged: (@MainActor (Bool, Int) -> Void)?
+
+    func refreshVoice() {}
+
+    func speak(_ text: String, rate: Float, generation: Int) {
+        self.generation = generation
+        onSpeakingChanged?(true, generation)
+    }
+
+    func stop() {
+        guard let generation else { return }
+        self.generation = nil
+        onSpeakingChanged?(false, generation)
     }
 }
 #endif

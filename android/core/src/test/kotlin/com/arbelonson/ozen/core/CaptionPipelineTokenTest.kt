@@ -10,6 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,43 @@ class CaptionPipelineTokenTest {
         pipeline.replaceText(UUID.randomUUID(), "other")
         assertEquals("I saw Avi today", pipeline.segments.single().text)
         assertEquals(1, redraws)
+    }
+
+    @Test
+    fun `a pass that reads the same words again leaves the shown lines as they are, a new word and the finished line don't`() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))
+        pipeline.start(AppSettings.default)
+        val line = UUID.randomUUID()
+        fun pass(text: String, at: Double, confidence: Float, final: Boolean = false) =
+            engine.emit(TranscriptToken(utteranceID = line, text = text, isFinal = final, timestamp = at, confidence = confidence))
+        pass("two pills", 1_000.0, 0.8f)
+        assertTrue(eventually { pipeline.segments.size == 1 })
+
+        val shown = pipeline.segments
+        var passes = 0
+        pipeline.onCaptionsChanged = { passes += 1 }
+        pass("two pills", 1_000.6, 0.7f)
+        assertTrue(eventually { passes == 1 })
+        assertSame(shown, pipeline.segments)
+
+        pass("two pills now", 1_001.2, 0.7f)
+        assertTrue(eventually { pipeline.segments.single().text == "two pills now" })
+
+        pass("two pills now", 1_001.4, 0.6f, final = true)
+        assertTrue(eventually { pipeline.segments.single().isCommitted })
+        assertEquals(0.6f, pipeline.segments.single().confidence)
+        assertEquals(1_001.4, pipeline.segments.single().lastUpdateTimestamp)
+    }
+
+    @Test
+    fun `a line that keeps reading the same still moves its time, so listening isn't taken for a quiet room`() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))
+        pipeline.start(AppSettings.default)
+        val line = UUID.randomUUID()
+        for (half in 0..10) engine.emit(token(line, "two pills", at = 1_000.0 + half * 0.5))
+        assertTrue(eventually { (pipeline.segments.firstOrNull()?.lastUpdateTimestamp ?: 0.0) >= 1_004.0 })
     }
 
     @Test
@@ -355,6 +393,21 @@ class CaptionPipelineTokenTest {
     }
 
     @Test
+    fun `a busy decoder does not move a pending voice check past its usual deadline`() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))
+        val settings = AppSettings.default
+        settings.speakerProfiles = listOf(SpeakerProfile(name = "Reader", embedding = floatArrayOf(1f, 0f, 0f), hidden = true))
+        pipeline.start(settings)
+        engine.undecodedSpeech = true
+        engine.emit(token(UUID.randomUUID(), "Tomorrow at ten"))
+        assertTrue(eventually { pipeline.stats.tokensReceived == 1 })
+        assertTrue(pipeline.segments.isEmpty())
+        pipeline.commitStaleSegments(now = 1_000 + CaptionStabilizer.DEFAULT_SILENCE_COMMIT_THRESHOLD)
+        assertTrue(pipeline.segments.single().isProvisionalCommit)
+    }
+
+    @Test
     fun `while listening, the stale timer commits such a line by itself`() = runTest {
         val engine = FakeEngine()
         val clock = TestClock()
@@ -369,6 +422,52 @@ class CaptionPipelineTokenTest {
         clock.advance(CaptionStabilizer.DEFAULT_SILENCE_COMMIT_THRESHOLD + 0.5)
         assertTrue(eventually { pipeline.segments.firstOrNull()?.isCommitted == true })
         assertTrue(pipeline.phase.isListening)
+    }
+
+    private suspend fun TestScope.busyPreviewAtEightSeconds(engine: FakeEngine, makeBusy: FakeEngine.() -> Unit): CaptionPipeline {
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))
+        pipeline.start(AppSettings.default)
+        engine.emit(token(UUID.randomUUID(), "מילה"))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        engine.makeBusy()
+        pipeline.commitStaleSegments(now = 1_008.0)
+        assertFalse(pipeline.segments.single().isCommitted)
+        return pipeline
+    }
+
+    @Test
+    fun `a preview waiting on undecoded speech can be committed as soon as the speech is decoded`() = runTest {
+        val engine = FakeEngine()
+        val pipeline = busyPreviewAtEightSeconds(engine) { undecodedSpeech = true }
+        engine.undecodedSpeech = false
+        pipeline.commitStaleSegments(now = 1_008.0)
+        assertTrue(pipeline.segments.single().isCommitted)
+    }
+
+    @Test
+    fun `a preview waiting on an unhandled final can be committed as soon as the final is handled`() = runTest {
+        val engine = FakeEngine()
+        val pipeline = busyPreviewAtEightSeconds(engine) { countFinalWithoutDelivering() }
+        // Already counted; an empty final handles it without finishing or adding a line.
+        engine.emit(token(UUID.randomUUID(), "", final = true), counted = false)
+        assertTrue(eventually { pipeline.stats.tokensReceived == 2 })
+        assertFalse(pipeline.segments.single().isCommitted)
+        pipeline.commitStaleSegments(now = 1_008.0)
+        assertTrue(pipeline.segments.single().isCommitted)
+    }
+
+    @Test
+    fun `undecoded speech that stays stuck does not keep a preview open past two silence thresholds`() = runTest {
+        val pipeline = busyPreviewAtEightSeconds(FakeEngine()) { undecodedSpeech = true }
+        pipeline.commitStaleSegments(now = 1_000 + 2 * CaptionStabilizer.DEFAULT_SILENCE_COMMIT_THRESHOLD)
+        assertTrue(pipeline.segments.single().isProvisionalCommit)
+    }
+
+    @Test
+    fun `a final that is never handled does not keep a preview open past two silence thresholds`() = runTest {
+        val pipeline = busyPreviewAtEightSeconds(FakeEngine()) { countFinalWithoutDelivering() }
+        pipeline.commitStaleSegments(now = 1_000 + 2 * CaptionStabilizer.DEFAULT_SILENCE_COMMIT_THRESHOLD)
+        assertTrue(pipeline.segments.single().isProvisionalCommit)
     }
 
     @Test

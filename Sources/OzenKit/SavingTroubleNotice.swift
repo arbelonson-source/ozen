@@ -5,12 +5,17 @@ public struct SavingTroubleNotice: Sendable, Equatable {
     public private(set) var settingsUnreadable = false
     public private(set) var onlyUnreadable = false
     private var isDismissed = false
+    private var settingsWereReset = false
+    private var isResetDismissed = false
 
     public init() {}
 
-    public var shouldShow: Bool { isFailing && !isDismissed }
+    public var shouldShow: Bool { isFailing ? !isDismissed : showsReset && !isResetDismissed }
 
-    public mutating func update(settingsFailed: Bool, historyFailed: Bool, settingsUnreadable: Bool = false) {
+    private var showsReset: Bool { settingsWereReset && !isFailing }
+
+    public mutating func update(settingsFailed: Bool, historyFailed: Bool, settingsUnreadable: Bool = false, settingsWereReset: Bool = false) {
+        self.settingsWereReset = settingsWereReset
         let failing = settingsFailed || historyFailed || settingsUnreadable
         if !failing { isDismissed = false }
         isFailing = failing
@@ -18,14 +23,33 @@ public struct SavingTroubleNotice: Sendable, Equatable {
         onlyUnreadable = self.settingsUnreadable && !settingsFailed
     }
 
-    public var shownTitle: String { onlyUnreadable ? Self.unreadableSettingsTitle : Self.title }
+    public var shownTitle: String {
+        if showsReset { return Self.resetTitle }
+        return onlyUnreadable ? Self.unreadableSettingsTitle : Self.title
+    }
 
-    public var shownDetail: String { settingsUnreadable ? Self.unreadableSettingsDetail : Self.detail }
+    public var shownDetail: String {
+        if showsReset { return Self.resetDetail }
+        return settingsUnreadable ? Self.unreadableSettingsDetail : Self.detail
+    }
 
     public var spoken: String? { shouldShow ? shownTitle + ". " + shownDetail : nil }
 
     public mutating func dismiss() {
-        isDismissed = true
+        if showsReset {
+            isResetDismissed = true
+        } else {
+            isDismissed = true
+        }
+    }
+
+    public static var resetTitle: String { tr("ההגדרות אופסו", "Settings were reset") }
+
+    public static var resetDetail: String {
+        tr(
+            "לא ניתן היה לפתוח את ההגדרות השמורות. כדאי לבדוק את הקולות וההתראות. ייתכן ששוב יופיעו כתוביות של קולות שהוסתרו.",
+            "Ozen couldn’t open your saved settings. Check voices and alerts. Hidden voices may appear in captions again."
+        )
     }
 
     public static var title: String { tr("השמירה בטלפון נכשלה", "Saving on the phone failed") }

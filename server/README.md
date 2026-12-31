@@ -25,17 +25,18 @@ has measurements for other cards.
 
 ## Which version are you using?
 
-[Build 130 (v0.4.130)](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
-includes the changes marked **current source** in this guide. On Windows,
-use the installer from that release. On Linux, download its source code
+[Build 131 (v0.4.131)](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131)
+has the same server as build 130. Changes to pairing under WSL and
+startup options in `options.txt` are still in development. On Windows,
+use the installer from build 131. On Linux, download its source code
 and open the `server` folder. The Windows server ZIP omits `setup.sh`.
 
-Build 130 shows the server version at the bottom of the pairing
+Build 131 shows the server version at the bottom of the pairing
 page and sends it to the phone on connection. Linux setup uses the Git
 description when available. A copy without version information shows
 `dev`. Build 129 has no version line on the pairing page.
 
-**After build 130**, Linux setup can also read the version from the name
+**In development**, Linux setup can also read the version from the name
 of a release’s **Source code** folder. Keep the `ozen-X.Y.Z` folder name
 until setup finishes. A Git checkout or a supplied `server/VERSION` file
 takes precedence. Renaming the folder can change the version shown.
@@ -75,7 +76,8 @@ through the firewall on home networks, and registers a task that starts
 the server when Windows starts, before anyone logs in, and restarts it if it
 stops (also when three passes in a row fail, as after a graphics-driver
 fault). Running setup again keeps the code but replaces `run.cmd`.
-[Save any custom options before updating](../docs/home-computer.md#keeping-it-updated).
+**Current source** keeps [custom options](../docs/home-computer.md#keeping-it-updated)
+in `C:\ozen\options.txt`. Edit that file and restart the server.
 If Windows only allowed the server to start at sign-in, subsequent
 installs keep that setting. The server log is `C:\ozen\server.log`.
 
@@ -133,7 +135,8 @@ to the phone's own model.
 ## Running it on Linux
 
 For home Wi-Fi on Windows, use the [Windows installer](#running-it-on-windows).
-Under WSL, the QR code may give the phone an internal address it can't reach.
+Under WSL, build 131 can suggest an address your phone can’t reach.
+The current source skips that address.
 
 On Linux, use the NVIDIA driver for graphics acceleration. Both Linux
 options need Python 3 with `venv` and `ensurepip`
@@ -157,7 +160,9 @@ model, starts the server in the background and waits up to five minutes
 for an answer. The setup log is `~/ozen-server/setup.log`.
 
 Setup replaces `run.sh`, and `--service` also replaces `ozen-server.service`.
-Keep service options in a [separate override](#starting-with-the-computer).
+**Current source** keeps server options in `~/ozen-server/options.txt`.
+For example, add `--final-model ivrit-ai/whisper-large-v3-ct2` on its
+own line and restart the server to use the second model on every start.
 To [update](../docs/home-computer.md#keeping-it-updated), get the newer
 source files and run setup again with the same options, including
 `--service` if you chose to start at boot.
@@ -266,7 +271,8 @@ at boot, replaces the background server started by the same installer
 and sets a five-second restart delay. If you started `run.sh` in a
 terminal, stop that copy first.
 
-To add the second model to the service on a card with 8 GB or more, run
+For settings that apply only to the service, use a separate override.
+For example, to add the second model on a card with 8 GB or more, run
 `systemctl --user edit ozen-server` and save this override. Adjust the
 path if you changed `OZEN_HOME`, then run
 `systemctl --user restart ozen-server`.

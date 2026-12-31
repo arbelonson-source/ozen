@@ -145,6 +145,7 @@ class LargestTextNewNoticesDeviceTest {
                 SilentRepeatBanner(SpeakingVolume.notice(1, 15)!!, onDismiss = {})
                 PhoneSoundStoppedBanner(onDismiss = {})
                 SavingTroubleBanner(settingsUnreadable = true, onlyUnreadable = true, onDismiss = {})
+                SavingTroubleBanner(settingsUnreadable = false, onlyUnreadable = false, onDismiss = {}, wasReset = true)
                 SavingTroubleBanner(settingsUnreadable = false, onlyUnreadable = false, onDismiss = {})
                 BatteryBanner(BatteryWarning.Critical(9), onDismiss = {})
                 MicrophoneDropBanner(tr("המיקרופון ⁨%1⁩ התנתק", "%1 disconnected", listOf("Headset microphone")), "Captions carry on with the phone’s own microphone.", onChooseMicrophone = {}, onDismiss = {})

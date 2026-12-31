@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.core
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
@@ -22,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -359,6 +361,27 @@ class TranscriptHistoryTest {
     }
 
     @Test
+    fun historyNameCases() {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/history-names.json")
+        for (row in Json.parseToJsonElement(file.readText()).jsonArray) {
+            val item = row.jsonObject
+            val query = item.getValue("query").jsonPrimitive.content
+            val matches = item.getValue("matches").jsonArray.map { it.jsonPrimitive.content }
+            val misses = item.getValue("misses").jsonArray.map { it.jsonPrimitive.content }
+            withHistoryDirectory("ozen-history") { dir ->
+                val store = TranscriptHistoryStore(dir)
+                for ((index, text) in (matches + misses).withIndex()) {
+                    val saved = record(startedAt = index + 1.0, segments = listOf(segment(text = text)))
+                    assertTrue(store.save(saved, updateSearchCaches = false))
+                }
+                repeat(2) {
+                    assertEquals(matches.toSet(), store.search(query).map { it.preview }.toSet(), query)
+                }
+            }
+        }
+    }
+
+    @Test
     fun historyNamesSkipShortenedFormsInsideWordsInSearchAndLineJumps() {
         withHistoryDirectory("ozen-history") { dir ->
             val store = TranscriptHistoryStore(dir)
@@ -381,17 +404,17 @@ class TranscriptHistoryTest {
     fun historyNamesPreferTypedLine() {
         withHistoryDirectory("ozen-history") { dir ->
             val store = TranscriptHistoryStore(dir)
-            val lines = listOf("למה", "שלמה הגיע", "למה מחר", "שלמה שואל").map { segment(text = it) }
+            val lines = listOf("דוד", "לדוד הגיע", "דוד מחר", "לדוד שואל").map { segment(text = it) }
             val saved = record(startedAt = 100.0, segments = lines)
             store.save(saved, updateSearchCaches = false)
             repeat(2) {
-                assertEquals(lines[1].text, store.search("שלמה").single().preview)
+                assertEquals(lines[1].text, store.search("לדוד").single().preview)
             }
-            assertEquals(lines[1].id, TranscriptHistoryStore.firstMatchingSegmentID(saved, "שלמה"))
-            val jumps = TranscriptHistoryStore.matchingSegmentIDs(saved, "שלמה")
+            assertEquals(lines[1].id, TranscriptHistoryStore.firstMatchingSegmentID(saved, "לדוד"))
+            val jumps = TranscriptHistoryStore.matchingSegmentIDs(saved, "לדוד")
             assertEquals(listOf(lines[1].id, lines[3].id, lines[0].id, lines[2].id), jumps)
-            assertEquals(lines[2].text, store.search("שלמה מחר").single().preview)
-            assertEquals(lines[2].id, TranscriptHistoryStore.firstMatchingSegmentID(saved, "שלמה מחר"))
+            assertEquals(lines[2].text, store.search("לדוד מחר").single().preview)
+            assertEquals(lines[2].id, TranscriptHistoryStore.firstMatchingSegmentID(saved, "לדוד מחר"))
         }
     }
 
@@ -399,10 +422,10 @@ class TranscriptHistoryTest {
     fun historyNamesPreferTypedPartial() {
         withHistoryDirectory("ozen-history") { dir ->
             val store = TranscriptHistoryStore(dir)
-            val lines = listOf(segment(text = "למה", speakerName = "Speaker 2"), segment(text = "שלמה הגיע"), segment(text = "מחר ב-2"))
+            val lines = listOf(segment(text = "דוד", speakerName = "Speaker 2"), segment(text = "לדוד הגיע"), segment(text = "מחר ב-2"))
             val saved = record(startedAt = 100.0, segments = lines)
             store.save(saved)
-            for ((query, order) in listOf("שלמה מחר" to listOf(1, 2, 0), "2" to listOf(2))) {
+            for ((query, order) in listOf("לדוד מחר" to listOf(1, 2, 0), "2" to listOf(2))) {
                 val ids = order.map { lines[it].id }
                 assertEquals(lines[order.first()].text, store.search(query).single().preview)
                 assertEquals(ids.first(), TranscriptHistoryStore.firstMatchingSegmentID(saved, query))
@@ -457,21 +480,21 @@ class TranscriptHistoryTest {
     fun historyNamesRankSplitBeforeVariants() {
         withHistoryDirectory("ozen-history") { dir ->
             val store = TranscriptHistoryStore(dir)
-            val exact = record(startedAt = 100.0, segments = listOf(segment(text = "הרופא שלמה")))
-            val split = record(startedAt = 200.0, segments = listOf(segment(text = "שלמה"), segment(text = "הרופא")))
-            val mixed = record(startedAt = 86_500.0, segments = listOf(segment(text = "הרופא"), segment(text = "שלמה רופא")))
-            val variant = record(startedAt = 172_900.0, segments = listOf(segment(text = "למה רופא")))
-            val prefixed = record(startedAt = 173_000.0, segments = listOf(segment(text = "והרופא שלמה")))
+            val exact = record(startedAt = 100.0, segments = listOf(segment(text = "הרופא לדוד")))
+            val split = record(startedAt = 200.0, segments = listOf(segment(text = "לדוד"), segment(text = "הרופא")))
+            val mixed = record(startedAt = 86_500.0, segments = listOf(segment(text = "הרופא"), segment(text = "לדוד רופא")))
+            val variant = record(startedAt = 172_900.0, segments = listOf(segment(text = "דוד רופא")))
+            val prefixed = record(startedAt = 173_000.0, segments = listOf(segment(text = "והרופא לדוד")))
             val expected = listOf(exact, mixed, split, prefixed, variant)
             for (saved in expected) {
                 store.save(saved, updateSearchCaches = false)
                 setModified(File(dir, "${uuidString(saved.id)}.json"), 1_000)
             }
-            val query = "שלמה הרופא"
+            val query = "לדוד הרופא"
             repeat(2) {
                 val hits = store.search(query)
                 assertEquals(expected.map { it.id }, hits.map { it.id })
-                assertEquals("שלמה רופא", hits.first { it.id == mixed.id }.preview)
+                assertEquals("לדוד רופא", hits.first { it.id == mixed.id }.preview)
                 val days = HistoryDays.grouped(hits, now = 173_100.0) { 0 }
                 assertEquals(expected.map { it.id }, days.flatMap { day -> day.sessions.map { it.id } })
             }
@@ -506,13 +529,13 @@ class TranscriptHistoryTest {
                 setModified(File(dir, "${uuidString(saved.id)}.json"), 1_000)
                 return saved.id
             }
-            val older = save(100.0, "שלמה הגיע")
-            val newer = save(86_500.0, "מחכים לשלמה")
-            val sameDay = save(86_600.0, "למהר, למה?")
-            val newest = save(172_900.0, "למה")
+            val older = save(100.0, "לדוד הגיע")
+            val newer = save(86_500.0, "מחכים ולדוד")
+            val sameDay = save(86_600.0, "דודים, דוד?")
+            val newest = save(172_900.0, "דוד")
             val expected = listOf(newer, older, newest, sameDay)
             repeat(2) {
-                val found = store.search("שלמה")
+                val found = store.search("לדוד")
                 assertEquals(expected, found.map { it.id })
                 val days = HistoryDays.grouped(found, now = 172_950.0) { 0 }
                 assertEquals(expected, days.flatMap { day -> day.sessions.map { it.id } })
@@ -764,6 +787,28 @@ class TranscriptHistoryTest {
 
             store.deleteAll()
             assertTrue(store.listSummaries().isEmpty())
+        }
+    }
+
+    @Test
+    fun deleteAllRequiresReadableHistoryFolder() {
+        withHistoryDirectory("ozen-history") { dir ->
+            val store = TranscriptHistoryStore(dir)
+            store.deleteAll()
+
+            dir.writeText("blocked")
+            assertTrue(store.listSummaries().isEmpty())
+            assertFailsWith<IOException> { store.deleteAll() }
+            assertEquals("blocked", dir.readText())
+        }
+    }
+
+    @Test
+    fun deleteAllWithAFileInTheParentsPlace() {
+        withHistoryDirectory("ozen-history") { parent ->
+            parent.writeText("blocked")
+            TranscriptHistoryStore(File(parent, "history")).deleteAll()
+            assertEquals("blocked", parent.readText())
         }
     }
 

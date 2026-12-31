@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -45,6 +47,8 @@ class CaptionMarginDeviceTest {
         direction: LayoutDirection,
         scale: Float = 1f,
         moreContrast: Boolean = true,
+        onAskToRepeat: (() -> Unit)? = null,
+        density: Density? = null,
         line: () -> CaptionLine,
     ) {
         val look = CaptionTheme.of(display.theme, systemDark = true, moreContrast = moreContrast)
@@ -52,13 +56,13 @@ class CaptionMarginDeviceTest {
             compose.activity.setContent {
                 CompositionLocalProvider(
                     LocalLayoutDirection provides direction,
-                    LocalDensity provides Density(LocalDensity.current.density, fontScale = scale),
+                    LocalDensity provides (density ?: Density(LocalDensity.current.density, fontScale = scale)),
                 ) {
                     Box(Modifier.size(300.dp).background(look.background).testTag("page").padding(horizontal = 24.dp)) {
                         CaptionLines(
                             { listOf(line()) }, null, null, display, look, rememberLazyListState(),
                             false, FollowMarks(), Modifier, null, onStar = {}, onOpen = { _, _ -> }, onFix = {}, onName = {},
-                            onAskToRepeat = null, onMarkProblem = {},
+                            onAskToRepeat = onAskToRepeat, onMarkProblem = {},
                         )
                     }
                 }
@@ -154,6 +158,73 @@ class CaptionMarginDeviceTest {
         ).forEach {
             val mark = compose.onNodeWithContentDescription(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertTrue("mark $mark should sit beside $name, above $after", mark.left > name.right && mark.bottom < after.top)
+        }
+    }
+
+    @Test
+    fun aTapOnTheQuestionMarkAsksThemToRepeatAndTheMarkTakesNoMoreRoomForIt() {
+        for (speaker in listOf(null, "Sam")) for (size in listOf(20.0, 48.0)) {
+            var asked = 0
+            val line = CaptionLine(UUID.randomUUID(), "Take two pills", true, speaker = speaker, showsSpeaker = speaker != null, unsure = true, rightToLeft = false)
+            val display = DisplayPreferences(fontSize = size)
+            show(display, LayoutDirection.Ltr) { line }
+            val words = compose.onNodeWithText("Take two pills", substring = true, useUnmergedTree = true)
+            val before = words.fetchSemanticsNode().boundsInRoot
+            compose.onNodeWithTag("ask-to-repeat-mark", useUnmergedTree = true).assertDoesNotExist()
+
+            show(display, LayoutDirection.Ltr, onAskToRepeat = { asked += 1 }) { line }
+            assertEquals(before, words.fetchSemanticsNode().boundsInRoot)
+            compose.onNodeWithTag("ask-to-repeat-mark", useUnmergedTree = true).performClick()
+            compose.runOnIdle { assertEquals(1, asked) }
+        }
+    }
+
+    @Test
+    fun oceanFramesEveryLineOfAnEnglishKeywordCaption() =
+        checkKeyword(DisplayPreferences.Theme.Ocean, false, Color(0xFF093C4A), Color(0xFFFFCB66))
+
+    @Test
+    fun paperFramesEveryLineOfAHebrewKeywordCaption() =
+        checkKeyword(DisplayPreferences.Theme.Paper, true, Color(0xFFFFF5AB), Color(0xFF995416))
+
+    private fun checkKeyword(theme: DisplayPreferences.Theme, rtl: Boolean, fill: Color, edge: Color) {
+        val words = if (rtl) "ניפגש ליד הכניסה אחרי שהרכבת האחרונה תגיע" else "Meet me by the entrance after the last train arrives"
+        val line = mutableStateOf(
+            CaptionLine(
+                UUID.randomUUID(), words, isFinal = true, speaker = if (rtl) "טל" else "Sam", showsSpeaker = true,
+                rightToLeft = rtl, languageCode = if (rtl) "he" else "en",
+            ),
+        )
+        val display = DisplayPreferences(theme = theme, fontSize = 24.0, showSpeakerNames = true)
+        val direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+        // A speaker heading holds the bell, leaving the same space for the words before and after marking.
+        show(display, direction, moreContrast = false, density = Density(2f)) { line.value }
+        val caption = compose.onNodeWithText(words, substring = true, useUnmergedTree = true)
+        fun layout(): TextLayoutResult {
+            val results = mutableListOf<TextLayoutResult>()
+            caption.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            return results.single()
+        }
+        val before = layout()
+        assertTrue(before.lineCount > 1)
+        compose.runOnIdle { line.value = line.value.copy(important = true) }
+        val after = layout()
+        assertEquals(before.lineCount, after.lineCount)
+        val page = compose.onNodeWithTag("page")
+        val frame = page.fetchSemanticsNode().boundsInRoot
+        val bounds = caption.fetchSemanticsNode().boundsInRoot
+        val left = (bounds.left - frame.left).toInt()
+        val right = (bounds.right - frame.left).toInt()
+        val pixels = page.captureToImage().toPixelMap()
+        // At two pixels per dp the 6 dp overhang ends with exactly three pixels of inner stroke.
+        val expected = List(7) { fill } + List(3) { edge } + CaptionTheme.of(theme, systemDark = true).background
+        for (row in 0 until after.lineCount) {
+            assertEquals(before.getLineStart(row), after.getLineStart(row))
+            val y = (bounds.top - frame.top + (after.getLineTop(row) + after.getLineBottom(row)) / 2).toInt()
+            val inside = (left until right step 4).map { pixels[it, y] }
+            assertTrue("$theme fill missing behind row $row", inside.count { it == fill } > inside.size / 4)
+            val strip = (2..12).map { offset -> pixels[if (rtl) right + offset else left - 1 - offset, y] }
+            assertEquals("$theme reading edge on row $row", expected, strip)
         }
     }
 

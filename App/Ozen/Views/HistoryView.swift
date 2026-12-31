@@ -108,6 +108,28 @@ struct HistoryView: View {
         }
     }
 
+    /// Its own section, so the saving section's disclosure can't hide it.
+    @ViewBuilder
+    private var expiryFailureSection: some View {
+        if viewModel.historyStore.lastAutomaticExpiryFailed {
+            Section {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tr("המחיקה נכשלה", "Deletion failed"))
+                            .font(.body.weight(.medium))
+                        Text(tr("מה שלא נמחק עדיין שמור בטלפון. אפשר לנסות שוב.", "What wasn’t deleted is still saved on the phone. You can try again."))
+                            .font(.footnote)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .foregroundStyle(.readable(.red))
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
     /// A menu button holds one line, so at the largest text sizes its value
     /// was cut to the first and last letters. There the row opens a page
     /// with the choices and shows the value wrapped under its name, as in
@@ -147,8 +169,10 @@ struct HistoryView: View {
 
     /// Said before Delete all: it takes the conversations the footer promises
     /// to keep, and can't be undone.
-    static func deleteAllMessage() -> String {
-        tr("כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. גם קטעי קול ושורות כתוביות שנשמרו בסימון בעיה יימחקו. אי אפשר לבטל את זה.", "This deletes every saved conversation, including those with a starred line or a name, and the current one. It also deletes sound clips and caption lines from marked problems. This can’t be undone.")
+    static func deleteAllMessage(unreadable: Int = 0) -> String {
+        let message = tr("כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. גם קטעי קול ושורות כתוביות שנשמרו בסימון בעיה יימחקו. אי אפשר לבטל את זה.", "This deletes every saved conversation, including those with a starred line or a name, and the current one. It also deletes sound clips and caption lines from marked problems. This can’t be undone.")
+        guard unreadable > 0 else { return message }
+        return tr("גם שיחות שלא ניתן לקרוא יימחקו, כולל שיחות שנשמרו בגרסה חדשה יותר.", "Unreadable conversations will be deleted, even those saved by a newer version.") + "\n\n" + message
     }
 
     /// Right under the switch, so with the switch off it must not say
@@ -410,6 +434,7 @@ struct HistoryView: View {
                 speakerFilterSection
                 if search.showsAll {
                     historyActions
+                    expiryFailureSection
                     savingSection
                     onThisDaySection
                 }
@@ -482,7 +507,7 @@ struct HistoryView: View {
                 } label: {
                     Label(tr("מחיקת הכול", "Delete all"), systemImage: "trash")
                 }
-                .disabled(!search.showsAll || (sessions.isEmpty && !hasPendingAudioDeletion))
+                .disabled(!search.showsAll || (sessions.isEmpty && unreadable == 0 && !hasPendingAudioDeletion))
             }
         }
         .confirmationDialog(
@@ -531,7 +556,7 @@ struct HistoryView: View {
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
         } message: {
-            Text(HistoryView.deleteAllMessage())
+            Text(HistoryView.deleteAllMessage(unreadable: unreadable))
         }
     }
 

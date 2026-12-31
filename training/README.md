@@ -9,6 +9,7 @@ has the why and the current status.
 | Script | What it does |
 | --- | --- |
 | `download.py` | Fetches the base model, its CTranslate2 copy, the three ivrit.ai training sets, two ivrit.ai test sets and OpenSLR-28's rooms and noises into `hf/` and `rirs/`, about 33 GB. OpenSLR's own site was too slow from a rented machine, so the rooms come from a byte-identical copy on Hugging Face. |
+| `dataset_manifest.py` | Writes `manifest.json`: for every set in `datasets.json`, its revision, clip counts, hours and reasons for exclusions. Checks every readable exam recording against the clips accepted for training. Identical audio file bytes stop the run. Re-encoded copies can go undetected. Commit the file with the model it describes. |
 | `build_exam.py` | Saves the same 16-bit audio for every model in `exam/`. Each of 400 KAN validation clips and 300 FLEURS test sentences gets five versions. One is clean, two use recorded room responses and noise at 15 and 5 dB, one adds household noise at 5 dB and one adds another Hebrew voice at 10 dB. There are also 60 noise-only clips. |
 | `train_encoder.py` | Trains on clean clips or adds room echo and noise, noise alone or another voice. It varies the volume and applies the home server's `speech_gain`. Saves `step-N` folders and stops at `--steps`, `--minutes`, or when a file named `STOP` appears next to `--out`. |
 | `score.sh` | Converts a saved step to CTranslate2 float16 and runs the exam on it. |
@@ -41,6 +42,7 @@ export OZEN_HUB="$PWD/hf" OZEN_RIRS="$PWD/rirs/RIRS_NOISES"
 export HF_HUB_CACHE="$OZEN_HUB" OZEN_DEMAND="$HOME/ozen-accuracy/demand"
 source ./env.sh
 venv/bin/python download.py
+venv/bin/python dataset_manifest.py
 ```
 
 `download.py` leaves three exam inputs for you to supply. Use the Hugging
@@ -90,3 +92,41 @@ venv/bin/python compare.py base.long a1-2000.long
 These scores precede [conversion for iPhone and iPad](../scripts/model-release/).
 The [Android](../docs/android-wer-fleurs.md) and [iPhone](../docs/iphone-wer-fleurs.md)
 caption checks use different audio and scoring.
+
+## The home computer's model
+
+The home computer writes finished lines with ivrit.ai's large-v3, about
+twice the size of Turbo, which these scripts have not trained yet. Two
+ways to, both ending in the same exam:
+
+- **On a home card (11 to 24 GB):** `--lora 32` leaves the model's own
+  weights alone at half size and trains a small add-on beside each of the
+  encoder's layers, which is folded in when it saves. A small batch is
+  made up for with `--accumulate`.
+- **On a rented card (80 GB or more):** the command above with the
+  large-v3 base and nothing else changed trains the encoder itself.
+
+```bash
+venv/bin/hf download ivrit-ai/whisper-large-v3 --cache-dir hf
+home=(hf/models--ivrit-ai--whisper-large-v3/snapshots/*)
+venv/bin/python -u train_encoder.py \
+    --data "hf/datasets--ivrit-ai--crowd-recital-whisper-training/snapshots/*/data/train-*.parquet@3" \
+           "hf/datasets--ivrit-ai--whisper-training/snapshots/*/data/train-*.parquet" \
+           "hf/datasets--ivrit-ai--crowd-transcribe-v5/snapshots/*/data/train-*.parquet" \
+    --base "${home[0]}" \
+    --rirs "$OZEN_RIRS" --out runs/home1 --lora 32 --lr 1e-4 \
+    --batch 4 --accumulate 8 --steps 8000 --save-every 2000 --checkpointing
+EXAM_BEAM=5 ./score.sh runs/home1/step-2000 home1-2000    # the way the server writes finished lines
+```
+
+The batch, the rate and the steps are a first guess: nobody has run this on
+a card yet. If memory runs out, halve `--batch` and double `--accumulate`.
+Stop the home server first, since it keeps about 6.5 GB of the card. Score
+`ivrit-ai/whisper-large-v3-ct2` with the same `EXAM_BEAM=5` for the numbers to beat. A step is
+worth keeping only if it hears better across the room and no worse close
+up. The folder `models/home1-2000-ct2` that `score.sh` leaves is what the home
+server takes as `--final-model`.
+
+`training/venv/bin/python -m unittest training/test_train_encoder.py`,
+from the repo's root, trains a toy model for three steps on the processor, both ways,
+and checks what was saved.

@@ -7,7 +7,7 @@ extension View {
     }
 }
 
-private struct BottomEdge: Equatable {
+nonisolated private struct BottomEdge: Equatable {
     let distance: CGFloat
     let offset: CGFloat
 }
@@ -17,7 +17,7 @@ private struct DistanceFromBottomTracking: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.onScrollGeometryChange(for: BottomEdge.self) { geometry in
+            content.onScrollGeometryChange(for: BottomEdge.self) { @Sendable geometry in
                 BottomEdge(distance: geometry.contentSize.height - geometry.visibleRect.maxY, offset: geometry.contentOffset.y)
             } action: { old, new in
                 action(new.distance, CaptionLayout.movedUp(oldOffset: Double(old.offset), newOffset: Double(new.offset)))

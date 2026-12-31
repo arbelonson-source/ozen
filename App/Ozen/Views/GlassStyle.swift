@@ -13,8 +13,10 @@ enum OzenPalette {
 
     static let sheen = LinearGradient(colors: [teal, sky], startPoint: .topLeading, endPoint: .bottomTrailing)
 
+    // SwiftUI asks for these on its own drawing thread. Without @Sendable the
+    // closure belongs to the main thread, and that stopped the app.
     private static func color(_ light: UInt32, dark: UInt32? = nil) -> Color {
-        Color(uiColor: UIColor { traits in
+        Color(uiColor: UIColor { @Sendable traits in
             let rgb = traits.userInterfaceStyle == .dark ? (dark ?? light) : light
             return UIColor(
                 red: CGFloat((rgb >> 16) & 0xFF) / 255,
@@ -143,6 +145,25 @@ private struct OzenGlassButton: ViewModifier {
     }
 }
 
+private struct OzenGlassFlow: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID
+    var preference = GlassPreference()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), !reduceMotion, !preference.needsSolidBackground {
+            content.glassEffectID(id, in: namespace)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 extension View {
     func ozenGlass(in shape: some Shape, interactive: Bool = false, fallback: Material = .ultraThinMaterial, sheen: LinearGradient? = nil) -> some View {
         modifier(OzenGlassSurface(shape: shape, interactive: interactive, fallback: fallback, sheen: sheen))
@@ -150,6 +171,12 @@ extension View {
 
     func ozenGlassButton(prominent: Bool = false) -> some View {
         modifier(OzenGlassButton(prominent: prominent))
+    }
+
+    /// On iOS 26, glass that comes and goes inside an `OzenGlassGroup` flows
+    /// out of the glass around it and back into it, rather than popping.
+    func ozenGlassFlows(_ id: String, in namespace: Namespace.ID) -> some View {
+        modifier(OzenGlassFlow(id: id, namespace: namespace))
     }
 
     @ViewBuilder

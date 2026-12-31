@@ -32,6 +32,18 @@ struct OneDigitKindTests {
         #expect(!kinds.arabicIndic, "\(text)")
     }
 
+    @Test func arabicInIsraelUsesOneKindOfDigitInASentence() {
+        Localization.$override.withValue(.arabic) {
+            Localization.$localeOverride.withValue(Locale(identifier: "en_IL")) {
+                let cut = ListeningCut.Notice(stoppedAt: 80 * 60, offSeconds: 25 * 60).text(timeZone: TimeZone(identifier: "UTC")!)
+                for text in [cut, HebrewTime.minutesAgo(3), ConversationStats.minutesText(25 * 60)] {
+                    let kinds = digitKinds(text)
+                    #expect(kinds.arabicIndic != kinds.plain, "\(text)")
+                }
+            }
+        }
+    }
+
     @Test func englishSentenceIsUnchanged() {
         let text = Localization.$override.withValue(.english) {
             Localization.$localeOverride.withValue(Locale(identifier: "en_US")) {

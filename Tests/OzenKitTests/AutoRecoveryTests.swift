@@ -217,12 +217,16 @@ struct CaptionPipelineRecoveryTests {
     func recoversFromEngineDropout() async {
         let engine = FakeEngine()
         let pipeline = makeRecoveringPipeline(engine: engine, policy: fast)
+        defer { pipeline.stop() }
+        let retries = ManualTicks()
+        pipeline.retrySleep = { await retries.sleep($0) }
         await pipeline.start(settings: .default)
         #expect(pipeline.phase.isListening)
 
         engine.endStream(throwing: TestError())
-        #expect(await eventually { pipeline.phase.failure != nil })
+        #expect(await eventually { pipeline.phase.failure != nil && retries.sleepers == 1 })
         #expect(pipeline.scheduledRetry?.attempt == 1)
+        retries.releaseOldest()
         #expect(await eventually { pipeline.phase.isListening })
         #expect(pipeline.scheduledRetry == nil)
     }
@@ -367,16 +371,21 @@ struct CaptionPipelineRecoveryTests {
         let engine = FakeEngine()
         let clock = TestClock()
         let pipeline = makeRecoveringPipeline(engine: engine, policy: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: [], healthyListeningSeconds: 60), clock: clock)
+        defer { pipeline.stop() }
+        let retries = ManualTicks()
+        pipeline.retrySleep = { await retries.sleep($0) }
         await pipeline.start(settings: .default)
 
         engine.endStream(throwing: TestError())
-        #expect(await eventually { pipeline.phase.failure != nil })
+        #expect(await eventually { pipeline.phase.failure != nil && retries.sleepers == 1 })
+        retries.releaseOldest()
         #expect(await eventually { pipeline.phase.isListening && pipeline.scheduledRetry == nil })
 
         clock.advance(61)
         engine.endStream(throwing: TestError())
-        #expect(await eventually { pipeline.phase.failure != nil })
+        #expect(await eventually { pipeline.phase.failure != nil && retries.sleepers == 1 })
         #expect(pipeline.scheduledRetry != nil)
+        retries.releaseOldest()
         #expect(await eventually { pipeline.phase.isListening })
     }
 
@@ -386,15 +395,20 @@ struct CaptionPipelineRecoveryTests {
         let pipeline = makeRecoveringPipeline(
             engine: engine, policy: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []), clock: TestClock()
         )
+        defer { pipeline.stop() }
+        let retries = ManualTicks()
+        pipeline.retrySleep = { await retries.sleep($0) }
         await pipeline.start(settings: .default)
         engine.endStream(throwing: TestError())
-        #expect(await eventually { pipeline.phase.failure != nil })
+        #expect(await eventually { pipeline.phase.failure != nil && retries.sleepers == 1 })
+        retries.releaseOldest()
         #expect(await eventually { pipeline.phase.isListening && pipeline.scheduledRetry == nil })
 
         pipeline.stop()
         await pipeline.start(settings: .default)
         engine.endStream(throwing: TestError())
-        #expect(await eventually { pipeline.phase.failure != nil })
+        #expect(await eventually { pipeline.phase.failure != nil && retries.sleepers == 1 })
+        retries.releaseOldest()
         #expect(await eventually { pipeline.phase.isListening })
     }
 
@@ -404,14 +418,19 @@ struct CaptionPipelineRecoveryTests {
         let pipeline = makeRecoveringPipeline(
             engine: engine, policy: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []), clock: TestClock()
         )
+        defer { pipeline.stop() }
+        let retries = ManualTicks()
+        pipeline.retrySleep = { await retries.sleep($0) }
         await pipeline.start(settings: .default)
         engine.endStream(throwing: TestError())
-        #expect(await eventually { pipeline.phase.failure != nil })
+        #expect(await eventually { pipeline.phase.failure != nil && retries.sleepers == 1 })
+        retries.releaseOldest()
         #expect(await eventually { pipeline.phase.isListening && pipeline.scheduledRetry == nil })
 
         await pipeline.restart(settings: .default)
         engine.endStream(throwing: TestError())
-        #expect(await eventually { pipeline.phase.failure != nil })
+        #expect(await eventually { pipeline.phase.failure != nil && retries.sleepers == 1 })
+        retries.releaseOldest()
         #expect(await eventually { pipeline.phase.isListening })
     }
 
@@ -465,10 +484,14 @@ struct CaptionPipelineRecoveryTests {
     func quickRefailExhausts() async {
         let engine = FakeEngine()
         let pipeline = makeRecoveringPipeline(engine: engine, policy: AutoRecoveryPolicy(glitchDelays: [0.01], downloadDelays: [], microphoneTailDelays: []))
+        defer { pipeline.stop() }
+        let retries = ManualTicks()
+        pipeline.retrySleep = { await retries.sleep($0) }
         await pipeline.start(settings: .default)
 
         engine.endStream(throwing: TestError())
-        #expect(await eventually { pipeline.phase.failure != nil })
+        #expect(await eventually { pipeline.phase.failure != nil && retries.sleepers == 1 })
+        retries.releaseOldest()
         #expect(await eventually { pipeline.phase.isListening && pipeline.scheduledRetry == nil })
 
         engine.endStream(throwing: TestError())

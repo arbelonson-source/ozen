@@ -31,6 +31,8 @@ class PhoneSoundTest {
             assertTrue(summary.contains("share the screen"), summary)
             assertTrue(summary.contains("only the sound"), summary)
             assertTrue(summary.contains("until captions stop"), summary)
+            assertTrue(summary.contains("cloud service or home computer"), summary)
+            assertTrue(summary.contains("receives this audio"), summary)
         }
     }
 

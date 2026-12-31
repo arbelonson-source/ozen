@@ -191,12 +191,12 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
 /// for a line equal to it in every field, its letters compared as stored (two
 /// spellings of "é" are equal strings but are written apart) and its numbers
 /// bit for bit (0 and -0 are equal but are written apart); any other line is
-/// encoded afresh. The lines are put into the conversation's own encoding
-/// where its empty list of lines is, so the file holds what encoding the whole
-/// conversation writes. A conversation whose details could hold that empty
-/// list twice is encoded whole, as before.
+/// encoded afresh. Write the metadata first so a file cut off in a line
+/// still has the conversation's ID, start time and title. The array stays
+/// last on every save so adding a line changes only the end of the file.
 final class TranscriptEncodedLines: @unchecked Sendable {
-    private static let emptyLines = Data(#""segments":[]"#.utf8)
+    private static let segmentsField = Data(#","segments":"#.utf8)
+    private static let emptyLines = segmentsField + Data("[]".utf8)
 
     static let keptOutputLimit = 32 * 1024 * 1024
 
@@ -286,14 +286,33 @@ final class TranscriptEncodedLines: @unchecked Sendable {
         }
         conversation = record.id
         lines = next
-        let split = found.upperBound - 1
         var out = Data(capacity: size)
-        out.append(shell[shell.startIndex..<split])
+        out.append(shell[..<found.lowerBound])
+        out.append(shell[found.upperBound..<(shell.endIndex - 1)])
+        out.append(Self.segmentsField)
+        out.append(UInt8(ascii: "["))
         for (index, part) in parts.enumerated() {
             if index > 0 { out.append(UInt8(ascii: ",")) }
             out.append(part)
         }
-        out.append(shell[split..<shell.endIndex])
+        out.append(contentsOf: "]}".utf8)
+        return out
+    }
+
+    /// Edits keep fields written by newer versions, including any inside a line.
+    static func encodeEdited(_ object: [String: Any]) throws -> Data {
+        guard object.count > 1, let segments = object["segments"] as? [Any] else {
+            return try JSONSerialization.data(withJSONObject: object, options: .sortedKeys)
+        }
+        var metadata = object
+        metadata.removeValue(forKey: "segments")
+        var out = try JSONSerialization.data(withJSONObject: metadata, options: .sortedKeys)
+        let rows = try JSONSerialization.data(withJSONObject: segments, options: .sortedKeys)
+        out.reserveCapacity(out.count + segmentsField.count + rows.count)
+        out.removeLast()
+        out.append(segmentsField)
+        out.append(rows)
+        out.append(UInt8(ascii: "}"))
         return out
     }
 

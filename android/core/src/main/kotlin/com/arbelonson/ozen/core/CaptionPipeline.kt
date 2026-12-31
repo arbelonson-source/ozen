@@ -1066,9 +1066,19 @@ class CaptionPipeline(
     private var startAfterTranscription: AppSettings? = null
     private var restartAfterRecording: AppSettings? = null
 
-    /** The person said this session's model may download over cellular. */
-    var cellularDownloadApproved = false
-        private set
+    private class CellularApproval(settings: AppSettings?) {
+        private val file = settings?.phoneModel?.file
+
+        fun matches(settings: AppSettings): Boolean =
+            settings.engine == TranscriptionEngineKind.WhisperKit && settings.phoneModel.file == file
+    }
+
+    private var cellularApproval: CellularApproval? = null
+    val cellularDownloadApproved: Boolean get() = cellularApproval != null
+
+    private fun allowsCellularDownload(settings: AppSettings): Boolean =
+        settings.allowCellularModelDownload || cellularApproval?.matches(settings) == true
+
     private var lastNetwork: NetworkConditions? = null
     private var networkRetryTask: Job? = null
     private var microphoneRetryTask: Job? = null
@@ -1177,6 +1187,8 @@ class CaptionPipeline(
         pendingReplayDedupe = emptyList()
         pendingReplayedLines = emptySet()
         homeSilentUntil.clear()
+        // A temporary recognizer keeps the original choice of model.
+        if (!nextStartCoversCloud && cellularApproval?.matches(settings) == false) cellularApproval = null
         val starting = settings.copy()
         settingsInUse = starting
         applySpeakerProfiles(savedProfiles ?: starting.speakerProfiles)
@@ -1247,7 +1259,7 @@ class CaptionPipeline(
         downloadEstimator.reset()
         downloadQuiet?.cancel()
         downloadSecondsRemaining = null
-        var allowCellular = settings.allowCellularModelDownload || cellularDownloadApproved
+        var allowCellular = allowsCellularDownload(settings)
         val megabytes = engine.pendingDownloadMegabytes()
         if (megabytes != null) {
             if (runID != run) return
@@ -1281,7 +1293,7 @@ class CaptionPipeline(
             // The switch may have been turned off during the file and free-space
             // checks above, which a start covering the chosen model (Base)
             // doesn't refresh its settings for: asked again, as it is now.
-            allowCellular = (settingsInUse?.allowCellularModelDownload ?: allowCellular) || cellularDownloadApproved
+            allowCellular = allowsCellularDownload(settingsInUse ?: settings)
             if (refuseDownload(megabytes, allowCellular)) return
             if (builtInCoversFirstDownload && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit &&
                 coverDownloadWithBuiltIn(settings, run)
@@ -1292,12 +1304,12 @@ class CaptionPipeline(
             // download goes on as without a cover, on the permission and
             // connection as they are after the wait, not as they were.
             if (builtInCoversFirstDownload && settings.engine == TranscriptionEngineKind.WhisperKit && !isCoveringForCloud) {
-                allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
+                allowCellular = allowsCellularDownload(settingsInUse ?: settings)
                 if (refuseDownload(megabytes, allowCellular)) return
             }
             if (starterCoversFirstDownload && !starterGivenUp && !isCoveringForCloud && settings.engine == TranscriptionEngineKind.WhisperKit) {
                 if (coverDownloadWithStarter(settings, megabytes, neededMegabytes, run)) return
-                allowCellular = (settingsInUse?.allowCellularModelDownload ?: settings.allowCellularModelDownload) || cellularDownloadApproved
+                allowCellular = allowsCellularDownload(settingsInUse ?: settings)
                 if (refuseDownload(megabytes, allowCellular)) return
             }
         }
@@ -1365,7 +1377,7 @@ class CaptionPipeline(
             if (why.kind == EngineUnavailability.Kind.ModelDownloadFailed) {
                 val pending = engine.pendingDownloadMegabytes()
                 if (runID != run) return abandon(earlyFan)
-                val allowCellularNow = (settingsInUse?.allowCellularModelDownload ?: allowCellular) || cellularDownloadApproved
+                val allowCellularNow = allowsCellularDownload(settingsInUse ?: settings)
                 if (pending != null &&
                     ModelDownloadGate.decide(network?.current, allowCellularNow) == ModelDownloadGate.Decision.WaitForWiFi
                 ) {
@@ -1380,6 +1392,7 @@ class CaptionPipeline(
             fail(PipelineFailure.Kind.EngineUnavailable, why.detail, why)
             return
         }
+        if (cellularApproval?.matches(settings) == true) cellularApproval = null
         val sentVocabulary = settingsInUse?.vocabulary ?: settings.vocabulary
         engine.setVocabulary(primedVocabulary(sentVocabulary))
         if (runID != run) return abandon(earlyFan)
@@ -1468,7 +1481,7 @@ class CaptionPipeline(
         (engine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0 || visibility.hiddenReplay.hasProtectedAudio
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.taggedOutputs[1]
-        val soundObservations = soundDetector?.observations(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
+        val soundObservations = soundDetector?.readings(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
 
         if (!awaitsConnection) publishListening()
 
@@ -1479,9 +1492,7 @@ class CaptionPipeline(
         if (soundObservations != null) {
             statsData.soundDetectionRunning = true
             soundTask = scope.launch {
-                soundObservations.takeWhile { runID == run }.collect { observation ->
-                    handleSoundObservation(observation)
-                }
+                soundObservations.takeWhile { runID == run }.collect { handleSoundReading(it) }
                 // The classifier's flow can end on its own (the request
                 // failed); captions carry on, but diagnostics should say
                 // sound alerts are off rather than let them look armed.
@@ -1558,6 +1569,7 @@ class CaptionPipeline(
     }
 
     fun stop() {
+        cellularApproval = null
         stopCount += 1
         forgetCloudWaitRestart()
         soundsOnlyAskedDuringCall = false
@@ -1851,6 +1863,7 @@ class CaptionPipeline(
      */
     fun settingsChangedWhilePaused() {
         if (phase != PipelinePhase.Paused) return
+        cellularApproval = null
         restartCount += 1
         restartAfterRecording = null
         if (settingsAfterVoiceSample == null) retryAfterRecording = null
@@ -2201,23 +2214,35 @@ class CaptionPipeline(
 
     private var readingSoundAlerts: List<SoundAlert> = emptyList()
 
-    private fun handleSoundObservation(observation: SoundObservation) {
+    private fun handleSoundReading(reading: List<SoundObservation>) {
+        val alerts = reading.mapNotNullTo(ArrayList(), ::evaluateSound)
+        // Only an independently confirmed siren can take a siren's place.
+        // Leave a simultaneous smoke alarm or other sound in its own slot.
+        val air = alerts.indexOfFirst { it.event.identifier == "civil_defense_siren" }
+        if (air > 0) {
+            val ordinary = alerts.indexOfFirst { SoundEventCatalog.alertKey(it.event) == "siren" }
+            if (ordinary in 0 until air) java.util.Collections.swap(alerts, ordinary, air)
+        }
+        alerts.forEach(::presentSound)
+    }
+
+    private fun evaluateSound(observation: SoundObservation): SoundAlert? {
         // Judged by when the classifier produced the reading, not when it
         // got here, and dropped before the policy, so the phone's own buzz
         // doesn't start a cooldown that would hide a real ring right after.
         if (observation.timestamp >= soundsIgnoredFrom && observation.timestamp < soundsIgnoredUntil &&
             SoundEventCatalog.vibrationLookalikes.contains(observation.identifier)
         ) {
-            return
+            return null
         }
         soundNearMisses.record(observation, soundPolicy.requiredConfidence(observation.identifier))
-        val alert = soundPolicy.evaluate(observation) ?: return
+        return soundPolicy.evaluate(observation)
+    }
+
+    private fun presentSound(alert: SoundAlert) {
         soundAlerts = soundAlerts + alert
-        // A reading comes most important first, then surest: a later label
-        // of it as urgent as one already taken is still the less likely
-        // one, but only when it can be the same sound; another sound is its
-        // own alert, announced without taking the screen from the one
-        // above it.
+        // Announce only the preferred label for one sound. A different
+        // sound still gets its own cue without displacing the banner.
         if (readingSoundAlerts.firstOrNull()?.timestamp != alert.timestamp) readingSoundAlerts = emptyList()
         val weakerInSameReading = readingSoundAlerts.any {
             it.event.importance >= alert.event.importance &&
@@ -2563,8 +2588,6 @@ class CaptionPipeline(
             if (isListeningForSoundsOnly) {
                 meanwhileRunningSince = now()
                 onPhaseChange?.invoke(phase)
-            } else {
-                restartMeanwhileSounds(current.reason)
             }
         }
     }
@@ -2994,6 +3017,7 @@ class CaptionPipeline(
             restart(restartWith(), latest = restartWith)
             return
         }
+        cellularApproval = null
         coveredSettings?.whisperModelVariant = variant
         coveredSettings?.phoneModelFile = file
         if (isCoveringForCloud && phase !is PipelinePhase.Failed) return
@@ -3176,7 +3200,10 @@ class CaptionPipeline(
      */
     fun commitStaleSegments(now: Double? = null) {
         val timestamp = now ?: this.now()
-        val committed = stabilizer.commitStale(timestamp)
+        // Give a slow pass one extra interval without moving a hidden voice's deadline.
+        val awaitingDecode = stabilizer.hasOpenLine && !visibility.pending && phase.isListening &&
+            currentEngine?.let { it.hasUndecodedSpeech || it.finalsYielded > finalsHandled } == true
+        val committed = stabilizer.commitStale(timestamp, awaitingDecode)
         for (segment in committed) {
             acceptLine(segment)
         }
@@ -4194,7 +4221,10 @@ class CaptionPipeline(
             // line only; the stabilizer's copy, committed after a pause,
             // has none or the one from before, and put that one back.
             val speaker = utteranceClusterAssignments[segment.id] ?: segments[index].speakerClusterID ?: segment.speakerClusterID
-            setSegment(index, if (speaker == segment.speakerClusterID) segment else segment.copy(speakerClusterID = speaker))
+            val merged = if (speaker == segment.speakerClusterID) segment else segment.copy(speakerClusterID = speaker)
+            // Every write draws the caption list again, and a line being
+            // written is read again several times a second.
+            if (!segments[index].readsTheSame(merged)) setSegment(index, merged)
         } else {
             shownLines = shownLines.adding(segment)
         }
@@ -4566,7 +4596,9 @@ class CaptionPipeline(
                 if (retryAfterRecording == null) retryAfterRecording = HeldRetry(null)
                 return
             }
-            logEvent(PipelineEvent.Kind.Note("cloud unavailable, the phone's own model took over"))
+            val source = if (settingsInUse?.engine == TranscriptionEngineKind.HomeServer) "home computer" else "cloud"
+            val destination = if (onPhone.engine == TranscriptionEngineKind.HomeServer) "the home computer" else "the phone's own model"
+            logEvent(PipelineEvent.Kind.Note("$source unavailable, trying $destination"))
             prepareReplay()
             nextStartCoversCloud = true
             val homeCoversCloud = isCoveringForCloud && coveredSettings?.engine == TranscriptionEngineKind.Cloud &&
@@ -5030,9 +5062,9 @@ class CaptionPipeline(
                 return false
             }
         }
-        val starterNeeds = probe.pendingInstallMegabytes() ?: 0
+        val starterNeeds = probe.pendingInstallMegabytes()
         if (runID != run) return true
-        val noRoomForBoth = storageShortfall(starterNeeds + chosenNeedsMegabytes) != null
+        val noRoomForBoth = storageShortfall((starterNeeds ?: 0) + chosenNeedsMegabytes) != null
         if (runID != run) return true
         if (noRoomForBoth) {
             logEvent(PipelineEvent.Kind.Note("no room for both Base and the chosen model, the chosen model downloads first"))
@@ -5042,6 +5074,7 @@ class CaptionPipeline(
         // Base gets ready also reaches the fallback to the chosen model.
         val latest = (settingsInUse ?: settings).copy()
         val starter = StarterModel.settingsFor(latest) ?: return false
+        if (starterNeeds != null && !latest.allowCellularModelDownload && cellularApproval?.matches(latest) == true) return false
         logEvent(PipelineEvent.Kind.Note("the Base starter model captions while the chosen model downloads"))
         tearDownSession()
         coverRestartPending = true
@@ -5060,7 +5093,7 @@ class CaptionPipeline(
         if (failure != null) {
             logEvent(PipelineEvent.Kind.Note("the Base starter model didn't get ready, the chosen model downloads first: ${failure.reason.detail}"))
             cancelScheduledRetry()
-            val canDownload = ModelDownloadGate.decide(network?.current, latest.allowCellularModelDownload || cellularDownloadApproved) == ModelDownloadGate.Decision.Proceed
+            val canDownload = ModelDownloadGate.decide(network?.current, allowsCellularDownload(latest)) == ModelDownloadGate.Decision.Proceed
             val connectionBack = connectionBackDuringStarter
             connectionBackDuringStarter = false
             // Only a download refused or stopped for want of a connection
@@ -5126,7 +5159,7 @@ class CaptionPipeline(
         val chosen = coveredSettings?.copy() ?: return
         if (!isCoveringForCloud || coverReason != EngineUnavailability.Kind.WaitingForWiFi || phase == PipelinePhase.Idle) return
         if (waitingModelJob != null || waitingModelReady || isPreparingEngine || isTranscribingRecording || starterStarting > 0) return
-        val allowCellular = chosen.allowCellularModelDownload || cellularDownloadApproved
+        val allowCellular = allowsCellularDownload(chosen)
         if (ModelDownloadGate.decide(conditions ?: network?.current, allowCellular) != ModelDownloadGate.Decision.Proceed) return
         val held = waitingModelHeldUntil
         if (held != null) {
@@ -5212,7 +5245,7 @@ class CaptionPipeline(
 
     private fun liveCellularPermission(fallback: Boolean): Boolean {
         val covered = coveredSettings ?: return fallback
-        return covered.allowCellularModelDownload || cellularDownloadApproved
+        return allowsCellularDownload(covered)
     }
 
     private suspend fun waitingModelPrepared(availability: EngineAvailability, engine: TranscriptionEngine, key: String) {
@@ -5233,6 +5266,7 @@ class CaptionPipeline(
             if (!waitingModelLacksRoom) retryWaitingModelLater()
             return
         }
+        cellularApproval = null
         // A recording being transcribed loads a model of its own and waited
         // for this load to end, so that two are never in memory at once:
         // kept, this one stayed loaded beside it. It loads again, from the
@@ -5323,9 +5357,15 @@ class CaptionPipeline(
         waitingModelGettingReady = false
     }
 
-    /** "Download now anyway": this session's model may use cellular data. */
+    private val downloadingSettings: AppSettings?
+        get() = if (starterCover && starterStarting > 0 && waitingModelJob == null) settingsInUse else coveredSettings ?: settingsInUse
+
     suspend fun approveCellularDownload() {
-        cellularDownloadApproved = true
+        val covering = phase != PipelinePhase.Idle && isCoveringForCloud &&
+            coverReason == EngineUnavailability.Kind.WaitingForWiFi && !waitingModelReady
+        // A late tap can close the dialog, but cannot authorize a future download.
+        if (!isWaitingForWiFi && !covering && cellularApproval != null) return
+        cellularApproval = CellularApproval(downloadingSettings.takeIf { isWaitingForWiFi || covering })
         getWaitingModelReadyIfAllowed()
         if (!isWaitingForWiFi) return
         retry()
@@ -5333,12 +5373,13 @@ class CaptionPipeline(
 
     /** The Settings switch for downloading over cellular changed. */
     suspend fun setAllowCellularModelDownload(allowed: Boolean) {
+        if (!allowed) cellularApproval = null
         settingsInUse?.allowCellularModelDownload = allowed
         coveredSettings?.allowCellularModelDownload = allowed
         // A model already downloading (behind the built-in recognition, or
         // for a start) took the earlier answer with it, and kept using the
         // phone plan after cellular downloads were turned off.
-        preparing?.engine?.setCellularDownloadAllowed(allowed || cellularDownloadApproved)
+        preparing?.engine?.setCellularDownloadAllowed(allowed)
         getWaitingModelReadyIfAllowed()
         if (!allowed || !isWaitingForWiFi) return
         retry()
@@ -5493,7 +5534,7 @@ class CaptionPipeline(
         get() = settingUpWait || retryTask?.isActive == true || homeServerRecheck?.isActive == true || cloudRecheck?.isActive == true
 
     private val allowsCellularDownload: Boolean
-        get() = (settingsInUse?.allowCellularModelDownload ?: false) || cellularDownloadApproved
+        get() = downloadingSettings?.let { allowsCellularDownload(it) } == true
 
     private fun startNetworkRetry() {
         networkRetryTask = scope.launch {
@@ -5693,7 +5734,7 @@ class CaptionPipeline(
         stopListeningForSounds()
         if (failure.kind != PipelineFailure.Kind.EngineUnavailable || systemInterrupted || isRecordingVoice) return
         if (soundDetector == null || !soundPolicy.preferences.isEnabled) return
-        val source = startCaptureOrNull() ?: return
+        val source = startCaptureOrNull() ?: return restartMeanwhileSounds(failure)
         soundsOnlyStoppedByItself = false
         beginSoundsOnly(source)
     }
@@ -5835,11 +5876,9 @@ class CaptionPipeline(
         fanOut = fan
         isListeningForSoundsOnly = true
         statsData.soundDetectionRunning = true
-        val observations = detector.observations(whileSoundAlertsAreOn(fan.outputs[0]), soundAvailabilityReporter())
+        val readings = detector.readings(whileSoundAlertsAreOn(fan.outputs[0]), soundAvailabilityReporter())
         soundTask = scope.launch {
-            observations.takeWhile { runID == run }.collect { observation ->
-                handleSoundObservation(observation)
-            }
+            readings.takeWhile { runID == run }.collect { handleSoundReading(it) }
             // Stopped on purpose, the stop already said so; a task stopped
             // for a voice sample woke late enough to call the next one's
             // sounds off.

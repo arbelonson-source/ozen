@@ -17,6 +17,8 @@ struct CaptionRow: View {
     var marksUncertainWords = false
     /// The spoken language's code, for a line with no letters of its own.
     let languageCode: String
+    /// Tapping the question mark; nil where the phone can't say it aloud.
+    var onAskToRepeat: (() -> Void)?
     @Environment(\.openURL) private var openURL
     @ScaledMetric(relativeTo: .subheadline) private var nameSize: Double = 16
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -26,6 +28,8 @@ struct CaptionRow: View {
     // and pending stroke on the same axis inside the leading margin.
     private static let margin: CGFloat = 16
     private static let dot: CGFloat = 10
+    /// The question mark is 14 to 24 points; a finger gets 44.
+    private static let markReach: CGFloat = 15
 
     private var heading: String? { showsSpeakerLabel ? speakerName : nil }
 
@@ -50,9 +54,25 @@ struct CaptionRow: View {
                 .foregroundStyle(theme.text)
         }
         if isUncertain {
-            Image(systemName: "questionmark.circle")
-                .foregroundStyle(theme.pendingText)
+            // One tap where the doubt is: the hold menu has the same request,
+            // but a shaky hand misses it and nothing on screen tells of it.
+            if let onAskToRepeat {
+                Button(action: onAskToRepeat) {
+                    uncertainMark
+                        .padding(Self.markReach)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(-Self.markReach)
+            } else {
+                uncertainMark
+            }
         }
+    }
+
+    private var uncertainMark: some View {
+        Image(systemName: "questionmark.circle")
+            .foregroundStyle(theme.pendingText)
     }
 
     private func speakerHeading(_ name: String) -> some View {
@@ -95,8 +115,14 @@ struct CaptionRow: View {
         .fixedSize(horizontal: false, vertical: true)
         .background {
             if isKeywordHit {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(rgb: CaptionColors.highlightField(onDark: theme.colorScheme == .dark)))
+                let field = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                field
+                    .fill(theme.keyword?.field ?? Color(rgb: CaptionColors.highlightField(onDark: theme.colorScheme == .dark)))
+                    .overlay {
+                        if let keyword = theme.keyword {
+                            field.strokeBorder(keyword.edge, lineWidth: 1.5)
+                        }
+                    }
                     .padding(.horizontal, -6)
                     .padding(.vertical, -3)
             }
@@ -250,6 +276,7 @@ struct NameSpeakerSheet: View {
                         // A filled field is read as its value alone, with no name.
                         .accessibilityLabel(tr("שם", "Name"))
                         .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
                         .focused($typing)
                         .submitLabel(.done)
                         .onSubmit { if canSave { askOrSave() } }
