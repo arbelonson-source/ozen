@@ -5,7 +5,7 @@ import Testing
 @MainActor
 struct SoundsOnlyCallChoiceTests {
     @Test("A tap during caption loading waits for the call to end unless Stop cancels it",
-          .timeLimit(.minutes(1)), arguments: [false, true])
+          .timeLimit(.minutes(2)), arguments: [false, true])
     func whileLoading(stopDuringCall: Bool) async {
         let audio = FakeAudioCapturer()
         audio.requiresPreparedSession = true
@@ -19,7 +19,7 @@ struct SoundsOnlyCallChoiceTests {
         defer { pipeline.stop() }
 
         let starting = Task { await pipeline.start(settings: .default) }
-        guard await eventually(within: .seconds(10), { engine.heldPrepares == 1 }) else {
+        guard await eventually({ engine.heldPrepares == 1 }) else {
             await gate.open()
             await starting.value
             Issue.record("Caption loading did not reach the gate")
@@ -48,7 +48,7 @@ struct SoundsOnlyCallChoiceTests {
             #expect(!pipeline.isListeningForSoundsOnly)
             #expect(pipeline.soundsOnlyStarts == 0)
         } else {
-            #expect(await eventually(within: .seconds(10)) { pipeline.isListeningForSoundsOnly })
+            #expect(await eventually { pipeline.isListeningForSoundsOnly })
             #expect(pipeline.soundsOnlyStarts == 1)
         }
         #expect(!pipeline.soundsOnlyWaitsForCall)

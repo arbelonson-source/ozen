@@ -30,8 +30,9 @@ Ozen never installs Asterisk or asks for an administrator password. Use a dedica
 7. What happens if the computer is off? Can we avoid forwarding back to the mobile?
 8. Is there a time limit for calls or a limit on silence?
 9. Can you provide G.711 with 20 ms packets and encryption for both sign-in and sound?
-10. Can you block all outgoing calls, including premium and international calls, and set a spending cap?
-11. What does each incoming or forwarded minute cost? Can we try the service for a month?
+10. Do you support G.722 (HD voice)? Will calls forwarded from a mobile phone also reach us in G.722?
+11. Can you block all outgoing calls, including premium and international calls, and set a spending cap?
+12. What does each incoming or forwarded minute cost? Can we try the service for a month?
 
 ## התקנה במחשב הביתי
 
@@ -52,8 +53,9 @@ Ozen never installs Asterisk or asks for an administrator password. Use a dedica
 7. מה קורה כשהמחשב כבוי? אפשר לוודא שהשיחה לא תופנה בחזרה לנייד?
 8. האם שיחה מתנתקת אחרי זמן מסוים או אחרי פרק זמן של שקט?
 9. האם יש תמיכה בקידוד G.711 במקטעים של 20 אלפיות השנייה ובהצפנה גם של ההתחברות וגם של הקול?
-10. אפשר לחסום את כל השיחות היוצאות, כולל שיחות לחו״ל ולמספרים בתעריף מיוחד, ולהגדיר תקרת הוצאה?
-11. כמה עולה דקה של שיחה נכנסת או מופנית? אפשר לנסות את השירות לחודש?
+10. האם יש תמיכה ב־G.722 (קול באיכות HD)? האם גם שיחות שמופנות מטלפון נייד יגיעו אלינו ב־G.722?
+11. אפשר לחסום את כל השיחות היוצאות, כולל שיחות לחו״ל ולמספרים בתעריף מיוחד, ולהגדיר תקרת הוצאה?
+12. כמה עולה דקה של שיחה נכנסת או מופנית? אפשר לנסות את השירות לחודש?
 
 ## What crosses each connection
 
@@ -67,6 +69,17 @@ Asterisk is a separate [GPLv2 program](https://github.com/asterisk/asterisk/blob
 - Asterisk warnings and errors go to `~/.ozen-calls/asterisk.log` with one backup, up to 64 KiB each. Ozen filters out password and authorization lines and masks the configured password and call token. Keep these files private because diagnostics can contain phone numbers and server names. Sign-in detection depends on Asterisk 20.6's diagnostic messages. Only a fatal 401 or 403 following an authenticated registration counts. Two such refusals leave a time marker and pause sign-in for an hour. Other failures retry with increasing delays in the bridge and home service. A missed OPTIONS reply does not override registration. A live call defers restarts even if registration fails.
 - The module list excludes Dial, call origination, transfers, the manager and HTTP access. The only SIP listener binds to the selected private interface. There are no router port mappings to configure. Qualify and keepalive run every 20 seconds. Symmetric RTP follows the media source. IP checks and a router cannot authenticate forged UDP packets. Use TLS 1.2 with server verification against the system certificate store. On Ubuntu 24.04, tracing bind calls also showed two wildcard UDP sockets opened by PJPROJECT's DNS resolver, one per address family. These are DNS client sockets inside Asterisk. They are separate from the SIP listener. Keep the host firewall enabled. On TLS the bridge offers SDES-SRTP and permits plain audio unless `srtp=True` makes encryption mandatory. Plain UDP is for isolated tests. Neither protects the ordinary telephone network end to end. Have the provider block outbound use even if someone obtains the login.
 
+### Why the phone line still uses 8 kHz
+
+G.722 can carry a wider range of speech than G.711. Ask about it even for forwarded calls. The company and every network on the way must preserve that sound. The phone and caption server exchange 16 kHz audio. Converting an 8 kHz call to 16 kHz cannot restore lost detail.
+
+The [AudioSocket protocol](https://docs.asterisk.org/Configuration/Channel-Drivers/AudioSocket/) assigns type `0x12` to 16 kHz. Asterisk added these sample rates in [20.17](https://github.com/asterisk/asterisk/blob/20.17.0/ChangeLogs/ChangeLog-20.17.0.md), [21.12](https://github.com/asterisk/asterisk/blob/21.12.0/ChangeLogs/ChangeLog-21.12.0.md), [22.7](https://github.com/asterisk/asterisk/blob/22.7.0/ChangeLogs/ChangeLog-22.7.0.md) and [23.1](https://github.com/asterisk/asterisk/blob/23.1.0/ChangeLogs/ChangeLog-23.1.0.md). [Ubuntu 24.04](https://packages.ubuntu.com/noble/asterisk) ships 20.6. [Fedora 43 and 44](https://packages.fedoraproject.org/pkgs/asterisk/asterisk/) ship 18.26. Even on newer packages such as Fedora 45 or a recent Arch build, the [AudioSocket application](https://github.com/asterisk/asterisk/blob/24/apps/app_audiosocket.c) sets both directions to 8 kHz (`ast_format_slin`).
+
+The separate [channel driver](https://github.com/asterisk/asterisk/blob/22/channels/chan_audiosocket.c) can request `c(slin16)` on newer builds. Connecting it to a fixed loopback address through Dial would require loading a dialing application that this incoming-only instance deliberately excludes. [EAGI](https://github.com/asterisk/asterisk/blob/22/res/res_agi.c) supplies only incoming audio on a local file descriptor and cannot run over FastAGI. [External media](https://docs.asterisk.org/Development/Reference-Information/Asterisk-Framework-and-API-Examples/External-Media-and-ARI/) would add a call control interface. None provides a simple two-way upgrade across these systems while keeping the current limits. Status shows the rate at the bridge, regardless of the codec offered by the company.
+
 ## Reproducing the checks
+
+For the whole path, run `bash scripts/joined-call-proof.sh` on `builder-48gb` only. It needs Docker, the cached small speech model and a free private subnet at 172.29.95.0/24. The image build downloads Ubuntu packages and Python dependencies. The call itself stays inside the internal Docker network. A simulated company signs in the real line over TLS, and a local HTTP/2 service accepts the push. The scripted phone connects after the push. The proof adjusts the volume of two Hebrew clips, compares speech in both directions over G.711 µ-law and replays what the phone heard to the server for captions. It measures time to push, ringing and first sound above the silence threshold. It also checks hidden numbers, overlapping and consecutive calls, timeouts, cancellation, restarts and a 20-second loss of the company connection. The script removes its container, network and image on exit.
+
 
 Run `python3 -m unittest test_phone_line` in `server` with Python 3.11 or newer. The tests use fake loopback connections. Run `bash scripts/phone-line-proof.sh` separately on a Linux Docker host with free private subnets 172.29.91.0/24 and 172.29.92.0/24. Allow about 50 minutes. For just the review checks and variation matrix run `bash scripts/phone-line-proof.sh regressions`. This includes a local certificate, an incorrect hostname, encrypted speech, simulated outages, a company ignoring the codec answer, a tone test and an abrupt Ozen exit. The speech checks measure signal similarity. They do not measure caption accuracy. The build downloads official images and Ubuntu packages. The test networks are internal, with no published ports. Only the simulated provider can originate calls. The proof uses an existing Hebrew sample, disposable credentials and a simulated phone. The review cases and corrected controls are printed separately. A passing lab call does not guarantee that a particular provider will work.

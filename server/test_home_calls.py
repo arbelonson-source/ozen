@@ -227,13 +227,16 @@ class Home(test_calls.RealCase, test_call_push.PushService):
                     break
         self.assertTrue(report["line"])
         self.assertEqual(report["phones"], 1)
+        self.assertIn("8 kHz", report["message"])
         self.assertGreater(report["checked"], 0)
         await until(lambda: "1 phone" in page.read_text())
         self.assertEqual(page.read_text().count("1 phone"), 1)
+        self.assertIn("8 kHz", page.read_text())
         import home_calls
         with patch("builtins.print") as display:
             home_calls.show()
             display.assert_called_once_with(home_calls.summary(report))
+            self.assertIn("8 kHz", display.call_args.args[0])
         await phone.close()
         await until(lambda: not self.hub.phones)
         await self.ring()
@@ -394,6 +397,14 @@ class Home(test_calls.RealCase, test_call_push.PushService):
         else:
             await until(lambda: not self.connections.empty())
             self.assertEqual(line.quiet_seconds(), 0)
+
+    async def test_codec_problem_visible_when_signed_in(self):
+        import home_calls
+        status = dict(line=True, push=True, phones=1, checked=time.time(), message=phone_line.CODEC)
+        self.private_file("status.json", json.dumps(status))
+        with patch("builtins.print") as display:
+            home_calls.show()
+            display.assert_any_call(phone_line.CODEC)
 
     async def test_installation_and_call_problems(self):
         import home_calls

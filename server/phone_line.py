@@ -602,7 +602,7 @@ class PhoneLine:
         delay = 1
         try:
             while self.process.returncode is None:
-                await asyncio.sleep(0.5 if not self.valid_until else 3)
+                await asyncio.sleep(3 if self.login.is_set() and self.valid_until else 0.5)
                 try:
                     state = await self.cli("pjsip show registrations")
                 except (OSError, asyncio.TimeoutError):

@@ -4,7 +4,7 @@
 
 The aim is simple. People call the usual number. The iPhone rings, the person answers as usual and large captions appear. The family’s home computer needs power and internet all the time. If it goes offline, callers may get voicemail or a busy tone.
 
-**For now, leave forwarding off.** Only local test calls have been tried. The line needs a direct connection to one server. A home router can block the sound. The login uses a secure connection, but the telephone audio is unencrypted. Do not use it for private calls or open ports on the router.
+**For now, leave forwarding off.** Only local test calls have been tried. The line needs a direct connection to one server. A home router can block the sound. The login uses a secure connection, but the telephone audio may be unencrypted. Do not use it for private calls or open ports on the router.
 
 The caller’s number passes through Apple’s push service so the iPhone can show who is calling.
 
@@ -32,7 +32,7 @@ After a successful check, start Ozen again. For a Linux service, run `systemctl 
 venv/bin/python home_calls.py status
 ```
 
-Look for a recent check and a signed-in line. Push can stay unavailable until steps 2 and 3. After pairing, look for a reachable push service and at least one registered phone. The count is for phones that asked to be woken, including ones that may be offline. Reload the pairing page for the same summary. Checks repeat every three minutes. An old check means you should check the computer’s power, connection and Ozen service.
+Look for a recent check and a signed-in line. “8 kHz” is the sound rate Ozen uses for the phone line, even if the company offers HD voice. Push can stay unavailable until steps 2 and 3. After pairing, look for a reachable push service and at least one registered phone. The count is for phones that asked to be woken, including ones that may be offline. Reload the pairing page for the same summary. Checks repeat every three minutes. An old check means you should check the computer’s power, connection and Ozen service.
 
 The password is saved as plain text in `~/.ozen-calls/line.json`, readable only by this computer account. Keep it out of backups shared with others. To stop signing in, stop Ozen, move that file out of the folder to a private place and restart Ozen. To stop all calls, start Ozen with `--no-calls`.
 

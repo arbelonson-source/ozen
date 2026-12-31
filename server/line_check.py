@@ -2,6 +2,10 @@ import asyncio
 import time
 
 
+BRIDGE_AUDIO = "8 kHz audio"
+READY = f"The line is signed in ({BRIDGE_AUDIO}) and Apple is reachable."
+
+
 class LineCheck:
     def __init__(self, line, push):
         self.line = line
@@ -22,7 +26,7 @@ class LineCheck:
         if problem:
             messages.append(problem)
         self.status = {"line": signed_in, "push": not problem,
-                       "message": " ".join(messages) or "The line is signed in and Apple is reachable.",
+                       "message": " ".join(messages) or READY,
                        "checked": int(time.time())}
         return self.status
 

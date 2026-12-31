@@ -16,7 +16,7 @@ import time
 import warnings
 
 import link_status
-from line_check import LineCheck
+from line_check import BRIDGE_AUDIO, READY, LineCheck
 
 log = logging.getLogger("ozen")
 PRIVATE = "Use the account that runs Ozen. Keep the calls folder private (700) and its files private (600)."
@@ -131,7 +131,7 @@ async def setup():
 
 
 def summary(status):
-    line = "signed in" if status["line"] else "not signed in"
+    line = f"signed in ({BRIDGE_AUDIO})" if status["line"] else "not signed in"
     push = "reachable" if status["push"] else "unavailable"
     count = status["phones"]
     when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(status["checked"]))
@@ -148,7 +148,7 @@ def show():
         print(summary(status))
         if time.time() - status["checked"] > 360:
             print("This check is old. Make sure Ozen is running.")
-        if not status["line"] or not status["push"]:
+        if status["message"] != READY:
             print(status["message"])
     except PermissionError:
         print(PRIVATE)
