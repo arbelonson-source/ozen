@@ -18,7 +18,7 @@ public final class PhoneCallMonitor {
 
     #if os(iOS)
     private let observer = CXCallObserver()
-    private let delegate = CallChangeDelegate()
+    let delegate = CallChangeDelegate()
     #endif
 
     public init() {
@@ -68,7 +68,7 @@ public final class PhoneCallMonitor {
 #if os(iOS)
 /// `CXCallObserverDelegate` callbacks arrive on the main queue but aren't
 /// typed that way; this passes on only that something changed.
-private final class CallChangeDelegate: NSObject, CXCallObserverDelegate, @unchecked Sendable {
+final class CallChangeDelegate: NSObject, CXCallObserverDelegate, @unchecked Sendable {
     var onChange: (@Sendable () -> Void)?
 
     func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
