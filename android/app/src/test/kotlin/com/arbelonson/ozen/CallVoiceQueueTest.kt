@@ -14,11 +14,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 
 class CallVoiceQueueTest {
     @Test
@@ -44,6 +46,34 @@ class CallVoiceQueueTest {
     fun `only what a person listens through plays without being asked`() {
         for (type in listOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, AudioDeviceInfo.TYPE_HEARING_AID, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)) assertTrue(CallVoicePlayer.isPrivate(type))
         for (type in listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_BLE_SPEAKER)) assertFalse(CallVoicePlayer.isPrivate(type))
+    }
+
+    @Test
+    fun `the ear sensor works only while the voice is in the earpiece`() {
+        val phone = listOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        assertEquals(CallVoiceWay(isHeard = true, isAtTheEar = true, cancelsEcho = false), CallVoiceWay.of(phone, aloud = false, phoneSpeaks = false))
+        assertEquals(CallVoiceWay(isHeard = true, isAtTheEar = false, cancelsEcho = false), CallVoiceWay.of(phone + AudioDeviceInfo.TYPE_HEARING_AID, aloud = false, phoneSpeaks = false))
+        assertEquals(CallVoiceWay(isHeard = true, isAtTheEar = false, cancelsEcho = true), CallVoiceWay.of(phone, aloud = true, phoneSpeaks = false))
+        assertEquals(CallVoiceWay.Silent, CallVoiceWay.of(listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), aloud = false, phoneSpeaks = false))
+    }
+
+    @Test
+    fun `while the phone says a reply the caller's voice waits and nothing takes the reply out of the microphone`() {
+        val phone = listOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        for (aloud in listOf(true, false)) assertEquals(CallVoiceWay.Silent, CallVoiceWay.of(phone, aloud, phoneSpeaks = true))
+    }
+
+    @Test
+    fun `the screen is given back once, when the voice leaves the earpiece`() {
+        val did = mutableListOf<String>()
+        val ear = ScreenOffAtTheEar(object : TimedLock {
+            override fun acquire(timeoutMillis: Long) { did += "off near an ear" }
+
+            override fun release() { did += "on" }
+        })
+        listOf(false, true, true, false, false).forEach(ear::set)
+        assertEquals(listOf("off near an ear", "on"), did)
+        listOf(true, false).forEach(ScreenOffAtTheEar(null)::set)
     }
 
     private class Microphone(val sound: Flow<FloatArray>) : AudioCapturing {
@@ -74,7 +104,7 @@ class CallVoiceQueueTest {
         repeat(5) { call.hear(FloatArray(1_600) { 0.25f }) }
         capture.enter(call, backgroundScope)
         val played = mutableListOf<Float>()
-        CallerVoiceTap(capture) { played += it.toList() }.startCapture().toList()
+        withTimeoutOrNull(3_000) { CallerVoiceTap(capture) { played += it.toList() }.startCapture().collect() }
         assertEquals(8_000, played.count { it == 0.25f })
         assertFalse(0.5f in played)
     }

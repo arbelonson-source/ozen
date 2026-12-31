@@ -85,6 +85,42 @@ class SpokenRepliesTest {
         assertEquals(emptyList(), voice.said)
     }
 
+    private fun TestScope.heard(replies: SpokenReplies): List<String> {
+        val order = mutableListOf<String>()
+        replies.onSound = { order += if (it) "sound (${captions.pauses} pauses)" else "quiet (${captions.resumes} resumes)" }
+        return order
+    }
+
+    @Test
+    fun `the microphone is made ready for the phone's voice before captions pause, and changed back before they return`() = runTest {
+        val replies = SpokenReplies(voice, this, captions)
+        val order = heard(replies)
+        replies.speak("Two pills after dinner", rate = 0.45f)
+        assertEquals(listOf("sound (0 pauses)"), order)
+        voice.finish()
+        runCurrent()
+        assertEquals(1, order.size, "its last sound is still in the air: $order")
+        settle()
+        assertEquals(listOf("sound (0 pauses)", "quiet (0 resumes)"), order)
+        assertEquals(1, captions.resumes)
+    }
+
+    @Test
+    fun `the phone's voice is told of with captions off too, and once for two phrases in a row`() = runTest {
+        captions.isListening = false
+        val replies = SpokenReplies(voice, this, captions)
+        val order = heard(replies)
+        replies.speak("Two pills after dinner", rate = 0.45f)
+        voice.finish()
+        replies.speak("And one in the morning", rate = 0.45f)
+        settle()
+        assertFalse(order.any { it.startsWith("quiet") }, "$order")
+        voice.finish()
+        settle()
+        assertEquals("quiet (0 resumes)", order.last())
+        assertEquals(1, order.count { it.startsWith("quiet") }, "$order")
+    }
+
     @Test
     fun `captions pause while the phone talks and come back once its voice has died away`() = runTest {
         val replies = SpokenReplies(voice, this, captions)

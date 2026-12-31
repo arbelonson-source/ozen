@@ -23,10 +23,24 @@ import kotlin.concurrent.thread
  * The phone's audio mode is left alone: switching it needs a permission
  * Ozen doesn't have, and [AndroidAudioCapture] reads it to tell a real
  * phone call.
+ *
+ * While the phone says a typed reply aloud it is silent, and [cancelEcho] is
+ * off: the caller hears the reply through the microphone, and a filter that
+ * takes what the loudspeaker plays out of the microphone would take the reply
+ * too. [atTheEar] is on while it plays in the earpiece: held there, the
+ * screen would take a cheek for a finger, and one tap hangs up.
  */
-internal class CallVoicePlayer(context: Context) {
+internal class CallVoicePlayer(
+    context: Context,
+    private val cancelEcho: (Boolean) -> Unit = {},
+    /** A seam for tests, as [kinds] is: an emulator has neither an earpiece nor an ear. */
+    internal var atTheEar: (Boolean) -> Unit = ScreenOffAtTheEar.of(context)::set,
+) {
     private val manager = context.getSystemService(AudioManager::class.java)
     private val waiting = CallVoiceQueue()
+
+    /** What this phone can play on now. */
+    internal var kinds: () -> List<Int> = { manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type } }
 
     @Volatile private var running: Playing? = null
 
@@ -34,7 +48,14 @@ internal class CallVoicePlayer(context: Context) {
     @Volatile var aloud = false
         set(on) {
             field = on
-            running?.route()
+            route()
+        }
+
+    /** The phone says something aloud, from before its first sound until its last. */
+    @Volatile var phoneSpeaks = false
+        set(on) {
+            field = on
+            route()
         }
 
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(ATTRIBUTES).build()
@@ -51,7 +72,7 @@ internal class CallVoicePlayer(context: Context) {
         val track = runCatching { track() }.getOrNull() ?: return
         manager.requestAudioFocus(focus)
         running = Playing(track).also {
-            it.route()
+            route(it)
             it.worker.start()
         }
         manager.registerAudioDeviceCallback(outputsChanged, Handler(Looper.getMainLooper()))
@@ -62,6 +83,7 @@ internal class CallVoicePlayer(context: Context) {
         val playing = running ?: return
         running = null
         waiting.wake()
+        route()
         playing.worker.join(500)
         manager.unregisterAudioDeviceCallback(outputsChanged)
         manager.abandonAudioFocusRequest(focus)
@@ -69,18 +91,30 @@ internal class CallVoicePlayer(context: Context) {
 
     /** A headset or a hearing aid connected or gone in the middle of a call. */
     private val outputsChanged = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = running?.route() ?: Unit
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = route()
 
-        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = running?.route() ?: Unit
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = route()
+    }
+
+    @Synchronized
+    private fun route(playing: Playing? = running) {
+        val way = if (playing == null) CallVoiceWay.Silent else CallVoiceWay.of(kinds(), aloud, phoneSpeaks)
+        // The loudspeaker never plays without the filter.
+        if (way.cancelsEcho) cancelEcho(true)
+        playing?.turn(way.isHeard)
+        if (!way.cancelsEcho) cancelEcho(false)
+        atTheEar(way.isAtTheEar)
     }
 
     private inner class Playing(val track: AudioTrack) {
         @Volatile private var heard = true
 
-        fun route() {
-            val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            track.preferredDevice = if (aloud) outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER } else null
-            heard = aloud || outputs.any { isPrivate(it.type) }
+        // The volume silences at once what the track already holds.
+        fun turn(on: Boolean) {
+            heard = on
+            if (!on) track.setVolume(0f)
+            track.preferredDevice = if (aloud) manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER } else null
+            if (on) track.setVolume(1f)
         }
 
         val worker = thread(start = false, name = "ozen-call-voice") {

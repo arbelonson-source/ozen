@@ -36,6 +36,9 @@ class SpokenReplies(
 
     var onSpeaking: ((Boolean) -> Unit)? = null
 
+    /** On from before the microphone could hear the phone's voice until its last sound has died away. */
+    var onSound: ((Boolean) -> Unit)? = null
+
     val notSpoken = MutableStateFlow(false)
 
     init {
@@ -56,6 +59,7 @@ class SpokenReplies(
         if (trimmed.isEmpty() || !voice.canSay(trimmed)) return false
         notSpoken.value = false
         lastReply = trimmed to rate
+        onSound?.invoke(true)
         if (hold.willSpeak(captions.isListening)) captions.pause()
         voice.speak(trimmed, rate)
         return true
@@ -93,12 +97,13 @@ class SpokenReplies(
         }
         val spoken = started
         started = false
-        val generation = hold.speechWentQuiet() ?: return
+        val generation = hold.speechWentQuiet()
         val wait = (ReplySettle.seconds(spoken, route(), latencyMillis()) * 1_000).toLong()
         settleUntil = maxOf(settleUntil, now() + wait)
         scope.launch {
             delay((settleUntil - now()).coerceAtLeast(0))
-            if (hold.shouldResume(generation, voice.isBusy, captions.isPaused, captions.duringCall)) captions.resume()
+            if (!voice.isBusy) onSound?.invoke(false)
+            if (generation != null && hold.shouldResume(generation, voice.isBusy, captions.isPaused, captions.duringCall)) captions.resume()
         }
     }
 

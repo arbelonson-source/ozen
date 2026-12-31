@@ -237,7 +237,7 @@ class CaptionSession(
     // In a call the captions hear the caller, the sound alerts go on hearing
     // the room, and the caller's voice also plays for a person who hears some.
     private val callAudio = CallAudioSwitch(audio)
-    private val callVoice = CallVoicePlayer(context)
+    internal val callVoice = CallVoicePlayer(context, cancelEcho = { (audio as? AndroidAudioCapture)?.cancelsEcho = it })
 
     val pipeline = CaptionPipeline(
         scope = scope,
@@ -981,12 +981,10 @@ class CaptionSession(
 
             override fun playVoice(on: Boolean) {
                 if (on) callVoice.start() else callVoice.stop()
-                if (!on) (audio as? AndroidAudioCapture)?.cancelsEcho = false
             }
 
             override fun playAloud(on: Boolean) {
                 callVoice.aloud = on
-                (audio as? AndroidAudioCapture)?.cancelsEcho = on
             }
 
             override fun lineWanted() = callCaptions.settingsChanged()
@@ -1105,6 +1103,7 @@ class CaptionSession(
             settings.current.map { listOf(it.calls, it.homeServerAddress, it.homeServerCertificatePin, it.homeServerCodeId) }.distinctUntilChanged().collect { callsMayHaveChanged() }
         }
         scope.launch {
+        replies.onSound = { callVoice.phoneSpeaks = it }
             settings.current.map { it.flashCameraLight }.distinctUntilChanged().collect { on ->
                 CameraLight.watch(context.applicationContext, on) { light.stop() }
                 if (!on) light.stop()
