@@ -6,5 +6,7 @@ xcuserdata/
 .DS_Store
 __pycache__/
 server/VERSION
+server/call-links.json
+server/call-devices.json
 
 brag-output*/

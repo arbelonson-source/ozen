@@ -1463,7 +1463,7 @@ async def wait_for_wrong_code_turn():
     await asyncio.sleep(slot - now)
 
 
-async def handle(ws, transcriber, token, live_interval, make_enhancer=None, general=None):
+async def handle(ws, transcriber, token, live_interval, make_enhancer=None, general=None, calls=None):
     global open_sessions
     peer = ws.remote_address
     hello = await read_hello(ws, peer)
@@ -1482,6 +1482,10 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         note_problem("A phone was turned away because it sent the wrong pairing code. "
                      "Pair it again with the code on this page.", "phone")
         await refuse(ws, "unauthorized", "")
+        return
+    if calls is not None and hello.get("purpose") == "calls":
+        problem_gone("phone")
+        await calls.phone(ws, hello)
         return
     beam = requested_beam(hello.get("beam"))
     language = whisper_language(hello.get("language", "he"))
@@ -1620,6 +1624,8 @@ async def main():
     p.add_argument("--log-file", default="",
                    help="write the log to this file, rolled over at 5 MB with 2 older files kept; "
                         "empty logs to the console (the systemd service's journal)")
+    p.add_argument("--no-calls", action="store_true",
+                   help="turn off calls (calls.py): no call page and no line for phones that ask for one")
     args = p.parse_args()
     token = pairing_code(os.environ.get("OZEN_TOKEN", ""))
     if not token:
@@ -1682,6 +1688,19 @@ def tls_context(folder):
     return lan_tls.server_context(folder)
 
 
+def open_calls(args):
+    """Calls are apart from captions: whatever stops them turns off only
+    them."""
+    if getattr(args, "no_calls", True):
+        return None
+    try:
+        from calls import Calls
+        return Calls(args.cert_dir, SERVER_RELEASE)
+    except Exception as error:
+        log.error("calls are off: %s", error)
+        return None
+
+
 GOODBYE_SECONDS = 3.0
 
 
@@ -1713,14 +1732,19 @@ async def serve(args, transcriber, token, make_enhancer, general=None):
     connections = set()
     stop = asyncio.Event()
     stop_signals(asyncio.get_running_loop(), stop)
+    calls = open_calls(args)
+    requests = {"process_request": calls.answer_request} if calls else {}
 
     def connection(ws):
-        return track(ws, connections, handle(ws, transcriber, token, args.live_interval, make_enhancer, general))
+        if calls and calls.takes(ws):
+            return track(ws, connections, calls.browser(ws))
+        return track(ws, connections, handle(ws, transcriber, token, args.live_interval, make_enhancer, general, calls))
 
     async with contextlib.AsyncExitStack() as servers:
         try:
             await servers.enter_async_context(
-                websockets.serve(connection, args.host, args.port, max_size=2**22, ping_interval=10, ping_timeout=20))
+                websockets.serve(connection, args.host, args.port, max_size=2**22, ping_interval=10, ping_timeout=20,
+                                 **requests))
         except OSError as error:
             if port_is_taken(error):
                 raise port_taken_exit(args.port, args.cert_dir) from None
@@ -1731,7 +1755,7 @@ async def serve(args, transcriber, token, make_enhancer, general=None):
                      args.host, args.port, transcriber.name, transcriber.unload_after / 60)
         else:
             log.info("listening on %s:%d with %s", args.host, args.port, transcriber.name)
-        await listen_encrypted(args, connection, servers)
+        await listen_encrypted(args, connection, servers, requests)
         if general is not None:
             log.info("other languages than Hebrew use %s, loaded when such a phone connects and freed after %.0f idle "
                      "minutes", general.name, general.unload_after / 60)
@@ -1752,7 +1776,7 @@ async def serve(args, transcriber, token, make_enhancer, general=None):
         os._exit(0)
 
 
-async def listen_encrypted(args, connection, servers):
+async def listen_encrypted(args, connection, servers, requests=None):
     if not args.tls_port:
         link_status.clear(args.cert_dir)
         return
@@ -1760,7 +1784,7 @@ async def listen_encrypted(args, connection, servers):
         context = tls_context(args.cert_dir)
         await servers.enter_async_context(
             websockets.serve(connection, args.host, args.tls_port, ssl=context, max_size=2**22, ping_interval=10,
-                             ping_timeout=20))
+                             ping_timeout=20, **(requests or {})))
     except Exception as error:
         # Whatever stops the encrypted port (a missing library, a port taken,
         # certificate files that can't be read) must not stop the plain one.
