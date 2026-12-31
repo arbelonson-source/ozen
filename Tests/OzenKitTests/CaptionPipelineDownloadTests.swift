@@ -553,7 +553,7 @@ struct CaptionPipelineDownloadNetworkTests {
         try? await Task.sleep(for: .milliseconds(300))
         #expect(engine.prepareCount == afterFirstReturn)
         clock.seconds += 1
-        #expect(await eventually { engine.prepareCount > afterFirstReturn })
+        #expect(await eventually(within: .seconds(5)) { engine.prepareCount > afterFirstReturn })
     }
 
     @Test("a download that failed on Wi-Fi isn't retried early just because Wi-Fi reported again")

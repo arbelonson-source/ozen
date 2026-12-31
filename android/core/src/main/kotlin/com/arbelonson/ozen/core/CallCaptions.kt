@@ -105,6 +105,13 @@ class CallCaptions(
      */
     val roomIsSilent: StateFlow<Boolean> get() = audio.roomIsSilent
 
+    /**
+     * Why [roomIsSilent]: the person hasn't allowed Ozen to hear the
+     * microphone, or hasn't been asked yet. False when the microphone is
+     * allowed and just doesn't work, which nobody can do much about.
+     */
+    val microphoneIsNotAllowed: StateFlow<Boolean> get() = audio.isNotAllowed
+
     // What captions were when the call began; null outside a call.
     private var before: Before? = null
 

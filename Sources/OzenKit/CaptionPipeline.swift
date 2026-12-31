@@ -1109,7 +1109,9 @@ public final class CaptionPipeline {
         }
         audio.onCaptureLost = { [weak self] in self?.captureLost(run: run) }
         syncInputs()
-        guard !availableInputs.isEmpty else {
+        // In a call captions hear the caller, whatever became of the
+        // microphone; see `CallAudioSwitch`.
+        guard !availableInputs.isEmpty || callNow != nil else {
             fail(.noAudioInputs, detail: "AVAudioSession reported no available inputs")
             return
         }
