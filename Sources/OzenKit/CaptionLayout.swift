@@ -51,6 +51,12 @@ public enum CaptionLayout {
         directed(keepingNumbersTogether(readableText(text), languageCode: languageCode), languageCode: languageCode)
     }
 
+    /// The same for words that run on without a break of their own: only
+    /// the room ends a line.
+    public static func flowingText(_ text: String, languageCode: String) -> String {
+        directed(keepingNumbersTogether(text, languageCode: languageCode), languageCode: languageCode)
+    }
+
     /// A phone number, a dose, or an amount and what it counts ("3
     /// pills") drawn on a line must not wrap in the middle: their spaces
     /// become no-break spaces, a phone number's hyphens non-breaking

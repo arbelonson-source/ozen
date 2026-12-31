@@ -26,7 +26,7 @@ struct CallScreensRenderTests {
 
     enum State: String, CaseIterable, Sendable {
         case ringing, connecting, connected, quiet, muted, missed, callerLeft, declined, newLink
-        case simpleConnecting, simpleReady, simpleReadySilent, simpleNoWords, simpleWords, simpleSilent, simpleRoomUnheard, simpleReadyRoomUnheard, simpleEnded, simpleLost, simpleLong, simpleLongSpeech, simpleLoudspeaker, loudspeaker, roomUnheard
+        case simpleConnecting, simpleReady, simpleReadySilent, simpleNoWords, simpleWords, simpleSilent, simpleRoomUnheard, simpleReadyRoomUnheard, simpleEnded, simpleLost, simpleLong, simpleLongSpeech, loudspeaker, roomUnheard
         case ringingOverSheet, saying, sayingWithoutCall, settingsOff, settingsOn, settingsNoMicrophone, typingEnded, ownNumber, ownNumberNotReady, callLink, callLinkProblem
     }
 
@@ -115,10 +115,6 @@ struct CallScreensRenderTests {
         case .loudspeaker:
             plays(aloud: true)
             talk()
-        case .simpleLoudspeaker:
-            plays(aloud: false)
-            simple(words: true)
-            talk(2)
         case .quiet:
             talk()
             line.goQuiet()
@@ -183,7 +179,7 @@ struct CallScreensRenderTests {
                 title: CallPresentation.title(IncomingCall(id: "a", source: .line, from: "+972501234567")), moment: .noWords(why: CallText.noWordsComputer),
                 lines: [], display: model.display, theme: CaptionTheme(model.display.theme), languageCode: "he", onHangUp: {}
             ).readingDirection(of: model.uiLanguage))
-        case .simpleConnecting, .simpleReady, .simpleReadySilent, .simpleWords, .simpleSilent, .simpleLost, .simpleEnded, .simpleLoudspeaker:
+        case .simpleConnecting, .simpleReady, .simpleReadySilent, .simpleWords, .simpleSilent, .simpleLost, .simpleEnded:
             return AnyView(SimpleCallHost(viewModel: model))
         case .settingsOff, .settingsOn, .settingsNoMicrophone:
             return AnyView(NavigationStack { Form { CallsSection(viewModel: model) { Text(CallText.section).textCase(nil) } }.headerProminence(.increased) }.readingDirection(of: model.uiLanguage))

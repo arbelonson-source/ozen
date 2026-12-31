@@ -284,6 +284,28 @@ struct CallsInAppTests {
         #expect(await eventually(within: .seconds(2)) { !screen.parts.contains { $0.label.contains(CallText.callerUnheard) } }, "\(screen.parts)")
     }
 
+    @Test("without the permission for the microphone the full screen leads to the phone's settings, and the simple one only says that the caller can't hear")
+    func withoutThePermission() async throws {
+        for simple in [false, true] {
+            let app = try App(noticesSilentRoom: true, access: .refused)
+            app.model.callSettings.usesSimpleScreen = simple
+            await app.model.start()
+            app.line.ring(name: "Dana", id: "a")
+            try #require(await app.answer())
+            let screen = simple
+                ? try DrawnScreen(SimpleCallHost(viewModel: app.model), size: CGSize(width: 375, height: 667))
+                : try DrawnScreen(LiveCaptionView(viewModel: app.model), size: CGSize(width: 375, height: 667))
+            defer { screen.close() }
+            #expect(await eventually(within: .seconds(6)) { screen.parts.contains { $0.label.contains(CallText.callerUnheard) } }, "\(screen.parts)")
+            #expect((screen.part("callOpensSettings") != nil) == !simple, "\(screen.parts)")
+            if simple { #expect(screen.parts.filter(\.isButton).map(\.identifier) == ["simpleCallHangUp"], "nothing else to press: \(screen.parts)") }
+            app.phone.access = .allowed
+            app.model.sceneActivityChanged(isActive: false)
+            app.model.sceneActivityChanged(isActive: true)
+            #expect(await screen.waitFor { $0.part("callOpensSettings") == nil }, "\(screen.parts)")
+        }
+    }
+
     @Test("a minute before a call's limit both screens say so")
     func lastMinute() async throws {
         let app = try App()

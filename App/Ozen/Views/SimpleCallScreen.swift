@@ -64,23 +64,38 @@ struct SimpleCallScreen: View {
     let moment: Moment
     /// The person can't hear that. Said where the next words will appear,
     /// and gone with them.
-    var nobodySpeaks = false
+    let nobodySpeaks: Bool
     /// The microphone doesn't reach the caller, for whatever reason. The
     /// caller's words go on.
-    var callerUnheard = false
-    var endsSoon = false
+    let callerUnheard: Bool
+    let endsSoon: Bool
     let lines: [TranscriptSegment]
     let display: DisplayPreferences
     let theme: CaptionTheme
     let languageCode: String
-    /// Only a call by link has it. For everybody else hanging up is the one
-    /// button on this screen.
-    var loudspeaker: CallsModel.Loudspeaker?
     let onHangUp: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     // Here and not with the words: captions that stop for a moment take the
     // words away, and back again they stand as they did.
-    @State private var layout = CallWordsLayout()
+    @State private var layout: CallWordsLayout
+
+    init(
+        title: String, moment: Moment, nobodySpeaks: Bool = false, callerUnheard: Bool = false, endsSoon: Bool = false,
+        lines: [TranscriptSegment], display: DisplayPreferences, theme: CaptionTheme, languageCode: String,
+        layout: CallWordsLayout? = nil, onHangUp: @escaping () -> Void
+    ) {
+        self.title = title
+        self.moment = moment
+        self.nobodySpeaks = nobodySpeaks
+        self.callerUnheard = callerUnheard
+        self.endsSoon = endsSoon
+        self.lines = lines
+        self.display = display
+        self.theme = theme
+        self.languageCode = languageCode
+        self.onHangUp = onHangUp
+        _layout = State(initialValue: layout ?? CallWordsLayout())
+    }
 
     private var isOver: Bool { if case .ended = moment { true } else { false } }
 
@@ -105,14 +120,9 @@ struct SimpleCallScreen: View {
                         VStack(spacing: 12) {
                             who
                             Spacer(minLength: 0)
-                            ending(size: size * 0.75, grows: .bottom) {
-                                VStack(spacing: 24) {
-                                    speaker(height: 60)
-                                    hangUp
-                                }
-                            }
+                            ending(size: size * 0.75, grows: .bottom) { hangUp }
                         }
-                        .frame(width: min(260, space.size.width * 0.32))
+                        .frame(width: min(220, space.size.width * 0.27))
                         .padding(.trailing, 12)
                     }
                 } else {
@@ -121,17 +131,11 @@ struct SimpleCallScreen: View {
                         middle(size: size)
                         ending(size: size, grows: .top) {
                             VStack(spacing: 24) {
-                                // A second button leaves a small phone too
-                                // little room for the words.
-                                if showsWords { note(size: size, lines: loudspeaker != nil && space.size.height < 700 ? 1 : 2) }
+                                if showsWords { note(size: size, lines: 2) }
                                 // Away from the words, where a finger
                                 // scrolls, and from the edges, where a hand
                                 // holds the phone.
-                                VStack(spacing: 32) {
-                                    speaker(height: 68)
-                                    hangUp
-                                }
-                                .padding(.horizontal, 32)
+                                hangUp.padding(.horizontal, 32)
                             }
                         }
                         .padding(.top, showsWords ? 0 : 24)
@@ -263,39 +267,6 @@ struct SimpleCallScreen: View {
         .accessibilityIdentifier("simpleCallLine")
     }
 
-    /// In words, quiet in colour and well apart from the red one.
-    @ViewBuilder
-    private func speaker(height: CGFloat) -> some View {
-        if let loudspeaker {
-            Button { loudspeaker.set(!loudspeaker.isOn) } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: loudspeaker.isOn ? "checkmark" : "speaker.wave.2.fill")
-                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                        .accessibilityHidden(true)
-                    Text(SpeakingRoute.speakerButton)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.6)
-                        .multilineTextAlignment(.center)
-                }
-                .font(.title3.weight(.semibold))
-                .dynamicTypeSize(DynamicTypeSize.large...DynamicTypeSize.accessibility1)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
-            }
-            .buttonStyle(CallButtonStyle(
-                fill: loudspeaker.isOn ? theme.chrome : theme.chrome.opacity(theme.cardFill),
-                words: loudspeaker.isOn ? theme.background : theme.chrome, edge: theme.chrome.opacity(0.6)
-            ))
-            .frame(maxWidth: 460)
-            .opacity(isOver ? 0 : 1)
-            .allowsHitTesting(!isOver)
-            .accessibilityHidden(isOver)
-            .accessibilityAddTraits(loudspeaker.isOn ? .isSelected : [])
-            .accessibilityIdentifier("simpleCallLoudspeaker")
-        }
-    }
-
     @ViewBuilder
     private var hangUp: some View {
         // Its room stays when the call is over, so nothing jumps.
@@ -341,21 +312,25 @@ private struct SimpleCallWords: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var heldAt = 0
     @State private var isHeld = false
+    /// How far down the words had come when they last stood still. The lines
+    /// since then are still rising into their place, and that is the only
+    /// thing that ever moves: a word that comes or changes does so in place.
+    @State private var settled: Settled?
     private let end = "simpleCallEnd"
 
-    /// What makes the words move: not a word that has room in its line.
-    private struct Flow: Equatable {
-        let paragraph: UUID?
-        let lines: Int
-        let isHeld: Bool
+    private struct Settled: Equatable {
+        let depth: Double
+        let size: Double
+        let width: CGFloat
     }
 
     var body: some View {
         GeometryReader { space in
-            let size = CallWords.size(largest: largest, room: space.size.height, sideways: isSideways, lineHeight: CallWordsLayout.lineHeight)
+            let size = layout.size(largest: largest, room: space.size, isSideways: isSideways)
             let height = CallWordsLayout.lineHeight(size)
             let paragraphs = layout.paragraphs(of: lines, size: size, width: space.size.width, languageCode: languageCode, isHeld: isHeld)
-            let shown = CallWords.linesShown(in: space.size.height, lineHeight: height, paragraphs: paragraphs.map(\.lines.count))
+            let shown = CallWords.shown(in: space.size.height, lineHeight: height, paragraphs: paragraphs.map(\.lines.count))
+            let now = Settled(depth: layout.depth, size: size, width: space.size.width)
             ScrollViewReader { reader in
                 // Built from the bottom up, upside down and back: the place
                 // it rests at is the newest line. However the words above it
@@ -367,16 +342,11 @@ private struct SimpleCallWords: View {
                                 ForEach(paragraph.lines) { line in
                                     Text(verbatim: line.text)
                                         .font(.system(size: size, weight: .bold))
-                                        .contentTransition(.identity)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.8)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .frame(height: height)
-                                        // Above the last whole line nothing
-                                        // is left standing, not even half.
-                                        .opacity(isHeld || line.below < shown ? 1 : 0)
                                         .upsideDown()
-                                        .transition(.opacity)
                                 }
                             }
                             // Hebrew from the right, English from the left,
@@ -391,13 +361,15 @@ private struct SimpleCallWords: View {
                         }
                     }
                     .foregroundStyle(theme.text)
+                    .transaction { $0.animation = nil }
                     .frame(maxWidth: .infinity, minHeight: space.size.height, alignment: .topLeading)
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(end) }
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: Flow(paragraph: paragraphs.last?.id, lines: paragraphs.last?.lines.count ?? 0, isHeld: isHeld))
                 }
                 .upsideDown()
                 .scrollIndicators(.hidden)
-                .mask { fade(isHeld ? height : 0) }
+                .modifier(Rising(by: rise(to: now, shown: shown.lines) * height))
+                .clipped()
+                .mask(alignment: .bottom) { window(shown.height, fading: height) }
                 .onUserScroll { scrolling in
                     // It also hears when the list was moved by Ozen itself.
                     if scrolling { isHeld = true } else if isHeld { heldAt += 1 }
@@ -410,27 +382,57 @@ private struct SimpleCallWords: View {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { reader.scrollTo(end, anchor: .top) }
                 }
             }
+            .onChange(of: now, initial: true) { _, now in
+                let rises = rise(to: now, shown: shown.lines) > 0
+                withAnimation(rises ? .easeOut(duration: 0.3) : nil) { settled = now }
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("simpleCallWords")
     }
 
-    /// Only under a finger, where a line can stand halfway.
-    private func fade(_ height: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: height)
-            Color.black
+    /// In lines. None after the phone was turned: the words are all in new
+    /// places then.
+    private func rise(to now: Settled, shown: Int) -> Double {
+        guard let settled, settled.size == now.size, settled.width == now.width, !isHeld, !reduceMotion else { return 0 }
+        return max(0, min(now.depth - settled.depth, Double(shown)))
+    }
+
+    /// Exactly as high as the whole lines: above them nothing is left
+    /// standing, not even half. Only under a finger a line can stand
+    /// halfway, and it fades there.
+    @ViewBuilder
+    private func window(_ height: Double, fading: Double) -> some View {
+        if isHeld {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: fading)
+                Color.black
+            }
+        } else {
+            Color.black.frame(height: height)
         }
     }
+}
+
+/// Draws the words lower by what they still have to rise. Only where they
+/// are drawn: VoiceOver and a finger find them in their place at once.
+private struct Rising: ViewModifier, Animatable {
+    var by: Double
+    var animatableData: Double {
+        get { by }
+        set { by = newValue }
+    }
+
+    func body(content: Content) -> some View { content.offset(y: by) }
 }
 
 private extension View {
     func upsideDown() -> some View { scaleEffect(x: 1, y: -1) }
 }
 
-/// Breaks a call's words into lines itself, so that each stands in its own
-/// place and the screen can show whole ones only. Not observed: it follows
-/// from the words, the size and the width.
+/// Breaks a call's words into lines itself (see `CallLines`), so that each
+/// stands in its own place and the screen can show whole ones only. Not
+/// observed: it follows from the words, the size and the width.
 @MainActor
 final class CallWordsLayout {
     struct Line: Identifiable, Equatable {
@@ -450,11 +452,10 @@ final class CallWordsLayout {
         var lines: [Line]
     }
 
-    private struct Broken {
-        let text: String
-        let size: Double
+    private struct Room: Equatable {
         let width: CGFloat
-        let lines: [String]
+        let largest: Double
+        let isSideways: Bool
     }
 
     /// Farther up than anybody pulls the words back in a call.
@@ -462,28 +463,55 @@ final class CallWordsLayout {
     /// A little narrower than the room, so no line is ever squeezed.
     private static let margin = 0.985
 
+    private var chosen: (for: Room, size: Double)?
+    var chosenSize: Double? { chosen?.size }
     private var joined = CallParagraphs()
-    private var broken: [UUID: Broken] = [:]
+    private var broken: [UUID: CallLines] = [:]
+    private var brokenFor: (size: Double, width: CGFloat) = (0, 0)
+    private var newest: UUID?
     private var last: [Paragraph] = []
+    /// How many lines there are in all, a half for each space between
+    /// paragraphs. It only ever grows, except when the phone is turned.
+    private(set) var depth = 0.0
+
+    /// Chosen once and kept until the phone is turned or the person changes
+    /// the text size, also when the room changes as the call ends.
+    func size(largest: Double, room: CGSize, isSideways: Bool) -> Double {
+        let now = Room(width: room.width, largest: largest, isSideways: isSideways)
+        if let chosen, chosen.for == now { return chosen.size }
+        let size = CallWords.size(largest: largest, room: room.height, sideways: isSideways, lineHeight: Self.lineHeight)
+        chosen = (now, size)
+        return size
+    }
 
     /// The oldest first. While a finger holds the words, they stay as they
     /// are: a new line would push away what is being read.
     func paragraphs(of rows: [TranscriptSegment], size: Double, width: CGFloat, languageCode: String, isHeld: Bool) -> [Paragraph] {
         let paragraphs = joined.join(rows.map { CallParagraphs.Row(id: $0.id, text: $0.text, start: $0.startTimestamp, last: $0.lastUpdateTimestamp) })
         if isHeld, !last.isEmpty { return last }
+        if brokenFor != (size, width) { (broken, brokenFor) = ([:], (size, width)) }
         let code = rows.last?.languageCode(orCurrent: languageCode) ?? languageCode
         var below = 0, result: [Paragraph] = []
-        for (above, paragraph) in paragraphs.reversed().enumerated() where below < Self.kept {
+        if let newest, newest != paragraphs.last?.id { broken[newest]?.finish() }
+        newest = paragraphs.last?.id
+        for (above, paragraph) in paragraphs.reversed().enumerated() {
             let rightToLeft = CaptionLayout.readsRightToLeft(paragraph.text, languageCode: code)
-            var lines = lines(of: paragraph, isNewest: above == 0, size: size, width: width, languageCode: code, rightToLeft: rightToLeft)
-            let count = lines.count
-            lines = Array(lines.suffix(Self.kept - below))
-            result.append(Paragraph(
-                id: paragraph.id, text: paragraph.text, readsRightToLeft: rightToLeft, isNewest: above == 0, above: above,
-                lines: lines.enumerated().map { Line(id: count - lines.count + $0.offset, text: $0.element, below: below + lines.count - 1 - $0.offset) }
-            ))
-            below += count
+            broken[paragraph.id, default: CallLines()].update(CaptionLayout.flowingText(paragraph.text, languageCode: code)) {
+                Self.width(of: $0, size: size) <= width * Self.margin
+            }
+            let all = broken[paragraph.id]?.lines ?? []
+            let lines = all.suffix(max(0, Self.kept - below))
+            if !lines.isEmpty {
+                result.append(Paragraph(
+                    id: paragraph.id, text: paragraph.text, readsRightToLeft: rightToLeft, isNewest: above == 0, above: above,
+                    lines: lines.enumerated().map { at, text in
+                        Line(id: all.count - lines.count + at, text: Self.directed(text, rightToLeft: rightToLeft), below: below + lines.count - 1 - at)
+                    }
+                ))
+            }
+            below += all.count
         }
+        depth = Double(below) + Double(max(0, paragraphs.count - 1)) * CallWords.paragraphGap
         last = result.reversed()
         return last
     }
@@ -497,33 +525,15 @@ final class CallWordsLayout {
         }
     }
 
-    private func lines(of paragraph: CallParagraphs.Paragraph, isNewest: Bool, size: Double, width: CGFloat, languageCode: String, rightToLeft: Bool) -> [String] {
-        let before = broken[paragraph.id].flatMap { $0.size == size && $0.width == width ? $0 : nil }
-        if let before, before.text == paragraph.text, isNewest || before.lines.last != "" { return before.lines }
-        var lines = Self.broken(CaptionLayout.displayText(paragraph.text, languageCode: languageCode), size: size, width: width, rightToLeft: rightToLeft)
-        // A guess that got shorter keeps its last line free for the next
-        // words: everything would go down and right up again.
-        if isNewest, let before, before.lines.count > lines.count { lines.append("") }
-        broken[paragraph.id] = Broken(text: paragraph.text, size: size, width: width, lines: lines)
-        return lines
-    }
-
     static func lineHeight(_ size: Double) -> Double { (UIFont.systemFont(ofSize: size, weight: .bold).lineHeight + size * 0.1).rounded(.up) }
 
-    /// Where the words wrap. Each line carries the direction of the whole
-    /// paragraph, also one that has only a name or a number in it.
-    static func broken(_ text: String, size: Double, width: CGFloat, rightToLeft: Bool) -> [String] {
-        let words = NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: size, weight: .bold)])
-        let setter = CTTypesetterCreateWithAttributedString(words)
-        let string = words.string as NSString
-        var lines: [String] = [], start = 0
-        while start < string.length {
-            let count = max(1, CTTypesetterSuggestLineBreak(setter, start, width * margin))
-            let line = string.substring(with: NSRange(location: start, length: count)).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !line.isEmpty { lines.append((rightToLeft ? "\u{200F}" : "\u{200E}") + line) }
-            start += count
-        }
-        return lines
+    /// Each line carries the direction of the whole paragraph, also one that
+    /// has only a name or a number in it.
+    static func directed(_ line: String, rightToLeft: Bool) -> String { line.isEmpty ? "" : (rightToLeft ? "\u{200F}" : "\u{200E}") + line }
+
+    static func width(of text: String, size: Double) -> Double {
+        let line = NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: size, weight: .bold)])
+        return CTLineGetTypographicBounds(CTLineCreateWithAttributedString(line), nil, nil, nil)
     }
 }
 
