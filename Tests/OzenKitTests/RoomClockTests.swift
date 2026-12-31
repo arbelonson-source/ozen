@@ -18,13 +18,13 @@ struct RoomClockTests {
     @Test func aMicrophoneThatNeverGivesATimeIsHeardAfterHalfASecondAndNeverLooksNewer() {
         let pieces = played(400) { $1 }
         #expect(pieces.prefix(10).allSatisfy { $0.said == nil })
-        #expect(pieces.dropFirst(12).allSatisfy { piece in piece.said.map { $0 <= piece.real && $0 > piece.real - 0.35 } ?? false })
+        #expect(pieces.dropFirst(12).allSatisfy { piece in piece.said.map { $0 <= piece.real && $0 > piece.real - 1.05 } ?? false })
     }
 
     @Test func aPieceThatWasHeldUpDoesNotLookNewerHoweverLong() {
         for sleep in [0.4, 2, 20] {
             let pieces = played(1_000) { piece, onTime in piece < 200 ? onTime : max(onTime, 110.15 + sleep) }
-            #expect(pieces.dropFirst(12).allSatisfy { piece in piece.said.map { $0 <= piece.real && $0 > piece.real - 0.35 } ?? false }, "\(sleep)")
+            #expect(pieces.dropFirst(12).allSatisfy { piece in piece.said.map { $0 <= piece.real && $0 > piece.real - 1.05 } ?? false }, "\(sleep)")
         }
     }
 
@@ -59,10 +59,11 @@ struct RoomClockTests {
             said.append((real, clock.began(800, told: nil)))
         }
         #expect(said.allSatisfy { ($0.said ?? 0) <= $0.real })
-        #expect(said.suffix(200).allSatisfy { ($0.said ?? 0) > $0.real - 0.35 })
+        #expect(said.suffix(200).allSatisfy { ($0.said ?? 0) > $0.real - 1.05 })
     }
 
-    @Test func whatWasSaidWhileMutedStaysOutOnAMicrophoneThatNeverGivesATime() {
+    @Test(arguments: [0.15, 0.6, 0.95])
+    func whatWasSaidWhileMutedStaysOutOnAMicrophoneThatNeverGivesATime(onItsWay: Double) {
         let hands = Hands()
         let clock = RoomClock { hands.time }
         let caller = Caller()
@@ -71,7 +72,7 @@ struct RoomClockTests {
         for piece in 0..<800 {
             let real = 100 + Double(piece) * 0.05
             if piece == 200 { sound.sendsRoom = false }
-            hands.time = max(hands.time, piece < 380 ? real + 0.15 : max(real + 0.15, 123))
+            hands.time = max(hands.time, piece < 380 ? real + onItsWay : max(real + onItsWay, 123))
             if piece == 380 {
                 hands.time = 120
                 sound.sendsRoom = true

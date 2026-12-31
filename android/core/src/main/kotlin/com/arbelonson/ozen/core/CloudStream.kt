@@ -131,6 +131,8 @@ internal class CloudStreamLines(private val spaced: Boolean = true) {
         return out
     }
 
+    val isOpen: Boolean get() = shown.isNotEmpty()
+
     /**
      * The line on screen when the connection is lost: the rest of that
      * sentence will never come, so it is marked cut.

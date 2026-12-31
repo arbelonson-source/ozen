@@ -63,6 +63,11 @@ internal class ClosesAtSilence(
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.WhisperKit,
     private val afterTheEnd: AfterTheEnd = AfterTheEnd.Finishes,
     private val loading: PrepareGate? = null,
+    private val loadingShows: EnginePreparationProgress.Stage = EnginePreparationProgress.Stage.LoadingModel,
+    /** Its model isn't on the phone. */
+    private val isMissing: Boolean = false,
+    /** Holds the first look at the sound it was given. */
+    private val reading: PrepareGate? = null,
     /** Holds what the end of the sound brings: the last pass takes a while. */
     private val lastPass: PrepareGate? = null,
 ) : TranscriptionEngine {
@@ -74,9 +79,18 @@ internal class ClosesAtSilence(
     var toldTheEnd = 0
         private set
 
+    private var report: ((EnginePreparationProgress) -> Unit)? = null
+
+    /** How far the loading is, as a download says again and again. */
+    fun showsAgain() = report?.invoke(EnginePreparationProgress(loadingShows))
+
     override suspend fun setVocabulary(terms: List<String>) {}
 
+    override suspend fun pendingDownloadMegabytes(): Int? = if (isMissing) 500 else null
+
     override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit): EngineAvailability {
+        report = progress
+        showsAgain()
         loading?.wait()
         return EngineAvailability.Available
     }
@@ -88,6 +102,7 @@ internal class ClosesAtSilence(
             emit(TranscriptToken(utteranceID = id, text = it.text, isFinal = it.isFinal, timestamp = 1_000.0))
             if (it.isFinal) id = UUID.randomUUID()
         }
+        reading?.wait()
         audio.collect { chunk ->
             chunk.forEach(samplesSeen::add)
             write(line.hear(chunk))
@@ -112,13 +127,25 @@ internal class OnTestTime(private val engine: TranscriptionEngine, private val n
  * told `end`, and then closes. A connection that is just gone finishes
  * nothing.
  */
-internal class ListeningComputer : HomeServerConnecting {
+internal class ListeningComputer(private val atTheEnd: AtTheEnd = AtTheEnd.Answers) : HomeServerConnecting {
+    /** What becomes of the connection once it is told `end`. */
+    enum class AtTheEnd { Answers, Breaks, GoesAway }
+
     private val opened = mutableListOf<Socket>()
     private var isGone = false
+    private var hasBeenGone = false
 
     override suspend fun open(url: URI): HomeServerSocket {
         if (isGone) throw IOException("nobody there")
-        return Socket().also(opened::add)
+        val how = if (hasBeenGone) AtTheEnd.Answers else atTheEnd
+        return Socket(how) {
+            isGone = true
+            hasBeenGone = true
+        }.also(opened::add)
+    }
+
+    fun comesBack() {
+        isGone = false
     }
 
     /** The Wi-Fi drops: every connection is gone, and none can be made. */
@@ -127,17 +154,28 @@ internal class ListeningComputer : HomeServerConnecting {
         opened.forEach { it.close() }
     }
 
-    private class Socket : HomeServerSocket {
+    private class Socket(private val atTheEnd: AtTheEnd, private val gone: () -> Unit) : HomeServerSocket {
         private val line = SpokenLine()
         private var number = 0
         private val frames = Channel<String>(Channel.UNLIMITED)
         private var isClosed = false
+        private var closing: Exception = IOException("closed")
 
         override suspend fun send(text: String) {
             if (isClosed) throw IOException("closed")
             if (""""type":"hello"""" in text) frames.trySend("""{"type":"ready","model":"ivrit","version":1}""")
             if (text == HomeServer.END) {
-                write(line.end())
+                when (atTheEnd) {
+                    AtTheEnd.Answers -> {
+                        write(line.end())
+                        closing = SocketClosed(1_000, "")
+                    }
+                    AtTheEnd.Breaks -> gone()
+                    AtTheEnd.GoesAway -> {
+                        gone()
+                        closing = SocketClosed(1_001, "going away")
+                    }
+                }
                 close()
             }
         }
@@ -160,7 +198,7 @@ internal class ListeningComputer : HomeServerConnecting {
 
         override suspend fun close() {
             isClosed = true
-            frames.close(IOException("closed"))
+            frames.close(closing)
         }
     }
 }

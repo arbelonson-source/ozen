@@ -466,6 +466,14 @@ class HomeCallLineTest {
                 assertNull(setup.line.reach.value, "though the other has said nothing yet")
                 assertNull(setup.line.link.value)
                 assertEquals(inACall, setup.phase.isConnected)
+                if (inACall) {
+                    first.deliver(SocketFrame.Text("""{"type":"call_status","line":true,"push":true}"""))
+                    first.deliver(SocketFrame.Text("""{"type":"link","path":"/call/ZZZZZZZZZZZZZZZZZZZZZZ"}"""))
+                    first.call("a", "ended", ""","reason":"caller_left"""")
+                    runCurrent()
+                    assertNull(setup.line.reach.value, "said by the one before")
+                    assertNull(setup.line.link.value)
+                }
                 setup.line.close()
             }
         }

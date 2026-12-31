@@ -125,6 +125,8 @@ struct CloudStreamLines {
         return out
     }
 
+    var isOpen: Bool { !shown.isEmpty }
+
     /// The line on screen when the connection is lost: the rest of that
     /// sentence will never come, so it is marked cut.
     mutating func cutOff(at timestamp: TimeInterval) -> TranscriptToken? {

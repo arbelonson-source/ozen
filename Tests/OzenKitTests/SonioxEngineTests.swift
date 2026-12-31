@@ -9,6 +9,7 @@ struct StreamGone: Error {}
 actor StreamSocket: HomeServerSocket {
     private let onConfig: [String]
     private let afterEnd: [String]
+    private let closesWith: any Error
     private let endsAudio: @Sendable (String) -> Bool
     private let holdsAudio: Bool
     private let refusal: SocketRefused?
@@ -28,10 +29,12 @@ actor StreamSocket: HomeServerSocket {
     private var closedWith: any Error = StreamGone()
 
     /// `refusing`: the service answered the opening request with that
-    /// HTTP status instead of opening the connection.
-    init(onConfig: [String] = [], afterEnd: [String] = [], answersPings: Bool = true, holdsAudio: Bool = false, refusing: Int? = nil, endsAudio: @escaping @Sendable (String) -> Bool = { $0 == SonioxSpeech.end }) {
+    /// HTTP status instead of opening the connection. `closesWith` is how the
+    /// connection ends once the audio is over: closed by the service.
+    init(onConfig: [String] = [], afterEnd: [String] = [], closesWith: any Error = SocketClosed(code: 1_000, reason: ""), answersPings: Bool = true, holdsAudio: Bool = false, refusing: Int? = nil, endsAudio: @escaping @Sendable (String) -> Bool = { $0 == SonioxSpeech.end }) {
         self.onConfig = onConfig
         self.afterEnd = afterEnd
+        self.closesWith = closesWith
         self.answersPings = answersPings
         self.holdsAudio = holdsAudio
         self.refusal = refusing.map { SocketRefused(status: $0) }
@@ -73,7 +76,7 @@ actor StreamSocket: HomeServerSocket {
         if sentTexts.count == 1 { onConfig.forEach(deliver) }
         if endsAudio(text) {
             afterEnd.forEach(deliver)
-            drop()
+            drop(with: closesWith)
         }
     }
 
@@ -281,6 +284,14 @@ struct SonioxEngineTests {
         #expect(heard.error == nil)
         #expect(heard.tokens.map(\.text) == ["מצוין", "מצוין"])
         #expect(heard.tokens.map(\.isFinal) == [false, true])
+    }
+
+    @Test("a connection that breaks after the end of the audio, before the last answer, is no quiet end: the line is marked cut and the phone's model can take over", .timeLimit(.minutes(1)))
+    func droppedAfterTheEnd() async {
+        let socket = StreamSocket(afterEnd: [frames[5]], closesWith: StreamGone())
+        let heard = await listen(engine(StreamDialer(socket)), audio(chunks: 1))
+        #expect(heard.error as? CloudSpeechError == .offline)
+        #expect(heard.tokens.map(\.text) == ["מצוין", CaptionStabilizer.markingCutOff("מצוין")])
     }
 
     @Test("after a dropped connection, or credit running out, the next check asks Soniox again rather than trusting the last answer", .timeLimit(.minutes(1)))

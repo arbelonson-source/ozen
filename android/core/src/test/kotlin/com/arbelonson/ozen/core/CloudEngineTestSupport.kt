@@ -96,6 +96,8 @@ internal class StreamGone : Exception("stream gone")
 internal class StreamSocket(
     private val onConfig: List<String> = emptyList(),
     private val afterEnd: List<String> = emptyList(),
+    // How the connection ends once the audio is over: closed by the service.
+    private val closesWith: Exception = SocketClosed(1_000, ""),
     answersPings: Boolean = true,
     private val holdsAudio: Boolean = false,
     confirmsAudio: Int = 0,
@@ -204,7 +206,7 @@ internal class StreamSocket(
         if (first) onConfig.forEach { deliver(it) }
         if (endsAudio(text)) {
             afterEnd.forEach { deliver(it) }
-            drop()
+            drop(closesWith)
         }
     }
 

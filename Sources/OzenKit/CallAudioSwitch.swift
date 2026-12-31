@@ -35,13 +35,15 @@ public struct RecordedChunk: Sendable, Equatable {
 /// are recorded without a gap and are counted here, so every arrival gives a
 /// moment the count began at the latest. The earliest of those moments
 /// holds for all pieces, and one that was held up, for however long, changes
-/// nothing. What stays unknown is the shortest way any piece ever took, and
-/// `reserve` is longer than that, through a headset too.
+/// nothing. What stays unknown is the shortest way any piece ever took.
+/// `reserve` stands for it, a whole second: nothing goes out in the first
+/// second after an unmute. Half a word lost is better than one let out that
+/// was said during the mute.
 ///
 /// Where sound was lost, the count falls behind and pieces look older than
 /// they are, until ten seconds without a hold-up have shown the new moment.
 public final class RoomClock: @unchecked Sendable {
-    static let reserve = 0.3
+    static let reserve = 1.0
     /// How long arrivals are watched before the first answer: a reader that
     /// starts late has caught up by then.
     static let firstWatch = 0.5
@@ -94,8 +96,12 @@ public final class RoomClock: @unchecked Sendable {
 /// model, or start over in the middle of a call, and the first words of a
 /// call are the ones that say who it is.
 public final class CallSound: @unchecked Sendable {
-    /// One minute.
-    public static let keptSamples = 16_000 * 60
+    /// Three minutes: the last words of the call before may take a while,
+    /// and a model to be loaded another.
+    public static let keptSamples = 16_000 * 180
+    /// Many small pieces are joined to a tenth of a second each: all of it has
+    /// to fit the buffers on the way to the recognizer.
+    private static let keptPieces = 1_000, joinedPiece = 1_600
 
     private let lock = NSLock()
     private let send: @Sendable ([Float]) -> Void
@@ -175,7 +181,11 @@ public final class CallSound: @unchecked Sendable {
                 listener.hear(samples)
                 return
             }
-            kept.append(samples)
+            if kept.count > Self.keptPieces, let last = kept.last, last.count < Self.joinedPiece {
+                kept[kept.count - 1] = last + samples
+            } else {
+                kept.append(samples)
+            }
             keptCount += samples.count
             forgetTheOldest()
         }
@@ -290,6 +300,8 @@ public final class CallAudioSwitch: AudioCapturing {
     /// was lost changes nothing.
     @ObservationIgnored private var start = UUID()
     @ObservationIgnored private var startingOver: Task<Void, Never>?
+    @ObservationIgnored private var forgetting: Task<Void, Never>?
+    @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var preferredInput: String??
 
     @ObservationIgnored private var silence: AudioStallWatchdog
@@ -306,8 +318,9 @@ public final class CallAudioSwitch: AudioCapturing {
     /// The opening of the microphone in which the newest piece of the room
     /// went out to the caller.
     private var openingHeard: Int?
-    /// The caller hears the room right now. Starts from nothing at every
-    /// mute, unmute, call and start of the microphone.
+    /// The caller hears the room right now. Over after a second in which
+    /// nothing went out. Starts from nothing at every mute, unmute, call and
+    /// start of the microphone.
     public var reachesCaller: Bool { openingHeard != nil && openingHeard == call?.opening }
     /// In a call the microphone has been delivering nothing, or nothing but
     /// zeros, for seconds: neither the sound alerts nor the caller hear the
@@ -332,8 +345,13 @@ public final class CallAudioSwitch: AudioCapturing {
         let caller: CallSound?
     }
 
-    public init(_ microphone: any AudioCapturing, silenceSeconds: Double = 8) {
+    public init(
+        _ microphone: any AudioCapturing,
+        silenceSeconds: Double = 8,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
         self.microphone = microphone
+        self.sleep = sleep
         silence = AudioStallWatchdog(silenceSeconds: silenceSeconds)
         onCaptureLost = microphone.onCaptureLost
     }
@@ -497,6 +515,7 @@ public final class CallAudioSwitch: AudioCapturing {
                 guard let self else { continue }
                 let heard = wentOut ? opening : nil
                 if openingHeard != heard { openingHeard = heard }
+                if wentOut { self.forgetItInASecond() }
                 checkForSilence(chunk.samples)
             }
         })
@@ -537,6 +556,14 @@ public final class CallAudioSwitch: AudioCapturing {
         if let pace = feed?.pace { feed?.caller?.keepAgain(pace.takeBack()) }
         feed = nil
         roomSound = nil
+    }
+
+    private func forgetItInASecond() {
+        forgetting?.cancel()
+        forgetting = Task { [weak self, sleep] in
+            guard (try? await sleep(.seconds(1))) != nil, !Task.isCancelled else { return }
+            self?.openingHeard = nil
+        }
     }
 
     private func checkForSilence(_ samples: [Float]) {

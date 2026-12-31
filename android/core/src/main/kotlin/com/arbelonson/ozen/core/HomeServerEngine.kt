@@ -359,7 +359,11 @@ class HomeServerEngine(
                     }
                 }
                 val state = synchronized(lock) {
-                    val ended = endSent
+                    // After the end the computer answers what is left and
+                    // closes with 1000. A connection that breaks while an
+                    // answer is still owed lost the last words: someone else
+                    // has to recognize them.
+                    val ended = endSent && ((error as? SocketClosed)?.code == 1_000 || (shown.isEmpty() && speechSinceReply == 0))
                     val reason = when {
                         stalled -> "no reply for ${stallSeconds.toInt()} s of speech"
                         pongLost -> "no answer to a ping for ${pongSeconds.toInt()} s"
