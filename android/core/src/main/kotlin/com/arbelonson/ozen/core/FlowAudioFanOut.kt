@@ -22,6 +22,8 @@ class FlowAudioFanOut(
     onGlitch: () -> Unit = {},
     onFailure: (Throwable) -> Unit = {},
     onChunk: (FloatArray) -> Unit = {},
+    room: Flow<FloatArray>? = null,
+    onRoomChunk: () -> Unit = {},
 ) {
     constructor(
         scope: CoroutineScope,
@@ -36,6 +38,8 @@ class FlowAudioFanOut(
     val taggedOutputs: List<Flow<CapturedChunk>>
     val outputs: List<Flow<FloatArray>>
     private val pump: Job
+    private val roomPump: Job?
+    val hearsRoomApart: Boolean get() = roomPump != null
     private val channels: List<Channel<CapturedChunk>>
     private val delivered = AtomicLong()
     val engineSamples: Long get() = delivered.get()
@@ -48,6 +52,20 @@ class FlowAudioFanOut(
         }
         taggedOutputs = channels.map { it.receiveAsFlow() }
         outputs = taggedOutputs.map { output -> output.map { it.samples } }
+        val fed = if (room == null) channels else channels.dropLast(1)
+        roomPump = room?.let {
+            scope.launch(start = CoroutineStart.ATOMIC) {
+                try {
+                    room.collect { chunk ->
+                        ensureActive()
+                        onRoomChunk()
+                        channels.last().trySend(CapturedChunk(AudioFanOut.withoutGlitches(chunk), playback = false))
+                    }
+                } finally {
+                    channels.last().close()
+                }
+            }
+        }
         pump = scope.launch(start = CoroutineStart.ATOMIC) {
             var failure: Exception? = null
             try {
@@ -58,14 +76,14 @@ class FlowAudioFanOut(
                     if (glitched) onGlitch()
                     delivered.addAndGet(forwarded.samples.size.toLong())
                     onChunk(forwarded.samples)
-                    for (channel in channels) channel.trySend(forwarded)
+                    for (channel in fed) channel.trySend(forwarded)
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 failure = error
             } finally {
-                for (channel in channels) channel.close()
+                for (channel in fed) channel.close()
             }
             failure?.let(onFailure)
         }
@@ -81,5 +99,6 @@ class FlowAudioFanOut(
 
     fun cancel() {
         pump.cancel()
+        roomPump?.cancel()
     }
 }

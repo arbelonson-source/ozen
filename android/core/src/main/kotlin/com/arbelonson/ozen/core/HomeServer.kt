@@ -805,6 +805,12 @@ data class SocketRefused(val status: Int) : Exception("refused with $status")
 /** What a socket throws when the far end's answer to the request to open it is not a WebSocket answer. */
 class NotAWebSocketAnswer(message: String) : java.io.IOException(message)
 
+sealed interface SocketFrame {
+    data class Text(val text: String) : SocketFrame
+
+    class Data(val data: ByteArray) : SocketFrame
+}
+
 /**
  * One open connection to the server. The real one is supplied by the
  * app; tests script a fake. Every call suspends and ends early when the
@@ -820,6 +826,12 @@ interface HomeServerSocket {
      * [SocketClosed] when the other side gave a code.
      */
     suspend fun receive(): String
+
+    /**
+     * The next frame of either kind, for a connection that carries sound
+     * both ways (see [HomeCallLine]); [receive] skips everything but text.
+     */
+    suspend fun receiveFrame(): SocketFrame = SocketFrame.Text(receive())
 
     val framesWaiting: Boolean get() = false
 

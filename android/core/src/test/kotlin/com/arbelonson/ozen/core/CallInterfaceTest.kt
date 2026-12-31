@@ -85,20 +85,25 @@ class CallInterfaceTest {
         sound.hear(floatArrayOf(0.2f))
         val second = sound.listen()
         sound.hear(floatArrayOf(0.3f))
+        sound.stopListening()
+        sound.hear(floatArrayOf(0.35f))
+        val third = sound.listen()
         sound.finish()
         sound.hear(floatArrayOf(0.4f))
         assertEquals(listOf(0.1f, 0.2f), first.toList().flatMap { it.toList() })
         assertEquals(listOf(0.3f), second.toList().flatMap { it.toList() })
+        assertEquals(listOf(0.35f), third.toList().flatMap { it.toList() })
     }
 
     @Test
     fun `calls are off in settings until turned on and are saved`() {
-        assertEquals(CallSettings(takesCalls = false, nameShownToCallers = "", showsCallerWhatWasHeard = true), AppSettings.default.calls)
+        assertEquals(CallSettings(takesCalls = false, nameShownToCallers = "", showsCallerWhatWasHeard = true, usesSimpleScreen = false), AppSettings.default.calls)
         val settings = AppSettings.default
-        settings.calls = CallSettings(takesCalls = true, nameShownToCallers = "Noa", showsCallerWhatWasHeard = false)
+        settings.calls = CallSettings(takesCalls = true, nameShownToCallers = "Noa", showsCallerWhatWasHeard = false, usesSimpleScreen = true)
         assertEquals(settings.calls, AppSettings.fromJson(settings.toJson()).calls)
+        assertTrue(""""usesSimpleScreen":true""" in settings.toJson())
         assertEquals(settings, settings.copy())
-        val damaged = AppSettings.fromJson("""{"calls":{"takesCalls":"yes","nameShownToCallers":"Noa"}}""")
+        val damaged = AppSettings.fromJson("""{"calls":{"takesCalls":"yes","usesSimpleScreen":7,"nameShownToCallers":"Noa"}}""")
         assertEquals(CallSettings(nameShownToCallers = "Noa"), damaged.calls)
     }
 }

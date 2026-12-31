@@ -20,6 +20,11 @@ import Foundation
 /// They reach the consumers as silence, and `onGlitch` hears of each such
 /// chunk. `onChunk` hears of every chunk the moment it arrives, glitches
 /// already turned to silence, before any consumer has touched it.
+///
+/// During a call the sound detector must go on hearing the room while
+/// everything else hears the caller. With a `room` the last output comes
+/// from there instead of from `source`, and `onRoomChunk` hears of its
+/// chunks; the counts are of `source` alone.
 public struct AudioFanOut: Sendable {
     private final class Buffers: Sendable {
         let streams: [AsyncStream<[Float]>]
@@ -35,8 +40,8 @@ public struct AudioFanOut: Sendable {
             sinks = pairs.map { $0.continuation }
         }
 
-        func finish() {
-            for sink in sinks { sink.finish() }
+        func finish(_ which: Range<Int>) {
+            for sink in sinks[which] { sink.finish() }
         }
     }
 
@@ -47,6 +52,7 @@ public struct AudioFanOut: Sendable {
         var buffers: Buffers
         var samples = 0
         var finished = false
+        var roomFinished = false
 
         init(count: Int, limit: Int) {
             self.count = count
@@ -57,6 +63,10 @@ public struct AudioFanOut: Sendable {
 
     private let delivery: Delivery
     private let pump: Task<Void, Never>
+    private let roomPump: Task<Void, Never>?
+    /// The outputs `source` feeds: all of them, or all but the room's.
+    private let fed: Range<Int>
+    var hearsRoomApart: Bool { roomPump != nil }
     private var current: Buffers { delivery.lock.withLock { delivery.buffers } }
     public var outputs: [AsyncStream<[Float]>] { current.streams }
     var engineSamples: ArrivalCounter { current.engineSamples }
@@ -73,12 +83,33 @@ public struct AudioFanOut: Sendable {
     public init(
         source: AsyncStream<[Float]>,
         count: Int,
+        room: AsyncStream<[Float]>? = nil,
         bufferLimit: Int = AudioFanOut.defaultBufferLimit,
         onGlitch: @escaping @Sendable () -> Void = {},
-        onChunk: @escaping @Sendable ([Float]) -> Void = { _ in }
+        onChunk: @escaping @Sendable ([Float]) -> Void = { _ in },
+        onRoomChunk: @escaping @Sendable () -> Void = {}
     ) {
-        delivery = Delivery(count: count, limit: bufferLimit)
-        pump = Task { [delivery] in
+        let delivery = Delivery(count: count, limit: bufferLimit)
+        self.delivery = delivery
+        let all = max(count, 1)
+        let fed = 0..<(room == nil ? all : all - 1)
+        self.fed = fed
+        roomPump = room.map { room in
+            Task {
+                for await incoming in room {
+                    if Task.isCancelled { break }
+                    onRoomChunk()
+                    let buffers = delivery.lock.withLock { delivery.buffers }
+                    buffers.sinks[all - 1].yield(Self.withoutGlitches(incoming))
+                }
+                let last = delivery.lock.withLock {
+                    delivery.roomFinished = true
+                    return delivery.buffers
+                }
+                last.finish(fed.upperBound..<all)
+            }
+        }
+        pump = Task {
             for await incoming in source {
                 if Task.isCancelled { break }
                 // Claim one side of Clear for the entire chunk. Callbacks
@@ -96,13 +127,13 @@ public struct AudioFanOut: Sendable {
                 if case .dropped(let lost) = buffers.sinks[0].yield(chunk) {
                     buffers.engineSamples.increment(by: -lost.count)
                 }
-                for sink in buffers.sinks.dropFirst() { sink.yield(chunk) }
+                for sink in buffers.sinks[fed].dropFirst() { sink.yield(chunk) }
             }
             let last = delivery.lock.withLock {
                 delivery.finished = true
                 return delivery.buffers
             }
-            last.finish()
+            last.finish(fed)
         }
     }
 
@@ -110,13 +141,15 @@ public struct AudioFanOut: Sendable {
     /// since this fan started, including chunks lost to buffer overflow.
     func discardBeforeListening() -> Int {
         let fresh = Buffers(count: delivery.count, limit: delivery.limit)
-        let (old, position, finished) = delivery.lock.withLock {
+        let all = 0..<fresh.sinks.count
+        let (old, position, finished, roomFinished) = delivery.lock.withLock {
             let old = delivery.buffers
             delivery.buffers = fresh
-            return (old, delivery.samples, delivery.finished)
+            return (old, delivery.samples, delivery.finished, delivery.roomFinished)
         }
-        old.finish()
-        if finished { fresh.finish() }
+        old.finish(all)
+        if finished { fresh.finish(fed) }
+        if roomFinished { fresh.finish(fed.upperBound..<all.upperBound) }
         return position
     }
 
@@ -129,5 +162,6 @@ public struct AudioFanOut: Sendable {
     /// left to its owner (the audio capturer) to end.
     public func cancel() {
         pump.cancel()
+        roomPump?.cancel()
     }
 }
