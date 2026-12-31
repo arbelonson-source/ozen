@@ -108,4 +108,7 @@ public enum CallText {
     public static var sayNoteLineMuted: String { tr("המיקרופון כבוי. הטלפון אומר את זה בקול, אבל מי שמתקשר לא שומע.", "The microphone is off. The phone says it out loud, but the caller doesn’t hear it.") }
     public static var answerHint: String { tr("עונה לשיחה. הדברים של מי שמתקשר יופיעו כאן.", "Answers the call. The caller’s words appear here.") }
     public static var callerUnheard: String { tr("לא שומעים אתכם כרגע.", "The caller can’t hear you right now.") }
+    public static var microphoneForCalls: String { tr("מי שמתקשר שומע אתכם דרך המיקרופון, וצריך לאשר אותו פעם אחת.", "Callers hear you through the microphone. It has to be allowed once.") }
+    public static var microphoneRefused: String { tr("לאוזן אין הרשאה למיקרופון, ולכן לא ישמעו אתכם בשיחות.", "Ozen isn’t allowed to use the microphone, so callers won’t hear you.") }
+    public static var goOn: String { tr("המשך", "Continue") }
 }

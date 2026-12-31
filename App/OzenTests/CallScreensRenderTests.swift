@@ -27,7 +27,7 @@ struct CallScreensRenderTests {
     enum State: String, CaseIterable, Sendable {
         case ringing, connecting, connected, quiet, muted, missed, callerLeft, declined, newLink
         case simpleConnecting, simpleReady, simpleReadySilent, simpleNoWords, simpleWords, simpleSilent, simpleRoomUnheard, simpleReadyRoomUnheard, simpleEnded, simpleLost, simpleLong, simpleLongSpeech, simpleLoudspeaker, loudspeaker, roomUnheard
-        case ringingOverSheet, saying, sayingWithoutCall, settingsOff, settingsOn, ownNumber, ownNumberNotReady, callLink, callLinkProblem
+        case ringingOverSheet, saying, sayingWithoutCall, settingsOff, settingsOn, settingsNoMicrophone, typingEnded, ownNumber, ownNumberNotReady, callLink, callLinkProblem
     }
 
     struct Device: Sendable {
@@ -59,10 +59,10 @@ struct CallScreensRenderTests {
 
     // MARK: - Making a state
 
-    private func makeModel(_ look: Look, line: FakeCallLine) -> LiveCaptionViewModel {
+    private func makeModel(_ look: Look, line: FakeCallLine, microphone: MicrophoneAccess = .allowed) -> LiveCaptionViewModel {
         let settings = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-call-\(UUID()).json"))
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { FakeEngine(kind: $0.engine) }, embedder: FakeEmbedder())
-        let model = LiveCaptionViewModel(settingsStore: settings, pipeline: pipeline, makeCallLine: { _ in line })
+        let model = LiveCaptionViewModel(settingsStore: settings, pipeline: pipeline, makeCallLine: { _ in line }, readMicrophoneAccess: { microphone })
         model.setAppLanguage(look.language)
         model.completeOnboarding()
         model.notifyWhenInBackground = false
@@ -75,7 +75,7 @@ struct CallScreensRenderTests {
 
     private func screen(_ state: State, _ look: Look) -> AnyView {
         let line = FakeCallLine()
-        let model = makeModel(look, line: line)
+        let model = makeModel(look, line: line, microphone: state == .settingsNoMicrophone ? .refused : .allowed)
         let hebrew = look.language == .hebrew
         let name = hebrew ? "דנה" : "Dana"
         func talk(_ seconds: TimeInterval = 134, source: CallSource = .link) {
@@ -108,6 +108,10 @@ struct CallScreensRenderTests {
             line.ring(name: name)
             model.calls.answer()
         case .connected, .saying: talk()
+        case .typingEnded:
+            talk()
+            line.end(.callerLeft)
+            model.typeToSpeakDraft = "אני מגיעה מחר"
         case .loudspeaker:
             plays(aloud: true)
             talk()
@@ -144,7 +148,7 @@ struct CallScreensRenderTests {
             if state == .simpleEnded { line.end(.callerLeft) }
         case .settingsOff, .sayingWithoutCall, .simpleLong, .simpleLongSpeech, .simpleNoWords, .simpleReadyRoomUnheard, .roomUnheard: break
         case .simpleRoomUnheard: simple(words: true)
-        case .settingsOn, .ownNumber, .ownNumberNotReady, .callLink: model.callSettings.takesCalls = true
+        case .settingsOn, .settingsNoMicrophone, .ownNumber, .ownNumberNotReady, .callLink: model.callSettings.takesCalls = true
         case .callLinkProblem:
             model.callSettings.takesCalls = true
             line.change(to: .ready, needsAwayAddress: true)
@@ -181,14 +185,15 @@ struct CallScreensRenderTests {
             ).readingDirection(of: model.uiLanguage))
         case .simpleConnecting, .simpleReady, .simpleReadySilent, .simpleWords, .simpleSilent, .simpleLost, .simpleEnded, .simpleLoudspeaker:
             return AnyView(SimpleCallHost(viewModel: model))
-        case .settingsOff, .settingsOn:
+        case .settingsOff, .settingsOn, .settingsNoMicrophone:
             return AnyView(NavigationStack { Form { CallsSection(viewModel: model) { Text(CallText.section).textCase(nil) } }.headerProminence(.increased) }.readingDirection(of: model.uiLanguage))
         case .ownNumber:
             model.calls.wakes = { true }
-            return AnyView(NavigationStack { OwnNumberView(viewModel: model, computerHasLine: true, computerCanWake: true) }.readingDirection(of: model.uiLanguage))
+            line.reach = CallReach(line: true, push: true)
+            return AnyView(NavigationStack { OwnNumberView(viewModel: model) }.readingDirection(of: model.uiLanguage))
         case .ownNumberNotReady: return AnyView(NavigationStack { OwnNumberView(viewModel: model) }.readingDirection(of: model.uiLanguage))
         case .callLink, .callLinkProblem: return AnyView(NavigationStack { CallLinkView(viewModel: model) }.readingDirection(of: model.uiLanguage))
-        case .saying, .sayingWithoutCall: return AnyView(TypeToSpeakView(viewModel: model).alertOverlay(for: model))
+        case .saying, .sayingWithoutCall, .typingEnded: return AnyView(TypeToSpeakView(viewModel: model).alertOverlay(for: model))
         case .ringingOverSheet: return AnyView(SettingsView(viewModel: model).alertOverlay(for: model))
         default: return AnyView(LiveCaptionView(viewModel: model).readingDirection(of: model.uiLanguage))
         }

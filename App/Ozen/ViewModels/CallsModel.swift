@@ -50,6 +50,7 @@ public final class CallsModel {
     static let lateLinkSeconds: TimeInterval = 600
     static let silentAfter: TimeInterval = 5
     static let silenceCheckSeconds: TimeInterval = 0.5
+    static let repliesWaitSeconds: TimeInterval = 2
     /// A microphone needs a moment to start, and that is no fault.
     static let unheardAfter: TimeInterval = 2
 
@@ -66,6 +67,9 @@ public final class CallsModel {
     /// Connected, and no speech for five seconds: a caller who says nothing,
     /// or a line without sound. The line alone knows only the second.
     public private(set) var nobodySpeaks = false
+    /// For a moment after a call by link: a tap on its way to Send mustn't
+    /// land on the button that says the words aloud in the room.
+    public private(set) var repliesWait = false
     /// The microphone hasn't reached the caller for two seconds.
     public private(set) var callerUnheard = false
     /// Set when a call starts, so turning the switch during one changes the
@@ -98,6 +102,7 @@ public final class CallsModel {
     @ObservationIgnored private var unheardSince: TimeInterval?
     @ObservationIgnored private var ringing: Task<Void, Never>?
     @ObservationIgnored private var hiding: Task<Void, Never>?
+    @ObservationIgnored private var waiting: Task<Void, Never>?
     @ObservationIgnored private var listeningForSilence: Task<Void, Never>?
     @ObservationIgnored private var linkMaking: Task<Void, Never>?
 
@@ -337,6 +342,14 @@ public final class CallsModel {
         if let seconds { around.note("call ended after \(Int(seconds)) s") }
         if rangHere == call.id, !answered { settleNotification(call, ending, at: now) }
         if ending.buzzes { endCue = UUID() }
+        if call.source == .link, answered {
+            repliesWait = true
+            waiting?.cancel()
+            waiting = Task { [weak self, sleep = around.sleep] in
+                do { try await sleep(Self.repliesWaitSeconds) } catch { return }
+                self?.repliesWait = false
+            }
+        }
         guard let wait = ending.hidesAfter(simple: usesSimpleScreen), usesSimpleScreen || !around.screenReaderRuns() else { return }
         hiding = Task { [weak self, sleep = around.sleep] in
             do { try await sleep(wait) } catch { return }

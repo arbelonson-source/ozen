@@ -198,6 +198,10 @@ public final class LiveCaptionViewModel {
 
     private let settingsStore: SettingsStore
     private let audioManager: AVAudioInputManager?
+    private let readMicrophoneAccess: @MainActor () -> MicrophoneAccess
+    /// Whether the iPhone lets Ozen use the microphone. It is changed in the
+    /// phone's own settings, so it is read again on coming back from there.
+    public private(set) var microphoneAccess: MicrophoneAccess
     private let synthesizer: (any SpeechSynthesizing)?
     /// Pauses captions while the phone talks, and decides when they may
     /// come back (see `SpeechPauseCoordinator`).
@@ -480,7 +484,8 @@ public final class LiveCaptionViewModel {
             callAudio: callAudio,
             makeCallLine: { computer in
                 callLine ?? HomeCallLine(connector: URLSessionHomeServerConnector(), client: LiveCaptionViewModel.homeServerClient, computer: computer)
-            }
+            },
+            readMicrophoneAccess: { MicrophoneAccess.now(for: audio) }
         )
         builtInWorksOnDevice = { AppleSpeechEngine.worksOnDevice(languageCode: $0) }
         if callLine == nil {
@@ -522,6 +527,7 @@ public final class LiveCaptionViewModel {
         callAudio: CallAudioSwitch? = nil,
         callSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         makeCallLine: ((@escaping @MainActor () async -> CallComputer?) -> any CallLine)? = nil,
+        readMicrophoneAccess: @escaping @MainActor () -> MicrophoneAccess = { .allowed },
         callsAround: CallsModel.Surroundings? = nil
     ) {
         let modelStore = modelStore ?? WhisperModelStore(
@@ -545,6 +551,8 @@ public final class LiveCaptionViewModel {
         })
         self.knownSoundIdentifiers = knownSoundIdentifiers
         self.audioManager = audioManager
+        self.readMicrophoneAccess = readMicrophoneAccess
+        microphoneAccess = readMicrophoneAccess()
         self.synthesizer = synthesizer
         self.postNotification = postNotification
         self.withdrawNotification = withdrawNotification
@@ -3902,7 +3910,7 @@ public final class LiveCaptionViewModel {
     @discardableResult
     public func reply(_ text: String, to destination: ReplyDestination) -> Bool {
         switch destination {
-        case .aloud: speak(text)
+        case .aloud: !calls.repliesWait && speak(text)
         case .caller(let call): calls.currentCall?.id == call && calls.send(text)
         }
     }
@@ -3944,6 +3952,18 @@ public final class LiveCaptionViewModel {
 
     /// Asks for notifications as calls are turned on: iOS asks once, and a
     /// call that rings while Ozen is away shows nowhere else.
+    public func refreshMicrophoneAccess() {
+        let access = readMicrophoneAccess()
+        if microphoneAccess != access { microphoneAccess = access }
+    }
+
+    /// The iPhone's own question. It is asked once ever: later the answer is
+    /// changed in the phone's settings.
+    public func askForTheMicrophone() async {
+        _ = await pipeline.requestMicrophonePermission()
+        refreshMicrophoneAccess()
+    }
+
     public func askToNotifyAboutCalls() async {
         _ = await AlertNotifier.shared.requestAuthorization()
         refreshNotificationsAllowed()

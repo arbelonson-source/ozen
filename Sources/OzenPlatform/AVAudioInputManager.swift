@@ -249,6 +249,8 @@ public final class AVAudioInputManager: AudioCapturing {
         var useLoudspeaker: @MainActor (_ on: Bool) -> Void = { _ in }
     }
     @ObservationIgnored var standIn: StandIn?
+    /// Nothing is recorded, so no permission is needed either.
+    public var standsIn: Bool { standIn != nil }
 
     /// Marks a capture as open without starting the engine, for tests of
     /// the recovery paths: a real engine needs a working microphone, and on

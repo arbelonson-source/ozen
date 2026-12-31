@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 import UserNotifications
@@ -15,6 +16,7 @@ struct CallsInAppTests {
         let engine = FakeEngine()
         let microphone = FakeAudioCapturer()
         let synthesizer = FakeSynthesizer()
+        let phone: PhoneSettings
         let store: SettingsStore
         let history: TranscriptHistoryStore
         let pipeline: CaptionPipeline
@@ -22,7 +24,9 @@ struct CallsInAppTests {
 
         /// The fake microphone never makes a sound. Unless a test is about
         /// that, the clock that notices it stands still.
-        init(calls: CallSettings = CallSettings(takesCalls: true), noticesSilentRoom: Bool = false) throws {
+        init(calls: CallSettings = CallSettings(takesCalls: true), noticesSilentRoom: Bool = false, access: MicrophoneAccess = .allowed) throws {
+            let phone = PhoneSettings(access: access, answer: microphone)
+            self.phone = phone
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-calls-\(UUID())", isDirectory: true)
             store = SettingsStore(fileURL: folder.appendingPathComponent("settings.json"))
             var settings = AppSettings.default
@@ -35,7 +39,8 @@ struct CallsInAppTests {
                 settingsStore: store, pipeline: pipeline, historyStore: history, synthesizer: synthesizer,
                 callAudio: audio,
                 callSleep: { _ in try await Task.sleep(for: noticesSilentRoom ? .milliseconds(5) : .seconds(3_600)) },
-                makeCallLine: { _ in line }
+                makeCallLine: { _ in line },
+                readMicrophoneAccess: { phone.access }
             )
         }
 
@@ -333,6 +338,37 @@ struct CallsInAppTests {
         #expect(app.synthesizer.requests.isEmpty, "what was for the caller is never said in the room")
     }
 
+    @Test("a call that ends while an answer is written in big letters says so there, keeps the words, and a tap meant for Send says nothing aloud")
+    func endsUnderBigLetters() async throws {
+        let app = try App()
+        await app.model.start()
+        app.line.ring(name: "Dana", id: "a")
+        try #require(await app.answer())
+        app.model.typeToSpeakDraft = "half a sentence"
+        let screen = try DrawnScreen(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), size: CGSize(width: 402, height: 874))
+        defer { screen.close() }
+        #expect(await screen.waitFor { $0.part("bigTextButton") != nil })
+        #expect(screen.press("bigTextButton"))
+        try #require(await eventually(within: .seconds(5)) { screen.covered != nil && screen.part("bigTextClear") != nil })
+        let send = try #require(screen.parts.first { $0.label == CallText.send && $0.identifier != "" || $0.label == CallText.send }).frame
+        app.line.end(.callerLeft)
+        let aloud = tr("השמעה", "Speak")
+        for _ in 0..<12 {
+            _ = screen.press(CallText.send)
+            _ = screen.press(aloud)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(app.synthesizer.requests.isEmpty && app.line.said.isEmpty)
+        #expect(app.model.typeToSpeakDraft == "half a sentence")
+        #expect(await screen.waitFor { $0.part("callEndedText")?.label.contains(CallText.callerLeft) == true }, "\(screen.parts)")
+        let same = try #require(screen.parts.first { $0.label == aloud }, "\(screen.parts)").frame
+        #expect(same.intersects(send), "nothing else takes its place under the finger: \(send) \(same)")
+        #expect(await eventually(within: .seconds(4)) {
+            _ = screen.press(aloud)
+            return app.synthesizer.requests.count == 1
+        }, "later it is a choice again")
+    }
+
     @Test("big letters somebody closed by hand don't come back after a call; those the call closed do")
     func privateLetters() async throws {
         let app = try App()
@@ -410,28 +446,59 @@ struct CallsInAppTests {
 
     @Test("the forwarding steps show only once this phone can be woken and the computer has its line and its push; how to turn it off always does")
     func forwardingSteps() async throws {
-        let values: [Bool?] = [true, false, nil]
         for phone in [true, false] {
-            for line in values {
-                for push in values {
-                    #expect(OwnNumberView.mayForward(phoneCanBeWoken: phone, computerHasLine: line, computerCanWake: push) == (phone && line == true && push == true))
+            #expect(!OwnNumberView.mayForward(phoneCanBeWoken: phone, computer: nil), "it hasn't said yet")
+            for line in [true, false] {
+                for push in [true, false] {
+                    #expect(OwnNumberView.mayForward(phoneCanBeWoken: phone, computer: CallReach(line: line, push: push)) == (phone && line && push))
                 }
             }
         }
         let app = try App()
-        func page(computer: Bool? = nil) throws -> DrawnScreen {
-            try DrawnScreen(OwnNumberView(viewModel: app.model, computerHasLine: computer, computerCanWake: computer), size: CGSize(width: 402, height: 2_600))
-        }
+        func page() throws -> DrawnScreen { try DrawnScreen(OwnNumberView(viewModel: app.model), size: CGSize(width: 402, height: 2_600)) }
         app.model.calls.wakes = { true }
         let before = try page()
         #expect(await before.waitFor { $0.parts.contains { $0.label.contains(CallText.ownNumberNotReady) } }, "\(before.parts)")
         #expect(!before.parts.contains { $0.label.contains(CallText.forwardingTurnOn) })
         #expect(before.parts.contains { $0.label.contains(CallText.forwardingTurnOff) })
+        #expect(before.parts.contains { $0.label.contains(CallText.ownNumberNeeds) }, "what makes it ready is there from the start")
+        // The page is open while the computer says that all is ready.
+        app.line.reach = CallReach(line: true, push: true)
+        #expect(await before.waitFor { $0.parts.contains { $0.label.contains(CallText.forwardingTurnOn) } }, "\(before.parts)")
+        #expect(!before.parts.contains { $0.label.contains(CallText.ownNumberNotReady) })
+        app.line.reach = CallReach(line: true, push: false)
+        #expect(await before.waitFor { !$0.parts.contains { $0.label.contains(CallText.forwardingTurnOn) } }, "\(before.parts)")
         before.close()
-        let after = try page(computer: true)
-        #expect(await after.waitFor { $0.parts.contains { $0.label.contains(CallText.forwardingTurnOn) } }, "\(after.parts)")
-        #expect(!after.parts.contains { $0.label.contains(CallText.ownNumberNotReady) })
-        after.close()
+    }
+
+    @Test("turning calls on says why the microphone is needed and only then has the iPhone ask; a refusal says what it means, and that is gone once it is allowed in the phone's settings", arguments: [AudioPermission.granted, .denied])
+    func asksForTheMicrophone(_ answer: AudioPermission) async throws {
+        let app = try App(calls: CallSettings(), access: .notAsked)
+        app.microphone.permissionAnswer = answer
+        let screen = try DrawnScreen(NavigationStack { Form { CallsSection(viewModel: app.model) { Text(CallText.section) } } }, size: CGSize(width: 402, height: 874))
+        defer { screen.close() }
+        #expect(await screen.waitFor { $0.part("takesCallsToggle") != nil }, "\(screen.parts)")
+        #expect(!screen.parts.contains { $0.identifier == "callMicrophoneAccess" }, "with calls off nothing is asked")
+        #expect(screen.press("takesCallsToggle"))
+        #expect(app.model.callSettings.takesCalls)
+        #expect(await screen.waitFor { $0.covered is UIAlertController }, "\(screen.parts)")
+        let why = try #require(screen.covered as? UIAlertController)
+        #expect(why.message == CallText.microphoneForCalls)
+        #expect(!app.microphone.calls.contains("requestPermission"), "the iPhone hasn't asked yet")
+        why.dismiss(animated: false)
+        await app.model.askForTheMicrophone()
+        #expect(app.microphone.calls.contains("requestPermission"))
+        let note = await screen.waitFor { $0.part("callMicrophoneAccess")?.label.contains(CallText.microphoneRefused) == true }
+        #expect(note == (answer == .denied), "\(screen.parts)")
+        guard answer == .denied else {
+            #expect(screen.part("callMicrophoneAccess") == nil)
+            return
+        }
+        #expect(screen.part("openMicrophoneSettings") != nil)
+        #expect(app.line.state == .ready && !screen.parts.contains { $0.label == CallText.ready }, "that would contradict it: \(screen.parts)")
+        app.phone.access = .allowed
+        app.model.refreshMicrophoneAccess()
+        #expect(await screen.waitFor { $0.part("callMicrophoneAccess") == nil }, "\(screen.parts)")
     }
 
     @Test("the big letters' button says that it sends while the caller gets the words, and that it speaks otherwise")
@@ -494,6 +561,22 @@ private final class CallNotificationService: NotificationRequests, @unchecked Se
     func removePending(identifiers: [String]) {}
     func removeDelivered(identifiers: [String]) {}
     func deliveredNotifications(_ completion: @escaping @Sendable ([(identifier: String, date: Date)]) -> Void) { completion([]) }
+}
+
+/// What the iPhone's own settings say about the microphone.
+@MainActor
+private final class PhoneSettings {
+    var given: MicrophoneAccess
+    private let microphone: FakeAudioCapturer
+    var access: MicrophoneAccess {
+        get { given == .notAsked && microphone.calls.contains("requestPermission") ? (microphone.permissionAnswer == .granted ? .allowed : .refused) : given }
+        set { given = newValue }
+    }
+
+    init(access: MicrophoneAccess, answer microphone: FakeAudioCapturer) {
+        given = access
+        self.microphone = microphone
+    }
 }
 
 /// What a test needs to make a response, which only the system can.
