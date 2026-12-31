@@ -69,6 +69,10 @@ public final class HomeCallLine: CallLine {
     @ObservationIgnored private var connection: Connection?
     @ObservationIgnored private var connectedTo: CallComputer?
     @ObservationIgnored private var reconnectAfterCall = false
+    /// The settings name another computer or code than this connection's,
+    /// which stays for the call going on. What it still says about its link
+    /// and its calls isn't about the one in the settings.
+    @ObservationIgnored private var isOutdated = false
     @ObservationIgnored private var failures = 0
     @ObservationIgnored private var device: (pushToken: String?, sandbox: Bool)?
 
@@ -116,11 +120,13 @@ public final class HomeCallLine: CallLine {
             Task { [weak self] in
                 guard let self else { return }
                 let wanted = await computer()
-                guard self.run == run, let connectedTo, wanted != connectedTo else { return }
+                guard self.run == run, let connectedTo else { return }
+                isOutdated = wanted?.address != connectedTo.address || wanted?.pairingCode != connectedTo.pairingCode
+                guard wanted != connectedTo else { return }
                 // What another computer said about its link and its calls is
                 // gone now, not once this one answers: a computer from
                 // before `call_status` never says anything about them.
-                if wanted?.address != connectedTo.address || wanted?.pairingCode != connectedTo.pairingCode { dropLink() }
+                if isOutdated { dropLink() }
                 if phase.isBusy { reconnectAfterCall = true } else { start() }
             }
         }
@@ -243,6 +249,7 @@ public final class HomeCallLine: CallLine {
         guard self.run == run else { return nil }
         guard let computer, !computer.pairingCode.isEmpty, let url = HomeServer.url(from: computer.address) else { return .notSetUp }
         connectedTo = computer
+        isOutdated = false
         let socket: any HomeServerSocket
         do {
             socket = try await connector.open(url, pinnedTo: computer.certificatePin)
@@ -294,8 +301,8 @@ public final class HomeCallLine: CallLine {
         }
         await Self.read(socket, into: connection.incoming) { [weak self] message in
             guard let self, self.run == run else { return }
-            if case .link(let path) = message { self.use(path: path, of: computer) }
-            if case .reach(let reach) = message { self.reach = reach }
+            if case .link(let path) = message, !self.isOutdated { self.use(path: path, of: computer) }
+            if case .reach(let reach) = message, !self.isOutdated { self.reach = reach }
             var rings = true
             if case .ringing(let call) = message { rings = self.mayRing(call) }
             self.change { $0.received(message, mayRing: rings, at: self.now()) }

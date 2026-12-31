@@ -160,7 +160,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     // [sharing] is the screen sharing a phone-sound recording hears through; null for a microphone.
     private class Source(val record: AudioRecord, val sharing: MediaProjection?) {
         val playback: Boolean get() = sharing != null
-        private val time = RecordedTime(RATE, record.bufferSizeInFrames + RATE / 2)
+        private val time = RecordedTime(RATE, mostOnItsWay(record.bufferSizeInFrames))
 
         /** Just before each read. */
         fun reading() = time.reading(System.nanoTime())
@@ -171,9 +171,10 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
          * whether something was said before an unmute, so it is never a
          * guess. Without the recorder's own [clock] one thing is still sure,
          * however long this thread slept: a sample further on than all the
-         * recorder can hold was recorded after the read began. Half a second
-         * is added for what the system holds itself. On such a phone the
-         * caller hears the person about a second after an unmute.
+         * recorder can hold was recorded after the read began. A whole second
+         * is added for what the system and a headset hold themselves: nobody
+         * can know how much. On such a phone the caller hears the person a
+         * bit more than a second after an unmute.
          */
         fun began(count: Int, clock: Pair<Long, Long>?): Long? = time.began(System.nanoTime(), count, clock)
     }
@@ -522,6 +523,9 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         const val RATE = 16_000
         const val CHUNK = 1_600
         internal const val CALL_CHECK_MS = 1_000L
+
+        /** Samples that may be recorded and not read yet, with a recorder that holds [buffer]. */
+        internal fun mostOnItsWay(buffer: Int): Int = buffer + RATE
 
         /** Inputs a person speaks into; tuners, call audio and loopbacks are left out. */
         fun portType(type: Int): AudioPortType? = when (type) {

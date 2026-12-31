@@ -1216,13 +1216,7 @@ public final class CaptionPipeline {
             }
         }
         slowLoad?.cancel()
-        if loadsModelOnPhone {
-            isPreparingEngine = false
-            preparing = nil
-            let waiting = preparationWaiters.values
-            preparationWaiters = [:]
-            waiting.forEach { $0.resume() }
-        }
+        if loadsModelOnPhone { preparationEnded(preparation) }
         guard runID == run else { return abandon(earlyFan) }
         if case .unavailable(var why) = availability {
             if unplug != nil { return }
@@ -1691,8 +1685,13 @@ public final class CaptionPipeline {
     /// that never says it is done.
     static let lastWordsSettledSeconds = 1.5
     /// However much is still to be recognized, or a model to be loaded for
-    /// it. What the next caller says is kept for longer (`CallSound`).
+    /// it. No next caller waits for longer either, whatever the reason: what
+    /// they say is kept for three minutes (`CallSound`), and there may be a
+    /// model to be loaded for them too.
     static let lastWordsMostSeconds = 45.0
+    /// With nobody waiting, none of this counts while the phone says a
+    /// phrase, which ends by itself, long before this.
+    static let lastWordsMostSpokenSeconds = 120.0
     /// The run whose recognizer has written all a caller said to its end.
     @ObservationIgnored private var callerWrittenOut: UUID?
     /// Captions of a caller that just stopped, until what they had taken is
@@ -1723,23 +1722,91 @@ public final class CaptionPipeline {
     ///
     /// `writtenBefore` is `stats.tokensReceived` as the caller left,
     /// `isStarting` says whether captions for this call are still being
-    /// started, and `isWanted` whether anybody still wants them.
-    func waitForLastWords(of sound: CallSound, writtenBefore: Int, isStarting: () -> Bool, isWanted: () -> Bool) async {
+    /// started, `isWanted` whether anybody still wants them, and
+    /// `isNextWaiting` whether another caller is connected already.
+    func waitForLastWords(
+        of sound: CallSound, writtenBefore: Int, isStarting: () -> Bool, isWanted: () -> Bool, isNextWaiting: () -> Bool
+    ) async {
         awaitsLastWords = true
         defer { awaitsLastWords = false }
         let step = 0.05
-        var waited = 0.0, quiet = 0.0
+        var waited = 0.0, quiet = 0.0, spoken = 0.0, nextWaited = 0.0
         var tokens = stats.tokensReceived, run = runID
-        while isWanted(), lastWordsMayCome(of: sound, isStarting: isStarting()), waited < Self.lastWordsMostSeconds {
+        while isWanted(), lastWordsMayCome(of: sound, isStarting: isStarting()),
+              waited < Self.lastWordsMostSeconds, nextWaited < Self.lastWordsMostSeconds {
             let settled = tokens > writtenBefore && phase.isListening && !stabilizer.hasOpenLine
             guard quiet < (settled ? Self.lastWordsSettledSeconds : Self.lastWordsSeconds) else { return }
             await switchBackSleep(step)
+            if isNextWaiting() { nextWaited += step }
+            // While the phone says a phrase the recognizer isn't allowed to
+            // work. Its time starts after that.
+            if phase == .paused, !isStarting(), spoken < Self.lastWordsMostSpokenSeconds {
+                spoken += step
+                continue
+            }
             waited += step
             quiet += step
             if tokens != stats.tokensReceived || run != runID || phase.isTransitioning || currentEngine?.hasUndecodedSpeech == true { quiet = 0 }
             tokens = stats.tokensReceived
             run = runID
         }
+        if waited >= Self.lastWordsMostSeconds { giveUpOnPreparation() }
+    }
+
+    /// A model that didn't load in all that time may never. It is left to
+    /// itself, and the next start makes a new engine instead of waiting for
+    /// it again, perhaps for good, with the next caller already talking. A
+    /// download and a first set-up do take that long, and beginning them
+    /// anew would only take longer.
+    private func giveUpOnPreparation() {
+        guard let stuck = preparing, waitingModelTask == nil, case .preparingEngine(let shown) = phase,
+              !shown.isFirstTime, shown.stage != .downloadingModel, shown.stage != .checkingModel
+        else { return }
+        // A download that hasn't said anything yet looks like a load.
+        Task { await stuck.engine.cancelDownload() }
+        engineCache.removeAll()
+        preparationEnded(stuck.id)
+    }
+
+    private func preparationEnded(_ id: UUID) {
+        guard preparing?.id == id else { return }
+        isPreparingEngine = false
+        preparing = nil
+        let waiting = preparationWaiters.values
+        preparationWaiters = [:]
+        waiting.forEach { $0.resume() }
+    }
+
+    /// What a caller had said and no recognizer had finished, before the
+    /// phone began a phrase or the recognizer was lost, is recognized again:
+    /// first, and once. The open line was settled as it was; to the replay
+    /// it is cut off.
+    private func hearTheCallerAgain() {
+        guard callNow != nil else { return }
+        if let cut = segments.last(where: { utteranceFirstHeard[$0.id] != nil }), let heardAt = utteranceFirstHeard[cut.id] {
+            cutOffHeard = (cut.id, heardAt, cut.text)
+        } else if unheardReplayFrom == nil, !callerSaidMoreThanWasWritten {
+            return
+        }
+        prepareReplay(from: unheardReplayFrom ?? replayFromNow())
+    }
+
+    /// Speech after the last finished line: since it came, or after the
+    /// pause that ended it.
+    private var callerSaidMoreThanWasWritten: Bool {
+        guard let last = lastFinalHeard else { return true }
+        let (tail, end) = recentAudio.tailAndEnd(since: last.position, maxSamples: Int(Self.replayMaxSeconds * Self.sampleRate))
+        let step = Int(Self.sampleRate / 10)
+        var detector = EnergyVoiceDetector()
+        let speech = stride(from: 0, to: tail.count, by: step).map { detector.isSpeech(Array(tail[$0..<min($0 + step, tail.count)])) }
+        let written = max(last.endedAt - (end - tail.count), 0) / step
+        return speech.dropFirst(min(written, Self.firstPause(speech[...]) ?? written)).contains(true)
+    }
+
+    private func callersLastPiecePassedOn() async {
+        guard let last = stoppingFan else { return }
+        stoppingFan = nil
+        await last.passedOn()
     }
 
     private func lastWordsMayCome(of sound: CallSound, isStarting: Bool) -> Bool {
@@ -1783,6 +1850,9 @@ public final class CaptionPipeline {
             retryAfterRecording = HeldRetry(settings: settings.map { updatingProfiles(in: $0, since: revision) }, kind: .resume)
             return
         }
+        await callersLastPiecePassedOn()
+        guard phase == .paused else { return }
+        hearTheCallerAgain()
         if let instead {
             effective = instead
         } else {
@@ -2002,6 +2072,7 @@ public final class CaptionPipeline {
         } else {
             keepCovering(&effective)
         }
+        hearTheCallerAgain()
         // Straight from the failure to starting, never through .idle, which
         // means stopped on purpose (the "captions came back" announcement
         // forgets the failure there).
@@ -4851,11 +4922,8 @@ public final class CaptionPipeline {
         }
         // A caller's word that was on its way as the recognizer went is
         // recognized again with the rest, so it has to be there by now.
-        if let last = stoppingFan {
-            stoppingFan = nil
-            await last.passedOn()
-            guard case .failed(let still) = phase, still == failure else { return }
-        }
+        await callersLastPiecePassedOn()
+        guard case .failed(let still) = phase, still == failure else { return }
         // A voice sample that began during the check holds the microphone:
         // `start` refused to run, the cover's flags stayed set for the next
         // start, and nothing brought captions back after the recording.
@@ -6024,6 +6092,7 @@ public final class CaptionPipeline {
         let sleep = retrySleep
         retryTask = Task { [weak self] in
             await sleep(delay)
+            await self?.callersLastPiecePassedOn()
             guard let self, !Task.isCancelled, self.retryToken == token, case .failed = self.phase else { return }
             // Detach from this task before retrying: `retry` cancels any
             // scheduled retry, and cancelling the task it's running on

@@ -313,6 +313,13 @@ struct HomeCallLineTests {
             setup.line.open()
             await soon("forgotten, though the other has said nothing yet") { setup.line.reach == nil && setup.line.link == nil }
             #expect(setup.line.phase.isConnected == inACall)
+            if inACall {
+                first.deliver(.text(#"{"type":"call_status","line":true,"push":true}"#))
+                first.deliver(.text(#"{"type":"link","path":"/call/ZZZZZZZZZZZZZZZZZZZZZZ"}"#))
+                first.call("a", "ended", #","reason":"caller_left""#)
+                await soon("the other computer") { setup.connector.urls.count == 2 }
+                #expect(setup.line.reach == nil && setup.line.link == nil, "said by the one before")
+            }
             setup.line.close()
         }
     }

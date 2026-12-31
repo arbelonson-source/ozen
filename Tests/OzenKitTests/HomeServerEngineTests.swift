@@ -66,12 +66,15 @@ private actor ScriptedSocket: HomeServerSocket {
         due.forEach { $0.continuation.resume() }
     }
 
+    /// The computer closes like this once it has answered the end.
+    private var closing: any Error = Closed()
+
     func drop() {
         isClosed = true
         defer { changed() }
         let pending = waiters
         waiters = []
-        pending.forEach { $0.resume(throwing: Closed()) }
+        pending.forEach { $0.resume(throwing: closing) }
         let pingsPending = pingWaiters
         pingWaiters = []
         pingsPending.forEach { $0.resume(throwing: Closed()) }
@@ -108,6 +111,7 @@ private actor ScriptedSocket: HomeServerSocket {
         if text.contains(#""type":"report""#), let reportReply { deliver(reportReply) }
         if text == HomeServer.end {
             afterEnd.forEach(deliver)
+            closing = SocketClosed(code: 1_000, reason: "")
             drop()
         }
     }
@@ -120,7 +124,7 @@ private actor ScriptedSocket: HomeServerSocket {
 
     func receive() async throws -> String {
         if !queue.isEmpty { return queue.removeFirst() }
-        if isClosed { throw Closed() }
+        if isClosed { throw closing }
         return try await withCheckedThrowingContinuation { waiters.append($0) }
     }
 
