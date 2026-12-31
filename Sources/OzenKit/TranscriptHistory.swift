@@ -1955,12 +1955,12 @@ public struct TranscriptHistoryStore: Sendable {
             } catch {
                 // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
-                if !PendingCaptionRemovals.clean(Array(targets.values), in: journal, checkOnly: true) {
+                if !PendingCaptionRemovals.clean(Array(targets.values), in: journal, checkOnlyBefore: cutoff) {
                     log("journal cleanup blocked expiry")
                     leftInJournal = true
                     expired.removeAll { file in
                         guard let target = targets[file.url] else { return false }
-                        return !PendingCaptionRemovals.clean([target], in: journal, checkOnly: true)
+                        return !PendingCaptionRemovals.clean([target], in: journal, checkOnlyBefore: cutoff)
                     }
                 }
             }

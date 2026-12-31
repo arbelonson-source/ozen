@@ -38,6 +38,7 @@ class RetentionJournalSharedCasesTest {
                     val started = now - item.getValue("startedDaysAgo").jsonPrimitive.double * day
                     val ended = item.getValue("endedDaysAgo").let { if (it is JsonNull) null else now - it.jsonPrimitive.double * day }
                     val record = TranscriptSessionRecord(
+                        id = item["id"]?.jsonPrimitive?.content?.let(UUID::fromString) ?: UUID.randomUUID(),
                         startedAt = started,
                         endedAt = ended,
                         engine = TranscriptionEngineKind.WhisperKit,
@@ -53,6 +54,9 @@ class RetentionJournalSharedCasesTest {
                 for (entry in case.getValue("journal").jsonArray.map { it.jsonObject }) {
                     journal.append(entry.getValue("text").jsonPrimitive.content, now - entry.getValue("daysAgo").jsonPrimitive.double * day)
                 }
+                if (case["unreadableNeighbour"]?.jsonPrimitive?.boolean == true) {
+                    File(directory, "history/${UUID.randomUUID()}.json").writeText("{}")
+                }
                 val blocked = case["blockedRetryFiles"]?.jsonPrimitive?.boolean == true
                 if (blocked) {
                     for (name in listOf(".pending-caption-removals", ".pending-expiry-removals")) {
@@ -63,7 +67,7 @@ class RetentionJournalSharedCasesTest {
                 if (blocked) {
                     val kept = case.getValue("keptDaysAgo").jsonArray.map { now - it.jsonPrimitive.double * day }
                     assertEquals(kept, store.listSummaries().map { it.startedAt })
-                    assertTrue(store.expiryFailed)
+                    assertEquals(case["warning"]?.jsonPrimitive?.boolean ?: true, store.expiryFailed)
                 }
                 if (sweeps > 0) {
                     assertEquals(1, store.listSummaries().size)

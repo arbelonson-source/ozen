@@ -54,10 +54,13 @@ struct PendingCaptionRemovals {
         }
     }
 
-    static func clean(_ targets: [Target], in journal: SessionJournal, checkOnly: Bool = false) -> Bool {
+    static func clean(_ targets: [Target], in journal: SessionJournal, checkOnlyBefore cutoff: TimeInterval? = nil) -> Bool {
         let ids = Set(targets.compactMap { UUID(uuidString: $0.stem) })
-        let windows = targets.compactMap { target in target.start.map { (start: $0, end: target.end) } }
-        return journal.removeCaptionLines(ids: ids, windows: windows, checkOnly: checkOnly)
+        var windows = targets.compactMap { target in target.start.map { (start: $0, end: target.end) } }
+        if let cutoff, windows.count < targets.count {
+            windows.append((start: -.infinity, end: cutoff))
+        }
+        return journal.removeCaptionLines(ids: ids, windows: windows, checkOnly: cutoff != nil)
     }
 
     @discardableResult

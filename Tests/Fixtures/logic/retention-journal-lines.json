@@ -4,6 +4,42 @@
  "mixedBatch": {"rewrites": 1, "expiredCopyOfRecentDaysAgo": 45, "deleted": 3},
  "cases": [
   {
+   "note": "with an unreadable neighbour and blocked retries, keep the expired conversation and warning for an old caption without an ID",
+   "unreadableNeighbour": true,
+   "blockedRetryFiles": true,
+   "keptDaysAgo": [40],
+   "conversations": [
+    {"name": "expired", "startedDaysAgo": 40, "endedDaysAgo": 39, "starred": false, "protected": false}
+   ],
+   "journal": [{"daysAgo": 39.8, "text": "  line (1): old words"}],
+   "left": ["  line (1): old words"]
+  },
+  {
+   "note": "with an unreadable neighbour and blocked retries, delete the expired conversation when no caption was marked",
+   "unreadableNeighbour": true,
+   "blockedRetryFiles": true,
+   "warning": false,
+   "keptDaysAgo": [],
+   "conversations": [
+    {"name": "expired", "startedDaysAgo": 40, "endedDaysAgo": 39, "starred": false, "protected": false}
+   ],
+   "journal": [{"daysAgo": 39.8, "text": "listening"}],
+   "left": ["listening"]
+  },
+  {
+   "note": "with an unreadable neighbour and blocked retries, delete the expired conversation when only a kept conversation has a marked caption",
+   "unreadableNeighbour": true,
+   "blockedRetryFiles": true,
+   "warning": false,
+   "keptDaysAgo": [41],
+   "conversations": [
+    {"name": "expired", "startedDaysAgo": 40, "endedDaysAgo": 39, "starred": false, "protected": false},
+    {"name": "kept", "id": "00000000-0000-4000-8000-000000000042", "startedDaysAgo": 41, "endedDaysAgo": 38, "starred": true, "protected": false}
+   ],
+   "journal": [{"daysAgo": 39.8, "text": "  line (1 conversation 00000000-0000-4000-8000-000000000042): kept words"}],
+   "left": ["  line (1 conversation 00000000-0000-4000-8000-000000000042): kept words"]
+  },
+  {
    "note": "with both retry files blocked only the marked conversation stays and the warning remains",
    "blockedRetryFiles": true,
    "keptDaysAgo": [40],

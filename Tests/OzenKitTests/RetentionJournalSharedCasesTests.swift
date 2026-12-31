@@ -27,7 +27,7 @@ struct RetentionJournalSharedCasesTests {
                 let started = now - (conversation["startedDaysAgo"] as! NSNumber).doubleValue * day
                 let ended = (conversation["endedDaysAgo"] as? NSNumber).map { now - $0.doubleValue * day }
                 let record = TranscriptSessionRecord(
-                    id: UUID(), startedAt: started, endedAt: ended, engine: .whisperKit, modelVariant: nil, inputName: nil,
+                    id: (conversation["id"] as? String).map { UUID(uuidString: $0)! } ?? UUID(), startedAt: started, endedAt: ended, engine: .whisperKit, modelVariant: nil, inputName: nil,
                     segments: [SavedSegment(id: UUID(), text: "Words", speakerName: nil, speakerClusterID: nil, startTimestamp: started, isCommitted: true, isStarred: conversation["starred"] as! Bool)]
                 )
                 _ = try store.save(record)
@@ -35,6 +35,10 @@ struct RetentionJournalSharedCasesTests {
             }
             for entry in item["journal"] as! [[String: Any]] {
                 journal.append(entry["text"] as! String, at: now - (entry["daysAgo"] as! NSNumber).doubleValue * day)
+            }
+            if item["unreadableNeighbour"] as? Bool == true {
+                let neighbour = folder.appendingPathComponent("history/\(UUID().uuidString).json")
+                try Data("{}".utf8).write(to: neighbour)
             }
             let blocked = item["blockedRetryFiles"] as? Bool == true
             if blocked {
@@ -47,7 +51,7 @@ struct RetentionJournalSharedCasesTests {
             if blocked {
                 let expected = (item["keptDaysAgo"] as! [NSNumber]).map { now - $0.doubleValue * day }
                 #expect(store.listSummaries().map(\.startedAt) == expected)
-                #expect(store.lastAutomaticExpiryFailed)
+                #expect(store.lastAutomaticExpiryFailed == (item["warning"] as? Bool ?? true))
             }
             if sweeps > 0 {
                 #expect(store.listSummaries().count == 1)

@@ -1634,12 +1634,12 @@ class TranscriptHistoryStore(
             } catch (_: Exception) {
                 // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
-                if (!PendingCaptionRemovals.clean(targets.values, journal, checkOnly = true)) {
+                if (!PendingCaptionRemovals.clean(targets.values, journal, checkOnlyBefore = cutoff)) {
                     log("journal cleanup blocked expiry")
                     leftInJournal = true
                     expired = expired.filter { entry ->
                         val target = targets[entry.file] ?: return@filter true
-                        PendingCaptionRemovals.clean(listOf(target), journal, checkOnly = true)
+                        PendingCaptionRemovals.clean(listOf(target), journal, checkOnlyBefore = cutoff)
                     }
                 }
                 null
