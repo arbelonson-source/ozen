@@ -30,6 +30,7 @@ step run-tests-with-watchdog bash scripts/test-run-tests-with-watchdog.sh
 step verify-tests-ran bash scripts/test-verify-tests-ran.sh
 step iphone-job-plan bash scripts/test-iphone-job-plan.sh
 step report-nightly bash scripts/test-report-nightly.sh
+step retry-missing-macs python3 scripts/test_retry_missing_macs.py
 step run-on-emulator bash scripts/test-run-on-emulator.sh
 step release-scripts python3 -m unittest discover -s scripts/model-release -p "test_*.py"
 step cloud-trial python3 -m unittest discover -s scripts/cloud-trial -p "test_*.py"
