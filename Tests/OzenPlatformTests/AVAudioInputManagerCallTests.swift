@@ -2,7 +2,7 @@
 import AVFoundation
 import Foundation
 import Testing
-import OzenKit
+@testable import OzenKit
 @testable import OzenPlatform
 
 private final class SessionLog: @unchecked Sendable {
@@ -22,6 +22,16 @@ struct AVAudioInputManagerCallTests {
     private let log = SessionLog()
     private let manager: AVAudioInputManager
     private let heard = Heard()
+    private let microphoneWorks = Works()
+
+    private final class Works: @unchecked Sendable {
+        private let lock = NSLock()
+        private var works = true
+        var value: Bool {
+            get { lock.withLock { works } }
+            set { lock.withLock { works = newValue } }
+        }
+    }
 
     private final class Heard {
         var interruptions: [Bool] = []
@@ -32,7 +42,10 @@ struct AVAudioInputManagerCallTests {
         manager = AVAudioInputManager(
             retry: AudioReactivationRetry(delays: [0, 0]),
             wait: { _ in },
-            activate: { [log] in log.add("activate") },
+            activate: { [log, microphoneWorks] in
+                log.add("activate")
+                if !microphoneWorks.value { throw CocoaError(.featureUnsupported) }
+            },
             deactivate: { [log] in log.add($0 ? "release, others may play" : "release") }
         )
         manager.standIn = .init { [log] in log.add($0 ? "engine on" : "engine off") }
@@ -68,6 +81,43 @@ struct AVAudioInputManagerCallTests {
         await manager.callTurn.waitWhileHandingBack()
         #expect(log.all.suffix(2) == ["activate", "engine on"] && manager.callTurn.isOzens)
         #expect(heard.interruptions.isEmpty && heard.lost == 0)
+        manager.stopCapture()
+    }
+
+    /// The core restarts the recording and tells the screen, this side asks
+    /// iOS for the session: each its own part, once.
+    @Test("a call whose microphone never comes says so while it goes on asking", .timeLimit(.minutes(1)))
+    func microphoneThatNeverComes() async throws {
+        let waits = CallWaits()
+        manager.callTurn = CallSessionTurn(manager, sleep: waits.sleep)
+        let audio = CallAudioSwitch(manager)
+        try await audio.prepareSession(preferredInputUID: nil)
+        manager.callTurn.callRings()
+        await manager.callTurn.callAnswered().value
+        audio.enter(CallSound())
+        let room = try audio.startCapture()
+        manager.callTurn.callConnected()
+        for _ in 0..<5 { audio.secondPassed() }
+        #expect(manager.isRecoveringSession && !audio.roomIsSilent, "iOS may still bring it")
+
+        microphoneWorks.value = false
+        let before = log.all.filter { $0 == "activate" }.count
+        await waits.pass(CallSessionTurn.systemLimit)
+        #expect(await eventually { waits.asked == [.seconds(1)] })
+        for _ in 0..<5 { audio.secondPassed() }
+        #expect(audio.roomIsSilent && !manager.isRecoveringSession && audio.isInCall)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(waits.asked == [.seconds(1)] && manager.callTurn.holder == .call)
+        #expect(heard.lost == 0 && heard.interruptions.isEmpty, "the caller's captions go on")
+
+        microphoneWorks.value = true
+        await waits.pass(.seconds(1))
+        #expect(await eventually { log.all.last == "engine on" && waits.asked.isEmpty })
+        let asked = log.all.filter { $0 == "activate" }.count - before
+        #expect(asked == 4, "three tries that fail and one that works, all by one side: \(asked)")
+        withExtendedLifetime(room) {}
+        audio.leave()
+        manager.callTurn.callOver()
         manager.stopCapture()
     }
 

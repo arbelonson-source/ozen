@@ -23,8 +23,7 @@ import Foundation
 ///
 /// During a call the sound detector must go on hearing the room while
 /// everything else hears the caller. With a `room` the last output comes
-/// from there instead of from `source`, and `onRoomChunk` hears of its
-/// chunks; the counts are of `source` alone.
+/// from there instead of from `source`; the counts are of `source` alone.
 public struct AudioFanOut: Sendable {
     private final class Buffers: Sendable {
         let streams: [AsyncStream<[Float]>]
@@ -86,8 +85,7 @@ public struct AudioFanOut: Sendable {
         room: AsyncStream<[Float]>? = nil,
         bufferLimit: Int = AudioFanOut.defaultBufferLimit,
         onGlitch: @escaping @Sendable () -> Void = {},
-        onChunk: @escaping @Sendable ([Float]) -> Void = { _ in },
-        onRoomChunk: @escaping @Sendable () -> Void = {}
+        onChunk: @escaping @Sendable ([Float]) -> Void = { _ in }
     ) {
         let delivery = Delivery(count: count, limit: bufferLimit)
         self.delivery = delivery
@@ -98,7 +96,6 @@ public struct AudioFanOut: Sendable {
             Task {
                 for await incoming in room {
                     if Task.isCancelled { break }
-                    onRoomChunk()
                     let buffers = delivery.lock.withLock { delivery.buffers }
                     buffers.sinks[all - 1].yield(Self.withoutGlitches(incoming))
                 }

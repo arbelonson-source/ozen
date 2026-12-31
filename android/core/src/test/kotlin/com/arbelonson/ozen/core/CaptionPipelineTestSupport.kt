@@ -71,6 +71,8 @@ class FakeAudioCapturer : AudioCapturing {
 
     /** What is recording now, and what the chunks pushed from now on are recorded from: the phone's own sound, or a microphone. */
     override var capturingPlayback = false
+        get() = field && !microphoneOnly
+    override var microphoneOnly = false
 
     /** What [silenceIsCall] answers, and how often it was asked. */
     var callSilences: () -> Boolean = { false }
@@ -170,7 +172,7 @@ class FakeAudioCapturer : AudioCapturing {
 
     /** Like the real recorder: a chunk is tagged with its source as it is pushed, not as it is read. */
     fun push(samples: FloatArray) {
-        channel?.trySend(CapturedChunk(samples, capturingPlayback))
+        channel?.trySend(CapturedChunk(samples, capturingPlayback, System.nanoTime()))
     }
 
     fun simulateRouteChange(inputs: List<AudioInputDescriptor>) {

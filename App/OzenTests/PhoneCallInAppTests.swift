@@ -301,6 +301,29 @@ struct PhoneCallInAppTests {
         #expect(app.line.state == .off && app.connector.urls.isEmpty)
     }
 
+    @Test("a call answered in another app closes the call screen for Ozen's, and a push during it is shown and ended")
+    func anotherApp() async throws {
+        let app = try App()
+        app.pushes.push("a", from: Self.number)
+        await soon("the line is up") { app.line.state == .ready }
+        app.socket.call("a", "ringing", Self.more)
+        app.anotherCall.isOn = true
+        app.microphone.anotherCallWasAnswered()
+        await soon("it is gone from the iPhone's call screen") { app.screen.shown.isEmpty }
+        await soon("and the caller isn't left waiting") { app.socket.said.contains("decline a") }
+        app.pushes.push("b", from: "0529999999")
+        #expect(app.pushes.handled == 2, "Apple wants every push shown")
+        await soon("shown, and ended") { app.screen.log == ["ring", "end", "ring", "end"] && app.screen.shown.isEmpty }
+        #expect(app.screen.ends == [.unanswered, .unanswered], "both can be called back from the missed calls")
+        #expect(!app.line.phase.isBusy && !app.model.calls.isConnected)
+
+        app.anotherCall.isOn = false
+        app.model.systemInterruptionChanged(began: false)
+        app.pushes.push("c", from: Self.number)
+        #expect(app.screen.shown.count == 1 && app.line.phase.isBusy, "the next one rings again")
+        app.screen.endCall()
+    }
+
     @Test("turning calls off has the computer forget this phone before the line closes")
     func turnedOff() async throws {
         let app = try App()

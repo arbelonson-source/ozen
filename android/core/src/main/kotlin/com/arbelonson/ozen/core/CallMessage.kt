@@ -31,6 +31,9 @@ internal sealed interface CallMessage {
 
     data class Ended(val id: String, val reason: CallEndReason) : CallMessage
 
+    /** Every few seconds while a call rings or goes on here. Computers from before it never say so. */
+    data object Alive : CallMessage
+
     companion object {
         const val LONGEST_NAME = 40
         const val LONGEST_TEXT = 500
@@ -54,6 +57,7 @@ internal sealed interface CallMessage {
                 "ready" -> Ready(path((frame["calls"] as? JsonObject)?.get("path")))
                 "error" -> Refused(text(frame["code"]) ?: "")
                 "link" -> path(frame["path"])?.let(::Link)
+                "alive" -> Alive
                 "call" -> call(frame)
                 else -> null
             }

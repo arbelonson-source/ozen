@@ -145,6 +145,21 @@ struct AppleCallbackTests {
         manager.stopCapture()
     }
 
+    @Test(arguments: [true, false]) func theMicrophonesSound(onMain: Bool) async throws {
+        let manager = AVAudioInputManager(retry: AudioReactivationRetry(delays: [0, 0]), wait: { _ in }, activate: {}, deactivate: { _ in })
+        manager.standIn = .init { _ in }
+        try await manager.prepareSession(preferredInputUID: nil)
+        var room = try manager.startTimedCapture().makeAsyncIterator()
+        nonisolated(unsafe) let heard = try #require(manager.tapBlock)
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        nonisolated(unsafe) let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800))
+        buffer.frameLength = 4_800
+        await call(onMain: onMain) { heard(buffer, AVAudioTime(hostTime: mach_absolute_time())) }
+        let chunk = await room.next()
+        #expect(chunk?.samples.isEmpty == false && chunk?.began != nil)
+        manager.stopCapture()
+    }
+
     #if compiler(>=6.3)
     @available(iOS 26.4, *)
     private final class Insists: PKVoIPPushMetadata {

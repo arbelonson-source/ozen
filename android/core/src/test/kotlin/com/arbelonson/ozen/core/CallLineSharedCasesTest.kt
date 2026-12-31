@@ -35,6 +35,7 @@ class CallLineSharedCasesTest {
         is CallMessage.Connected -> "connected ${message.id}"
         is CallMessage.Ending -> "ending ${message.id}"
         is CallMessage.Ended -> "ended ${message.id} ${message.reason.rawValue}"
+        CallMessage.Alive -> "alive"
     }
 
     private fun said(phase: CallPhase): String = when (phase) {
@@ -112,6 +113,8 @@ class CallLineSharedCasesTest {
                 assertEquals(step["phases"].texts(), machine.takeChanges().map(::said), place)
                 assertEquals(step["send"].texts(), sent, place)
                 step["quiet"]?.let { assertEquals(it.jsonPrimitive.boolean, machine.isQuiet, place) }
+                val died = machine.takeLineDied()
+                step["line_died"]?.let { assertEquals(it.jsonPrimitive.boolean, died, place) }
                 step["ends_soon"]?.let { assertEquals(it.jsonPrimitive.boolean, machine.endsSoon, place) }
             }
         }
@@ -123,7 +126,7 @@ class CallLineSharedCasesTest {
             return machine.received(message, step["may_ring"]?.jsonPrimitive?.boolean ?: true, 1_000.0)
         }
         step["announced"]?.jsonObject?.let { call ->
-            machine.announced(IncomingCall(call["id"].text()!!, source = CallSource.Line, from = call["from"].text()))
+            machine.announced(IncomingCall(call["id"].text()!!, source = CallSource.Line, from = call["from"].text()), step["may_ring"]?.jsonPrimitive?.boolean ?: true)
             return emptyList()
         }
         step["seconds"]?.jsonPrimitive?.int?.let { seconds -> return (1..seconds).flatMap { machine.secondPassed() } }
