@@ -79,6 +79,14 @@ struct CallsSection<Header: View>: View {
                     Label(CallText.callLink, systemImage: "link")
                 }
                 .accessibilityIdentifier("callLinkRow")
+                Picker(selection: $viewModel.callSettings.callerVoice) {
+                    Text(CallText.callerVoiceEar).tag(CallerVoice.ear)
+                    Text(CallText.callerVoiceLoud).tag(CallerVoice.aloud)
+                    Text(CallText.callerVoiceNone).tag(CallerVoice.off)
+                } label: {
+                    Label(CallText.callerVoice, systemImage: "speaker.wave.2")
+                }
+                .accessibilityIdentifier("callerVoicePicker")
             }
         } header: {
             header
@@ -86,6 +94,7 @@ struct CallsSection<Header: View>: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(CallText.intro)
                 if on {
+                    Text(CallText.callerVoiceNote)
                     Text(CallText.privacy)
                     Text(CallText.notForEmergencies)
                 }

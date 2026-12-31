@@ -299,11 +299,46 @@ struct CallsInAppTests {
             #expect(await eventually(within: .seconds(6)) { screen.parts.contains { $0.label.contains(CallText.callerUnheard) } }, "\(screen.parts)")
             #expect((screen.part("callOpensSettings") != nil) == !simple, "\(screen.parts)")
             if simple { #expect(screen.parts.filter(\.isButton).map(\.identifier) == ["simpleCallHangUp"], "nothing else to press: \(screen.parts)") }
+            await app.say("can you hear me?", at: 1)
+            #expect(app.model.callLines.last?.text == "can you hear me?", "captions go on without the microphone")
             app.phone.access = .allowed
             app.model.sceneActivityChanged(isActive: false)
             app.model.sceneActivityChanged(isActive: true)
-            #expect(await screen.waitFor { $0.part("callOpensSettings") == nil }, "\(screen.parts)")
+            #expect(await eventually(within: .seconds(6)) { screen.part("callOpensSettings") == nil }, "\(screen.parts)")
         }
+    }
+
+    @Test("a call that comes before anybody was asked for the microphone asks on the full screen, and a microphone that is allowed and broken offers nothing to press")
+    func askedInTheCall() async throws {
+        let app = try App(noticesSilentRoom: true, access: .notAsked)
+        await app.model.start()
+        app.microphone.permissionIsPending = true
+        app.line.ring(name: "Dana", id: "a")
+        try #require(await app.answer())
+        let screen = try DrawnScreen(LiveCaptionView(viewModel: app.model), size: CGSize(width: 375, height: 667))
+        defer { screen.close() }
+        #expect(await eventually(within: .seconds(6)) { screen.part("callAllowsMicrophone") != nil }, "\(screen.parts)")
+        #expect(screen.part("callOpensSettings") == nil && app.model.callMicrophoneAccess == .notAsked)
+        #expect(screen.press("callAllowsMicrophone"))
+        app.microphone.permissionIsPending = false
+        #expect(await eventually(within: .seconds(6)) { app.model.callMicrophoneAccess == .allowed && app.model.microphoneAccess == .allowed }, "\(screen.parts)")
+        // Allowed now, and the fake microphone still gives no sound.
+        #expect(await eventually(within: .seconds(6)) { app.model.callerCannotHear && screen.part("callMicrophoneNote") != nil }, "\(screen.parts)")
+        #expect(screen.part("callAllowsMicrophone") == nil && screen.part("callOpensSettings") == nil, "\(screen.parts)")
+    }
+
+    @Test("Settings hold how the caller's voice plays, and the next call begins that way")
+    func callerVoiceIsChosenOnce() async throws {
+        let app = try App()
+        await app.model.start()
+        #expect(app.model.callSettings.callerVoice == .ear)
+        let screen = try DrawnScreen(Form { CallsSection(viewModel: app.model) { Text(CallText.section) } }, size: CGSize(width: 402, height: 2_400))
+        defer { screen.close() }
+        #expect(await screen.waitFor { $0.parts.contains { $0.label.contains(CallText.callerVoice) } }, "\(screen.parts)")
+        app.model.callSettings.callerVoice = .off
+        #expect(await screen.waitFor { $0.parts.contains { $0.label.contains(CallText.callerVoiceNone) || $0.value.contains(CallText.callerVoiceNone) } }, "\(screen.parts)")
+        app.model.callSettings.takesCalls = false
+        #expect(await screen.waitFor { !$0.parts.contains { $0.label.contains(CallText.callerVoice) } }, "no calls, no voice: \(screen.parts)")
     }
 
     @Test("a minute before a call's limit both screens say so")
@@ -591,13 +626,22 @@ private final class PhoneSettings {
     var given: MicrophoneAccess
     private let microphone: FakeAudioCapturer
     var access: MicrophoneAccess {
-        get { given == .notAsked && microphone.calls.contains("requestPermission") ? (microphone.permissionAnswer == .granted ? .allowed : .refused) : given }
-        set { given = newValue }
+        get { given == .notAsked && !microphone.permissionIsPending && microphone.calls.contains("requestPermission") ? (microphone.permissionAnswer == .granted ? .allowed : .refused) : given }
+        set {
+            given = newValue
+            answer()
+        }
     }
 
     init(access: MicrophoneAccess, answer microphone: FakeAudioCapturer) {
         given = access
         self.microphone = microphone
+        answer()
+    }
+
+    private func answer() {
+        if given == .refused { microphone.permissionAnswer = .denied }
+        if given == .allowed { microphone.permissionAnswer = .granted }
     }
 }
 

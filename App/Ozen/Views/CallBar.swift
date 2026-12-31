@@ -24,9 +24,10 @@ struct CallBar: View {
     /// the call keeps one line with who it is, the microphone and the way out.
     var isSlim = false
     var loudspeaker: CallsModel.Loudspeaker?
-    /// The iPhone doesn't let Ozen use the microphone, and only its own
-    /// settings can change that.
-    var opensSettings = false
+    /// Without the permission for the microphone there is a way to give it:
+    /// once refused, only in the iPhone's own settings.
+    var access = MicrophoneAccess.allowed
+    var onAllow: () -> Void = {}
     @Environment(\.openURL) private var openURL
     let onMicrophone: () -> Void
     let onHangUp: () -> Void
@@ -104,11 +105,12 @@ struct CallBar: View {
                     .accessibilityIdentifier("callMicrophoneNote")
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .padding(.bottom, 4)
-                if opensSettings, !isCompact {
+                if access != .allowed, !isCompact {
                     Button {
+                        if access == .notAsked { return onAllow() }
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     } label: {
-                        Text(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"))
+                        Text(access == .notAsked ? tr("לאשר את המיקרופון", "Approve the microphone") : tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"))
                             .font(.subheadline.weight(.semibold))
                             .underline()
                             .frame(minHeight: 44)
@@ -116,7 +118,7 @@ struct CallBar: View {
                     }
                     .buttonStyle(.plain)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    .accessibilityIdentifier("callOpensSettings")
+                    .accessibilityIdentifier(access == .notAsked ? "callAllowsMicrophone" : "callOpensSettings")
                 }
             }
         }
@@ -277,7 +279,8 @@ extension CallBar {
             call: call, since: calls.connectedSince, microphoneIsOn: viewModel.callHearsMicrophone,
             isMuted: calls.line.isMuted, isQuiet: calls.line.isQuiet, nobodySpeaks: calls.nobodySpeaks,
             roomUnheard: viewModel.callRoomIsUnheard, callerUnheard: viewModel.callerCannotHear, endsSoon: calls.line.endsSoon,
-            theme: theme, isCompact: isCompact, isSlim: isSlim, loudspeaker: calls.loudspeaker, opensSettings: viewModel.microphoneAccess == .refused, onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
+            theme: theme, isCompact: isCompact, isSlim: isSlim, loudspeaker: calls.loudspeaker, access: viewModel.callMicrophoneAccess,
+            onAllow: { Task { await viewModel.askForTheMicrophone() } }, onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
         )
     }
 }
