@@ -46,7 +46,9 @@ struct LocalizationPhrasesSharedCasesTests {
         #expect(rows.count > 20)
         for row in rows {
             for language in try Self.languages() {
-                let text = Localization.$override.withValue(language) { HebrewTime.minutesAgo(row["minutes"] as! Int) }
+                let text = Localization.$override.withValue(language) {
+                    Localization.$localeOverride.withValue(Locale(identifier: "en_US")) { HebrewTime.minutesAgo(row["minutes"] as! Int) }
+                }
                 #expect(text == Self.answer(row, "expected", language), "\(row["minutes"]!) minutes in \(language.rawValue)")
             }
         }
