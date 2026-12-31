@@ -9,6 +9,10 @@ public enum CaptionCover: CaseIterable, Sendable {
         return closing
     }
 
+    public static func closingForCall(_ open: Set<CaptionCover>, recordingKeepsItsScreen: Bool) -> Set<CaptionCover> {
+        recordingKeepsItsScreen ? [] : open.subtracting([.backupQuestion])
+    }
+
     public static func closingForBigLetters(_ open: Set<CaptionCover>, recordingKeepsItsScreen: Bool) -> Set<CaptionCover>? {
         recordingKeepsItsScreen || open.contains(.backupQuestion) ? nil : open
     }

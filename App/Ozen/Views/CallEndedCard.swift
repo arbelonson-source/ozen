@@ -110,7 +110,7 @@ struct CallEndedCard: View {
         case .idle: CallText.newLinkOffer
         case .making: CallText.makingNewLink
         case .ready: CallText.newLinkReady
-        case .failed: CallText.newLinkFailed
+        case .unconfirmed: CallText.newLinkUnconfirmed
         }
     }
 }

@@ -37,6 +37,8 @@ private struct AlertOverlay: ViewModifier {
     @State private var shownHit: KeywordHit?
     @State private var shownHitAt = Date()
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     /// A banner or pill that hid itself on its timer left a VoiceOver or
     /// braille user, who heard only the buzz, no way to find which sound or
     /// word it was; while VoiceOver runs it stays until closed or replaced
@@ -58,6 +60,10 @@ private struct AlertOverlay: ViewModifier {
         guard let hit = shownHit else { return nil }
         let seconds = KeywordPill.visibleSeconds(for: hit, speaker: viewModel.speakerName(for: hit), accessibilitySize: dynamicTypeSize.isAccessibilitySize)
         return PillTimer(id: hit.id, seconds: seconds, voiceOverRunning: voiceOverRunning)
+    }
+
+    private var callInTheWay: IncomingCall? {
+        urgentOnly || viewModel.calls.showsSimpleScreen ? nil : viewModel.calls.currentCall
     }
 
     private func lets(_ alert: SoundAlert) -> Bool { !urgentOnly || alert.event.importance == .critical }
@@ -106,14 +112,27 @@ private struct AlertOverlay: ViewModifier {
                     CallRingingCard(call: call, onAnswer: { viewModel.calls.answer() }, onDecline: { viewModel.calls.decline() })
                         .padding(.top, 8)
                         .transition(.banner(from: .top, reduceMotion: reduceMotion))
+                } else if let call = callInTheWay {
+                    // Whatever stays open over a call, or is opened during
+                    // one, never covers muting and hanging up.
+                    CallBar(viewModel: viewModel, call: call, theme: CaptionTheme(viewModel.display.theme, system: systemScheme, contrast: contrast), isCompact: true)
+                        .padding(.bottom, 6)
+                        .transition(.banner(from: .top, reduceMotion: reduceMotion))
                 }
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: viewModel.calls.ringingCall?.id)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: callInTheWay?.id)
             .overlay {
                 AlertFlashOverlay(
                     alert: viewModel.currentScreenSoundAlert.flatMap { lets($0) ? $0 : nil },
                     standIn: urgentOnly ? nil : viewModel.flashInsteadOfBuzz, ring: viewModel.calls.ringCue
                 )
+            }
+            .onAppear {
+                // Answered while an alarm was on the screen: this one opens
+                // over it, and must not start out empty.
+                guard urgentOnly, shown == nil else { return }
+                shown = [viewModel.pipeline.currentBannerSoundAlert, viewModel.currentScreenSoundAlert].compactMap { $0 }.first(where: lets)
             }
             .onChange(of: viewModel.screenSoundAlert?.id) { _, _ in
                 guard let alert = viewModel.currentScreenSoundAlert, lets(alert), alert.takesBanner(from: shown) else { return }

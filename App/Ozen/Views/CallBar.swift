@@ -12,20 +12,29 @@ struct CallBar: View {
     let isMuted: Bool
     let isQuiet: Bool
     var nobodySpeaks = false
+    var roomUnheard = false
     let endsSoon: Bool
     let theme: CaptionTheme
+    /// Over another screen, which needs the room.
+    var isCompact = false
     let onMicrophone: () -> Void
     let onHangUp: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var large: Bool { dynamicTypeSize.isAccessibilitySize }
+    private static var roomNote: String { "\(CallText.roomUnheard) \(CallText.roomUnheardAlerts)" }
+    /// "Microphone off" would be about a button nobody pressed.
+    private var namesMicrophone: Bool { isMuted || !roomUnheard }
+    /// Sideways there is no height for more than a row.
+    private var isLow: Bool { isCompact || verticalSizeClass == .compact }
+    private var large: Bool { dynamicTypeSize.isAccessibilitySize && !isLow }
     private var live: Color { Color.green.readable(on: theme.colorScheme) }
     private var warning: Color { Color.orange.readable(on: theme.colorScheme) }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        Group {
+        VStack(alignment: .leading, spacing: 6) {
             if large {
                 VStack(alignment: .leading, spacing: 10) {
                     words
@@ -41,9 +50,16 @@ struct CallBar: View {
                     hangUpButton
                 }
             }
+            if roomUnheard, !isCompact {
+                // Two sentences: at the largest sizes they would push the
+                // captions off a small phone.
+                note(Self.roomNote, systemImage: "ear")
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .padding(.bottom, 4)
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+        .dynamicTypeSize(...(isLow ? DynamicTypeSize.xxLarge : .accessibility3))
         .padding(.leading, 16)
         .padding(.trailing, large ? 16 : 8)
         .padding(.vertical, 8)
@@ -56,10 +72,15 @@ struct CallBar: View {
         .padding(.top, 6)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: isQuiet)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: nobodySpeaks)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: roomUnheard)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: since)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("callBar")
-        .announcing(CallText.connected, whenTurningTrue: since != nil)
+        .announcing(CallText.connected, whenTurningTrue: since != nil && !isCompact)
+        // Only once it is true: without the permission, or muted, nobody is
+        // told that they are heard.
+        .announcing(CallText.callerHears, whenTurningTrue: since != nil && microphoneIsOn && !isCompact)
+        .announcing(Self.roomNote, whenTurningTrue: roomUnheard)
         .announcing(CallText.quietLine, whenTurningTrue: isQuiet)
         .announcing(CallText.endsSoon, whenTurningTrue: endsSoon)
     }
@@ -78,9 +99,11 @@ struct CallBar: View {
                     .font(.subheadline)
                     .foregroundStyle(theme.pendingText)
             }
-            if isQuiet {
+            if isCompact {
+                EmptyView()
+            } else if isQuiet {
                 note(CallText.quietLine, systemImage: "speaker.slash.fill")
-            } else if nobodySpeaks {
+            } else if nobodySpeaks, !roomUnheard {
                 note(CallText.nobodySpeaks, systemImage: "ellipsis", calm: true)
             }
             if endsSoon {
@@ -100,7 +123,9 @@ struct CallBar: View {
             .foregroundStyle(microphoneIsOn ? theme.pendingText : warning)
             .fontWeight(microphoneIsOn ? .regular : .semibold)
         Group {
-            if large {
+            if !namesMicrophone {
+                time
+            } else if large {
                 VStack(alignment: .leading, spacing: 2) {
                     time
                     microphone
@@ -158,5 +183,16 @@ struct CallBar: View {
             Label(CallText.hangUp, systemImage: "phone.down.fill")
         }
         .accessibilityIdentifier("callHangUp")
+    }
+}
+
+extension CallBar {
+    init(viewModel: LiveCaptionViewModel, call: IncomingCall, theme: CaptionTheme, isCompact: Bool = false) {
+        let calls = viewModel.calls
+        self.init(
+            call: call, since: calls.connectedSince, microphoneIsOn: viewModel.callHearsMicrophone,
+            isMuted: calls.line.isMuted, isQuiet: calls.line.isQuiet, nobodySpeaks: calls.nobodySpeaks,
+            roomUnheard: viewModel.callRoomIsUnheard, endsSoon: calls.line.endsSoon, theme: theme, isCompact: isCompact, onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
+        )
     }
 }

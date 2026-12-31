@@ -122,6 +122,21 @@ struct OwnNumberView: View {
     @Bindable var viewModel: LiveCaptionViewModel
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    /// The home computer's own parts: its phone line is signed in, and it
+    /// can send the push that wakes a phone. Nil until it says so.
+    var computerHasLine: Bool? = nil
+    var computerCanWake: Bool? = nil
+
+    private var ready: Bool {
+        Self.mayForward(phoneCanBeWoken: viewModel.calls.canBeWoken, computerHasLine: computerHasLine, computerCanWake: computerCanWake)
+    }
+
+    /// Forwarded calls ring nowhere else, so nobody is told to forward them
+    /// before every part is known to work.
+    static func mayForward(phoneCanBeWoken: Bool, computerHasLine: Bool?, computerCanWake: Bool?) -> Bool {
+        phoneCanBeWoken && computerHasLine == true && computerCanWake == true
+    }
+
     static var steps: [String] {
         [CallText.forwardingOpen, CallText.forwardingTurnOn, CallText.forwardingNumber, CallText.forwardingTry]
     }
@@ -129,9 +144,17 @@ struct OwnNumberView: View {
     var body: some View {
         List {
             Section {
-                CallLineStatus(state: viewModel.calls.line.state)
+                if ready || viewModel.calls.line.state != .ready {
+                    CallLineStatus(state: viewModel.calls.line.state)
+                }
+                if !ready {
+                    before(CallText.ownNumberNotReady, systemImage: "hourglass")
+                        .foregroundStyle(.readable(.orange))
+                        .announcing(CallText.ownNumberNotReady, whenTurningTrue: true, alsoWhenFirstShown: true)
+                        .accessibilityIdentifier("ownNumberNotReady")
+                }
             } footer: {
-                note([CallText.forHelper, CallText.ownNumberIntro, CallText.computerDown])
+                note(ready ? [CallText.forHelper, CallText.ownNumberIntro, CallText.computerDown] : [CallText.forHelper])
             }
             Section {
                 Toggle(isOn: $viewModel.callSettings.usesSimpleScreen) {
@@ -141,22 +164,7 @@ struct OwnNumberView: View {
             } footer: {
                 note([CallText.simpleScreenNote])
             }
-            Section {
-                before(CallText.ownNumberNeeds, systemImage: "phone.badge.plus")
-                before(CallText.providerCharges, systemImage: "creditcard")
-                before(CallText.forwardingCost, systemImage: "exclamationmark.circle")
-            } header: {
-                heading(CallText.beforeForwarding)
-            }
-            Section {
-                ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
-                    numbered(index + 1, step)
-                }
-            } header: {
-                heading(CallText.forwardingTitle)
-            } footer: {
-                note([CallText.forwardingMissing])
-            }
+            if ready { forwarding }
             Section {
                 Text(CallText.forwardingTurnOff)
                     .fixedSize(horizontal: false, vertical: true)
@@ -168,6 +176,26 @@ struct OwnNumberView: View {
         .navigationTitle(CallText.ownNumber)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("ownNumberScreen")
+    }
+
+    @ViewBuilder
+    private var forwarding: some View {
+        Section {
+            before(CallText.ownNumberNeeds, systemImage: "phone.badge.plus")
+            before(CallText.providerCharges, systemImage: "creditcard")
+            before(CallText.forwardingCost, systemImage: "exclamationmark.circle")
+        } header: {
+            heading(CallText.beforeForwarding)
+        }
+        Section {
+            ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
+                numbered(index + 1, step)
+            }
+        } header: {
+            heading(CallText.forwardingTitle)
+        } footer: {
+            note([CallText.forwardingMissing])
+        }
     }
 
     private func heading(_ text: String) -> some View {
@@ -281,7 +309,7 @@ struct CallLinkView: View {
                     if let text = Self.newLinkText(calls.newLink) {
                         Text(text)
                             .fixedSize(horizontal: false, vertical: true)
-                            .foregroundStyle(.readable(calls.newLink == .failed ? .red : calls.newLink == .ready ? .green : .secondary))
+                            .foregroundStyle(.readable(calls.newLink == .unconfirmed ? .orange : calls.newLink == .ready ? .green : .secondary))
                             .announcingEachChange(of: text, alsoWhenFirstShown: true)
                             .accessibilityIdentifier("newCallLinkResult")
                     }
@@ -315,7 +343,7 @@ struct CallLinkView: View {
         case .idle: nil
         case .making: CallText.makingNewLink
         case .ready: CallText.newLinkReady
-        case .failed: CallText.newLinkFailed
+        case .unconfirmed: CallText.newLinkUnconfirmed
         }
     }
 

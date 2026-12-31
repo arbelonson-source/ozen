@@ -91,6 +91,7 @@ struct SimpleCallHost: View {
                     failure: viewModel.phase.failure, hasWords: !lines.isEmpty, ended: ended
                 ),
                 nobodySpeaks: calls.nobodySpeaks,
+                roomUnheard: viewModel.callRoomIsUnheard,
                 lines: lines,
                 display: viewModel.display,
                 theme: theme,

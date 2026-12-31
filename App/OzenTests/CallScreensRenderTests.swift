@@ -24,8 +24,8 @@ struct CallScreensRenderTests {
 
     enum State: String, CaseIterable, Sendable {
         case ringing, connecting, connected, quiet, muted, missed, callerLeft, declined, newLink
-        case simpleConnecting, simpleReady, simpleReadySilent, simpleNoWords, simpleWords, simpleSilent, simpleEnded, simpleLost
-        case ringingOverSheet, saying, sayingWithoutCall, settingsOff, settingsOn, ownNumber, callLink, callLinkProblem
+        case simpleConnecting, simpleReady, simpleReadySilent, simpleNoWords, simpleWords, simpleSilent, simpleRoomUnheard, simpleReadyRoomUnheard, simpleEnded, simpleLost, roomUnheard
+        case ringingOverSheet, saying, sayingWithoutCall, settingsOff, settingsOn, ownNumber, ownNumberNotReady, callLink, callLinkProblem
     }
 
     struct Device: Sendable {
@@ -125,13 +125,27 @@ struct CallScreensRenderTests {
             if [.simpleReadySilent, .simpleSilent].contains(state) { line.goQuiet() }
             if state == .simpleLost { line.end(.lineLost) }
             if state == .simpleEnded { line.end(.callerLeft) }
-        case .settingsOff, .sayingWithoutCall, .simpleNoWords: break
-        case .settingsOn, .ownNumber, .callLink: model.callSettings.takesCalls = true
+        case .settingsOff, .sayingWithoutCall, .simpleNoWords, .simpleReadyRoomUnheard, .roomUnheard: break
+        case .simpleRoomUnheard: simple(words: true)
+        case .settingsOn, .ownNumber, .ownNumberNotReady, .callLink: model.callSettings.takesCalls = true
         case .callLinkProblem:
             model.callSettings.takesCalls = true
             line.change(to: .ready, needsAwayAddress: true)
         }
         switch state {
+        case .roomUnheard:
+            return AnyView(VStack {
+                CallBar(call: IncomingCall(id: "a", name: name), since: Date().timeIntervalSince1970 - 134, microphoneIsOn: false, isMuted: false,
+                        isQuiet: false, nobodySpeaks: true, roomUnheard: true, endsSoon: false, theme: CaptionTheme(model.display.theme), onMicrophone: {}, onHangUp: {})
+                Spacer()
+            }.background(CaptionTheme(model.display.theme).background).readingDirection(of: model.uiLanguage))
+        case .simpleRoomUnheard, .simpleReadyRoomUnheard:
+            let words = state == .simpleRoomUnheard
+            return AnyView(SimpleCallScreen(
+                title: CallPresentation.title(IncomingCall(id: "a", source: .line, from: "+972501234567")), moment: words ? .reading : .waitingForWords,
+                nobodySpeaks: true, roomUnheard: true, lines: words ? Array(model.pipeline.segments.suffix(3)) : [],
+                display: model.display, theme: CaptionTheme(model.display.theme), languageCode: "he", onHangUp: {}
+            ).readingDirection(of: model.uiLanguage))
         case .simpleNoWords:
             return AnyView(SimpleCallScreen(
                 title: CallPresentation.title(IncomingCall(id: "a", source: .line, from: "+972501234567")), moment: .noWords(why: CallText.noWordsComputer),
@@ -141,7 +155,10 @@ struct CallScreensRenderTests {
             return AnyView(SimpleCallHost(viewModel: model))
         case .settingsOff, .settingsOn:
             return AnyView(NavigationStack { Form { CallsSection(viewModel: model) { Text(CallText.section).textCase(nil) } }.headerProminence(.increased) }.readingDirection(of: model.uiLanguage))
-        case .ownNumber: return AnyView(NavigationStack { OwnNumberView(viewModel: model) }.readingDirection(of: model.uiLanguage))
+        case .ownNumber:
+            model.calls.wakes = { true }
+            return AnyView(NavigationStack { OwnNumberView(viewModel: model, computerHasLine: true, computerCanWake: true) }.readingDirection(of: model.uiLanguage))
+        case .ownNumberNotReady: return AnyView(NavigationStack { OwnNumberView(viewModel: model) }.readingDirection(of: model.uiLanguage))
         case .callLink, .callLinkProblem: return AnyView(NavigationStack { CallLinkView(viewModel: model) }.readingDirection(of: model.uiLanguage))
         case .saying, .sayingWithoutCall: return AnyView(TypeToSpeakView(viewModel: model).alertOverlay(for: model))
         case .ringingOverSheet: return AnyView(SettingsView(viewModel: model).alertOverlay(for: model))
@@ -151,7 +168,13 @@ struct CallScreensRenderTests {
 
     // MARK: - Drawing it
 
+    /// OZEN_CALL_STATES names the ones to draw, for a quick second look.
+    private var chosen: [String]? {
+        ProcessInfo.processInfo.environment["OZEN_CALL_STATES"]?.split(separator: ",").map(String.init)
+    }
+
     private func draw(_ state: State, _ look: Look, on device: Device) async throws {
+        guard chosen?.contains(state.rawValue) ?? true else { return }
         defer {
             Localization.language = .hebrew
             SimpleCallWindow.shared.closeForTests()
@@ -212,8 +235,8 @@ struct CallScreensRenderTests {
 
     @Test("the bar during a call stays slim, so the captions keep the screen")
     func barIsSlim() {
-        func bar(quiet: Bool) -> CallBar {
-            CallBar(call: IncomingCall(id: "a", name: "Dana"), since: Date().timeIntervalSince1970 - 3_753, microphoneIsOn: true, isMuted: false, isQuiet: quiet, endsSoon: false,
+        func bar(quiet: Bool, roomUnheard: Bool = false) -> CallBar {
+            CallBar(call: IncomingCall(id: "a", name: "Dana"), since: Date().timeIntervalSince1970 - 3_753, microphoneIsOn: true, isMuted: false, isQuiet: quiet, roomUnheard: roomUnheard, endsSoon: false,
                     theme: CaptionTheme(.dark), onMicrophone: {}, onHangUp: {})
         }
         for device in [Device.phone, .small, .sideways, .tablet] {
@@ -221,5 +244,7 @@ struct CallScreensRenderTests {
             #expect(height(bar(quiet: true), .large, on: device) <= 100, "\(device.name)")
         }
         #expect(height(bar(quiet: true), .accessibility5, on: .small) < Device.small.size.height * 0.45)
+        #expect(height(bar(quiet: false, roomUnheard: true), .large, on: .small) <= 135)
+        #expect(height(bar(quiet: false, roomUnheard: true), .accessibility5, on: .small) < Device.small.size.height * 0.5)
     }
 }

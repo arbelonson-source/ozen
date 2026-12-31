@@ -7,13 +7,14 @@ struct BigTextView: View {
     let display: DisplayPreferences
     let canSpeak: Bool
     let onSpeak: (String) -> Void
+    var sendsToCaller = false
 
     @State private var isFlipped = false
     @State private var clearedText: String?
     /// Speak uses the media volume, as the Say screen does.
     @State private var mediaVolume: Float?
     @State private var noticeHeight: CGFloat = 120
-    private var silentNotice: String? { canSpeak ? mediaVolume.flatMap { SpeakingVolume.notice(outputVolume: $0) } : nil }
+    private var silentNotice: String? { canSpeak && !sendsToCaller ? mediaVolume.flatMap { SpeakingVolume.notice(outputVolume: $0) } : nil }
     @FocusState private var isTyping: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -181,7 +182,11 @@ struct BigTextView: View {
                 Button {
                     onSpeak(text)
                 } label: {
-                    Label(tr("השמעה", "Speak"), systemImage: "speaker.wave.3.fill")
+                    if sendsToCaller {
+                        Label(CallText.send, systemImage: "paperplane.fill")
+                    } else {
+                        Label(tr("השמעה", "Speak"), systemImage: "speaker.wave.3.fill")
+                    }
                 }
                 .accessibilityShowsLargeContentViewer()
                 .disabled(isEmpty)
