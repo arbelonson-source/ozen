@@ -15,9 +15,7 @@ struct TypeToSpeakView: View {
     /// typed but not yet said.
     private var text: String { viewModel.typeToSpeakDraft }
     /// Keep the last spoken draft available even while typing the next one.
-    @State private var lastTyped: String?
-    /// The call `lastTyped` was sent in; nil when the phone said it.
-    @State private var sentInCall: String?
+    @State private var last = LastReply()
     @State private var replayShown = false
     @State private var replayTurns = 0
     @State private var editingPhrases = false
@@ -28,7 +26,7 @@ struct TypeToSpeakView: View {
     @State private var mediaVolume: Float?
     private var silentNotice: String? { sendsToCaller ? nil : mediaVolume.flatMap { SpeakingVolume.notice(outputVolume: $0) } }
     /// Typed words go to the caller's page, not to the phone's speaker.
-    private var sendsToCaller: Bool { viewModel.calls.sendsTypedText }
+    private var sendsToCaller: Bool { viewModel.replyDestination != .aloud }
     /// For a moment after a call: a tap on its way to Send must not land on
     /// Play, and say aloud in the room what was meant for the caller.
     @State private var callJustEnded = false
@@ -123,7 +121,10 @@ struct TypeToSpeakView: View {
                 outputs = $0
                 speakerPending = SpeakingOutputRoute.pendingChoice
             }
-            .onChange(of: sendsToCaller) { _, sends in callJustEnded = !sends }
+            .onChange(of: sendsToCaller) { _, sends in
+                callJustEnded = !sends
+                last = LastReply()
+            }
             .task(id: callJustEnded) {
                 guard callJustEnded else { return }
                 try? await Task.sleep(for: .seconds(2))
@@ -135,22 +136,17 @@ struct TypeToSpeakView: View {
         }
         .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .fullScreenCover(isPresented: $showingBigText) {
+            let destination = viewModel.replyDestination
             BigTextView(
                 text: $viewModel.typeToSpeakDraft,
                 display: viewModel.display,
-                canSpeak: sendsToCaller ? !isTooLong : viewModel.canSay(text),
-                // lastTyped drives "Play again", so it has to track whatever
+                canSpeak: !callJustEnded && (sendsToCaller ? !isTooLong : viewModel.canSay(text)),
+                // `last` drives "Play again", so it has to track whatever
                 // was actually spoken last, not just what speakTyped() sent
                 // -- otherwise "Play again" can replay a stale, unrelated
                 // phrase after this screen speaks a different one.
-                onSpeak: { phrase in
-                    if sendsToCaller {
-                        sendToCaller(phrase)
-                    } else if viewModel.speak(phrase) {
-                        lastTyped = phrase
-                        sentInCall = nil
-                    }
-                }
+                onSpeak: { reply($0, to: destination) },
+                sendsToCaller: destination != .aloud
             )
             .alertOverlay(for: viewModel)
         }
@@ -201,8 +197,9 @@ struct TypeToSpeakView: View {
     private var quickPhrases: some View {
         ForEach(viewModel.quickPhrases, id: \.self) { phrase in
             let canSay = !callJustEnded && (sendsToCaller || viewModel.canSay(phrase))
+            let destination = viewModel.replyDestination
             Button {
-                if sendsToCaller { sendToCaller(phrase) } else { viewModel.speak(phrase) }
+                reply(phrase, to: destination, keeps: destination != .aloud)
             } label: {
                 HStack {
                     Text(phrase)
@@ -224,9 +221,10 @@ struct TypeToSpeakView: View {
     private var composer: some View {
         VStack(alignment: .leading, spacing: 12) {
             if viewModel.calls.isConnected {
-                Label(sendsToCaller ? CallText.sayNote : CallText.sayNoteLine, systemImage: "phone.fill")
+                let reaches = sendsToCaller || viewModel.callHearsMicrophone
+                Label(Self.callNote(sendsToCaller: sendsToCaller, microphoneIsOn: viewModel.callHearsMicrophone), systemImage: reaches ? "phone.fill" : "mic.slash.fill")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.readable(.green))
+                    .foregroundStyle(.readable(reaches ? .green : .orange))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("sayInCallNote")
             }
@@ -255,8 +253,8 @@ struct TypeToSpeakView: View {
                 }
             }
 
-            if let lastTyped {
-                sayAgainRow(lastTyped)
+            if let text = last.text {
+                sayAgainRow(text)
             }
 
             if !sendsToCaller, UILanguage.isUnreadable(text, otherwise: Localization.language) {
@@ -282,14 +280,15 @@ struct TypeToSpeakView: View {
         let focused = focus == .draft
         let shortOnSpace = verticalSizeClass == .compact || dynamicTypeSize.isAccessibilitySize
         let lines = shortOnSpace && keyboardVisible ? 2 : 4
-        let prompt = sendsToCaller ? CallText.sayPrompt : tr("הקלידו מה להגיד…", "Type what to say…")
+        let destination = viewModel.replyDestination
+        let prompt = destination != .aloud ? CallText.sayPrompt : tr("הקלידו מה להגיד…", "Type what to say…")
         return TextField(prompt, text: $viewModel.typeToSpeakDraft, axis: .vertical)
             .accessibilityLabel(prompt)
             .font(.title2)
             .lineLimit(1...lines)
             .focused($focus, equals: .draft)
             .submitLabel(.send)
-            .onSubmit(speakTyped)
+            .onSubmit { speakTyped(to: destination) }
             .textFieldStyle(.plain)
             .frame(minHeight: 44)
             .padding(.horizontal, 14)
@@ -350,7 +349,8 @@ struct TypeToSpeakView: View {
     @ViewBuilder
     private func playbackButtons(canPlay: Bool, stacked: Bool) -> some View {
         let speaking = viewModel.isSpeaking
-        Button(action: speakTyped) {
+        let destination = viewModel.replyDestination
+        Button { speakTyped(to: destination) } label: {
             Label(sendsToCaller ? CallText.send : tr("השמעה", "Play"), systemImage: sendsToCaller ? "paperplane.fill" : "speaker.wave.3.fill")
                 .fixedSize(horizontal: !stacked, vertical: true)
                 .frame(maxWidth: .infinity)
@@ -402,11 +402,12 @@ struct TypeToSpeakView: View {
         let addLabel = tr("הוספה למשפטים המוכנים", "Add to quick phrases")
         return layout {
             Button {
-                guard sendsToCaller ? viewModel.calls.send(phrase) : viewModel.speak(phrase) else { return }
+                // To where it went the first time, or nowhere.
+                guard let destination = last.destination, viewModel.reply(phrase, to: destination) else { return }
                 if !reduceMotion { replayTurns += 1 }
             } label: {
                 Label {
-                    Text(sentInCall == nil ? phrase : CallText.sent(phrase))
+                    Text(last.wentToCaller ? CallText.sent(phrase) : phrase)
                         .contentTransition(reduceMotion ? .identity : .opacity)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: phrase)
                 } icon: {
@@ -420,8 +421,8 @@ struct TypeToSpeakView: View {
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             }
             .buttonStyle(.bordered)
-            .disabled(!sendsToCaller && !viewModel.canSay(phrase))
-            .accessibilityLabel(sendsToCaller ? CallText.sendAgain(phrase) : tr("השמעה חוזרת: %1", "Play again: %1", args: ["\(phrase)"]))
+            .disabled(last.destination != viewModel.replyDestination || callJustEnded || (!last.wentToCaller && !viewModel.canSay(phrase)))
+            .accessibilityLabel(last.wentToCaller ? CallText.sendAgain(phrase) : tr("השמעה חוזרת: %1", "Play again: %1", args: ["\(phrase)"]))
 
             if !viewModel.quickPhrases.contains(phrase) {
                 Button {
@@ -451,35 +452,46 @@ struct TypeToSpeakView: View {
         .onAppear { replayShown = true }
     }
 
-    private func speakTyped() {
+    private func speakTyped(to destination: LiveCaptionViewModel.ReplyDestination) {
         let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !phrase.isEmpty else { return }
-        guard !callJustEnded else { return }
-        if sendsToCaller {
-            // Sent is sent: the field empties for the next words, and what
-            // went out stays under it.
-            if sendToCaller(phrase) { viewModel.typeToSpeakDraft = "" }
-            return
-        }
-        guard viewModel.speak(phrase) else { return }
-        lastTyped = phrase
-        sentInCall = nil
-        // Left in the field, editable, rather than cleared: a typo caught
+        guard !phrase.isEmpty, reply(phrase, to: destination) else { return }
+        // Sent is sent: the field empties for the next words, and what went
+        // out stays under it.
+        if destination != .aloud { viewModel.typeToSpeakDraft = "" }
+        // Said aloud, it is left in the field, editable, rather than cleared: a typo caught
         // right after speaking otherwise meant retyping the whole
         // sentence. Matches the full-screen big-text pad, which never
         // clears itself either (see `BigTextView`).
     }
 }
 
+/// The last reply, given again with one tap to where it went the first time:
+/// what was sent to a caller is never said aloud in the room, nor the other
+/// way round. Forgotten as a call by link begins and ends.
+struct LastReply: Equatable {
+    private(set) var text: String?
+    private(set) var destination: LiveCaptionViewModel.ReplyDestination?
+    var wentToCaller: Bool { destination != nil && destination != .aloud }
+
+    mutating func gave(_ text: String, to destination: LiveCaptionViewModel.ReplyDestination) {
+        self.text = text
+        self.destination = destination
+    }
+}
+
 extension TypeToSpeakView {
-    /// False when the call ended meanwhile: the words stay in the field and
-    /// are not said aloud into the room instead.
+    static func callNote(sendsToCaller: Bool, microphoneIsOn: Bool) -> String {
+        if sendsToCaller { return CallText.sayNote }
+        return microphoneIsOn ? CallText.sayNoteLine : CallText.sayNoteLineMuted
+    }
+
+    /// False when the call it was meant for is over: the words stay in the
+    /// field, and nothing is said aloud instead.
     @discardableResult
-    private func sendToCaller(_ phrase: String) -> Bool {
-        guard viewModel.calls.send(phrase) else { return false }
-        lastTyped = phrase
-        sentInCall = viewModel.calls.currentCall?.id
-        Announcement.post(CallText.sent(phrase))
+    private func reply(_ phrase: String, to destination: LiveCaptionViewModel.ReplyDestination, keeps: Bool = true) -> Bool {
+        guard !callJustEnded, viewModel.reply(phrase, to: destination) else { return false }
+        if keeps { last.gave(phrase, to: destination) }
+        if destination != .aloud { Announcement.post(CallText.sent(phrase)) }
         return true
     }
 }

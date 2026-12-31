@@ -18,7 +18,6 @@ public enum CallText {
     public static var newLinkWarning: String { tr("הקישור הישן יפסיק לעבוד מיד, אצל כל מי שקיבל אותו. את החדש צריך לשלוח שוב.", "The old link stops working at once, for everyone who has it. The new one needs to be sent again.") }
     public static var newLinkReady: String { tr("הקישור החדש מוכן. הישן כבר לא עובד.", "The new link is ready. The old one no longer works.") }
     public static var makingNewLink: String { tr("יוצרים קישור חדש…", "Making a new link…") }
-    public static var newLinkFailed: String { tr("הקישור לא הוחלף. בדקו את המחשב בבית ונסו שוב.", "The link wasn’t changed. Check the home computer and try again.") }
     public static var shownName: String { tr("השם שמוצג למי שמתקשר", "Name callers see") }
     public static var shownNameNote: String { tr("מופיע בדף של מי שמתקשר אחרי שעונים. אפשר להשאיר ריק, ואז לא יוצג שם.", "It appears on the caller’s page once you answer. Leave it empty to show no name.") }
     public static var showHeard: String { tr("להראות למי שמתקשר מה אוזן הבינה", "Show callers what Ozen understood") }
@@ -42,7 +41,6 @@ public enum CallText {
     public static var hangUp: String { tr("ניתוק", "Hang up") }
     public static var quietLine: String { tr("הקו שקט", "The line is quiet") }
     public static var endsSoon: String { tr("השיחה תסתיים בעוד דקה, אחרי ארבע שעות.", "The call ends in a minute, after four hours.") }
-    public static var connected: String { tr("השיחה התחברה, ושומעים אתכם.", "The call is connected. The caller can hear you.") }
     public static var listeningToCall: String { tr("מאזינה לשיחה", "Listening to the call") }
     public static func speakerInCall(_ text: String) -> String { tr("%1 (בשיחה)", "%1 (in the call)", args: ["\(text)"]) }
     public static var unnamedSpeaker: String { tr("הצד השני בשיחה", "The caller") }
@@ -102,4 +100,11 @@ public enum CallText {
     public static var noWordsOther: String { tr("הכתוביות לא פועלות.", "Captions aren’t working.") }
     public static var nobodySpeaks: String { tr("אף אחד לא מדבר כרגע.", "Nobody is speaking right now.") }
     public static var connectionLost: String { tr("החיבור נותק.", "The connection was lost.") }
+    public static var roomUnheard: String { tr("אוזן לא שומעת את החדר כרגע.", "Ozen can’t hear the room right now.") }
+    public static var roomUnheardAlerts: String { tr("ההתראות על צלילים כבויות עד שהיא תשמע שוב.", "Sound alerts are off until it can.") }
+    public static var connected: String { tr("השיחה התחברה.", "The call is connected.") }
+    public static var callerHears: String { tr("שומעים אתכם.", "The caller can hear you.") }
+    public static var ownNumberNotReady: String { tr("הטלפון הזה עוד לא מוכן לצלצל בשיחות רגילות, ולכן עוד מוקדם להפנות אליו שיחות. כשהוא יהיה מוכן, ההוראות יופיעו כאן.", "This phone isn’t ready to ring for ordinary calls yet, so it’s too early to forward calls to it. The steps will appear here once it is.") }
+    public static var newLinkUnconfirmed: String { tr("עוד אין אישור שהקישור הוחלף. בדקו שהמחשב בבית פועל.", "There’s no confirmation yet that the link was changed. Check that the home computer is on.") }
+    public static var sayNoteLineMuted: String { tr("המיקרופון כבוי. הטלפון אומר את זה בקול, אבל מי שמתקשר לא שומע.", "The microphone is off. The phone says it out loud, but the caller doesn’t hear it.") }
 }

@@ -291,47 +291,47 @@ struct LiveCaptionView: View {
             // shows its scroll bar and fades at the bottom, so the rest
             // of the warning reads as there to scroll to.
             VStack(spacing: 0) {
-            callStrip
-            GeometryReader { space in
-                let strip = bannerStripHeight(screen: space.size.height)
-                let cutOff = BannerStrip.isCutOff(banners: bannerHeight, shown: strip)
-                VStack(spacing: 0) {
-                    ScrollViewReader { reader in
-                        ScrollView {
-                            topBanners
-                                .id("bannerTop")
-                                .background {
-                                    GeometryReader { banners in
-                                        Color.clear
-                                            .onAppear { bannerHeight = banners.size.height }
-                                            .onChange(of: banners.size.height) { _, height in bannerHeight = height }
+                callStrip
+                GeometryReader { space in
+                    let strip = bannerStripHeight(screen: space.size.height)
+                    let cutOff = BannerStrip.isCutOff(banners: bannerHeight, shown: strip)
+                    VStack(spacing: 0) {
+                        ScrollViewReader { reader in
+                            ScrollView {
+                                topBanners
+                                    .id("bannerTop")
+                                    .background {
+                                        GeometryReader { banners in
+                                            Color.clear
+                                                .onAppear { bannerHeight = banners.size.height }
+                                                .onChange(of: banners.size.height) { _, height in bannerHeight = height }
+                                        }
                                     }
-                                }
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                            .scrollIndicators(cutOff ? .visible : .automatic)
+                            // A change in either direction fires the trigger. Turning
+                            // Reduce Motion on while clipped must leave it untouched.
+                            .scrollIndicatorsFlash(trigger: bannerIndicatorFlash)
+                            .onChange(of: cutOff) { _, clipped in
+                                if clipped && !reduceMotion { bannerIndicatorFlash.toggle() }
+                            }
+                            .onChange(of: visibleSoundAlert?.id) { _, id in
+                                if id != nil { reader.scrollTo("bannerTop", anchor: .top) }
+                            }
                         }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .scrollIndicators(cutOff ? .visible : .automatic)
-                        // A change in either direction fires the trigger. Turning
-                        // Reduce Motion on while clipped must leave it untouched.
-                        .scrollIndicatorsFlash(trigger: bannerIndicatorFlash)
-                        .onChange(of: cutOff) { _, clipped in
-                            if clipped && !reduceMotion { bannerIndicatorFlash.toggle() }
-                        }
-                        .onChange(of: visibleSoundAlert?.id) { _, id in
-                            if id != nil { reader.scrollTo("bannerTop", anchor: .top) }
-                        }
+                        .mask(bannerStripMask(cutOff: cutOff))
+                        .frame(height: strip)
+                        // The fade keeps the top line clear of the clock; under
+                        // a banner the captions start below it, and the fade
+                        // only hid the one line there was room for.
+                        transcript
+                            .simultaneousGesture(pinchToResize)
+                            .mask {
+                                if viewModel.segments.isEmpty { Color.black } else { scrollFadeMask(top: strip <= 0) }
+                            }
                     }
-                    .mask(bannerStripMask(cutOff: cutOff))
-                    .frame(height: strip)
-                    // The fade keeps the top line clear of the clock; under
-                    // a banner the captions start below it, and the fade
-                    // only hid the one line there was room for.
-                    transcript
-                        .simultaneousGesture(pinchToResize)
-                        .mask {
-                            if viewModel.segments.isEmpty { Color.black } else { scrollFadeMask(top: strip <= 0) }
-                        }
                 }
-            }
             }
             .padding(captionsPadding)
 
@@ -1827,11 +1827,7 @@ struct LiveCaptionView: View {
             if calls.showsSimpleScreen {
                 EmptyView()
             } else if let call = calls.currentCall {
-                CallBar(
-                    call: call, since: calls.connectedSince, microphoneIsOn: viewModel.callHearsMicrophone,
-                    isMuted: calls.line.isMuted, isQuiet: calls.line.isQuiet, nobodySpeaks: calls.nobodySpeaks, endsSoon: calls.line.endsSoon, theme: theme,
-                    onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
-                )
+                CallBar(viewModel: viewModel, call: call, theme: theme)
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             } else if let ended = calls.endedCard {
                 CallEndedCard(
@@ -1867,7 +1863,8 @@ struct LiveCaptionView: View {
             ring: { vibrateForCall(.keyword) },
             ended: { vibrateForCall(.speechResumed) },
             announce: { announceAlert($0, critical: true) },
-            reveal: revealControls
+            reveal: revealControls,
+            toFront: bringCallToFront
         ))
         .onChange(of: viewModel.calls.showsSimpleScreen, initial: true) { _, _ in
             SimpleCallWindow.shared.update(for: viewModel)
@@ -2435,6 +2432,17 @@ struct LiveCaptionView: View {
         RecordingOnScreen.shared.close(in: covers)
     }
 
+    /// Not for the simple screen, which opens over everything by itself.
+    private func bringCallToFront() {
+        guard !viewModel.calls.showsSimpleScreen else { return }
+        outsideRequest = UUID()
+        KeptTyping.shared.closingForCall()
+        KeptTyping.shared.left(bigText, in: Self.bigLettersForm)
+        close(CaptionCover.closingForCall(openCovers, recordingKeepsItsScreen: RecordingOnScreen.shared.keepsItsScreen))
+    }
+
+    private static let bigLettersForm = "bigLetters"
+
     /// "Start captions" from the lock screen, Control Center or Siri, with
     /// Ozen left on Settings or another screen: the captions started behind
     /// it, with nothing on screen to say so. The same as on Android.
@@ -2483,8 +2491,9 @@ struct LiveCaptionView: View {
             return
         }
         // Opened from Siri or the Action button, the pad is for someone new;
-        // what the last person wrote on it is not theirs to read.
-        bigText = ""
+        // what the last person wrote on it is not theirs to read. Unless a
+        // call closed it: then someone was in the middle of writing.
+        bigText = KeptTyping.shared.take(from: Self.bigLettersForm) ?? ""
         // Every sheet the screen can show: the name alert's was missed, and
         // under it the pad never opened.
         close(closing)
@@ -2600,6 +2609,7 @@ private struct CallCues: ViewModifier {
     let ended: () -> Void
     let announce: (String) -> Void
     let reveal: () -> Void
+    let toFront: () -> Void
 
     func body(content: Content) -> some View {
         content
@@ -2609,6 +2619,8 @@ private struct CallCues: ViewModifier {
                 reveal()
                 if id != nil, let call = calls.ringingCall { announce(CallRingingCard.spoken(call)) }
             }
+            .onChange(of: calls.currentCall?.id) { _, id in if id != nil { toFront() } }
+            .onChange(of: calls.openCue) { _, _ in toFront() }
     }
 }
 

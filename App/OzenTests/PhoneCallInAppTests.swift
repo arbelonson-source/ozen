@@ -72,7 +72,7 @@ struct PhoneCallInAppTests {
             pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder())
             model = LiveCaptionViewModel(
                 settingsStore: store, pipeline: pipeline, historyStore: history, audioManager: microphone,
-                callAudio: audio,
+                callAudio: audio, callSleep: { _ in try await Task.sleep(for: .seconds(3_600)) },
                 makeCallLine: { [connector, clock, current = computer] computer in
                     HomeCallLine(connector: connector, sleep: { try await clock.sleep($0) }) {
                         _ = await computer()
