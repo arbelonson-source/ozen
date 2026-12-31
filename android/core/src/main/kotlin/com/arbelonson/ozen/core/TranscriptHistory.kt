@@ -1765,7 +1765,9 @@ class TranscriptHistoryStore(
                 if (!word.startsWith(prefix)) continue
                 val stem = word.substring(prefix.length)
                 val length = historyGraphemes(stem).size
-                if (length < 3) continue
+                // Keep shin in short names: dropping it turns Shlomo into "why".
+                val minimum = if (prefix == "\u05E9") 4 else 3
+                if (length < minimum) continue
                 // When the stem can itself take a prefix, a second prefix
                 // indicates a variant. Keep literal names with shorter stems.
                 if (length >= 4) allowTypedPrefix = false

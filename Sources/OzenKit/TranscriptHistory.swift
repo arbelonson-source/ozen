@@ -1334,7 +1334,9 @@ public struct TranscriptHistoryStore: Sendable {
             var stems: [String] = []
             for prefix in Self.attachedPrefixes where word.hasPrefix(prefix) {
                 let stem = String(word.dropFirst(prefix.count))
-                if stem.count >= 3 { stems.append(stem) }
+                // Keep shin in short names: dropping it turns Shlomo into "why".
+                let minimum = prefix == "\u{05E9}" ? 4 : 3
+                if stem.count >= minimum { stems.append(stem) }
             }
             shortened = Self.expanded(stems)
             // When the stem can itself take a prefix, a second prefix
