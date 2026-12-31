@@ -8,6 +8,9 @@ struct BigTextView: View {
     let canSpeak: Bool
     let onSpeak: (String) -> Void
     var sendsToCaller = false
+    /// The call has just ended: the button stays where it was and does
+    /// nothing for a moment.
+    var waits = false
 
     @State private var isFlipped = false
     @State private var clearedText: String?
@@ -189,7 +192,7 @@ struct BigTextView: View {
                     }
                 }
                 .accessibilityShowsLargeContentViewer()
-                .disabled(isEmpty)
+                .disabled(isEmpty || waits)
             }
 
             Button {
