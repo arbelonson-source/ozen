@@ -75,7 +75,8 @@ through the firewall on home networks, and registers a task that starts
 the server when Windows starts, before anyone logs in, and restarts it if it
 stops (also when three passes in a row fail, as after a graphics-driver
 fault). Running setup again keeps the code but replaces `run.cmd`.
-[Save any custom options before updating](../docs/home-computer.md#keeping-it-updated).
+**Current source** keeps [custom options](../docs/home-computer.md#keeping-it-updated)
+in `C:\ozen\options.txt`. Edit that file and restart the server.
 If Windows only allowed the server to start at sign-in, subsequent
 installs keep that setting. The server log is `C:\ozen\server.log`.
 
@@ -158,7 +159,9 @@ model, starts the server in the background and waits up to five minutes
 for an answer. The setup log is `~/ozen-server/setup.log`.
 
 Setup replaces `run.sh`, and `--service` also replaces `ozen-server.service`.
-Keep service options in a [separate override](#starting-with-the-computer).
+**Current source** keeps server options in `~/ozen-server/options.txt`.
+For example, add `--final-model ivrit-ai/whisper-large-v3-ct2` on its
+own line and restart the server to use the second model on every start.
 To [update](../docs/home-computer.md#keeping-it-updated), get the newer
 source files and run setup again with the same options, including
 `--service` if you chose to start at boot.
@@ -267,7 +270,8 @@ at boot, replaces the background server started by the same installer
 and sets a five-second restart delay. If you started `run.sh` in a
 terminal, stop that copy first.
 
-To add the second model to the service on a card with 8 GB or more, run
+For settings that apply only to the service, use a separate override.
+For example, to add the second model on a card with 8 GB or more, run
 `systemctl --user edit ozen-server` and save this override. Adjust the
 path if you changed `OZEN_HOME`, then run
 `systemctl --user restart ozen-server`.

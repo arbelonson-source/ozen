@@ -474,6 +474,8 @@ done
 for var in HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_HOME; do
     [[ -n "${!var:-}" ]] && printf '%s=%s\n' "$var" "${!var}" >> "$home_dir/.cache-paths"
 done
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+"$token_python" "$here/start_options.py" "$home_dir/run.sh" "$unit_dir/ozen-server.service"
 cat > "$home_dir/run.sh" <<RUN
 #!/usr/bin/env bash
 set -euo pipefail
@@ -494,7 +496,7 @@ delay=5
 while true; do
     status=0
     started=\$(date +%s)
-    venv/bin/python ozen_server.py $defaults "\$@" || status=\$?
+    venv/bin/python ozen_server.py $defaults @options.txt "\$@" || status=\$?
     case \$status in
         0|2|126|127|129|130|143) exit \$status ;;
     esac
@@ -523,7 +525,6 @@ unit_quote() {
     printf '"%s"' "$v"
 }
 if [[ $service == 1 ]]; then
-    unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
     mkdir -p "$unit_dir"
     cat > "$unit_dir/ozen-server.service" <<UNIT
 [Unit]

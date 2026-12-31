@@ -67,6 +67,36 @@ def setUpModule():
     unittest.addModuleCleanup(patcher.stop)
 
 
+class SetupOptions(unittest.TestCase):
+    def test_windows_update_keeps_options_on_both_sides_of_the_log_setting(self):
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            launcher = home / "run.cmd"
+            launcher.write_text(
+                r'@echo off' + "\n" +
+                r'"C:\Ozen Home\venv\Scripts\python.exe" "C:\Ozen Home\ozen_server.py" '
+                r'--host 127.0.0.1 --log-file "C:\Ozen Home\server.log" '
+                r'--final-model "C:\my models\large" >> "C:\Ozen Home\server.err" 2>&1' + "\n"
+            )
+            command = [sys.executable, os.path.join(SERVER_DIR, "start_options.py"), str(launcher)]
+            subprocess.run(command, check=True)
+            with contextlib.chdir(home):
+                args = S.parse_args(["@options.txt"])
+                self.assertEqual(args.host, "127.0.0.1")
+                self.assertEqual(args.final_model, r"C:\my models\large")
+                self.assertEqual(args.log_file, "")
+                options = home / "options.txt"
+                options.write_text('--host 127.0.0.1\n--final-model "new choice"\n')
+                before = options.read_bytes()
+                subprocess.run(command, check=True)
+                self.assertEqual(options.read_bytes(), before)
+                args = S.parse_args(["--final-model", "default", "@options.txt"])
+                self.assertEqual(args.final_model, "new choice")
+                self.assertEqual(S.parse_args(["@options.txt", "--final-model", "once"]).final_model, "once")
+
+
 class Beam(unittest.TestCase):
     def test_only_a_sensible_beam_from_the_phone_counts(self):
         self.assertEqual(S.requested_beam(1), 1)

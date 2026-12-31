@@ -180,6 +180,21 @@ check() { # check NAME CONDITION-COMMAND...
     "$@" || { echo "FAIL $name"; fails=$((fails + 1)); return 0; }
     echo "ok   $name"
 }
+prep_old_options() {
+    mkdir -p "$1/ozen" "$1/cfg/systemd/user"
+    printf '%s\n' '    venv/bin/python ozen_server.py --host 127.0.0.1 "$@" || status=$?' > "$1/ozen/run.sh"
+    printf '[Service]\nExecStart="%s/ozen/run.sh" --final-model "my choice"\n' "$1" > "$1/cfg/systemd/user/ozen-server.service"
+}
+PREP=prep_old_options run_case options 0 "ozen-server.service" 11264 7.5 100 --service
+opts="$work/options/ozen/options.txt"
+check options-host grep -qF -- '--host 127.0.0.1' "$opts"
+check options-service grep -qF -- 'my choice' "$opts"
+check options-launch grep -qF -- '@options.txt "$@"' "$work/options/ozen/run.sh"
+printf '%s\n' '--host 127.0.0.1' '--beam 3' > "$opts"
+cp "$opts" "$work/saved"
+run_case options 0 "ozen-server.service" 11264 7.5 100 --service
+check options-unchanged cmp "$opts" "$work/saved"
+
 uninst() { # uninst DIR ARGS... ; stdin is closed, output in $work/uninst.out
     local d="$1"; shift
     env -i HOME="$d/home" PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="${UN_HOME:-$d/ozen}" XDG_CONFIG_HOME="$d/cfg" \
