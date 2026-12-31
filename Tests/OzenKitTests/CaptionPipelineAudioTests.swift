@@ -711,12 +711,12 @@ struct CaptionPipelineAudioStallTests {
         audio.inputInUse = nil
         audio.simulateRouteChange(inputs: [])
         audio.onInputRemoved?("usb")
-        try #require(await eventually(within: .seconds(5)) { audio.calls.contains("refreshInputs") })
+        try #require(await eventually { audio.calls.contains("refreshInputs") })
         try #require(pipeline.phase.failure?.silentInput == .externalOrUnknown && !audio.isCapturing)
         try #require(audio.preparedFor.count == 1)
 
         reportRoute(phone, using: "builtin", to: audio)
-        try #require(await eventually(within: .seconds(5)) { pipeline.phase.isListening && audio.isCapturing })
+        try #require(await eventually { pipeline.phase.isListening && audio.isCapturing })
         #expect(pipeline.selectedInputUID == "builtin")
         #expect(audio.preparedFor.count == 2)
     }
@@ -739,11 +739,11 @@ struct CaptionPipelineAudioStallTests {
             try await requireNoRestart(audio)
             pipeline.systemInterruptionChanged(active: false)
         }
-        try #require(await eventually(within: .seconds(5)) { pipeline.phase.isListening && audio.isCapturing })
+        try #require(await eventually { pipeline.phase.isListening && audio.isCapturing })
         #expect(pipeline.selectedInputUID == "builtin")
         let received = pipeline.stats.audioChunksReceived
         audio.push([Float](repeating: 0.25, count: 16_000))
-        #expect(await eventually(within: .seconds(5)) { pipeline.stats.audioChunksReceived > received })
+        #expect(await eventually { pipeline.stats.audioChunksReceived > received })
         #expect(audio.preparedFor.count == 2)
         #expect(audio.calls.filter { $0 == "startCapture" }.count == 2)
     }
@@ -821,7 +821,7 @@ struct CaptionPipelineAudioStallTests {
         reportRoute(phone + [wired], using: "builtin", to: audio)
         audio.inputInUse = nil
         audio.onInputRemoved?("usb")
-        try #require(await eventually(within: .seconds(5)) {
+        try #require(await eventually {
             (pipeline.phase.isListening && audio.isCapturing) || audio.endSessionCalls > ended
         })
         #expect(waited.isOn)
@@ -855,7 +855,7 @@ struct CaptionPipelineAudioStallTests {
         audio.holdPrepare = true
         reportRoute(phone, using: "builtin", to: audio)
         audio.onInputRemoved?("usb")
-        try #require(await eventually(within: .seconds(5)) { audio.isHoldingPrepare })
+        try #require(await eventually { audio.isHoldingPrepare })
         let ended = audio.endSessionCalls
         // Preparation sees the restored mic before a route event can warn the app.
         audio.availableInputs = attached
@@ -863,7 +863,7 @@ struct CaptionPipelineAudioStallTests {
         audio.selectedInputUID = "usb"
         audio.holdPrepare = false
         audio.releasePrepare()
-        try #require(await eventually(within: .seconds(5)) {
+        try #require(await eventually {
             audio.endSessionCalls > ended && pipeline.phase.failure?.silentInput == .externalOrUnknown
         })
         #expect(!audio.isCapturing)
