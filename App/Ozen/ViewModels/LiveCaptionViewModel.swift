@@ -572,7 +572,12 @@ public final class LiveCaptionViewModel {
             screenReaderRuns: { UIAccessibility.isVoiceOverRunning },
             postNotification: { owner.viewModel?.postAwayAlert($0) },
             withdrawNotification: { withdrawNotification?($0) },
-            isSilent: { [pipeline] in pipeline.nobodySpoke(for: CallsModel.silentAfter, since: $0) },
+            isSilent: { [pipeline] in
+                // Words still coming are someone speaking, however faintly.
+                let lastWord = pipeline.segments.last?.lastUpdateTimestamp ?? 0
+                return pipeline.nobodySpoke(for: CallsModel.silentAfter, since: $0)
+                    && Date().timeIntervalSince1970 - lastWord >= CallsModel.silentAfter
+            },
             answered: { owner.viewModel?.startCaptionsForCall() },
             over: { owner.viewModel?.putCaptionsBackAfterCall() },
             note: { owner.viewModel?.note($0) }
@@ -3861,9 +3866,14 @@ public final class LiveCaptionViewModel {
     /// What the caller said in this call, for the simple screen: nothing the
     /// room said before it, and nobody marked not to be captioned.
     public var callLines: [TranscriptSegment] {
+        if let lines = lastCallLines, calls.ended?.id == lines.call { return lines.lines }
         guard callConversation?.id == historySessionID, calls.currentCall != nil || calls.ended != nil else { return [] }
         return currentHistorySegments.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
+
+    /// The next conversation begins a moment after a call is over, and the
+    /// screen that says so still shows the call's last words.
+    private var lastCallLines: (call: String, lines: [TranscriptSegment])?
 
     #if DEBUG
     func startCallForScreenshots(_ call: IncomingCall) { startConversation(for: call) }
@@ -3934,6 +3944,7 @@ public final class LiveCaptionViewModel {
     /// A call is a conversation of its own in History, "Call with Dana",
     /// between what was said in the room before it and after it.
     private func startConversation(for call: IncomingCall?) {
+        lastCallLines = calls.ended.map { ($0.call.id, callLines) }
         let lastSaid = currentHistorySegments.map(\.lastUpdateTimestamp).max()
         closeHistorySession(endedAt: lastSaid ?? Date().timeIntervalSince1970)
         pipeline.startNewConversation()

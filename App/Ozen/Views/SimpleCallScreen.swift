@@ -271,7 +271,7 @@ private struct SimpleCallWords<Saying: View>: View {
             .scrollIndicators(.hidden)
             .mask {
                 VStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: display.fontSize * 2.2)
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: display.fontSize * 1.2)
                     Color.black
                 }
             }

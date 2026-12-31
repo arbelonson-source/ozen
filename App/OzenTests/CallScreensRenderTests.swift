@@ -121,7 +121,7 @@ struct CallScreensRenderTests {
             model.calls.answer()
         case .simpleReady, .simpleReadySilent, .simpleWords, .simpleSilent, .simpleEnded, .simpleLost:
             simple(words: ![.simpleReady, .simpleReadySilent].contains(state))
-            talk(source: .line)
+            talk([.simpleReady, .simpleWords].contains(state) ? 2 : 134, source: .line)
             if [.simpleReadySilent, .simpleSilent].contains(state) { line.goQuiet() }
             if state == .simpleLost { line.end(.lineLost) }
             if state == .simpleEnded { line.end(.callerLeft) }

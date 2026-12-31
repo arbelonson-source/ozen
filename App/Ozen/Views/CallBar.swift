@@ -101,8 +101,10 @@ struct CallBar: View {
             .fontWeight(microphoneIsOn ? .regular : .semibold)
         Group {
             if large {
-                time
-                microphone
+                VStack(alignment: .leading, spacing: 2) {
+                    time
+                    microphone
+                }
             } else {
                 time + Text(verbatim: " · ").foregroundStyle(theme.pendingText) + microphone
             }

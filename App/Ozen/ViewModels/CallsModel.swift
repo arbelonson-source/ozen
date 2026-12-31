@@ -298,17 +298,21 @@ public final class CallsModel {
         ringing?.cancel()
         ringing = Task { [weak self, sleep = around.sleep] in
             var round = 0
-            while !Task.isCancelled {
-                guard let self, self.ringingCall?.id == call.id else { return }
-                if self.isAppActive {
-                    self.ringCue = UUID()
-                } else if round % Self.ringsPerNotification == 0, !self.around.isQuietHour() {
-                    self.around.postNotification(CallPresentation.ringingNotice(call))
-                }
+            while !Task.isCancelled, self?.ringOnce(call, round: round) == true {
                 round += 1
                 do { try await sleep(Self.ringSeconds) } catch { return }
             }
         }
+    }
+
+    private func ringOnce(_ call: IncomingCall, round: Int) -> Bool {
+        guard ringingCall?.id == call.id else { return false }
+        if isAppActive {
+            ringCue = UUID()
+        } else if round % Self.ringsPerNotification == 0, !around.isQuietHour() {
+            around.postNotification(CallPresentation.ringingNotice(call))
+        }
+        return true
     }
 
     private func stopRinging() {
