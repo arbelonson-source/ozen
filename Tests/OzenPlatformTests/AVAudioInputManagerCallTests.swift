@@ -121,6 +121,36 @@ struct AVAudioInputManagerCallTests {
         manager.stopCapture()
     }
 
+    @Test("during a call the sound belongs in the ear, and afterwards on the loudspeaker as before", .timeLimit(.minutes(1)), arguments: [true, false])
+    func earAndLoudspeaker(onTheCallScreen: Bool) async throws {
+        try await manager.prepareSession(preferredInputUID: nil)
+        try manager.openCaptureWithoutEngine()
+        #expect(AVAudioInputManager.categoryOptions.contains(.defaultToSpeaker))
+        if onTheCallScreen {
+            manager.callTurn.callRings()
+            await manager.callTurn.callAnswered().value
+            #expect(!AVAudioInputManager.categoryOptions.contains(.defaultToSpeaker), "before iOS starts the call's sound")
+            manager.callTurn.systemActivated()
+        }
+        let sound = CallSound()
+        manager.callVoice.begin(sound)
+        #expect(!AVAudioInputManager.categoryOptions.contains(.defaultToSpeaker) && manager.callVoice.isAtTheEar)
+        #expect(AVAudioInputManager.categoryOptions.contains([.bluetoothHandsFree, .allowBluetoothA2DP]))
+        SpeakingOutputRoute.onSpeaking?(true)
+        #expect(!manager.callVoice.isAtTheEar, "a typed reply is said aloud")
+        SpeakingOutputRoute.onSpeaking?(false)
+        #expect(manager.callVoice.isAtTheEar)
+        if onTheCallScreen {
+            manager.callTurn.callOver()
+            manager.callTurn.systemDeactivated()
+        }
+        manager.callVoice.end()
+        await manager.callTurn.waitWhileHandingBack()
+        #expect(AVAudioInputManager.categoryOptions.contains(.defaultToSpeaker) && SpeakingOutputRoute.onSpeaking == nil)
+        #expect(sound.voice == nil && heard.lost == 0)
+        manager.stopCapture()
+    }
+
     @Test("captions that start during a call activate nothing and wait for the call's session", .timeLimit(.minutes(1)))
     func startedDuringTheCall() async throws {
         manager.callTurn.callRings()

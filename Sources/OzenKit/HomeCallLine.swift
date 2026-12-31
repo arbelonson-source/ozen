@@ -362,6 +362,9 @@ public final class HomeCallLine: CallLine {
         tellingNews = true
         while !news.isEmpty {
             phase = news.removeFirst()
+            // Not as the sound starts: a mute from before the connection,
+            // which the iPhone's call screen offers, has to stay.
+            if !phase.isBusy, isMuted { isMuted = false }
             if phase.isConnected, machine.phase == phase { startSound() }
             onPhaseChange?(phase)
         }
@@ -395,7 +398,6 @@ public final class HomeCallLine: CallLine {
         let sound = CallSound { [outbox = connection.outbox] in outbox.put(sound: $0) }
         self.sound = sound
         connection.incoming.begin(sound)
-        isMuted = false
         openMicrophone()
     }
 

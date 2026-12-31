@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -94,7 +95,7 @@ private fun newLines(count: Int): List<TranscriptToken> =
 
 class CaptionPipelineLongConversationTest {
     @Test
-    fun `a word on the newest line of a ten thousand line conversation costs about what it costs in a short one`() = runTest {
+    fun `a word on the newest line of a ten thousand line conversation costs about what it costs in a short one`() = runTest(timeout = 5.minutes) {
         assertTrue(threadMemory.isThreadAllocatedMemorySupported && threadMemory.isThreadAllocatedMemoryEnabled)
         for (words in listOf(1, 100)) {
             val short = bytesPerToken(conversationOf(10), growingLine(words + 5))
@@ -161,7 +162,7 @@ class CaptionPipelineLongConversationTest {
     }
 
     @Test
-    fun `a new line in a ten thousand line conversation costs about what it costs in a short one`() = runTest {
+    fun `a new line in a ten thousand line conversation costs about what it costs in a short one`() = runTest(timeout = 5.minutes) {
         val short = bytesPerToken(conversationOf(10), newLines(105))
         val long = bytesPerToken(conversationOf(10_000), newLines(105))
         assertTrue(

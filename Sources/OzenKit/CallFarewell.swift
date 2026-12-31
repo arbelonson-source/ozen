@@ -24,8 +24,13 @@ public final class CallFarewell {
     struct Kept: Codable, Equatable {
         /// The computer that wakes this phone.
         var known: Known?
-        /// The one that still has to be told. Only the latest.
-        var owed: Known?
+        /// Those that still have to be told.
+        var owed: [Known] = []
+
+        mutating func owe(_ computer: Known) {
+            owed.removeAll { $0.pairingCode == computer.pairingCode }
+            owed.append(computer)
+        }
     }
 
     static let limit = Duration.seconds(10)
@@ -36,7 +41,8 @@ public final class CallFarewell {
     private let save: @MainActor (Data?) -> Void
     private let sleep: @Sendable (Duration) async throws -> Void
     private var read: Kept?
-    private var telling: Task<Void, Never>?
+    /// By pairing code.
+    private var telling: [String: Task<Void, Never>] = [:]
 
     /// `load` throws while what was kept can't be read, before the first
     /// unlock after a restart. Pairing codes are in it, so it belongs where
@@ -62,7 +68,7 @@ public final class CallFarewell {
                 address: computer.address, certificatePin: computer.certificatePin, pairingCode: computer.pairingCode,
                 pushToken: pushToken, sandbox: sandbox
             )
-            if $0.owed?.pairingCode == computer.pairingCode { $0.owed = nil }
+            $0.owed.removeAll { $0.pairingCode == computer.pairingCode }
         }
         tryNow()
     }
@@ -70,26 +76,32 @@ public final class CallFarewell {
     /// Calls are on, with this computer.
     public func computerIs(_ computer: CallComputer) {
         change {
-            if $0.owed?.pairingCode == computer.pairingCode { $0.owed = nil }
+            $0.owed.removeAll { $0.pairingCode == computer.pairingCode }
             guard let known = $0.known, known.pairingCode != computer.pairingCode else { return }
-            ($0.known, $0.owed) = (nil, known)
+            $0.known = nil
+            $0.owe(known)
         }
         tryNow()
     }
 
     public func callsAreOff() {
-        change { if let known = $0.known { ($0.known, $0.owed) = (nil, known) } }
+        change {
+            guard let known = $0.known else { return }
+            $0.known = nil
+            $0.owe(known)
+        }
         tryNow()
     }
 
-    /// Whenever the computer may be within reach.
+    /// Whenever a computer may be within reach.
     public func tryNow() {
-        guard telling == nil, let owed = kept?.owed else { return }
-        telling = Task { [weak self] in
-            let isDone = await self?.tell(owed) == true
-            guard let self, !Task.isCancelled else { return }
-            telling = nil
-            if isDone { change { if $0.owed == owed { $0.owed = nil } } }
+        for owed in kept?.owed ?? [] where telling[owed.pairingCode] == nil {
+            telling[owed.pairingCode] = Task { [weak self] in
+                let isDone = await self?.tell(owed) == true
+                guard let self, !Task.isCancelled else { return }
+                telling[owed.pairingCode] = nil
+                if isDone { change { $0.owed.removeAll { $0 == owed } } }
+            }
         }
     }
 
@@ -108,9 +120,9 @@ public final class CallFarewell {
         guard after != before else { return }
         read = after
         save(after == Kept() ? nil : try? JSONEncoder().encode(after))
-        guard after.owed != before.owed else { return }
-        telling?.cancel()
-        telling = nil
+        for gone in before.owed where !after.owed.contains(gone) {
+            telling.removeValue(forKey: gone.pairingCode)?.cancel()
+        }
     }
 
     /// True when there is nothing left to tell.

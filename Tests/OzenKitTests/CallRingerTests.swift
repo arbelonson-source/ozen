@@ -393,6 +393,34 @@ struct CallRingerTests {
         #expect(isClean)
     }
 
+    /// Ozen was started during that call, or didn't record when it was
+    /// answered: then no interruption ever said so.
+    @Test func nothingRingsDuringACallInAnotherAppThatNobodyReported() {
+        switches.isAnotherCallOn = true
+        line.open()
+        line.ring(from: "0501234567", source: .line, id: "a")
+        line.ring(name: "Dana", id: "link")
+        #expect(!line.phase.isBusy && screen.log.isEmpty)
+        pushes.push("b")
+        #expect(!line.phase.isBusy && screen.log == ["ring", "end"] && screen.ends == [.unanswered] && pushes.handled == 1)
+        switches.isAnotherCallOn = false
+        line.ring(from: "0501234567", source: .line, id: "c")
+        #expect(screen.shown.count == 1)
+        screen.endCall()
+    }
+
+    @Test(arguments: [true, false]) func aCallAnsweredInAnotherAppEndsOzensWithoutAnInterruption(connected: Bool) async {
+        line.open()
+        line.ring(name: "Dana", id: "link")
+        if connected {
+            line.answer()
+            line.connect()
+        }
+        switches.isAnotherCallOn = true
+        ringer.anotherCallWasAnswered()
+        #expect(!line.phase.isBusy && isClean)
+    }
+
     // MARK: - The system says no
 
     @Test func aFocusSilencesOzenAsItDoesAnyCall() async {
@@ -462,6 +490,60 @@ struct CallRingerTests {
         line.isMuted = true
         await settle()
         #expect(screen.asked == [.mute(id, false), .mute(id, true)] && line.isMuted)
+    }
+
+    /// Whoever sees "muted" on the iPhone's call screen has to be sure of it.
+    @Test func theMicrophoneOpensOnlyOnceTheIPhoneAgrees() async {
+        pushes.push("a")
+        screen.accept()
+        line.connect()
+        await settle()
+        ringer.systemMuted(screen.only ?? UUID(), true)
+        screen.holdsRequests = true
+        #expect(ringer.mute(false) && line.isMuted, "not before")
+        screen.refusesRequests = true
+        screen.heldRequests.removeFirst()()
+        await settle()
+        #expect(line.isMuted, "it still shows mute")
+        screen.refusesRequests = false
+        #expect(ringer.mute(false) && line.isMuted)
+        screen.heldRequests.removeFirst()()
+        #expect(!line.isMuted)
+
+        #expect(ringer.mute(true) && line.isMuted, "closing it waits for nobody")
+        screen.refusesRequests = true
+        screen.heldRequests.removeFirst()()
+        #expect(!line.isMuted, "the iPhone shows an open microphone, and so does Ozen")
+        await settle()
+        #expect(screen.asked.count == 3 && screen.heldRequests.isEmpty)
+        line.end(.callerLeft)
+        #expect(!ringer.mute(true), "no call there: Ozen does it alone")
+    }
+
+    @Test func aMicrophoneSomebodyElseOpensIsClosedUntilTheIPhoneAgrees() async {
+        pushes.push("a")
+        screen.accept()
+        line.connect()
+        await settle()
+        ringer.systemMuted(screen.only ?? UUID(), true)
+        await settle()
+        screen.refusesRequests = true
+        line.isMuted = false
+        await settle()
+        #expect(line.isMuted)
+    }
+
+    @Test func aMuteBeforeTheCallConnectsStays() async {
+        pushes.push("a")
+        screen.accept()
+        ringer.systemMuted(screen.only ?? UUID(), true)
+        line.connect()
+        await settle()
+        #expect(line.isMuted && line.phase.isConnected && !line.sendsMicrophone && screen.asked.isEmpty)
+        screen.endCall()
+        await settle()
+        pushes.push("b")
+        #expect(!line.isMuted, "the next call begins with an open microphone")
     }
 
     @Test func aCallerTheLineKnowsBetterIsCorrected() {

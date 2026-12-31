@@ -160,6 +160,31 @@ struct AppleCallbackTests {
         manager.stopCapture()
     }
 
+    /// Through a real engine, which plays into memory here: the block runs
+    /// on the audio thread, and the voice comes out as it went in.
+    @Test(arguments: [true, false]) func theCallersVoice(onMain: Bool) async throws {
+        let queue = CallVoiceQueue()
+        queue.isOpen = true
+        nonisolated(unsafe) let engine = AVAudioEngine()
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4_096)
+        #expect(CallVoiceNode.join(engine, queue, cancellingEcho: false))
+        try engine.start()
+        queue.add([Float](repeating: 0.25, count: 3_200))
+        nonisolated(unsafe) let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_096))
+        await call(onMain: onMain) { [log] in
+            for part in 0..<4 {
+                #expect((try? engine.renderOffline(4_096, to: buffer)) == .success)
+                let loudest = (0..<Int(buffer.frameLength)).map { abs(buffer.floatChannelData?[0][$0] ?? 0) }.max() ?? 0
+                if part == 1 { #expect(abs(loudest - 0.25) < 0.05, "\(loudest)") }
+                if part == 3 { #expect(loudest < 0.01, "silence after the last word") }
+            }
+            log.add("played")
+        }
+        #expect(log.all.count == 1)
+        engine.stop()
+    }
+
     #if compiler(>=6.3)
     @available(iOS 26.4, *)
     private final class Insists: PKVoIPPushMetadata {

@@ -21,7 +21,7 @@ final class MetricKitDiagnostics: NSObject, MXMetricManagerSubscriber {
         CrashDiagnosticsText.lines(shared.store.entries(), utcOffsetAt: { TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: $0)) })
     }
 
-    func didReceive(_ payloads: [MXDiagnosticPayload]) {
+    nonisolated func didReceive(_ payloads: [MXDiagnosticPayload]) {
         for payload in payloads {
             let at = payload.timeStampEnd.timeIntervalSince1970
             for diagnostic in payload.crashDiagnostics ?? [] {
@@ -65,11 +65,11 @@ final class MetricKitDiagnostics: NSObject, MXMetricManagerSubscriber {
         }
     }
 
-    private static func version(_ diagnostic: MXDiagnostic) -> String {
+    nonisolated private static func version(_ diagnostic: MXDiagnostic) -> String {
         "\(diagnostic.metaData.applicationBuildVersion)"
     }
 
-    private static func frames(_ diagnostic: MXDiagnostic) -> [String] {
+    nonisolated private static func frames(_ diagnostic: MXDiagnostic) -> [String] {
         let tree: MXCallStackTree
         switch diagnostic {
         case let value as MXCrashDiagnostic: tree = value.callStackTree

@@ -69,6 +69,7 @@ public final class CallRinger: SystemCallListener {
     public private(set) var isRegistered = false
     private var pushToken: String?
     @ObservationIgnored private var ringTimer: Task<Void, Never>?
+    @ObservationIgnored private var isAskingToMute = false
 
     /// `caller` says how a call reads on the phone's screen. A name typed by
     /// a link's caller must say that it was typed.
@@ -96,6 +97,11 @@ public final class CallRinger: SystemCallListener {
             guard let self else { return handled() }
             self.pushArrived(push, mustReport: mustReport, handled: handled)
         }
+        // Asked at every ring, not remembered: a call that was on before
+        // Ozen started, or that took no microphone from it, was never
+        // reported as an interruption.
+        let mayRing = line.mayRing
+        line.mayRing = { !isAnotherCallOn() && mayRing($0) }
         let next = line.onPhaseChange
         line.onPhaseChange = { [weak self] phase in
             self?.changed(to: phase)
@@ -331,6 +337,13 @@ public final class CallRinger: SystemCallListener {
         turn.callOver()
     }
 
+    /// Told by `PhoneCallMonitor`. A real call ends one in Ozen, also when
+    /// it took no microphone from it.
+    public func anotherCallWasAnswered() {
+        line.decline()
+        line.hangUp()
+    }
+
     // MARK: - The phone's own screen
 
     public func systemAnswered(_ id: UUID, _ answer: any SystemCallAnswer) {
@@ -410,7 +423,27 @@ public final class CallRinger: SystemCallListener {
         if line.isMuted != isMuted { line.isMuted = isMuted }
     }
 
-    /// Ozen's own button and the one on the system's screen show the same.
+    /// Ozen's own button, which must never show something else than the one
+    /// on the iPhone's call screen. Muting is at once. The microphone opens
+    /// only when the iPhone has agreed: whoever sees "muted" there relies on
+    /// it. If it refuses, Ozen goes back to what the iPhone shows. False for
+    /// a call that isn't on that screen.
+    @discardableResult
+    public func mute(_ muted: Bool) -> Bool {
+        guard let ringing = current else { return false }
+        if muted, !line.isMuted { line.isMuted = true }
+        isAskingToMute = true
+        screen.ask(.mute(ringing.screen, muted)) { [weak self] worked in
+            guard let self else { return }
+            isAskingToMute = false
+            guard !worked, let current, current.screen == ringing.screen, line.isMuted != current.isMuted else { return }
+            line.isMuted = current.isMuted
+        }
+        return true
+    }
+
+    /// Nobody but `mute` should change it during such a call. If somebody
+    /// does, it is put right.
     private func watchMute() {
         withObservationTracking { _ = line.isMuted } onChange: { [weak self] in
             Task { @MainActor [weak self] in
@@ -421,8 +454,9 @@ public final class CallRinger: SystemCallListener {
     }
 
     private func muteChanged() {
-        guard let ringing = current, ringing.isConnected, line.isMuted != ringing.isMuted else { return }
-        current?.isMuted = line.isMuted
-        screen.ask(.mute(ringing.screen, line.isMuted)) { _ in }
+        guard let ringing = current, ringing.isConnected, !isAskingToMute, line.isMuted != ringing.isMuted else { return }
+        let wanted = line.isMuted
+        if !wanted { line.isMuted = true }
+        mute(wanted)
     }
 }

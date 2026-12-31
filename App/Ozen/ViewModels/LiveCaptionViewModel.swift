@@ -3998,6 +3998,8 @@ public final class LiveCaptionViewModel {
         calls.phoneRings = { [ringer = phoneRinging.ringer] in ringer.phoneRings(for: $0) }
         phoneRinging.ringer.onUnshown = { [weak self] in self?.calls.ringHere() }
         calls.wakes = { [ringer = phoneRinging.ringer] in ringer.canBeWoken }
+        calls.mutesOnThePhone = { [ringer = phoneRinging.ringer] in ringer.mute($0) }
+        calls.voice = phoneRinging.voice
         guard settingsStore.isUnreadable else { return }
         firstUnlock = NotificationCenter.default.addObserver(
             forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
