@@ -34,6 +34,8 @@ struct TypeToSpeakView: View {
     @FocusState private var focus: ReplyField?
     @State private var focusOnAppearance: ReplyField? = .draft
     @State private var keyboardVisible = false
+    /// The reply without the new line that the Send key made of itself.
+    @State private var beforeSend: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -253,7 +255,13 @@ struct TypeToSpeakView: View {
         let shortOnSpace = verticalSizeClass == .compact || dynamicTypeSize.isAccessibilitySize
         let lines = shortOnSpace && keyboardVisible ? 2 : 4
         let prompt = tr("הקלידו מה להגיד…", "Type what to say…")
-        return TextField(prompt, text: $viewModel.typeToSpeakDraft, axis: .vertical)
+        // Asked at every edit: iOS corrects the last word as Send is pressed,
+        // and compared only as they are drawn the two look like one change.
+        let typed = Binding { viewModel.typeToSpeakDraft } set: { edited in
+            if beforeSend == nil, Self.isReturn(from: viewModel.typeToSpeakDraft, to: edited) { beforeSend = viewModel.typeToSpeakDraft }
+            viewModel.typeToSpeakDraft = edited
+        }
+        return TextField(prompt, text: typed, axis: .vertical)
             .accessibilityLabel(prompt)
             .font(.title2)
             .lineLimit(1...lines)
@@ -261,10 +269,10 @@ struct TypeToSpeakView: View {
             .submitLabel(.send)
             .onSubmit(speakTyped)
             // A field that grows over several lines gets the Send key as a
-            // new line, and onSubmit never hears of it. The big-letters pad
-            // writes to the same draft, so only this field's own typing counts.
-            .onChange(of: viewModel.typeToSpeakDraft) { before, after in
-                guard focus == .draft, !showingBigText, Self.isReturn(from: before, to: after) else { return }
+            // new line, and onSubmit never hears of it.
+            .onChange(of: beforeSend) { _, before in
+                guard let before else { return }
+                beforeSend = nil
                 viewModel.typeToSpeakDraft = before
                 speakTyped()
             }

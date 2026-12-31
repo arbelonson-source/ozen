@@ -158,10 +158,11 @@ internal fun SayScreen(
         }
     }
     // What the pad says becomes "Play again" here, as on the iPhone.
-    val speakTyped = {
-        val phrase = draft.trim()
+    val speak = { text: String ->
+        val phrase = text.trim()
         if (phrase.isNotEmpty() && onSpeak(phrase)) lastTyped = phrase
     }
+    val speakTyped = { speak(draft) }
     // Only as the screen opens: back from the pad, as on the iPhone, the
     // keyboard would otherwise cover what she came back to tap. Nor over
     // the phrase editor when a turn of the phone rebuilds the screen.
@@ -216,7 +217,8 @@ internal fun SayScreen(
                         maxLines = draftLines,
                         shape = MaterialTheme.shapes.large,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { speakTyped() }),
+                        // The keyboard can correct the last word as it sends, and `draft` is still the one last drawn.
+                        keyboardActions = KeyboardActions(onSend = { speak(typing.text) }),
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     )
                     ReplyButtons {
