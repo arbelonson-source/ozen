@@ -13,9 +13,9 @@ public struct AlertNotificationContent: Sendable, Equatable {
     /// Shown or updated without a sound, banner or lit screen: the notice is
     /// already there and only its words change.
     public var isQuiet = false
-    /// Quiet, but shown over whatever is on the screen at every change: its
-    /// words are what the person is waiting for, and in the list nobody
-    /// would see them.
+    /// The words of a call that was answered: shown over whatever is on the
+    /// screen at every change, also a quiet one. The person is waiting for
+    /// them, and in the list nobody would see them.
     public var comesUp = false
 
     /// Every group of notices. Each is registered as a category that keeps
@@ -28,10 +28,9 @@ public struct AlertNotificationContent: Sendable, Equatable {
     /// on it. Registered only once calls are on (see `AlertNotifier`).
     public static let callCategory = "calls"
 
-    public func quietly(comingUp: Bool = false) -> AlertNotificationContent {
+    public func quietly() -> AlertNotificationContent {
         var copy = self
         copy.isQuiet = true
-        copy.comesUp = comingUp
         return copy
     }
 
