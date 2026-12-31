@@ -103,7 +103,9 @@ targets:
         # side by side with other apps.
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # voip: a push from the family's home computer wakes Ozen for a call.
-        UIBackgroundModes: [audio, voip]
+        # remote-notification: its sign of life reaches a relative's phone
+        # that is told when calls stop getting through.
+        UIBackgroundModes: [audio, voip, remote-notification]
         NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
     settings:
