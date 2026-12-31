@@ -1891,33 +1891,102 @@ class CaptionPipeline(
      *
      * [writtenBefore] is the number of tokens received as the caller left,
      * [isStarting] says whether captions for this call are still being
-     * started, and [isWanted] whether anybody still wants them.
+     * started, [isWanted] whether anybody still wants them, and
+     * [isNextWaiting] whether another caller is connected already.
      */
-    internal suspend fun waitForLastWords(sound: CallSound, writtenBefore: Int, isStarting: () -> Boolean, isWanted: () -> Boolean) {
+    internal suspend fun waitForLastWords(
+        sound: CallSound,
+        writtenBefore: Int,
+        isStarting: () -> Boolean,
+        isWanted: () -> Boolean,
+        isNextWaiting: () -> Boolean,
+    ) {
         awaitsLastWords = true
         try {
-            waitWhileTheyMayCome(sound, writtenBefore, isStarting, isWanted)
+            waitWhileTheyMayCome(sound, writtenBefore, isStarting, isWanted, isNextWaiting)
         } finally {
             awaitsLastWords = false
         }
     }
 
-    private suspend fun waitWhileTheyMayCome(sound: CallSound, writtenBefore: Int, isStarting: () -> Boolean, isWanted: () -> Boolean) {
+    private suspend fun waitWhileTheyMayCome(
+        sound: CallSound,
+        writtenBefore: Int,
+        isStarting: () -> Boolean,
+        isWanted: () -> Boolean,
+        isNextWaiting: () -> Boolean,
+    ) {
         val step = 50
         var waited = 0
         var quiet = 0
+        var spoken = 0
+        var nextWaited = 0
         var tokens = statsData.tokensReceived
         var run = runID
-        while (isWanted() && lastWordsMayCome(sound, isStarting()) && waited < LAST_WORDS_MOST_MILLIS) {
+        while (isWanted() && lastWordsMayCome(sound, isStarting()) && waited < LAST_WORDS_MOST_MILLIS && nextWaited < LAST_WORDS_MOST_MILLIS) {
             val settled = tokens > writtenBefore && phase.isListening && !stabilizer.hasOpenLine
             if (quiet >= (if (settled) LAST_WORDS_SETTLED_MILLIS else LAST_WORDS_MILLIS)) return
             delay(step.milliseconds)
+            if (isNextWaiting()) nextWaited += step
+            // While the phone says a phrase the recognizer isn't allowed to
+            // work. Its time starts after that.
+            if (phase == PipelinePhase.Paused && !isStarting() && spoken < LAST_WORDS_MOST_SPOKEN_MILLIS) {
+                spoken += step
+                continue
+            }
             waited += step
             quiet += step
             if (tokens != statsData.tokensReceived || run != runID || phase.isTransitioning || currentEngine?.hasUndecodedSpeech == true) quiet = 0
             tokens = statsData.tokensReceived
             run = runID
         }
+        if (waited >= LAST_WORDS_MOST_MILLIS) giveUpOnPreparation()
+    }
+
+    /**
+     * A model that didn't load in all that time may never. It is left to
+     * itself, and the next start makes a new engine instead of waiting for
+     * it again, perhaps for good, with the next caller already talking. A
+     * download and a first set-up do take that long, and beginning them
+     * anew would only take longer.
+     */
+    private fun giveUpOnPreparation() {
+        val stuck = preparing?.engine ?: return
+        val shown = (phase as? PipelinePhase.PreparingEngine)?.progress ?: return
+        if (shown.isFirstTime || shown.stage == EnginePreparationProgress.Stage.DownloadingModel || shown.stage == EnginePreparationProgress.Stage.CheckingModel) return
+        // A download that hasn't said anything yet looks like a load.
+        scope.launch { stuck.cancelDownload() }
+        dropEngines()
+        finishPreparing(stuck)
+    }
+
+    /**
+     * What a caller had said and no recognizer had finished, before the
+     * phone began a phrase or the recognizer was lost, is recognized again:
+     * first, and once. The open line was settled as it was; to the replay
+     * it is cut off.
+     */
+    private fun hearTheCallerAgain() {
+        if (callNow == null) return
+        val cut = segments.lastOrNull { it.id in utteranceFirstHeard }
+        if (cut != null) {
+            cutOffHeard = HeardLine(cut.id, utteranceFirstHeard.getValue(cut.id), cut.text, recentAudio.totalAppended)
+        } else if (unheardReplayFrom == null && !callerSaidMoreThanWasWritten()) {
+            return
+        }
+        prepareReplay(unheardReplayFrom ?: replayFromNow())
+    }
+
+    // Speech after the last finished line: since it came, or after the pause
+    // that ended it.
+    private fun callerSaidMoreThanWasWritten(): Boolean {
+        val last = lastFinalHeard ?: return true
+        val tail = recentAudio.tail(last.position, (REPLAY_MAX_SECONDS * SAMPLE_RATE).toInt())
+        val step = (SAMPLE_RATE / 10).toInt()
+        val detector = EnergyVoiceDetector()
+        val speech = (tail.indices step step).map { detector.isSpeech(tail.copyOfRange(it, minOf(it + step, tail.size))) }
+        val written = (maxOf(last.endedAt - (recentAudio.totalAppended - tail.size), 0L) / step).toInt()
+        return speech.drop(minOf(written, firstPause(speech) ?: written)).any { it }
     }
 
     private fun lastWordsMayCome(sound: CallSound, isStarting: Boolean): Boolean {
@@ -1959,6 +2028,7 @@ class CaptionPipeline(
         val instead = insteadOfARefusingBuiltIn()
         if (phase != PipelinePhase.Paused || holdStartForVoiceSample(settings)) return
         val effective = instead ?: keepCovering((settings ?: settingsInUse)?.copy() ?: return)
+        hearTheCallerAgain()
         phase = PipelinePhase.Idle
         start(effective)
     }
@@ -2188,7 +2258,9 @@ class CaptionPipeline(
         // Straight from the failure to starting, never through .idle, which
         // means stopped on purpose (the "captions came back" announcement
         // forgets the failure there).
-        start(instead ?: keepCovering(effective))
+        val next = instead ?: keepCovering(effective)
+        hearTheCallerAgain()
+        start(next)
     }
 
     /**
@@ -6621,8 +6693,14 @@ class CaptionPipeline(
         private const val LAST_WORDS_SETTLED_MILLIS = 1_500
 
         // However much is still to be recognized, or a model to be loaded for
-        // it. What the next caller says is kept for longer (CallSound).
+        // it. No next caller waits for longer either, whatever the reason:
+        // what they say is kept for three minutes (CallSound), and there may
+        // be a model to be loaded for them too.
         private const val LAST_WORDS_MOST_MILLIS = 45_000
+
+        // With nobody waiting, none of this counts while the phone says a
+        // phrase, which ends by itself, long before this.
+        private const val LAST_WORDS_MOST_SPOKEN_MILLIS = 120_000
         private const val SAMPLE_RATE = 16_000.0
         internal const val REPLAY_MARGIN_SECONDS = 2.0
         private const val REPLAY_PAUSE_STEPS = 7

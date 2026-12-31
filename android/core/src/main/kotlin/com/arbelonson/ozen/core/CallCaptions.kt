@@ -222,7 +222,13 @@ class CallCaptions(
             val turn = turns.firstOrNull() ?: break
             begin(turn)
             turn.over.await()
-            pipeline.waitForLastWords(turn.sound, turn.writtenBefore, isStarting = { turn.isStarting }, isWanted = { !turn.isUnwanted })
+            pipeline.waitForLastWords(
+                turn.sound,
+                turn.writtenBefore,
+                isStarting = { turn.isStarting },
+                isWanted = { !turn.isUnwanted },
+                isNextWaiting = { turns.size > 1 },
+            )
             turns.removeFirst()
             if (turn.isUnwanted) {
                 before = null

@@ -163,6 +163,14 @@ class SonioxEngineTest {
     }
 
     @Test
+    fun `a connection that breaks after the end of the audio, before the last answer, is no quiet end`() = runTest(timeout = 1.minutes) {
+        val socket = StreamSocket(afterEnd = listOf(frames[5]), closesWith = StreamGone())
+        val heard = listen(engine(StreamDialer(socket)), streamAudio(1))
+        assertEquals(CloudSpeechError.Offline, heard.error)
+        assertEquals(listOf("מצוין", CaptionStabilizer.markingCutOff("מצוין")), heard.tokens.map { it.text })
+    }
+
+    @Test
     fun `after a dropped connection, or credit running out, the next check asks Soniox again rather than trusting the last answer`() = runTest(timeout = 1.minutes) {
         val http = FakeCloudHTTP(timeSource = testScheduler.timeSource)
         val dropping = StreamSocket(onConfig = listOf(frames[0]))

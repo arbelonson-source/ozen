@@ -382,7 +382,9 @@ class CloudStreamEngine(
                     throw CloudSpeechError.TimedOut
                 }
                 val ended = synchronized(lock) { endSent && !pongLost }
-                if (ended) {
+                // Closed by the service, or no line open. A connection that
+                // breaks before the last answer lost it.
+                if (ended && ((error as? SocketClosed)?.code == 1_000 || !lines.isOpen)) {
                     lines.finish(nowSeconds()).forEach { tokens.trySend(it) }
                     return
                 }

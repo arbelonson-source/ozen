@@ -54,6 +54,8 @@ private final class World {
     let pipeline: CaptionPipeline
     let line = FakeCallLine()
     let clock = StepClock()
+    /// For the microphone sign alone.
+    let signClock = StepClock()
     let conversations = Conversations()
     private(set) var calls: CallCaptions!
     var settings = AppSettings.default
@@ -64,17 +66,27 @@ private final class World {
         engines: [TranscriptionEngineKind: FakeEngine] = [.whisperKit: FakeEngine()],
         recognizer: (any TranscriptionEngine)? = nil,
         cover: (any TranscriptionEngine)? = nil,
+        /// Given when the recognizer is asked for once more.
+        another: (any TranscriptionEngine)? = nil,
+        recovery: AutoRecoveryPolicy = .disabled,
         audioWatchdog: AudioStallWatchdog = .disabled
     ) {
         microphone.requiresPreparedSession = true
-        audio = CallAudioSwitch(microphone)
+        audio = CallAudioSwitch(microphone, sleep: { [signClock] in try await signClock.sleep($0) })
         engine = engines[.whisperKit]!
+        let askedBefore = TestSwitch(false)
         pipeline = CaptionPipeline(
             audio: audio,
-            engineFactory: { ($0.engine == recognizer?.kind ? recognizer : cover ?? recognizer) ?? engines[$0.engine] ?? FakeEngine(kind: $0.engine) },
+            engineFactory: {
+                if let another, $0.engine == another.kind {
+                    if askedBefore.isOn { return another }
+                    askedBefore.isOn = true
+                }
+                return ($0.engine == recognizer?.kind ? recognizer : cover ?? recognizer) ?? engines[$0.engine] ?? FakeEngine(kind: $0.engine)
+            },
             embedder: FakeEmbedder(),
             soundDetector: detector,
-            recovery: .disabled,
+            recovery: recovery,
             audioWatchdog: audioWatchdog,
             now: { 1_000 },
             buzzClock: { 1_000 }
@@ -577,6 +589,30 @@ struct CallCaptionsTests {
         #expect(!world.calls.microphoneIsOn)
         world.room(0.875)
         await soon("on once more") { world.calls.microphoneIsOn && world.line.toCaller.samples.contains(0.875) }
+    }
+
+    @Test func theMicrophoneShowsOffAfterASecondInWhichNothingWentOut() async throws {
+        let world = World()
+        defer { world.close() }
+        try await world.call()
+        try await world.listening()
+        world.room(0.25)
+        await soon("on") { world.calls.microphoneIsOn && world.signClock.waits == [1] }
+        world.signClock.pass(0.9)
+        #expect(world.calls.microphoneIsOn)
+        // It still delivers: the second starts again.
+        world.room(0.75)
+        await soon("the next piece") { world.line.toCaller.samples.contains(0.75) && world.signClock.waits == [1] }
+        for _ in 0..<20 { await Task.yield() }
+        world.signClock.pass(0.9)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(world.calls.microphoneIsOn)
+        // And then nothing comes any more, not even a silence.
+        world.signClock.pass(0.1)
+        await soon("off") { !world.calls.microphoneIsOn }
+        #expect(world.audio.isCapturing && !world.calls.roomIsSilent)
+        world.room(0.875)
+        await soon("on again") { world.calls.microphoneIsOn }
     }
 
     @Test func aMuteInOzenIsNotASilentRoomAndASilentRoomShowsInAMuteToo() async throws {
@@ -1170,6 +1206,39 @@ struct CallCaptionsTests {
     }
 }
 
+/// Steps of a wait that pass by themselves up to a point and stop there:
+/// one at a time, thousands of them outlast a test's patience on a busy
+/// machine.
+private final class Steps: @unchecked Sendable {
+    private let lock = NSLock()
+    private var allowed = 0
+    private var begun = 0
+    private var held: [CheckedContinuation<Void, Never>] = []
+
+    var taken: Int { lock.withLock { begun } }
+    var isHeld: Bool { lock.withLock { !held.isEmpty } }
+
+    func pass(upTo count: Int) {
+        let next = lock.withLock {
+            allowed = count
+            defer { held = [] }
+            return held
+        }
+        next.forEach { $0.resume() }
+    }
+
+    func sleep(_ seconds: TimeInterval) async {
+        await withCheckedContinuation { step in
+            let passes = lock.withLock {
+                begun += 1
+                if begun > allowed { held.append(step) }
+                return begun <= allowed
+            }
+            if passes { step.resume() }
+        }
+    }
+}
+
 /// What a caller says just before the end, recognized by one that closes a
 /// line only at a silence, or when it is told that no more comes.
 @MainActor
@@ -1325,6 +1394,174 @@ struct LastWordsTests {
         await soon("closed") { world.conversations.asked.count == 2 }
         #expect(world.written.last == "Dana: see you tomorrow" + (hangsUpInIt ? "" : " good evening"))
         #expect(world.pipeline.segments.allSatisfy { world.pipeline.isOfCall($0) && $0.isCommitted })
+    }
+
+    enum TakesOver: CaseIterable, Sendable { case thePhone, theComputerOnceItIsBack, nobody }
+
+    /// It breaks after the computer was told that no more comes, before the
+    /// answer to what was still open.
+    @Test(arguments: [ListeningComputer.AtTheEnd.breaks, .goesAway], TakesOver.allCases)
+    func aBreakAfterTheEndOfTheSoundIsNoAnswerToIt(how: ListeningComputer.AtTheEnd, who: TakesOver) async throws {
+        let computer = ListeningComputer(atTheEnd: how)
+        let home = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: computer, handshakeSeconds: 120)
+        let world = World(recognizer: home, cover: ClosesAtSilence(isMissing: who != .thePhone), recovery: AutoRecoveryPolicy())
+        world.pipeline.retrySleep = { _ in if who == .theComputerOnceItIsBack { computer.comesBack() } }
+        defer { world.close() }
+        try await world.call()
+        world.callerSays("see you tomorrow")
+        await hears(world, "see you")
+        world.line.end(.callerLeft)
+        await soon("closed") { world.conversations.asked.count == 2 }
+        #expect(world.written == ["Dana: " + (who == .nobody ? "see you…" : "see you tomorrow")])
+    }
+
+    enum Unfinished: CaseIterable, Sendable {
+        case unread, guessed, nothing
+        /// It began before the last seconds, which are all that is ever
+        /// recognized again.
+        case longSentence
+    }
+
+    /// What the recognizer hadn't read yet, or not finished, when the phone
+    /// began to say a phrase.
+    @Test(arguments: Unfinished.allCases)
+    func aPhraseThePhoneSaysTakesNothingOfWhatTheCallerHadSaidBeforeAndDoublesNothing(sentence: Unfinished) async throws {
+        let reading = PrepareGate()
+        let engine = ClosesAtSilence(reading: sentence == .unread ? reading : nil)
+        let world = World(recognizer: engine)
+        defer { world.close() }
+        try await world.call()
+        await soon("listening") { world.pipeline.phase == .listening }
+        let long = sentence == .longSentence ? 250 : 1
+        world.callerSays("see you")
+        // When a line began is known from its first guess.
+        if sentence != .unread { await hears(world, "see") }
+        for _ in 1..<long { world.callerSays("you") }
+        world.callerSays("tomorrow")
+        if sentence != .unread { await hears(world, "see you") }
+        if sentence == .nothing {
+            for _ in 0..<8 { world.line.sound?.hear([Float](repeating: 0, count: 1_600)) }
+            await soon("the line") { world.written == ["Dana: see you tomorrow"] }
+        }
+        await soon("on its way to the recognizer") { world.pipeline.stats.audioChunksReceived >= long + 2 }
+        world.pipeline.pause()
+        world.callerSays("good evening")
+        await world.pipeline.resume(settings: world.settings)
+        await reading.open()
+        world.line.end(.callerLeft)
+        await soon("closed") { world.conversations.asked.count == 2 }
+        let whole = switch sentence {
+        case .unread, .guessed: ["Dana: see you tomorrow good evening"]
+        case .longSentence: ["Dana: see you…", "Dana: tomorrow good evening"]
+        case .nothing: ["Dana: see you tomorrow", "Dana: good evening"]
+        }
+        #expect(world.written == whole)
+        guard sentence == .nothing else { return }
+        #expect(engine.samplesSeen.filter { $0 == Words.sound("tomorrow")[0][0] }.count == 1_600, "it isn't recognized again")
+    }
+
+    @Test func theNextCallerWaitsNoLongerForThatPhraseThanTheirOwnFirstWordsAreKept() async throws {
+        let world = World(recognizer: ClosesAtSilence())
+        defer { world.close() }
+        let steps = Steps()
+        defer { steps.pass(upTo: .max) }
+        world.pipeline.switchBackSleep = { await steps.sleep($0) }
+        try await world.call(from: "Dana")
+        world.callerSays("see you tomorrow")
+        await hears(world, "see you")
+        world.pipeline.pause()
+        world.line.end(.callerLeft)
+        // Longer than 45 seconds with nobody waiting.
+        steps.pass(upTo: 1_000)
+        await soon("50 seconds") { steps.taken == 1_001 && steps.isHeld }
+        #expect(world.conversations.asked.count == 1)
+        try await world.call(from: "Noa")
+        world.callerSays("good evening")
+        // As long as she may wait, in the pieces a page sends.
+        for _ in 0..<2_250 { world.line.sound?.hear([Float](repeating: 0, count: 320)) }
+        steps.pass(upTo: 1_898)
+        await soon("44.9 more") { steps.taken == 1_899 && steps.isHeld }
+        #expect(world.conversations.asked.count == 1)
+        steps.pass(upTo: .max)
+        await soon("her turn") { world.conversations.asked.count == 2 }
+        #expect(abs(steps.taken - 1_900) <= 2)
+        world.callerSays("hello savta")
+        await soon("from her first word") { world.written == ["Dana: see you…", "Noa : good evening", "Noa : hello (open)"] }
+    }
+
+    /// However long the phone talks, the last words have their time after
+    /// it. Only a pause that nothing ends isn't waited for.
+    @Test(arguments: [(400, true), (2_560, false)])
+    func theirTimeStartsAfterThePhraseThePhoneSays(count: Int, resumes: Bool) async throws {
+        let world = World(recognizer: ClosesAtSilence())
+        defer { world.close() }
+        let steps = Steps()
+        defer { steps.pass(upTo: .max) }
+        world.pipeline.switchBackSleep = { await steps.sleep($0) }
+        try await world.call()
+        await soon("listening") { world.pipeline.phase == .listening }
+        world.pipeline.pause()
+        world.callerSays("see you tomorrow")
+        world.line.end(.callerLeft)
+        steps.pass(upTo: count - 2)
+        await soon("the phone still talks") { steps.taken == count - 1 && steps.isHeld }
+        #expect(world.conversations.asked.count == 1)
+        if resumes { await world.pipeline.resume(settings: world.settings) }
+        steps.pass(upTo: .max)
+        await soon("closed") { world.conversations.asked.count == 2 }
+        #expect(world.written == (resumes ? ["Dana: see you tomorrow"] : []))
+        #expect(resumes || abs(steps.taken - count) <= 2)
+    }
+
+    /// The model that Dana's call waits for never gets there. The next call,
+    /// or the room, has a new one after her time is over; a download is no
+    /// such thing, and is waited for.
+    @Test(arguments: [EnginePreparationProgress.Stage.loadingModel, .downloadingModel], [false, true])
+    func aModelThatNeverLoadsIsNotWaitedForByWhoComesNext(stage: EnginePreparationProgress.Stage, nextCall: Bool) async throws {
+        let never = PrepareGate(), time = PrepareGate()
+        let stuck = ClosesAtSilence(loading: never, loadingShows: stage), fresh = ClosesAtSilence()
+        let world = World(recognizer: stuck, another: fresh)
+        defer { world.close() }
+        world.pipeline.switchBackSleep = { _ in
+            await time.wait()
+            await Task.yield()
+        }
+        let shown = PipelinePhase.preparingEngine(EnginePreparationProgress(stage: stage))
+        let running = Task { await world.pipeline.start(settings: world.settings) }
+        defer { running.cancel() }
+        await soon("the room begins to load it") { world.pipeline.phase == shown }
+        try await world.call(from: "Dana")
+        await soon("Dana's call waits for the same") { world.pipeline.phase == .preparingEngine(EnginePreparationProgress(stage: .loadingModel)) }
+        stuck.showsAgain()
+        await soon("how far it is") { world.pipeline.phase == shown }
+        world.callerSays("see you tomorrow")
+        world.line.end(.callerLeft)
+        if nextCall {
+            try await world.call(from: "Noa")
+            world.callerSays("good evening")
+            // In the small pieces a page sends, far more than a minute of it.
+            for _ in 0..<5_000 { world.line.sound?.hear([Float](repeating: 0, count: 320)) }
+            world.callerSays("hello savta")
+        }
+        await time.open()
+        if stage == .downloadingModel {
+            await soon("the next one waits") { world.conversations.asked.count == 2 && world.pipeline.phase.isTransitioning }
+            for _ in 0..<20 { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(world.pipeline.phase.isTransitioning)
+            await never.open()
+        }
+        let hearing = stage == .downloadingModel ? stuck : fresh
+        if nextCall {
+            await soon("from the first word") { world.written == ["Noa : good evening", "Noa : hello (open)"] }
+        } else {
+            await soon("the room") {
+                world.room(0.625)
+                return hearing.samplesSeen.contains(0.625)
+            }
+        }
+        await never.open()
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(world.pipeline.phase == .listening)
     }
 
     @Test func whatWasSaidWhileThePhoneSaidAPhraseIsWrittenAlsoAfterTheHangUp() async throws {

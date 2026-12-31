@@ -6,6 +6,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Both directions of one connected call's sound, 16 kHz mono. Safe from
@@ -96,7 +98,8 @@ class CallSound(
         synchronized(lock) {
             if (finished) return
             listener?.let { return it.hear(samples) }
-            kept.addLast(samples)
+            val joins = kept.size > KEPT_PIECES && kept.last().size < JOINED_PIECE
+            kept.addLast(if (joins) kept.removeLast() + samples else samples)
             keptCount += samples.size
             forgetTheOldest()
         }
@@ -160,8 +163,16 @@ class CallSound(
     }
 
     companion object {
-        /** One minute. */
-        const val KEPT_SAMPLES = 16_000 * 60
+        /**
+         * Three minutes: the last words of the call before may take a while,
+         * and a model to be loaded another.
+         */
+        const val KEPT_SAMPLES = 16_000 * 180
+
+        // Many small pieces are joined to a tenth of a second each: all of it
+        // has to fit the buffers on the way to the recognizer.
+        private const val KEPT_PIECES = 1_000
+        private const val JOINED_PIECE = 1_600
     }
 }
 
@@ -222,6 +233,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     // was lost changes nothing.
     private var start = Any()
     private var startingOver: Job? = null
+    private var forgetting: Job? = null
     private var hasPrepared = false
     private var preferredInputUID: String? = null
 
@@ -251,8 +263,9 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     val isCapturing: StateFlow<Boolean> get() = capturing
 
     /**
-     * The caller hears the room right now. Starts from nothing at every
-     * mute, unmute, call and start of the microphone.
+     * The caller hears the room right now. Over after a second in which
+     * nothing went out. Starts from nothing at every mute, unmute, call and
+     * start of the microphone.
      */
     val reachesCaller: StateFlow<Boolean> get() = reaching
     val isInCall: Boolean get() = call != null
@@ -527,6 +540,11 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     private fun carry(chunk: CapturedChunk) {
         if (chunk.playback) return
         reaching.value = call?.sendRoom(chunk.samples, chunk.beganNanos) == true
+        forgetting?.cancel()
+        forgetting = if (!reaching.value) null else scope?.launch {
+            delay(1.seconds)
+            reaching.value = false
+        }
         checkForSilence(chunk.samples)
     }
 
