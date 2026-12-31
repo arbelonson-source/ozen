@@ -134,6 +134,7 @@ public final class CallRinger: SystemCallListener {
             // The computer has one call at a time: the one that rings here
             // was given up, and the connection that would say so isn't up.
             self.current?.rangOut = true
+            remember(current.call)
             line.decline()
             if self.current != nil { leave(because: .unanswered) }
         }
@@ -171,7 +172,10 @@ public final class CallRinger: SystemCallListener {
         // Blocked: the computer has to hear that nobody will answer.
         if over.contains(id) { line.decline() }
         // The line has another call, one that doesn't ring here.
-        if let current, current.call == id, line.phase.call?.id != id { leave(because: .unanswered) }
+        if let current, current.call == id, line.phase.call?.id != id {
+            remember(id)
+            leave(because: .unanswered)
+        }
     }
 
     private func isStillToAnswer(_ id: String) -> Bool {
@@ -221,6 +225,7 @@ public final class CallRinger: SystemCallListener {
     private func rangTooLong(_ call: String) {
         if let current, current.call != call || current.isAnswered { return }
         current?.rangOut = true
+        remember(call)
         if case .ringing(let ringing) = line.phase, ringing.id == call { line.decline() }
         if current != nil { leave(because: .unanswered) }
     }
@@ -254,7 +259,10 @@ public final class CallRinger: SystemCallListener {
             current?.isConnected = true
             fulfillWhenReady()
         case .ended(let call, let reason):
-            remember(call.id)
+            // A connection that broke before the call connected says nothing
+            // about the caller, who may still be waiting: the computer rings
+            // again when it is back.
+            if reason != .lineLost || current?.isConnected == true { remember(call.id) }
             guard current?.call == call.id else { return }
             ended(reason)
         }
@@ -306,7 +314,6 @@ public final class CallRinger: SystemCallListener {
     /// Ozen's fault when the caller simply hung up.
     private func finish(_ ringing: Ringing) {
         ringing.answer?.hasFailed()
-        remember(ringing.call)
         letGoOfScreen()
     }
 
@@ -362,8 +369,9 @@ public final class CallRinger: SystemCallListener {
     }
 
     public func systemEnded(_ id: UUID) {
-        guard current?.screen == id else { return }
+        guard let call = current?.call, current?.screen == id else { return }
         current?.endedThere = true
+        remember(call)
         if case .ringing = line.phase { line.decline() } else { line.hangUp() }
         if let ringing = current, ringing.screen == id { finish(ringing) }
     }

@@ -287,6 +287,26 @@ struct CallRingerTests {
         #expect(screen.log == ["ring"] && !line.phase.isBusy)
     }
 
+    /// The computer goes on ringing for the caller, and says so again once
+    /// the connection is back.
+    @Test(arguments: [false, true], [false, true]) func aCallWhoseConnectionBrokeBeforeItConnectedRingsAgain(accepted: Bool, byPush: Bool) async {
+        pushes.push("a")
+        if accepted { screen.accept() }
+        line.end(.lineLost)
+        await settle()
+        #expect(screen.ends == [.failed] && isClean)
+        if byPush { pushes.push("a") } else { line.ring(from: "0501234567", source: .line, id: "a") }
+        #expect(screen.shown.count == 1 && line.phase.isBusy, "turned away, the caller would hear that nobody wants the call")
+        let answer = screen.accept()
+        line.connect()
+        await settle()
+        #expect(answer.result == .connected)
+        line.end(.lineLost)
+        await settle()
+        line.ring(from: "0501234567", source: .line, id: "a")
+        #expect(isClean && !line.phase.isBusy, "that one was over")
+    }
+
     @Test func theSystemGivingUpEndsTheCall() async {
         pushes.push("a")
         let answer = screen.accept()
