@@ -6,6 +6,7 @@ on:
       - server/setup-windows.ps1
       - server/requirements.txt
       - 'server/*.py'
+      - server/call-page.html
       - LICENSE
       - server/Ozen-Home-Setup.cmd
       - .github/workflows/release.yml
