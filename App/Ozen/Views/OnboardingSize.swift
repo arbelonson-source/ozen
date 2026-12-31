@@ -3,6 +3,7 @@ import OzenKit
 
 struct OnboardingSize: View {
     @Bindable var viewModel: LiveCaptionViewModel
+    let question: String
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var type
@@ -36,7 +37,7 @@ struct OnboardingSize: View {
                         title
                         if !type.isAccessibilitySize { hint }
                         preview
-                            .frame(minHeight: max(160, geometry.size.height - 128))
+                            .frame(minHeight: max(160, geometry.size.height - 166))
                             .background(theme.background, in: .rect(cornerRadius: 28, style: .continuous))
                             .padding(.horizontal, 20)
                             .padding(.top, 16)
@@ -51,11 +52,11 @@ struct OnboardingSize: View {
     }
 
     private var title: some View {
-        Text(tr("גודל טקסט %1", "Text size %1", args: ["\(Int(size))"]))
+        Text(question)
             .font(.system(size: heading, weight: .bold))
             .accessibilityAddTraits(.isHeader)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 26)
+            .padding(.horizontal, 20)
     }
 
     private var hint: some View {
@@ -63,7 +64,7 @@ struct OnboardingSize: View {
             .font(.title3)
             .foregroundStyle(OzenPalette.soft)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 26)
+            .padding(.horizontal, 20)
     }
 
     private var controls: some View {
@@ -75,9 +76,9 @@ struct OnboardingSize: View {
             ) {
                 Text(tr("גודל טקסט", "Text size"))
             } minimumValueLabel: {
-                Image(systemName: "textformat.size.smaller")
+                LookSliderLetter(large: false)
             } maximumValueLabel: {
-                Image(systemName: "textformat.size.larger")
+                LookSliderLetter(large: true)
             }
             .frame(minHeight: 44)
             .accessibilityValue(SliderSpeech.textSize(size, in: Localization.language))
@@ -93,7 +94,7 @@ struct OnboardingSize: View {
                 .accessibilityIdentifier("resetFontSizeButton")
             }
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 20)
         .padding(.vertical, type.isAccessibilitySize ? 4 : 18)
         .background(OzenPalette.page)
     }

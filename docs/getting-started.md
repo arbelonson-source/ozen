@@ -50,9 +50,9 @@ pick a speech model and set up name alerts. Counting these optional
 screens, there are eight when you use a downloaded speech model and
 seven when you choose another method. In that case page 5 is left out.
 
-1. **Ozen** shows a sample conversation. Tap **How it works** for tips
+1. **See every word** shows a sample conversation. Tap **How it works** for tips
    about speaker names, alerts and replies. Tap **Start** to continue.
-2. **Text size** shows a sample caption as you move the slider.
+2. **Which size is comfortable to read?** Move the slider to preview the text.
 3. **Which language do people around you speak?** Select the language of
    the conversation. Hebrew is selected initially. To change it later,
    open **Settings → Spoken language**.

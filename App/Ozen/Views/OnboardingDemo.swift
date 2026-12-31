@@ -54,7 +54,7 @@ struct OnboardingDemo: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 26)
+            .padding(.horizontal, 20)
         }
         .frame(maxWidth: 620)
         .padding(.bottom, 14)
@@ -103,7 +103,7 @@ struct OnboardingDemo: View {
                 line(index)
             }
         }
-        .padding(.horizontal, 26)
+        .padding(.horizontal, 20)
         .accessibilityHidden(true)
     }
 

@@ -27,9 +27,12 @@ struct ModelManagerView: View {
 
     var body: some View {
         List {
-            phoneSection
-            modelSection
+            phoneSection.listRowBackground(OzenPalette.card)
+            modelSection.listRowBackground(OzenPalette.card)
         }
+        .scrollContentBackground(.hidden)
+        .background(OzenPalette.page)
+        .tint(OzenPalette.teal)
         .accessibilityIdentifier("modelManagerScreen")
         .navigationTitle(tr("מודל הדיבור בטלפון", "Speech model on the phone"))
         .navigationBarTitleDisplayMode(.inline)
@@ -109,7 +112,7 @@ struct ModelManagerView: View {
                 if let measured = check.measurement, measured.passes >= DeviceModelAdvisor.minimumMeasuredPasses {
                     Text(tr("נמדד בטלפון הזה: כ־%1 שניות לכל עדכון עם המודל ״\u{2068}%2\u{2069}״.", "Timed on this phone: about %1 seconds per update with %2.", args: ["\(NumberText.decimal(measured.averageSeconds, places: 1))", "\(WhisperModelCatalog.option(for: measured.variant)?.displayName ?? measured.variant)"]))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(OzenPalette.soft)
                 }
                 if let chosen = WhisperModelCatalog.option(for: viewModel.settings.whisperModelVariant) {
                     FitLabel(fit: DeviceModelAdvisor.fit(of: chosen, on: check), model: chosen.displayName)
@@ -219,7 +222,6 @@ struct ModelManagerView: View {
                 deleteButton(for: option)
             }
         }
-        .listRowBackground(ModelSelectionBackground(selected: isSelected))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if canDelete {
                 Button(role: .destructive) {
@@ -275,7 +277,7 @@ struct ModelManagerView: View {
         if files.installed.contains(option.variant) {
             let actual = size.map { " " + tr("· %1 בפועל", "· %1 actual", args: ["\($0)"]) } ?? ""
             statusLabel(tr("מותקן", "Installed") + actual, symbol: "internaldrive")
-                .foregroundStyle(.readable(.green))
+                .foregroundStyle(OzenPalette.teal)
         } else if offLimits {
             if files.partial.contains(option.variant), let size {
                 statusLabel(tr("הורדה שלא הושלמה, %1 בטלפון", "Unfinished download, %1 on the phone", args: ["\(size)"]), symbol: "exclamationmark.arrow.circlepath")
@@ -435,28 +437,6 @@ enum ModelTransferStatus: Equatable {
     }
 }
 
-private struct ModelSelectionBackground: View {
-    let selected: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            OzenPalette.teal.opacity(contrast == .increased ? 0.16 : 0.08)
-            Capsule()
-                .fill(OzenPalette.teal)
-                .frame(width: contrast == .increased ? 4 : 3)
-                .padding(.vertical, 12)
-                .padding(.leading, 6)
-                .scaleEffect(x: 1, y: selected ? 1 : 0.2)
-        }
-        .opacity(selected ? 1 : 0)
-        .animation(reduceMotion || !selected ? nil : .easeOut(duration: 0.2), value: selected)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .accessibilityHidden(true)
-    }
-}
-
 struct ModelDownloadMeter: View {
     let fraction: Double
     let secondsRemaining: Double?
@@ -480,7 +460,7 @@ struct ModelDownloadMeter: View {
         VStack(alignment: .leading, spacing: 6) {
             if let secondsRemaining, secondsRemaining.isFinite, secondsRemaining > 0, percent < 100 {
                 let time = Text(PhasePresentation.remainingText(seconds: secondsRemaining))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(OzenPalette.soft)
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         progress.fixedSize()
@@ -578,7 +558,7 @@ private struct RatingDots: View {
         layout {
             Text(label)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(OzenPalette.soft)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 3) {
                 ForEach(1...5, id: \.self) { index in

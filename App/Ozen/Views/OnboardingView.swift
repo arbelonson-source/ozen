@@ -84,8 +84,8 @@ struct OnboardingView: View {
         .safeAreaInset(edge: .top, spacing: 0) { navigation }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             footer
-                .frame(maxWidth: 576)
-                .padding(.horizontal, 22)
+                .frame(maxWidth: 580)
+                .padding(.horizontal, 20)
                 .padding(.top, vertical == .compact ? 4 : 10)
                 .padding(.bottom, 10)
                 .frame(maxWidth: .infinity)
@@ -140,7 +140,7 @@ struct OnboardingView: View {
     private func pageView(for step: Step) -> some View {
         switch step {
         case .welcome: welcomePage
-        case .size: OnboardingSize(viewModel: viewModel).frame(maxWidth: 620)
+        case .size: OnboardingSize(viewModel: viewModel, question: title(of: .size)).frame(maxWidth: 620)
         case .language: languagePage
         case .engine: enginePage
         case .model: modelPage
@@ -152,8 +152,8 @@ struct OnboardingView: View {
 
     private func title(of step: Step) -> String {
         switch step {
-        case .welcome: return tr("אוזן", "Ozen")
-        case .size: return tr("גודל טקסט", "Text size")
+        case .welcome: return tr("רואים כל מילה", "See every word")
+        case .size: return tr("באיזה גודל נוח לקרוא?", "Which size is comfortable to read?")
         case .language: return tr("באיזו שפה מדברים סביבכם?", "Which language do people around you speak?")
         case .engine: return tr("הכנה חד־פעמית", "One-time setup")
         case .model: return tr("בחירת מודל הדיבור", "Choose the speech model")
@@ -182,7 +182,7 @@ struct OnboardingView: View {
             }
             .accessibilityIdentifier("onboardingDetailDone")
             .buttonStyle(OnboardingPrimary())
-            .padding(22)
+            .padding(20)
         }
         .foregroundStyle(OzenPalette.ink)
         .tint(OzenPalette.teal)
@@ -230,7 +230,7 @@ struct OnboardingView: View {
 
     private var intro: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(tr("כתוביות אוזן", "Ozen captions"))
+            Text(title(of: .welcome))
                 .font(.system(size: headline, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
             Text(tr("מה שאומרים לידכם מופיע על המסך באותיות גדולות, תוך כדי הדיבור.", "What’s said near you appears on the screen, in large letters, as it’s spoken."))
@@ -243,8 +243,8 @@ struct OnboardingView: View {
                 .padding(.top, 4)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: 568, alignment: .leading)
-        .padding(.horizontal, 26)
+        .frame(maxWidth: 580, alignment: .leading)
+        .padding(.horizontal, 20)
     }
 
     @ViewBuilder private var privacy: some View {
@@ -257,7 +257,7 @@ struct OnboardingView: View {
 
     private var howItWorksPage: some View {
         OnboardingPage(title: tr("איך זה עובד", "How it works")) {
-            Text(title(of: .welcome)).font(.title2.bold())
+            Text(tr("אוזן", "Ozen")).font(.title2.bold())
             Text(tr("כתוביות בזמן אמת לכל שיחה.", "Live captions for conversation."))
             OnboardingRow(symbol: "mic.fill", text: tr("מניחים את הטלפון על השולחן, והכתוביות מופיעות מעצמן.", "Set the phone on the table, and the captions run on their own."))
             OnboardingRow(symbol: "person.2.fill", text: tr("האפליקציה מבדילה בין דוברים ויכולה ללמוד את השמות שלהם.", "The app tells speakers apart and can learn their names."))
@@ -409,10 +409,22 @@ struct OnboardingView: View {
 
     private var microphonePage: some View {
         walkthroughPage(.microphone, reveal: permissionAnswers.map(OnboardingReveal.permission)) {
-            Text(tr("כדי להציג כתוביות לשיחה, אוזן צריכה להאזין דרך המיקרופון.", "To caption the conversation, Ozen needs to listen through the microphone."))
-            if !viewModel.settings.audioLeavesPhone {
-                Text(tr("הקול לא יוצא מהטלפון, ולא נשמר אלא אם מסמנים בעיה.", "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem."))
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: "mic.fill")
+                    .font(.title3)
+                    .foregroundStyle(OzenPalette.teal)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(tr("כדי להציג כתוביות לשיחה, אוזן צריכה להאזין דרך המיקרופון.", "To caption the conversation, Ozen needs to listen through the microphone."))
+                    if !viewModel.settings.audioLeavesPhone {
+                        Text(tr("הקול לא יוצא מהטלפון, ולא נשמר אלא אם מסמנים בעיה.", "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem."))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(18)
+            .background(OzenPalette.card, in: .rect(cornerRadius: 22, style: .continuous))
             switch microphone {
             case .granted:
                 Label(tr("המיקרופון מאושר", "Microphone approved"), systemImage: "checkmark.circle.fill")
@@ -905,7 +917,6 @@ private struct OnboardingPage<Content: View>: View {
                 .font(.system(size: heading, weight: .bold))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 6)
                 .padding(.top, compact ? 10 : 22)
             content
                 .font(.system(size: bodySize))
@@ -913,7 +924,7 @@ private struct OnboardingPage<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: 580)
-        .padding(.horizontal, compact ? 16 : 20)
+        .padding(.horizontal, 20)
         .padding(.bottom, 16)
     }
 }

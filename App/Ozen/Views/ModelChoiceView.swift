@@ -44,7 +44,7 @@ struct ModelChoiceView: View {
     private func row(for option: WhisperModelOption) -> some View {
         let isSelected = option.variant == settings.whisperModelVariant
         let offLimits = WhisperModelCatalog.isOffLimits(option, for: settings.spokenLanguage, isSelected: isSelected)
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         return Button {
             onPick(option.variant)
         } label: {
@@ -58,8 +58,8 @@ struct ModelChoiceView: View {
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
-            .background(Color(.secondarySystemBackground), in: shape)
-            .overlay(shape.strokeBorder(isSelected ? OzenPalette.teal : .clear, lineWidth: 2))
+            .foregroundStyle(OzenPalette.ink)
+            .background(OzenPalette.card, in: shape)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -117,6 +117,7 @@ struct ModelRowHeading: View {
         }
         if let check = settings.deviceModelCheck {
             FitLabel(fit: DeviceModelAdvisor.fit(of: option, on: check))
+                .labelStyle(.titleAndIcon)
         }
     }
 
@@ -124,7 +125,7 @@ struct ModelRowHeading: View {
         Image(systemName: selected ? "checkmark.circle.fill" : isEnabled ? "circle" : "lock.fill")
             .font(.title2)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .foregroundStyle(selected ? OzenPalette.teal : Color.secondary)
+            .foregroundStyle(selected ? OzenPalette.teal : OzenPalette.soft)
             .contentTransition(reduceMotion || !selected ? .identity : .symbolEffect(.replace))
             .animation(reduceMotion || !selected ? nil : .easeOut(duration: 0.16), value: selected)
             .accessibilityHidden(true)
@@ -135,7 +136,7 @@ struct ModelRowHeading: View {
     }
 
     private var size: some View {
-        Text(option.sizeLabel).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+        Text(option.sizeLabel).font(.subheadline).monospacedDigit().foregroundStyle(OzenPalette.soft)
     }
 }
 
@@ -157,7 +158,7 @@ struct ModelRowNotes: View {
                           let note = PhoneModelLanguage.note(for: option.variant, language: language) {
                     Text(note).fontWeight(.medium)
                 }
-                Text(option.localizedNote).foregroundStyle(.secondary)
+                Text(option.localizedNote).foregroundStyle(OzenPalette.soft)
             }
         }
         .font(.subheadline)
@@ -172,9 +173,7 @@ struct RecommendedBadge: View {
     var body: some View {
         Text(label)
             .font(.footnote.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(OzenPalette.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .foregroundStyle(OzenPalette.teal)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -219,9 +218,9 @@ struct FitLabel: View {
 
     private var color: Color {
         switch fit {
-        case .keepsUp: return .green
+        case .keepsUp: return OzenPalette.teal
         case .aLittleBehind: return .orange
-        case .tooSlow: return .red
+        case .tooSlow: return .orange
         }
     }
 }
