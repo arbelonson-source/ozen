@@ -98,12 +98,12 @@ internal fun CallFrame(captions: CaptionSession, look: CaptionTheme, background:
     val window = LocalWindowInfo.current
     val keyboard = WindowInsets.ime
     val low by remember(window, keyboard, density) { derivedStateOf { callRoomIsLow(with(density) { (window.containerSize.height - keyboard.getBottom(density)).toDp() }) } }
-    val allowed = microphoneAllowed(captions.microphoneGranted)
+    val notAllowed by captions.microphoneIsNotAllowed.collectAsStateWithLifecycle()
     val askForMicrophone = rememberMicrophoneAsk()
-    var wasAllowed by remember { mutableStateOf(allowed) }
-    LaunchedEffect(allowed) {
-        if (allowed && !wasAllowed) captions.microphoneCameInCall()
-        wasAllowed = allowed
+    var wasNotAllowed by remember { mutableStateOf(notAllowed) }
+    LaunchedEffect(notAllowed) {
+        if (wasNotAllowed && !notAllowed) captions.microphoneCameInCall()
+        wasNotAllowed = notAllowed
     }
     CallLayout(if (whole) CallScreen.None else screen, background, pulses, card = { shown ->
         CallCardText(low && shown !is CallScreen.Ringing) { when (shown) {
@@ -114,7 +114,7 @@ internal fun CallFrame(captions: CaptionSession, look: CaptionTheme, background:
             )
             is CallScreen.Talking -> CallBar(
                 shown.call, shown.since, muted, microphoneOn, callerUnheard, roomIsSilent, nobodySpeaks, endsSoon, aloud,
-                calls::setMuted, calls::setAloud, onHangUp = { calls.hangUp(shown.call.id) }, low = low, onAllowMicrophone = askForMicrophone.takeUnless { allowed },
+                calls::setMuted, calls::setAloud, onHangUp = { calls.hangUp(shown.call.id) }, low = low, onAllowMicrophone = askForMicrophone.takeIf { notAllowed },
             )
             is CallScreen.Over -> CallOverCard(
                 shown,

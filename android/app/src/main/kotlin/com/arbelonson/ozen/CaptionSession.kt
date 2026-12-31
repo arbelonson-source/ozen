@@ -935,6 +935,9 @@ class CaptionSession(
     /** During a call the microphone sends only silence, so an alarm in the room would go unnoticed. */
     internal val roomIsSilent: StateFlow<Boolean> get() = callCaptions.roomIsSilent
 
+    /** Why [roomIsSilent]: nobody allowed Ozen the microphone, which can be put right during the call. */
+    internal val microphoneIsNotAllowed: StateFlow<Boolean> get() = callCaptions.microphoneIsNotAllowed
+
     internal val linkChange = LinkChange(this.callLine, scope)
 
     /** When each line's first and latest words came: what follows without a pause is one paragraph on the simple call screen. */
@@ -942,7 +945,7 @@ class CaptionSession(
 
     /** Allowed in the middle of a call: the service that went without the microphone takes it on. */
     fun microphoneCameInCall() {
-        if (calls.screen.value.inCall) ListeningService.startForCall(context)
+        if (calls.screen.value.inCall && microphoneGranted()) ListeningService.startForCall(context)
     }
 
     internal var otherCallHere: () -> Boolean = { context.getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL }
