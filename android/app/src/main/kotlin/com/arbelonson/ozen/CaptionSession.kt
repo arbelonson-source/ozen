@@ -2350,7 +2350,12 @@ class CaptionSession(
         val now = System.currentTimeMillis() / 1_000.0
         val utcOffsetSeconds = TimeZone.getDefault().getOffset((now * 1_000).toLong()) / 1_000
         awayAlerts.forSound(alert, appIsActive, settings.current.value, now, utcOffsetSeconds)?.let { content ->
-            notifier.deliver(content).buzz?.let { pipeline.ignoreSounds(it) }
+            val delivery = notifier.deliver(content)
+            if (delivery.posted && alert.event.importance == SoundEvent.Importance.Critical && Buzz.emergencyIsStill(context)) {
+                guardedBuzz(SoundEvent.Importance.Critical, AlertVibration.pattern(SoundEvent.Importance.Critical), SoundEvent.Importance.Critical)
+            } else {
+                delivery.buzz?.let { pipeline.ignoreSounds(it) }
+            }
         }
         // The camera light follows Ozen's own choices, not the phone's
         // notification switches: turning notifications off must not
