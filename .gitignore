@@ -2,6 +2,7 @@
 .swiftpm/
 DerivedData/
 *.xcodeproj
+App/Ozen/Ozen.entitlements
 xcuserdata/
 .DS_Store
 __pycache__/

@@ -8,8 +8,23 @@ packages:
   OzenKit:
     path: .
 
+targetTemplates:
+  # What calls need at Apple. A template, because XcodeGen writes the file
+  # new each time: it joins these with entitlements a target names itself,
+  # and a file kept in the repository would lose its own.
+  Calls:
+    entitlements:
+      path: App/Ozen/Ozen.entitlements
+      properties:
+        # Both have to be turned on for the App ID, in a profile made after
+        # that. A push wakes Ozen for a call.
+        aps-environment: $(OZEN_PUSH_ENVIRONMENT)
+        # The words of a call answered with Do Not Disturb on come up too.
+        com.apple.developer.usernotifications.time-sensitive: true
+
 targets:
   Ozen:
+    templates: [Calls]
     type: application
     platform: iOS
     sources:
@@ -103,9 +118,6 @@ targets:
         # Empty except in testflight.yml, which names the App Store
         # profile for each target; one command-line setting can't.
         PROVISIONING_PROFILE_SPECIFIER: "$(OZEN_APP_PROFILE)"
-        # Needs Push Notifications turned on for the App ID, and a profile
-        # made after that.
-        CODE_SIGN_ENTITLEMENTS: App/Ozen/Ozen.entitlements
         OZEN_PUSH_ENVIRONMENT: development
       configs:
         Release:

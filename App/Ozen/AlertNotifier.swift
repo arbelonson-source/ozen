@@ -201,8 +201,10 @@ nonisolated final class AlertNotifier: Sendable {
         body.sound = content.isQuiet ? nil : .default
         body.interruptionLevel = content.isQuiet ? .passive : .active
         body.relevanceScore = content.isUrgent ? 1 : 0.5
-        // Also without a sound: iOS shows it again in its new words.
-        if content.comesUp { body.interruptionLevel = .active }
+        // Also without a sound: iOS shows it again in its new words. And also
+        // with Do Not Disturb on, for a caller who was let through. Without
+        // the entitlement iOS accepts it all the same, but it has to wait.
+        if content.comesUp { body.interruptionLevel = .timeSensitive }
         return body
     }
 

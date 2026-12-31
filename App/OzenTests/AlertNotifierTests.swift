@@ -95,7 +95,7 @@ struct AlertNotifierTests {
         notifier.post(words.quietly())
         #expect(await waitFor { service.added.count == 1 })
         let shown = try #require(service.added.first?.content)
-        #expect(shown.body == "Hi, it's Dana." && shown.sound == nil && shown.interruptionLevel == .active)
+        #expect(shown.body == "Hi, it's Dana." && shown.sound == nil && shown.interruptionLevel == .timeSensitive)
         #expect(service.added.first?.trigger == nil, "now, not later")
         #expect(service.log == ["add \(words.identifier)"], "and without asking first what is there")
 
