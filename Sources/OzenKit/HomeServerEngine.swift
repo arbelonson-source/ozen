@@ -361,7 +361,11 @@ public actor HomeServerEngine: TranscriptionEngine {
                 } else if pongLost {
                     verified = nil
                     continuation.finish(throwing: EngineUnavailability.homeServerUnreachable("no answer to a ping for \(Int(pongSeconds)) s"))
-                } else if Task.isCancelled || endSent {
+                } else if Task.isCancelled || (endSent && ((error as? SocketClosed)?.code == 1_000 || (shown.isEmpty && speechSinceReply == 0))) {
+                    // After the end the computer answers what is left and
+                    // closes with 1000. A connection that breaks while an
+                    // answer is still owed lost the last words: someone else
+                    // has to recognize them.
                     continuation.finish()
                 } else {
                     // Checked again for real next time: the pipeline asks

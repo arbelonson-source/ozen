@@ -52,16 +52,32 @@ final class ClosesAtSilence: TranscriptionEngine, @unchecked Sendable {
     let kind: TranscriptionEngineKind
     let afterTheEnd: AfterTheEnd
     let loading: PrepareGate?
+    let loadingShows: EnginePreparationProgress.Stage
+    /// Its model isn't on the phone.
+    let isMissing: Bool
+    /// Holds the first look at the sound it was given.
+    let reading: PrepareGate?
     /// Holds what the end of the sound brings: the last pass takes a while.
     let lastPass: PrepareGate?
     private let lock = NSLock()
     private var heard: [Float] = []
     private var ends = 0
+    private var report: (@Sendable (EnginePreparationProgress) -> Void)?
 
-    init(_ kind: TranscriptionEngineKind = .whisperKit, afterTheEnd: AfterTheEnd = .finishes, loading: PrepareGate? = nil, lastPass: PrepareGate? = nil) {
+    /// How far the loading is, as a download says again and again.
+    func showsAgain() { lock.withLock { report }?(EnginePreparationProgress(stage: loadingShows)) }
+
+    init(
+        _ kind: TranscriptionEngineKind = .whisperKit, afterTheEnd: AfterTheEnd = .finishes,
+        loading: PrepareGate? = nil, loadingShows: EnginePreparationProgress.Stage = .loadingModel,
+        isMissing: Bool = false, reading: PrepareGate? = nil, lastPass: PrepareGate? = nil
+    ) {
         self.kind = kind
         self.afterTheEnd = afterTheEnd
         self.loading = loading
+        self.loadingShows = loadingShows
+        self.isMissing = isMissing
+        self.reading = reading
         self.lastPass = lastPass
     }
 
@@ -70,7 +86,10 @@ final class ClosesAtSilence: TranscriptionEngine, @unchecked Sendable {
     var toldTheEnd: Int { lock.withLock { ends } }
 
     func setVocabulary(_ terms: [String]) async {}
+    func pendingDownloadMegabytes() async -> Int? { isMissing ? 500 : nil }
     func prepare(languageCode: String, progress: @escaping @Sendable (EnginePreparationProgress) -> Void) async -> EngineAvailability {
+        lock.withLock { report = progress }
+        showsAgain()
         await loading?.wait()
         return .available
     }
@@ -89,6 +108,7 @@ final class ClosesAtSilence: TranscriptionEngine, @unchecked Sendable {
                         }
                     }
                 }
+                await self.reading?.wait()
                 for await chunk in audio {
                     self.lock.withLock { self.heard += chunk }
                     write(line.hear(chunk))
@@ -110,12 +130,19 @@ final class ClosesAtSilence: TranscriptionEngine, @unchecked Sendable {
 /// told `end`, and then closes. A connection that is just gone finishes
 /// nothing.
 final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
+    /// What becomes of the connection once it is told `end`.
+    enum AtTheEnd: CaseIterable, Sendable { case answers, breaks, goesAway }
+
+    private let atTheEnd: AtTheEnd
     private let lock = NSLock()
     private var opened: [Socket] = []
     private var isGone = false
+    private var hasBeenGone = false
+
+    init(atTheEnd: AtTheEnd = .answers) { self.atTheEnd = atTheEnd }
 
     func open(_ url: URL) async throws -> any HomeServerSocket {
-        let socket = Socket()
+        let socket = Socket(atTheEnd: lock.withLock { hasBeenGone } ? .answers : atTheEnd) { [weak self] in self?.isGoneNow() }
         let isGone = lock.withLock {
             opened.append(socket)
             return self.isGone
@@ -123,6 +150,15 @@ final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
         if isGone { throw Socket.Closed() }
         return socket
     }
+
+    private func isGoneNow() {
+        lock.withLock {
+            isGone = true
+            hasBeenGone = true
+        }
+    }
+
+    func comesBack() { lock.withLock { isGone = false } }
 
     /// The Wi-Fi drops: every connection is gone, and none can be made.
     func vanish() async {
@@ -140,12 +176,28 @@ final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
         private var queue: [String] = []
         private var reader: CheckedContinuation<String, any Error>?
         private var isClosed = false
+        private var closing: any Error = Closed()
+        private let atTheEnd: AtTheEnd
+        private let gone: @Sendable () -> Void
+
+        init(atTheEnd: AtTheEnd, gone: @escaping @Sendable () -> Void) {
+            self.atTheEnd = atTheEnd
+            self.gone = gone
+        }
 
         func send(text: String) async throws {
             if isClosed { throw Closed() }
             if text.contains(#""type":"hello""#) { say(#"{"type":"ready","model":"ivrit","version":1}"#) }
             if text == HomeServer.end {
-                write(line.end())
+                switch atTheEnd {
+                case .answers:
+                    write(line.end())
+                    closing = SocketClosed(code: 1_000, reason: "")
+                case .breaks: gone()
+                case .goesAway:
+                    gone()
+                    closing = SocketClosed(code: 1_001, reason: "going away")
+                }
                 await close()
             }
         }
@@ -174,7 +226,7 @@ final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
 
         func receive() async throws -> String {
             if !queue.isEmpty { return queue.removeFirst() }
-            if isClosed { throw Closed() }
+            if isClosed { throw closing }
             return try await withCheckedThrowingContinuation { reader = $0 }
         }
 
@@ -182,7 +234,7 @@ final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
 
         func close() async {
             isClosed = true
-            reader?.resume(throwing: Closed())
+            reader?.resume(throwing: closing)
             reader = nil
         }
     }

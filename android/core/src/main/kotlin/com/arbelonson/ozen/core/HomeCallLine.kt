@@ -63,6 +63,11 @@ class HomeCallLine(
     private var clock: Job? = null
     private var connection: Connection? = null
     private var connectedTo: CallComputer? = null
+
+    // The settings name another computer or code than this connection's,
+    // which stays for the call going on. What it still says about its link
+    // and its calls isn't about the one in the settings.
+    private var isOutdated = false
     private var reconnectAfterCall = false
     private var failures = 0
     private var device: Pair<String?, Boolean>? = null
@@ -97,11 +102,13 @@ class HomeCallLine(
                 scope.launch {
                     val wanted = computer()
                     val current = connectedTo
-                    if (run !== mine || current == null || wanted == current) return@launch
+                    if (run !== mine || current == null) return@launch
+                    isOutdated = wanted?.address != current.address || wanted.pairingCode != current.pairingCode
+                    if (wanted == current) return@launch
                     // What another computer said about its link and its calls
                     // is gone now, not once this one answers: a computer from
                     // before `call_status` never says anything about them.
-                    if (wanted?.address != current.address || wanted.pairingCode != current.pairingCode) dropLink()
+                    if (isOutdated) dropLink()
                     if (phase.value.isBusy) reconnectAfterCall = true else start()
                 }
             }
@@ -226,6 +233,7 @@ class HomeCallLine(
         if (run !== mine) return null
         val url = computer?.takeIf { it.pairingCode.isNotEmpty() }?.let { HomeServer.url(it.address) } ?: return CallLineProblem.NotSetUp
         connectedTo = computer
+        isOutdated = false
         var socket: HomeServerSocket? = null
         return try {
             socket = if (computer.certificatePin != null) connector.openPinned(url, computer.certificatePin) else connector.open(url)
@@ -290,8 +298,8 @@ class HomeCallLine(
                 }
                 is SocketFrame.Text -> {
                     val message = CallMessage.parse(frame.text) ?: continue
-                    if (message is CallMessage.Link) use(message.path, computer)
-                    if (message is CallMessage.Reach) reach.value = message.reach
+                    if (message is CallMessage.Link && !isOutdated) use(message.path, computer)
+                    if (message is CallMessage.Reach && !isOutdated) reach.value = message.reach
                     val rings = message !is CallMessage.Ringing || mayRing(message.call)
                     changeAnswering { received(message, rings, now()) }
                 }

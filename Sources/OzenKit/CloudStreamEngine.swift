@@ -310,7 +310,9 @@ public actor CloudStreamEngine<Service: CloudStreamService>: TranscriptionEngine
                     invalidateApproval()
                     throw CloudSpeechError.timedOut
                 }
-                if liveness.endedCleanly {
+                // Closed by the service, or no line open. A connection that
+                // breaks before the last answer lost it.
+                if liveness.endedCleanly, (error as? SocketClosed)?.code == 1_000 || !lines.isOpen {
                     lines.finish(at: Date().timeIntervalSince1970).forEach { continuation.yield($0) }
                     return
                 }

@@ -221,7 +221,7 @@ public final class CallCaptions {
         while let turn = turns.first {
             begin(turn)
             for await _ in turn.whileItGoesOn {}
-            await pipeline.waitForLastWords(of: turn.sound, writtenBefore: turn.writtenBefore) { turn.isStarting } isWanted: { !turn.isUnwanted }
+            await pipeline.waitForLastWords(of: turn.sound, writtenBefore: turn.writtenBefore) { turn.isStarting } isWanted: { !turn.isUnwanted } isNextWaiting: { turns.count > 1 }
             turns.removeFirst()
             if turn.isUnwanted {
                 before = nil
