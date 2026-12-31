@@ -1,0 +1,29 @@
+import asyncio
+import time
+
+
+class LineCheck:
+    def __init__(self, line, push):
+        self.line = line
+        self.push = push
+        self.status = {"line": False, "push": False, "message": "Checking calls.", "checked": None}
+
+    async def check(self):
+        problem = await self.push.check()
+        line = self.line
+        signed_in = bool(line and line.sip and not line.sip.is_closing()
+                         and line.valid_until > asyncio.get_running_loop().time())
+        messages = []
+        if not signed_in:
+            messages.append("The home computer is not signed in to the phone line.")
+        if problem:
+            messages.append(problem)
+        self.status = {"line": signed_in, "push": not problem,
+                       "message": " ".join(messages) or "The line is signed in and Apple is reachable.",
+                       "checked": int(time.time())}
+        return self.status
+
+    async def run(self):
+        while True:
+            await self.check()
+            await asyncio.sleep(180)
