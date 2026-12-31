@@ -17,8 +17,10 @@ def launcher_options(path):
         words = list(lexer)
         args = words[3:] if words[:1] == ["exec"] else words[2:]
         if windows:
-            if args[:2] == ["--final-model", "ivrit-ai/whisper-large-v3-ct2"]:
-                args = args[2:]
+            pairs = list(zip(args, args[1:]))
+            if ("--final-model", "ivrit-ai/whisper-large-v3-ct2") in pairs:
+                i = pairs.index(("--final-model", "ivrit-ai/whisper-large-v3-ct2"))
+                del args[i:i + 2]
             if ">>" in args:
                 i = args.index(">>")
                 del args[i:i + 3]

@@ -85,6 +85,18 @@ class SetupOptions(unittest.TestCase):
                 start_options.migrate(launcher)
                 self.assertEqual((Path(folder) / "options.txt").read_text(), "")
 
+    def test_an_option_added_before_the_installer_default_is_kept_alone(self):
+        for line in [
+            r'"C:\ozen\python.exe" "C:\ozen\ozen_server.py" --host 127.0.0.1 --final-model ivrit-ai/whisper-large-v3-ct2 '
+            r'--log-file "C:\ozen\server.log" >> "C:\ozen\server.err" 2>&1',
+            r'python ozen_server.py --final-model ivrit-ai/whisper-large-v3-ct2 --host 127.0.0.1 >> server.log 2>&1',
+        ]:
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+                Path("run.cmd").write_text(line)
+                start_options.migrate(Path("run.cmd"))
+                options = S.parse_args(["@options.txt"])
+                self.assertEqual((options.host, options.final_model), ("127.0.0.1", S.parse_args([]).final_model))
+
     def test_service_percent_is_literal_after_migration(self):
         with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
             unit = Path("ozen-server.service")
