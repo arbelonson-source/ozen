@@ -79,7 +79,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     private var devices: Map<String, AudioDeviceInfo> = emptyMap()
     private var deviceIds: List<Pair<Int, AudioInputDescriptor>> = emptyList()
     private var listening = false
-    private val phoneSound = PhoneSoundListening()
+    internal val phoneSound = PhoneSoundListening()
     @Volatile
     private var projection: MediaProjection? = null
 
@@ -126,18 +126,35 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         }
     }
 
+    /**
+     * What the recorder says of its own clock: a frame, and when it was
+     * recorded. Null on a phone that doesn't tell; a seam for tests.
+     */
+    internal var recorderClock: (AudioRecord) -> Pair<Long, Long>? = { record ->
+        val stamp = AudioTimestamp()
+        val told = record.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS
+        if (told) stamp.framePosition to stamp.nanoTime else null
+    }
+
     // [sharing] is the screen sharing a phone-sound recording hears through; null for a microphone.
     private class Source(val record: AudioRecord, val sharing: MediaProjection?) {
         val playback: Boolean get() = sharing != null
-        private val stamp = AudioTimestamp()
-        private var framesRead = 0L
+        private val time = RecordedTime(RATE, record.bufferSizeInFrames + RATE / 2)
 
-        /** When the first of the [count] samples just read was recorded. */
-        fun began(count: Int): Long {
-            val told = record.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS
-            val at = if (told) stamp.framePosition to stamp.nanoTime else null
-            return RecordedTime.began(System.nanoTime(), count, framesRead, RATE, at, record.bufferSizeInFrames).also { framesRead += count }
-        }
+        /** Just before each read. */
+        fun reading() = time.reading(System.nanoTime())
+
+        /**
+         * When the first of the [count] samples just read was recorded, or a
+         * moment before that; null while nothing proves one. It decides
+         * whether something was said before an unmute, so it is never a
+         * guess. Without the recorder's own [clock] one thing is still sure,
+         * however long this thread slept: a sample further on than all the
+         * recorder can hold was recorded after the read began. Half a second
+         * is added for what the system holds itself. On such a phone the
+         * caller hears the person about a second after an unmute.
+         */
+        fun began(count: Int, clock: Pair<Long, Long>?): Long? = time.began(System.nanoTime(), count, clock)
     }
 
     // A blocked read may outlive the bounded join. Its worker must never
@@ -192,8 +209,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     }
 
     internal fun silencedChanged(now: Boolean) {
-        if (!phoneSound.heedsMicrophoneSilence) return
-        if (now == silenced) return
+        if (now == silenced || !phoneSound.takes(now)) return
         silenced = now
         if (!now) silencedByMode = false
         onInterruption?.invoke(now)
@@ -251,14 +267,17 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
                 version = { sourceVersion },
                 serves = { it.sharing === wantedSharing() },
                 open = { openSource() },
-                read = { input, buffer -> readChunk(input.record, buffer) },
+                read = { input, buffer ->
+                    input.reading()
+                    readChunk(input.record, buffer)
+                },
                 retire = { retire(it.record) },
                 adopted = {
                     source = it
                     if (running) main.post { routingChanged() }
                 },
                 heard = { from, buffer, read ->
-                    val began = from.began(read)
+                    val began = from.began(read, recorderClock(from.record))
                     if (running) {
                         val chunk = FloatArray(read) { buffer[it] / 32768f }
                         inputLevel = EnergyVoiceDetector.meterLevel(EnergyVoiceDetector.rms(chunk))

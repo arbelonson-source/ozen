@@ -1821,6 +1821,12 @@ class CaptionPipeline(
     /** Said in a call, by the caller: it stays out of whatever is sent or kept beside the conversation itself. */
     fun isOfCall(segment: TranscriptSegment): Boolean = caller(segment.id, callLines, callNow) != null
 
+    /** Those among the last [count] lines that were said in the call going on. Nothing of an earlier caller. */
+    internal fun newestLinesOfThisCall(count: Int): List<TranscriptSegment> {
+        val call = callNow ?: return emptyList()
+        return segments.takeLast(count).filter { it.id !in call.earlier }
+    }
+
     val segmentsOutsideCalls: List<TranscriptSegment> get() = segments.filterNot(::isOfCall)
 
     /** The microphone is dead while captions hear a caller and go on; see [CallAudioSwitch]. */

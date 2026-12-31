@@ -226,7 +226,7 @@ public final class CallCaptions {
     /// on. Only what is on this phone's screen: a line held back for a
     /// hidden voice never gets here.
     private func follow(_ call: IncomingCall) {
-        pipeline.callBegan(label: call.name.isEmpty ? "" : speaker(call))
+        pipeline.callBegan(label: call.source == .link && !call.name.isEmpty ? speaker(call) : "")
         following?.cancel()
         following = nil
         guard call.source == .link else { return }
@@ -235,7 +235,7 @@ public final class CallCaptions {
             while !Task.isCancelled {
                 guard let self else { return }
                 if settings().calls.showsCallerWhatWasHeard {
-                    let heard = pipeline.segments.suffix(Self.heardLines).filter(pipeline.isOfCall).map(\.text).joined(separator: " ")
+                    let heard = pipeline.newestLinesOfThisCall(Self.heardLines).map(\.text).joined(separator: " ")
                     if heard != told {
                         told = heard
                         line.heard(heard)
