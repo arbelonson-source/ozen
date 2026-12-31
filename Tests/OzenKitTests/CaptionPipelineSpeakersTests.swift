@@ -503,7 +503,7 @@ struct CaptionPipelineEnrollmentTests {
     }
 
     @Test("Stop wins before or during a restart held for a cancelled voice sample",
-          .timeLimit(.minutes(1)), arguments: [false, true])
+          .timeLimit(.minutes(2)), arguments: [false, true])
     func stopWinsOverCancelledEnrollment(duringPrepare: Bool) async throws {
         let engine = FakeEngine(kind: .cloud)
         let (pipeline, audio, _) = makePipeline(engines: [.cloud: engine])

@@ -253,12 +253,10 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         return true
     }
 
-    override suspend fun requestPermission(): AudioPermission =
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            AudioPermission.Granted
-        } else {
-            AudioPermission.Denied
-        }
+    override val isAllowed: Boolean
+        get() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    override suspend fun requestPermission(): AudioPermission = if (isAllowed) AudioPermission.Granted else AudioPermission.Denied
 
     override suspend fun prepareSession(preferredInputUID: String?) {
         this.preferredInputUID = preferredInputUID?.takeUnless(PhoneSound::isPhoneSound)
