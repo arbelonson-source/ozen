@@ -572,8 +572,21 @@ public final class CaptionPipeline {
     /// capture delivered means talk may be waiting unheard.
     private var voiceChunksRead = 0
     private var finalsHandled = 0
-    @ObservationIgnored private var firstUtterance: UUID?
-    @ObservationIgnored private var excludedPreview: UUID?
+    @ObservationIgnored private var excludedPreviews: Set<UUID> = []
+    /// Guests' lines closed because the reader's words are about to join
+    /// them, by the recognizer's own ID.
+    @ObservationIgnored private var endedLines: Set<UUID> = []
+    @ObservationIgnored private var earlierReader: EarlierReader?
+    /// Hiding was switched off after the reader spoke. What a recognizer
+    /// without timing returns next can still be their words.
+    private struct EarlierReader {
+        let editedAt: Int
+        /// Stretches of their speech that have not come back as a line yet.
+        var lines: Int
+        /// No other line was unfinished, so the next one is theirs even if a
+        /// guest has started talking. After that, only until someone does.
+        var isNext: Bool
+    }
     private var silencePhraseGuard = SilencePhraseGuard()
     /// The speaker of the most recent window that held speech while no line
     /// was open. A short reply ("ken" — "yes") is often over before its
@@ -1175,8 +1188,9 @@ public final class CaptionPipeline {
         }
         lastCloudNetworkReturn = nil
         finalsHandled = 0
-        firstUtterance = nil
-        excludedPreview = nil
+        excludedPreviews.removeAll()
+        endedLines.removeAll()
+        earlierReader = nil
         // Clear can replace the unopened microphone buffers during either
         // engine call above, even when no new samples have arrived.
         earlyCaptureRun = nil
@@ -1236,12 +1250,13 @@ public final class CaptionPipeline {
                     self.confirmConnection(run: run)
                     // The home server estimates word timing for voice
                     // filtering only. Keep its usual untimed path otherwise.
-                    if self.activeSettings?.engine == .homeServer && !self.voiceGate.isEnabled && !self.excludesReader(token) {
+                    let excluded = self.excludesReader(token)
+                    if self.activeSettings?.engine == .homeServer && !self.voiceGate.isEnabled && !excluded {
                         token.speechStartSample = nil
                         token.speechEndSample = nil
                     }
                     if let crossing, crossing.beginsAfterGrace(token.speechStartSample) { self.endReplayOverlap(run: run) }
-                    self.handle(token: token)
+                    self.handle(token: token, excluded: excluded)
                     if token.isFinal { self.finalsHandled += 1 }
                     if let crossing, crossing.tokenHandled() { self.endReplayOverlap(run: run) }
                 }
@@ -1362,7 +1377,9 @@ public final class CaptionPipeline {
         starterCover = false
         recentAudio.clear()
         excludedReaderAudio.removeAll()
-        excludedPreview = nil
+        excludedPreviews.removeAll()
+        endedLines.removeAll()
+        earlierReader = nil
         discardReplay()
         homeServerRecheck?.cancel()
         homeServerRecheck = nil
@@ -2864,6 +2881,15 @@ public final class CaptionPipeline {
         retryAfterTranscription?.settings?.speakerProfiles = profiles
         let previousGate = voiceGate
         let wasEnabled = previousGate.isEnabled
+        let changing = stabilizer.stillChangingIDs
+        let openLine = stabilizer.segments.last { changing.contains($0.id) }?.id
+        let openStart = openLine.flatMap { id in (voiceChecks.last { $0.id == id } ?? possibleReadbacks[id])?.start }
+        let unclaimed = min(nextVoiceStart, openStart ?? nextVoiceStart)
+        // An unclear window says nothing about who spoke last.
+        let lastVoice = voiceSamples.last {
+            previousGate.isGuest($0.embedding) || previousGate.isReader($0.embedding, unnamedScore: $0.unnamedScore, at: $0.speech.start)
+        }
+        let readerSpokeLast = lastVoice.map { !previousGate.isGuest($0.embedding) } ?? false
         configureVoiceGate(profiles)
         if wasEnabled && (changed || !voiceGate.isEnabled) {
             reconsiderReadbacks(using: previousGate)
@@ -2874,7 +2900,6 @@ public final class CaptionPipeline {
             // Keep its public prefix, but gate every word still to come.
             let boundary = liveSamples
             if !wasEnabled { nextVoiceStart = boundary }
-            let changing = stabilizer.stillChangingIDs
             for line in segments where changing.contains(line.id) && !withheldLines.contains(line.id) {
                 let start = shownThrough.removeValue(forKey: line.id) ?? boundary
                 withheldLines.insert(line.id)
@@ -2891,6 +2916,28 @@ public final class CaptionPipeline {
             matchedReaderAudio.removeAll()
             pruneReaderAudio()
             excludeReaderFromReplay()
+            let edited = recentAudio.totalAppended
+            let from = min(edited, max(replayFloor, sessionAudioStart + unclaimed))
+            let turns = speakers(in: from..<edited)
+            let lines: Int
+            if openLine == nil {
+                lines = turns.prefix { $0 == .reader }.count
+            } else if segments.contains(where: { $0.id == openLine }) {
+                lines = max(turns.reversed().prefix { $0 == .reader }.count, readerSpokeLast ? 1 : 0)
+            } else {
+                // The reader's own unfinished line is one of these.
+                lines = turns.contains(.someoneElse) ? 0 : turns.count - 1
+            }
+            earlierReader = lines > 0 ? EarlierReader(editedAt: edited, lines: lines, isNext: openLine == nil) : nil
+            // The reader's words can still join a guest's unfinished line. A
+            // recognizer with timing says later whether they did.
+            if readerSpokeLast {
+                for line in segments where changing.contains(line.id) &&
+                    (withheldLines.contains(line.id) || lineSpans[line.id] == nil) {
+                    endShownLine(line.id)
+                    endedLines.insert(splitRouteOwner[line.id] ?? line.id)
+                }
+            }
         }
         if !voiceGate.isEnabled && wasEnabled {
             replayVoices.removeAll()
@@ -3198,14 +3245,7 @@ public final class CaptionPipeline {
             let previous = check.wasVisible ? segments.last { $0.id == check.id } : nil
             let discarded = discardedThrough > 0 && span.start < discardedThrough
             guard !discarded, !interrupted, !repeated, answer == .show || answer == .unsure else {
-                if var prefix = previous, !prefix.isSettled {
-                    prefix.isCommitted = true
-                    prefix.isProvisionalCommit = false
-                    withheldLines.remove(check.id)
-                    noteFinished(prefix, previously: previous)
-                    upsert(prefix)
-                    withheldLines.insert(check.id)
-                }
+                if check.wasVisible { endShownLine(check.id) }
                 continue
             }
             withheldLines.remove(check.id)
@@ -3215,6 +3255,20 @@ public final class CaptionPipeline {
             upsert(line, isNew: !check.wasVisible)
             scanForKeywords(in: withHandFixes(line))
         }
+    }
+
+    /// Keep what a guest's line already shows and nothing it adds later.
+    private func endShownLine(_ id: UUID) {
+        if let shown = segments.last(where: { $0.id == id }), !shown.isSettled {
+            var prefix = shown
+            prefix.isCommitted = true
+            prefix.isProvisionalCommit = false
+            withheldLines.remove(id)
+            noteFinished(prefix, previously: shown)
+            upsert(prefix)
+        }
+        shownThrough[id] = nil
+        withheldLines.insert(id)
     }
 
     /// Commits segments the engine never marked final once they've been
@@ -3329,38 +3383,138 @@ public final class CaptionPipeline {
         stats.hasOpenLine = stabilizer.hasOpenLine
     }
 
-    // Late words can describe live audio or a replay. Without timestamps
-    // the whole possible interval must belong to the reader, including
-    // everything the microphone has heard since the edit.
+    /// Whether these are words a reader said before hiding was switched off
+    /// or their saved voice was deleted. They can come back long after.
     private func excludesReader(_ token: TranscriptToken) -> Bool {
+        let id = token.utteranceID
+        if endedLines.contains(id) { return true }
         // A guest can start before the decoder finishes the same private preview.
-        if token.utteranceID == excludedPreview && token.speechStartSample == nil { return true }
+        if excludedPreviews.contains(id) && token.speechStartSample == nil { return true }
         // A held preview still needs its final to finish the voice check.
-        guard !excludedReaderAudio.isEmpty, !voiceChecks.contains(where: { $0.id == token.utteranceID }) else { return false }
-        if token.speechStartSample == nil && token.speechEndSample == nil,
-           let firstUtterance, token.utteranceID != firstUtterance { return false }
+        guard !voiceChecks.contains(where: { $0.id == id }) else { return false }
+        if token.speechStartSample == nil && token.speechEndSample == nil { return isEarlierReaderLine(id) }
+        // From here on the timing decides, not the order of the lines.
+        earlierReader = nil
+        guard !excludedReaderAudio.isEmpty else { return false }
+        let live = sessionAudioStart - replayedSamples
         let start = token.speechStartSample ?? 0
-        let replay = start < replayedSamples
-        let origin = replay && !replayWindow.isEmpty ? replayOrigin : sessionAudioStart - replayedSamples
-        let latest = recentAudio.totalAppended - origin
-        let end = token.speechEndSample ?? latest
-        guard start >= 0, start < end, end <= (replay ? replayedSamples : latest) else { return false }
-        return excludedReaderAudio.contains(integersIn: (origin + start)..<(origin + end))
+        let latest = recentAudio.totalAppended - live
+        // Recognizers pad a line with some of the silence after it.
+        let end = min(token.speechEndSample ?? latest, latest)
+        guard start >= 0, start < end else { return false }
+        let isReplay = start < replayedSamples
+        var ranges = [(live + start)..<(live + end)]
+        if isReplay && !replayWindow.isEmpty {
+            let split = min(end, replayedSamples)
+            ranges = [(replayOrigin + start)..<(replayOrigin + split)]
+            if split < end { ranges.append((live + split)..<(live + end)) }
+        }
+        guard ranges.contains(where: { excludedReaderAudio.intersects(integersIn: $0) }) else { return false }
+        let line = splitRoutes[id]?.target ?? id
+        if let shown = segments.last(where: { $0.id == line }), !shown.isSettled {
+            // A guest's words stay. The reader's never join them.
+            let seen = lineSpans[line].map { sessionAudioStart + $0.end } ?? 0
+            let added = ranges.map { min(max($0.lowerBound, seen), $0.upperBound)..<$0.upperBound }
+            guard talk(in: added).reader >= Self.partialWindowSpeechSamples else { return false }
+            endShownLine(line)
+            endedLines.insert(id)
+            return true
+        }
+        if ranges.allSatisfy({ excludedReaderAudio.contains(integersIn: $0) }) { return true }
+        let heard = talk(in: ranges)
+        // A backup may have received silence in the reader's place, so a
+        // replayed line is theirs only if nobody else talks anywhere in it.
+        if heard.first == .reader && !isReplay { return true }
+        return heard.other < Self.shortestReplySamples && heard.reader > heard.other
     }
 
-    func handle(token incoming: TranscriptToken) {
+    /// Without timing, only the order of the lines and who has talked since
+    /// the edit can tell the reader's earlier words from a guest's reply.
+    private func isEarlierReaderLine(_ id: UUID) -> Bool {
+        guard var reader = earlierReader, stabilizer.segment(id: id) == nil, clearedUtterances[id] == nil else { return false }
+        let heard = recentAudio.totalAppended
+        // Words that never came back must not cost a guest a line much later.
+        let isLate = heard - reader.editedAt > Int(Self.replayMaxSeconds * Self.sampleRate)
+        let guestTalked = talk(in: [reader.editedAt..<heard]).first == .someoneElse
+        earlierReader = nil
+        guard !isLate, reader.isNext || !guestTalked else { return false }
+        reader.lines -= 1
+        reader.isNext = false
+        if reader.lines > 0 && !guestTalked { earlierReader = reader }
+        return true
+    }
+
+    private enum Talker { case reader, someoneElse, nobody }
+
+    /// Who talks first in these microphone ranges, and for how long.
+    private func talk(in ranges: [Range<Int>]) -> (first: Talker, reader: Int, other: Int) {
+        tally(ranges.flatMap(loudBlocks))
+    }
+
+    private func tally(_ blocks: [Range<Int>]) -> (first: Talker, reader: Int, other: Int) {
+        var first = Talker.nobody
+        var reader = 0, other = 0
+        for block in blocks {
+            let own = excludedReaderAudio.count(in: block)
+            reader += own
+            other += block.count - own
+            guard first == .nobody else { continue }
+            if other >= Self.shortestReplySamples { first = .someoneElse } else if reader >= Self.partialWindowSpeechSamples { first = .reader }
+        }
+        return (first, reader, other)
+    }
+
+    /// Who starts each stretch of talk between two pauses. A recognizer
+    /// without timing ends a line at a pause like that.
+    private func speakers(in range: Range<Int>) -> [Talker] {
+        var turns: [[Range<Int>]] = []
+        for block in loudBlocks(in: range) {
+            if let last = turns.last?.last, block.lowerBound - last.upperBound < Self.partialWindowSilenceSamples {
+                turns[turns.count - 1].append(block)
+            } else {
+                turns.append([block])
+            }
+        }
+        return turns.map { tally($0).first }.filter { $0 != .nobody }
+    }
+
+    /// The parts of a microphone range with talk in them. Loudness is taken a
+    /// tenth of a second at a time, as the voice check does: single samples
+    /// of an ordinary quiet room are louder than the speech floor.
+    private func loudBlocks(in range: Range<Int>) -> [Range<Int>] {
+        guard !range.isEmpty else { return [] }
+        let (audio, end) = recentAudio.tailAndEnd(since: range.lowerBound, maxSamples: .max)
+        let kept = end - audio.count
+        // Sound too old to check could be anyone's.
+        var blocks = kept > range.lowerBound ? [range.lowerBound..<min(kept, range.upperBound)] : []
+        let through = min(end, range.upperBound)
+        for start in stride(from: max(kept, range.lowerBound), to: through, by: Int(Self.sampleRate / 10)) {
+            let block = start..<min(start + Int(Self.sampleRate / 10), through)
+            let level = EnergyVoiceDetector.rms(Array(audio[(block.lowerBound - kept)..<(block.upperBound - kept)]))
+            if level > embeddingVoiceDetector.threshold { blocks.append(block) }
+        }
+        return blocks
+    }
+
+    func handle(token incoming: TranscriptToken, excluded: Bool? = nil) {
         defer {
             if !voiceChecks.isEmpty { releaseVoiceChecks(at: now()) }
             finishCrossedOverlap()
         }
         stats.tokensReceived += 1
-        if firstUtterance == nil { firstUtterance = incoming.utteranceID }
         if discardedThrough > 0, (incoming.speechStartSample ?? 0) < replayedSamples + discardedThrough { return }
         if incoming.isFinal, let owed = replayOwedUntil, let end = incoming.speechEndSample, end >= owed - Int(Self.sampleRate) / 2 {
             replayOwedUntil = nil
         }
-        if excludesReader(incoming) {
-            if !incoming.isFinal { excludedPreview = incoming.utteranceID }
+        if excluded ?? excludesReader(incoming) {
+            guard incoming.isFinal else {
+                excludedPreviews.insert(incoming.utteranceID)
+                return
+            }
+            excludedPreviews.remove(incoming.utteranceID)
+            if endedLines.remove(incoming.utteranceID) != nil {
+                commitWithoutNewWords(splitRoutes[incoming.utteranceID]?.target ?? incoming.utteranceID)
+            }
             return
         }
         // ivrit.ai's model starts some lines with an invisible direction
@@ -3408,7 +3562,7 @@ public final class CaptionPipeline {
                     startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
                     voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample,
                     speechEndSample: incoming.speechEndSample
-                ))
+                ), excluded: false)
             }
             splitOnEndOfLine(engineID: incoming.utteranceID)
         }
@@ -3886,6 +4040,8 @@ public final class CaptionPipeline {
 
     private static let partialWindowSpeechSamples = Int(0.4 * sampleRate)
     private static let partialWindowSilenceSamples = Int(0.3 * sampleRate)
+    /// Less talk than this is a cough or a door, not an answer.
+    private static let shortestReplySamples = Int(0.2 * sampleRate)
 
     private static func wordCount(of text: String) -> Int {
         text.split(whereSeparator: \.isWhitespace).count

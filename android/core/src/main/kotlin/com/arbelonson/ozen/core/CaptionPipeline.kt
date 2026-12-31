@@ -1455,8 +1455,9 @@ class CaptionPipeline(
         lineSpans.clear()
         awaitedVoices = null
         finalsHandled = 0
-        firstUtterance = null
-        excludedPreview = null
+        excludedPreviews.clear()
+        endedLines.clear()
+        earlierReader = null
         (engine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0 || visibility.hiddenReplay.hasProtectedAudio
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.taggedOutputs[1]
@@ -1561,7 +1562,9 @@ class CaptionPipeline(
         endWaitingModel()
         recentAudio.clear()
         visibility.hiddenReplay.clear()
-        excludedPreview = null
+        excludedPreviews.clear()
+        endedLines.clear()
+        earlierReader = null
         discardReplay()
         homeServerRecheck?.cancel()
         homeServerRecheck = null
@@ -3036,6 +3039,10 @@ class CaptionPipeline(
         val wasEnabled = visibility.enabled
         val previousReaders = visibility.hiddenProfileIDs
         val readerRanges = if (wasEnabled) visibility.readerRanges(recentAudio, embeddingVoiceDetector.absoluteThreshold) else emptyList()
+        val changing = stabilizer.stillChangingIDs
+        val openLine = stabilizer.segments.lastOrNull { it.id in changing }?.id
+        val unclaimed = visibility.unclaimedFrom(openLine)
+        val readerSpokeLast = visibility.readerSpokeLast()
         if (profiles.any { it.hidden } || hiddenUntil.isNotEmpty()) {
             visibility.setSpeakerProfiles(profiles, embedder.embeddingLength, embedder.recommendedSimilarityThreshold, hiddenUntil)
         } else {
@@ -3046,16 +3053,46 @@ class CaptionPipeline(
         if (!wasEnabled && visibility.enabled) {
             val samples = recentAudio.totalAppended - sessionAudioStart
             visibility.startAt(samples)
-            val changing = stabilizer.stillChangingIDs
             for (line in segments) {
                 if (line.id in changing) visibility.offer(line, lineSpans[line.id], samples, now(), wasVisible = true)
             }
         }
-        if (visibility.pending) releaseCaptions()
-        if (wasEnabled && !visibility.hiddenProfileIDs.containsAll(previousReaders)) {
+        val readerRemoved = wasEnabled && !visibility.hiddenProfileIDs.containsAll(previousReaders)
+        if (readerRemoved) {
             for (range in readerRanges) visibility.hiddenReplay.confirm(range.start, range.end)
             visibility.hiddenReplay.protect(recentAudio.totalAppended)
         }
+        if (visibility.pending) releaseCaptions()
+        if (!readerRemoved) return
+        val edited = recentAudio.totalAppended
+        val turns = visibility.hiddenReplay.speakers(
+            maxOf(replayFloor, sessionAudioStart + unclaimed), edited, recentAudio, embeddingVoiceDetector.threshold,
+        )
+        fun isReader(turn: HiddenVoiceReplay.Talker) = turn == HiddenVoiceReplay.Talker.READER
+        val lines = when {
+            openLine == null -> turns.takeWhile(::isReader).size
+            segments.any { it.id == openLine } -> maxOf(turns.takeLastWhile(::isReader).size, if (readerSpokeLast) 1 else 0)
+            // The reader's own unfinished line is one of these.
+            else -> if (turns.all(::isReader)) turns.size - 1 else 0
+        }
+        earlierReader = if (lines > 0) EarlierReader(edited, lines, isNext = openLine == null) else null
+        if (!readerSpokeLast) return
+        // The reader's words can still join a guest's unfinished line. A
+        // recognizer with timing says later whether they did.
+        for (line in segments.filter { it.id in changing && (visibility.withheld(it.id) || it.id !in lineSpans) }) {
+            endShownLine(line)
+            endedLines.add(lineSplitOwners[line.id] ?: line.id)
+        }
+    }
+
+    /** Keep what a guest's line already shows and nothing it adds later. */
+    private fun endShownLine(line: TranscriptSegment) {
+        if (!line.isSettled) {
+            val prefix = line.copy(isCommitted = true, isProvisionalCommit = false)
+            noteFinished(prefix, line)
+            upsert(prefix)
+        }
+        visibility.withhold(line.id)
     }
 
     fun setSoundAlertPreferences(preferences: SoundAlertPreferences) {
@@ -3159,32 +3196,83 @@ class CaptionPipeline(
         return start >= replayedSamples
     }
 
-    // With no timing, only a run made up entirely of confirmed reader
-    // audio can be withheld. Live guest speech ends that protection.
+    /**
+     * Whether these are words a reader said before hiding was switched off
+     * or their saved voice was deleted. They can come back long after.
+     */
     private fun excludesReader(token: TranscriptToken): Boolean {
+        val id = token.utteranceID
+        if (id in endedLines) return true
         // A guest can start before the decoder finishes the same private preview.
-        if (token.utteranceID == excludedPreview && token.speechStartSample == null) return true
+        if (id in excludedPreviews && token.speechStartSample == null) return true
         // A held preview still needs its final to finish the voice check.
-        if (!visibility.hiddenReplay.hasProtectedAudio || visibility.pending(token.utteranceID)) return false
+        if (visibility.pending(id)) return false
+        if (token.speechStartSample == null && token.speechEndSample == null) return isEarlierReaderLine(id)
+        // From here on the timing decides, not the order of the lines.
+        earlierReader = null
+        if (!visibility.hiddenReplay.hasProtectedAudio) return false
         val origin = sessionAudioStart - replayedSamples
-        if (token.speechStartSample == null && token.speechEndSample == null && firstUtterance != token.utteranceID) return false
         val start = token.speechStartSample?.toLong() ?: 0L
         val latest = recentAudio.totalAppended - origin
-        val end = token.speechEndSample?.toLong() ?: latest
-        return start >= 0 && start < end && end <= latest &&
-            visibility.hiddenReplay.covers(origin + start, origin + end)
+        // Recognizers pad a line with some of the silence after it.
+        val end = minOf(token.speechEndSample?.toLong() ?: latest, latest)
+        if (start < 0 || start >= end) return false
+        val line = lineSplits[id]?.target ?: id
+        val shown = segments.lastOrNull { it.id == line }
+        if (shown != null && !shown.isSettled) {
+            // A guest's words stay. The reader's never join them.
+            val seen = lineSpans[line]?.let { sessionAudioStart + it.end } ?: 0L
+            if (talk(maxOf(origin + start, seen), origin + end).reader < MINIMUM_PARTIAL_SPEECH_SAMPLES) return false
+            endShownLine(shown)
+            endedLines.add(id)
+            return true
+        }
+        if (visibility.hiddenReplay.covers(origin + start, origin + end)) return true
+        val heard = talk(origin + start, origin + end)
+        // A backup may have received silence in the reader's place, so a
+        // replayed line is theirs only if nobody else talks anywhere in it.
+        if (heard.first == HiddenVoiceReplay.Talker.READER && start >= replayedSamples) return true
+        return heard.other < HiddenVoiceReplay.SHORTEST_REPLY && heard.reader > heard.other
     }
+
+    /**
+     * Without timing, only the order of the lines and who has talked since
+     * the edit can tell the reader's earlier words from a guest's reply.
+     */
+    private fun isEarlierReaderLine(id: UUID): Boolean {
+        val reader = earlierReader ?: return false
+        if (stabilizer.line(id) != null || id in clearedUtterances) return false
+        val heard = recentAudio.totalAppended
+        // Words that never came back must not cost a guest a line much later.
+        val isLate = heard - reader.editedAt > (REPLAY_MAX_SECONDS * SAMPLE_RATE).toLong()
+        val guestTalked = talk(reader.editedAt, heard).first == HiddenVoiceReplay.Talker.SOMEONE_ELSE
+        earlierReader = null
+        if (isLate || (guestTalked && !reader.isNext)) return false
+        reader.lines -= 1
+        reader.isNext = false
+        if (reader.lines > 0 && !guestTalked) earlierReader = reader
+        return true
+    }
+
+    private fun talk(start: Long, end: Long) =
+        visibility.hiddenReplay.talk(start, end, recentAudio, embeddingVoiceDetector.threshold)
 
     private fun handleTokenInner(arrived: TranscriptToken) {
         var incoming = arrived
         statsData.tokensReceived += 1
-        if (firstUtterance == null) firstUtterance = arrived.utteranceID
         if (discardedThrough > 0 && (arrived.speechStartSample ?: 0) < replayedSamples + discardedThrough) return
         val owed = replayOwedUntil
         val end = arrived.speechEndSample
         if (arrived.isFinal && owed != null && end != null && end >= owed - (SAMPLE_RATE / 2).toInt()) replayOwedUntil = null
         if (excludesReader(arrived)) {
-            if (!arrived.isFinal) excludedPreview = arrived.utteranceID
+            if (!arrived.isFinal) {
+                excludedPreviews.add(arrived.utteranceID)
+                return
+            }
+            excludedPreviews.remove(arrived.utteranceID)
+            if (endedLines.remove(arrived.utteranceID)) {
+                commitWithoutNewWords(lineSplits[arrived.utteranceID]?.target ?: arrived.utteranceID)
+            }
             return
         }
         // Keep the home estimates for filtering only when the switch just changed.
@@ -4779,8 +4867,22 @@ class CaptionPipeline(
 
     private var starterCover = false
     private var finalsHandled = 0
-    private var firstUtterance: UUID? = null
-    private var excludedPreview: UUID? = null
+    private val excludedPreviews = mutableSetOf<UUID>()
+
+    // Guests' lines closed because the reader's words are about to join
+    // them, by the recognizer's own ID.
+    private val endedLines = mutableSetOf<UUID>()
+    private var earlierReader: EarlierReader? = null
+
+    /**
+     * Hiding was switched off after the reader spoke. What a recognizer
+     * without timing returns next can still be their words: [lines] is how
+     * many stretches of their speech have not come back as a line yet. With
+     * no other line unfinished, the next one is theirs even if a guest has
+     * started talking ([isNext]). After that, only until someone does.
+     */
+    private class EarlierReader(val editedAt: Long, var lines: Int, var isNext: Boolean)
+
     private var starterGivenUp = false
     // Base was given up only because its download was cut off. It is tried
     // again once the connection returns or the person taps Retry, not at

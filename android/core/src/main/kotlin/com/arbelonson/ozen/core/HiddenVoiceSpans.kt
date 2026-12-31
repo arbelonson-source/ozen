@@ -73,6 +73,15 @@ internal class HiddenVoiceSpans {
         latest = 0L
     }
 
+    fun readerSpokeLast(gate: HiddenVoiceGate, origin: Long): Boolean {
+        for ((speech, measurement) in recent.entries.reversed()) {
+            if (measurement == null) continue
+            if (gate.isReader(measurement.embedding, measurement.unnamed, speech.start - origin)) return true
+            if (gate.isGuest(measurement.embedding)) return false
+        }
+        return false
+    }
+
     private fun advance(end: Long) {
         if (end <= latest) return
         latest = end

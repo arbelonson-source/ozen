@@ -57,6 +57,11 @@ internal class CaptionPipelineVisibility {
 
     fun readerRanges(audio: RecentAudio, floor: Float) = voices.readerRanges(gate, origin, audio, floor)
 
+    /** Where speech without a finished line starts, [openLine]'s own included. */
+    fun unclaimedFrom(openLine: UUID?): Long = minOf(unclaimedFrom, held[openLine]?.from ?: unclaimedFrom)
+
+    fun readerSpokeLast(): Boolean = replay.readerSpokeLast(gate, origin)
+
     fun setSpeakerProfiles(
         profiles: List<SpeakerProfile>, size: Int? = null, threshold: Float = HiddenVoice.HIDDEN_FROM,
         hiddenUntil: Map<UUID, Long> = emptyMap(),
@@ -133,6 +138,13 @@ internal class CaptionPipelineVisibility {
         }
         if (own != null) voices.consume(own) { voice, other -> gate.heard(line.id, voice, other, own.start) }
         if (line.isCommitted) unclaimedFrom = maxOf(unclaimedFrom, item.until)
+    }
+
+    fun withhold(id: UUID) {
+        held.remove(id)
+        gate.forget(id)
+        if (readerLine == id) readerLine = null
+        withheld.add(id)
     }
 
     fun beginWindow(id: UUID?, speech: AudioSpan) {
