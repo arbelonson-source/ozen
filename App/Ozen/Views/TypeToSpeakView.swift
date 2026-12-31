@@ -8,7 +8,8 @@ private enum ReplyField: Hashable { case draft, newPhrase }
 /// taps one they use all the time) and the phone says it. Captions pause
 /// while the phone talks so it doesn't caption itself.
 struct TypeToSpeakView: View {
-    private static let actionRadius: CGFloat = 14
+    @ScaledMetric private var draftSize: CGFloat = 26
+    @ScaledMetric private var tileSize: CGFloat = 18
     @Bindable var viewModel: LiveCaptionViewModel
     /// Kept on the view model, not here: a swipe down, "Close", or a
     /// Shortcut opening the big-letters pad threw away a reply they had
@@ -36,7 +37,6 @@ struct TypeToSpeakView: View {
     @State private var keyboardVisible = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -44,22 +44,11 @@ struct TypeToSpeakView: View {
         NavigationStack {
             List {
                 Section {
-                    VStack(spacing: 0) {
-                        composer
-                            .padding(.vertical, 12)
-
-                        // On this leaf view, not the VStack that wraps the
-                        // composer: putting it there made the VStack swallow
-                        // the accessibility identifier of everything nested
-                        // inside it, including "bigTextButton" -- XCUITest
-                        // could no longer find it at all, even though it
-                        // rendered fine.
-                        Divider()
-                            .accessibilityIdentifier("typeToSpeakScreen")
-                    }
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                    composer
+                        .padding(.vertical, 4)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
 
                 Section {
@@ -67,6 +56,8 @@ struct TypeToSpeakView: View {
                         QuickPhrasesEditor(viewModel: viewModel, focus: $focus)
                     } else {
                         quickPhrases
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
                     }
                 } header: {
                     ViewThatFits(in: .horizontal) {
@@ -81,6 +72,7 @@ struct TypeToSpeakView: View {
                         }
                     }
                     .textCase(nil)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 8, trailing: 6))
                 }
             }
             // Without edit mode the editor's rows had no delete or move
@@ -91,9 +83,32 @@ struct TypeToSpeakView: View {
             // the whole sheet scrolls, and dragging it down puts the
             // keyboard away.
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(tr("להגיד משהו", "Say something"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { replyToolbar }
+            .scrollContentBackground(.hidden)
+            .background(OzenPalette.page)
+            .listSectionSpacing(16)
+            .contentMargins(.horizontal, 18, for: .scrollContent)
+            .contentMargins(.top, 0, for: .scrollContent)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                SheetHeading(title: tr("להגיד", "Say")) {
+                    if keyboardVisible && focus != nil {
+                        Button { focus = nil } label: {
+                            Label(tr("הסתרת המקלדת", "Hide keyboard"), systemImage: "keyboard.chevron.compact.down")
+                                .labelStyle(.iconOnly)
+                                .foregroundStyle(OzenPalette.teal)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityIdentifier("hideReplyKeyboard")
+                        .accessibilityShowsLargeContentViewer()
+                    }
+                    SheetClose { dismiss() }
+                }
+                .accessibilityLabel(tr("להגיד משהו", "Say something"))
+                .padding(.leading, 22)
+                .padding(.trailing, 18)
+                .padding(.top, verticalSizeClass == .compact ? 2 : 22)
+                .padding(.bottom, 12)
+                .background(OzenPalette.page)
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 keyboardVisible = true
             }
@@ -119,7 +134,9 @@ struct TypeToSpeakView: View {
                 if let notice, !showingBigText { Announcement.post(notice) }
             }
         }
-        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+        .presentationDetents([.large])
+        .presentationCornerRadius(34)
+        .tint(OzenPalette.teal)
         .fullScreenCover(isPresented: $showingBigText) {
             BigTextView(
                 text: $viewModel.typeToSpeakDraft,
@@ -139,30 +156,10 @@ struct TypeToSpeakView: View {
         }
     }
 
-    @ToolbarContentBuilder
-    private var replyToolbar: some ToolbarContent {
-        ToolbarItem(placement: .cancellationAction) {
-            Button(tr("סגירה", "Close")) { dismiss() }
-                .keyboardShortcut(.cancelAction)
-        }
-        if keyboardVisible && focus != nil {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    focus = nil
-                } label: {
-                    Label(tr("הסתרת המקלדת", "Hide keyboard"), systemImage: "keyboard.chevron.compact.down")
-                        .labelStyle(.iconOnly)
-                }
-                .accessibilityIdentifier("hideReplyKeyboard")
-                .accessibilityShowsLargeContentViewer()
-            }
-        }
-    }
-
     private var phrasesTitle: some View {
         Text(editingPhrases ? tr("עריכת המשפטים", "Edit phrases") : tr("משפטים מוכנים", "Quick phrases"))
-            .font(.headline)
-            .foregroundStyle(.primary)
+            .font(.title3.bold())
+            .foregroundStyle(OzenPalette.ink)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("quickPhrasesHeader")
@@ -175,6 +172,7 @@ struct TypeToSpeakView: View {
         } label: {
             Text(editingPhrases ? tr("סיום", "Done") : tr("עריכה", "Edit"))
                 .font(.subheadline.weight(.semibold))
+                .foregroundStyle(OzenPalette.teal)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minWidth: 48, minHeight: 48)
                 .contentShape(Rectangle())
@@ -182,25 +180,28 @@ struct TypeToSpeakView: View {
     }
 
     private var quickPhrases: some View {
-        ForEach(viewModel.quickPhrases, id: \.self) { phrase in
-            let canSay = viewModel.canSay(phrase)
-            Button {
-                viewModel.speak(phrase)
-            } label: {
-                HStack {
+        let count = dynamicTypeSize.isAccessibilitySize ? 1 : 2
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: count), spacing: 12) {
+            ForEach(viewModel.quickPhrases, id: \.self) { phrase in
+                let canSay = viewModel.canSay(phrase)
+                Button {
+                    viewModel.speak(phrase)
+                } label: {
                     Text(phrase)
-                        .font(.title3)
+                        .font(.system(size: tileSize, weight: .medium))
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    Image(systemName: "speaker.wave.2")
-                        .foregroundStyle(.secondary)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, minHeight: 66)
+                        .background(OzenPalette.card, in: .rect(cornerRadius: 18, style: .continuous))
+                        .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .foregroundStyle(canSay ? OzenPalette.ink : OzenPalette.soft)
+                .disabled(!canSay)
+                .accessibilityLabel(phrase)
+                .accessibilityHint(tr("השמעה", "Play"))
             }
-            .foregroundStyle(canSay ? .primary : .secondary)
-            .disabled(!canSay)
-            .accessibilityLabel(phrase)
-            .accessibilityHint(tr("השמעה", "Play"))
         }
     }
 
@@ -248,39 +249,42 @@ struct TypeToSpeakView: View {
     }
 
     private var draftField: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let focused = focus == .draft
-        let shortOnSpace = verticalSizeClass == .compact || dynamicTypeSize.isAccessibilitySize
-        let lines = shortOnSpace && keyboardVisible ? 2 : 4
+        let compact = verticalSizeClass == .compact || dynamicTypeSize.isAccessibilitySize
+        let lines = compact ? 1...2 : 3...5
         let prompt = tr("הקלידו מה להגיד…", "Type what to say…")
-        return TextField(prompt, text: $viewModel.typeToSpeakDraft, axis: .vertical)
-            .accessibilityLabel(prompt)
-            .font(.title2)
-            .lineLimit(1...lines)
-            .focused($focus, equals: .draft)
-            .submitLabel(.send)
-            .onSubmit(speakTyped)
-            // A field that grows over several lines gets the Send key as a
-            // new line, and onSubmit never hears of it. The big-letters pad
-            // writes to the same draft, so only this field's own typing counts.
-            .onChange(of: viewModel.typeToSpeakDraft) { before, after in
-                guard focus == .draft, !showingBigText, Self.isReturn(from: before, to: after) else { return }
-                viewModel.typeToSpeakDraft = before
-                speakTyped()
-            }
-            .textFieldStyle(.plain)
-            .frame(minHeight: 44)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 5)
-            .background {
-                shape.fill(Color(.secondarySystemGroupedBackground))
-                    .onTapGesture { focus = .draft }
-                    .accessibilityHidden(true)
-            }
-            .overlay {
-                shape.strokeBorder(focused ? Color.accentColor : Color(.separator), lineWidth: focused ? 2 : 1)
-                    .allowsHitTesting(false)
-            }
+        return ZStack(alignment: .topLeading) {
+            Text(prompt)
+                .font(dynamicTypeSize.isAccessibilitySize ? .body : .system(size: draftSize, weight: .medium))
+                .foregroundStyle(OzenPalette.soft)
+                .fixedSize(horizontal: false, vertical: true)
+                .opacity(text.isEmpty ? 1 : 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            TextField(prompt, text: $viewModel.typeToSpeakDraft, prompt: Text(""), axis: .vertical)
+                .accessibilityLabel(prompt)
+                .font(dynamicTypeSize.isAccessibilitySize ? .title3.weight(.medium) : .system(size: draftSize, weight: .medium))
+                .foregroundStyle(OzenPalette.ink)
+                .lineLimit(lines)
+                .accessibilityIdentifier("typeToSpeakScreen")
+                .focused($focus, equals: .draft)
+                .submitLabel(.send)
+                .onSubmit(speakTyped)
+                // A field that grows over several lines gets the Send key as a
+                // new line, and onSubmit never hears of it. The big-letters pad
+                // writes to the same draft, so only this field's own typing counts.
+                .onChange(of: viewModel.typeToSpeakDraft) { before, after in
+                    guard focus == .draft, !showingBigText, Self.isReturn(from: before, to: after) else { return }
+                    viewModel.typeToSpeakDraft = before
+                    speakTyped()
+                }
+                .textFieldStyle(.plain)
+                .frame(minHeight: 44)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(compact ? 12 : 20)
+        .background(OzenPalette.card, in: .rect(cornerRadius: 22, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture { focus = .draft }
     }
 
     private static func isReturn(from before: String, to after: String) -> Bool {
@@ -291,26 +295,36 @@ struct TypeToSpeakView: View {
     // when a previous reply or an audio warning appears.
     private var replyActions: some View {
         let canPlay = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && viewModel.canSay(text)
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                playbackButtons(canPlay: canPlay, stacked: false)
-                bigTextButton(inline: true)
-            }
-            VStack(spacing: 8) {
+        return Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 12) {
+                    playbackButtons(canPlay: canPlay, stacked: true)
+                    bigTextButton(inline: false)
+                        .labelStyle(.titleOnly)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         playbackButtons(canPlay: canPlay, stacked: false)
+                        bigTextButton(inline: true)
                     }
                     VStack(spacing: 8) {
-                        playbackButtons(canPlay: canPlay, stacked: true)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                playbackButtons(canPlay: canPlay, stacked: false)
+                            }
+                            VStack(spacing: 8) {
+                                playbackButtons(canPlay: canPlay, stacked: true)
+                            }
+                        }
+                        bigTextButton(inline: false)
                     }
                 }
-                bigTextButton(inline: false)
             }
         }
         .labelStyle(ListActionLabel())
         .controlSize(.large)
-        .buttonBorderShape(.roundedRectangle(radius: Self.actionRadius))
         .font(.headline)
         .multilineTextAlignment(.center)
     }
@@ -321,11 +335,11 @@ struct TypeToSpeakView: View {
             focus = nil
             showingBigText = true
         } label: {
-            Label(tr("מסך מלא באותיות גדולות", "Full screen, big letters"), systemImage: "textformat.size.larger")
+            Label(tr("מסך מלא באותיות גדולות", "Full screen, big letters"), systemImage: "arrow.up.left.and.arrow.down.right")
                 .fixedSize(horizontal: inline, vertical: true)
                 .frame(maxWidth: inline ? nil : .infinity)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(ReplyActionStyle())
         .accessibilityHint(tr("כדי שמישהו יוכל לכתוב לכם, או כדי להראות למי שמולכם מה כתבתם", "Let someone write to you, or show the person you’re talking with what you wrote"))
         .accessibilityIdentifier("bigTextButton")
     }
@@ -338,7 +352,7 @@ struct TypeToSpeakView: View {
                 .fixedSize(horizontal: !stacked, vertical: true)
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(ReplyActionStyle(primary: true))
         .disabled(!canPlay)
         Button {
             viewModel.stopSpeaking()
@@ -362,15 +376,7 @@ struct TypeToSpeakView: View {
             .fixedSize(horizontal: !stacked, vertical: true)
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
-        .tint(Color.red.readable(on: colorScheme))
-        .overlay {
-            RoundedRectangle(cornerRadius: Self.actionRadius, style: .continuous)
-                .strokeBorder(.readable(.red), lineWidth: 2)
-                .opacity(speaking ? 1 : 0)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: speaking)
-                .allowsHitTesting(false)
-        }
+        .buttonStyle(ReplyActionStyle())
         .disabled(!speaking)
         .accessibilityLabel(tr("עצירת הדיבור", "Stop speaking"))
         .accessibilityIdentifier("stopSpeakingButton")
@@ -402,7 +408,7 @@ struct TypeToSpeakView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(ReplyActionStyle())
             .disabled(!viewModel.canSay(phrase))
             .accessibilityLabel(tr("השמעה חוזרת: %1", "Play again: %1", args: ["\(phrase)"]))
 
@@ -443,6 +449,23 @@ struct TypeToSpeakView: View {
         // right after speaking otherwise meant retyping the whole
         // sentence. Matches the full-screen big-text pad, which never
         // clears itself either (see `BigTextView`).
+    }
+}
+
+private struct ReplyActionStyle: ButtonStyle {
+    var primary = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 58)
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(primary ? Color.white : enabled ? OzenPalette.teal : OzenPalette.soft)
+            .background(primary ? OzenPalette.tealFill : OzenPalette.card, in: .rect(cornerRadius: 18, style: .continuous))
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
 

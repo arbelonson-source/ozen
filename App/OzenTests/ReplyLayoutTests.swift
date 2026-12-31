@@ -105,7 +105,7 @@ struct ReplyLayoutTests {
                 host.view.layoutIfNeeded()
                 positions.append(try check(host, size: .large, name: "speaking \(speaking)"))
             }
-            // A coloured border can light up one extra edge pixel.
+            // The fill can round either way at an edge pixel.
             #expect(positions[0].count == 3 && positions[1].count == 3)
             for (idle, active) in zip(positions[0], positions[1]) {
                 #expect(abs(idle.midX - active.midX) <= 1)
@@ -149,48 +149,59 @@ struct ReplyLayoutTests {
             return max(data[index], data[index + 1], data[index + 2])
         }
 
-        // Find the flat top edge of each rounded rectangle, then its bottom
-        // and sides through the centre. The first rectangle is the draft.
-        var count = 0
+        // The top edge can fall between two pixels. Follow each connected
+        // fill instead of relying on its first scanline being wide enough.
+        var visited = [Bool](repeating: false, count: width * height)
         var frames = [CGRect]()
-        for y in 1..<height {
-            var x = 0
-            while x < width {
-                let start = x
-                while x < width && brightness(x, y) > 15 { x += 1 }
-                defer { x += 1 }
-                guard x - start >= 40 else { continue }
-                let middle = (start + x) / 2
-                guard brightness(middle, y - 1) <= 15 else { continue }
-                var bottom = y
-                while bottom < height && brightness(middle, bottom) > 15 { bottom += 1 }
-                guard bottom - y >= 40 else { continue }
-                count += 1
-                if count == 1 { continue }
-                let midY = (y + bottom) / 2
-                var left = middle
-                var right = middle
-                while left > 0 && brightness(left - 1, midY) > 15 { left -= 1 }
-                while right < width && brightness(right, midY) > 15 { right += 1 }
-
-                try #require(right - left > 16)
+        var foundDraft = false
+        for y in 0..<height {
+            for x in 0..<width {
+                let start = y * width + x
+                guard !visited[start], brightness(x, y) > 21 else { continue }
+                var pending = [start]
+                visited[start] = true
+                var left = x, right = x + 1, bottom = y + 1
+                func visit(_ column: Int, _ row: Int) {
+                    let offset = row * width + column
+                    if !visited[offset], brightness(column, row) > 21 {
+                        visited[offset] = true
+                        pending.append(offset)
+                    }
+                }
+                while let offset = pending.popLast() {
+                    let column = offset % width, row = offset / width
+                    left = min(left, column)
+                    right = max(right, column + 1)
+                    bottom = max(bottom, row + 1)
+                    if column > 0 { visit(column - 1, row) }
+                    if column + 1 < width { visit(column + 1, row) }
+                    if row > y { visit(column, row - 1) }
+                    if row + 1 < height { visit(column, row + 1) }
+                }
+                guard right - left >= 40 && bottom - y >= 40 else { continue }
+                if !foundDraft {
+                    #expect(right - left >= width - 2, "Missing full-width draft in \(name)")
+                    foundDraft = true
+                    continue
+                }
                 var ink = CGRect.null
-                // Exclude the red outline on the active Stop button.
+                // Only the text and symbols exceed the brightness of the teal fill.
                 for row in (y + 8)..<(bottom - 8) {
-                    for column in (left + 8)..<(right - 8) where brightness(column, row) > 60 {
+                    for column in (left + 8)..<(right - 8) where brightness(column, row) > 130 {
                         ink = ink.union(CGRect(x: column, y: row, width: 1, height: 1))
                     }
                 }
                 let button = CGRect(x: left, y: y, width: right - left, height: bottom - y)
                 let description = "\(name) button \(button), visible content \(ink)"
+                #expect(button.height >= 57 && button.width >= 44, "\(description)")
                 #expect(ink.width > 1.6 * line, "\(description)")
                 let lines = max(1, ceil(ink.height / line))
-                #expect(button.height <= max(52, 2 * lines * line), "\(description)")
+                #expect(button.height <= max(58, 2 * lines * line) + 1, "\(description)")
                 frames.append(button)
-                if count == 4 { return frames }
+                if frames.count == 3 { return frames.sorted { $0.minY == $1.minY ? $0.minX < $1.minX : $0.minY < $1.minY } }
             }
         }
-        Issue.record("Missing reply buttons in \(name)")
+        Issue.record("Missing reply buttons in \(name), found \(frames) in \(width) × \(height)")
         return frames
     }
 }

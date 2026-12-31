@@ -375,6 +375,7 @@ final class VoiceOverWalkUITests: XCTestCase {
     private func homeSettings(_ words: Words, name: String) {
         let app = launch(words.variant, walk: "homeOutOfDate", name: name)
         openSettings(app)
+        app.openSettingsGroup("engine")
         let link = app.descendants(matching: .any)[words.updateHelp].firstMatch
         scrollTo(app, link)
         let found = walk(app, name)
@@ -438,6 +439,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         XCTAssertEqual(summary?.isHeader, true, "\(name): the summary heading is not a header")
         let numbers = app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", words.numbers)).firstMatch
         scrollTo(app, numbers)
+        numbers.tap()
         let lower = walk(app, "\(name)-numbers")
         XCTAssertEqual(lower.first { $0.label.caseInsensitiveCompare(words.numbers) == .orderedSame }?.isHeader, true, "\(name): the numbers heading is not a header")
         XCTAssertTrue(lower.contains { $0.isButton && $0.label.contains("10:30") }, "\(name): no number line is a button")
@@ -512,6 +514,7 @@ final class VoiceOverWalkUITests: XCTestCase {
     private func modelManager(_ words: Words, name: String) {
         let app = launch(words.variant, name: name)
         openSettings(app)
+        app.openSettingsGroup("engine")
         open(app, row: "modelManagerRow", screen: "modelManagerScreen")
         let top = walk(app, "\(name)-top")
         let fits = words.rightToLeft ? ["עומד בקצב", "מתעכב קצת", "איטי מדי בטלפון הזה"] : ["Keeps up", "A little behind", "Too slow on this phone"]
@@ -529,6 +532,7 @@ final class VoiceOverWalkUITests: XCTestCase {
     private func diagnostics(_ words: Words, name: String) {
         let app = launch(words.variant, name: name)
         openSettings(app)
+        app.openSettingsGroup("maintenance")
         open(app, row: "diagnosticsRow", screen: "diagnosticsScreen")
         let found = walk(app, name)
         XCTAssertTrue(found.contains { $0.isHeader }, "\(name): no headers")
@@ -619,6 +623,7 @@ final class VoiceOverWalkUITests: XCTestCase {
     private func languageNotes(_ words: Words, step: String, note: String, inRows: Bool, name: String) {
         let app = launch(words.variant, walk: step, name: name)
         openSettings(app)
+        app.openSettingsGroup("engine")
         let footer = app.descendants(matching: .any)["modelLanguageNote"].firstMatch
         if !note.isEmpty {
             scrollTo(app, footer)
@@ -688,6 +693,7 @@ final class VoiceOverWalkUITests: XCTestCase {
     private func cameraLight(_ words: Words, hasLight: Bool, name: String) {
         let app = launch(words.variant, name: name, extra: hasLight ? ["-uiTestCameraLight"] : [])
         openSettings(app)
+        app.openSettingsGroup("alerts")
         open(app, row: "soundAlertsRow", screen: "soundAlertsScreen")
         if hasLight {
             scrollTo(app, app.descendants(matching: .any)["flashCameraLightToggle"].firstMatch)

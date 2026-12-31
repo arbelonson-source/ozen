@@ -65,3 +65,31 @@ extension OzenScreenshotUITests {
         }
     }
 }
+
+@MainActor
+extension XCUIApplication {
+    func returnToSettingsIndex() {
+        let display = buttons["settingsGroup-display"].firstMatch
+        if display.exists { return }
+        let back = navigationBars.buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(display.waitForExistence(timeout: 10))
+    }
+
+    func openSettingsGroup(_ group: String) {
+        returnToSettingsIndex()
+        let button = buttons["settingsGroup-\(group)"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        let screen = descendants(matching: .any)["settingsScreen"].firstMatch
+        for _ in 0..<15 where !button.isHittable || !screen.frame.contains(button.frame) {
+            let down = button.frame.midY < screen.frame.midY
+            let start = screen.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: down ? 0.25 : 0.75))
+            let end = screen.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: down ? 0.65 : 0.35))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(button.isHittable)
+        button.tap()
+        XCTAssertTrue(descendants(matching: .any)["settingsPage-\(group)"].firstMatch.waitForExistence(timeout: 10))
+    }
+}

@@ -60,12 +60,14 @@ final class RightToLeftUITests: XCTestCase {
             let app = launch(variant)
             openSettings(app, variant)
             let width = app.windows.firstMatch.frame.width
+            app.openSettingsGroup("display")
             let row = app.switches.firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 10), "\(variant): no switch in Settings")
             let knob = row.switches.firstMatch
             XCTAssertTrue(knob.exists, "\(variant): the switch row shows no switch of its own")
             XCTAssertLessThan(knob.frame.midX, width / 2, "\(variant): a switch sits on the right in Settings")
 
+            app.returnToSettingsIndex()
             let history = app.descendants(matching: .any)["historyRow"]
             let window = app.windows.firstMatch.frame
             for _ in 0..<20 where !(history.exists && history.frame.minY > 0 && history.frame.maxY < window.maxY - 120) {
@@ -76,7 +78,7 @@ final class RightToLeftUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
             history.tap()
             XCTAssertTrue(app.descendants(matching: .any)["historyScreen"].waitForExistence(timeout: 10), "\(variant): history never opened")
-            let back = app.navigationBars.buttons.firstMatch
+            let back = app.buttons["historyBack"]
             XCTAssertTrue(back.waitForExistence(timeout: 5), "\(variant): no back button in History")
             XCTAssertGreaterThan(back.frame.midX, width / 2, "\(variant): the back button sits on the left in History (\(back.frame))")
 

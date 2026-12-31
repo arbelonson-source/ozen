@@ -10,6 +10,7 @@ extension OzenScreenshotUITests {
             let settings = app.buttons["settingsButton"]
             XCTAssertTrue(settings.waitForExistence(timeout: 15))
             settings.tap()
+            app.openSettingsGroup("display")
 
             let dark = app.buttons["settingsTheme-dark"]
             let yellow = app.buttons["settingsTheme-highContrast"]

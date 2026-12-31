@@ -11,6 +11,21 @@ struct SettingsValueLayoutTests {
         return UIHostingController(rootView: content).sizeThatFits(in: CGSize(width: width, height: .infinity))
     }
 
+    @Test func backupOpensThePageContainingTheEngineOptions() {
+        #expect(SettingsView.Focus.homeServerBackup.page == .engine)
+    }
+
+    @Test func groupRowKeepsTheNameAndValueAtLargeSizes() {
+        let row = SettingsGroupRow(symbol: "globe", title: "Spoken language", value: "English", last: true)
+        let wide = measure(row, width: 360, size: .large, direction: .leftToRight)
+        #expect(wide.height == 58)
+        for direction in [LayoutDirection.leftToRight, .rightToLeft] {
+            let narrow = measure(row, width: 280, size: .accessibility5, direction: direction)
+            #expect(narrow.width <= 280.5)
+            #expect(narrow.height > wide.height * 2)
+        }
+    }
+
     @Test func longSettingsValuesWrapUnderTheWholeTitle() {
         for (title, value, direction) in [
             ("Speaker separation sensitivity", "0.75", LayoutDirection.leftToRight),

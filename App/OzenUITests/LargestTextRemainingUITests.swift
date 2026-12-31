@@ -140,6 +140,7 @@ extension OzenScreenshotUITests {
         Thread.sleep(forTimeInterval: 1)
         settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(name): settings never appeared")
+        app.openSettingsGroup("engine")
         let row = app.buttons["modelManagerRow"]
         var swipes = 0
         while !(row.exists && row.isHittable), swipes < 45 {

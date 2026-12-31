@@ -1257,6 +1257,7 @@ final class OzenScreenshotUITests: XCTestCase {
         let screen = app.descendants(matching: .any)["settingsScreen"]
         XCTAssertTrue(screen.waitForExistence(timeout: 10), "settings direction: the screen never appeared")
 
+        app.openSettingsGroup("display")
         // A row's own element spans the whole row, centred whichever way it
         // reads; the switch inside it doesn't. Without one, the row is
         // measured and the check fails rather than passing by accident.
@@ -1305,6 +1306,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         for reopened in [false, true] {
             openSettings(app, "saved speakers")
+            app.openSettingsGroup("speakers")
             let rows = names.map { name in
                 app.descendants(matching: .any).matching(identifier: "hideSpeakerToggle-\(name)").firstMatch
             }
@@ -1347,9 +1349,6 @@ final class OzenScreenshotUITests: XCTestCase {
         }
     }
 
-    /// Settings is a long Form with over a dozen sections -- rows pairing a
-    /// label with a value, a segmented picker, sliders -- none of it ever
-    /// seen at the largest accessibility text size before.
     func testSettingsAccessibilityText() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "hebrewDefault", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
@@ -2107,7 +2106,7 @@ final class OzenScreenshotUITests: XCTestCase {
         app.swipeUp()
         capture(app, name: "conversation-accessibility-text-summary")
         backFromConversation.tap()
-        let backToSettingsFromHistory = barControl(app, named: "הגדרות")
+        let backToSettingsFromHistory = app.buttons["historyBack"]
         XCTAssertTrue(backToSettingsFromHistory.waitForExistence(timeout: 10), "secondary screens: no way back from history")
         backToSettingsFromHistory.tap()
 
@@ -2189,6 +2188,21 @@ final class OzenScreenshotUITests: XCTestCase {
     /// every check, and at the largest text size a long Form took XCTest
     /// past its own query timeout ("Timed out while evaluating UI query").
     private func scrollDownUntilVisible(_ app: XCUIApplication, identifier: String, type: XCUIElement.ElementType = .any, maxSwipes: Int = 15) -> XCUIElement {
+        switch identifier {
+        case "keywordAlertsRow", "soundAlertsRow", "quietHoursToggle", "quietHoursFootnote":
+            app.openSettingsGroup("alerts")
+        case "vocabularyRow":
+            app.openSettingsGroup("vocabulary")
+        case "addSpeakerButton", "importRecordingsButton":
+            app.openSettingsGroup("speakers")
+        case "modelManagerRow", "homeServerGuideRow", "cloudServicePicker", "cloudKeyField", "homeServerUpdateNote", "homeServerTestButton":
+            app.openSettingsGroup("engine")
+        case "diagnosticsRow":
+            app.openSettingsGroup("maintenance")
+        case "historyRow":
+            app.returnToSettingsIndex()
+        default: break
+        }
         let element = app.descendants(matching: type)[identifier]
         var attempts = 0
         while !(element.exists && element.isHittable), attempts < maxSwipes {
@@ -2211,14 +2225,21 @@ final class OzenScreenshotUITests: XCTestCase {
         from.press(forDuration: 0, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
     }
 
-    /// A picture of each page of Settings from page 2 on, then more pages
-    /// while the last row, the link to the engine's page under About, is
-    /// not on the screen: thirty swipes were once taken as the end without
-    /// looking.
     private func swipeToTheEndOfSettings(_ app: XCUIApplication, pictures: String) {
+        for group in ["display", "spokenLanguage", "engine", "speakers", "alerts", "vocabulary", "speech", "maintenance", "about"] {
+            app.openSettingsGroup(group)
+            capture(app, name: "\(pictures)-\(group)")
+            for page in 2...12 {
+                let before = app.staticTexts.allElementsBoundByIndex.map(\.frame)
+                swipeUpAlongTheEdge(app)
+                let after = app.staticTexts.allElementsBoundByIndex.map(\.frame)
+                if before == after { break }
+                capture(app, name: "\(pictures)-\(group)-\(page)")
+            }
+        }
         let lastRow = app.links.matching(NSPredicate(format: "label CONTAINS 'WhisperKit'")).firstMatch
         var index = 2
-        while index <= 30 || (!(lastRow.exists && lastRow.isHittable) && index <= 45) {
+        while !(lastRow.exists && lastRow.isHittable) && index <= 45 {
             swipeUpAlongTheEdge(app)
             capture(app, name: "\(pictures)-page\(index)")
             index += 1

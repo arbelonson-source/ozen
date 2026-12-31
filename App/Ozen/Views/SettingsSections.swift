@@ -5,6 +5,16 @@ enum SettingsSection: Hashable {
     case display, alerts, speech, spokenLanguage, appLanguage, history
     case engine, engineOptions(TranscriptionEngineKind), vocabulary, speakers, behavior, shortcuts, maintenance, about
 
+    var page: SettingsSection {
+        switch self {
+        case .appLanguage: .spokenLanguage
+        case .behavior: .speakers
+        case .shortcuts: .maintenance
+        case .engineOptions: .engine
+        default: self
+        }
+    }
+
     var title: String {
         switch self {
         case .display: tr("תצוגה", "Display")
@@ -167,7 +177,7 @@ struct SettingsThemePicker: View {
 
     private var selectionRing: some View {
         RoundedRectangle(cornerRadius: 15, style: .continuous)
-            .strokeBorder(OzenPalette.sheen, lineWidth: 2.5)
+            .strokeBorder(OzenPalette.teal, lineWidth: 2.5)
             .overlay(alignment: .topTrailing) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 18, weight: .bold))
@@ -217,5 +227,109 @@ private struct ThemeSwatch: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(look.background)
+    }
+}
+
+struct SheetHeading<Actions: View>: View {
+    let title: String
+    @ViewBuilder var actions: Actions
+    private var heading: some View {
+        Text(title)
+            .font(.largeTitle.bold())
+            .foregroundStyle(OzenPalette.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 8) { actions }
+            .fixedSize()
+            .buttonStyle(.plain)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                heading.fixedSize()
+                Spacer(minLength: 0)
+                controls
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                heading
+                controls
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct SheetClose: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.subheadline.bold())
+                .foregroundStyle(OzenPalette.soft)
+                .frame(minWidth: 34, minHeight: 34)
+                .background(OzenPalette.line, in: Circle())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .keyboardShortcut(.cancelAction)
+        .accessibilityLabel(tr("סגירה", "Close"))
+    }
+}
+
+struct SettingsGroupRow: View {
+    let symbol: String
+    let title: String
+    let value: String
+    let last: Bool
+    @ScaledMetric private var nameSize: CGFloat = 18
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if !size.isAccessibilitySize {
+                Image(systemName: symbol)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(OzenPalette.teal)
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    name.fixedSize()
+                    Spacer(minLength: 0)
+                    detail.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    name
+                    if !value.isEmpty { detail }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Image(systemName: "chevron.forward")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(OzenPalette.soft)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .frame(minHeight: 58)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+            if !last { OzenPalette.line.frame(height: 1).padding(.leading, size.isAccessibilitySize ? 18 : 60) }
+        }
+    }
+
+    private var name: some View {
+        Text(title).font(.system(size: nameSize)).foregroundStyle(OzenPalette.ink)
+    }
+
+    private var detail: some View {
+        Text(value).font(.callout).foregroundStyle(OzenPalette.soft)
     }
 }

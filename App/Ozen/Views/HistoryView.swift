@@ -6,10 +6,13 @@ import OzenKit
 /// delete. Everything stays on the phone.
 struct HistoryView: View {
     @Bindable var viewModel: LiveCaptionViewModel
+    var fromSettings = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
-    @State private var searchPresented = false
+    @FocusState private var searchPresented: Bool
+    @Environment(\.dismiss) private var dismiss
+    @ScaledMetric private var searchSize: CGFloat = 18
     @State private var illustratedSearch = false
     @State private var loadedQuery: String?
     @State private var sessions: [TranscriptSessionSummary] = []
@@ -52,7 +55,7 @@ struct HistoryView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr("המרת הקלטה לטקסט", "Transcribe a recording"))
                             .font(.body.weight(.medium))
-                            .foregroundStyle(OzenPalette.sky)
+                            .foregroundStyle(OzenPalette.teal)
                         Text(tr("הודעה קולית, הרצאה או סרטון. ההקלטה נשארת בטלפון.", "A voice note, lecture or video. The recording stays on this phone."))
                             .font(.footnote)
                             .foregroundStyle(.readable(.secondary))
@@ -64,7 +67,7 @@ struct HistoryView: View {
                         ProgressView()
                     } else {
                         Image(systemName: openingRecording ? "hourglass" : "waveform")
-                            .foregroundStyle(OzenPalette.sky)
+                            .foregroundStyle(OzenPalette.teal)
                     }
                 }
             }
@@ -253,7 +256,12 @@ struct HistoryView: View {
                     sessionLink(session)
                 }
             } header: {
-                HistoryHeading(title: day.title)
+                Text(day.title)
+                    .font(.title3.bold())
+                    .textCase(nil)
+                    .foregroundStyle(OzenPalette.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 6, bottom: 10, trailing: 6))
             }
         }
     }
@@ -268,7 +276,7 @@ struct HistoryView: View {
             if search.showsAll {
                 Image(systemName: emptySymbol)
                     .font(.title)
-                    .foregroundStyle(unreadable > 0 ? OzenPalette.amber : OzenPalette.sky)
+                    .foregroundStyle(unreadable > 0 ? OzenPalette.amber : OzenPalette.teal)
                     .accessibilityHidden(true)
             } else {
                 HistorySearchIllustration(settled: $illustratedSearch, hasSpeaker: speakerFilter != nil)
@@ -284,12 +292,12 @@ struct HistoryView: View {
                 } label: {
                     Text(tr("הצגת כל השיחות", "Show all conversations"))
                         .font(.headline)
-                        .foregroundStyle(OzenPalette.sky)
+                        .foregroundStyle(OzenPalette.teal)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 6)
                         .frame(minHeight: 44)
-                        .background(OzenPalette.sky.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(OzenPalette.teal.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -359,10 +367,7 @@ struct HistoryView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .frame(minWidth: 44)
-            .background(isSelected ? OzenPalette.skyFill : Color(.secondarySystemGroupedBackground), in: Capsule())
-            .overlay {
-                if !isSelected { Capsule().strokeBorder(Color(.separator), lineWidth: 1) }
-            }
+            .background(isSelected ? OzenPalette.tealFill : OzenPalette.card, in: Capsule())
             .foregroundStyle(isSelected ? Color.white : Color.primary)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
@@ -389,6 +394,9 @@ struct HistoryView: View {
                 isSearchResult: !search.query.isEmpty
             )
         }
+        .listRowBackground(OzenPalette.card)
+        .listRowInsets(EdgeInsets(top: 10, leading: 18, bottom: 10, trailing: 16))
+        .listRowSeparatorTint(OzenPalette.line)
         .accessibilityIdentifier("conversationRow")
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // No destructive role: that role animates the row away
@@ -420,25 +428,122 @@ struct HistoryView: View {
                 Button(tr("סגירה", "Close")) { exportSkipped = 0 }
             }
             .padding()
-            .background(.regularMaterial)
+            .background(OzenPalette.card)
+        }
+    }
+
+    private var header: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 6) {
+                if fromSettings {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.backward")
+                            .font(.headline)
+                            .foregroundStyle(OzenPalette.teal)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("historyBack")
+                    .accessibilityLabel(tr("חזרה", "Back"))
+                    .keyboardShortcut(.cancelAction)
+                }
+                SheetHeading(title: tr("היסטוריה", "History")) {
+                    historyTools.labelStyle(.iconOnly)
+                    if !fromSettings { SheetClose { dismiss() } }
+                }
+            }
+            .padding(.leading, 4)
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(OzenPalette.soft)
+                    .accessibilityHidden(true)
+                let prompt = tr("חיפוש במה שנאמר", "Search what was said")
+                ZStack(alignment: .leading) {
+                    if query.isEmpty {
+                        Text(prompt)
+                            .foregroundStyle(OzenPalette.soft)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
+                    }
+                    TextField(prompt, text: $query, prompt: Text(""))
+                        .accessibilityLabel(prompt)
+                        .accessibilityAddTraits(.isSearchField)
+                        .focused($searchPresented)
+                        .submitLabel(.search)
+                        .onSubmit { searchPresented = false }
+                }
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(OzenPalette.soft)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel(tr("ניקוי", "Clear"))
+                }
+            }
+            .font(.system(size: searchSize))
+            .padding(.horizontal, 16)
+            .frame(minHeight: 50)
+            .contentShape(Rectangle())
+            .onTapGesture { searchPresented = true }
+            .background(OzenPalette.card, in: .rect(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 22)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    private var historyTools: some View {
+        HStack(spacing: 0) {
+            if search.showsAll, !sessions.isEmpty {
+                Group {
+                    ShareLink(
+                        item: AllConversationsExport(
+                            store: viewModel.historyStore,
+                            marksUncertain: viewModel.display.markUncertainLines,
+                            currentLanguageCode: viewModel.settings.languageCode,
+                            onSkipped: { exportSkipped = $0 }
+                        ),
+                        preview: SharePreview(tr("כל השיחות מתוך אוזן", "All conversations from Ozen"))
+                    ) {
+                        Label(tr("שיתוף כל השיחות", "Share all conversations"), systemImage: "square.and.arrow.up")
+                            .foregroundStyle(OzenPalette.teal)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                }
+            }
+            Group {
+                Button(role: .destructive) {
+                    confirmingDeleteAll = true
+                } label: {
+                    Label(tr("מחיקת הכול", "Delete all"), systemImage: "trash")
+                        .foregroundStyle(OzenPalette.soft)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .disabled(!search.showsAll || (sessions.isEmpty && unreadable == 0 && !hasPendingAudioDeletion))
+            }
         }
     }
 
     private var historyList: some View {
         List {
+            Section { header }
             if viewModel.saveHistory, viewModel.historySaveFailure != nil {
                 Label(tr("השמירה האחרונה של שיחה נכשלה, כנראה כי נגמר המקום בטלפון. ייתכן שמה שנאמר מאז לא נשמר.", "The last conversation save failed, probably because the phone is out of space. What was said since then may not have been saved."), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.readable(.red))
             }
             if search.isCurrent {
                 speakerFilterSection
-                if search.showsAll {
-                    historyActions
-                    expiryFailureSection
-                    savingSection
-                    onThisDaySection
-                }
+                if search.showsAll { expiryFailureSection }
                 conversationsSection
+                if search.showsAll {
+                    onThisDaySection
+                    historyActions.listRowBackground(OzenPalette.card)
+                    savingSection.listRowBackground(OzenPalette.card)
+                }
             } else {
                 let waiting = tr("רק רגע", "Just a moment")
                 if reduceMotion {
@@ -450,7 +555,11 @@ struct HistoryView: View {
                 }
             }
         }
-        .listSectionSpacing(.compact)
+        .scrollContentBackground(.hidden)
+        .background(OzenPalette.page)
+        .contentMargins(.horizontal, 18, for: .scrollContent)
+        .contentMargins(.top, 0, for: .scrollContent)
+        .listSectionSpacing(12)
         .scrollDismissesKeyboard(.interactively)
     }
 
@@ -470,7 +579,6 @@ struct HistoryView: View {
         .alert(recordingProblem ?? "", isPresented: Binding(get: { recordingProblem != nil }, set: { if !$0 { recordingProblem = nil } })) {
             Button(tr("סגירה", "Close"), role: .cancel) {}
         }
-        .searchable(text: $query, isPresented: $searchPresented, prompt: tr("חיפוש במה שנאמר", "Search what was said"))
         .task(id: search.query) {
             // Every search reads every saved conversation from disk. Wait
             // for a pause in typing, then do it off the main thread, so a
@@ -484,32 +592,9 @@ struct HistoryView: View {
             await reloadInBackground()
         }
         .navigationTitle(tr("היסטוריה", "History"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if search.showsAll, !sessions.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    ShareLink(
-                        item: AllConversationsExport(
-                            store: viewModel.historyStore,
-                            marksUncertain: viewModel.display.markUncertainLines,
-                            currentLanguageCode: viewModel.settings.languageCode,
-                            onSkipped: { exportSkipped = $0 }
-                        ),
-                        preview: SharePreview(tr("כל השיחות מתוך אוזן", "All conversations from Ozen"))
-                    ) {
-                        Label(tr("שיתוף כל השיחות", "Share all conversations"), systemImage: "square.and.arrow.up")
-                    }
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button(role: .destructive) {
-                    confirmingDeleteAll = true
-                } label: {
-                    Label(tr("מחיקת הכול", "Delete all"), systemImage: "trash")
-                }
-                .disabled(!search.showsAll || (sessions.isEmpty && unreadable == 0 && !hasPendingAudioDeletion))
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
+        .tint(OzenPalette.teal)
+        .presentationCornerRadius(34)
         .confirmationDialog(
             Self.expiryWarning(count: pendingRetention.flatMap { expiredCount(under: $0) } ?? 0),
             isPresented: Binding(get: { pendingRetention != nil }, set: { if !$0 { pendingRetention = nil } }),
@@ -653,13 +738,13 @@ private struct HistorySearchIllustration: View {
     private var lens: some View {
         ZStack {
             Capsule()
-                .fill(OzenPalette.sky)
+                .fill(OzenPalette.teal)
                 .frame(width: 9, height: 25)
                 .rotationEffect(.degrees(-45))
                 .offset(x: 21, y: 21)
             Circle()
                 .fill(Color(rgb: CaptionColors.yellow))
-                .overlay { Circle().strokeBorder(OzenPalette.sky, lineWidth: 5) }
+                .overlay { Circle().strokeBorder(OzenPalette.teal, lineWidth: 5) }
             Circle()
                 .trim(from: 0.54, to: 0.70)
                 .stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
@@ -673,11 +758,11 @@ private struct HistorySearchIllustration: View {
         let scale: CGFloat = height == .compact || typeSize >= .xxLarge || hasSpeaker ? 0.65 : 1
         ZStack(alignment: .topLeading) {
             Capsule()
-                .fill(OzenPalette.sky.opacity(0.66))
+                .fill(OzenPalette.teal.opacity(0.66))
                 .frame(width: 76, height: 11)
                 .offset(x: 6, y: 10)
             Capsule()
-                .fill(OzenPalette.sky.opacity(0.34))
+                .fill(OzenPalette.teal.opacity(0.34))
                 .frame(width: 56, height: 11)
                 .offset(x: 6, y: 30)
             lens
@@ -705,10 +790,12 @@ private struct SessionRow: View {
     private var preview: some View {
         let isTitle = session.title == session.preview
         let rtl = CaptionLayout.readsRightToLeft(session.preview, languageCode: languageCode)
-        return Text(CaptionSpeechText.preview(session.preview, languageCode: languageCode))
+        let words = CaptionSpeechText.preview(session.preview, languageCode: languageCode)
+        return Text(words)
+            .accessibilityLabel(Text(words))
             .font(isTitle ? .headline : .body)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize || isSearchResult || isTitle ? nil : 2)
-            .foregroundStyle(.primary)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize || isSearchResult || isTitle ? nil : 1)
+            .foregroundStyle(isSearchResult ? OzenPalette.ink : OzenPalette.soft)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, isSearchResult ? 8 : 0)
             .padding(.vertical, isSearchResult ? 5 : 0)
@@ -722,67 +809,71 @@ private struct SessionRow: View {
             .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
     }
 
-    @ViewBuilder private var timing: some View {
+    @ScaledMetric private var nameSize: CGFloat = 18
+
+    private var names: String {
+        session.speakerNames.prefix(3).joined(separator: ", ") + (session.speakerNames.count > 3 ? tr(" ועוד", " and more") : "")
+    }
+
+    private var timestamp: some View {
         let started = Date(timeIntervalSince1970: session.startedAt)
-        Text(started.formatted(inAppLanguage: showsDate ? .abbreviated : .omitted, time: .shortened, utcOffsetSeconds: session.utcOffsetSeconds))
-            .fontWeight(.semibold)
-            .foregroundStyle(.primary)
-        if let duration = session.durationSeconds {
-            Text(ConversationStats.minutesText(duration))
-        }
+        return Text(started.formatted(inAppLanguage: showsDate ? .abbreviated : .omitted, time: .shortened, utcOffsetSeconds: session.utcOffsetSeconds))
+            .font(.subheadline.monospacedDigit())
+            .foregroundStyle(OzenPalette.soft)
     }
 
-    @ViewBuilder private var counts: some View {
-        Text(ConversationStats.linesText(session.segmentCount))
-        if session.starredCount > 0 {
-            Label("\(session.starredCount)", systemImage: "star.fill")
-                .foregroundStyle(.readable(.yellow))
-                .accessibilityLabel(ConversationStats.linesText(session.starredCount, adjective: (singular: "מסומנת", plural: "מסומנות"), englishAdjective: "starred"))
-        }
-    }
-
-    private func metadataPair<Content: View>(_ fields: Content) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) { fields }.fixedSize()
-            VStack(alignment: .leading, spacing: 4) { fields }
-        }
-    }
-
-    private var metadata: some View {
-        let clock = timing
-        let totals = counts
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                clock
-                totals
-            }
-            .fixedSize()
-            VStack(alignment: .leading, spacing: 4) {
-                metadataPair(clock)
-                metadataPair(totals)
+    private var name: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(session.title ?? (names.isEmpty ? tr("שיחה", "Conversation") : names))
+                .font(.system(size: nameSize, weight: .semibold))
+                .foregroundStyle(OzenPalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            if session.starredCount > 0 {
+                Image(systemName: "star.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.readable(.yellow))
+                    .accessibilityLabel(ConversationStats.linesText(session.starredCount, adjective: (singular: "מסומנת", plural: "מסומנות"), englishAdjective: "starred"))
             }
         }
-        .font(.subheadline)
-        .monospacedDigit()
-        .foregroundStyle(.readable(.secondary))
+    }
+
+    private var counts: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            if session.starredCount > 1 {
+                Text(ConversationStats.linesText(session.starredCount, adjective: (singular: "מסומנת", plural: "מסומנות"), englishAdjective: "starred"))
+                    .accessibilityHidden(true)
+            }
+            Text(ConversationStats.linesText(session.segmentCount))
+            if let duration = session.durationSeconds {
+                Text(ConversationStats.minutesText(duration))
+            }
+        }
+        .font(.footnote.monospacedDigit())
+        .foregroundStyle(OzenPalette.soft)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let title = session.title, title != session.preview {
-                Text(title)
-                    .font(.headline)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 5) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline) {
+                    name.fixedSize()
+                    Spacer(minLength: 8)
+                    timestamp.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    name
+                    timestamp
+                }
             }
-            if !session.preview.isEmpty { preview }
-            if !session.speakerNames.isEmpty {
-                Label(session.speakerNames.prefix(3).joined(separator: ", ") + (session.speakerNames.count > 3 ? tr(" ועוד", " and more") : ""), systemImage: "person.2")
-                    .font(.subheadline)
-                    .foregroundStyle(.readable(.secondary))
-                    .fixedSize(horizontal: false, vertical: true)
+            if !session.preview.isEmpty && session.preview != session.title { preview }
+            if session.title != nil && !names.isEmpty {
+                Text(names).font(.subheadline).foregroundStyle(OzenPalette.soft)
             }
-            metadata
+            counts
         }
-        .padding(.vertical, 6)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

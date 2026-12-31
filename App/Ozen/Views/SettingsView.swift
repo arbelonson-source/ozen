@@ -9,10 +9,24 @@ struct SettingsView: View {
     /// A place to open scrolled to, instead of the top.
     enum Focus: Hashable {
         case homeServerBackup
+
+        var page: SettingsSection {
+            switch self {
+            case .homeServerBackup: .engine
+            }
+        }
     }
 
     @Bindable var viewModel: LiveCaptionViewModel
-    var focus: Focus?
+    let focus: Focus?
+    @State private var path: [SettingsSection]
+
+    init(viewModel: LiveCaptionViewModel, focus: Focus? = nil) {
+        self.viewModel = viewModel
+        self.focus = focus
+        _path = State(initialValue: focus.map { [$0.page] } ?? [])
+    }
+
     @State private var initialFocusHandled = false
     @State private var hasDamagedCopy = false
     @State private var confirmingDamagedCopyDelete = false
@@ -102,7 +116,7 @@ struct SettingsView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.caption)
+        .font(.footnote)
         .foregroundStyle(.secondary)
         .accessibilityHidden(true)
     }
@@ -110,6 +124,7 @@ struct SettingsView: View {
     private func heading(_ section: SettingsSection) -> some View {
         Text(section.title)
             .textCase(nil)
+            .font(.title3.bold())
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
             .accessibilityFocused($sectionFocus, equals: section)
@@ -139,190 +154,298 @@ struct SettingsView: View {
         }
     }
 
-    private var settingsForm: some View {
+    private var sectionsMenu: some View {
+        SettingsSectionsMenu(engine: viewModel.settings.engine) { section in
+            initialFocusHandled = true
+            editingField = nil
+            path = [section]
+        }
+        .foregroundStyle(OzenPalette.teal)
+    }
+
+    private func row(_ section: SettingsSection, _ symbol: String, _ value: String = "", title: String? = nil, last: Bool = false) -> some View {
+        NavigationLink(value: section) {
+            SettingsGroupRow(symbol: symbol, title: title ?? section.title, value: value, last: last)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("settingsGroup-\(section)")
+    }
+
+    private func block(@ViewBuilder rows: () -> some View) -> some View {
+        VStack(spacing: 0, content: rows)
+            .background(OzenPalette.card, in: .rect(cornerRadius: 22, style: .continuous))
+    }
+
+    private var sourceName: String {
+        switch viewModel.settings.engine {
+        case .whisperKit: tr("טלפון", "Phone")
+        case .cloud: viewModel.settings.cloudProvider.name
+        case .homeServer, .appleSpeech: engineName(viewModel.settings.engine)
+        }
+    }
+
+    private var settingsIndex: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                SheetHeading(title: tr("הגדרות", "Settings")) {
+                    sectionsMenu
+                    SheetClose(action: close)
+                }
+                .padding(.leading, 4)
+                CaptionSizeControl(viewModel: viewModel, identifier: "settingsTextSize")
+                block {
+                    row(.display, "circle.lefthalf.filled", CaptionTheme.name(for: viewModel.display.theme))
+                    row(.spokenLanguage, "globe", viewModel.settings.spokenLanguage.spokenName)
+                    row(.engine, "waveform", sourceName, last: true)
+                }
+                block {
+                    row(.speakers, "person.2", "\(SavedSpeaker.grouping(viewModel.settings.speakerProfiles).count)")
+                    row(.alerts, "bell", viewModel.soundAlertPreferences.isEnabled || viewModel.keywordAlerts.contains(where: \.isEnabled) ? tr("פעיל", "On") : tr("כבוי", "Off"))
+                    row(.vocabulary, "quote.bubble", "\(viewModel.vocabulary.count)", title: tr("שמות ומילים", "Names and words"), last: true)
+                }
+                block {
+                    row(.speech, "speaker.wave.2", NumberText.decimal(Double(viewModel.speechRate), places: 2), title: tr("להגיד", "Say"), last: true)
+                }
+                block {
+                    NavigationLink {
+                        HistoryView(viewModel: viewModel, fromSettings: true)
+                    } label: {
+                        SettingsGroupRow(symbol: SettingsSection.history.symbol, title: tr("שיחות קודמות", "Previous conversations"), value: "", last: false)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("historyRow")
+                    row(.maintenance, "questionmark.circle")
+                    row(.about, "lock", Self.versionString, last: true)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 24)
+            .padding(.bottom, 40)
+        }
+        .background(OzenPalette.page)
+        .navigationTitle(tr("הגדרות", "Settings"))
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    @ViewBuilder
+    private func pageRows(_ section: SettingsSection) -> some View {
+        switch section {
+        case .display:
+            displaySection.id(SettingsSection.display)
+            displayOptionsSection
+        case .spokenLanguage, .appLanguage:
+            spokenLanguageSection.id(SettingsSection.spokenLanguage)
+            languageSection.id(SettingsSection.appLanguage)
+        case .engine, .engineOptions:
+            helperSettingsNote
+            engineSection.id(SettingsSection.engine)
+            engineOptions.id(SettingsSection.engineOptions(viewModel.settings.engine))
+        case .speakers, .behavior:
+            speakersSection.id(SettingsSection.speakers)
+            behaviourSection.id(SettingsSection.behavior)
+        case .alerts:
+            alertsSection.id(SettingsSection.alerts)
+        case .vocabulary:
+            vocabularySection.id(SettingsSection.vocabulary)
+        case .speech:
+            speechSection.id(SettingsSection.speech)
+        case .history:
+            historySection.id(SettingsSection.history)
+        case .maintenance, .shortcuts:
+            helperSettingsNote
+            helperPhoneSection
+            maintenanceSection.id(SettingsSection.maintenance)
+            siriSection.id(SettingsSection.shortcuts)
+        case .about:
+            aboutSection.id(SettingsSection.about)
+        }
+    }
+
+    private func settingsForm(_ section: SettingsSection) -> some View {
         ScrollViewReader { proxy in
             Form {
-                displaySection.id(SettingsSection.display)
-                displayOptionsSection
-                alertsSection.id(SettingsSection.alerts)
-                speechSection.id(SettingsSection.speech)
-                spokenLanguageSection.id(SettingsSection.spokenLanguage)
-                languageSection.id(SettingsSection.appLanguage)
-                historySection.id(SettingsSection.history)
-                helperSettingsNote
-                helperPhoneSection
-                engineSection.id(SettingsSection.engine)
-                engineOptions.id(SettingsSection.engineOptions(viewModel.settings.engine))
-                vocabularySection.id(SettingsSection.vocabulary)
-                speakersSection.id(SettingsSection.speakers)
-                behaviourSection.id(SettingsSection.behavior)
-                siriSection.id(SettingsSection.shortcuts)
-                maintenanceSection.id(SettingsSection.maintenance)
-                aboutSection.id(SettingsSection.about)
+                Text(section.page.title)
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(OzenPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($sectionFocus, equals: section.page)
+                    .accessibilityIdentifier("settingsPage-\(section)")
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    .listRowBackground(Color.clear)
+                pageRows(section)
+                    .listRowBackground(OzenPalette.card)
             }
+            .scrollContentBackground(.hidden)
+            .background(OzenPalette.page)
+            .contentMargins(.top, 8, for: .scrollContent)
+            .listSectionSpacing(14)
             .headerProminence(.increased)
-            .accessibilityIdentifier("settingsScreen")
-            .asksBeforeSwitchingModel($pendingBetterModel, viewModel: viewModel)
-            .alert(
-                tr("המחיקה נכשלה", "Deletion failed"),
-                isPresented: Binding(get: { credentialDeletionError != nil }, set: { if !$0 { credentialDeletionError = nil } }),
-                presenting: credentialDeletionError
-            ) { _ in
-                Button(tr("אישור", "OK"), role: .cancel) {}
-            } message: { message in
-                Text(message)
-            }
-            .alert(SavingTroubleNotice.title, isPresented: $entriesNotKeptAlert) {
-                Button(tr("נסו שוב", "Try again")) {
-                    if keyAlsoNotKept {
-                        closingAfterCloudConsent = true
-                        allowAndSaveCloudKey()
-                    } else {
-                        closeStoringEntries(keyKept: true)
-                    }
-                }
-                Button(tr("לסגור בכל זאת", "Close anyway")) { dismiss() }
-            } message: {
-                Text(entriesNotKeptMessage)
-            }
-            // On the Form, not the key field: asked by Close with the
-            // field scrolled away, the question never appeared.
-            .alert(tr("לשלוח את הקול ל־%1?", "Send the audio to %1?", args: ["\(viewModel.settings.cloudProvider.name)"]), isPresented: $askingCloudConsent) {
-                Button(tr("לאשר ולשמור", "Allow and save"), action: allowAndSaveCloudKey)
-                Button(tr("ביטול", "Cancel"), role: .cancel) {
-                    if closingAfterCloudConsent { closeStoringEntries(keyKept: true) }
-                    closingAfterCloudConsent = false
-                }
-            } message: {
-                Text(tr("כשהכתוביות מגיעות מ־%1, הקול מהמיקרופון נשלח לשירות דרך האינטרנט, יחד עם השמות, המילים המיוחדות והמילים החשובות. על מה שנשלח חלים תנאי השימוש ומדיניות הפרטיות של %1. בלי אישור שלכם, המפתח לא יישמר ושום דבר לא יישלח.", "While captions come from %1, the audio from the microphone is sent to it over the internet, together with the names and special words and the important words. %1’s own terms and privacy policy apply to what it receives. Without your OK, the key isn’t saved and nothing is sent.", args: ["\(viewModel.settings.cloudProvider.name)"]))
-            }
-            // Choosing another engine, or turning quiet hours on, slides its
-            // rows in and out rather than having the form jump.
-            .animation(reduceMotion ? nil : .default, value: viewModel.settings.engine)
-            .animation(reduceMotion ? nil : .default, value: viewModel.quietHours.isEnabled)
+            .onAppear { isOnScreen = true }
+            .onDisappear { isOnScreen = false }
             .modifier(ScrollsToFocus(focus: focus, proxy: proxy, handled: $initialFocusHandled))
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    SettingsSectionsMenu(engine: viewModel.settings.engine) { section in
-                        initialFocusHandled = true
-                        editingField = nil
-                        withAnimation(reduceMotion ? nil : .default, completionCriteria: .removed) {
-                            proxy.scrollTo(section, anchor: .top)
-                        } completion: {
-                            sectionFocus = section
-                        }
-                    }
+            .task(id: section) {
+                guard focus == nil || initialFocusHandled else { return }
+                switch section {
+                case .engineOptions, .shortcuts, .behavior, .appLanguage:
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(section, anchor: .top)
+                default: break
                 }
+                sectionFocus = section
+            }
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { sectionsMenu }
+                ToolbarItem(placement: .confirmationAction) { SheetClose(action: close) }
             }
         }
     }
 
     var body: some View {
-        NavigationStack {
-            settingsForm
-            .onAppear { isOnScreen = true }
-            .onDisappear { isOnScreen = false }
-            // The form can check even while the speaker rows are off screen.
-            .task(id: viewModel.settingsWereReset) {
-                let exists = await viewModel.hasDamagedSettingsCopy()
-                guard !Task.isCancelled else { return }
-                hasDamagedCopy = exists
-                damagedCopyDeleteFailed = false
-            }
-            .navigationTitle(tr("הגדרות", "Settings"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(tr("סגירה", "Close"), action: close)
-                        .keyboardShortcut(.cancelAction)
+        NavigationStack(path: $path) {
+            settingsIndex
+                .accessibilityIdentifier("settingsScreen")
+                .navigationDestination(for: SettingsSection.self) { section in
+                    settingsForm(section)
+                        .accessibilityIdentifier("settingsScreen")
+                }
+        }
+        .tint(OzenPalette.teal)
+        .presentationCornerRadius(34)
+        .asksBeforeSwitchingModel($pendingBetterModel, viewModel: viewModel)
+        .alert(
+            tr("המחיקה נכשלה", "Deletion failed"),
+            isPresented: Binding(get: { credentialDeletionError != nil }, set: { if !$0 { credentialDeletionError = nil } }),
+            presenting: credentialDeletionError
+        ) { _ in
+            Button(tr("אישור", "OK"), role: .cancel) {}
+        } message: { message in
+            Text(message)
+        }
+        .alert(SavingTroubleNotice.title, isPresented: $entriesNotKeptAlert) {
+            Button(tr("נסו שוב", "Try again")) {
+                if keyAlsoNotKept {
+                    closingAfterCloudConsent = true
+                    allowAndSaveCloudKey()
+                } else {
+                    closeStoringEntries(keyKept: true)
                 }
             }
-            .sheet(isPresented: $showingEnrollment) {
-                SpeakerEnrollmentView(viewModel: viewModel)
-                    .alertOverlay(for: viewModel)
-                    .pageSized()
+            Button(tr("לסגור בכל זאת", "Close anyway")) { dismiss() }
+        } message: {
+            Text(entriesNotKeptMessage)
+        }
+        // On the stack, not the key field: asked by Close with the
+        // field scrolled away, the question never appeared.
+        .alert(tr("לשלוח את הקול ל־%1?", "Send the audio to %1?", args: ["\(viewModel.settings.cloudProvider.name)"]), isPresented: $askingCloudConsent) {
+            Button(tr("לאשר ולשמור", "Allow and save"), action: allowAndSaveCloudKey)
+            Button(tr("ביטול", "Cancel"), role: .cancel) {
+                if closingAfterCloudConsent { closeStoringEntries(keyKept: true) }
+                closingAfterCloudConsent = false
             }
-            .fileImporter(isPresented: $showingRecordingImporter, allowedContentTypes: [.audio], allowsMultipleSelection: true) { picked in
-                if case .success(let urls) = picked { viewModel.startRecordingImport(urls) }
-            }
-            .alert(
-                tr("הקלטות", "Recordings"),
-                isPresented: Binding(get: { viewModel.recordingImport != nil }, set: { if !$0 { viewModel.recordingImport = nil } }),
-                presenting: viewModel.recordingImport
-            ) { _ in
-                Button(tr("אישור", "OK"), role: .cancel) {}
-            } message: { result in
-                Text(result.summary)
-            }
-            .alert(
-                tr("שינוי שם", "Rename"),
-                isPresented: Binding(get: { renamingProfile != nil }, set: { if !$0 { renamingProfile = nil } })
-            ) {
-                TextField(tr("שם", "Name"), text: $renameText)
-                    .autocorrectionDisabled()
-                Button(tr("שמירה", "Save")) {
-                    if let profile = renamingProfile {
-                        if let target = viewModel.mergeTarget(id: profile.id, renamingTo: renameText) {
-                            mergeQuestion = (profile, target)
-                        } else {
-                            viewModel.renameProfile(id: profile.id, to: renameText)
-                        }
-                    }
-                    renamingProfile = nil
-                }
-                Button(tr("ביטול", "Cancel"), role: .cancel) { renamingProfile = nil }
-            } message: {
-                Text(tr("השם החדש יופיע גם בשורות שכבר מוצגות.", "The new name will also appear on lines already in the captions."))
-            }
-            .alert(
-                SavedPersonMerge.question(mergingInto: mergeQuestion?.target ?? "").title,
-                isPresented: Binding(get: { mergeQuestion != nil }, set: { if !$0 { mergeQuestion = nil } })
-            ) {
-                Button(tr("מיזוג", "Merge")) {
-                    if let question = mergeQuestion {
-                        viewModel.renameProfile(id: question.profile.id, to: question.target)
-                    }
-                    mergeQuestion = nil
-                }
-                Button(tr("ביטול", "Cancel"), role: .cancel) {
-                    renamingProfile = mergeQuestion?.profile
-                    mergeQuestion = nil
-                }
-            } message: {
-                Text(speakerMergeExplanation)
-            }
-            .confirmationDialog(
-                tr("למחוק את %1 מהדוברים השמורים?", "Delete %1 from saved speakers?", args: ["\(pendingSpeakerRemoval ?? "")"]),
-                isPresented: Binding(get: { pendingSpeakerRemoval != nil }, set: { if !$0 { pendingSpeakerRemoval = nil } }),
-                titleVisibility: .visible,
-                presenting: pendingSpeakerRemoval
-            ) { name in
-                Button(tr("מחיקה", "Delete"), role: .destructive) { viewModel.removeSpeaker(named: name) }
-                Button(tr("ביטול", "Cancel"), role: .cancel) {}
-            } message: { name in
-                Text(Self.speakerRemovalMessage(for: name, profiles: viewModel.settings.speakerProfiles))
-            }
-            .confirmationDialog(
-                tr("למחוק את כל הכתוביות מהמסך?", "Delete all captions from the screen?"),
-                isPresented: Binding(get: { clearQuestion != nil }, set: { if !$0 { clearQuestion = nil } }),
-                titleVisibility: .visible,
-                presenting: clearQuestion
-            ) { question in
-                Button(tr("מחיקה", "Delete"), role: .destructive) {
-                    guard !viewModel.clear(after: question) else { return }
-                    // Asked again with what is true now, unless the person
-                    // has moved on meanwhile: opened History in those
-                    // 400 ms, the question came up over it.
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(400))
-                        guard isOnScreen else { return }
-                        clearQuestion = viewModel.clearQuestion
+        } message: {
+            Text(tr("כשהכתוביות מגיעות מ־%1, הקול מהמיקרופון נשלח לשירות דרך האינטרנט, יחד עם השמות, המילים המיוחדות והמילים החשובות. על מה שנשלח חלים תנאי השימוש ומדיניות הפרטיות של %1. בלי אישור שלכם, המפתח לא יישמר ושום דבר לא יישלח.", "While captions come from %1, the audio from the microphone is sent to it over the internet, together with the names and special words and the important words. %1’s own terms and privacy policy apply to what it receives. Without your OK, the key isn’t saved and nothing is sent.", args: ["\(viewModel.settings.cloudProvider.name)"]))
+        }
+        // Choosing another engine, or turning quiet hours on, slides its
+        // rows in and out rather than having the form jump.
+        .animation(reduceMotion ? nil : .default, value: viewModel.settings.engine)
+        .animation(reduceMotion ? nil : .default, value: viewModel.quietHours.isEnabled)
+
+        // The form can check even while the speaker rows are off screen.
+        .task(id: viewModel.settingsWereReset) {
+            let exists = await viewModel.hasDamagedSettingsCopy()
+            guard !Task.isCancelled else { return }
+            hasDamagedCopy = exists
+            damagedCopyDeleteFailed = false
+        }
+        .sheet(isPresented: $showingEnrollment) {
+            SpeakerEnrollmentView(viewModel: viewModel)
+                .alertOverlay(for: viewModel)
+                .pageSized()
+        }
+        .fileImporter(isPresented: $showingRecordingImporter, allowedContentTypes: [.audio], allowsMultipleSelection: true) { picked in
+            if case .success(let urls) = picked { viewModel.startRecordingImport(urls) }
+        }
+        .alert(
+            tr("הקלטות", "Recordings"),
+            isPresented: Binding(get: { viewModel.recordingImport != nil }, set: { if !$0 { viewModel.recordingImport = nil } }),
+            presenting: viewModel.recordingImport
+        ) { _ in
+            Button(tr("אישור", "OK"), role: .cancel) {}
+        } message: { result in
+            Text(result.summary)
+        }
+        .alert(
+            tr("שינוי שם", "Rename"),
+            isPresented: Binding(get: { renamingProfile != nil }, set: { if !$0 { renamingProfile = nil } })
+        ) {
+            TextField(tr("שם", "Name"), text: $renameText)
+                .autocorrectionDisabled()
+            Button(tr("שמירה", "Save")) {
+                if let profile = renamingProfile {
+                    if let target = viewModel.mergeTarget(id: profile.id, renamingTo: renameText) {
+                        mergeQuestion = (profile, target)
+                    } else {
+                        viewModel.renameProfile(id: profile.id, to: renameText)
                     }
                 }
-                Button(tr("ביטול", "Cancel"), role: .cancel) {}
-            } message: { question in
-                Text(question.text)
+                renamingProfile = nil
             }
+            Button(tr("ביטול", "Cancel"), role: .cancel) { renamingProfile = nil }
+        } message: {
+            Text(tr("השם החדש יופיע גם בשורות שכבר מוצגות.", "The new name will also appear on lines already in the captions."))
+        }
+        .alert(
+            SavedPersonMerge.question(mergingInto: mergeQuestion?.target ?? "").title,
+            isPresented: Binding(get: { mergeQuestion != nil }, set: { if !$0 { mergeQuestion = nil } })
+        ) {
+            Button(tr("מיזוג", "Merge")) {
+                if let question = mergeQuestion {
+                    viewModel.renameProfile(id: question.profile.id, to: question.target)
+                }
+                mergeQuestion = nil
+            }
+            Button(tr("ביטול", "Cancel"), role: .cancel) {
+                renamingProfile = mergeQuestion?.profile
+                mergeQuestion = nil
+            }
+        } message: {
+            Text(speakerMergeExplanation)
+        }
+        .confirmationDialog(
+            tr("למחוק את %1 מהדוברים השמורים?", "Delete %1 from saved speakers?", args: ["\(pendingSpeakerRemoval ?? "")"]),
+            isPresented: Binding(get: { pendingSpeakerRemoval != nil }, set: { if !$0 { pendingSpeakerRemoval = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingSpeakerRemoval
+        ) { name in
+            Button(tr("מחיקה", "Delete"), role: .destructive) { viewModel.removeSpeaker(named: name) }
+            Button(tr("ביטול", "Cancel"), role: .cancel) {}
+        } message: { name in
+            Text(Self.speakerRemovalMessage(for: name, profiles: viewModel.settings.speakerProfiles))
+        }
+        .confirmationDialog(
+            tr("למחוק את כל הכתוביות מהמסך?", "Delete all captions from the screen?"),
+            isPresented: Binding(get: { clearQuestion != nil }, set: { if !$0 { clearQuestion = nil } }),
+            titleVisibility: .visible,
+            presenting: clearQuestion
+        ) { question in
+            Button(tr("מחיקה", "Delete"), role: .destructive) {
+                guard !viewModel.clear(after: question) else { return }
+                // Asked again with what is true now, unless the person
+                // has moved on meanwhile: opened History in those
+                // 400 ms, the question came up over it.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    guard isOnScreen else { return }
+                    clearQuestion = viewModel.clearQuestion
+                }
+            }
+            Button(tr("ביטול", "Cancel"), role: .cancel) {}
+        } message: { question in
+            Text(question.text)
         }
         // A pushed guide hides the form while the person is still entering the code.
         .interactiveDismissDisabled(hasUnsavedCloudKey || hasPendingHomeEntries)
@@ -371,7 +494,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(engineName(kind))
                         Text(Self.engineSummary(kind, spokenLanguage: viewModel.settings.spokenLanguage))
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                     .tag(kind)
@@ -379,8 +502,6 @@ struct SettingsView: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
-        } header: {
-            heading(.engine)
         } footer: {
             Text(tr("שינוי המנוע מפעיל מחדש את ההאזנה. הכתוביות שכבר על המסך נשארות.", "Changing the engine restarts listening. Captions already on screen stay."))
         }
@@ -562,7 +683,7 @@ struct SettingsView: View {
                     cloudKeyCheckLabel(cloudKeyCheck)
                 } else {
                     Label(tr("מפתח שמור בטלפון", "Key saved on the phone"), systemImage: "key.fill")
-                        .foregroundStyle(.readable(.green))
+                        .foregroundStyle(OzenPalette.teal)
                 }
             } else {
                 Text(tr("המפתח הוא קוד ארוך שמקבלים באתר של %1 אחרי שפותחים שם חשבון.", "A key is a long code you get from the %1 website after opening an account there.", args: ["\(viewModel.settings.cloudProvider.name)"]))
@@ -701,7 +822,7 @@ struct SettingsView: View {
             }
             if hasHomeServerCode {
                 Label(tr("קוד צימוד שמור בטלפון", "Pairing code saved on the phone"), systemImage: "key.fill")
-                    .foregroundStyle(.readable(.green))
+                    .foregroundStyle(OzenPalette.teal)
             }
             let codeFieldName = hasHomeServerCode ? tr("קוד חדש במקום השמור", "New code instead of the saved one") : tr("קוד הצימוד מהמחשב", "The pairing code from the computer")
             SecureField(codeFieldName, text: $homeServerCodeDraft)
@@ -798,7 +919,7 @@ struct SettingsView: View {
                     .accessibilityIdentifier("homeServerBeamSlider")
                 sliderEnds(tr("מהיר יותר", "Faster"), tr("מדויק יותר", "More accurate"))
                 Text(tr("ההבדל בזמן ההמתנה קטן מאוד, חלקיק שנייה. עדיף להשאיר על 5, אלא אם אתם יודעים מה אתם עושים.", "The difference in waiting time is very small, a fraction of a second. Leave it at 5 unless you know what you’re doing."))
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
                 if Int(viewModel.homeServerBeam) != AppSettings.default.homeServerBeam {
                     Button(tr("חזרה להגדרה הרגילה", "Back to the usual setting")) {
@@ -857,7 +978,7 @@ struct SettingsView: View {
         switch check {
         case .connected:
             Label(text, systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.readable(.green))
+                .foregroundStyle(OzenPalette.teal)
         case .codeRefused, .pairingChanged:
             Label(text, systemImage: "key.slash")
                 .foregroundStyle(.readable(.red))
@@ -1099,7 +1220,7 @@ struct SettingsView: View {
         switch result {
         case .accepted:
             Label(result.message, systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.readable(.green))
+                .foregroundStyle(OzenPalette.teal)
         case .rejected:
             Label(result.message, systemImage: "xmark.octagon.fill")
                 .foregroundStyle(.readable(.red))
@@ -1188,11 +1309,10 @@ struct SettingsView: View {
     private var displaySection: some View {
         Section {
             CaptionSizeControl(viewModel: viewModel, identifier: "settingsTextSize")
+                .listRowInsets(EdgeInsets())
             SettingsThemePicker(selection: $viewModel.display.theme)
             Toggle(tr("טקסט מודגש", "Bold text"), isOn: $viewModel.display.boldText)
             Toggle(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), isOn: $viewModel.display.emphasizeNumbers)
-        } header: {
-            heading(.display)
         }
         .sensoryFeedback(.selection, trigger: viewModel.display.theme)
     }
@@ -1353,8 +1473,6 @@ struct SettingsView: View {
                         .announcing(Self.allDayQuietHoursText, whenTurningTrue: viewModel.quietHours.startHour == viewModel.quietHours.endHour)
                 }
             }
-        } header: {
-            heading(.alerts)
         } footer: {
             Text(FlashAlertsHint.after(tr("רטט והדגשה כשנאמרת מילה חשובה, והודעה בראש המסך כשנשמעים צלצול בדלת, טלפון, אזעקה ועוד. כשהטלפון בכיס או נעול, אותן התראות מגיעות כהתראות רגילות של הטלפון, ויש גם התראה אם הכתוביות נעצרו ולא חזרו לבד.", "Vibration and highlighting when an important word is said; a banner when a doorbell, phone, alarm, or other sound is heard. When the phone is in a pocket or locked, the same alerts arrive as a phone notification, plus a notification if captions stopped and didn’t come back on their own.")))
         }
@@ -1421,8 +1539,6 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.readable(.orange))
             }
-        } header: {
-            heading(.speech)
         } footer: {
             Text(tr("הכתוביות מושהות בזמן שהטלפון מדבר, וממשיכות לבד אחר כך.", "Captions pause while the phone is speaking, and resume on their own."))
         }
@@ -1433,14 +1549,12 @@ struct SettingsView: View {
     private var historySection: some View {
         Section {
             NavigationLink {
-                HistoryView(viewModel: viewModel)
+                HistoryView(viewModel: viewModel, fromSettings: true)
             } label: {
                 Label(tr("שיחות קודמות", "Previous conversations"), systemImage: "clock.arrow.circlepath")
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("historyRow")
-        } header: {
-            heading(.history)
         } footer: {
             Text(viewModel.saveHistory ? tr("השיחות נשמרות בטלפון.", "Conversations are saved on the phone.") : tr("שמירת שיחות כבויה.", "Saving conversations is off."))
         }
@@ -1606,8 +1720,6 @@ struct SettingsView: View {
             .accessibilityValue(viewModel.importingRecordings ? tr("רק רגע", "Just a moment") : "")
             .accessibilityIdentifier("importRecordingsButton")
             if hasDamagedCopy { damagedCopyRows }
-        } header: {
-            heading(.speakers)
         } footer: {
             Text(tr("דובר שמור מזוהה בשמו כבר מהמשפט הראשון. אפשר גם ללחוץ לחיצה ארוכה על שורה בכתוביות, לבחור ״מי מדבר?״ ולתת שם אחרי שהאדם כבר דיבר. בהוספה מהקלטות, כל קובץ נשמר תחת השם שבשם הקובץ: ״סבתא 1״ ו״סבתא 2״ הן שתי הקלטות של סבתא. בכל קובץ צריך לדבר רק אדם אחד.", "A saved speaker is recognized by name from the first sentence. You can also press and hold a line in the captions, choose “Who is speaking?”, and give a name after the person has already spoken. When adding from recordings, each file is saved under the name in its file name: “Grandma 1” and “Grandma 2” are two recordings of Grandma. Only one person should speak in each file."))
         }
@@ -1751,8 +1863,6 @@ struct SettingsView: View {
             } label: {
                 Label(tr("ניקוי הכתוביות מהמסך", "Clear captions from the screen"), systemImage: "trash")
             }
-        } header: {
-            heading(.maintenance)
         }
     }
 
@@ -1779,8 +1889,6 @@ struct SettingsView: View {
             Link(destination: URL(string: "https://github.com/argmaxinc/argmax-oss-swift")!) {
                 Label(tr("WhisperKit (MIT) — מנוע Whisper", "WhisperKit (MIT) — Whisper engine"), systemImage: "shippingbox")
             }
-        } header: {
-            heading(.about)
         } footer: {
             Text(tr("אוזן היא תוכנה חופשית בקוד פתוח (AGPL-3.0): כל עותק שלה חייב להישאר חופשי ופתוח. אלא אם בחרתם אחרת למעלה, כל העיבוד נעשה בטלפון ושום דבר לא נשלח החוצה.", "Ozen is free, open-source software (AGPL-3.0): every copy of it has to stay free and open. Unless you chose otherwise above, all processing happens on the phone and nothing is sent out."))
         }
@@ -1897,37 +2005,17 @@ struct CaptionSizeControl: View {
     @Environment(\.colorSchemeContrast) private var contrast
     private var previewTheme: CaptionTheme { CaptionTheme(viewModel.display.theme, system: systemScheme, contrast: contrast) }
 
+    private func sizeLabel(large: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: large ? "textformat.size.larger" : "textformat.size.smaller")
+                .font(large ? .title2 : .body)
+            if large { Text("\(Int(viewModel.display.fontSize))").font(.callout.monospacedDigit()) }
+        }
+        .foregroundStyle(OzenPalette.ink)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SettingsValueLabel(
-                title: tr("גודל טקסט", "Text size"),
-                value: "\(Int(viewModel.display.fontSize))",
-                emphasizesValue: true
-            )
-            .accessibilityHidden(true)
-            Slider(
-                value: $viewModel.display.fontSize,
-                in: DisplayPreferences.minimumFontSize...DisplayPreferences.maximumFontSize,
-                step: 2
-            ) {
-                Text(tr("גודל טקסט", "Text size"))
-            } minimumValueLabel: {
-                Image(systemName: "textformat.size.smaller")
-            } maximumValueLabel: {
-                Image(systemName: "textformat.size.larger")
-            }
-            .accessibilityValue(SliderSpeech.textSize(viewModel.display.fontSize, in: Localization.language))
-            .accessibilityHint(SliderSpeech.textSizeHint(in: Localization.language))
-            .accessibilityIdentifier(identifier)
-            // A pinch on the caption screen changes this too, and one
-            // made by accident had no quick way back. The usual size is
-            // the one that follows the phone's own text size.
-            if Int(viewModel.display.fontSize) != Int(DisplayPreferences.fontSize(followingBodySize: viewModel.phoneBodySize)) {
-                Button(tr("חזרה לגודל הרגיל", "Back to the usual size")) {
-                    viewModel.display.fontSizeChosen = false
-                }
-                .accessibilityIdentifier("resetFontSizeButton")
-            }
+        VStack(alignment: .leading, spacing: 0) {
             // With a number in it, so the number switch below shows
             // what it does right here.
             Text(
@@ -1943,15 +2031,42 @@ struct CaptionSizeControl: View {
                 .multilineTextAlignment(.leading)
                 .lineSpacing(viewModel.display.fontSize * 0.15)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(previewTheme.background, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.75 : 0.22))
-                        .allowsHitTesting(false)
-                }
+                .frame(maxWidth: .infinity, minHeight: 104, alignment: .leading)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 18)
+                .background(previewTheme.background)
                 .foregroundStyle(previewTheme.text)
+            VStack(spacing: 4) {
+                Slider(
+                    value: $viewModel.display.fontSize,
+                    in: DisplayPreferences.minimumFontSize...DisplayPreferences.maximumFontSize,
+                    step: 2
+                ) {
+                    Text(tr("גודל טקסט", "Text size"))
+                } minimumValueLabel: {
+                    sizeLabel(large: false)
+                } maximumValueLabel: {
+                    sizeLabel(large: true)
+                }
+                .frame(minHeight: 44)
+                .accessibilityValue(SliderSpeech.textSize(viewModel.display.fontSize, in: Localization.language))
+                .accessibilityHint(SliderSpeech.textSizeHint(in: Localization.language))
+                .accessibilityIdentifier(identifier)
+                // A pinch on the caption screen changes this too, and one
+                // made by accident had no quick way back. The usual size is
+                // the one that follows the phone's own text size.
+                if Int(viewModel.display.fontSize) != Int(DisplayPreferences.fontSize(followingBodySize: viewModel.phoneBodySize)) {
+                    Button(tr("חזרה לגודל הרגיל", "Back to the usual size")) {
+                        viewModel.display.fontSizeChosen = false
+                    }
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("resetFontSizeButton")
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 10)
         }
+        .background(OzenPalette.card)
+        .clipShape(.rect(cornerRadius: 22, style: .continuous))
     }
 }

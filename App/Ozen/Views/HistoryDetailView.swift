@@ -103,12 +103,12 @@ struct HistoryDetailView: View {
         !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private static let listSpace = "historyList"
+    nonisolated private static let listSpace = "historyList"
 
     /// "What time was the appointment again?": every line with a number in
     /// it, gathered at the top, each one a tap away from where it was said.
     private func numbersSection(_ record: TranscriptSessionRecord, proxy: ScrollViewProxy) -> some View {
-        HistorySection(title: tr("מספרים שנאמרו", "Numbers mentioned"), disclosureID: "historyNumbersDisclosure") {
+        HistorySection(title: tr("מספרים שנאמרו", "Numbers mentioned"), disclosureID: "historyNumbersDisclosure", disclosureOverride: true) {
             // Numbered rather than by line: the transcript below already
             // uses the line IDs, and a second view with the same ID would
             // be the one a tap scrolls to.
@@ -159,6 +159,13 @@ struct HistoryDetailView: View {
         let selectedID = arrivedLineID ?? currentID
         return ScrollViewReader { proxy in
             List {
+                Text(record.title ?? tr("שיחה", "Conversation"))
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(OzenPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 4, trailing: 4))
+                    .listRowBackground(Color.clear)
                 if record.cutShort {
                     Section {
                         Label(TranscriptSessionRecord.cutShortNote, systemImage: "exclamationmark.triangle")
@@ -167,9 +174,11 @@ struct HistoryDetailView: View {
                 }
                 if let stats, stats.totalWords > 0 {
                     ConversationSummarySection(stats: stats, slots: lineIndex.slots)
+                        .listRowBackground(OzenPalette.card)
                 }
                 if !lineIndex.numberLines.isEmpty {
                     numbersSection(record, proxy: proxy)
+                        .listRowBackground(OzenPalette.card)
                 }
                 Section {
                     ForEach(record.segments) { segment in
@@ -193,9 +202,16 @@ struct HistoryDetailView: View {
                         // The caption screen's highlight yellow, drawn solid so the
                         // speaker colours keep their contrast on it whatever the
                         // list draws behind (colour-contrast.json, found.* rows).
-                        .listRowBackground(isMatch || isSelected ? SavedLineHighlight(
-                            isSelected: isSelected, showsField: isMatch || segment.id == arrivedLineID
-                        ) : nil)
+                        .listRowBackground(
+                            ZStack {
+                                OzenPalette.card
+                                if isMatch || isSelected {
+                                    SavedLineHighlight(isSelected: isSelected, showsField: isMatch || segment.id == arrivedLineID)
+                                }
+                            }
+                        )
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 10, leading: 18, bottom: 10, trailing: 18))
                         .accessibilityAddTraits(isSelected && segment.id == currentID ? .isSelected : [])
                         .accessibilityFocused($focusedLineID, equals: segment.id)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.listSpace)) } action: { frame in
@@ -215,11 +231,20 @@ struct HistoryDetailView: View {
                         }
                     }
                 } header: {
-                    HistoryHeading(title: HistoryDays.heading(startedAt: record.startedAt, utcOffsetSeconds: record.utcOffsetSeconds))
+                    Text(HistoryDays.heading(startedAt: record.startedAt, utcOffsetSeconds: record.utcOffsetSeconds))
+                        .font(.title3.bold())
+                        .textCase(nil)
+                        .foregroundStyle(OzenPalette.ink)
+                        .accessibilityAddTraits(.isHeader)
                 } footer: {
                     Text(record.sourceLine)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(OzenPalette.page)
+            .listSectionSpacing(12)
+            .contentMargins(.horizontal, 18, for: .scrollContent)
+            .contentMargins(.top, 10, for: .scrollContent)
             .task {
                 // Give the list a moment to lay out, then open where the
                 // search found something instead of at the top.
@@ -380,10 +405,10 @@ struct HistoryDetailView: View {
         .accessibilityLabel(title)
     }
 
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
+    @ViewBuilder
+    private var matchControls: some View {
         if matches.count > (isSearch ? 1 : 0) {
-            ToolbarItemGroup(placement: .bottomBar) {
+            HStack(spacing: 12) {
                 if matches.count > 1 {
                     Button {
                         step(backwards: true)
@@ -396,7 +421,18 @@ struct HistoryDetailView: View {
                 }
                 nextMatchButton
             }
+            .font(.headline)
+            .buttonStyle(.plain)
+            .foregroundStyle(OzenPalette.teal)
+            .padding(.vertical, 4)
+            .padding(.horizontal, 18)
+            .frame(maxWidth: .infinity)
+            .background(OzenPalette.page)
         }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
         if let record {
             ToolbarItem(placement: .primaryAction) {
                 // One control for both states, so VoiceOver focus stays put when the text is ready.
@@ -466,7 +502,8 @@ struct HistoryDetailView: View {
                 ContentUnavailableView(tr("השיחה לא נמצאה", "Conversation not found"), systemImage: "questionmark.folder")
             }
         }
-        .navigationTitle(record?.title ?? tr("שיחה", "Conversation"))
+        .navigationTitle("")
+        .tint(OzenPalette.teal)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { viewModel.historyOpened(sessionID) }
         .onDisappear {
@@ -477,6 +514,7 @@ struct HistoryDetailView: View {
             arrivalTask?.cancel()
             arrivedLineID = nil
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { matchControls }
         .toolbar { toolbarContent }
         .onChange(of: waitHasFocus) { wasOnTheWait, isOnTheWait in
             focusMoves.count = HistoryOpening.personMovesWhileLoading(after: focusMoves.count, stillLoading: !hasLoaded, wasOnTheWait: wasOnTheWait, isOnTheWait: isOnTheWait)
@@ -760,7 +798,7 @@ private struct SavedLineHighlight: View {
     let showsField: Bool
 
     var body: some View {
-        Color(uiColor: .secondarySystemGroupedBackground)
+        OzenPalette.card
             .overlay {
                 if showsField { Color(rgb: CaptionColors.highlightField(onDark: colorScheme == .dark)) }
             }
@@ -821,12 +859,18 @@ struct SavedLineContent: View {
                 numberColor: nil,
                 linkingPhoneNumbers: linkingPhoneNumbers
             )
-            .font(.system(size: lineSize))
-            .foregroundStyle(.primary)
+            .font(.system(size: lineSize, weight: .medium))
+            .foregroundStyle(OzenPalette.ink)
             .lineSpacing(3)
             .fixedSize(horizontal: false, vertical: true)
         }
         .lineLimit(nil)
+        .overlay(alignment: .leading) {
+            if segment.isStarred {
+                Capsule().fill(Color.yellow.readable(on: colorScheme)).frame(width: 4)
+                    .padding(.leading, -10)
+            }
+        }
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
@@ -913,7 +957,7 @@ private struct ConversationSummarySection: View {
     }
 
     var body: some View {
-        HistorySection(title: tr("סיכום", "Summary"), disclosureID: "historySummaryDisclosure") {
+        HistorySection(title: tr("סיכום", "Summary"), disclosureID: "historySummaryDisclosure", disclosureOverride: true) {
             Text(stats.hebrewSummary)
                 .font(.headline)
 
