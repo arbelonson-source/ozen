@@ -572,27 +572,7 @@ class OnboardingDeviceTest {
     }
 
     @Test
-    fun onAPhoneInNoneOfTheAppsLanguagesSkipStartsCaptionsInEnglish() = onAnItalianPhone {
-        compose.onNodeWithText("Skip").performClick()
-        compose.onNodeWithText("Which language do people around you speak?").assertExists()
-        compose.waitUntil(5_000) { app.settings.current.value.languageCode == "en" }
-        compose.onNodeWithText("English").performScrollTo().assertIsSelected()
-        compose.onNodeWithText("Skip").performClick()
-        compose.waitUntil(60_000) { app.settings.current.value.hasCompletedOnboarding }
-        assertEquals("en", app.settings.current.value.languageCode)
-    }
-
-    @Test
-    fun onAPhoneInNoneOfTheAppsLanguagesSkipKeepsHebrewThatWasTapped() = onAnItalianPhone {
-        compose.onNodeWithText("Next").performClick()
-        compose.onNodeWithText("Next").performClick()
-        compose.onNodeWithText(UILanguage.Hebrew.spokenName).performScrollTo().performClick()
-        compose.onNodeWithText("Skip").performClick()
-        compose.waitUntil(60_000) { app.settings.current.value.hasCompletedOnboarding }
-        assertEquals("he", app.settings.current.value.languageCode)
-    }
-
-    private fun onAnItalianPhone(walk: () -> Unit) {
+    fun onAPhoneInNoneOfTheAppsLanguagesTheFirstSkipShowsHebrewStillSelected() {
         val phone = LocaleList.getDefault()
         try {
             compose.runOnUiThread {
@@ -600,7 +580,12 @@ class OnboardingDeviceTest {
                 app.settings.change { it.phoneSpeed = null }
             }
             compose.waitForIdle()
-            walk()
+            compose.onNodeWithText("Skip").performClick()
+            compose.onNodeWithText("Which language do people around you speak?").assertExists()
+            compose.onNodeWithText(UILanguage.Hebrew.spokenName).performScrollTo().assertIsSelected()
+            compose.onNodeWithText("English").performScrollTo().assertIsNotSelected()
+            assertEquals("he", app.settings.current.value.languageCode)
+            assertEquals(false, app.settings.current.value.hasCompletedOnboarding)
         } finally {
             compose.runOnUiThread { LocaleList.setDefault(phone) }
         }

@@ -29,10 +29,10 @@ object StartCaptionsRequest {
     fun launchPendingIntent(context: Context): PendingIntent =
         PendingIntent.getActivity(context, 0, launchIntent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-    fun phoneLanguages(): List<String> =
-        LocaleList.getDefault().let { list -> (0 until list.size()).map { list[it].toLanguageTag() } }
-
-    fun appLanguage(settings: SettingsHolder): UILanguage = settings.current.value.appLanguage.resolved(phoneLanguages())
+    fun appLanguage(settings: SettingsHolder): UILanguage {
+        val phoneLanguages = LocaleList.getDefault().let { list -> (0 until list.size()).map { list[it].toLanguageTag() } }
+        return settings.current.value.appLanguage.resolved(phoneLanguages)
+    }
 
     fun applyAppLanguage(settings: SettingsHolder) {
         Localization.language = appLanguage(settings)

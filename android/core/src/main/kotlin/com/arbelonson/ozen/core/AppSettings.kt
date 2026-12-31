@@ -546,19 +546,6 @@ class AppSettings(
             languageCode = language.languageCode
         }
 
-    /**
-     * What Skip in the walkthrough sets the spoken language to on a phone
-     * that names only languages Ozen doesn't have, so that captions follow
-     * the app into English; null leaves it. A language tapped or already
-     * passed, and a walkthrough shown again, are the person's own choice.
-     */
-    fun spokenLanguageOnSkip(phoneLanguages: List<String>, pickedByHand: Boolean, pastTheQuestion: Boolean, ranBefore: Boolean): UILanguage? {
-        if (pickedByHand || pastTheQuestion || ranBefore) return null
-        if (appLanguage != AppLanguage.System || spokenLanguage != UILanguage.Hebrew) return null
-        if (phoneLanguages.isEmpty() || phoneLanguages.any { UILanguage.match(it) != null }) return null
-        return UILanguage.English
-    }
-
     /** The model the phone's own engine runs: the saved choice if the spoken language offers it, else the recommended one. */
     val phoneModel: PhoneModel
         get() = PhoneModelCatalog.effective(spokenLanguage, phoneModelFile)
