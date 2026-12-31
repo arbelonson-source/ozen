@@ -3902,7 +3902,7 @@ public final class LiveCaptionViewModel {
     @discardableResult
     public func reply(_ text: String, to destination: ReplyDestination) -> Bool {
         switch destination {
-        case .aloud: speak(text)
+        case .aloud: !calls.repliesWait && speak(text)
         case .caller(let call): calls.currentCall?.id == call && calls.send(text)
         }
     }

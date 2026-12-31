@@ -333,6 +333,37 @@ struct CallsInAppTests {
         #expect(app.synthesizer.requests.isEmpty, "what was for the caller is never said in the room")
     }
 
+    @Test("a call that ends while an answer is written in big letters says so there, keeps the words, and a tap meant for Send says nothing aloud")
+    func endsUnderBigLetters() async throws {
+        let app = try App()
+        await app.model.start()
+        app.line.ring(name: "Dana", id: "a")
+        try #require(await app.answer())
+        app.model.typeToSpeakDraft = "half a sentence"
+        let screen = try DrawnScreen(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), size: CGSize(width: 402, height: 874))
+        defer { screen.close() }
+        #expect(await screen.waitFor { $0.part("bigTextButton") != nil })
+        #expect(screen.press("bigTextButton"))
+        try #require(await eventually(within: .seconds(5)) { screen.covered != nil && screen.part("bigTextClear") != nil })
+        let send = try #require(screen.parts.first { $0.label == CallText.send && $0.identifier != "" || $0.label == CallText.send }).frame
+        app.line.end(.callerLeft)
+        let aloud = tr("השמעה", "Speak")
+        for _ in 0..<12 {
+            _ = screen.press(CallText.send)
+            _ = screen.press(aloud)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(app.synthesizer.requests.isEmpty && app.line.said.isEmpty)
+        #expect(app.model.typeToSpeakDraft == "half a sentence")
+        #expect(await screen.waitFor { $0.part("callEndedText")?.label.contains(CallText.callerLeft) == true }, "\(screen.parts)")
+        let same = try #require(screen.parts.first { $0.label == aloud }, "\(screen.parts)").frame
+        #expect(same.intersects(send), "nothing else takes its place under the finger: \(send) \(same)")
+        #expect(await eventually(within: .seconds(4)) {
+            _ = screen.press(aloud)
+            return app.synthesizer.requests.count == 1
+        }, "later it is a choice again")
+    }
+
     @Test("big letters somebody closed by hand don't come back after a call; those the call closed do")
     func privateLetters() async throws {
         let app = try App()

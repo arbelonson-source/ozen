@@ -253,6 +253,60 @@ struct CallLayoutTests {
         #expect(lines("עדיין קבלו את הצעות הרשויות").count == long.count)
     }
 
+    @Test("over any other screen the call takes a place of its own: no button of that screen lies under it, during the call and as it ends", arguments: Room.all, sizes)
+    func besideAnotherScreen(_ room: Room, _ text: UIContentSizeCategory) async throws {
+        for typing in [true, false] {
+            let app = try await App(simple: false)
+            try await app.talk(saying: Self.words)
+            let screen = typing
+                ? try draw(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), room, text)
+                : try draw(SettingsView(viewModel: app.model).alertOverlay(for: app.model), room, text)
+            defer { screen.close() }
+            func others(_ screen: DrawnScreen) -> [DrawnScreen.Part] {
+                screen.parts.filter { $0.isButton && !$0.identifier.hasPrefix("call") && $0.frame.minY < room.size.height / 2 }
+            }
+            // The system leaves out what is beyond the simulator's own
+            // screen, and in a wide window that is Close.
+            let hasClose = room.size.width <= UIScreen.main.bounds.width
+            func isThere(_ screen: DrawnScreen) -> Bool {
+                hasClose ? others(screen).contains { $0.label == tr("סגירה", "Close") } : !others(screen).isEmpty
+            }
+            for over in [false, true] {
+                if over { app.line.end(.callerLeft) }
+                let name = over ? "callEndedText" : "callHangUp"
+                #expect(await screen.waitFor { $0.part(name) != nil && isThere($0) }, "\(typing) \(over) \(screen.parts)")
+                try await Task.sleep(for: .milliseconds(500))
+                let seen: Comment = "\(typing) \(over) \(room.name) \(text.rawValue) \(screen.parts)"
+                let call = screen.parts.filter { $0.identifier.hasPrefix("call") }
+                #expect(call.allSatisfy { room.usable.contains($0.frame) }, seen)
+                #expect(isThere(screen), seen)
+                for button in others(screen) {
+                    #expect(button.frame.minY >= room.usable.minY, "\(button) \(seen)")
+                    #expect(!call.contains { $0.frame.insetBy(dx: 1, dy: 1).intersects(button.frame) }, "\(button) lies under the call. \(seen)")
+                }
+            }
+        }
+    }
+
+    @Test("a word from the list that is heard while an answer is typed in a call hides neither the call nor where the words go")
+    func alertBesideTheCall() async throws {
+        let app = try await App(simple: false)
+        try await app.talk(saying: Self.words)
+        let room = try #require(Room.all.first { $0.name == "iPhone" })
+        let screen = try draw(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), room, .large)
+        defer { screen.close() }
+        #expect(await screen.waitFor { $0.part("sayInCallNote") != nil })
+        app.model.addKeywordAlert(phrase: "תרופה")
+        app.say("קחי את התרופה עכשיו")
+        #expect(await eventually(within: .seconds(5)) { app.model.claimAttentionForNewKeywordHits() != nil })
+        #expect(await screen.waitFor { $0.part("keywordHitPill") != nil }, "\(screen.parts)")
+        try await Task.sleep(for: .milliseconds(500))
+        let pill = try #require(screen.part("keywordHitPill"), "\(screen.parts)").frame
+        for name in ["sayInCallNote", "callHangUp", "callMicrophone"] {
+            #expect(!pill.intersects(try #require(screen.part(name), "\(screen.parts)").frame), "\(name) \(screen.parts)")
+        }
+    }
+
     @Test("with the real keyboard up, the words being typed, muting and hanging up are above it", arguments: sizes)
     func aboveTheKeyboard(_ text: UIContentSizeCategory) async throws {
         let app = try await App(simple: false)
@@ -276,6 +330,8 @@ struct CallLayoutTests {
         #expect(free.intersects(caret) && caret.maxY <= free.maxY, "caret \(caret) \(seen)")
         let bar = try #require(screen.part("callHangUp"), seen).frame
         #expect(!bar.intersects(caret), seen)
+        let hide = try #require(screen.part("hideReplyKeyboard"), seen).frame
+        #expect(free.contains(hide) && hide.minY >= bar.maxY - 1, "the button that hides the keyboard is \(hide). \(seen)")
     }
 
     @Test("a call by link has the loudspeaker in reach and apart from hanging up, on both screens; an ordinary call leaves it to the iPhone", arguments: Room.all, sizes)

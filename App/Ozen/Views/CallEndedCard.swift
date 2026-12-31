@@ -10,6 +10,7 @@ struct CallEndedCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 24
 
+    private static var announced: String?
     private var missed: Bool { ended.ending == .missed }
 
     private var title: String {
@@ -77,7 +78,12 @@ struct CallEndedCard: View {
         .padding(.top, 6)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("callEndedCard")
-        .announcing("\(title). \(detail)", whenTurningTrue: true, alsoWhenFirstShown: true)
+        .onAppear {
+            // Also over another screen, under which the captions show it too.
+            guard Self.announced != ended.id else { return }
+            Self.announced = ended.id
+            Announcement.post("\(title). \(detail)")
+        }
     }
 
     @ViewBuilder
