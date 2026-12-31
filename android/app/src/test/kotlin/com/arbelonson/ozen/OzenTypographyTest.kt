@@ -34,8 +34,17 @@ class OzenTypographyTest {
     }
 
     @Test
-    fun otherStylesAreKept() {
+    fun largerReadingStylesKeepOtherAttributes() {
         val base = Typography()
-        assertEquals(base.bodyLarge, OzenTypography.of(base).bodyLarge)
+        val type = OzenTypography.of(base)
+        assertEquals(base.bodyLarge.copy(fontSize = 18.sp, lineHeight = 25.sp), type.bodyLarge)
+        assertEquals(base.titleMedium.copy(fontSize = 18.sp, lineHeight = 24.sp), type.titleMedium)
+        assertEquals(base.copy(
+            bodyLarge = type.bodyLarge,
+            titleMedium = type.titleMedium,
+            bodySmall = type.bodySmall,
+            labelSmall = type.labelSmall,
+            labelMedium = type.labelMedium,
+        ), type)
     }
 }

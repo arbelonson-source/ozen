@@ -124,6 +124,7 @@ class ModelDownloadServiceDeviceTest {
     @Test
     fun aDownloadChosenInSettingsRunsAForegroundServiceWithItsNotificationUntilTheModelIsThere() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Speech model on the phone").performScrollTo()
         compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
         assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
@@ -146,6 +147,7 @@ class ModelDownloadServiceDeviceTest {
     @Test
     fun aDownloadKeepsGoingWhenOzenIsSwipedAwayFromRecents() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Speech model on the phone").performScrollTo()
         compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
         assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
@@ -171,6 +173,7 @@ class ModelDownloadServiceDeviceTest {
             override fun sha256(file: File): String = "0".repeat(64)
         }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Speech model on the phone").performScrollTo()
         compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
         compose.waitUntil(15_000) { app.captions.phoneModels.switching.value is PhoneModelSwitch.Failed }
@@ -192,6 +195,7 @@ class ModelDownloadServiceDeviceTest {
     @Test
     fun theProgressNotificationHasACancelActionThatStopsTheDownload() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Speech model on the phone").performScrollTo()
         compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
         assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
@@ -217,6 +221,7 @@ class ModelDownloadServiceDeviceTest {
             override fun sha256(file: File): String = "0".repeat(64)
         }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Speech model on the phone").performScrollTo()
         compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
         compose.waitUntil(15_000) { app.captions.phoneModels.switching.value is PhoneModelSwitch.Failed }
@@ -239,6 +244,7 @@ class ModelDownloadServiceDeviceTest {
         try {
             app.settings.change { it.allowCellularModelDownload = false }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
             compose.onNodeWithText("Speech model on the phone").performScrollTo()
             compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
             assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
@@ -261,6 +267,7 @@ class ModelDownloadServiceDeviceTest {
     @Test
     fun theCpuIsKeptAwakeOnlyWhileTheDownloadTransfersAndLetGoWhenItIsDone() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Speech model on the phone").performScrollTo()
         compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
         assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
@@ -278,6 +285,7 @@ class ModelDownloadServiceDeviceTest {
         try {
             app.settings.change { it.allowCellularModelDownload = false }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
             compose.onNodeWithText("Speech model on the phone").performScrollTo()
             compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
             assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
@@ -302,6 +310,7 @@ class ModelDownloadServiceDeviceTest {
         }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
             compose.onNodeWithText("Speech model on the phone").performScrollTo()
             compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
             assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
@@ -328,6 +337,7 @@ class ModelDownloadServiceDeviceTest {
         }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
             compose.onNodeWithText("Speech model on the phone").performScrollTo()
             compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
             assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
@@ -351,6 +361,7 @@ class ModelDownloadServiceDeviceTest {
         }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
             compose.onNodeWithText("Speech model on the phone").performScrollTo()
             compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
             assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))
@@ -381,6 +392,7 @@ class ModelDownloadServiceDeviceTest {
         }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
             compose.onNodeWithText("Speech model on the phone").performScrollTo()
             compose.onNodeWithTag("phone-model-" + target.file).performScrollTo().performClick()
             assertTrue("the download never began", started.await(10, TimeUnit.SECONDS))

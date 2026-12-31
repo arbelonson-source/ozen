@@ -276,6 +276,8 @@ class ScreenTourDeviceTest {
         step("settings") {
             click(tr("הגדרות", "Settings"))
             pages("settings", maxPages = 40)
+            click(tr("חלקי ההגדרות", "Settings sections"))
+            pages("settings-sections", maxPages = 40)
             for ((name, label) in listOf(
                 "important-words" to tr("מילים חשובות", "Important words"),
                 "sounds" to tr("צלילים בבית", "Sounds at home"),
@@ -302,6 +304,7 @@ class ScreenTourDeviceTest {
             app.settings.change { it.cloudSoundAcknowledged = emptySet() }
             try {
                 click(tr("הגדרות", "Settings"))
+                click(tr("מנוע תמלול", "Transcription engine"))
                 click(tr("תמלול בענן", "Cloud transcription"))
                 click("Deepgram")
                 val field = compose.onAllNodes(hasText(tr("הדביקו כאן את המפתח של %1", "Paste your %1 key here", listOf("Deepgram")))).onFirst()

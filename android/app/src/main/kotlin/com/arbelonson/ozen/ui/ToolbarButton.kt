@@ -40,8 +40,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arbelonson.ozen.ReducedMotion
 
-internal val ToolbarLabelMinimum = 13.sp
-internal val ToolbarLabelPadding = 5.dp
+internal val ToolbarLabelMinimum = 14.sp
+internal val ToolbarLabelPadding = 2.dp
 
 @Composable
 fun ToolbarButton(
@@ -65,7 +65,7 @@ fun ToolbarButton(
     }
     Column(
         modifier
-            .defaultMinSize(minWidth = OzenSpacing.MinTouch, minHeight = if (compact) 52.dp else 64.dp)
+            .defaultMinSize(minWidth = OzenSpacing.MinTouch, minHeight = if (compact) 60.dp else 74.dp)
             .clip(MaterialTheme.shapes.medium)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)

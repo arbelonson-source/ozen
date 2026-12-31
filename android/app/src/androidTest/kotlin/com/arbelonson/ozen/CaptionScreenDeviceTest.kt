@@ -1198,6 +1198,7 @@ class CaptionScreenDeviceTest {
             assertWithin(40_000, { "the phone's voice was still held after the Say screen closed" }) { voice.isResting }
 
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Say").performScrollTo().performClick()
             compose.onNodeWithText("Say something (type to speak)").assertExists()
             assertWithin(10_000, { "Settings opened with the phone's voice let go of" }) { !voice.isResting }
             compose.onNodeWithText("Close").performClick()

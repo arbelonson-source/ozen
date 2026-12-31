@@ -26,6 +26,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -69,6 +70,7 @@ class SettingsSectionsDeviceTest {
         try {
             setTouchMode(true)
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithContentDescription("Settings sections").performClick()
             compose.onNodeWithText("Diagnostics").assertIsNotDisplayed()
             jumpTo("Maintenance")
             compose.waitUntil(5_000) { compose.runOnUiThread { compose.activity.hasWindowFocus() } }
@@ -147,6 +149,7 @@ class SettingsSectionsDeviceTest {
             }
         }
         compose.waitForIdle()
+        compose.onNodeWithContentDescription("Settings sections").performClick()
     }
 
     @Test

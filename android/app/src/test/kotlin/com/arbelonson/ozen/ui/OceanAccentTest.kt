@@ -12,18 +12,14 @@ import kotlin.test.assertTrue
 
 class OceanAccentTest {
     @Test
-    fun oceanArtworkHasTwoCoolEndpointsAndAWarmAccentInBothModes() {
+    fun actionsShareOneTealWhileWarningsStayWarmInBothModes() {
         for (dark in listOf(false, true)) {
             val palette = OzenColors.scheme(dark)
             with(palette.primary) {
                 assertTrue(green > blue && blue > red + 0.25f, "Expected teal, got $this")
             }
-            with(palette.tertiary) {
-                assertTrue(blue > green + 0.15f && green > red + 0.15f, "Expected sky blue, got $this")
-            }
-            with(palette.secondary) {
-                assertTrue(red > green + 0.12f && green > blue + 0.14f, "Expected amber, got $this")
-            }
+            assertEquals(palette.primary, palette.tertiary)
+            assertEquals(palette.primary, palette.secondary)
             val info = palette.secondaryContainer
             val warning = OzenColors.warningContainer(dark)
             assertTrue(info.blue > info.red && warning.red > warning.blue)
@@ -110,15 +106,15 @@ class OceanAccentTest {
     }
 
     @Test
-    fun extraContrastRetainsTheOriginalBlueAccentsOnBlackAndWhite() {
+    fun extraContrastUsesOneTealOnBlackAndWhite() {
         val light = OzenColors.scheme(dark = false, highContrast = true)
         val dark = OzenColors.scheme(dark = true, highContrast = true)
         assertEquals(Color.White, light.surface)
         assertEquals(Color.Black, dark.surface)
-        assertEquals(Color(0xFF08327A), light.primary)
-        assertEquals(Color(0xFFD3E2FF), dark.primary)
-        assertEquals(Color(0xFF1A5BC4), light.tertiary)
-        assertEquals(Color(0xFFA9C7FF), dark.tertiary)
+        assertEquals(Color(0xFF003D39), light.primary)
+        assertEquals(Color(0xFFA6FFF1), dark.primary)
+        assertEquals(Color(0xFF003D39), light.tertiary)
+        assertEquals(Color(0xFFA6FFF1), dark.tertiary)
     }
 
     private fun readable(foreground: Color, background: Color, minimum: Double = 4.5) {

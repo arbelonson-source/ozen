@@ -89,6 +89,7 @@ class FixedCaptionThemeDeviceTest {
 
     private fun checkSettings(theme: DisplayPreferences.Theme, background: Color, select: Boolean) {
         compose.onNodeWithText(tr("הגדרות", "Settings")).performClick()
+        compose.onNodeWithText(tr("תצוגה", "Display")).performScrollTo().performClick()
         val tile = compose.onNodeWithText(CaptionTheme.name(theme)).performScrollTo()
         if (select) tile.performClick()
         tile.assertIsSelected().assertBackground(background, tile = true)

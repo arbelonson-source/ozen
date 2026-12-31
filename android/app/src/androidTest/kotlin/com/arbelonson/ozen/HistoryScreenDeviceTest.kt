@@ -779,6 +779,11 @@ class HistoryScreenDeviceTest {
         }
     }
 
+    private fun clickSavingControl(label: String) {
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(label))
+        compose.onNodeWithText(label).assertIsDisplayed().performClick()
+    }
+
     private fun openSection(title: String) {
         compose.waitUntil(5_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
         val heading = compose.onNodeWithText(title)
@@ -1146,7 +1151,7 @@ class HistoryScreenDeviceTest {
             app.settings.change { it.display = it.display.copy(markUncertainLines = true) }
             compose.onNodeWithText("History").performClick()
             waitFor("Share all test newer conversation")
-            compose.onNodeWithText("Share all conversations").performClick()
+            clickSavingControl("Share all conversations")
             compose.waitUntil(5_000) { started.isNotEmpty() }
             val chooser = started.single()
             assertEquals(Intent.ACTION_CHOOSER, chooser.action)
@@ -1218,7 +1223,7 @@ class HistoryScreenDeviceTest {
             waitFor("Readable conversation")
             val warning = "1 conversation could not be read"
             compose.onNodeWithText(warning).assertDoesNotExist()
-            compose.onNodeWithText("Share all conversations").performClick()
+            clickSavingControl("Share all conversations")
             compose.waitUntil(5_000) { started.isNotEmpty() }
             assertEquals(Intent.ACTION_CHOOSER, started.single().action)
             compose.onNodeWithText(warning).assertIsDisplayed()
@@ -1645,7 +1650,7 @@ class HistoryScreenDeviceTest {
         val old = seed("Turning retention old line" to null, startedAt = System.currentTimeMillis() / 1_000.0 - 40 * 86_400)
         compose.onNodeWithText("History").performClick()
         waitFor("Automatic deletion")
-        compose.onNodeWithText("Automatic deletion").performClick()
+        clickSavingControl("Automatic deletion")
         compose.onNodeWithText("After a month").performClick()
         compose.onNodeWithText("Delete and continue this way").assertExists()
         turnThePhone()
@@ -1672,7 +1677,8 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitForText("Delete all")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Rotating retention filler", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Automatic deletion").performClick()
+        openSection("Saving conversations")
+        clickSavingControl("Automatic deletion")
         compose.onNodeWithText("After a month").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("will be deleted now", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertEquals("2 old conversations will be deleted now", deletionWarning())
@@ -3204,6 +3210,7 @@ class HistoryScreenDeviceTest {
         waitFor("Colour test good morning")
         compose.onNodeWithText("Colour test good morning", substring = true).performClick()
         compose.waitUntil(5_000) { shownLine("Colour test fine thanks") }
+        openSection("Summary")
         // A saved line is one node to the screen reader, its name inside it
         // with no node of its own, so the name's colour is read from what
         // the line draws.
@@ -3278,11 +3285,11 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("History").performClick()
         waitFor("Conversations are saved on this phone")
         compose.onNodeWithText("Conversations are saved on this phone", substring = true).assertExists()
-        compose.onNodeWithText("Save conversations").performClick()
+        clickSavingControl("Save conversations")
         compose.waitForIdle()
         assertFalse(app.settings.current.value.saveHistory)
         compose.onNodeWithText("New conversations are not being saved.", substring = true).assertExists()
-        compose.onNodeWithText("Save conversations").performClick()
+        clickSavingControl("Save conversations")
         compose.waitForIdle()
         assertTrue(app.settings.current.value.saveHistory)
     }
@@ -3293,7 +3300,7 @@ class HistoryScreenDeviceTest {
         val old = seed("Device history from long ago" to null, startedAt = System.currentTimeMillis() / 1_000.0 - 40 * 86_400)
         compose.onNodeWithText("History").performClick()
         waitFor("Automatic deletion")
-        compose.onNodeWithText("Automatic deletion").performClick()
+        clickSavingControl("Automatic deletion")
         compose.onNodeWithText("After a month").performClick()
         compose.onNodeWithText("old conversation", substring = true).assertExists()
         compose.onNodeWithText("Cancel").performClick()
@@ -3302,7 +3309,7 @@ class HistoryScreenDeviceTest {
 
         val shared = File(app.cacheDir, CaptionSession.SHARED_FOLDER).also { it.mkdirs() }.resolve("Conversation from Ozen.txt")
         shared.writeText("Device history from long ago")
-        compose.onNodeWithText("Automatic deletion").performClick()
+        clickSavingControl("Automatic deletion")
         compose.onNodeWithText("After a month").performClick()
         compose.onNodeWithText("Delete and continue this way").performClick()
         compose.waitUntil(5_000) { store.load(old) == null }

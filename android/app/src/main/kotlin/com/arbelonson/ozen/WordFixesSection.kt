@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDirection
@@ -91,10 +92,11 @@ internal fun WordFixesSection(fixes: List<WordFix>, onChange: ((List<WordFix>) -
                     val spoken = tr("נשמע %1, ייכתב %2", "Heard %1, written %2", listOf(fix.heard, fix.written))
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         WordFixPair(fix, Modifier.weight(1f).padding(vertical = 12.dp).clearAndSetSemantics { contentDescription = spoken })
-                        IconButton(onClick = { onChange { it - fix } }) {
+                        val remove = tr("מחיקת התיקון %1", "Delete the fix %1", listOf(spoken))
+                        IconButton(onClick = { onChange { it - fix } }, modifier = Modifier.semantics { contentDescription = remove }) {
                             Icon(
                                 Icons.Rounded.Close,
-                                contentDescription = tr("מחיקת התיקון %1", "Delete the fix %1", listOf(spoken)),
+                                contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }

@@ -68,6 +68,7 @@ class CameraLightDeviceTest {
 
     private fun openSounds() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Alerts").performScrollTo().performClick()
         compose.onNodeWithText("Sounds at home").performScrollTo().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Sound alerts").fetchSemanticsNodes().isNotEmpty() }
     }

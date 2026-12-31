@@ -133,13 +133,23 @@ class OnboardingDeviceTest {
     }
 
     @Test
-    fun theFirstPageCanSetCaptionSizeWithoutStartingTheMicrophone() {
+    fun theSizePageCanSetCaptionSizeWithoutStartingTheMicrophone() {
+        compose.onNodeWithText("See every word").assertExists()
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText("Which size is comfortable to read?").assertExists()
         val size = compose.onNodeWithContentDescription("Text size")
         val target = if (before.display.fontSize == 46.0) 40f else 46f
         size.performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(target) }
         compose.waitUntil(5_000) { app.settings.current.value.display.fontSize == target.toDouble() }
-        compose.onNodeWithText("Next").performClick()
+        val explanation = "Set the phone on the table, and the captions run on their own."
+        compose.onNodeWithText(explanation).assertDoesNotExist()
+        val tips = compose.onNodeWithText("How it works")
+        tips.performScrollTo().performClick()
+        compose.onNodeWithText(explanation).performScrollTo().assertIsDisplayed()
+        tips.performScrollTo().performClick()
+        compose.onNodeWithText(explanation).assertDoesNotExist()
         compose.onNodeWithText("How it works").assertExists()
+        compose.onNodeWithText("Next").performClick()
         compose.runOnIdle {
             assertEquals(target.toDouble(), app.settings.current.value.display.fontSize, 0.0)
             assertEquals(PipelinePhase.Idle, app.captions.pipeline.phase)
@@ -319,7 +329,7 @@ class OnboardingDeviceTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync { compose.activity.onBackPressedDispatcher.onBackPressed() }
             compose.waitUntil(5_000) { announced.size >= 3 }
             assertEquals(
-                listOf("Page 2 of 7: How it works", "Page 3 of 7: Which language do people around you speak?", "Page 2 of 7: How it works"),
+                listOf("Page 2 of 7: Which size is comfortable to read?", "Page 3 of 7: Which language do people around you speak?", "Page 2 of 7: Which size is comfortable to read?"),
                 announced.toList(),
             )
         } finally {

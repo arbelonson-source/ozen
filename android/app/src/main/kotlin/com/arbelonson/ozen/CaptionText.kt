@@ -5,7 +5,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.AnnotatedString
@@ -17,7 +18,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.arbelonson.ozen.core.CaptionColours
 import com.arbelonson.ozen.core.NumberEmphasis
@@ -93,22 +93,25 @@ private fun boxSpans(ranges: List<OpenEndRange<Int>>, text: String): List<Pair<I
     return boxes
 }
 
-// Both cues fit inside the first 16 dp of the reading margin. Drawing them there
-// leaves the full line width intact when a name arrives or the words settle.
 private fun DrawScope.captionMarginX(): Float {
     val distance = 11.dp.toPx()
     return if (layoutDirection == LayoutDirection.Rtl) size.width + distance else -distance
 }
 
-internal fun DrawScope.drawSpeakerDot(colour: Color, labelSize: TextUnit) {
-    val firstLineCenter = minOf(size.height / 2, labelSize.toPx() * 1.35f / 2)
-    drawCircle(colour, radius = 5.dp.toPx(), center = Offset(captionMarginX(), firstLineCenter))
-}
-
-internal fun DrawScope.drawPendingMarker(colour: Color) {
+internal fun DrawScope.drawImportantBar(colour: Color) {
     val x = captionMarginX()
-    val inset = minOf(5.dp.toPx(), size.height * 0.2f)
-    drawLine(colour, Offset(x, inset), Offset(x, size.height - inset), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+    val inset = minOf(3.dp.toPx(), size.height * 0.2f)
+    val radius = 2.dp.toPx()
+    val top = minOf(size.height / 2, inset + radius)
+    drawIntoCanvas { canvas ->
+        val paint = Paint().apply {
+            color = colour
+            isAntiAlias = false
+        }
+        canvas.drawRect(x - radius, top, x + radius, size.height - top, paint)
+    }
+    drawCircle(colour, radius, Offset(x, top))
+    drawCircle(colour, radius, Offset(x, size.height - top))
 }
 
 // Draw the field into the surrounding space so a keyword does not

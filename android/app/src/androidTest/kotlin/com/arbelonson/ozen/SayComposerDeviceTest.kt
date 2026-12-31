@@ -132,7 +132,7 @@ class SayComposerDeviceTest {
     }
 
     @Test
-    fun reducedMotionShowsTheFullStopOutlineFromTheFirstFrame() {
+    fun reducedMotionShowsTheFullStopFillFromTheFirstFrame() {
         ReducedMotion.isOn = { true }
         show("Yes")
         val stop = compose.onNodeWithText("Stop")
@@ -148,7 +148,7 @@ class SayComposerDeviceTest {
         val first = edgeBrightness()
         compose.mainClock.advanceTimeBy(400)
         val settled = edgeBrightness()
-        assertTrue("No active outline: $idle to $settled", settled > idle + 0.1f)
+        assertTrue("No active fill: $idle to $settled", settled > idle + 0.1f)
         assertEquals(settled, first, 0.02f)
     }
 

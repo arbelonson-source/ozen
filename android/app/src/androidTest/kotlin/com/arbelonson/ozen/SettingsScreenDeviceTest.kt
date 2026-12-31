@@ -273,6 +273,7 @@ class SettingsScreenDeviceTest {
             it.allowCellularModelDownload = false
         }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         val cellular = compose.onNode(hasText("Download models on cellular data too") and isToggleable())
         cellular.performScrollTo().assertIsOff()
         cellular.performClick()
@@ -304,6 +305,7 @@ class SettingsScreenDeviceTest {
     fun showSpeakerNamesTurnsTheNamesOnTheCaptionsOffAndOnAgain() {
         app.settings.change { it.display = it.display.copy(showSpeakerNames = true) }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Display").performScrollTo().performClick()
         val names = compose.onNode(hasText("Show speaker names") and isToggleable())
         names.performScrollTo().assertIsOn()
         names.performClick()
@@ -321,6 +323,7 @@ class SettingsScreenDeviceTest {
             it.speakerProfiles = listOf(SpeakerProfile(name = "Grandma", embedding = print), SpeakerProfile(name = "Grandma", embedding = print), SpeakerProfile(name = "Yossi", embedding = print))
         }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Saved speakers").performScrollTo().performClick()
         compose.onNodeWithText("Saved speakers").performScrollTo()
         compose.onAllNodesWithText("Grandma").assertCountEquals(1)
         compose.onNodeWithText("Yossi").performScrollTo()
@@ -348,6 +351,7 @@ class SettingsScreenDeviceTest {
         val print = FloatArray(512) { 0.1f }
         app.settings.change { it.speakerProfiles = listOf(SpeakerProfile(name = "Dana", embedding = print), SpeakerProfile(name = "Yossi ", embedding = print)) }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Saved speakers").performScrollTo().performClick()
         compose.onNodeWithText("Dana").performScrollTo().performClick()
         val name = compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog()))
         name.performTextClearance()
@@ -373,6 +377,7 @@ class SettingsScreenDeviceTest {
         val print = FloatArray(512) { 0.1f }
         app.settings.change { it.speakerProfiles = listOf(SpeakerProfile(name = "Grandma", embedding = print), SpeakerProfile(name = "Yossi", embedding = print)) }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Saved speakers").performScrollTo().performClick()
         compose.onNode(hasClickAction() and hasAnyAncestor(hasTestTag("savedSpeaker:Grandma")) and hasContentDescription("Delete Grandma")).performScrollTo().assertExists()
         compose.onNode(hasClickAction() and hasAnyAncestor(hasTestTag("savedSpeaker:Yossi")) and hasContentDescription("Delete Yossi")).performScrollTo().assertExists()
     }
@@ -384,6 +389,7 @@ class SettingsScreenDeviceTest {
             it.speakerProfiles = listOf(SpeakerProfile(name = "Grandma", embedding = print), SpeakerProfile(name = "Yossi", embedding = print), SpeakerProfile(name = "Grandma", embedding = print))
         }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Saved speakers").performScrollTo().performClick()
         val delete = compose.onNode(hasContentDescription("Delete Grandma") and hasAnyAncestor(hasTestTag("savedSpeaker:Grandma")))
         delete.performScrollTo().performClick()
         compose.onNodeWithText("Delete Grandma from saved speakers?").assertExists()
@@ -405,6 +411,7 @@ class SettingsScreenDeviceTest {
             it.speakerProfiles = listOf(SpeakerProfile(name = "Grandma", embedding = print, hidden = true), SpeakerProfile(name = "Yossi", embedding = print), SpeakerProfile(name = "Grandma", embedding = print, hidden = true))
         }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Saved speakers").performScrollTo().performClick()
         compose.onNode(hasContentDescription("Delete Grandma") and hasAnyAncestor(hasTestTag("savedSpeaker:Grandma"))).performScrollTo().performClick()
         compose.onNodeWithText("Ozen may caption this person again. To hide their words, record their voice again and turn on “Don't caption this person”.").assertExists()
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
@@ -418,6 +425,7 @@ class SettingsScreenDeviceTest {
             it.speakerProfiles = listOf(SpeakerProfile(name = "Grandma", embedding = FloatArray(192) { 0.1f }), SpeakerProfile(name = "Yossi", embedding = FloatArray(192) { 0.1f }), SpeakerProfile(name = "Yossi", embedding = FloatArray(512) { 0.1f }))
         }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Saved speakers").performScrollTo().performClick()
         compose.onNodeWithText(OLDER_PRINT).performScrollTo()
         compose.onAllNodesWithText(OLDER_PRINT).assertCountEquals(1)
         compose.onNode(hasText(OLDER_PRINT) and hasAnyAncestor(hasTestTag("savedSpeaker:Grandma"))).assertExists()
@@ -426,6 +434,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun theSpeakerSeparationSliderKeepsItsSettingTellsTheCaptionsAndOffersTheUsualOneBack() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Saved speakers").performScrollTo().performClick()
         val slider = compose.onNodeWithContentDescription("Speaker separation sensitivity")
         slider.performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Normal, 0.45"))
         compose.onNodeWithText("More merging").assertExists()
@@ -446,6 +455,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun aScreenReaderCrossesTheSpeakerSeparationSliderInFifteenSwipesOfFiveHundredths() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Saved speakers").performScrollTo().performClick()
         val slider = compose.onNodeWithContentDescription("Speaker separation sensitivity")
         val range = slider.performScrollTo().fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
         assertEquals(0.2f..0.95f, range.range)
@@ -455,6 +465,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun addSpeakerOpensTheRecordingScreenWhichWaitsForANameAndCancelGoesBack() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Saved speakers").performScrollTo().performClick()
         compose.onNodeWithText("Add speaker").performScrollTo().performClick()
         compose.onNodeWithText("New speaker").assertExists()
         compose.onNodeWithText("Record and save (30 seconds)").assertIsNotEnabled()
@@ -789,6 +800,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun aCloudKeyTypedInSettingsIsSavedForTheChosenServiceAndTheCloudBecomesTheEngine() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
         compose.onNodeWithText("Deepgram").performScrollTo().performClick()
         compose.onNodeWithText("Paste your Deepgram key here").performScrollTo().performTextInput("dg-device-test")
@@ -806,6 +818,7 @@ class SettingsScreenDeviceTest {
         app.cloudKeyCheckHTTP = CloudHTTP { CloudHTTPResponse(401, "{}".toByteArray()) }
         app.settings.change { it.cloudSoundAcknowledged = it.cloudSoundAcknowledged + CloudProvider.Deepgram }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
         compose.onNodeWithText("Deepgram").performScrollTo().performClick()
         compose.onNodeWithText("Paste your Deepgram key here").performScrollTo().performTextInput("dg-rejected-by-fake")
@@ -824,6 +837,7 @@ class SettingsScreenDeviceTest {
         app.engineSettings.chooseCloudService(CloudProvider.Deepgram)
         assertTrue(app.cloudKeys.save("dg-refused-since-saved", CloudProvider.Deepgram))
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
         val rejected = "The service didn’t accept this key. Check that you copied all of it."
         compose.waitUntil(5_000) { compose.onAllNodesWithText(rejected).fetchSemanticsNodes().isNotEmpty() }
@@ -838,6 +852,7 @@ class SettingsScreenDeviceTest {
         app.engineSettings.chooseCloudService(CloudProvider.Deepgram)
         app.cloudKeys.remove(CloudProvider.Deepgram)
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
         compose.onNodeWithText("A key is a long code you get from the Deepgram website after opening an account there.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Open the Deepgram website").performScrollTo().assertHasClickAction()
@@ -847,6 +862,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun aComputerAddressAndPairingCodeTypedInSettingsAreSavedWithHintsForAddressesThatWillNotWork() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         val address = compose.onNodeWithText("Computer address").performScrollTo()
         address.performTextInput("pc.example.net")
@@ -875,6 +891,7 @@ class SettingsScreenDeviceTest {
     fun aKeyTypedButNeverSavedIsKeptWhenSettingsCloseOnceTheServiceWasAgreedTo() {
         app.settings.change { it.cloudSoundAcknowledged = it.cloudSoundAcknowledged + CloudProvider.Deepgram }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
         compose.onNodeWithText("Deepgram").performScrollTo().performClick()
         compose.onNodeWithText("Paste your Deepgram key here").performScrollTo().performTextInput("dg-kept-on-close")
@@ -890,6 +907,7 @@ class SettingsScreenDeviceTest {
         val service = CloudProvider.Deepgram
         app.settings.change { it.cloudSoundAcknowledged = emptySet() }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
         compose.onNodeWithText(service.displayName).performScrollTo().performClick()
         val field = compose.onNodeWithText("Paste your " + service.displayName + " key here")
@@ -909,6 +927,7 @@ class SettingsScreenDeviceTest {
     fun aKeyTypedForAServiceNeverAgreedToIsNotSavedWhenSettingsCloseAndNothingIsSent() {
         app.settings.change { it.cloudSoundAcknowledged = emptySet() }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
         compose.onNodeWithText("Deepgram").performScrollTo().performClick()
         compose.onNodeWithText("Paste your Deepgram key here").performScrollTo().performTextInput("dg-not-agreed")
@@ -925,6 +944,7 @@ class SettingsScreenDeviceTest {
     fun aKeyPastedForAServiceNotYetAgreedToAsksBeforeSettingsCloseAndAllowSavesIt() {
         app.settings.change { it.cloudSoundAcknowledged = emptySet() }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
         compose.onNodeWithText("Deepgram").performScrollTo().performClick()
         compose.onNodeWithText("Paste your Deepgram key here").performScrollTo().performTextInput("dg-asked-on-back")
@@ -932,6 +952,8 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText("Send the audio to Deepgram?").assertExists()
         assertNull(app.cloudKeys.read(CloudProvider.Deepgram))
         compose.onNodeWithText("Allow and save").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Display").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         // As above: the key is stored on a coroutine before Settings close.
         // On GitHub's emulator Close was still there when looked for at once.
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Close").fetchSemanticsNodes().isEmpty() }
@@ -946,6 +968,7 @@ class SettingsScreenDeviceTest {
         try {
             File(keyFile, "in-the-way").apply { parentFile?.mkdirs() }.writeText("blocks the key file")
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
             compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
             compose.onNodeWithText("Deepgram").performScrollTo().performClick()
             compose.onNodeWithText("Paste your Deepgram key here").performScrollTo().performTextInput("dg-not-stored")
@@ -965,9 +988,12 @@ class SettingsScreenDeviceTest {
     @Test
     fun anAddressAndCodeTypedButNeverSavedAreKeptWhenBackLeavesSettings() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("Computer address").performScrollTo().performTextInput("ws://192.168.1.21:8765")
         compose.onNodeWithText("The pairing code from the computer").performScrollTo().performTextInput("code-kept-on-back")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Display").fetchSemanticsNodes().isNotEmpty() }
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         // Settings saves what was typed before it closes, off the main
         // thread, which the test rule does not wait for: on GitHub's slower
@@ -980,6 +1006,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun aFailedTestOfAnAddressOnlyTheHomeWiFiReachesSaysSoInsteadOfBlamingTheComputer() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("Computer address").performScrollTo().performTextInput("ws://10.0.2.2:9")
         compose.onNodeWithText("The pairing code from the computer").performScrollTo().performTextInput("code-for-the-test")
@@ -993,6 +1020,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun testingAComputerThatDoesNotAnswerSavesWhatWasTypedAndSaysSo() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("Computer address").performScrollTo().performTextInput("ws://10.0.2.2:9")
         compose.onNodeWithText("The pairing code from the computer").performScrollTo().performTextInput("code-for-the-test")
@@ -1006,6 +1034,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun theSpeedSliderSavesItsStepAndTheUsualSettingComesBackWithOneTap() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         val slider = compose.onNodeWithContentDescription("Speed or accuracy on the computer")
         slider.performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(3f) }
@@ -1020,6 +1049,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun aComputerPairedFromItsLinkWhileSettingsAreOpenShowsItsCodeAsSaved() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("Computer address").performScrollTo().performTextInput("ws://192.168.1.21:8765")
         compose.onNodeWithText("The pairing code from the computer").performScrollTo().performTextInput(UUID.randomUUID().toString())
@@ -1035,6 +1065,8 @@ class SettingsScreenDeviceTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Pairing code saved on the phone").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Pairing code saved on the phone").performScrollTo()
         compose.onNodeWithText("Delete code").performScrollTo()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Display").fetchSemanticsNodes().isNotEmpty() }
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Close").fetchSemanticsNodes().isEmpty() }
         assertEquals("wss://192.168.1.20:8766", app.settings.current.value.homeServerAddress)
@@ -1071,6 +1103,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun turningThePhoneRightAfterConnectingFromAPairingLinkStillSavesTheCodeAndShowsIt() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         compose.runOnUiThread { app.pairing.open("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk") }
         compose.onNodeWithText("Connect").performClick()
@@ -1085,6 +1118,7 @@ class SettingsScreenDeviceTest {
     fun deletingThePairingCodeAsksFirstThenRemovesIt() {
         app.homeServerCode.save("code-to-delete")
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("Delete code").performScrollTo().performClick()
         compose.onNodeWithText("Delete the computer’s code?").assertExists()
@@ -1100,6 +1134,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun anOpenRouterModelChosenInSettingsIsSaved() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
         compose.onNodeWithText("OpenRouter").performScrollTo().performClick()
         compose.onNodeWithText("Fast (Gemini Flash Lite)").performScrollTo().performClick()
@@ -1112,6 +1147,7 @@ class SettingsScreenDeviceTest {
     fun theTextSizeAndBoldTextChosenInSettingsAreHowCaptionsAreDrawn() {
         app.settings.change { it.display = DisplayPreferences.default }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Display").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Text size").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
         compose.waitForIdle()
         assertEquals(40.0, app.settings.current.value.display.fontSize, 0.0)
@@ -1135,6 +1171,7 @@ class SettingsScreenDeviceTest {
     fun theUsualTextSizeComesBackWithOneTapAndTheDisplaySwitchesAreSaved() {
         app.settings.change { it.display = DisplayPreferences.default.copy(fontSize = 50.0) }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Display").performScrollTo().performClick()
         compose.onNodeWithText("Back to the usual size").performScrollTo().performClick()
         assertEquals(DisplayPreferences.default.fontSize, app.settings.current.value.display.fontSize, 0.0)
         compose.onNodeWithText("Back to the usual size").assertDoesNotExist()
@@ -1150,6 +1187,7 @@ class SettingsScreenDeviceTest {
     fun theColoursChosenInSettingsAreSavedAndTheSampleLineShowsThem() {
         app.settings.change { it.display = DisplayPreferences.default }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Display").performScrollTo().performClick()
         compose.onNodeWithText("Black on white").performScrollTo().performClick()
         assertEquals(DisplayPreferences.Theme.Light, app.settings.current.value.display.theme)
         val layouts = mutableListOf<TextLayoutResult>()
@@ -1164,6 +1202,7 @@ class SettingsScreenDeviceTest {
         app.settings.change { it.display = DisplayPreferences.default.copy(theme = DisplayPreferences.Theme.Light) }
         app.homeServerCode.save("code-for-the-test")
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("Computer address").performScrollTo().performTextInput("ws://10.0.2.2:9")
         keyboardAway()
@@ -1242,6 +1281,7 @@ class SettingsScreenDeviceTest {
         try {
             app.settings.change { it.keywordAlerts = emptyList() }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Alerts").performScrollTo().performClick()
             compose.onNodeWithText("Important words").performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("No words yet", substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(hint).assertDoesNotExist()
@@ -1278,6 +1318,7 @@ class SettingsScreenDeviceTest {
         app.settings.change { it.keywordAlerts = emptyList() }
         val phrases = { app.settings.current.value.keywordAlerts.map { it.phrase } }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Alerts").performScrollTo().performClick()
         compose.onNodeWithText("Important words").performScrollTo().performClick()
         compose.onNode(hasSetTextAction()).performTextInput("Shira")
         compose.onNodeWithContentDescription("Add").performClick()
@@ -1304,6 +1345,7 @@ class SettingsScreenDeviceTest {
     fun turningThePhoneKeepsTheCloudAudioConsentQuestionOpen() {
         app.settings.change { it.cloudSoundAcknowledged = emptySet() }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
         compose.onNodeWithText("Deepgram").performScrollTo().performClick()
         compose.onNodeWithText("Paste your Deepgram key here").performScrollTo().performTextInput("dg-rotate")
@@ -1315,6 +1357,7 @@ class SettingsScreenDeviceTest {
     fun turningThePhoneKeepsTheDeleteKeyQuestionOpen() {
         app.settings.change { it.cloudSoundAcknowledged = it.cloudSoundAcknowledged + CloudProvider.Deepgram }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
         compose.onNodeWithText("Deepgram").performScrollTo().performClick()
         compose.onNodeWithText("Paste your Deepgram key here").performScrollTo().performTextInput("dg-rotate")
@@ -1332,6 +1375,7 @@ class SettingsScreenDeviceTest {
     fun turningThePhoneKeepsTheDeleteCodeQuestionOpen() {
         app.homeServerCode.save("example-code-123")
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("Delete code").performScrollTo().performClick()
         assertQuestionSurvivesTurning("Delete the computer’s code?")
@@ -1340,6 +1384,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun turningThePhoneKeepsTheWalkthroughAgainAndClearCaptionsQuestionsOpen() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Maintenance").performScrollTo().performClick()
         compose.onNodeWithText("Show the initial walkthrough again").performScrollTo().performClick()
         assertQuestionSurvivesTurning("Show the initial walkthrough again?")
         compose.onNodeWithText("Clear captions from the screen").performScrollTo().performClick()
@@ -1351,6 +1396,7 @@ class SettingsScreenDeviceTest {
         app.settings.change { it.keywordAlerts = emptyList() }
         val phrases = { app.settings.current.value.keywordAlerts.map { it.phrase to it.isEnabled } }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Alerts").performScrollTo().performClick()
         compose.onNodeWithText("Important words").performScrollTo()
         compose.onNode(hasText("Important words") and hasText("None")).assertExists()
         compose.onNodeWithText("Important words").performClick()
@@ -1404,6 +1450,7 @@ class SettingsScreenDeviceTest {
     fun alertsWhileTheScreenIsOffAreSwitchedInSettings() {
         app.settings.change { it.notifyWhenInBackground = true }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Alerts").performScrollTo().performClick()
         val row = compose.onNode(hasText("Alert on phone when the screen is off") and isToggleable())
         row.performScrollTo().assertIsOn().performClick()
         compose.waitUntil(5_000) { !app.settings.current.value.notifyWhenInBackground }
@@ -1415,6 +1462,7 @@ class SettingsScreenDeviceTest {
     fun talkBackReadingNewLinesAloudIsSwitchedWithTheDisplay() {
         app.settings.change { it.display = it.display.copy(announceNewLines = true) }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Display").performScrollTo().performClick()
         val row = compose.onNode(hasText("TalkBack reads new lines aloud") and isToggleable())
         row.performScrollTo().assertIsOn().performClick()
         compose.waitUntil(5_000) { !app.settings.current.value.display.announceNewLines }
@@ -1428,6 +1476,7 @@ class SettingsScreenDeviceTest {
         try {
             app.settings.change { it.display = it.display.copy(lockScreenCaptions = true) }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Display").performScrollTo().performClick()
             val row = compose.onNode(hasText("Captions on the lock screen too") and isToggleable())
             row.performScrollTo().assertIsOn().performClick()
             compose.waitUntil(5_000) { !app.settings.current.value.display.lockScreenCaptions }
@@ -1444,6 +1493,7 @@ class SettingsScreenDeviceTest {
         try {
             app.settings.change { it.hapticOnSpeechResume = true }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Saved speakers").performScrollTo().performClick()
             val row = compose.onNode(hasText("Vibrate when someone starts talking after silence") and isToggleable())
             row.performScrollTo().assertIsOn().performClick()
             compose.waitUntil(5_000) { !app.settings.current.value.hapticOnSpeechResume }
@@ -1461,6 +1511,7 @@ class SettingsScreenDeviceTest {
             it.quietHours = QuietHours(isEnabled = false, startHour = 22, endHour = 7)
         }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Alerts").performScrollTo().performClick()
         compose.onNodeWithText("Starts").assertDoesNotExist()
         compose.onNode(hasText("Quiet hours") and isToggleable()).performScrollTo().assertIsOff().performClick()
         compose.waitUntil(5_000) { app.settings.current.value.quietHours.isEnabled }
@@ -1497,6 +1548,7 @@ class SettingsScreenDeviceTest {
             KeywordHit(segmentID = UUID.randomUUID(), match = KeywordMatch(UUID.randomUUID(), "Shira", "Shira", 0), timestamp = at + 60),
         )
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Alerts").performScrollTo().performClick()
         compose.onNodeWithText("Important words").performScrollTo().performClick()
         compose.onNodeWithText("Recently heard").assertDoesNotExist()
         compose.runOnUiThread {
@@ -1519,6 +1571,7 @@ class SettingsScreenDeviceTest {
         val line = TranscriptSegment(id = UUID.randomUUID(), text = "Grandma is here", isCommitted = true, speakerClusterID = 7, startTimestamp = at, lastUpdateTimestamp = at)
         val hit = KeywordHit(segmentID = line.id, match = KeywordMatch(grandma.id, "סבתא", "סבתא", 0), timestamp = at)
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Alerts").performScrollTo().performClick()
         compose.onNodeWithText("Important words").performScrollTo().performClick()
         compose.runOnUiThread {
             CaptionState.show(PipelinePhase.Listening, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = listOf(line), recentlyHeard = listOf(hit), speakerName = { "Dana" })
@@ -1540,6 +1593,7 @@ class SettingsScreenDeviceTest {
         app.settings.change { it.notifyWhenInBackground = true }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Alerts").performScrollTo().performClick()
             compose.onNodeWithText(BLOCKED).assertDoesNotExist()
             compose.onNodeWithText("Test that an alert arrives when the phone is locked").performScrollTo().performClick()
             compose.onNodeWithText("Lock the phone now. In about 10 seconds, check for the test alert.").assertExists()
@@ -1572,6 +1626,7 @@ class SettingsScreenDeviceTest {
         AlertNotifier.allowed = { false }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Alerts").performScrollTo().performClick()
             compose.onNodeWithText("Alerts through the night").performScrollTo()
             compose.onNodeWithText(NightAlerts.summary(others + 1)).assertExists()
             compose.onNodeWithText("All set").assertDoesNotExist()
@@ -1613,6 +1668,7 @@ class SettingsScreenDeviceTest {
         ListeningService.shown = { true }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Alerts").performScrollTo().performClick()
             compose.onNodeWithText(BLOCKED).performScrollTo()
             compose.onNodeWithText("Test that an alert arrives when the phone is locked").assertDoesNotExist()
             visitNotificationSettings { AlertNotifier.allowed = { true } }
@@ -1634,6 +1690,7 @@ class SettingsScreenDeviceTest {
         ListeningService.shown = { false }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Display").performScrollTo().performClick()
             compose.onNodeWithText(LOCK_SCREEN_BLOCKED).performScrollTo()
             compose.onNodeWithText("Captions on the lock screen too").performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithText(LOCK_SCREEN_BLOCKED).fetchSemanticsNodes().isEmpty() }
@@ -1669,6 +1726,7 @@ class SettingsScreenDeviceTest {
     fun theSpeechRateIsKeptAndTheSampleIsSaidThatFast() {
         assertTrue("no voice on the phone", within(15_000) { app.captions.canAskToRepeat() })
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Say").performScrollTo().performClick()
         compose.onNodeWithText("Say something (type to speak)").performScrollTo()
         compose.onNodeWithText("Captions pause while the phone is speaking, and resume on their own.").performScrollTo()
         val rate = compose.onNodeWithContentDescription("Speech rate")
@@ -1701,6 +1759,7 @@ class SettingsScreenDeviceTest {
         instrumentation.addMonitor(sheet)
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
             compose.onNodeWithText("How to set up the home computer").performScrollTo().performClick()
             compose.onNodeWithText("Setting up the home computer").assertExists()
             val steps = listOf("1. A suitable computer", "2. Download the setup file on the computer", "3. Double-click it and answer its questions", "4. Scan the QR code on the computer")
@@ -1738,6 +1797,7 @@ class SettingsScreenDeviceTest {
         }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
             compose.onNodeWithText("How to set up the home computer").performScrollTo().performClick()
             compose.onNodeWithText("When the computer is off or out of reach, the phone keeps writing captions if the backup is ready. It switches back when the computer responds again. If the backup isn’t ready, captions wait for the computer.").performScrollTo().assertExists()
             compose.onNodeWithText("Back").performClick()
@@ -1771,6 +1831,7 @@ class SettingsScreenDeviceTest {
         instrumentation.addMonitor(sheet)
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Maintenance").performScrollTo().performClick()
             compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
             compose.onNodeWithText("Stage").assertExists()
             compose.onNodeWithText(DiagnosticsReport.stage(app.captions.pipeline.phase)).assertExists()
@@ -1825,6 +1886,7 @@ class SettingsScreenDeviceTest {
         app.settings.change { it.soundAlerts = SoundAlertPreferences.default }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Alerts").performScrollTo().performClick()
             compose.onNode(hasText("Sounds at home") and hasText("Home sounds and above")).performScrollTo().assertExists()
             compose.onNodeWithText("Sounds at home").performScrollTo().performClick()
             val below = { floor: String -> compose.onAllNodesWithText("You won’t be alerted to these sounds now, because “$floor” is chosen above.").fetchSemanticsNodes().size }
@@ -1864,6 +1926,7 @@ class SettingsScreenDeviceTest {
         val notThere = "The home computer didn’t get it. Try again"
         val shown = { text: String -> compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Maintenance").performScrollTo().performClick()
         compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
         compose.onNodeWithText("Copy report").performScrollTo().assertExists()
         compose.onNodeWithText(sendHome).assertDoesNotExist()
@@ -1920,6 +1983,7 @@ class SettingsScreenDeviceTest {
         val backOnScreen = compose.runOnUiThread { app.captions.diagnostics().journal.last { it.endsWith(" app back on screen") } }
 
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Maintenance").performScrollTo().performClick()
         compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
         val journal = hasAnyAncestor(hasTestTag(DIAGNOSTICS_JOURNAL))
         compose.onNodeWithText("Journal, previous runs included").performScrollTo()
@@ -1967,6 +2031,7 @@ class SettingsScreenDeviceTest {
         instrumentation.addMonitor(sheet)
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Maintenance").performScrollTo().performClick()
             compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Sound from marked problems").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Sound from marked problems").performScrollTo()
@@ -2014,6 +2079,7 @@ class SettingsScreenDeviceTest {
         compose.runOnUiThread { clipboard.clearPrimaryClip() }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Maintenance").performScrollTo().performClick()
             compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
             row("Phone notifications", "Turned off in Android settings")
             row("Alert vibration", if (phoneVibrator(app)?.hasVibrator() == true) "Working" else "Not supported on this device")
@@ -2047,6 +2113,7 @@ class SettingsScreenDeviceTest {
                 it.appLanguage = AppLanguage.System
             }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Spoken language").performScrollTo().performClick()
             compose.onNodeWithContentDescription("App language, Same as the phone").performScrollTo().assertHasClickAction()
             compose.onNodeWithText("Same as the phone").performScrollTo().performClick()
             compose.onNodeWithText("العربية").assertExists()
@@ -2073,6 +2140,7 @@ class SettingsScreenDeviceTest {
         try {
             app.settings.change { it.languageCode = "he" }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithContentDescription("Settings sections").performClick()
             compose.onNodeWithText("Spoken language").performScrollTo().assertExists()
             compose.onNodeWithText("The language people around you speak. The captions are written in it.").performScrollTo().assertExists()
             compose.onNodeWithContentDescription("Spoken language, ${UILanguage.Hebrew.spokenName}").performScrollTo().assertHasClickAction()
@@ -2096,6 +2164,7 @@ class SettingsScreenDeviceTest {
         try {
             app.settings.change { it.languageCode = "en" }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Maintenance").performScrollTo().performClick()
             compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(hasText("Model state") and hasText("Not downloaded")).fetchSemanticsNodes().isNotEmpty() }
             row("Model state", "Not downloaded")
@@ -2112,6 +2181,7 @@ class SettingsScreenDeviceTest {
             compose.runOnUiThread { app.captions.listen() }
             compose.waitUntil(10_000) { app.captions.pipeline.phase != PipelinePhase.Idle }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Maintenance").performScrollTo().performClick()
             compose.onNodeWithText("Show the initial walkthrough again").performScrollTo().performClick()
             compose.onNodeWithText("Captions stop until the walkthrough ends.").assertExists()
             compose.onNodeWithText("Cancel").performClick()
@@ -2165,6 +2235,9 @@ class SettingsScreenDeviceTest {
             compose.waitForIdle()
             assertEquals(PhasePresentation.Action.OpenBackupSettings, CaptionState.screen.value.status.action)
             compose.onNodeWithTag(STATUS_BUTTON).performClick()
+            compose.onNodeWithText("Back").performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Maintenance").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Maintenance").performScrollTo().performClick()
             compose.onNodeWithText("Show the initial walkthrough again").performScrollTo().performClick()
             compose.onNodeWithText("Show it").performClick()
             compose.waitUntil(5_000) { !app.settings.current.value.hasCompletedOnboarding }
@@ -2181,6 +2254,7 @@ class SettingsScreenDeviceTest {
             compose.waitForIdle()
             assertEquals(PhasePresentation.Action.OpenEngineSettings, CaptionState.screen.value.status.action)
             compose.onNodeWithTag(STATUS_BUTTON).performClick()
+            compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(offer).fetchSemanticsNodes().isNotEmpty() }
             compose.waitForIdle()
             compose.onNode(offer).assertIsNotDisplayed()
@@ -2207,6 +2281,7 @@ class SettingsScreenDeviceTest {
             CaptionState.show(PipelinePhase.Paused, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = listOf(line))
         }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Maintenance").performScrollTo().performClick()
         compose.onNodeWithText("Clear captions from the screen").performScrollTo().performClick()
         compose.onNodeWithText("Delete all captions from the screen?").assertExists()
         compose.onNodeWithText("Cancel").performClick()
@@ -2260,6 +2335,7 @@ class SettingsScreenDeviceTest {
                 it.spokenLanguage = UILanguage.Hebrew
             }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithContentDescription("Settings sections").performClick()
             compose.onNodeWithText("A question mark next to a line means it may not have been heard correctly.", substring = true).performScrollTo()
             compose.onNodeWithText("plus a notification if captions stopped and didn’t come back on their own.", substring = true).performScrollTo()
             compose.onNodeWithText("The code is saved only on the phone.", substring = true).performScrollTo()
@@ -2304,6 +2380,7 @@ class SettingsScreenDeviceTest {
             // The status button reads "Settings" too, as it opens them at the
             // backup; this is the bar's own button.
             compose.onNode(hasText("Settings") and !hasTestTag(STATUS_BUTTON)).performClick()
+            compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(offer).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(offer).assertIsNotDisplayed()
         } finally {
@@ -2409,6 +2486,7 @@ class SettingsScreenDeviceTest {
                 it.allowCellularModelDownload = true
             }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
             // The row comes once the phone's files have been looked at, off the main thread.
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Download a backup to the phone (575\u00A0MB)").fetchSemanticsNodes().isNotEmpty() }
             val offer = compose.onNodeWithText("Download a backup to the phone (575\u00A0MB)")
@@ -2438,6 +2516,7 @@ class SettingsScreenDeviceTest {
         try {
             app.settings.change { it.saveHistory = false }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Maintenance").performScrollTo().performClick()
             compose.onNodeWithText("Clear captions from the screen").performScrollTo().performClick()
             compose.onNodeWithText("History is off, so they won’t be saved.").assertExists()
             compose.onNodeWithText("Cancel").performClick()
@@ -2526,6 +2605,7 @@ class SettingsScreenDeviceTest {
         val doorbell = SoundEventCatalog.event("door_bell")!!
         assertTrue(app.captions.diagnostics().soundNearMisses.entry(doorbell)!!.bestConfidence >= 0.44)
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Maintenance").performScrollTo().performClick()
         compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
         compose.onNodeWithText("Sounds heard too faint to alert").performScrollTo()
         val (name, heard) = DiagnosticsReport.nearMisses(app.captions.diagnostics().soundNearMisses).single { it.first == "Doorbell" }
@@ -2540,6 +2620,7 @@ class SettingsScreenDeviceTest {
         Buzz.play = { _, _, importance -> felt += importance }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Alerts").performScrollTo().performClick()
             compose.onNodeWithText("Sounds at home").performScrollTo().performClick()
             compose.onNodeWithText("Emergency: alarm, smoke detector").performScrollTo().performClick()
             compose.onNodeWithText("Important: doorbell, knock at the door, baby crying").performScrollTo().performClick()
@@ -2563,6 +2644,7 @@ class SettingsScreenDeviceTest {
         AlertNotifier.openAlarmSettings = { opened.incrementAndGet() }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Alerts").performScrollTo().performClick()
             compose.onNodeWithText("Sounds at home").performScrollTo().performClick()
             compose.onNodeWithText("tap above and let Ozen’s Emergency alerts override Do Not Disturb", substring = true).performScrollTo().assertExists()
             compose.onNodeWithText(row).performScrollTo().performClick()
@@ -2588,6 +2670,7 @@ class SettingsScreenDeviceTest {
             it.soundAlerts = SoundAlertPreferences.default.copy(isEnabled = false)
         }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Alerts").performScrollTo().performClick()
         row("Alerts through the night", "1 to check")
         compose.onNodeWithText("Alerts through the night").performScrollTo().performClick()
         compose.onNodeWithText("Turn on Sounds at home, and leave Ozen listening when you go to sleep.").performScrollTo().assertExists()
@@ -2614,6 +2697,7 @@ class SettingsScreenDeviceTest {
             AlertNotifier.alarmsPostable = { false }
             AlertNotifier.alarmsOverrideDoNotDisturb = { false }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Alerts").performScrollTo().performClick()
             compose.onNodeWithText("Alerts through the night").performScrollTo().performClick()
             compose.onNodeWithText("Emergency alerts are turned off in the phone", substring = true).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText(test).assertDoesNotExist()
@@ -2654,6 +2738,7 @@ class SettingsScreenDeviceTest {
         }
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Alerts").performScrollTo().performClick()
             compose.onNodeWithText("Alerts through the night").performScrollTo().performClick()
             compose.onNodeWithText("Ozen’s Emergency alerts are turned off in the phone. Turn them on, then turn on Override Do Not Disturb on the same page.").performScrollTo().assertExists()
             val warning = compose.onNodeWithText("Ozen’s notifications are turned off in the phone’s settings", substring = true).performScrollTo().fetchSemanticsNode().positionInRoot.y
@@ -2692,6 +2777,7 @@ class SettingsScreenDeviceTest {
             it.soundAlerts = SoundAlertPreferences.default
         }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Alerts").performScrollTo().performClick()
         row("Alerts through the night", "2 to check")
         compose.onNodeWithText("Alerts through the night").performScrollTo().performClick()
         compose.onNodeWithText(batteryAdvice).performScrollTo().assertExists()
@@ -2722,6 +2808,7 @@ class SettingsScreenDeviceTest {
         AlertNotifier.alarmsOverrideDoNotDisturb = { true }
         app.settings.change { it.notifyWhenInBackground = true }
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Alerts").performScrollTo().performClick()
         compose.onNodeWithText("Alerts through the night").performScrollTo().performClick()
         compose.onNode(hasText("Battery") and isHeading() and hasStateDescription("Needs checking"))
             .performScrollTo().assert(!hasClickAction())
@@ -2738,6 +2825,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun aSoundHeardTooFaintWhileTheSoundsPageIsOpenShowsItsNoteThereAtOnce() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Alerts").performScrollTo().performClick()
         compose.onNodeWithText("Sounds at home").performScrollTo().performClick()
         val note = "Heard at 47%, a bit too faint"
         compose.onNodeWithText(note).assertDoesNotExist()
@@ -2750,6 +2838,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun settingsAndEachOfItsSectionsAreHeadingsForTheScreenReaderWithMaintenanceAboveDiagnostics() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings sections").performClick()
         compose.onNode(hasText("Settings") and isHeading()).assertExists()
         for (section in listOf("Display", "Alerts", "Say something (type to speak)", "Spoken language", "App language", "Transcription engine", "Maintenance", "About")) {
             compose.onNode(hasText(section) and isHeading()).performScrollTo()
@@ -2765,6 +2854,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun settingsAndDiagnosticsStayOpenWhenThePhoneRebuildsTheScreen() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Maintenance").performScrollTo().performClick()
         compose.onNodeWithText("Diagnostics").performScrollTo().assertExists()
         compose.activityRule.scenario.recreate()
         compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
@@ -2791,6 +2881,7 @@ class SettingsScreenDeviceTest {
             val power = app.getSystemService(PowerManager::class.java)
             assertTrue("Android never turned Battery Saver on", within(10_000) { shell("cmd power set-mode 1"); power.isPowerSaveMode })
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Maintenance").performScrollTo().performClick()
             compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
             compose.waitUntil(10_000) { shown("Battery", "37%") && shown("Battery Saver", "On") }
             row("Temperature", "Hot · captions are slowing down")
@@ -2881,6 +2972,7 @@ class SettingsScreenDeviceTest {
             compose.activityRule.scenario.recreate()
             compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
             compose.onAllNodesWithText("Einstellungen").onFirst().performClick()
+            compose.onNodeWithText("Hinweise").performScrollTo().performClick()
             compose.onNodeWithText("Haushaltsgeräusche und mehr", useUnmergedTree = true).performScrollTo()
             val label = "Geräusche zu Hause"
             val layouts = mutableListOf<TextLayoutResult>()
@@ -2914,6 +3006,7 @@ class SettingsScreenDeviceTest {
             compose.activityRule.scenario.recreate()
             compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
             compose.onAllNodesWithText("Einstellungen").onFirst().performClick()
+            compose.onNodeWithText("Hinweise").performScrollTo().performClick()
             compose.onNodeWithText(label, useUnmergedTree = true).performScrollTo()
             // Where they are and how big, not boundsInRoot, which the list's
             // edge trims.
@@ -2959,6 +3052,7 @@ class SettingsScreenDeviceTest {
         assertTrue("the phone's speech engine never answered", within(15_000) { app.captions.voice.installed.value != null })
         try {
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Say").performScrollTo().performClick()
             app.settings.change { it.appLanguage = AppLanguage.Hebrew }
             compose.activityRule.scenario.recreate()
             assertTrue("the phone's voices were never looked for again", within(15_000) { !app.captions.voice.isLooking })
@@ -2980,6 +3074,7 @@ class SettingsScreenDeviceTest {
     fun aboutSaysWhoMadeOzenAndItsVersionAndSupportShowsEachAddressAsACodeToScanAndToCopy() {
         val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName!!
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("About").performScrollTo().performClick()
         compose.onNode(hasText("Made by") and hasText("Arbel")).performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("Version") and hasText(version)).assertExists()
         compose.onNodeWithText("Privacy policy").assertExists()
@@ -3007,6 +3102,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun supportQrCodesAreAnnouncedAsACodeForTheirCoinAddress() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("About").performScrollTo().performClick()
         compose.onNodeWithText("Support Ozen (only if you want to)").performScrollTo().performClick()
         for (donation in SupportOzen.addresses) {
             compose.onNodeWithTag("qr:${donation.id}").performScrollTo().assert(hasContentDescription("QR code for the ${donation.coin} address"))
@@ -3016,6 +3112,7 @@ class SettingsScreenDeviceTest {
     @Test
     fun aboutCreditsTheWhisperEngineAndSaysOzenIsFreeSoftwareThatKeepsEverythingOnThePhone() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("About").performScrollTo().performClick()
         compose.onNode(hasText("whisper.cpp (MIT) — Whisper engine") and hasClickAction()).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Ozen is free, open-source software (AGPL-3.0)", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("all processing happens on the phone and nothing is sent out", substring = true).assertExists()

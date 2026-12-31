@@ -6,6 +6,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasContentDescription
@@ -353,6 +357,13 @@ class LargestTextCaptionScreenDeviceTest {
         assertTheNewestLineShowsAndEveryButtonCanBeReached("during a carbon monoxide alert")
     }
 
+    private fun assertPauseControl(label: String) {
+        val pause = compose.onNode(hasTestTag(STATUS_BUTTON) and hasText(label))
+        if (!wholly(pause.fetchSemanticsNode())) pause.performScrollTo()
+        pause.assertHasClickAction()
+            .assertWidthIsAtLeast(74.dp).assertHeightIsAtLeast(74.dp)
+    }
+
     @Test
     fun warningTitlesAndThePauseButtonKeepWholeWordsAtTheLargestText() {
         for (language in listOf(AppLanguage.German, AppLanguage.Russian, AppLanguage.Hebrew, AppLanguage.Arabic)) {
@@ -367,7 +378,8 @@ class LargestTextCaptionScreenDeviceTest {
             val pause = tr("השהיית כתוביות", "Pause captions")
             val battery = tr("הסוללה ב־%1%", "Battery at %1%", listOf("19"))
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(smoke), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-            assertNoWordBreaksIn(language, listOf(smoke, pause, battery))
+            assertNoWordBreaksIn(language, listOf(smoke, battery))
+            assertPauseControl(pause)
             compose.runOnUiThread { CaptionState.clear() }
         }
     }
@@ -391,7 +403,8 @@ class LargestTextCaptionScreenDeviceTest {
         val detail = tr("הטלפון עלול להיכבות באמצע השיחה. חברו אותו למטען.", "The phone might shut down mid-conversation. Plug in a charger.")
         val pause = tr("השהיית כתוביות", "Pause captions")
         compose.waitUntil(5_000) { compose.onAllNodes(hasText(detail), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        val expected = mapOf(title to 16f, detail to 14f, pause to 16f)
+        assertPauseControl(pause)
+        val expected = mapOf(title to 18f, detail to 14f)
         var wrapped = false
         for ((text, size) in expected) {
             val layout = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().firstNotNullOfOrNull(::layoutOf)

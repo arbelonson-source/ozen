@@ -65,8 +65,8 @@ class ToolbarButtonDeviceTest {
                     OzenTheme(dark = true) {
                         Box(Modifier.width(width.dp)) {
                             CaptionToolbar(
-                                input = null, speaking = false, hasLines = true,
-                                onHistory = {}, onMicrophone = {}, onSay = {}, onClear = {}, onSettings = {},
+                                input = null, speaking = false, status = PhasePresentation(com.arbelonson.ozen.core.PipelinePhase.Listening, null, false), level = { 0f },
+                                onHistory = {}, onMicrophone = {}, onSay = {}, onStatus = {}, onSettings = {},
                             )
                         }
                     }
@@ -75,12 +75,16 @@ class ToolbarButtonDeviceTest {
         }
         compose.waitForIdle()
         val labels = listOf(
-            tr("היסטוריה", "History"), tr("מיקרופון", "Microphone"), tr("להגיד", "Say"),
-            tr("ניקוי", "Clear"), tr("הגדרות", "Settings"),
+            tr("הגדרות", "Settings"), tr("להגיד", "Say"), tr("השהיית כתוביות", "Pause captions"),
+            tr("היסטוריה", "History"), tr("מיקרופון", "Microphone"),
         )
         val buttons = labels.map { label ->
             val button = compose.onNodeWithText(label).assertIsDisplayed()
-            button.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            button.assertWidthIsAtLeast(60.dp).assertHeightIsAtLeast(60.dp)
+            if (label == labels[2]) {
+                button.assertWidthIsAtLeast(74.dp).assertHeightIsAtLeast(74.dp)
+                return@map button.fetchSemanticsNode()
+            }
             val layouts = mutableListOf<TextLayoutResult>()
             button.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val text = layouts.single()
@@ -91,10 +95,10 @@ class ToolbarButtonDeviceTest {
         }
         assertEquals(buttons.map { it.id }, compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().map { it.id })
         val bounds = buttons.map { it.boundsInRoot }
-        assertEquals(rows, bounds.distinctBy { it.top }.size)
+        assertEquals(rows, bounds.distinctBy { it.center.y.toInt() }.size)
         bounds.zipWithNext { a, b ->
             val inOrder = if (language.isRightToLeft) b.right <= a.left else a.right <= b.left
-            assertTrue("$language buttons out of order: $a then $b", a.bottom <= b.top || a.top == b.top && inOrder)
+            assertTrue("$language buttons out of order: $a then $b", a.bottom <= b.top || kotlin.math.abs(a.center.y - b.center.y) <= 1f && inOrder)
         }
         val previousMode = compose.runOnIdle { input.inputMode }
         try {

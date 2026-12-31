@@ -257,14 +257,15 @@ fun SettingsScreen(
     scrollToBackup: Boolean = false,
     onScrolledToBackup: () -> Unit = {},
     phoneModels: PhoneModels? = null,
+    history: SavedConversations? = null,
 ) {
     val current = settings.current.collectAsStateWithLifecycle().value
     val cloudKeyDraft = rememberSaveable(current.cloudProvider) { mutableStateOf("") }
     val pairings by engineSettings.computerPairings.collectAsStateWithLifecycle()
-    val addressDraft = key(pairings) {
+    val addressDraft = key("home-address", pairings) {
         rememberSaveable(current.homeServerAddress) { mutableStateOf(current.homeServerAddress) }
     }
-    val codeDraft = key(pairings) { rememberSaveable { mutableStateOf("") } }
+    val codeDraft = key("pairing-code", pairings) { rememberSaveable { mutableStateOf("") } }
     // As on the iPhone, what was typed but never saved with Done or its
     // button is kept as Settings closes instead of silently dropped.
     val closing = rememberCoroutineScope()
@@ -276,6 +277,8 @@ fun SettingsScreen(
     var addressLost by rememberSaveable { mutableStateOf(true) }
     var codeLost by rememberSaveable { mutableStateOf(false) }
     var keyAlsoLost by rememberSaveable { mutableStateOf(false) }
+    var topic by rememberSaveable { mutableStateOf(if (scrollToBackup) SettingsTopic.Engine else null) }
+    var returning by rememberSaveable { mutableStateOf(false) }
     val finishClosing: (Boolean) -> Unit = { withKey ->
         closing.launch {
             var addressKept = true
@@ -296,7 +299,10 @@ fun SettingsScreen(
                 onKeyKept = { keyKept = it },
             )
             if (kept) {
-                onClose()
+                if (returning) {
+                    cloudKeyDraft.value = ""
+                    topic = null
+                } else onClose()
             } else if (!addressKept || !codeKept) {
                 addressLost = !addressKept
                 codeLost = !codeKept
@@ -350,9 +356,10 @@ fun SettingsScreen(
     // can't be saved without that OK, and was dropped without a word as
     // Settings closed: she believed the cloud was set up. She is asked first.
     var askingBeforeClosing by rememberSaveable { mutableStateOf(false) }
-    val close: () -> Unit = {
+    val saveAndLeave: () -> Unit = {
         if (CloudKeyCheck.cleanedKey(cloudKeyDraft.value) != null && !engineSettings.cloudSoundAcknowledged()) askingBeforeClosing = true else finishClosing(true)
     }
+    val close: () -> Unit = { returning = false; saveAndLeave() }
     if (askingBeforeClosing) {
         CloudConsentDialog(
             current.cloudProvider,
@@ -376,7 +383,9 @@ fun SettingsScreen(
     var showingImportantWords by rememberSaveable { mutableStateOf(false) }
     var showingEnrollment by rememberSaveable { mutableStateOf(false) }
     var showingNight by rememberSaveable { mutableStateOf(false) }
+    var showingHistory by rememberSaveable { mutableStateOf(false) }
     val page = when {
+        showingHistory && history != null -> SettingsPage.History
         showingWords -> SettingsPage.Words
         showingDiagnostics -> SettingsPage.Diagnostics
         showingGuide -> SettingsPage.Guide
@@ -390,6 +399,7 @@ fun SettingsScreen(
     // Kept out here, so back from a page of its own Settings is where it was
     // left, not at its top again.
     val scroll = rememberScrollState()
+    val detailScroll = rememberSaveable(topic, saver = ScrollState.Saver) { ScrollState(0) }
     val still = ReducedMotion.isOn()
     val shift = with(LocalDensity.current) { 30.dp.roundToPx() } * if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     AnimatedContent(
@@ -406,6 +416,10 @@ fun SettingsScreen(
         label = "settings page",
     ) { shown ->
         when (shown) {
+            SettingsPage.History -> HistoryScreen(
+                requireNotNull(history), current.saveHistory, current.historyRetention, current.display.markUncertainLines,
+                current.display.emphasizeNumbers, current.display.fontSize, { showingHistory = false }, current.languageCode,
+            )
             SettingsPage.Words -> WordsScreen(current.vocabulary, current.speakerProfiles.map { it.name }, onWords, current.wordFixes, onWordFixes, onClose = { showingWords = false })
             SettingsPage.Diagnostics -> DiagnosticsScreen(diagnostics, onClose = { showingDiagnostics = false })
             SettingsPage.Guide -> HomeServerGuideScreen(current.spokenLanguage, onClose = { showingGuide = false })
@@ -425,56 +439,76 @@ fun SettingsScreen(
             SettingsPage.Enrollment -> SpeakerEnrollmentScreen(speakers, onClose = { showingEnrollment = false })
             SettingsPage.Night -> NightAlertsScreen(current.soundAlerts.isEnabled, onSounds = { showingSounds = true }, onClose = { showingNight = false })
             SettingsPage.Main -> {
-                BackHandler(onBack = close)
-                MainSettingsFrame(scroll, close) {
-                    DisplaySection(settings, current.display, current.engine)
-                    AlertsSection(
-                        current.keywordAlerts.count { it.isEnabled },
-                        listed = current.keywordAlerts.isNotEmpty(),
-                        onOpen = { showingImportantWords = true },
-                        sounds = current.soundAlerts,
-                        onSounds = { showingSounds = true },
-                        onNight = { showingNight = true },
-                        notifyInBackground = current.notifyWhenInBackground,
-                        onNotifyInBackground = { on -> settings.change { it.notifyWhenInBackground = on } },
-                        quietHours = current.quietHours,
-                        onQuietHours = { hours -> settings.change { it.quietHours = hours } },
-                    )
-                    SpeechSection(current.speechRate, onRate = { rate -> settings.change { it.speechRate = rate } }, canSay, onSpeak, voiceNotice)
-                    SpokenLanguageSection(current.spokenLanguage, engineSettings::chooseSpokenLanguage)
-                    LanguageSection(current.appLanguage, onAppLanguage)
-                    HelperPhoneSection(current.helperPhone) { typed -> settings.change { it.helperPhone = typed } }
-                    EngineSection(engineSettings, current, onCellularDownloads, modelsOnPhone = phoneModels != null)
-                    if (phoneModels != null) PhoneModelSection(current, phoneModels)
-                    val reveal = if (still) EnterTransition.None else fadeIn(tween(180)) + expandVertically(tween(240), expandFrom = Alignment.Top)
-                    val hide = if (still) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(tween(180), shrinkTowards = Alignment.Top)
-                    AnimatedVisibility(current.engine == TranscriptionEngineKind.Cloud, enter = reveal, exit = hide) {
-                        Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { CloudSection(engineSettings, current, cloudKeyDraft) }
+                val selected = topic
+                val back: () -> Unit = {
+                    if (selected == SettingsTopic.Engine || selected == SettingsTopic.All) {
+                        returning = true
+                        saveAndLeave()
+                    } else topic = null
+                }
+                BackHandler(onBack = if (selected == null) close else back)
+                if (selected == null) {
+                    SettingsIndex(current, scroll, close, { topic = it }, { showingWords = true },
+                        if (history == null) null else ({ showingHistory = true }),
+                    ) { size -> settings.change { it.display = it.display.copy(fontSize = size) } }
+                } else MainSettingsFrame(detailScroll, close, back, selected) {
+                    val all = selected == SettingsTopic.All
+                    if (all || selected == SettingsTopic.Display) DisplaySection(settings, current.display, current.engine)
+                    if (all || selected == SettingsTopic.Alerts) {
+                        AlertsSection(
+                            current.keywordAlerts.count { it.isEnabled },
+                            listed = current.keywordAlerts.isNotEmpty(),
+                            onOpen = { showingImportantWords = true },
+                            sounds = current.soundAlerts,
+                            onSounds = { showingSounds = true },
+                            onNight = { showingNight = true },
+                            notifyInBackground = current.notifyWhenInBackground,
+                            onNotifyInBackground = { on -> settings.change { it.notifyWhenInBackground = on } },
+                            quietHours = current.quietHours,
+                            onQuietHours = { hours -> settings.change { it.quietHours = hours } },
+                        )
                     }
-                    AnimatedVisibility(current.engine == TranscriptionEngineKind.HomeServer, enter = reveal, exit = hide) {
-                        Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { HomeComputerSection(engineSettings, current, addressDraft, codeDraft, backup, scrollToBackup, onScrolledToBackup, onGuide = { showingGuide = true }) }
+                    if (all || selected == SettingsTopic.Speech) SpeechSection(current.speechRate, onRate = { rate -> settings.change { it.speechRate = rate } }, canSay, onSpeak, voiceNotice)
+                    if (all || selected == SettingsTopic.Spoken) SpokenLanguageSection(current.spokenLanguage, engineSettings::chooseSpokenLanguage)
+                    if (all || selected == SettingsTopic.Spoken) LanguageSection(current.appLanguage, onAppLanguage)
+                    if (all || selected == SettingsTopic.Maintenance) HelperPhoneSection(current.helperPhone) { typed -> settings.change { it.helperPhone = typed } }
+                    if (all || selected == SettingsTopic.Engine) {
+                        EngineSection(engineSettings, current, onCellularDownloads, modelsOnPhone = phoneModels != null)
+                        if (phoneModels != null) PhoneModelSection(current, phoneModels)
+                        val reveal = if (still) EnterTransition.None else fadeIn(tween(180)) + expandVertically(tween(240), expandFrom = Alignment.Top)
+                        val hide = if (still) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(tween(180), shrinkTowards = Alignment.Top)
+                        AnimatedVisibility(current.engine == TranscriptionEngineKind.Cloud, enter = reveal, exit = hide) {
+                            Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { CloudSection(engineSettings, current, cloudKeyDraft) }
+                        }
+                        AnimatedVisibility(current.engine == TranscriptionEngineKind.HomeServer, enter = reveal, exit = hide) {
+                            Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { HomeComputerSection(engineSettings, current, addressDraft, codeDraft, backup, scrollToBackup, onScrolledToBackup, onGuide = { showingGuide = true }) }
+                        }
                     }
-                    WordsSection(current.vocabulary.size, onOpen = { showingWords = true })
-                    SavedSpeakersSection(
-                        current.speakerProfiles,
-                        speakers,
-                        onAdd = { showingEnrollment = true },
-                        settingsWereReset = settings.settingsWereReset.collectAsStateWithLifecycle().value,
-                    )
-                    BehaviourSection(
-                        current.hapticOnSpeechResume,
-                        onBuzz = { on -> settings.change { it.hapticOnSpeechResume = on } },
-                        current.speakerSimilarityThreshold,
-                        onSeparation = speakers::setSpeakerSeparation,
-                    )
-                    MaintenanceSection(
-                        onDiagnostics = { showingDiagnostics = true },
-                        onWalkthrough = onShowWalkthrough,
-                        saving = current.saveHistory,
-                        saveFailing = historySaveFailing,
-                        onClear = onClearCaptions,
-                    )
-                    AboutSection(onSupport = { showingSupport = true })
+                    if (all) WordsSection(current.vocabulary.size, onOpen = { showingWords = true })
+                    if (all || selected == SettingsTopic.Speakers) {
+                        SavedSpeakersSection(
+                            current.speakerProfiles,
+                            speakers,
+                            onAdd = { showingEnrollment = true },
+                            settingsWereReset = settings.settingsWereReset.collectAsStateWithLifecycle().value,
+                        )
+                        BehaviourSection(
+                            current.hapticOnSpeechResume,
+                            onBuzz = { on -> settings.change { it.hapticOnSpeechResume = on } },
+                            current.speakerSimilarityThreshold,
+                            onSeparation = speakers::setSpeakerSeparation,
+                        )
+                    }
+                    if (all || selected == SettingsTopic.Maintenance) {
+                        MaintenanceSection(
+                            onDiagnostics = { showingDiagnostics = true },
+                            onWalkthrough = onShowWalkthrough,
+                            saving = current.saveHistory,
+                            saveFailing = historySaveFailing,
+                            onClear = onClearCaptions,
+                        )
+                    }
+                    if (all || selected == SettingsTopic.About) AboutSection(onSupport = { showingSupport = true })
                 }
             }
         }
@@ -482,7 +516,7 @@ fun SettingsScreen(
 }
 
 /** The pages Settings opens over itself. */
-private enum class SettingsPage { Main, Words, Diagnostics, Guide, Support, Sounds, ImportantWords, Enrollment, Night }
+private enum class SettingsPage { Main, History, Words, Diagnostics, Guide, Support, Sounds, ImportantWords, Enrollment, Night }
 
 // Index the headings actually on the page. The engine, language and text size
 // can all change the destination order or positions while Settings is open.
@@ -518,13 +552,17 @@ private fun Modifier.settingsAnchor(title: String): Modifier {
 }
 
 @Composable
-private fun MainSettingsFrame(scroll: ScrollState, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun MainSettingsFrame(scroll: ScrollState, close: () -> Unit, back: () -> Unit, topic: SettingsTopic, content: @Composable ColumnScope.() -> Unit) {
+    if (topic != SettingsTopic.All) {
+        SettingsPageFrame(tr("הגדרות", "Settings"), scroll, close, tr("סגירה", "Close"), onBack = back, content = content)
+        return
+    }
     val sections = remember { SettingsSections() }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
             Box(Modifier.weight(1f).onPlaced { sections.viewport = it }) {
                 CompositionLocalProvider(LocalSettingsSections provides sections) {
-                    SettingsPageFrame(tr("הגדרות", "Settings"), scroll, close, tr("סגירה", "Close"), content = content)
+                    SettingsPageFrame(tr("הגדרות", "Settings"), scroll, close, tr("סגירה", "Close"), onBack = back, content = content)
                 }
             }
             if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
@@ -620,81 +658,6 @@ private fun SettingsMenuChoice(title: String, current: Boolean, modifier: Modifi
         } else null,
         onClick = onClick,
     )
-}
-
-/**
- * How the captions look, first as on the iPhone: the size is kept when the
- * slider is let go, not at every step of a drag, and the sample line shows
- * the size, weight and colours as they will be.
- */
-@Composable
-internal fun CaptionSizeControl(display: DisplayPreferences, onSize: (Double) -> Unit) {
-    var size by remember(display.fontSize) { mutableFloatStateOf(display.fontSize.toFloat()) }
-    val density = LocalDensity.current
-    val drawnSize = DrawnCaptionSize.label(size.roundToInt().toDouble()) { with(density) { it.sp.toDp().value.toDouble() } }
-    val sizeLabel = tr("גודל טקסט", "Text size")
-    val look = CaptionTheme.of(display.theme, isSystemInDarkTheme(), phoneAsksForMoreContrast())
-    SettingsGroup(modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)) {
-        item {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                LabelAndValue(
-                    label = { Text(sizeLabel, style = MaterialTheme.typography.bodyLarge) },
-                    value = {
-                        Text(
-                            "$drawnSize",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape).padding(horizontal = 12.dp, vertical = 4.dp),
-                        )
-                    },
-                    modifier = Modifier.clearAndSetSemantics {},
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("A", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics {})
-                    OzenSlider(
-                        value = size,
-                        onValueChange = { size = it },
-                        onValueChangeFinished = { onSize(size.roundToInt().toDouble()) },
-                        valueRange = DisplayPreferences.minimumFontSize.toFloat()..DisplayPreferences.maximumFontSize.toFloat(),
-                        steps = ((DisplayPreferences.maximumFontSize - DisplayPreferences.minimumFontSize) / 2).toInt() - 1,
-                        modifier = Modifier.weight(1f).semantics {
-                            contentDescription = sizeLabel
-                            stateDescription = SliderSpeech.textSize(drawnSize.toDouble())
-                        },
-                    )
-                    Text("A", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics {})
-                }
-                if (size.roundToInt() != DisplayPreferences.default.fontSize.roundToInt()) {
-                    TextButton(
-                        onClick = { onSize(DisplayPreferences.default.fontSize) },
-                    ) { Text(tr("חזרה לגודל הרגיל", "Back to the usual size")) }
-                }
-            }
-        }
-        item {
-            var sample by remember { mutableStateOf<TextLayoutResult?>(null) }
-            Text(
-                captionText(
-                    tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids."),
-                    display.emphasizeNumbers,
-                    look.numberText,
-                    decimalComma = LocalDecimalComma.current,
-                    languageCode = Localization.language.languageCode,
-                    boxNumbers = look.boxesNumbers,
-                ),
-                onTextLayout = { sample = it },
-                color = look.text,
-                fontSize = size.sp,
-                lineHeight = (size * 1.25f).sp,
-                fontWeight = if (display.boldText) FontWeight.Bold else FontWeight.Medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(look.background)
-                    .padding(OzenSpacing.Page)
-                    .drawBehind { sample?.let { drawNumberBoxes(it, look.numberText) } },
-            )
-        }
-    }
 }
 
 @Composable
@@ -1915,7 +1878,7 @@ private fun MenuArrow() {
     Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-private fun languageName(language: AppLanguage): String =
+internal fun languageName(language: AppLanguage): String =
     if (language == AppLanguage.System) tr("כמו בטלפון", "Same as the phone") else language.resolved(emptyList()).nativeName
 
 /** Last, as on the iPhone: who made Ozen, which version this is, giving to it, its privacy policy, and where its code is. */
@@ -2100,11 +2063,12 @@ internal fun SettingsPageFrame(
     onClose: (() -> Unit)? = null,
     closeLabel: String = tr("סיום", "Done"),
     actions: @Composable RowScope.() -> Unit = com.arbelonson.ozen.ui.NoActions,
+    onBack: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(scroll)) {
-            OzenTopBar(title, onClose = onClose, closeLabel = closeLabel, actions = actions, insets = false)
+            OzenTopBar(title, onBack = onBack, onClose = onClose, closeLabel = closeLabel, actions = actions, insets = false)
             Column(
                 modifier = Modifier
                     .padding(horizontal = OzenSpacing.Page)
@@ -2194,7 +2158,7 @@ internal fun Caution(text: String) {
 
 // Use a deeper green on light screens to keep the saved status legible.
 @Composable
-internal fun savedGreen() = if (onLightScreen()) Color(red = 0f, green = 0.45f, blue = 0.15f) else Color(0xFF81C784)
+internal fun savedGreen() = MaterialTheme.colorScheme.primary
 
 @Composable
 internal fun cautionOrange(): Color {

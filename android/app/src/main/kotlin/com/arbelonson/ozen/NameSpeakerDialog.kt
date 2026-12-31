@@ -1,6 +1,7 @@
 package com.arbelonson.ozen
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
@@ -102,7 +103,7 @@ internal fun NameSpeakerDialog(
         icon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null) },
         title = { Text(tr("שם לדובר", "Name the speaker"), modifier = Modifier.semantics { heading() }) },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(tr("מי אמר את זה?", "Who said this?"), style = MaterialTheme.typography.labelLarge)
                 val spokenAs = CaptionSpeechText.tag(shown, languageCode)
                 val line = spokenAs?.let { CaptionSpeechText.label(shown, shown, it) } ?: AnnotatedString(shown)
@@ -150,19 +151,21 @@ internal fun NameSpeakerDialog(
                 }
                 if (hasVoice && savedNames.isNotEmpty()) {
                     Text(tr("דוברים שמורים", "Saved speakers"), style = MaterialTheme.typography.labelLarge)
-                    savedNames.forEach { saved ->
-                        val chosen = saved == chosenName
-                        FilterChip(
-                            selected = chosen,
-                            onClick = { name = saved },
-                            label = {
-                                Column {
-                                    Text(saved)
-                                    if (saved in hiddenNames) Text(hiddenStatus, style = MaterialTheme.typography.labelSmall)
-                                }
-                            },
-                            leadingIcon = { Icon(if (chosen) Icons.Rounded.Check else Icons.Rounded.Person, contentDescription = null) },
-                        )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        savedNames.forEach { saved ->
+                            val chosen = saved == chosenName
+                            FilterChip(
+                                selected = chosen,
+                                onClick = { name = saved },
+                                label = {
+                                    Column {
+                                        Text(saved)
+                                        if (saved in hiddenNames) Text(hiddenStatus, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                },
+                                leadingIcon = { Icon(if (chosen) Icons.Rounded.Check else Icons.Rounded.Person, contentDescription = null) },
+                            )
+                        }
                     }
                 }
             }

@@ -74,6 +74,7 @@ class PhoneModelSettingsDeviceTest {
 
     private fun openSection() {
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
         compose.onNodeWithText("Speech model on the phone").performScrollTo().assertExists()
     }
 

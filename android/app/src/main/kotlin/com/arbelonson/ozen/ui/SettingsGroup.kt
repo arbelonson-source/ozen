@@ -18,17 +18,11 @@ import androidx.compose.ui.unit.dp
 class SettingsGroupScope internal constructor() {
     internal val items = mutableListOf<@Composable () -> Unit>()
 
-    /** One row (usually a SettingRow). Thin dividers are drawn between items. */
-    fun item(content: @Composable () -> Unit) {
+        fun item(content: @Composable () -> Unit) {
         items += content
     }
 }
 
-/**
- * A rounded card (surfaceContainer) with [content] rows and inset dividers between them:
- * `SettingsGroup { item { SettingRow(...) }; item { SettingRow(...) } }`.
- * [dividerInset] is 16 dp for text-only rows and 72 dp when every row starts with an icon.
- */
 @Composable
 fun SettingsGroup(
     modifier: Modifier = Modifier,
@@ -38,7 +32,7 @@ fun SettingsGroup(
     val rows = SettingsGroupScope().apply(content).items
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column {
@@ -50,18 +44,16 @@ fun SettingsGroup(
     }
 }
 
-/** Small grey caption above a group. */
 @Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         modifier = modifier.padding(start = 16.dp, end = 16.dp, top = OzenSpacing.Section - OzenSpacing.Unit, bottom = 0.dp).semantics { heading() },
-        style = MaterialTheme.typography.labelLarge,
+        style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
-/** Explanatory text under a group. */
 @Composable
 fun GroupFootnote(text: String, modifier: Modifier = Modifier) {
     Text(

@@ -97,7 +97,10 @@ class CaptionMarginDeviceTest {
                 }
             }
         }
-        assertTrue("no cue beside the unfinished words", markedRows(rtl) > before.height * 0.6f)
+        assertEquals(0, markedRows(rtl))
+        compose.runOnIdle { line.value = line.value.copy(important = true) }
+        assertEquals(before, caption.fetchSemanticsNode().boundsInRoot)
+        assertTrue("no cue beside the important words", markedRows(rtl) > before.height * 0.6f)
         assertEquals(0, markedRows(!rtl))
         assertEquals(if (rtl) name.right else name.left, if (rtl) before.right else before.left, 1f)
         val settled = line.value.copy(isFinal = true)
@@ -105,16 +108,18 @@ class CaptionMarginDeviceTest {
         assertEquals(before, caption.fetchSemanticsNode().boundsInRoot)
         assertTrue("cue disappeared before the words settled", markedRows(rtl) > before.height * 0.6f)
         compose.runOnIdle { line.value = settled }
+        assertTrue("the important cue should remain after settling", markedRows(rtl) > before.height * 0.6f)
+        compose.runOnIdle { line.value = settled.copy(important = false) }
         assertEquals(before, caption.fetchSemanticsNode().boundsInRoot)
         assertEquals(0, markedRows(rtl))
     }
 
     @Test
-    fun unfinishedEnglishHasALeftMarkerWithoutMovingTheWords() =
+    fun importantEnglishHasALeftMarkerWithoutMovingTheWords() =
         checkMargin("Meet me by the entrance", rtl = false, theme = DisplayPreferences.Theme.Dark)
 
     @Test
-    fun unfinishedHebrewHasARightMarkerAtFullContrast() =
+    fun importantHebrewHasARightMarkerAtFullContrast() =
         checkMargin("ניפגש ליד הכניסה", rtl = true, theme = DisplayPreferences.Theme.HighContrast)
 
     private fun checkLargeMargin(theme: DisplayPreferences.Theme, rtl: Boolean) {
@@ -216,14 +221,15 @@ class CaptionMarginDeviceTest {
         val left = (bounds.left - frame.left).toInt()
         val right = (bounds.right - frame.left).toInt()
         val pixels = page.captureToImage().toPixelMap()
-        // At two pixels per dp the 6 dp overhang ends with exactly three pixels of inner stroke.
-        val expected = List(7) { fill } + List(3) { edge } + CaptionTheme.of(theme, systemDark = true).background
+        val background = CaptionTheme.of(theme, systemDark = true).background
+        val expected = List(8) { background } + List(8) { edge } + List(3) { background }
         for (row in 0 until after.lineCount) {
             assertEquals(before.getLineStart(row), after.getLineStart(row))
             val y = (bounds.top - frame.top + (after.getLineTop(row) + after.getLineBottom(row)) / 2).toInt()
             val inside = (left until right step 4).map { pixels[it, y] }
-            assertTrue("$theme fill missing behind row $row", inside.count { it == fill } > inside.size / 4)
-            val strip = (2..12).map { offset -> pixels[if (rtl) right + offset else left - 1 - offset, y] }
+            assertTrue("$theme background missing behind row $row", inside.count { it == background } > inside.size / 4)
+            assertTrue("old fill behind row $row", inside.none { it == fill })
+            val strip = (10..28).map { offset -> pixels[if (rtl) right + offset else left - 1 - offset, y] }
             assertEquals("$theme reading edge on row $row", expected, strip)
         }
     }

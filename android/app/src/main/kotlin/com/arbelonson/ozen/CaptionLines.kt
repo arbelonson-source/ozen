@@ -87,7 +87,6 @@ import com.arbelonson.ozen.core.PhoneNumbers
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.UncertainWords
 import com.arbelonson.ozen.core.tr
-import com.arbelonson.ozen.ui.OzenColors
 import java.util.UUID
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -151,7 +150,7 @@ internal fun CaptionLines(
     // In sp, as the words are: a larger text size set on the phone grows the
     // room between lines along with the words. In dp it stayed the same.
     val room = with(LocalDensity.current) { DisplayPreferences.captionLineSpacing(display.fontSize).sp.toDp() }
-    LazyColumn(state = list, modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(room)) {
+    LazyColumn(state = list, modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(room, Alignment.Bottom)) {
         items(lines, key = { it.id }) { line ->
             val row = @Composable {
                 CaptionLineRow(
@@ -368,7 +367,7 @@ private fun CaptionLineRow(
     val spoken = remember(line.text, doubtful) {
         if (doubtful.isEmpty()) emptyList() else UncertainWords.spoken(line.text, doubtful)
     }
-    val colour = if (line.isFinal) look.text else look.pendingText
+    val colour = if (line.isSettled) look.text else look.pendingText
     val star = if (line.starred) tr("ביטול הסימון", "Remove mark") else tr("סימון כחשובה", "Mark as important")
     val copy = tr("העתקה", "Copy")
     val fix = tr("תיקון מילה", "Fix a word")
@@ -430,7 +429,9 @@ private fun CaptionLineContent(
 ) {
     val speaker = line.speaker?.takeIf { display.showSpeakerNames }
     CompositionLocalProvider(LocalLayoutDirection provides if (line.rightToLeft) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val edge = look.keyword?.edge?.colour() ?: starColour(look.isLight)
+        val mark = if (line.important) Modifier.drawBehind { drawImportantBar(edge) } else Modifier
+        Column(modifier = Modifier.fillMaxWidth().then(mark), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             if (speaker != null && line.showsSpeaker) SpeakerLabel(speaker, line, display, look, onAskToRepeat)
             CaptionLineWords(line, display, look, doubtful, spoken, colour, onAskToRepeat, actions, speaker)
         }
@@ -439,7 +440,7 @@ private fun CaptionLineContent(
 
 /**
  * Like a chat, as on the iPhone: the name heads a run of lines by one
- * person, in their colour, with a dot. A screen reader hears the name on
+ * person, in their colour. A screen reader hears the name on
  * every line instead, so the label itself is skipped.
  */
 @Composable
@@ -448,10 +449,9 @@ private fun SpeakerLabel(name: String, line: CaptionLine, display: DisplayPrefer
     val labelSize = maxOf(16.0, display.fontSize * 0.5).sp
     Row(
         modifier = Modifier.fillMaxWidth()
-            .drawBehind { drawSpeakerDot(colour, labelSize) }
             .semantics { hideFromAccessibility() },
     ) {
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f, fill = false)) {
             Text(
                 name,
                 color = colour,
@@ -495,20 +495,19 @@ private fun CaptionLineWords(
     }
     val boxes = look.boxesNumbers && text.hasStringAnnotations(BOXED_NUMBER, 0, text.length)
     val dots = doubtful.isNotEmpty() && text.hasStringAnnotations(DOUBTFUL_WORD, 0, text.length)
+    val arriving = !line.isSettled && !ReducedMotion.isOn()
+    val fadeLayout = if (arriving) remember { mutableStateOf<TextLayoutResult?>(null) } else null
+    val fade = if (arriving) incomingWords(text.text, look.background) { fadeLayout?.value } else Modifier
     val layout = if (boxes || dots) remember { mutableStateOf<TextLayoutResult?>(null) } else null
     // A plain line needs no extra drawing pass. Read the layout of a
     // marked line only while drawing, so a word never composes it twice.
-    val marks = if (layout == null && !line.important) Modifier else Modifier.drawBehind {
-        if (line.important) drawKeywordField(look.isLight, look.keyword)
+    val marks = if (layout == null) Modifier else Modifier.drawBehind {
         layout?.value?.let {
             if (boxes) drawNumberBoxes(it, look.numberText)
             if (dots) drawDoubtDots(it, colour)
         }
     }
-    val pending = if (line.isSettled) Modifier else Modifier.drawBehind {
-        drawPendingMarker(if (look.boxesNumbers) look.numberText else OzenColors.statusGood(dark = !look.isLight))
-    }
-    Row(modifier = Modifier.fillMaxWidth().then(pending)) {
+    Row(modifier = Modifier.fillMaxWidth()) {
         if (speaker == null || !line.showsSpeaker) LineMarks(line, display, look, onAskToRepeat, inHeading = false)
         Text(
             text = text,
@@ -517,10 +516,13 @@ private fun CaptionLineWords(
             fontSize = display.fontSize.sp,
             lineHeight = (display.fontSize * 1.25).sp,
             fontWeight = if (display.boldText) FontWeight.Bold else FontWeight.Medium,
-            onTextLayout = { layout?.value = it },
+            onTextLayout = {
+                layout?.value = it
+                fadeLayout?.value = it
+            },
             modifier = Modifier
                 .weight(1f, fill = false)
-                .then(marks)
+                .then(marks).then(fade)
                 // One stop for a screen reader, as on the iPhone: the marks
                 // beside the words are heard here, not each on its own.
                 .semantics {
@@ -543,7 +545,7 @@ private fun LineMarks(line: CaptionLine, display: DisplayPreferences, look: Capt
     CaptionMarks(
         display.fontSize,
         star = star,
-        bell = if (line.important) look.text else null,
+        bell = if (line.important) look.keyword?.edge?.colour() ?: starColour(look.isLight) else null,
         unsure = if (display.markUncertainLines && line.unsure) look.pendingText else null,
         onUnsureTap = onAskToRepeat,
         inHeading = inHeading,

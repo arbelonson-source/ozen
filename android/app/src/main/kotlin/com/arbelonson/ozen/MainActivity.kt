@@ -96,6 +96,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -356,7 +357,8 @@ class MainActivity : ComponentActivity() {
         return (application as OzenApplication).transcriber.open(Uri.parse(link))
     }
 
-    private fun systemBarsFor(lightScreen: Boolean) {
+    private fun systemBarsFor(lightScreen: Boolean, background: Color) {
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background.toArgb()))
         if (lightScreen) {
             enableEdgeToEdge(SystemBarStyle.light(TRANSPARENT, TRANSPARENT), SystemBarStyle.light(LIGHT_SCRIM, DARK_SCRIM))
         } else {
@@ -522,7 +524,7 @@ private fun OzenApp(
     onLaunch: () -> Unit,
     onSoundsOnly: () -> Unit,
     onAppLanguage: (AppLanguage) -> Unit,
-    onLightScreen: (Boolean) -> Unit,
+    onLightScreen: (Boolean, Color) -> Unit,
 ) {
     onScreenPartComposed?.invoke("app")
     val direction = if (Localization.language.isRightToLeft) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -619,7 +621,6 @@ private fun OzenApp(
     )
     val moreContrast = phoneAsksForMoreContrast()
     val look = CaptionTheme.of(current.display.theme, isSystemInDarkTheme(), moreContrast)
-    LaunchedEffect(look.isLight) { onLightScreen(look.isLight) }
     OzenTheme(dark = !look.isLight, highContrast = moreContrast || current.display.theme == DisplayPreferences.Theme.HighContrast) {
         CompositionLocalProvider(LocalLayoutDirection provides direction, LocalDecimalComma provides usesDecimalComma(current.spokenLanguage), LocalSpokenLanguage provides current.spokenLanguage.languageCode) {
             val front = when {
@@ -633,6 +634,8 @@ private fun OzenApp(
                 showingHistory -> FrontScreen(Front.History)
                 else -> FrontScreen(Front.Captions)
             }
+            val background = if (front.kind == Front.Captions) look.background else MaterialTheme.colorScheme.surface
+            LaunchedEffect(look.isLight, background) { onLightScreen(look.isLight, background) }
             // A screen opened from another slides in from where the reading
             // goes on (from the left in Hebrew and Arabic) and back out the
             // same way, Material's shared axis: the one leaving fades before
@@ -676,7 +679,7 @@ private fun OzenApp(
                                 app.captions.showWalkthroughAgain()
                                 showingSettings.value = false
                                 settingsAtBackup.value = false
-                            }, onClearCaptions = { keepingHistory -> app.captions.clearCaptions(keepingHistory, this::askAgain); true }, historySaveFailing = { app.captions.savedConversations.lastSaveFailure != null }, voiceNotice = VoiceNotice.forSettings(Localization.language, voices), onSoundAlerts = app.captions::setSoundAlerts, onSoundsOnly = { showingSettings.value = false; settingsAtBackup.value = false; onSoundsOnly() }, soundNearMiss = app.captions::soundNearMiss, onFeel = app.captions::buzz, onTryLight = app.captions::tryCameraLight, speakers = app.captions, onCellularDownloads = app.captions::allowCellularModelDownload, backup = app.captions, scrollToBackup = settingsAtBackup.value, onScrolledToBackup = { settingsAtBackup.value = false }, phoneModels = app.captions.phoneModels)
+                            }, onClearCaptions = { keepingHistory -> app.captions.clearCaptions(keepingHistory, this::askAgain); true }, historySaveFailing = { app.captions.savedConversations.lastSaveFailure != null }, voiceNotice = VoiceNotice.forSettings(Localization.language, voices), onSoundAlerts = app.captions::setSoundAlerts, onSoundsOnly = { showingSettings.value = false; settingsAtBackup.value = false; onSoundsOnly() }, soundNearMiss = app.captions::soundNearMiss, onFeel = app.captions::buzz, onTryLight = app.captions::tryCameraLight, speakers = app.captions, onCellularDownloads = app.captions::allowCellularModelDownload, backup = app.captions, scrollToBackup = settingsAtBackup.value, onScrolledToBackup = { settingsAtBackup.value = false }, phoneModels = app.captions.phoneModels, history = app.captions.savedConversations)
                         }
                         Front.Transcribe -> TranscribeScreen(app.transcriber, recording, onClose = app.transcriber::close)
                         Front.Conversation -> ConversationScreen(
@@ -764,6 +767,7 @@ private fun OzenApp(
                                 current.display,
                                 look,
                                 onStatusTap,
+                                level = { app.captions.pipeline.inputLevel },
                                 onSettings = {
                                     settingsAtBackup.value = false
                                     showingSettings.value = true
@@ -1089,6 +1093,7 @@ private fun CaptionScreen(
     display: DisplayPreferences,
     look: CaptionTheme,
     onStatusTap: () -> Unit,
+    level: () -> Float,
     onSettings: () -> Unit,
     onHistory: () -> Unit,
     languageCode: String,
@@ -1416,7 +1421,7 @@ private fun CaptionScreen(
             }
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) { controlsRoom ->
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().captionContentPadding(placement)) {
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = OzenSpacing.Page).captionContentPadding(placement)) {
             // A few banners at once, at large text on a small phone, took
             // all the room and left no line of the captions: past about
             // two thirds of the room they scroll. Half cut the "Attention!"
@@ -1564,7 +1569,7 @@ private fun CaptionScreen(
                             verticalArrangement = Arrangement.spacedBy(OzenSpacing.Page, Alignment.CenterVertically),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            CaptionWelcomeHeader(state, look, compact = compactWelcome)
+                            CaptionWelcomeHeader(state, look, compact = compactWelcome, level = level)
                             // Set up weeks ago, or by a helper, Amharic is otherwise never warned about.
                             spokenLanguageNote?.let {
                                 Text(
@@ -1651,29 +1656,34 @@ private fun CaptionScreen(
                         .fillMaxWidth()
                         .heightIn(max = barRoom)
                         .onSizeChanged { barOverflows = it.height >= barRoomPixels - 1 },
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+                    color = if (look.isLight && look.background == MaterialTheme.colorScheme.surfaceContainer) {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    } else MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     CompositionLocalProvider(LocalDensity provides if (shortWindow) Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE)) else density) {
                         Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll, fadeHeight = 8.dp).verticalScroll(barScroll) else Modifier) {
-                            StatusLine(state.status, look, live = state.captionsRunning, onTap = onStatusTap)
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = OzenSpacing.Page),
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                            )
-                            val labelScale = if (shortWindow) TOOLBAR_FONT_SCALE else LARGEST_ORDINARY_FONT_SCALE
-                            CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, labelScale))) {
-                                CaptionToolbar(
-                                    input = state.selectedInput,
-                                    speaking = state.speaking,
-                                    hasLines = hasLines,
-                                    onHistory = onHistory,
-                                    onMicrophone = onMicrophone,
-                                    onSay = onSay,
-                                    onClear = { askingToClear = true },
-                                    onSettings = onSettings,
-                                )
+                            val central = when (state.status.action) {
+                                PhasePresentation.Action.Start, PhasePresentation.Action.Resume, PhasePresentation.Action.Pause -> state.status
+                                else -> null
                             }
+                            val inline = central != null && barRoom < ListeningDiameter + 56.dp
+                            CaptionStatusRow(
+                                state.status, look, state.captionsRunning, central != null, onStatusTap,
+                                onClear = if (hasLines) ({ askingToClear = true }) else null,
+                                inlineLevel = if (inline) level else null,
+                            )
+                            CaptionToolbar(
+                                input = state.selectedInput,
+                                speaking = state.speaking,
+                                status = central.takeUnless { inline },
+                                level = level,
+                                onHistory = onHistory,
+                                onMicrophone = onMicrophone,
+                                onSay = onSay,
+                                onStatus = onStatusTap,
+                                onSettings = onSettings,
+                            )
                         }
                     }
                 }
@@ -1687,7 +1697,7 @@ private fun CaptionScreen(
             toolbar()
         } else {
             Box(
-                Modifier.fillMaxWidth().absolutePadding(left = placement.controlsLeft, right = placement.controlsRight).then(if (foldSlot != null) Modifier.height(foldSlot) else Modifier),
+                Modifier.fillMaxWidth().padding(horizontal = OzenSpacing.Page).absolutePadding(left = placement.controlsLeft, right = placement.controlsRight).then(if (foldSlot != null) Modifier.height(foldSlot) else Modifier),
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 toolbar()
@@ -1730,13 +1740,13 @@ private fun CaptionColumn(
 ) {
     BoxWithConstraints(modifier) {
         val gap = if (lineHeight == null) edge else with(LocalDensity.current) {
-            val button = STATUS_BUTTON_HEIGHT + OzenSpacing.Unit * 2
+            val button = ListeningDiameter + OzenSpacing.Unit * 2
             val spare = constraints.maxHeight - lineHeight.roundToPx() - button.roundToPx()
             minOf(edge, (spare.coerceAtLeast(0) / 3).toDp())
         }
-        val controlsRoom = lineHeight?.let { maxOf(STATUS_BUTTON_HEIGHT, maxHeight - it - gap * 3) } ?: Dp.Infinity
+        val controlsRoom = lineHeight?.let { maxOf(ListeningDiameter, maxHeight - it - gap * 3) } ?: Dp.Infinity
         Column(
-            Modifier.fillMaxSize().padding(horizontal = OzenSpacing.Page, vertical = gap),
+            Modifier.fillMaxSize().padding(top = gap),
             verticalArrangement = Arrangement.spacedBy(gap),
         ) { content(controlsRoom) }
     }

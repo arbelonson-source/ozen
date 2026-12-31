@@ -31,6 +31,9 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.em
+import androidx.compose.foundation.text.TextAutoSize
 import com.arbelonson.ozen.TextButton
 import com.arbelonson.ozen.core.tr
 
@@ -50,6 +53,7 @@ fun OzenTopBar(
     closeLabel: String = tr("סיום", "Done"),
     actions: @Composable RowScope.() -> Unit = NoActions,
     insets: Boolean = true,
+    compact: Boolean = false,
 ) {
     val backLabel = tr("חזרה", "Back")
     val back = onBack ?: onClose.takeIf { closeLabel == backLabel }
@@ -58,12 +62,12 @@ fun OzenTopBar(
         Column(if (insets) Modifier.windowInsetsPadding(TopAppBarDefaults.windowInsets) else Modifier) {
             BesideOrUnder(
                 modifier = Modifier.fillMaxWidth()
-                    .heightIn(min = if (back == null) 64.dp else 56.dp)
+                    .heightIn(min = if (back == null && !compact) 64.dp else 56.dp)
                     .padding(start = if (back == null) OzenSpacing.Page else 4.dp, end = 4.dp),
                 gap = OzenSpacing.Unit,
                 start = {
                     if (back == null) {
-                        TopBarTitle(title, Modifier.padding(vertical = OzenSpacing.Unit))
+                        TopBarTitle(title, Modifier.padding(vertical = if (compact) 0.dp else OzenSpacing.Unit), compact)
                     } else {
                         TextButton(onClick = back, modifier = Modifier.width(IntrinsicSize.Max)) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -91,11 +95,13 @@ fun OzenTopBar(
 }
 
 @Composable
-private fun TopBarTitle(title: String, modifier: Modifier) {
+private fun TopBarTitle(title: String, modifier: Modifier, compact: Boolean = false) {
     Text(
         title,
-        style = MaterialTheme.typography.titleLarge.copy(lineBreak = LineBreak.Heading),
-        fontWeight = FontWeight.Medium,
+        style = MaterialTheme.typography.headlineLarge.copy(lineBreak = LineBreak.Heading, lineHeight = 1.18.em),
+        autoSize = if (compact) TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 20.sp)
+        else TextAutoSize.StepBased(minFontSize = 22.sp, maxFontSize = 34.sp),
+        fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = modifier.semantics { heading() },
     )

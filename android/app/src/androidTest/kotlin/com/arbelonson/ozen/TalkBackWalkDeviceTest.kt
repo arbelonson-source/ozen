@@ -207,6 +207,7 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
         assertTrue(captions.named(HomeServerUpdateNotice.title()).actionable)
         captions.named(tr("היסטוריה", "History"))
         compose.onNodeWithText(tr("הגדרות", "Settings")).performClick()
+        compose.onNodeWithText(tr("מנוע תמלול", "Transcription engine")).performScrollTo().performClick()
         waitFor(HomeServerUpdateNotice.helpButton())
         compose.onNodeWithText(HomeServerUpdateNotice.helpButton()).performScrollTo()
         val settings = walk("Settings with the home computer note")
@@ -529,6 +530,8 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
     fun shareAsSubtitlesIsAButton() {
         val id = seedConversation()
         show { ConversationScreen(app.captions.savedConversations, id, query = "", marksUncertain = true, emphasizeNumbers = true, captionSize = 24.0, onClose = {}, languageCode = language.languageCode) }
+        waitFor(tr("עוד", "More"))
+        compose.onNodeWithText(tr("עוד", "More")).performClick()
         waitFor(tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"))
         walk("a saved conversation with the subtitles share").assertButton(tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"))
     }

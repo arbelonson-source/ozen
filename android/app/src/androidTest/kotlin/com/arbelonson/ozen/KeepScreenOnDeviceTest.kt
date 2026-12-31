@@ -71,6 +71,7 @@ class KeepScreenOnDeviceTest {
         compose.waitUntil(5_000) { !screenKeptOn() }
         try {
             compose.onAllNodesWithText("Settings").onFirst().performClick()
+            compose.onNodeWithText("Saved speakers").performScrollTo().performClick()
             compose.onNodeWithText("Add speaker").performScrollTo().performClick()
             compose.onNode(hasSetTextAction()).performTextInput("Dana")
             val window = compose.activity.window

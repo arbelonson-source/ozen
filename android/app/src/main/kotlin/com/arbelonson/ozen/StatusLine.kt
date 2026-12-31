@@ -2,10 +2,6 @@ package com.arbelonson.ozen
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -35,7 +31,6 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -55,7 +50,7 @@ import com.arbelonson.ozen.ui.OzenColors
 import com.arbelonson.ozen.ui.OzenSpacing
 
 @Composable
-internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boolean, onTap: () -> Unit) {
+internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boolean, stateOnly: Boolean = false, onTap: () -> Unit) {
     onScreenPartComposed?.invoke("status line")
     val colors = MaterialTheme.colorScheme
     // As on the iPhone: paused, off or stopped shows its own icon and colour.
@@ -117,6 +112,10 @@ internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boo
                 LinearProgressIndicator(progress = { progress.toFloat() }, color = colors.primary, trackColor = colors.outlineVariant, modifier = Modifier.padding(top = 8.dp).widthIn(max = 280.dp).fillMaxWidth().clearAndSetSemantics {})
             }
         }
+    }
+    if (stateOnly) {
+        state(Modifier.fillMaxWidth().padding(vertical = 6.dp))
+        return
     }
     val action = @Composable { modifier: Modifier ->
         button?.let { (label, icon) ->
@@ -197,27 +196,7 @@ internal const val STATUS_ICON = "statusIcon"
  */
 @Composable
 private fun LiveDot(colour: Color, size: Dp) {
-    val glow = if (!ReducedMotion.isOn()) {
-        rememberInfiniteTransition(label = "live").animateFloat(
-            initialValue = 1f,
-            targetValue = 0.3f,
-            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-            label = "live dot",
-        )
-    } else {
-        null
-    }
-    // Keep the centre solid for contrast. Only the halo animates, with
-    // its value read in the layer so each frame skips composition.
     Box(Modifier.size(size).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.size(size).graphicsLayer {
-                val pulse = glow?.value ?: 0.6f
-                alpha = pulse * 0.3f
-                scaleX = 0.76f + pulse * 0.24f
-                scaleY = scaleX
-            }.background(colour, CircleShape),
-        )
         Box(Modifier.size(size / 2).background(colour, CircleShape))
     }
 }

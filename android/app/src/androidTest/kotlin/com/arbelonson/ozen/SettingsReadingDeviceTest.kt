@@ -53,6 +53,7 @@ class SettingsReadingDeviceTest {
         val menu = tr("חלקי ההגדרות", "Settings sections")
         val whileListening = tr("בזמן ההאזנה", "While listening")
         compose.onNodeWithText(tr("הגדרות", "Settings")).performClick()
+        compose.onNodeWithContentDescription(menu).performClick()
         compose.onNodeWithText(menu).performClick()
         val display = compose.onNode(hasText(tr("תצוגה", "Display")) and hasClickAction())
         val listening = compose.onNode(hasText(whileListening) and hasClickAction())
@@ -76,6 +77,7 @@ class SettingsReadingDeviceTest {
         val before = app.settings.current.value.display.theme
         try {
             compose.onNodeWithText(tr("הגדרות", "Settings")).performClick()
+            compose.onNodeWithText(tr("תצוגה", "Display")).performScrollTo().performClick()
             for (theme in DisplayPreferences.Theme.entries) {
                 val tile = compose.onNode(hasText(CaptionTheme.name(theme)) and hasClickAction(), useUnmergedTree = true)
                 if (theme == before) tile.assertIsSelected() else tile.assertIsNotSelected()
@@ -162,6 +164,7 @@ class SettingsReadingDeviceTest {
             }
             val sample = tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids.")
             compose.onNodeWithText(sample).assertWidthIsAtLeast(160.dp)
+            compose.onNodeWithText(tr("התראות", "Alerts")).performScrollTo().performClick()
             val later = compose.onNodeWithContentDescription(HourStepperText.button(later = true, row = HourStepperText.start()))
             later.performScrollTo().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
             val label = compose.onNodeWithText(tr("מתחילות", "Starts")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot

@@ -109,12 +109,13 @@ class OzenColorsTest {
     }
 
     @Test
-    fun accentIsBlueNotTheBaselinePurple() {
+    fun accentIsTealInEveryVariant() {
         for ((variant, scheme) in variants) {
             val argb = scheme.primary.toArgb()
             val red = (argb shr 16) and 0xFF
             val blue = argb and 0xFF
-            assertTrue(blue > red + 40, "$variant primary must be blue")
+            val green = (argb shr 8) and 0xFF
+            assertTrue(blue > red + 40 && green > blue, "$variant primary must be teal")
             assertNotEquals(0xFF6750A4.toInt(), argb, variant)
             assertNotEquals(0xFFD0BCFF.toInt(), argb, variant)
         }

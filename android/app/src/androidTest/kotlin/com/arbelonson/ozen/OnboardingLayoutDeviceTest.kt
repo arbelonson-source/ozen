@@ -64,11 +64,13 @@ class OnboardingLayoutDeviceTest {
     @Test
     fun theSizeSliderIsVisibleBeforeScrollingAtDoubleTextSize() {
         show(2f)
+        next.performClick()
         val slider = compose.onNodeWithContentDescription(tr("גודל טקסט", "Text size")).assertIsDisplayed()
-        val progress = compose.onNodeWithContentDescription(tr("%1 מתוך %2", "%1 of %2", listOf("1", "7")))
-        assertTrue(slider.getUnclippedBoundsInRoot().bottom + 56.dp <= progress.getUnclippedBoundsInRoot().top)
+        val progress = compose.onNodeWithContentDescription(tr("%1 מתוך %2", "%1 of %2", listOf("2", "7")))
+        assertTrue(progress.getUnclippedBoundsInRoot().bottom <= slider.getUnclippedBoundsInRoot().top)
+        assertTrue(slider.getUnclippedBoundsInRoot().bottom + 56.dp <= next.getUnclippedBoundsInRoot().bottom)
         next.assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
-        compose.onNodeWithContentDescription(tr("%1 מתוך %2", "%1 of %2", listOf("2", "7"))).assertIsDisplayed()
+        compose.onNodeWithContentDescription(tr("%1 מתוך %2", "%1 of %2", listOf("3", "7"))).assertIsDisplayed()
     }
 
     @Test

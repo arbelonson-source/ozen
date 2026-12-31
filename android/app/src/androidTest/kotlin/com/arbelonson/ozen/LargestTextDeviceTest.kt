@@ -194,6 +194,7 @@ class LargestTextDeviceTest {
                 configuration.fontScale == 2f && configuration.screenWidthDp == 360
             }
             compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Transcription engine").performScrollTo().performClick()
             compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
             compose.onNodeWithText("Deepgram").performScrollTo().performClick()
             compose.onNodeWithText("Paste your Deepgram key here").performScrollTo().performTextInput("dg-largest")

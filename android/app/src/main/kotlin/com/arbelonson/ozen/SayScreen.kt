@@ -4,7 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -36,7 +40,6 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
@@ -46,7 +49,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -193,7 +195,10 @@ internal fun SayScreen(
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             ReplyPage(Modifier.weight(1f)) { draftLines ->
-                OzenTopBar(tr("להגיד משהו", "Say something"), onClose = onClose, closeLabel = tr("סגירה", "Close"), insets = false)
+                OzenTopBar(
+                    tr("להגיד משהו", "Say something"), compact = draftLines == 1,
+                    onClose = onClose, closeLabel = tr("סגירה", "Close"), insets = false,
+                )
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -205,14 +210,22 @@ internal fun SayScreen(
                             focus.requestFocus()
                         }
                     }
+                    val editorStyle = if (draftLines == 1) replyStyle().copy(fontSize = 20.sp, lineHeight = 25.sp) else replyStyle()
                     OutlinedTextField(
                         value = typed,
                         onValueChange = {
                             typing = it
                             if (it.text != draft) onDraft(it.text)
                         },
-                        placeholder = { Text(tr("הקלידו מה להגיד…", "Type what to say…")) },
-                        textStyle = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Content),
+                        placeholder = { Text(tr("הקלידו מה להגיד…", "Type what to say…"), style = editorStyle) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                        ),
+                        minLines = minOf(3, draftLines),
+                        textStyle = editorStyle,
                         maxLines = draftLines,
                         shape = MaterialTheme.shapes.large,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -236,7 +249,7 @@ internal fun SayScreen(
                     val bigLettersFor = tr("כדי שמישהו יוכל לכתוב לכם, או כדי להראות למי שמולכם מה כתבתם", "Let someone write to you, or show the person you’re talking with what you wrote")
                     TextButton(
                         onClick = { bigLetters = true },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { onClick(label = bigLettersFor) { bigLetters = true; true } },
+                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(18.dp)).heightIn(min = 54.dp).semantics { onClick(label = bigLettersFor) { bigLetters = true; true } },
                     ) {
                         Icon(Icons.Rounded.Fullscreen, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
@@ -248,7 +261,7 @@ internal fun SayScreen(
                         // At large text the whole reply can span several screens.
                         // Keep the replay and save icons beside the first line.
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
+                            FilledTonalButton(
                                 onClick = { onSpeak(phrase) },
                                 enabled = canSay(phrase),
                                 shape = MaterialTheme.shapes.large,
@@ -279,9 +292,9 @@ internal fun SayScreen(
                     MediaVolumeNotice()
                     SpeakingRouteNotice()
                     LabelAndValue(
-                        modifier = Modifier.padding(top = 8.dp, start = 16.dp),
+                        modifier = Modifier.padding(top = 8.dp),
                         label = {
-                            Text(tr("משפטים מוכנים", "Quick phrases"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
+                            Text(tr("משפטים מוכנים", "Quick phrases"), style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
                         },
                         value = {
                             TextButton(
@@ -352,19 +365,7 @@ internal fun SayScreen(
                             Text(tr("שחזור ברירת המחדל", "Restore defaults"), color = if (phrasesAreDefault) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
                         }
                     } else {
-                        val sayableNow = phrases.map { it to canSay(it) }
-                        SettingsGroup {
-                            for ((phrase, sayable) in sayableNow) {
-                                item {
-                                    PhraseRow(
-                                        phrase = phrase,
-                                        icon = if (sayable) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                                        enabled = sayable,
-                                        modifier = Modifier.clickable(enabled = sayable, onClickLabel = play, role = Role.Button) { onSpeak(phrase) },
-                                    )
-                                }
-                            }
-                        }
+                        PhraseTiles(phrases, canSay, play) { onSpeak(it) }
                     }
                     Spacer(Modifier.height(16.dp))
                 }
@@ -399,11 +400,11 @@ internal fun SayScreen(
 @Composable
 private fun ReplyPage(modifier: Modifier, content: @Composable (Int) -> Unit) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val style = MaterialTheme.typography.titleLarge
+        val style = replyStyle()
         val line = with(LocalDensity.current) { style.lineHeight.toDp() }
         // Above a keyboard keep the editor to whole lines in roughly two fifths of
         // the viewport, including the field's vertical padding. Longer replies scroll.
-        val lines = ((maxHeight * 0.4f - 32.dp) / line).toInt().coerceIn(1, 4)
+        val lines = if (maxHeight <= 280.dp) 1 else ((maxHeight * 0.4f - 32.dp) / line).toInt().coerceIn(1, 4)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             content(lines)
         }
@@ -447,16 +448,15 @@ private fun StopReplyButton(speaking: Boolean, onStop: () -> Unit) {
     val emphasis = if (ReducedMotion.isOn()) target else animateFloatAsState(
         target, tween(if (speaking) 300 else 160), label = "Speech playback",
     ).value
-    val fill = lerp(colors.surfaceContainerHighest, colors.primaryContainer, emphasis)
+    val fill = lerp(colors.surfaceContainer, colors.primary, emphasis)
     FilledTonalButton(
         onClick = onStop,
         enabled = speaking,
-        modifier = Modifier.heightIn(min = 56.dp).semantics { contentDescription = tr("עצירת הדיבור", "Stop speaking") },
-        shape = RoundedCornerShape(28.dp - 12.dp * emphasis),
-        border = BorderStroke(2.dp, colors.primary.copy(alpha = emphasis)),
+        modifier = Modifier.heightIn(min = 58.dp).semantics { contentDescription = tr("עצירת הדיבור", "Stop speaking") },
+        shape = RoundedCornerShape(18.dp),
         colors = ButtonDefaults.filledTonalButtonColors(
             containerColor = fill,
-            contentColor = colors.onPrimaryContainer,
+            contentColor = colors.onPrimary,
             disabledContainerColor = fill,
         ),
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
@@ -478,7 +478,7 @@ private fun StopReplyButton(speaking: Boolean, onStop: () -> Unit) {
             },
         )
         Spacer(Modifier.width(8.dp))
-        Text(tr("עצירה", "Stop"), style = MaterialTheme.typography.labelLarge)
+        Text(tr("עצירה", "Stop"), style = MaterialTheme.typography.titleMedium)
     }
 }
 

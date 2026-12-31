@@ -229,6 +229,7 @@ class LargestTextNewPiecesDeviceTest {
             assertTrue("$prefix: the alert prompt is below the title in the scroll fade", attention[0].boundsInRoot.bottom <= title.boundsInRoot.top)
             compose.runOnUiThread { CaptionState.sound(null) }
             click(tr("הגדרות", "Settings"))
+            click(tr("התראות", "Alerts"))
             click(tr("צלילים בבית", "Sounds at home"))
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(event.name, substring = true)).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
             runCatching { compose.onAllNodes(hasText(event.name, substring = true)).onFirst().performScrollTo() }
@@ -244,6 +245,7 @@ class LargestTextNewPiecesDeviceTest {
         onTheRealScreenAtTheLargestText()
         inEnglishAndHebrew {
             click(tr("הגדרות", "Settings"))
+            click(tr("התראות", "Alerts"))
             click(tr("צלילים בבית", "Sounds at home"))
             val light = if (compose.onAllNodes(hasText(tr("בטלפון הזה אין פנס מצלמה", "This phone has no camera light"))).fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()) tr("הבהוב בפנס המצלמה", "Flash the camera light") else tr("בטלפון הזה אין פנס מצלמה", "This phone has no camera light")
             reach(light)

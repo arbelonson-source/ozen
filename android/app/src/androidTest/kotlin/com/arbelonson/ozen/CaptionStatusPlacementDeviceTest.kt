@@ -98,9 +98,9 @@ class CaptionStatusPlacementDeviceTest {
                     OzenTheme(dark = true) {
                         Box(Modifier.width(288.dp)) {
                             CaptionToolbar(
-                                input = microphone, speaking = speaking.value, hasLines = true,
+                                input = microphone, speaking = speaking.value, status = PhasePresentation(com.arbelonson.ozen.core.PipelinePhase.Listening, null, false), level = { 0f },
                                 onHistory = {}, onMicrophone = {}, onSay = { speaking.value = !speaking.value },
-                                onClear = {}, onSettings = {},
+                                onStatus = {}, onSettings = {},
                             )
                         }
                     }

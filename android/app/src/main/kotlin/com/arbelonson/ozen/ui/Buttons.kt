@@ -18,18 +18,16 @@ import androidx.compose.ui.unit.dp
 
 private val ButtonPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
 
-/** Big filled brand button (min 56 dp high), optional leading [icon]. Wraps to two lines at large font scale. */
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true) {
-    Button(onClick, modifier.heightIn(min = 56.dp), enabled = enabled, shape = MaterialTheme.shapes.extraLarge, contentPadding = ButtonPadding) {
+    Button(onClick, modifier.heightIn(min = 58.dp), enabled = enabled, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), contentPadding = ButtonPadding) {
         ButtonContent(text, icon)
     }
 }
 
-/** Quieter filled button for secondary actions, same size as PrimaryButton. */
 @Composable
 fun TonalButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true) {
-    FilledTonalButton(onClick, modifier.heightIn(min = 56.dp), enabled = enabled, shape = MaterialTheme.shapes.extraLarge, contentPadding = ButtonPadding) {
+    FilledTonalButton(onClick, modifier.heightIn(min = 58.dp), enabled = enabled, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), contentPadding = ButtonPadding) {
         ButtonContent(text, icon)
     }
 }
@@ -40,5 +38,5 @@ private fun RowScope.ButtonContent(text: String, icon: ImageVector?) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
     }
-    Text(text, style = MaterialTheme.typography.labelLarge)
+    Text(text, style = MaterialTheme.typography.titleMedium)
 }
