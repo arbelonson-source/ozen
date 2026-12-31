@@ -12,6 +12,7 @@ import CallKit
 public final class PhoneCallMonitor {
     public private(set) var isCallInProgress = false
     public var onChange: (@MainActor (Bool) -> Void)?
+    public var ownCalls: @MainActor () -> Set<UUID> = { [] }
 
     #if os(iOS)
     private let observer = CXCallObserver()
@@ -20,7 +21,7 @@ public final class PhoneCallMonitor {
 
     public init() {
         #if os(iOS)
-        isCallInProgress = Self.anyCallInProgress(observer)
+        isCallInProgress = anyCallInProgress()
         delegate.onChange = { [weak self] in
             Task { @MainActor [weak self] in self?.refresh() }
         }
@@ -34,14 +35,18 @@ public final class PhoneCallMonitor {
     /// call that starts and ends quickly reports twice, and the two hops
     /// here may not arrive in that order.
     private func refresh() {
-        let inProgress = Self.anyCallInProgress(observer)
+        let inProgress = anyCallInProgress()
         guard inProgress != isCallInProgress else { return }
         isCallInProgress = inProgress
         onChange?(inProgress)
     }
 
-    private static func anyCallInProgress(_ observer: CXCallObserver) -> Bool {
-        observer.calls.contains { !$0.hasEnded }
+    private func anyCallInProgress() -> Bool {
+        Self.isSomebodyElseCalling(observer.calls.map { ($0.uuid, $0.hasEnded) }, own: ownCalls())
+    }
+
+    static func isSomebodyElseCalling(_ calls: [(id: UUID, hasEnded: Bool)], own: Set<UUID>) -> Bool {
+        calls.contains { !$0.hasEnded && !own.contains($0.id) }
     }
     #endif
 }
