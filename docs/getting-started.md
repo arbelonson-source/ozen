@@ -404,8 +404,10 @@ Allow microphone access if asked. Once recording starts, have only the
 reader speak naturally for the full 30 seconds.
 
 Under the reader’s name, turn on **Don't caption this person**. It’s off
-by default for each person. If the switch is dimmed or Ozen often misses
-the reader’s voice, choose **Add speaker** again and use the same name.
+by default for each person. If Ozen says it cannot recognize the voice,
+the reader’s words may still appear even with the switch on. Choose
+**Add speaker** and use the same name to record a new sample. Do the
+same if the switch is dimmed or Ozen often misses the reader’s voice.
 A second sample in the room where you use captions can help.
 
 The switch filters live captions only. It can hide the reader’s own replies.
@@ -444,8 +446,15 @@ which has no reader switch.
 
 Tap **Pause captions** before turning the switch off or deleting the voice.
 Otherwise, Ozen may show words the reader spoke just before the change.
-To caption the reader again, turn off the switch under their name.
-Return to captions, tap **Continue captions** and ask them to say a new sentence.
+To caption the reader again and keep their saved voice, turn off
+**Don't caption this person**. Return to captions, tap **Continue captions**
+and ask them to say a new sentence.
+
+To remove the voice, open **Settings → Saved speakers**. On iPhone or
+iPad, swipe across the name to reveal **Delete**. On Android, tap the
+delete button beside the name. Confirming removes every voice sample
+under that name. To hide their words later, record their voice again
+and turn the switch back on.
 
 <a name="phone-redesign-preview"></a>
 

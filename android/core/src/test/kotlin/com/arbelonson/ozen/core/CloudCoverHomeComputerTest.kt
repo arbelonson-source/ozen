@@ -50,6 +50,18 @@ private fun listeningOn(captions: CaptionPipeline, kind: TranscriptionEngineKind
 
 class CloudCoverHomeComputerTest {
     @Test
+    fun `a lost home connection names the computer and the phone in diagnostics`() = runTest {
+        val engines = CoverEngines(phoneInstalled = true)
+        val captions = pipelineOf(engines)
+        captions.start(settingsOf().apply { engine = homeKind })
+        assertTrue(eventually { listeningOn(captions, homeKind) })
+        engines.home.endStream(throwing = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, "connection lost"))
+        assertTrue(eventually { listeningOn(captions, TranscriptionEngineKind.WhisperKit) })
+        assertTrue(captions.eventLog.events.any { it.kind == PipelineEvent.Kind.Note("home computer unavailable, trying the phone's own model") })
+        captions.stop()
+    }
+
+    @Test
     fun `no internet and no phone model - the paired home computer carries on`() = runTest {
         val engines = CoverEngines(phoneInstalled = false)
         val captions = pipelineOf(engines)
@@ -59,6 +71,7 @@ class CloudCoverHomeComputerTest {
         assertTrue(eventually { listeningOn(captions, homeKind) })
         assertTrue(captions.isCoveringForCloud)
         assertEquals(EngineUnavailability.Kind.NoInternet, captions.coverReason)
+        assertTrue(captions.eventLog.events.any { it.kind == PipelineEvent.Kind.Note("cloud unavailable, trying the home computer") })
         assertEquals(0, engines.phone.prepareCount)
     }
 
@@ -110,6 +123,7 @@ class CloudCoverHomeComputerTest {
         engines.cloud.endStream(throwing = noInternet())
         assertTrue(eventually { listeningOn(captions, TranscriptionEngineKind.WhisperKit) })
         assertTrue(captions.isCoveringForCloud)
+        assertTrue(captions.eventLog.events.any { it.kind == PipelineEvent.Kind.Note("cloud unavailable, trying the phone's own model") })
         assertEquals(0, engines.home.prepareCount)
     }
 

@@ -499,7 +499,7 @@ private fun CaptionLineWords(
     // A plain line needs no extra drawing pass. Read the layout of a
     // marked line only while drawing, so a word never composes it twice.
     val marks = if (layout == null && !line.important) Modifier else Modifier.drawBehind {
-        if (line.important) drawKeywordField(look.isLight)
+        if (line.important) drawKeywordField(look.isLight, look.keyword)
         layout?.value?.let {
             if (boxes) drawNumberBoxes(it, look.numberText)
             if (dots) drawDoubtDots(it, colour)

@@ -11,8 +11,10 @@ public enum CaptionColors {
         public let numberText: RGB
         public let chrome: RGB
         public let isLight: Bool
+        public let keyword: (field: RGB, edge: RGB)?
 
-        public init(background: RGB, text: RGB, pendingText: RGB, pendingAlpha: Double, numberText: RGB, chrome: RGB, isLight: Bool = false) {
+        public init(background: RGB, text: RGB, pendingText: RGB, pendingAlpha: Double, numberText: RGB, chrome: RGB, isLight: Bool = false,
+                    keyword: (field: RGB, edge: RGB)? = nil) {
             self.background = background
             self.text = text
             self.pendingText = pendingText
@@ -20,6 +22,7 @@ public enum CaptionColors {
             self.numberText = numberText
             self.chrome = chrome
             self.isLight = isLight
+            self.keyword = keyword
         }
     }
 
@@ -40,11 +43,13 @@ public enum CaptionColors {
     public static let lightLook = Look(background: white, text: black, pendingText: black, pendingAlpha: 0.7, numberText: deepBlue, chrome: black, isLight: true)
     public static let oceanLook = Look(
         background: rgb(7, 28, 44), text: mist, pendingText: mist, pendingAlpha: 0.78,
-        numberText: rgb(94, 234, 212), chrome: mist
+        numberText: rgb(94, 234, 212), chrome: mist,
+        keyword: (rgb(9, 60, 74), rgb(255, 203, 102))
     )
     public static let paperLook = Look(
         background: rgb(255, 248, 235), text: ink, pendingText: ink, pendingAlpha: 0.80,
-        numberText: rgb(137, 57, 9), chrome: ink, isLight: true
+        numberText: rgb(137, 57, 9), chrome: ink, isLight: true,
+        keyword: (rgb(255, 245, 171), rgb(153, 84, 22))
     )
 
     public static func look(for theme: DisplayPreferences.Theme) -> Look {

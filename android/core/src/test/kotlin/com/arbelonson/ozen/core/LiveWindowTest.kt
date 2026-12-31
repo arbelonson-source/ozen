@@ -70,6 +70,27 @@ class LiveWindowTest {
     }
 
     @Test
+    fun `a full empty piece keeps only its latest preview after the settled words and carries the tail forward`() {
+        val window = LiveWindow(rate)
+        val heard = talk(6.5, dipAt = 5.9) + talk(9.5, dipAt = 6.8)
+        val first = window.pass(heard.copyOf(seconds(6.5)))
+        assertEquals("שלום", window.line("שלום", first))
+        fun pass(seconds: Int) = window.pass(heard.copyOf(first.end + seconds * rate))
+
+        assertEquals("שלום מה", window.line("מה", pass(2)))
+        assertEquals("שלום מה נשמע", window.line("מה נשמע", pass(4)))
+        assertNull(window.line("", pass(6)))
+        assertEquals(first.end, window.start)
+        val full = pass(8)
+        assertTrue(full.end < first.end + 8 * rate)
+        assertNull(window.line("", full))
+        val next = pass(10)
+        assertEquals(full.end, next.start)
+        assertEquals(first.end + 10 * rate, next.end)
+        assertEquals("שלום מה נשמע עכשיו", window.line("עכשיו", next))
+    }
+
+    @Test
     fun `28 seconds of talk walked through the 2 second rhythm, no live request over 8 seconds, about 50 seconds sent instead of 182`() {
         val window = LiveWindow(rate)
         val heard = syllables(28.0)

@@ -112,14 +112,16 @@ public final class SpeechSynthesizer: SpeechSynthesizing {
         }
         utterance.rate = min(max(rate, AVSpeechUtteranceMinimumSpeechRate), AVSpeechUtteranceMaximumSpeechRate)
         utterance.prefersAssistiveTechnologySettings = false
-        SpeakingOutputRoute.prepareToSpeak()
+        SpeakingOutputRoute.prepareToSpeak(generation: generation)
         latestGeneration = generation
         delegate.track(utterance, generation: generation)
         synthesizer.speak(utterance)
     }
 
     public func stop() {
-        synthesizer.stopSpeaking(at: .immediate)
+        if synthesizer.stopSpeaking(at: .immediate) || !synthesizer.isSpeaking {
+            SpeakingOutputRoute.finishSpeaking(generation: latestGeneration)
+        }
     }
 
     public func hasVoice(for language: UILanguage) -> Bool {

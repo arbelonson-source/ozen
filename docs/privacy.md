@@ -38,6 +38,15 @@ be-shartei apel) in Settings lets it send audio to Apple when the device
 cannot recognize the chosen language locally. If local recognition is
 available, Ozen still uses it.
 
+### Captions for sound from other apps on Android
+
+On Android 10 or later, **Sound playing on this phone** asks for screen
+sharing permission. Ozen takes only the audio. Calls and some apps block
+capture. The same captioning choice applies as for your microphone. With
+the phone's own model, audio stays on the phone. If you use cloud captions
+or your home computer, that service or computer receives the audio from
+the other app too. Stop captions to end capture.
+
 ### Speaking a reply on Android
 
 Android builds 128 and 129 can use an online voice to read a reply
@@ -63,7 +72,8 @@ both options to keep those details off the lock screen.
 | What | Where it lives | How long |
 | --- | --- | --- |
 | Saved conversations | Ozen's storage, including copies for search and previews | Until you delete them or automatic deletion runs |
-| Settings, saved speakers' voice prints, names and alert words, word fixes | One settings file in Ozen's storage | Until you change or delete them |
+| Settings, saved speakers' voice prints, names and alert words, word fixes | The current settings file in Ozen's storage | Until you change or delete them |
+| Copy of damaged settings, which may contain names and voice prints | A separate file in Ozen's storage | Until you delete it or a later damaged file replaces it |
 | Cloud keys and the home computer's pairing code | Apple Keychain or encrypted Android storage outside backups | Until you delete them |
 | Up to three sounds heard while you were away | Sound type, time and an internal number in Ozen's storage | Up to 12 hours or until you return to the app |
 | Sound from a marked problem | Short clips in Ozen's storage | The newest 5, subject to automatic deletion |
@@ -149,10 +159,16 @@ If you import a recording, the original stays where you kept it. The
 numbers are part of the settings, with the same backup and transfer rules
 as conversations.
 
-Deleting a saved speaker removes their voice prints. Earlier conversations
-can still show the name in History, search results and exports. Delete any
-conversations you no longer want to keep. Copies you already shared stay
-with their recipients.
+Deleting a saved speaker removes their voice prints from the current
+settings. Earlier conversations can still show the name in History, search
+results and exports. Delete any conversations you no longer want to keep.
+Copies you already shared stay with their recipients.
+
+If Ozen resets damaged settings, the old file can still hold names and
+voice prints, including those of someone you later delete. To remove
+that file, open **Settings → Saved speakers** and tap **Delete damaged
+settings copy**, then **Delete**. This leaves your current settings and
+saved speakers in place. The button appears only when Ozen finds a copy.
 
 ### The journal
 

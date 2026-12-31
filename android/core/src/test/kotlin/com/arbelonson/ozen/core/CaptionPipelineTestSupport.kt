@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -503,13 +504,16 @@ class GatedEmbedder : SpeakerEmbedding {
 
 /** Scripted sound classifier: the test pushes observations by hand. */
 class FakeSoundDetector : SoundEventDetecting {
-    private var channel: Channel<SoundObservation>? = null
+    private var channel: Channel<List<SoundObservation>>? = null
     var chunksSeen = 0
         private set
     val heard = mutableListOf<FloatArray>()
 
-    override fun observations(audio: Flow<FloatArray>): Flow<SoundObservation> {
-        val created = Channel<SoundObservation>(Channel.UNLIMITED)
+    override fun observations(audio: Flow<FloatArray>): Flow<SoundObservation> =
+        readings(audio) {}.transform { reading -> for (observation in reading) emit(observation) }
+
+    override fun readings(audio: Flow<FloatArray>, availability: (Boolean) -> Unit): Flow<List<SoundObservation>> {
+        val created = Channel<List<SoundObservation>>(Channel.UNLIMITED)
         channel = created
         return channelFlow {
             val feeder = launch {
@@ -525,7 +529,11 @@ class FakeSoundDetector : SoundEventDetecting {
     }
 
     fun push(observation: SoundObservation) {
-        channel?.trySend(observation)
+        pushReading(listOf(observation))
+    }
+
+    fun pushReading(reading: List<SoundObservation>) {
+        channel?.trySend(reading)
     }
 
     /** The classifier giving up on its own, mid-session. */

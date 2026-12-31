@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import OzenKit
 @testable import OzenPlatform
 
 @Suite("Model download from a release")
@@ -214,6 +215,74 @@ struct URLSessionReleaseFileFetcherTests {
         #expect(session.takeResumeData(for: mobileKey)?.0 == resume)
     }
 
+    @Test("mobile data turned off part way restricts the later requests, not those approved afterwards", .timeLimit(.minutes(1)))
+    func permissionReadForEachRequest() async throws {
+        let policy = CellularDownloadPolicy()
+        let destination = try file("model.bin")
+        let url = StubReleaseServer.serve(status: 200, body: Data("abc".utf8))
+        let session = downloads()
+        func approved() -> URLSessionReleaseFileFetcher {
+            let mark = policy.mark
+            return URLSessionReleaseFileFetcher(allowCellular: true, policy: policy, since: mark, session: session)
+        }
+
+        let earlier = approved()
+        try await earlier.fetch(url, from: 0, appendingTo: destination) { _ in }
+        policy.revoke()
+        try await earlier.fetch(url, from: 0, appendingTo: destination) { _ in }
+        try await approved().fetch(url, from: 0, appendingTo: destination) { _ in }
+
+        #expect(StubReleaseServer.expensiveAsked(for: url) == [true, false, true])
+        #expect(StubReleaseServer.constrainedAsked(for: url) == [true, false, true])
+    }
+
+    @Test("turning off mobile data retries an active request once on Wi-Fi and leaves a cancelled request alone", .timeLimit(.minutes(1)))
+    func revokedWhileRunning() async throws {
+        let policy = CellularDownloadPolicy()
+        let session = downloads()
+        let destination = try file("model.bin", holding: "abc")
+        func held(_ url: URL) -> Task<Void, Error> {
+            let fetcher = URLSessionReleaseFileFetcher(allowCellular: true, policy: policy, since: policy.mark, session: session)
+            return Task { try await fetcher.fetch(url, from: 3, appendingTo: destination) { _ in } }
+        }
+
+        let url = StubReleaseServer.serve(status: 206, body: Data(), holdOpen: true)
+        let revoked = held(url)
+        defer { revoked.cancel() }
+        try #require(await StubReleaseServer.hasHeld(url, requests: 1))
+        policy.revoke()
+        try #require(await StubReleaseServer.hasHeld(url, requests: 2))
+        #expect(StubReleaseServer.rangeAsked(for: url) == "bytes=3-")
+        policy.revoke()
+        revoked.cancel()
+        await #expect(throws: CancellationError.self) { try await revoked.value }
+        #expect(StubReleaseServer.expensiveAsked(for: url) == [true, false])
+        #expect(StubReleaseServer.constrainedAsked(for: url) == [true, false])
+
+        let other = StubReleaseServer.serve(status: 206, body: Data(), holdOpen: true)
+        let cancelled = held(other)
+        defer { cancelled.cancel() }
+        try #require(await StubReleaseServer.hasHeld(other, requests: 1))
+        cancelled.cancel()
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        policy.revoke()
+        #expect(StubReleaseServer.expensiveAsked(for: other) == [true])
+    }
+
+    @Test("mobile data turned off while a request is set up stops it before it starts", .timeLimit(.minutes(1)))
+    func revokedDuringSetup() async throws {
+        let policy = CellularDownloadPolicy()
+        let mark = policy.mark
+        policy.revoke()
+        let url = StubReleaseServer.serve(status: 206, body: Data(), holdOpen: true)
+        let destination = placement(try file("model.bin", holding: "abc"), from: 3)
+        let session = downloads()
+        await #expect(throws: ReleaseDownloadSession.Failure.revoked) {
+            try await session.fetch(URLRequest(url: url), placement: destination, revocation: (policy, mark)) { _ in }
+        }
+        #expect(StubReleaseServer.expensiveAsked(for: url) == nil)
+    }
+
     @Test("the checksum is the file's SHA-256")
     func checksum() throws {
         let checked = try file("tokenizer.json", holding: "abc")
@@ -246,6 +315,16 @@ final class StubReleaseServer: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var replies: [String: Reply] = [:]
     nonisolated(unsafe) private static var ranges: [String: String] = [:]
+    nonisolated(unsafe) private static var expensive: [String: [Bool]] = [:]
+    nonisolated(unsafe) private static var constrained: [String: [Bool]] = [:]
+
+    static func expensiveAsked(for url: URL) -> [Bool]? {
+        lock.withLock { expensive[url.absoluteString] }
+    }
+
+    static func constrainedAsked(for url: URL) -> [Bool]? {
+        lock.withLock { constrained[url.absoluteString] }
+    }
 
     static func serve(status: Int, body: Data, holdOpen: Bool = false) -> URL {
         let url = URL(string: "https://release.invalid/\(UUID().uuidString)")!
@@ -273,12 +352,16 @@ final class StubReleaseServer: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             return
         }
+        let asked = task?.originalRequest ?? request
+        Self.lock.withLock {
+            Self.expensive[url.absoluteString, default: []].append(asked.allowsExpensiveNetworkAccess)
+            Self.constrained[url.absoluteString, default: []].append(asked.allowsConstrainedNetworkAccess)
+        }
+        let range = request.value(forHTTPHeaderField: "Range")
+        Self.lock.withLock { Self.ranges[url.absoluteString] = range }
         if reply.holdOpen {
             Self.lock.withLock { Self.replies[url.absoluteString]?.started += 1 }
             return
-        }
-        if let range = request.value(forHTTPHeaderField: "Range") {
-            Self.lock.withLock { Self.ranges[url.absoluteString] = range }
         }
         let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "\(reply.body.count)"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

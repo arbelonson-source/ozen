@@ -17,6 +17,7 @@ public struct URLSessionReleaseFileFetcher: ReleaseFileFetching {
     /// or Low Data Mode when Wi-Fi drops part way.
     private let allowsCellular: Bool
     private let session: ReleaseDownloadSession
+    private let revocation: (policy: CellularDownloadPolicy, mark: Int)?
 
     public init(allowsCellular: Bool = true) {
         self.init(allowsCellular: allowsCellular, session: .shared)
@@ -26,6 +27,13 @@ public struct URLSessionReleaseFileFetcher: ReleaseFileFetching {
     init(allowsCellular: Bool, session: ReleaseDownloadSession) {
         self.allowsCellular = allowsCellular
         self.session = session
+        revocation = nil
+    }
+
+    init(allowCellular: Bool, policy: CellularDownloadPolicy, since mark: Int, session: ReleaseDownloadSession = .shared) {
+        allowsCellular = allowCellular
+        self.session = session
+        revocation = (policy, mark)
     }
 
     /// iOS fetches the file itself, through the app's background session
@@ -37,18 +45,49 @@ public struct URLSessionReleaseFileFetcher: ReleaseFileFetching {
     /// stopped when she left the app.
     public func fetch(_ url: URL, from offset: Int64, appendingTo destination: URL, received: @escaping @Sendable (Int64) -> Void) async throws {
         var request = URLRequest(url: url, timeoutInterval: 60)
-        request.allowsExpensiveNetworkAccess = allowsCellular
-        request.allowsConstrainedNetworkAccess = allowsCellular
+        let revoked = revocation.map { $0.policy.isRevoked(since: $0.mark) } ?? false
+        let allowed = allowsCellular && !revoked
+        request.allowsCellularAccess = allowed
+        request.allowsExpensiveNetworkAccess = allowed
+        request.allowsConstrainedNetworkAccess = allowed
         if offset > 0 {
             request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
         }
         let placement = ReleaseDownloadSession.Placement(source: url.absoluteString, destination: destination.path, offset: offset)
-        try await session.fetch(request, placement: placement, received: received)
+        guard allowed, let revocation else {
+            return try await session.fetch(request, placement: placement, received: received)
+        }
+        let told = NetBytes()
+        do {
+            try await session.fetch(request, placement: placement, revocation: revocation) {
+                told.add($0)
+                received($0)
+            }
+        } catch ReleaseDownloadSession.Failure.revoked {
+            try Task.checkCancellation()
+            let discarded = told.total
+            if discarded != 0 { received(-discarded) }
+            request.allowsCellularAccess = false
+            request.allowsExpensiveNetworkAccess = false
+            request.allowsConstrainedNetworkAccess = false
+            try await session.fetch(request, placement: placement, received: received)
+        }
     }
 
     public func sha256(of file: URL) throws -> String {
         try ChunkedDigest.hex(of: file, chunkSize: Self.writeBatch, makeHasher: { SHA256Hasher() })
     }
+}
+
+private final class NetBytes: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bytes: Int64 = 0
+
+    func add(_ amount: Int64) {
+        lock.withLock { bytes += amount }
+    }
+
+    var total: Int64 { lock.withLock { bytes } }
 }
 
 struct SHA256Hasher: StreamingHasher {

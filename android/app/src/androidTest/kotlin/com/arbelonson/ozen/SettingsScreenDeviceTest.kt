@@ -399,6 +399,20 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun deletingAHiddenPersonWarnsThatTheyMayBeCaptionedAgainAndCancelKeepsThemHidden() {
+        val print = FloatArray(512) { 0.1f }
+        app.settings.change {
+            it.speakerProfiles = listOf(SpeakerProfile(name = "Grandma", embedding = print, hidden = true), SpeakerProfile(name = "Yossi", embedding = print), SpeakerProfile(name = "Grandma", embedding = print, hidden = true))
+        }
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNode(hasContentDescription("Delete Grandma") and hasAnyAncestor(hasTestTag("savedSpeaker:Grandma"))).performScrollTo().performClick()
+        compose.onNodeWithText("Ozen may caption this person again. To hide their words, record their voice again and turn on “Don't caption this person”.").assertExists()
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        assertEquals(listOf(true, false, true), app.settings.current.value.speakerProfiles.map { it.hidden })
+    }
+
+    @Test
     fun aPersonWhoseVoicePrintsAreAllFromAnOlderVersionIsMarkedAsNeedingANewRecording() {
         app.settings.change {
             it.speakerProfiles = listOf(SpeakerProfile(name = "Grandma", embedding = FloatArray(192) { 0.1f }), SpeakerProfile(name = "Yossi", embedding = FloatArray(192) { 0.1f }), SpeakerProfile(name = "Yossi", embedding = FloatArray(512) { 0.1f }))

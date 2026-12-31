@@ -65,6 +65,22 @@ struct LiveWindowTests {
         #expect(next.start == 0 && next.settles)
     }
 
+    @Test("two empty full pieces leave the unsent audio after each quiet cut for the next request")
+    func fullEmptyPiecesAdvanceToTheCut() {
+        var window = LiveWindow(sampleRate: rate)
+        let heard = talk(seconds: 18.5, dipAt: 7.5)
+        let first = window.pass(over: heard)
+        #expect(first.end < 8 * rate)
+        #expect(window.line(after: "", for: first) == nil)
+        let second = window.pass(over: heard)
+        #expect(second.start == first.end)
+        #expect(window.line(after: "", for: second) == nil)
+        let next = window.pass(over: heard)
+        #expect(next.start == second.end)
+        #expect(next.end == heard.count)
+        #expect(window.line(after: "שלום", for: next) == "שלום")
+    }
+
     @Test("28 seconds of talk walked through the 2 second rhythm: no live request over 8 seconds, about 50 seconds sent instead of 182")
     func unbrokenTalkCostsLinear() {
         var window = LiveWindow(sampleRate: rate)

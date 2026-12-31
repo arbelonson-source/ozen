@@ -384,7 +384,11 @@ public final class LiveCaptionViewModel {
 
     /// Production wiring: real microphone, real engines, MFCC embedder,
     /// Apple's sound classifier, history under Application Support.
-    public convenience init(settingsStore: SettingsStore, openingChoiceFile: URL? = nil) {
+    public convenience init(
+        settingsStore: SettingsStore,
+        openingChoiceFile: URL? = nil,
+        synthesizer: (any SpeechSynthesizing)? = nil
+    ) {
         // Made here, on the main thread, so it reads whether the app
         // started in the background (see InferencePlacementPlan).
         let backgroundState = AppBackgroundState.shared
@@ -440,7 +444,7 @@ public final class LiveCaptionViewModel {
             // thread while the app is trying to draw its first screen.
             loadKnownSoundIdentifiers: { SoundAnalysisDetector.knownIdentifiers() },
             audioManager: audio,
-            synthesizer: SpeechSynthesizer(),
+            synthesizer: synthesizer ?? SpeechSynthesizer(),
             postNotification: { AlertNotifier.shared.post($0) },
             withdrawNotification: { AlertNotifier.shared.withdraw(identifier: $0) },
             scheduleNotification: { AlertNotifier.shared.schedule($0, after: $1) },
@@ -934,12 +938,8 @@ public final class LiveCaptionViewModel {
         }
     }
 
-    /// Posts or withdraws the "captions stopped" notification to match what
-    /// the pipeline is doing now (see `StoppedCaptionsNotice`).
-    private func checkCaptionsStillRunning() {
-        observeWarnings()
-        if !BatteryAdvisor.watches(pipeline.phase, soundsOnly: pipeline.soundsOnlyShown) { batteryCleared() }
-        let cause = StoppedCaptionsNotice.cause(
+    var stoppedCaptionCause: StoppedCaptionsNotice.Cause? {
+        StoppedCaptionsNotice.cause(
             phase: pipeline.phase,
             retryScheduled: pipeline.isRecoveringByItself,
             systemInterrupted: isInterruptedBySystem,
@@ -949,10 +949,20 @@ public final class LiveCaptionViewModel {
             soundAlertsNotWorking: pipeline.soundAlertsNotWorking,
             soundAlertsMicrophoneSilent: pipeline.soundsOnlyMicrophoneSilent,
             soundsOnlyStopped: pipeline.soundsOnlyStoppedByItself,
+            soundAlertsEnabled: settings.soundAlerts.isEnabled,
+            listeningForSoundsOnly: pipeline.isListeningForSoundsOnly,
             engine: pipeline.activeEngineKind,
             spokenLanguage: (pipeline.activeSettings ?? settings).spokenLanguage,
             homeServerAddress: (pipeline.activeSettings ?? settings).homeServerAddress
         )
+    }
+
+    /// Posts or withdraws the "captions stopped" notification to match what
+    /// the pipeline is doing now (see `StoppedCaptionsNotice`).
+    private func checkCaptionsStillRunning() {
+        observeWarnings()
+        if !BatteryAdvisor.watches(pipeline.phase, soundsOnly: pipeline.soundsOnlyShown) { batteryCleared() }
+        let cause = stoppedCaptionCause
         if let update = stoppedCaptions.update(
             for: cause, appIsActive: isAppActive, isEnabled: settings.notifyWhenInBackground,
             soundAlertsMeantToRun: pipeline.soundAlertsMeantToRun, starting: pipeline.phase.isTransitioning
@@ -1018,8 +1028,19 @@ public final class LiveCaptionViewModel {
     public func appWillTerminate() {
         listeningKeepAliveTask?.cancel()
         listeningKeepAliveTask = nil
+        autosaveTask?.cancel()
+        autosaveTask = nil
+        // Listening can continue after the background save. Queue the last
+        // lines behind any autosave while the lock screen is being cleared.
+        let deadline = DispatchTime.now() + .seconds(1)
+        let saved = DispatchGroup()
+        if pipeline.phase.isListening, let record = historyRecord(ended: true) {
+            saved.enter()
+            historyWriter.saveInBackground(making: record) { saved.leave() }
+        }
         listeningRecorder?.endNow()
         lockScreen?.appWillTerminate()
+        _ = saved.wait(timeout: deadline)
     }
 
     /// Posts or withdraws the "download paused" notification to match
@@ -1045,10 +1066,17 @@ public final class LiveCaptionViewModel {
     public var allowCellularModelDownload: Bool {
         get { settings.allowCellularModelDownload }
         set {
+            revokeCellularDownloads(from: settings.allowCellularModelDownload, to: newValue)
             settings.allowCellularModelDownload = newValue
             persist()
             Task { await pipeline.setAllowCellularModelDownload(newValue) }
         }
+    }
+
+    /// Only turning the switch off takes permission back from downloads
+    /// already going, one-off approvals included, as in the pipeline.
+    private func revokeCellularDownloads(from wasAllowed: Bool, to isAllowed: Bool) {
+        if wasAllowed, !isAllowed { modelStore.cellularPolicy.revoke() }
     }
 
     /// "Download now" while the model waits for Wi-Fi.
@@ -1368,7 +1396,9 @@ public final class LiveCaptionViewModel {
         while synthesizer.isBusy, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(150))
         }
+        let generation = speechPause.generation
         try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
+        if !synthesizer.isBusy { SpeakingOutputRoute.finishSpeaking(generation: generation) }
     }
 
     public func requestMicrophonePermission() async -> AudioPermission {
@@ -1523,8 +1553,9 @@ public final class LiveCaptionViewModel {
               )
         else { return }
         let allowCellular = settings.allowCellularModelDownload
+        let mark = store.cellularPolicy.mark
         Task { [weak self] in
-            _ = await self?.fetchModel(variant, allowCellular: allowCellular)
+            _ = await self?.fetchModel(variant, allowCellular: allowCellular, since: mark)
         }
     }
 
@@ -1553,10 +1584,10 @@ public final class LiveCaptionViewModel {
         failedModelDownloads.forget(variant)
     }
 
-    private func fetchModel(_ variant: String, allowCellular: Bool) async -> Bool {
+    private func fetchModel(_ variant: String, allowCellular: Bool, since mark: Int) async -> Bool {
         let run = failedModelDownloads.started(variant)
         do {
-            _ = try await modelStore.download(variant: variant, allowCellular: allowCellular) { _ in }
+            _ = try await modelStore.download(variant: variant, allowCellular: allowCellular, since: mark) { _ in }
             failedModelDownloads.ended(variant, run: run, error: nil)
             return true
         } catch {
@@ -1583,18 +1614,29 @@ public final class LiveCaptionViewModel {
 
     public var soundsOnlyStarts: Int { pipeline.soundsOnlyStarts }
 
+    var canChooseSoundsOnly: Bool {
+        soundAlertPreferences.isEnabled && !pipeline.isRecordingVoice &&
+            !pipeline.soundsOnlyWaitsForCall &&
+            (!pipeline.soundsOnlyChosen || (captionsHeldForRecording && pipeline.isListeningForSoundsOnly))
+    }
+
     /// For the night: captions stop and the speech model is let go, while
     /// sound alerts keep listening (see `CaptionPipeline.listenForSoundsOnly`).
     /// `broughtBack`: the saved night choice coming back at the first
     /// opening after iOS ended the app, not a tap: a microphone that will
     /// not open is tried again and does not end the choice.
     public func listenForSoundsOnly(forRecording: Bool = false, broughtBack: Bool = false) async {
-        if !forRecording {
-            captionsHeldForRecording = false
-            forgetHandPause()
-        }
+        let manual = !forRecording && !broughtBack
+        guard !manual || canChooseSoundsOnly else { return }
+        captionsHeldForRecording = forRecording
+        if !forRecording { forgetHandPause() }
         speechPause.userTookControl()
-        if pipeline.phase.isListening { await saveFitMeasurementIfReady() }
+        if pipeline.phase.isListening {
+            // Checking model speed can span a Stop and a new start.
+            let step = stepsReachedCount
+            await saveFitMeasurementIfReady()
+            if manual, step != stepsReachedCount || !pipeline.phase.isListening || !canChooseSoundsOnly { return }
+        }
         await pipeline.listenForSoundsOnly(settings: settings, broughtBack: broughtBack, forRecording: forRecording)
         keepOpeningChoice()
         historySessionDidChangePhase()
@@ -1832,8 +1874,9 @@ public final class LiveCaptionViewModel {
     /// screen offers the other.
     private func downloadThenSwitch(to variant: String, request: Int) {
         let allowCellular = settings.allowCellularModelDownload
+        let mark = modelStore.cellularPolicy.mark
         languageModelDownload = Task { [weak self] in
-            let fetched = await self?.fetchModel(variant, allowCellular: allowCellular)
+            let fetched = await self?.fetchModel(variant, allowCellular: allowCellular, since: mark)
             guard fetched == true, let self, !Task.isCancelled,
                   self.deferredModel.take(request, current: self.settings.whisperModelVariant)
             else { return }
@@ -2182,9 +2225,10 @@ public final class LiveCaptionViewModel {
         backupModelProgress = 0
         backupModelVariant = variant
         let modelStore = modelStore
+        let mark = modelStore.cellularPolicy.mark
         Task {
             do {
-                try await modelStore.prepareBackup(variant: variant, allowCellular: allowCellular) { fraction in
+                try await modelStore.prepareBackup(variant: variant, allowCellular: allowCellular, since: mark) { fraction in
                     Task { @MainActor [weak self] in
                         guard let self, self.backupModelVariant == variant, let shown = self.backupModelProgress else { return }
                         // Whole percents only, all any row shows: the caption
@@ -2900,6 +2944,7 @@ public final class LiveCaptionViewModel {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
             guard let self else { return }
+            if self.synthesizer?.isBusy != true { SpeakingOutputRoute.finishSpeaking(generation: generation) }
             let resume = self.speechPause.shouldResume(
                 generation: generation,
                 synthesizerBusy: self.synthesizer?.isBusy ?? false,
@@ -2915,7 +2960,9 @@ public final class LiveCaptionViewModel {
     private func releaseSessionAfterSpeaking(generation: Int) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(SpeakingOutputRoute.settleSeconds()))
-            guard let self, self.speechPause.shouldReleaseSession(
+            guard let self else { return }
+            if self.synthesizer?.isBusy != true { SpeakingOutputRoute.finishSpeaking(generation: generation) }
+            guard self.speechPause.shouldReleaseSession(
                 generation: generation,
                 synthesizerBusy: self.synthesizer?.isBusy ?? false,
                 phase: self.pipeline.phase,
@@ -3024,6 +3071,25 @@ public final class LiveCaptionViewModel {
               let embedding = await pipeline.embeddingInBackground(forEnrollmentSamples: samples)
         else { return false }
         return saveRecording(name: name, embedding: embedding, original: original) != nil
+    }
+
+    // The file picker can finish after Settings closes. Keep the work and
+    // its result with the session until Settings shows the summary.
+    private(set) var importingRecordings = false
+    var recordingImport: RecordingImport.Result?
+
+    @discardableResult
+    func startRecordingImport(
+        _ urls: [URL],
+        load: @escaping @Sendable (URL) -> [Float]? = { AudioFileSamples.load($0) }
+    ) -> Bool {
+        guard !urls.isEmpty, !importingRecordings, recordingImport == nil else { return false }
+        importingRecordings = true
+        Task {
+            recordingImport = await enroll(recordings: urls, load: load)
+            importingRecordings = false
+        }
+        return true
     }
 
     /// Voice memos opened from Files: each recording becomes one more voice
@@ -3318,7 +3384,18 @@ public final class LiveCaptionViewModel {
     }
 
     public func persistHistory(ended: Bool, endedAt: TimeInterval? = nil, inBackground: Bool = false) {
-        guard settings.saveHistory else { return }
+        guard let record = historyRecord(ended: ended, endedAt: endedAt) else { return }
+        defer { deleteExpiredHistoryIfDue() }
+        if inBackground {
+            saveInBackground(making: record)
+        } else {
+            historyWriter.saveNow(record())
+            refreshSavingTrouble()
+        }
+    }
+
+    private func historyRecord(ended: Bool, endedAt: TimeInterval? = nil) -> (@Sendable () -> TranscriptSessionRecord)? {
+        guard settings.saveHistory else { return nil }
         let lines = pipeline.segments
         let offset = min(historySegmentOffset, lines.count)
         let excluded = pipeline.historyExcludedIDs
@@ -3326,7 +3403,7 @@ public final class LiveCaptionViewModel {
         // first line, not at the moment the break was noticed.
         let first = lines[offset...].first { !excluded.contains($0.id) }
         guard let startedAt = ConversationBreak.start(listeningSince: historySessionStartedAt, firstLineAt: first?.startTimestamp)
-        else { return }
+        else { return nil }
         // A save after captions stopped (going to the background, a star,
         // a name, Clear, a start that failed) keeps the end the stop wrote.
         // Without it the saved conversation turned open again, or ended at
@@ -3370,13 +3447,7 @@ public final class LiveCaptionViewModel {
                 timeZoneIdentifier: zone
             )
         }
-        defer { deleteExpiredHistoryIfDue() }
-        if inBackground {
-            saveInBackground(making: record)
-        } else {
-            historyWriter.saveNow(record())
-            refreshSavingTrouble()
-        }
+        return record
     }
 
     /// Saves without holding up the captions, and has the saving-failed
@@ -3464,12 +3535,26 @@ public final class LiveCaptionViewModel {
         return kept
     }
 
+    /// Observable, so Settings looks for a damaged copy again after a reset.
+    public private(set) var settingsWereReset = false
+
+    public func hasDamagedSettingsCopy() async -> Bool {
+        let store = settingsStore
+        return await Task.detached(priority: .utility) { store.hasDamagedCopy }.value
+    }
+
+    public func deleteDamagedSettingsCopy() async -> Bool {
+        let store = settingsStore
+        return await Task.detached(priority: .userInitiated) { store.deleteDamagedCopy() }.value
+    }
+
     /// Hides the saving-failed banner until saving works and fails again.
     public func dismissSavingTrouble() {
         savingTrouble.dismiss()
     }
 
     private func refreshSavingTrouble() {
+        if settingsWereReset != settingsStore.wasReset { settingsWereReset = settingsStore.wasReset }
         var settingsFailed = settingsSaveError != nil
         #if DEBUG
         settingsFailed = settingsFailed || savesFailForScreenshots
@@ -3478,7 +3563,8 @@ public final class LiveCaptionViewModel {
         next.update(
             settingsFailed: settingsFailed,
             historyFailed: settings.saveHistory && historySaveFailure != nil,
-            settingsUnreadable: settingsStore.isUnreadable
+            settingsUnreadable: settingsStore.isUnreadable,
+            settingsWereReset: settingsStore.wasReset
         )
         // Only a real change redraws the caption screen.
         if next != savingTrouble { savingTrouble = next }
@@ -3686,6 +3772,7 @@ public final class LiveCaptionViewModel {
     private func takeUp(_ held: AppSettings) {
         let before = settings
         settings = held
+        revokeCellularDownloads(from: before.allowCellularModelDownload, to: held.allowCellularModelDownload)
         preparePhone()
         refreshPreviewDemand()
         backgroundAlerts.isEnabled = settings.notifyWhenInBackground
