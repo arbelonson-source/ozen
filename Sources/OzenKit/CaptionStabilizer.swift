@@ -37,6 +37,10 @@ public struct TranscriptSegment: Identifiable, Sendable, Equatable {
     /// The spoken language the line was heard in. The setting can change
     /// while the line is still on screen and in the same conversation.
     public var languageCode: String? = nil
+    /// Which call this was said in, counted while the app runs, or nil in
+    /// the room. Where it changes a new block of lines begins (see
+    /// `CaptionLayout.startsAfterQuiet`). Set by the pipeline.
+    public var call: Int? = nil
 
     /// The language to show and read this line in: the one it was heard
     /// in, or the setting's when it carries none.
