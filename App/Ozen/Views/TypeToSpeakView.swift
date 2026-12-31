@@ -374,6 +374,7 @@ struct TypeToSpeakView: View {
                 bigTextButton(inline: false)
             }
         }
+        .labelStyle(ListActionLabel())
         .controlSize(.large)
         .buttonBorderShape(.roundedRectangle(radius: Self.actionRadius))
         .font(.headline)
