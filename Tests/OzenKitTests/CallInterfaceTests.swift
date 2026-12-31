@@ -69,6 +69,9 @@ struct CallInterfaceTests {
         sound.hear([0.2])
         let second = sound.listen()
         sound.hear([0.3])
+        sound.stopListening()
+        sound.hear([0.35])
+        let third = sound.listen()
         sound.finish()
         sound.hear([0.4])
         var heard: [Float] = []
@@ -77,15 +80,19 @@ struct CallInterfaceTests {
         heard = []
         for await chunk in second { heard += chunk }
         #expect(heard == [0.3])
+        heard = []
+        for await chunk in third { heard += chunk }
+        #expect(heard == [0.35])
     }
 
     @Test func callsAreOffInSettingsUntilTurnedOnAndAreSaved() throws {
-        #expect(AppSettings.default.calls == CallSettings(takesCalls: false, nameShownToCallers: "", showsCallerWhatWasHeard: true))
+        #expect(AppSettings.default.calls == CallSettings(takesCalls: false, nameShownToCallers: "", showsCallerWhatWasHeard: true, usesSimpleScreen: false))
         var settings = AppSettings.default
-        settings.calls = CallSettings(takesCalls: true, nameShownToCallers: "Noa", showsCallerWhatWasHeard: false)
+        settings.calls = CallSettings(takesCalls: true, nameShownToCallers: "Noa", showsCallerWhatWasHeard: false, usesSimpleScreen: true)
         let saved = try JSONEncoder().encode(settings)
+        #expect(String(decoding: saved, as: UTF8.self).contains(#""usesSimpleScreen":true"#))
         #expect(try JSONDecoder().decode(AppSettings.self, from: saved).calls == settings.calls)
-        let damaged = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"calls":{"takesCalls":"yes","nameShownToCallers":"Noa"}}"#.utf8))
+        let damaged = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"calls":{"takesCalls":"yes","usesSimpleScreen":7,"nameShownToCallers":"Noa"}}"#.utf8))
         #expect(damaged.calls == CallSettings(nameShownToCallers: "Noa"))
     }
 }

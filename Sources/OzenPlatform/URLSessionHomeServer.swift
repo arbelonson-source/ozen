@@ -64,6 +64,12 @@ final class URLSessionHomeServerSocket: HomeServerSocket, @unchecked Sendable {
 
     func receive() async throws -> String {
         while true {
+            if case .text(let text) = try await receiveFrame() { return text }
+        }
+    }
+
+    func receiveFrame() async throws -> SocketFrame {
+        while true {
             let message: URLSessionWebSocketTask.Message
             do {
                 message = try await task.receive()
@@ -71,8 +77,8 @@ final class URLSessionHomeServerSocket: HomeServerSocket, @unchecked Sendable {
                 throw reason(for: error)
             }
             switch message {
-            case .string(let text): return text
-            case .data: continue
+            case .string(let text): return .text(text)
+            case .data(let data): return .data(data)
             @unknown default: continue
             }
         }
