@@ -22,18 +22,23 @@ final class FakeAudioCapturer: AudioCapturing {
 
     var permissionAnswer: AudioPermission = .granted
     var prepareError: Error?
+    var inputSelectionError: Error?
     var startError: Error?
     /// Like the real session: capture can't start before one is prepared.
     var requiresPreparedSession = false
-    private var isPrepared = false
+    private(set) var isPrepared = false
     var calls: [String] = []
     /// Kept out of `calls` on purpose: tests read `calls.last` to see that
     /// capture was stopped, and handing the session back comes after that.
     private(set) var endSessionCalls = 0
+    private(set) var firstSessionEnd: ContinuousClock.Instant?
     /// The real system refuses to end a session while capture still runs,
     /// and the session would then stay active: such calls are counted.
     private(set) var endSessionWhileCapturing = 0
     private var continuation: AsyncStream<[Float]>.Continuation?
+
+    /// Whether capture runs: what `push` hands to nothing while it does not.
+    var isCapturing: Bool { continuation != nil }
 
     func requestPermission() async -> AudioPermission {
         calls.append("requestPermission")
@@ -62,6 +67,7 @@ final class FakeAudioCapturer: AudioCapturing {
         }
         if let prepareError { throw prepareError }
         isPrepared = true
+        if let inputSelectionError { throw inputSelectionError }
         selectedInputUID = AudioRoutePolicy.resolveSelection(
             available: availableInputs, preferredUID: preferredInputUID, currentUID: selectedInputUID
         )
@@ -83,6 +89,7 @@ final class FakeAudioCapturer: AudioCapturing {
     }
 
     func endSession() {
+        if endSessionCalls == 0 { firstSessionEnd = .now }
         endSessionCalls += 1
         if continuation != nil { endSessionWhileCapturing += 1 }
         isPrepared = false
@@ -173,6 +180,25 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     /// the pipeline from outside.
     var prepareGate: PrepareGate?
     var afterProgressGate: PrepareGate?
+    /// Waits in `prepare` for a download held elsewhere; throwing ends the
+    /// preparation as cancelled, before anything is loaded.
+    var downloadWait: (@Sendable () async throws -> Void)?
+    /// Runs when `cancelDownload` is asked, like a store withdrawing.
+    var onCancelDownload: (@Sendable () async -> Void)?
+    var duringFitMeasurement: (@MainActor @Sendable () async -> Void)?
+
+    func fitPassMeasurement() async -> LivePassMeasurement? {
+        await duringFitMeasurement?()
+        return nil
+    }
+
+    private var reporter: (@Sendable (EnginePreparationProgress) -> Void)?
+    /// Sends a progress report through the callback of the latest
+    /// `prepare`, even after that preparation has returned, like a download
+    /// held elsewhere that still reports to a caller that left.
+    func reportLate(_ update: EnginePreparationProgress) {
+        lock.withLock { reporter }?(update)
+    }
     /// Parks `stream` before it reads any audio, like a model that is
     /// still loading or running behind: chunks pile up unread.
     var streamGate: PrepareGate?
@@ -184,14 +210,27 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     var reportsDecoding = false
     var reportsDecodeProgress: Bool { reportsDecoding }
     var reportsSpeechPositions = false
+    var intakeProgress: UndecodedSpeechFlag?
+    var intakeSamples: Int? { intakeProgress?.samples }
+    var hasUndecodedSpeech: Bool {
+        get { intakeProgress?.isWaiting ?? lock.withLock { undecoded } }
+        set { lock.withLock { undecoded = newValue } }
+    }
+    private var undecoded = false
+    private var finals = 0
+    var finalsYielded: Int { lock.withLock { finals } }
+    func countFinalWithoutDelivering() { lock.withLock { finals += 1 } }
     private var decodeReport: (@Sendable (Int, Int) -> Void)?
 
     /// Parks `setDecodeProgress` until the test opens it.
     var decodeProgressGate: PrepareGate?
     private(set) var streamsStarted = 0
 
+    var duringPhoneModelCheck: (@MainActor () -> Void)?
+
     func setPhoneModelCheck(_ check: @escaping @Sendable () async -> Bool) async {
         lock.withLock { phoneModelCheck = check }
+        if let duringPhoneModelCheck { await MainActor.run { duringPhoneModelCheck() } }
     }
 
     func askPhoneModelCheck() async -> Bool? {
@@ -247,7 +286,8 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
         languageCode: String,
         progress: @escaping @Sendable (EnginePreparationProgress) -> Void
     ) async -> EngineAvailability {
-        lock.withLock { prepares += 1 }
+        lock.withLock { prepares += 1; reporter = progress; preparing += 1 }
+        defer { lock.withLock { preparing -= 1; if preparing == 0 { cancelPending = false } } }
         if let prepareGate {
             lock.withLock { held += 1 }
             await prepareGate.wait()
@@ -262,6 +302,14 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
             }
         }
         await afterProgressGate?.wait()
+        if let downloadWait {
+            do {
+                try await downloadWait()
+            } catch {
+                lock.withLock { cancelPending = false }
+                return .unavailable(.modelDownloadFailed, "cancelled")
+            }
+        }
         if lock.withLock({ () -> Bool in defer { cancelPending = false }; return cancelPending }) {
             return .unavailable(.modelDownloadFailed, "cancelled")
         }
@@ -273,38 +321,61 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
 
     private(set) var downloadCancels = 0
     private var cancelPending = false
+    private var preparing = 0
 
     func cancelDownload() async {
         lock.withLock {
             downloadCancels += 1
-            cancelPending = true
+            cancelPending = preparing > 0
         }
         await afterProgressGate?.open()
+        await onCancelDownload?()
     }
 
     private(set) var pendingDownloadChecks = 0
     /// Free space the download needs at its peak; nil means the download.
     var pendingInstall: Int?
 
+    var pendingInstallGate: PrepareGate?
+    var heldInstalls: Int { lock.withLock { heldInstallChecks } }
+    private var heldInstallChecks = 0
+
     func pendingInstallMegabytes() async -> Int? {
-        lock.withLock { pendingInstall ?? pendingDownload }
+        if let pendingInstallGate {
+            lock.withLock { heldInstallChecks += 1 }
+            await pendingInstallGate.wait()
+            lock.withLock { heldInstallChecks -= 1 }
+        }
+        return lock.withLock { pendingInstall ?? pendingDownload }
     }
 
     /// Runs on the main actor each time `pendingDownloadMegabytes` is asked.
     var duringPendingDownloadCheck: (@MainActor () -> Void)?
 
+    /// Holds every `pendingDownloadMegabytes` after the first `checksBeforePendingGate` at this gate.
+    var pendingCheckGate: PrepareGate?
+    var checksBeforePendingGate = 0
+    var heldChecks: Int { lock.withLock { heldPendingChecks } }
+    private var heldPendingChecks = 0
+
     func pendingDownloadMegabytes() async -> Int? {
         if let duringPendingDownloadCheck {
             await MainActor.run { duringPendingDownloadCheck() }
         }
-        return lock.withLock {
+        let (number, answer) = lock.withLock { () -> (Int, Int?) in
             pendingDownloadChecks += 1
-            return pendingDownload
+            return (pendingDownloadChecks, pendingDownload)
         }
+        if let pendingCheckGate, number > checksBeforePendingGate {
+            lock.withLock { heldPendingChecks += 1 }
+            await pendingCheckGate.wait()
+            lock.withLock { heldPendingChecks -= 1 }
+        }
+        return answer
     }
 
     func stream(languageCode: String, audio: AsyncStream<[Float]>) -> AsyncThrowingStream<TranscriptToken, Error> {
-        lock.withLock { streamsStarted += 1 }
+        lock.withLock { streamsStarted += 1; finals = 0 }
         return AsyncThrowingStream { continuation in
             lock.withLock { tokenContinuation = continuation }
             Task {
@@ -350,7 +421,8 @@ final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
         lock.withLock { cellularHistory.append(allowed) }
     }
 
-    func emit(_ token: TranscriptToken) {
+    func emit(_ token: TranscriptToken, counted: Bool = true) {
+        if counted && token.isFinal { lock.withLock { finals += 1 } }
         lock.withLock { tokenContinuation }?.yield(token)
     }
 
@@ -391,6 +463,10 @@ struct TestError: Error {}
 final class GatedEmbedder: SpeakerEmbedding, @unchecked Sendable {
     static let longestHold: DispatchTimeInterval = .seconds(30)
     private let gate = DispatchSemaphore(value: 0)
+    let embeddingLength: Int?
+
+    init(embeddingLength: Int? = nil) { self.embeddingLength = embeddingLength }
+
     private let lock = NSLock()
     private var entered = 0
     private var gaveUp = 0
@@ -416,10 +492,14 @@ final class GatedEmbedder: SpeakerEmbedding, @unchecked Sendable {
 /// Scripted sound classifier: the test pushes observations by hand.
 final class FakeSoundDetector: SoundEventDetecting, @unchecked Sendable {
     private let lock = NSLock()
-    private var continuation: AsyncStream<SoundObservation>.Continuation?
+    private var continuation: AsyncStream<[SoundObservation]>.Continuation?
     private(set) var chunksSeen = 0
 
     func observations(audio: AsyncStream<[Float]>) -> AsyncStream<SoundObservation> {
+        readings(audio: audio, availability: { _ in }).individualObservations()
+    }
+
+    func readings(audio: AsyncStream<[Float]>, availability: @escaping @Sendable (Bool) -> Void) -> AsyncStream<[SoundObservation]> {
         AsyncStream { continuation in
             lock.withLock { self.continuation = continuation }
             Task {
@@ -432,7 +512,11 @@ final class FakeSoundDetector: SoundEventDetecting, @unchecked Sendable {
     }
 
     func push(_ observation: SoundObservation) {
-        lock.withLock { continuation }?.yield(observation)
+        pushReading([observation])
+    }
+
+    func pushReading(_ reading: [SoundObservation]) {
+        lock.withLock { continuation }?.yield(reading)
     }
 
     /// The classifier giving up on its own, mid-session.
@@ -634,4 +718,20 @@ final class BeamLog {
 
 extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+
+struct MissingLineError: Error, CustomStringConvertible {
+    let index: Int
+    let count: Int
+    var description: String { "no line at index \(index), only \(count) so far" }
+}
+
+extension CaptionPipeline {
+    func segment(at index: Int) throws -> TranscriptSegment {
+        guard let line = segments[safe: index] else {
+            Issue.record("expected a line at index \(index), only \(segments.count) so far")
+            throw MissingLineError(index: index, count: segments.count)
+        }
+        return line
+    }
 }

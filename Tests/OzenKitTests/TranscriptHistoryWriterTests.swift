@@ -452,7 +452,7 @@ struct TranscriptHistoryWriterTests {
 
         #expect(starred == true)
         let saved = try #require(store.load(id: early.id))
-        #expect(saved.segments.count == 4)
+        try #require(saved.segments.count == 4)
         #expect(saved.segments[0].isStarred)
     }
 
@@ -593,6 +593,101 @@ struct TranscriptHistoryWriterTests {
         writer.renameNow(id: evening.id, title: "ארוחת ערב")
         #expect(store.load(id: evening.id)?.title == "ארוחת ערב")
         #expect(writer.lastFailure == nil)
+    }
+
+    private func withWaitingTitleClear(_ title: String = "", check: (TranscriptHistoryWriter, URL, TranscriptSessionRecord) throws -> Void) throws {
+        let (store, dir) = makeStore()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let writer = TranscriptHistoryWriter(store: store)
+        var conversation = record(id: UUID(), lines: 1, ended: false)
+        conversation.title = "Old name"
+        writer.saveNow(conversation)
+        conversation.title = nil
+        conversation.segments += record(id: conversation.id, lines: 1, ended: false).segments
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
+        writer.saveNow(conversation)
+        #expect(writer.lastFailure != nil)
+        #expect(writer.renameNow(id: conversation.id, title: title))
+        #expect(store.load(id: conversation.id)?.title == "Old name")
+        try check(writer, dir, conversation)
+    }
+
+    @Test("clearing a name while storage is full survives a retry after another conversation saves")
+    func waitingTitleClearSurvivesRetry() throws {
+        try withWaitingTitleClear { writer, dir, conversation in
+            let shown = try #require(try writer.loadNow(id: conversation.id))
+            #expect(shown.title == nil)
+            let file = dir.appendingPathComponent("\(conversation.id.uuidString).json")
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+            let waiting = try #require(try writer.loadNow(id: conversation.id))
+            #expect(waiting.title == nil)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+            writer.saveNow(record(id: UUID(), lines: 1, ended: true))
+
+            let saved = try #require(TranscriptHistoryStore(directoryURL: dir).load(id: conversation.id))
+            #expect(saved.title == nil)
+            #expect(!saved.titleIsAutomatic)
+            #expect(saved.segments == conversation.segments)
+            #expect(writer.lastFailure == nil)
+        }
+    }
+
+    @Test("a newer autosave and the final save keep a pending title clear and the newest words")
+    func waitingTitleClearSurvivesAutosaveAndStop() throws {
+        try withWaitingTitleClear(" \n") { writer, dir, conversation in
+            var newer = conversation
+            newer.segments += record(id: conversation.id, lines: 1, ended: false).segments
+            writer.saveInBackground(newer)
+            writer.waitUntilIdle()
+            let shown = try #require(try writer.loadNow(id: newer.id))
+            #expect(shown.title == nil)
+            #expect(shown.segments == newer.segments)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+            newer.endedAt = 200
+            writer.saveNow(newer)
+
+            let saved = try #require(TranscriptHistoryStore(directoryURL: dir).load(id: newer.id))
+            #expect(saved.title == nil)
+            #expect(saved.segments == newer.segments)
+            #expect(saved.endedAt == 200)
+            #expect(writer.lastFailure == nil)
+        }
+    }
+
+    @Test("a new name entered while storage is still full survives later captions")
+    func pendingRenameSurvivesNewWords() throws {
+        try withWaitingTitleClear { writer, dir, conversation in
+            try #require(writer.renameNow(id: conversation.id, title: "Replacement"))
+            var newer = conversation
+            newer.segments += record(id: newer.id, lines: 1, ended: false).segments
+            writer.saveInBackground(newer)
+            writer.waitUntilIdle()
+            #expect(try writer.loadNow(id: newer.id)?.title == "Replacement")
+
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+            newer.endedAt = 200
+            writer.saveNow(newer)
+            let saved = try #require(TranscriptHistoryStore(directoryURL: dir).load(id: newer.id))
+            #expect(saved.title == "Replacement")
+            #expect(saved.segments == newer.segments)
+        }
+    }
+
+    @Test("an explicit new name supersedes a pending clear and survives later autosaves")
+    func newTitleSupersedesWaitingClear() throws {
+        try withWaitingTitleClear { writer, dir, conversation in
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+            var renamed = conversation
+            renamed.title = "Replacement"
+            writer.saveNow(renamed)
+            writer.saveInBackground(conversation)
+            writer.waitUntilIdle()
+            #expect(TranscriptHistoryStore(directoryURL: dir).load(id: conversation.id)?.title == "Replacement")
+        }
     }
 
     @Test("a name the disk refuses says so, unless a version waiting for room keeps it")

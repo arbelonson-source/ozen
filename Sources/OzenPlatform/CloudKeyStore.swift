@@ -11,18 +11,16 @@ public enum CloudKeyStore {
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
-        let key = String(decoding: data, as: UTF8.self)
-        return key.isEmpty ? nil : key
+        return CloudKeyCheck.cleanedKey(String(decoding: data, as: UTF8.self))
     }
 
     public static func hasKey(for provider: CloudProvider = .openRouter) -> Bool { read(for: provider) != nil }
 
     @discardableResult
     public static func save(_ key: String, for provider: CloudProvider = .openRouter) -> Bool {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            SecItemDelete(baseQuery(provider) as CFDictionary)
-            return true
+        guard let trimmed = CloudKeyCheck.cleanedKey(key) else {
+            guard key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            return remove(for: provider)
         }
         // Update in place rather than delete-then-add: a read() racing this
         // call (the cloud engine checking for a key on its own actor while
@@ -39,8 +37,9 @@ public enum CloudKeyStore {
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 
-    public static func remove(for provider: CloudProvider = .openRouter) {
-        SecItemDelete(baseQuery(provider) as CFDictionary)
+    @discardableResult
+    public static func remove(for provider: CloudProvider = .openRouter) -> Bool {
+        deleteKeychainItem(baseQuery(provider))
     }
 
     private static func baseQuery(_ provider: CloudProvider) -> [String: Any] {

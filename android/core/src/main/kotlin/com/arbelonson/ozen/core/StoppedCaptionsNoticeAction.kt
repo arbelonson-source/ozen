@@ -18,6 +18,8 @@ fun StoppedCaptionsNotice.Companion.action(cause: StoppedCaptionsNotice.Cause): 
     StoppedCaptionsNotice.Cause.CallEnded,
     StoppedCaptionsNotice.Cause.EndedByPhone,
     StoppedCaptionsNotice.Cause.OtherAppHasMicrophone,
+    StoppedCaptionsNotice.Cause.SoundAlertsPausedByAnotherApp,
+    StoppedCaptionsNotice.Cause.SoundAlertsStoppedAfterCall,
     -> NoticeAction.OpenToContinue
     StoppedCaptionsNotice.Cause.SoundAlertsNotWorking -> NoticeAction.NothingToDo
     StoppedCaptionsNotice.Cause.SoundAlertsMicrophoneSilent -> NoticeAction.CheckMicrophone
@@ -37,6 +39,7 @@ private fun failureAction(failure: PipelineFailure): NoticeAction {
             unavailability?.kind == EngineUnavailability.Kind.CloudOutOfCredit -> NoticeAction.FixCloudService
         unavailability?.kind == EngineUnavailability.Kind.NoInternet && unavailability.cloudTimedOut -> NoticeAction.OpenToContinue
         unavailability?.kind == EngineUnavailability.Kind.NoInternet -> NoticeAction.CheckConnection
+        HomeServer.codeNotOpened(unavailability) -> NoticeAction.OpenToContinue
         HomeServer.refusedPlainAddress(unavailability) ||
             HomeServer.languageNotCovered(unavailability) ||
             HomeServer.answeredWrongly(unavailability) -> NoticeAction.FixComputerSettings

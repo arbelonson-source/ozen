@@ -1,11 +1,5 @@
 package com.arbelonson.ozen.core
 
-/**
- * Captions handed over to a recording that is turned into text. Running
- * captions are paused and resumed. A start still loading, or one waiting
- * for a retry, is stopped and started again, and a start that is not
- * going on at all (idle, a failure nothing retries) is left alone.
- */
 class CaptionsHandover {
     var pausedHere = false
         private set
@@ -18,6 +12,13 @@ class CaptionsHandover {
         if (!phase.isListening && !loading) return false
         pausedHere = true
         startedAgain = loading
+        return true
+    }
+
+    fun holdStart(phase: PipelinePhase): Boolean {
+        if (phase != PipelinePhase.Idle && phase != PipelinePhase.Paused) return false
+        pausedHere = true
+        startedAgain = phase == PipelinePhase.Idle
         return true
     }
 

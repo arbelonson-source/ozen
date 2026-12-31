@@ -11,6 +11,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,6 +25,26 @@ import org.junit.Assert.fail
 import org.junit.Assume.assumeFalse
 import org.junit.Test
 import org.junit.runner.RunWith
+
+// A cold emulator can answer with no voices while installing English.
+// Wait for the test input before timing speech or interrupting the engine.
+internal suspend fun PhoneVoice.awaitEnglishVoice() {
+    val answered = withTimeoutOrNull(10_000) {
+        while (installed.value == null) delay(100)
+        true
+    }
+    assertTrue("the speech engine never answered", answered == true)
+    val ready = withTimeoutOrNull(20_000) {
+        while (UILanguage.English !in installed.value.orEmpty()) {
+            delay(500)
+            withContext(Dispatchers.Main) {
+                if (!isLooking && UILanguage.English !in installed.value.orEmpty()) refreshVoice()
+            }
+        }
+        true
+    }
+    assertTrue("no offline English voice: ${installed.value}", ready == true)
+}
 
 @RunWith(AndroidJUnit4::class)
 class PhoneVoiceDeviceTest {
@@ -80,18 +105,63 @@ class PhoneVoiceDeviceTest {
     }
 
     @Test
-    fun aReplyCutOffByTheSpeechEngineStoppingEndsOnComingBack() {
+    fun aReplyCutOffByTheSpeechEngineStoppingEndsOnComingBack() = checkEngineLoss(refresh = true)
+
+    @Test
+    fun aReplyCutOffByTheSpeechEngineStoppingEndsByItself() = checkEngineLoss(refresh = false)
+
+    private fun checkEngineLoss(refresh: Boolean) {
         val voice = connected()
         val events = CopyOnWriteArrayList<Boolean>()
+        val notices = AtomicInteger()
         instrumentation.runOnMainSync {
+            voice.onNotSpoken = { notices.incrementAndGet() }
             voice.onSpeakingChanged = { events += it }
             voice.speak("Please read this sentence aloud slowly. ".repeat(20).trim(), 0.5f)
         }
         assertTrue("never spoke", within(10_000) { voice.isSpeaking })
         speechEngineStopped()
-        instrumentation.runOnMainSync { voice.refreshVoice() }
-        assertWithin(10_000, { "still speaking after coming back: $events" }) { !voice.isBusy && !voice.isSpeaking }
-        assertEquals(false, events.last())
+        if (refresh) instrumentation.runOnMainSync { voice.refreshVoice() }
+        assertWithin(if (refresh) 10_000L else 20_000L, { "missing interruption notice: $events" }) { notices.get() > 0 }
+        instrumentation.runOnMainSync {
+            assertEquals(1, notices.get())
+            assertFalse("still speaking after engine loss: $events", voice.isBusy || voice.isSpeaking)
+            assertEquals(false, events.last())
+        }
+    }
+
+    @Test
+    fun anInterruptedPieceStopsTheReplyBeforeOneNoticeAndIgnoresLateCallbacks() = checkStoppedPiece(interrupted = true)
+
+    @Test
+    fun aFinishedFirstPieceDoesNotCountAsSuccessWhenQueuedPiecesAreStopped() = checkStoppedPiece(interrupted = false)
+
+    private fun checkStoppedPiece(interrupted: Boolean) {
+        val voice = connected()
+        val events = CopyOnWriteArrayList<String>()
+        instrumentation.runOnMainSync {
+            voice.pieceLimit = 40
+            voice.onStopping = { events += "stop" }
+            voice.onSpeakingChanged = { if (!it) events += "quiet" }
+            voice.onNotSpoken = { events += "notice" }
+            voice.onHanded = { ids ->
+                if (interrupted) {
+                    voice.utteranceListener.onStop(ids.first(), true)
+                    voice.utteranceListener.onStop(ids.last(), true)
+                } else {
+                    voice.utteranceListener.onDone(ids.first())
+                    ids.drop(1).forEach { voice.utteranceListener.onStop(it, false) }
+                }
+                voice.utteranceListener.onDone(ids.first())
+                voice.utteranceListener.onStart(ids.last())
+            }
+            voice.speak("Please read this sentence aloud slowly. ".repeat(3).trim(), 0.5f)
+        }
+        assertWithin(10_000, { "missing interruption notice: $events" }) { "notice" in events }
+        instrumentation.runOnMainSync {
+            assertEquals(listOf("stop", "quiet", "notice"), events.toList())
+            assertFalse(voice.isBusy || voice.isSpeaking)
+        }
     }
 
     // The phone's speech engine runs as an app of its own, tens of megabytes
@@ -150,7 +220,9 @@ class PhoneVoiceDeviceTest {
     fun aStoppedReplyGoesQuietOnlyOnceTheSpeechEngineHasStoppedIt() {
         val voice = connected()
         val events = CopyOnWriteArrayList<Boolean>()
+        val notices = AtomicInteger()
         instrumentation.runOnMainSync {
+            voice.onNotSpoken = { notices.incrementAndGet() }
             voice.onSpeakingChanged = { events += it }
             voice.speak("Please read this sentence aloud slowly. ".repeat(20).trim(), 0.5f)
         }
@@ -163,7 +235,10 @@ class PhoneVoiceDeviceTest {
         }
         assertTrue("went quiet before the speech engine had stopped: $events", heldAfterStop)
         assertWithin(5_000, { "never went quiet after stopping: $events" }) { !voice.isBusy && !voice.isSpeaking }
-        assertEquals(false, events.last())
+        instrumentation.runOnMainSync {
+            assertEquals(false, events.last())
+            assertEquals("manual stop reported as an interruption", 0, notices.get())
+        }
     }
 
     // The same with the look held at the engine's thread: the stop waits
@@ -274,6 +349,90 @@ class PhoneVoiceDeviceTest {
         assertWithin(1_000, { "the first reply was still being said after going quiet: $events" }) { !engine.isSpeaking }
     }
 
+    @Test
+    fun aReplyTheSpeechEngineFailsOnIsSaidAgainOnce() {
+        val voice = connected()
+        val queued = AtomicInteger()
+        val notSpoken = AtomicInteger()
+        voice.onNotSpoken = { notSpoken.incrementAndGet() }
+        voice.onQueued = { ids -> if (queued.incrementAndGet() == 1) voice.utteranceListener.onError(ids[0], TextToSpeech.ERROR_SYNTHESIS) }
+        val events = said(voice)
+        assertEquals("the reply was not said again", 2, queued.get())
+        assertEquals("told not spoken though it was said", 0, notSpoken.get())
+        assertEquals("the speaking did not end", false, events.lastOrNull())
+    }
+
+    @Test
+    fun aReplyTheSpeechEngineFailsOnTwiceIsReportedNotSpoken() {
+        val voice = connected()
+        val queued = AtomicInteger()
+        val notSpoken = AtomicInteger()
+        voice.onNotSpoken = { notSpoken.incrementAndGet() }
+        voice.onQueued = { ids ->
+            queued.incrementAndGet()
+            voice.utteranceListener.onError(ids[0], TextToSpeech.ERROR_SYNTHESIS)
+        }
+        val events = said(voice)
+        assertWithin(5_000, { "never told not spoken after ${queued.get()} tries: $events" }) { notSpoken.get() == 1 }
+        assertEquals("said more than once more", 2, queued.get())
+        assertFalse("still busy", voice.isBusy)
+        assertEquals("the speaking did not end", false, events.lastOrNull())
+    }
+
+    @Test
+    fun aReplyTheEngineFailsOnAfterTakingItIsSaidAgainOnce() {
+        val voice = connected()
+        val queued = AtomicInteger()
+        val notSpoken = AtomicInteger()
+        voice.onNotSpoken = { notSpoken.incrementAndGet() }
+        voice.onQueued = { queued.incrementAndGet() }
+        voice.onHanded = { ids ->
+            if (queued.get() == 1) {
+                voice.failed(ids[0])
+                voice.utteranceListener.onStop(ids[0], true)
+                voice.utteranceListener.onDone(ids[0])
+            }
+        }
+        val events = said(voice)
+        assertEquals("the reply was not said again", 2, queued.get())
+        assertEquals("told not spoken though it was said", 0, notSpoken.get())
+        assertEquals("the speaking did not end", false, events.lastOrNull())
+        assertFalse("still busy", voice.isBusy)
+    }
+
+    @Test
+    fun aReplyTheEngineFailsOnTwiceAfterTakingItIsReportedNotSpokenAndFreed() {
+        val voice = connected()
+        val queued = AtomicInteger()
+        val notSpoken = AtomicInteger()
+        voice.onNotSpoken = { notSpoken.incrementAndGet() }
+        voice.onQueued = { queued.incrementAndGet() }
+        voice.onHanded = { ids -> voice.failed(ids[0]) }
+        val events = said(voice)
+        assertWithin(5_000, { "never told not spoken after ${queued.get()} tries: $events" }) { notSpoken.get() == 1 }
+        assertWithin(2_000, { "still busy after giving up: $events" }) { !voice.isBusy }
+        assertEquals("said more than once more", 2, queued.get())
+        assertEquals("the speaking did not end", false, events.lastOrNull())
+    }
+
+    @Test
+    fun aReplyThatPartlyPlayedBeforeTheEngineFailedIsNotSaidAgain() {
+        val voice = connected()
+        val queued = AtomicInteger()
+        val notSpoken = AtomicInteger()
+        voice.pieceLimit = 6
+        voice.onNotSpoken = { notSpoken.incrementAndGet() }
+        voice.onQueued = { queued.incrementAndGet() }
+        voice.onHanded = { ids ->
+            voice.utteranceListener.onStart(ids[0])
+            voice.utteranceListener.onError(ids[1], TextToSpeech.ERROR_SYNTHESIS)
+        }
+        val events = said(voice)
+        assertWithin(5_000, { "never told not spoken: $events" }) { notSpoken.get() == 1 }
+        assertWithin(2_000, { "still busy after giving up: $events" }) { !voice.isBusy }
+        assertEquals("the part that played was said again", 1, queued.get())
+    }
+
     private fun connected(): PhoneVoice {
         lateinit var voice: PhoneVoice
         instrumentation.runOnMainSync {
@@ -281,8 +440,7 @@ class PhoneVoiceDeviceTest {
             voice.refreshVoice()
         }
         voices += voice
-        assertTrue("the speech engine never answered", within(10_000) { voice.installed.value != null })
-        assertTrue("no English voice: ${voice.installed.value}", UILanguage.English in voice.installed.value!!)
+        runBlocking { voice.awaitEnglishVoice() }
         return voice
     }
 

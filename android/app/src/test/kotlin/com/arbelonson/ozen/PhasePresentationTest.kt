@@ -51,11 +51,16 @@ class PhasePresentationTest {
         modelJustReady: Boolean = false,
         coverDetail: String? = null,
         spokenLanguage: UILanguage = UILanguage.Hebrew,
+        coveredByStarterModel: Boolean = false,
+        soundAlertsNotWorking: Boolean = false,
+        soundsOnlyStartingAgain: Boolean = false,
     ) = PhasePresentation(
         phase, engine, interruptedBySystem, scheduledRetry, downloadSecondsRemaining,
         pausedForSpeech, coveringForCloud, coveredEngine, coverReason, offerBackup, soundsOnly = soundsOnly,
         builtInOffered = builtInOffered, modelGettingReady = modelGettingReady, modelJustReady = modelJustReady,
         coverDetail = coverDetail, spokenLanguage = spokenLanguage, pausedForRecording = pausedForRecording, soundAlertsPaused = soundAlertsPaused,
+        coveredByStarterModel = coveredByStarterModel, soundAlertsNotWorking = soundAlertsNotWorking,
+        soundsOnlyStartingAgain = soundsOnlyStartingAgain,
     )
 
     @Test
@@ -178,6 +183,24 @@ class PhasePresentationTest {
             assertTrue("Waiting for Wi" in CellularDownloadTexts.titleWithBuiltIn)
             assertTrue("built-in recognition" in CellularDownloadTexts.builtInButton)
             assertTrue("mobile data" in CellularDownloadTexts.downloadButtonWithBuiltIn)
+        }
+    }
+
+    @Test
+    fun `captions from the small starter model say so, not the built-in recognition`() {
+        Localization.withLanguage(UILanguage.English) {
+            fun covering(gettingReady: Boolean) = present(
+                PipelinePhase.Listening,
+                TranscriptionEngineKind.WhisperKit,
+                coveringForCloud = true,
+                coveredEngine = TranscriptionEngineKind.WhisperKit,
+                coverReason = EngineUnavailability.Kind.WaitingForWiFi,
+                modelGettingReady = gettingReady,
+                coveredByStarterModel = true,
+            )
+            assertEquals("With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause", covering(false).detail)
+            assertEquals("With a small starter model while the model you chose gets ready · Tap to pause", covering(true).detail)
+            assertEquals(Action.Pause, covering(true).action)
         }
     }
 
@@ -438,6 +461,29 @@ class PhasePresentationTest {
     }
 
     @Test
+    fun `a saved code that would not open is named on the screen and in the cover line, with no talk of the computer or pairing again`() {
+        val why = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, HomeServer.CODE_NOT_OPENED)
+        Localization.withLanguage(UILanguage.English) {
+            val shown = present(failure(why), TranscriptionEngineKind.HomeServer)
+            assertEquals("The phone couldn’t open its saved pairing code", shown.title)
+            assertEquals("If this keeps happening, restart the phone · Tap to try again", shown.detail)
+            assertEquals(Action.Retry, shown.action)
+            val covering = present(
+                PipelinePhase.Listening, TranscriptionEngineKind.WhisperKit,
+                coveringForCloud = true, coveredEngine = TranscriptionEngineKind.HomeServer,
+                coverReason = EngineUnavailability.Kind.HomeServerUnreachable, coverDetail = why.detail,
+            )
+            assertEquals("The phone couldn’t open its saved pairing code · Tap to pause", covering.detail)
+            val backup = present(failure(why), TranscriptionEngineKind.HomeServer, offerBackup = true)
+            assertEquals(Action.OpenBackupSettings, backup.action)
+            assertEquals("If this keeps happening, restart the phone · Tap to add a backup on the phone", backup.detail)
+            val retrying = present(failure(why), TranscriptionEngineKind.HomeServer, scheduledRetry = ScheduledRetry(0.0, 1), offerBackup = true)
+            assertEquals(Action.OpenBackupSettings, retrying.action)
+            assertEquals("If this keeps happening, restart the phone · Trying again on its own · Tap to add a backup on the phone", retrying.detail)
+        }
+    }
+
+    @Test
     fun `a computer that answered wrongly is named on the screen and in the cover line, and still retried`() {
         val why = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, HomeServer.ANSWERED_WRONGLY_PREFIX + "server said bad_request hello expected")
         val shown = present(failure(why), TranscriptionEngineKind.HomeServer)
@@ -523,6 +569,8 @@ class PhasePresentationTest {
         val speaking = present(PipelinePhase.Paused, TranscriptionEngineKind.WhisperKit, pausedForSpeech = true)
         assertEquals("הטלפון מדבר", speaking.title)
         assertEquals(Action.StopSpeaking, speaking.action)
+        assertEquals("הכתוביות ימשיכו לבד כשהטלפון יסיים לדבר", speaking.stateDetail)
+        assertTrue(speaking.detail?.contains("הקישו כדי לעצור אותו") == true)
         val byHand = present(PipelinePhase.Paused, TranscriptionEngineKind.WhisperKit)
         assertEquals("מושהה", byHand.title)
         assertEquals("הקישו כדי להמשיך", byHand.detail)
@@ -716,10 +764,10 @@ class PhasePresentationTest {
     }
 
     @Test
-    fun `a call over sounds-only says sound alerts are paused and offers no tap`() = Localization.withLanguage(UILanguage.English) {
+    fun `a call or another app over sounds-only says sound alerts are paused and offers no tap`() = Localization.withLanguage(UILanguage.English) {
         val call = present(PipelinePhase.Paused, null, interruptedBySystem = true, soundsOnly = true)
-        assertEquals("Sound alerts paused for a call", call.title)
-        assertEquals("They’ll continue on their own when the call ends", call.detail)
+        assertEquals("Sound alerts paused for a call or another app", call.title)
+        assertEquals("They’ll continue on their own once the microphone is free", call.detail)
         assertEquals(Action.None, call.action)
     }
 
@@ -853,6 +901,45 @@ class PhasePresentationTest {
     fun soundAlertsPausedChangesNothingOutsideARecordingPause() {
         Localization.withLanguage(UILanguage.English) {
             assertEquals("Paused", present(PipelinePhase.Paused, TranscriptionEngineKind.WhisperKit, soundAlertsPaused = true).title)
+        }
+    }
+
+    /**
+     * The night notification shows this title: someone asleep trusts it for
+     * a smoke alarm, so it says "listening" only while something listens.
+     */
+    @Test
+    fun `sounds-only never says it listens while nothing does`() = Localization.withLanguage(UILanguage.English) {
+        for (phase in listOf(PipelinePhase.Idle, PipelinePhase.Paused)) {
+            val action = if (phase == PipelinePhase.Idle) Action.Start else Action.Resume
+            val reopening = present(phase, null, soundsOnly = true, soundsOnlyStartingAgain = true)
+            assertEquals("Sound alerts are starting again", reopening.title)
+            assertEquals(PhaseTint.Attention, reopening.tint)
+            assertEquals(action, reopening.action)
+            val deaf = present(phase, null, soundsOnly = true, soundAlertsNotWorking = true)
+            assertEquals("Sound alerts aren’t working", deaf.title)
+            assertEquals(PhaseTint.Attention, deaf.tint)
+            assertEquals(action, deaf.action)
+        }
+    }
+
+    @Test
+    fun `a call, a recording and the phone talking keep their own words while sounds alone are not heard`() = Localization.withLanguage(UILanguage.English) {
+        fun shown(interrupted: Boolean = false, recording: Boolean = false, speech: Boolean = false) = present(
+            PipelinePhase.Paused, null, interruptedBySystem = interrupted, pausedForSpeech = speech, pausedForRecording = recording,
+            soundsOnly = true, soundAlertsNotWorking = true, soundsOnlyStartingAgain = true,
+        ).title
+        assertEquals("Sound alerts paused for a call or another app", shown(interrupted = true))
+        assertEquals("Captions are paused while a recording is turned into text", shown(recording = true))
+        assertEquals("The phone is talking", shown(speech = true))
+    }
+
+    @Test
+    fun `trouble with sound alerts does not change what running or stopped captions say`() = Localization.withLanguage(UILanguage.English) {
+        for (phase in listOf(PipelinePhase.Listening, PipelinePhase.Paused, PipelinePhase.Idle)) {
+            val usual = present(phase, TranscriptionEngineKind.WhisperKit)
+            val troubled = present(phase, TranscriptionEngineKind.WhisperKit, soundAlertsNotWorking = true, soundsOnlyStartingAgain = true)
+            assertEquals(listOf(usual.title, usual.detail, usual.tint, usual.action), listOf(troubled.title, troubled.detail, troubled.tint, troubled.action))
         }
     }
 }

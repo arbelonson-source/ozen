@@ -72,10 +72,58 @@ public enum HebrewText {
     /// `separatingJoiners` to turn into a space rather than silently
     /// vanishing and fusing the two halves together.
     public static func stripNiqqud(_ text: String) -> String {
-        let withoutNiqqud = text.unicodeScalars.filter { scalar in
+        let withoutNiqqud = splittingPresentationForms(text).unicodeScalars.filter { scalar in
             !((0x0591...0x05C7).contains(scalar.value) && scalar.properties.generalCategory == .nonspacingMark)
         }
         return String(String.UnicodeScalarView(withoutNiqqud))
+    }
+
+    /// A letter with its points written as one presentation-form character
+    /// (a shin with its dot, a dalet with a dagesh, as a PDF or a word
+    /// processor pastes them) becomes the letter and its points again, so
+    /// `stripNiqqud` can take the points off.
+    static func splittingPresentationForms(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { (0xFB1D...0xFB4E).contains($0.value) }) else { return text }
+        var split = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if (0xFB1D...0xFB4E).contains(scalar.value) {
+                split.append(contentsOf: String(scalar).decomposedStringWithCanonicalMapping.unicodeScalars)
+            } else {
+                split.append(scalar)
+            }
+        }
+        return String(split)
+    }
+
+    static let ordinaryToFinalLetter: [Unicode.Scalar: Unicode.Scalar] = ["כ": "ך", "מ": "ם", "נ": "ן", "פ": "ף", "צ": "ץ"]
+    static let finalToOrdinaryLetter: [Unicode.Scalar: Unicode.Scalar] = ["ך": "כ", "ם": "מ", "ן": "נ", "ף": "פ", "ץ": "צ"]
+
+    static func isHebrewLetter(_ scalar: Unicode.Scalar) -> Bool { (0x05D0...0x05EA).contains(scalar.value) }
+
+    static func hasFinalLetterCandidate(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x05DA...0x05E6).contains($0.value) }
+    }
+
+    /// Each Hebrew word with its letters in the form the spelling rule gives:
+    /// the final kaf, mem, nun, pe and tsadi only at the end of a word, the
+    /// ordinary ones everywhere else. A name typed with an ordinary letter at
+    /// its end, or a caption that writes one, is then the same string as the
+    /// proper spelling, while a longer word ("Dani" for "Dan") stays another
+    /// word. A letter standing alone is left as it is.
+    static func restoringFinalLetters(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { (0x05DA...0x05E6).contains($0.value) }) else { return text }
+        let scalars = Array(text.unicodeScalars)
+        var restored = String.UnicodeScalarView()
+        for (index, scalar) in scalars.enumerated() {
+            let ordinary = finalToOrdinaryLetter[scalar] ?? scalar
+            guard index > 0, isHebrewLetter(scalars[index - 1]), let final = ordinaryToFinalLetter[ordinary] else {
+                restored.append(scalar)
+                continue
+            }
+            let continues = index + 1 < scalars.count && isHebrewLetter(scalars[index + 1])
+            restored.append(continues ? ordinary : final)
+        }
+        return String(restored)
     }
 
     /// Invisible marks that only steer which way text runs: the
@@ -119,6 +167,12 @@ public enum HebrewText {
     /// "احمد" or "Алена", and the captions spell "José", "أحمد" and
     /// "Алёна", so the alert stayed silent all conversation.
     public static func normalize(_ text: String) -> String {
+        restoringFinalLetters(typedSpelling(text))
+    }
+
+    /// `normalize` as the word was typed: the same folding, but each letter
+    /// keeps the form it was written in, so "ומ" is still a vav and a mem.
+    static func typedSpelling(_ text: String) -> String {
         foldingAccents(normalizeKeepingAccents(text))
     }
 
@@ -163,14 +217,14 @@ public enum HebrewText {
     }
 
     /// The letters a name is spelled two ways in, written as one: the Arabic
-    /// alefs with hamza or madda as a plain alef, a hamza on waw or ya as the
+    /// alefs with hamza, madda or wasla as a plain alef, a hamza on waw or ya as the
     /// plain letter, the Turkish dotless i as i, the Greek final sigma as the plain sigma,
     /// `mergingEndings` also the
     /// alef maqsura as ya and ta marbuta as ha. Shared by alert words and
     /// word fixes, as on Android.
     static func foldedLetter(_ scalar: Unicode.Scalar, mergingEndings: Bool) -> Unicode.Scalar {
         switch scalar {
-        case "أ", "إ", "آ": return "ا"
+        case "أ", "إ", "آ", "ٱ": return "ا"
         case "ؤ": return "و"
         case "ئ": return "ي"
         case "ı": return "i"
@@ -321,11 +375,25 @@ public enum HebrewText {
     /// left unmatched.
     public static func stripAttachedPrefix(from word: String, leaving stem: String) -> Bool {
         if word == stem { return true }
-        if everydayWordsNotNames[stem]?.contains(word) == true { return false }
+        let everyday = everydayWordsNotNames[stem]
+        if everyday?.contains(word) == true { return false }
         for prefix in attachedPrefixes where word == prefix + stem {
-            return true
+            guard let everyday else { return true }
+            return !(1..<prefix.count).contains { everyday.contains(String(word.dropFirst($0))) }
         }
         return hasArabicPrefix(word, leaving: stem) || hasAmharicPrefix(word, leaving: stem)
+    }
+
+    // "To Gabi", "from Dina" and "in giving" also spell common words.
+    // Require the rest of the saved phrase. Other forms can be different
+    // names even with the same surname, such as Sagi and Guy.
+    static func startsSavedPhrase(_ word: String, stem: String, wordCount: Int) -> Bool {
+        guard wordCount > 1, word.count == stem.count + 1, word.hasSuffix(stem) else { return false }
+        switch word {
+        case "\u{05DC}\u{05D2}\u{05D1}\u{05D9}", "\u{05DE}\u{05D3}\u{05D9}\u{05E0}\u{05D4}",
+             "\u{05D1}\u{05DE}\u{05EA}\u{05DF}": return true
+        default: return false
+        }
     }
 
     /// Amharic glues "to", "in", "from" and "of" onto the next word the same
@@ -398,25 +466,25 @@ public enum HebrewText {
         "טל": ["בטל"],
         "חן": ["לחן"],
         "גל": ["הגל"],
-        "ים": ["הים", "לים", "בים"],
+        "\u{05D9}\u{05DD}": ["\u{05D4}\u{05D9}\u{05DD}", "\u{05DC}\u{05D9}\u{05DD}", "\u{05D1}\u{05D9}\u{05DD}", "\u{05DE}\u{05D9}\u{05DD}", "\u{05D5}\u{05DE}\u{05D9}\u{05DD}", "\u{05E9}\u{05DE}\u{05D9}\u{05DD}", "\u{05E9}\u{05D9}\u{05DD}", "\u{05D5}\u{05E9}\u{05D9}\u{05DD}"],
         "גיל": ["בגיל", "הגיל", "לגיל"],
         // Common names of her generation, and the words they hide in:
         // a job, kosher and the minister; a camp; the uncle; Sharon.
         "שרה": ["משרה", "ומשרה", "כשרה", "השרה", "והשרה", "שהשרה"],
         "חנה": ["מחנה", "ומחנה"],
         "דוד": ["הדוד", "והדוד", "שהדוד", "כשהדוד"],
-        "רון": ["שרון", "ושרון"],
+        "\u{05E8}\u{05D5}\u{05DF}": ["\u{05E9}\u{05E8}\u{05D5}\u{05DF}", "\u{05D5}\u{05E9}\u{05E8}\u{05D5}\u{05DF}", "\u{05DB}\u{05E9}\u{05E8}\u{05D5}\u{05DF}", "\u{05D5}\u{05DB}\u{05E9}\u{05E8}\u{05D5}\u{05DF}"],
         // Found in real speech the home computer wrote: "pains of" (as in
         // headaches), "full", "buildings of"; and a name never takes "the".
         "אבי": ["כאבי", "וכאבי"],
         "לאה": ["מלאה", "ומלאה", "שמלאה", "הלאה", "והלאה"],
         "בר": ["כבר", "וכבר", "שבר", "ושבר", "הבר"],
-        "אלה": ["כאלה", "וכאלה", "האלה", "והאלה"],
-        "שי": ["ששי", "וששי"],
+        "\u{05D0}\u{05DC}\u{05D4}": ["\u{05DB}\u{05D0}\u{05DC}\u{05D4}", "\u{05D5}\u{05DB}\u{05D0}\u{05DC}\u{05D4}", "\u{05D4}\u{05D0}\u{05DC}\u{05D4}", "\u{05D5}\u{05D4}\u{05D0}\u{05DC}\u{05D4}", "\u{05E9}\u{05D0}\u{05DC}\u{05D4}", "\u{05D5}\u{05E9}\u{05D0}\u{05DC}\u{05D4}"],
+        "\u{05E9}\u{05D9}": ["\u{05E9}\u{05E9}\u{05D9}", "\u{05D5}\u{05E9}\u{05E9}\u{05D9}", "\u{05DE}\u{05E9}\u{05D9}", "\u{05D5}\u{05DE}\u{05E9}\u{05D9}"],
         "נתן": ["שנתן", "כשנתן", "ושנתן"],
         "בני": ["מבני", "ומבני"],
         "מרים": ["המרים", "והמרים", "שהמרים"],
-        "אור": ["האור", "באור", "לאור"],
+        "\u{05D0}\u{05D5}\u{05E8}": ["\u{05D4}\u{05D0}\u{05D5}\u{05E8}", "\u{05D1}\u{05D0}\u{05D5}\u{05E8}", "\u{05DC}\u{05D0}\u{05D5}\u{05E8}", "\u{05DE}\u{05D0}\u{05D5}\u{05E8}"],
         "שיר": ["השיר", "לשיר", "בשיר"],
         "אביב": ["באביב", "האביב"],
         "אדם": ["האדם", "והאדם", "לאדם", "באדם"],
@@ -426,16 +494,102 @@ public enum HebrewText {
         // A doctor's abbreviated title ("ד״ר") after the article spells the
         // name Hadar, which is said far more often than "the Dr.".
         "דר": ["הדר", "והדר", "שהדר", "להדר", "בהדר", "מהדר", "כשהדר", "וכשהדר", "ושהדר", "שמהדר"],
+        // Common names and the everyday words they hide in, from a list of
+        // names crossed with how often each word is used: "about" and
+        // "when" (Gabi, Asher), "state" (Dina), "my husband" (Ali),
+        // "sixth" (Yishai), "orange" (Tom). Words the reader may well mean
+        // by the name ("to Yaron") stay out.
+        "\u{05D2}\u{05D1}\u{05D9}": ["\u{05DC}\u{05D2}\u{05D1}\u{05D9}", "\u{05D5}\u{05DC}\u{05D2}\u{05D1}\u{05D9}", "\u{05E9}\u{05DC}\u{05D2}\u{05D1}\u{05D9}"],
+        "\u{05D3}\u{05D9}\u{05E0}\u{05D4}": ["\u{05DE}\u{05D3}\u{05D9}\u{05E0}\u{05D4}", "\u{05D5}\u{05DE}\u{05D3}\u{05D9}\u{05E0}\u{05D4}", "\u{05E9}\u{05DE}\u{05D3}\u{05D9}\u{05E0}\u{05D4}"],
+        "\u{05D0}\u{05E9}\u{05E8}": ["\u{05DB}\u{05D0}\u{05E9}\u{05E8}", "\u{05D5}\u{05DB}\u{05D0}\u{05E9}\u{05E8}", "\u{05DE}\u{05D0}\u{05E9}\u{05E8}", "\u{05D5}\u{05DE}\u{05D0}\u{05E9}\u{05E8}", "\u{05E9}\u{05DE}\u{05D0}\u{05E9}\u{05E8}", "\u{05D1}\u{05D0}\u{05E9}\u{05E8}", "\u{05D5}\u{05D1}\u{05D0}\u{05E9}\u{05E8}"],
+        "\u{05D7}\u{05D9}\u{05D9}\u{05DD}": ["\u{05D4}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05D5}\u{05D4}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05E9}\u{05D4}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05DB}\u{05E9}\u{05D4}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05D1}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05D5}\u{05D1}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05E9}\u{05D1}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05DC}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05D5}\u{05DC}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05DE}\u{05D4}\u{05D7}\u{05D9}\u{05D9}\u{05DD}"],
+        "\u{05DE}\u{05D9}\u{05DB}\u{05D4}": ["\u{05E9}\u{05DE}\u{05D9}\u{05DB}\u{05D4}", "\u{05D5}\u{05E9}\u{05DE}\u{05D9}\u{05DB}\u{05D4}"],
+        "\u{05D2}\u{05D3}\u{05D9}": ["\u{05D1}\u{05D2}\u{05D3}\u{05D9}", "\u{05D5}\u{05D1}\u{05D2}\u{05D3}\u{05D9}", "\u{05E9}\u{05D1}\u{05D2}\u{05D3}\u{05D9}"],
+        "\u{05E2}\u{05D3}\u{05D4}": ["\u{05D5}\u{05E2}\u{05D3}\u{05D4}", "\u{05D4}\u{05E2}\u{05D3}\u{05D4}", "\u{05D5}\u{05D4}\u{05E2}\u{05D3}\u{05D4}"],
+        "\u{05E6}\u{05D1}\u{05D9}": ["\u{05DE}\u{05E6}\u{05D1}\u{05D9}", "\u{05D5}\u{05DE}\u{05E6}\u{05D1}\u{05D9}"],
+        "\u{05E9}\u{05DE}\u{05D7}\u{05D4}": ["\u{05D1}\u{05E9}\u{05DE}\u{05D7}\u{05D4}", "\u{05D5}\u{05D1}\u{05E9}\u{05DE}\u{05D7}\u{05D4}", "\u{05D4}\u{05E9}\u{05DE}\u{05D7}\u{05D4}", "\u{05D5}\u{05D4}\u{05E9}\u{05DE}\u{05D7}\u{05D4}"],
+        "\u{05D5}\u{05E8}\u{05D3}": ["\u{05D4}\u{05D5}\u{05E8}\u{05D3}", "\u{05D5}\u{05D4}\u{05D5}\u{05E8}\u{05D3}", "\u{05DE}\u{05D5}\u{05E8}\u{05D3}", "\u{05E9}\u{05D5}\u{05E8}\u{05D3}"],
+        "\u{05E8}\u{05D6}": ["\u{05D1}\u{05E8}\u{05D6}", "\u{05D5}\u{05D1}\u{05E8}\u{05D6}"],
+        "\u{05DE}\u{05D5}\u{05E8}": ["\u{05E9}\u{05DE}\u{05D5}\u{05E8}", "\u{05D5}\u{05E9}\u{05DE}\u{05D5}\u{05E8}"],
+        "\u{05EA}\u{05D5}\u{05DD}": ["\u{05D1}\u{05EA}\u{05D5}\u{05DD}", "\u{05D5}\u{05D1}\u{05EA}\u{05D5}\u{05DD}", "\u{05DB}\u{05EA}\u{05D5}\u{05DD}", "\u{05D5}\u{05DB}\u{05EA}\u{05D5}\u{05DD}"],
+        "\u{05E8}\u{05D5}\u{05E0}\u{05D9}": ["\u{05DB}\u{05E8}\u{05D5}\u{05E0}\u{05D9}", "\u{05D5}\u{05DB}\u{05E8}\u{05D5}\u{05E0}\u{05D9}"],
+        "\u{05E8}\u{05D5}\u{05E0}\u{05D9}\u{05EA}": ["\u{05DB}\u{05E8}\u{05D5}\u{05E0}\u{05D9}\u{05EA}", "\u{05D5}\u{05DB}\u{05E8}\u{05D5}\u{05E0}\u{05D9}\u{05EA}"],
+        "\u{05E8}\u{05D9}\u{05E0}\u{05D4}": ["\u{05DE}\u{05E8}\u{05D9}\u{05E0}\u{05D4}", "\u{05D5}\u{05DE}\u{05E8}\u{05D9}\u{05E0}\u{05D4}"],
+        "\u{05E8}\u{05D5}\u{05EA}": ["\u{05E9}\u{05E8}\u{05D5}\u{05EA}", "\u{05D5}\u{05E9}\u{05E8}\u{05D5}\u{05EA}", "\u{05DB}\u{05E9}\u{05E8}\u{05D5}\u{05EA}", "\u{05D5}\u{05DB}\u{05E9}\u{05E8}\u{05D5}\u{05EA}"],
+        "\u{05E8}\u{05D5}\u{05EA}\u{05D9}": ["\u{05E9}\u{05E8}\u{05D5}\u{05EA}\u{05D9}", "\u{05D5}\u{05E9}\u{05E8}\u{05D5}\u{05EA}\u{05D9}"],
+        "\u{05E0}\u{05E2}\u{05D4}": ["\u{05D4}\u{05E0}\u{05E2}\u{05D4}", "\u{05DE}\u{05E0}\u{05E2}\u{05D4}"],
+        "\u{05DC}\u{05D9}\u{05D0}\u{05EA}": ["\u{05DE}\u{05DC}\u{05D9}\u{05D0}\u{05EA}"],
+        "\u{05D0}\u{05E4}\u{05E8}\u{05EA}": ["\u{05DE}\u{05D0}\u{05E4}\u{05E8}\u{05EA}"],
+        "\u{05D2}\u{05D9}\u{05D0}": ["\u{05E9}\u{05D2}\u{05D9}\u{05D0}", "\u{05D5}\u{05E9}\u{05D2}\u{05D9}\u{05D0}", "\u{05D4}\u{05D2}\u{05D9}\u{05D0}"],
+        "\u{05D2}\u{05D9}\u{05DC}\u{05D4}": ["\u{05DE}\u{05D2}\u{05D9}\u{05DC}\u{05D4}", "\u{05D5}\u{05DE}\u{05D2}\u{05D9}\u{05DC}\u{05D4}"],
+        "\u{05D3}\u{05DC}\u{05D9}\u{05D4}": ["\u{05DE}\u{05D3}\u{05DC}\u{05D9}\u{05D4}", "\u{05D5}\u{05DE}\u{05D3}\u{05DC}\u{05D9}\u{05D4}"],
+        "\u{05D7}\u{05D9}\u{05D4}": ["\u{05E9}\u{05D7}\u{05D9}\u{05D4}", "\u{05D5}\u{05E9}\u{05D7}\u{05D9}\u{05D4}", "\u{05D4}\u{05D7}\u{05D9}\u{05D4}", "\u{05D5}\u{05D4}\u{05D7}\u{05D9}\u{05D4}"],
+        "\u{05D8}\u{05D5}\u{05D1}\u{05D4}": ["\u{05D4}\u{05D8}\u{05D5}\u{05D1}\u{05D4}", "\u{05D5}\u{05D4}\u{05D8}\u{05D5}\u{05D1}\u{05D4}", "\u{05DC}\u{05D8}\u{05D5}\u{05D1}\u{05D4}", "\u{05D5}\u{05DC}\u{05D8}\u{05D5}\u{05D1}\u{05D4}"],
+        "\u{05D9}\u{05D4}\u{05D5}\u{05D3}\u{05D9}\u{05EA}": ["\u{05D4}\u{05D9}\u{05D4}\u{05D5}\u{05D3}\u{05D9}\u{05EA}", "\u{05D5}\u{05D4}\u{05D9}\u{05D4}\u{05D5}\u{05D3}\u{05D9}\u{05EA}"],
+        "\u{05D9}\u{05E4}\u{05D4}": ["\u{05D4}\u{05D9}\u{05E4}\u{05D4}", "\u{05D5}\u{05D4}\u{05D9}\u{05E4}\u{05D4}"],
+        "\u{05D9}\u{05E8}\u{05D3}\u{05DF}": ["\u{05D4}\u{05D9}\u{05E8}\u{05D3}\u{05DF}", "\u{05D5}\u{05D4}\u{05D9}\u{05E8}\u{05D3}\u{05DF}"],
+        "\u{05D9}\u{05E9}\u{05D9}": ["\u{05E9}\u{05D9}\u{05E9}\u{05D9}", "\u{05D5}\u{05E9}\u{05D9}\u{05E9}\u{05D9}", "\u{05E9}\u{05DC}\u{05D9}\u{05E9}\u{05D9}"],
+        "\u{05DE}\u{05EA}\u{05DF}": ["\u{05D1}\u{05DE}\u{05EA}\u{05DF}"],
+        "\u{05E0}\u{05EA}\u{05D9}": ["\u{05E9}\u{05E0}\u{05EA}\u{05D9}", "\u{05D5}\u{05E9}\u{05E0}\u{05EA}\u{05D9}"],
+        "\u{05E1}\u{05EA}\u{05D9}\u{05D5}": ["\u{05D4}\u{05E1}\u{05EA}\u{05D9}\u{05D5}", "\u{05D5}\u{05D4}\u{05E1}\u{05EA}\u{05D9}\u{05D5}", "\u{05D1}\u{05E1}\u{05EA}\u{05D9}\u{05D5}"],
+        "\u{05E2}\u{05D5}\u{05DE}\u{05E8}": ["\u{05D4}\u{05E2}\u{05D5}\u{05DE}\u{05E8}", "\u{05D1}\u{05E2}\u{05D5}\u{05DE}\u{05E8}"],
+        "\u{05E4}\u{05E8}\u{05D9}": ["\u{05DB}\u{05E4}\u{05E8}\u{05D9}", "\u{05D5}\u{05DB}\u{05E4}\u{05E8}\u{05D9}"],
+        "\u{05E6}\u{05D9}\u{05D5}\u{05DF}": ["\u{05DC}\u{05E6}\u{05D9}\u{05D5}\u{05DF}", "\u{05D4}\u{05E6}\u{05D9}\u{05D5}\u{05DF}", "\u{05D5}\u{05D4}\u{05E6}\u{05D9}\u{05D5}\u{05DF}"],
+        "\u{05E6}\u{05D9}\u{05DC}\u{05D4}": ["\u{05D4}\u{05E6}\u{05D9}\u{05DC}\u{05D4}", "\u{05D5}\u{05D4}\u{05E6}\u{05D9}\u{05DC}\u{05D4}", "\u{05DE}\u{05E6}\u{05D9}\u{05DC}\u{05D4}"],
+        "\u{05E7}\u{05E8}\u{05DF}": ["\u{05E9}\u{05E7}\u{05E8}\u{05DF}", "\u{05D5}\u{05E9}\u{05E7}\u{05E8}\u{05DF}", "\u{05D4}\u{05E7}\u{05E8}\u{05DF}", "\u{05D5}\u{05D4}\u{05E7}\u{05E8}\u{05DF}"],
+        "\u{05E8}\u{05DF}": ["\u{05DE}\u{05E8}\u{05DF}", "\u{05E9}\u{05DE}\u{05E8}\u{05DF}"],
+        "\u{05E8}\u{05DD}": ["\u{05DB}\u{05E8}\u{05DD}", "\u{05D5}\u{05DB}\u{05E8}\u{05DD}", "\u{05D1}\u{05E8}\u{05DD}"],
+        "\u{05E8}\u{05E4}\u{05D9}": ["\u{05DE}\u{05E8}\u{05E4}\u{05D9}"],
+        "\u{05E8}\u{05E2}\u{05E0}\u{05DF}": ["\u{05DC}\u{05E8}\u{05E2}\u{05E0}\u{05DF}", "\u{05DE}\u{05E8}\u{05E2}\u{05E0}\u{05DF}", "\u{05D5}\u{05DE}\u{05E8}\u{05E2}\u{05E0}\u{05DF}"],
+        "\u{05E9}\u{05E8}\u{05D5}\u{05DF}": ["\u{05D4}\u{05E9}\u{05E8}\u{05D5}\u{05DF}", "\u{05DB}\u{05E9}\u{05E8}\u{05D5}\u{05DF}", "\u{05D5}\u{05DB}\u{05E9}\u{05E8}\u{05D5}\u{05DF}"],
+        "\u{05EA}\u{05DE}\u{05D9}": ["\u{05DB}\u{05EA}\u{05DE}\u{05D9}", "\u{05D5}\u{05DB}\u{05EA}\u{05DE}\u{05D9}"],
+        "\u{05D1}\u{05E8}\u{05DB}\u{05D4}": ["\u{05D4}\u{05D1}\u{05E8}\u{05DB}\u{05D4}", "\u{05D5}\u{05D4}\u{05D1}\u{05E8}\u{05DB}\u{05D4}", "\u{05D1}\u{05D1}\u{05E8}\u{05DB}\u{05D4}", "\u{05D5}\u{05D1}\u{05D1}\u{05E8}\u{05DB}\u{05D4}"],
+        "\u{05DC}\u{05D9}\u{05DC}\u{05D9}": ["\u{05E9}\u{05DC}\u{05D9}\u{05DC}\u{05D9}", "\u{05D5}\u{05E9}\u{05DC}\u{05D9}\u{05DC}\u{05D9}"],
+        "\u{05DC}\u{05D9}\u{05D4}": ["\u{05DB}\u{05DC}\u{05D9}\u{05D4}", "\u{05D5}\u{05DB}\u{05DC}\u{05D9}\u{05D4}"],
+        "\u{05DE}\u{05D0}\u{05D9}": ["\u{05D1}\u{05DE}\u{05D0}\u{05D9}", "\u{05D5}\u{05D1}\u{05DE}\u{05D0}\u{05D9}", "\u{05E9}\u{05DE}\u{05D0}\u{05D9}", "\u{05D5}\u{05E9}\u{05DE}\u{05D0}\u{05D9}"],
+        "\u{05E0}\u{05D5}\u{05D9}\u{05D4}": ["\u{05D1}\u{05E0}\u{05D5}\u{05D9}\u{05D4}", "\u{05D5}\u{05D1}\u{05E0}\u{05D5}\u{05D9}\u{05D4}", "\u{05E9}\u{05E0}\u{05D5}\u{05D9}\u{05D4}"],
+        "\u{05E0}\u{05D5}\u{05D9}": ["\u{05D1}\u{05E0}\u{05D5}\u{05D9}", "\u{05D5}\u{05D1}\u{05E0}\u{05D5}\u{05D9}", "\u{05DE}\u{05E0}\u{05D5}\u{05D9}", "\u{05D5}\u{05DE}\u{05E0}\u{05D5}\u{05D9}", "\u{05E9}\u{05E0}\u{05D5}\u{05D9}"],
+        "\u{05E0}\u{05D5}\u{05E8}\u{05D4}": ["\u{05DE}\u{05E0}\u{05D5}\u{05E8}\u{05D4}", "\u{05D5}\u{05DE}\u{05E0}\u{05D5}\u{05E8}\u{05D4}"],
+        "\u{05E2}\u{05D5}\u{05D6}": ["\u{05DE}\u{05E2}\u{05D5}\u{05D6}"],
+        "\u{05E2}\u{05D9}\u{05D3}\u{05D5}": ["\u{05D4}\u{05E2}\u{05D9}\u{05D3}\u{05D5}", "\u{05D5}\u{05D4}\u{05E2}\u{05D9}\u{05D3}\u{05D5}"],
+        "\u{05E2}\u{05D9}\u{05D3}\u{05DF}": ["\u{05D4}\u{05E2}\u{05D9}\u{05D3}\u{05DF}", "\u{05D1}\u{05E2}\u{05D9}\u{05D3}\u{05DF}"],
+        "\u{05E6}\u{05D5}\u{05E8}": ["\u{05DE}\u{05E6}\u{05D5}\u{05E8}", "\u{05D5}\u{05DE}\u{05E6}\u{05D5}\u{05E8}"],
+        "\u{05E7}\u{05D9}\u{05DD}": ["\u{05D4}\u{05E7}\u{05D9}\u{05DD}", "\u{05D5}\u{05D4}\u{05E7}\u{05D9}\u{05DD}", "\u{05E9}\u{05D4}\u{05E7}\u{05D9}\u{05DD}", "\u{05DC}\u{05D4}\u{05E7}\u{05D9}\u{05DD}", "\u{05DE}\u{05E7}\u{05D9}\u{05DD}", "\u{05D5}\u{05DE}\u{05E7}\u{05D9}\u{05DD}", "\u{05E9}\u{05E7}\u{05D9}\u{05DD}"],
+        "\u{05DE}\u{05DC}\u{05DB}\u{05D4}": ["\u{05DE}\u{05DE}\u{05DC}\u{05DB}\u{05D4}", "\u{05D5}\u{05DE}\u{05DE}\u{05DC}\u{05DB}\u{05D4}", "\u{05D4}\u{05DE}\u{05DC}\u{05DB}\u{05D4}", "\u{05D5}\u{05D4}\u{05DE}\u{05DC}\u{05DB}\u{05D4}"],
+        "\u{05D0}\u{05D5}\u{05E8}\u{05D4}": ["\u{05D5}\u{05DC}\u{05DB}\u{05D0}\u{05D5}\u{05E8}\u{05D4}"],
+        "\u{05D0}\u{05DE}\u{05D9}\u{05EA}\u{05D9}": ["\u{05D4}\u{05D0}\u{05DE}\u{05D9}\u{05EA}\u{05D9}", "\u{05D5}\u{05D4}\u{05D0}\u{05DE}\u{05D9}\u{05EA}\u{05D9}"],
+        "\u{05D1}\u{05DC}\u{05D4}": ["\u{05DE}\u{05D1}\u{05DC}\u{05D4}", "\u{05D5}\u{05DE}\u{05D1}\u{05DC}\u{05D4}"],
+        "\u{05D3}\u{05D5}\u{05E8}": ["\u{05DB}\u{05D3}\u{05D5}\u{05E8}", "\u{05D5}\u{05DB}\u{05D3}\u{05D5}\u{05E8}", "\u{05D4}\u{05D3}\u{05D5}\u{05E8}", "\u{05D5}\u{05D4}\u{05D3}\u{05D5}\u{05E8}"],
+        "\u{05D3}\u{05D5}\u{05E8}\u{05D9}": ["\u{05DB}\u{05D3}\u{05D5}\u{05E8}\u{05D9}", "\u{05D5}\u{05DB}\u{05D3}\u{05D5}\u{05E8}\u{05D9}"],
+        "\u{05D4}\u{05D2}\u{05E8}": ["\u{05DE}\u{05D4}\u{05D2}\u{05E8}", "\u{05D5}\u{05DE}\u{05D4}\u{05D2}\u{05E8}"],
+        "\u{05D4}\u{05DC}\u{05DF}": ["\u{05DC}\u{05D4}\u{05DC}\u{05DF}", "\u{05D5}\u{05DC}\u{05D4}\u{05DC}\u{05DF}", "\u{05E9}\u{05DC}\u{05D4}\u{05DC}\u{05DF}"],
+        "\u{05D5}\u{05E8}\u{05D3}\u{05D4}": ["\u{05D4}\u{05D5}\u{05E8}\u{05D3}\u{05D4}", "\u{05D5}\u{05D4}\u{05D5}\u{05E8}\u{05D3}\u{05D4}", "\u{05DC}\u{05D4}\u{05D5}\u{05E8}\u{05D3}\u{05D4}"],
+        "\u{05D9}\u{05E2}\u{05E8}\u{05D4}": ["\u{05E9}\u{05D9}\u{05E2}\u{05E8}\u{05D4}", "\u{05D5}\u{05E9}\u{05D9}\u{05E2}\u{05E8}\u{05D4}"],
+        "\u{05DC}\u{05D1}": ["\u{05DB}\u{05DC}\u{05D1}", "\u{05D5}\u{05DB}\u{05DC}\u{05D1}", "\u{05E9}\u{05DC}\u{05D1}", "\u{05D5}\u{05E9}\u{05DC}\u{05D1}"],
+        "\u{05E1}\u{05D5}\u{05E4}\u{05D9}": ["\u{05D4}\u{05E1}\u{05D5}\u{05E4}\u{05D9}", "\u{05D5}\u{05D4}\u{05E1}\u{05D5}\u{05E4}\u{05D9}", "\u{05D1}\u{05E1}\u{05D5}\u{05E4}\u{05D9}"],
+        "\u{05E9}\u{05D0}\u{05D5}\u{05DC}": ["\u{05DC}\u{05E9}\u{05D0}\u{05D5}\u{05DC}", "\u{05D5}\u{05DC}\u{05E9}\u{05D0}\u{05D5}\u{05DC}"],
+        "\u{05E9}\u{05D5}\u{05DF}": ["\u{05DC}\u{05E9}\u{05D5}\u{05DF}", "\u{05D5}\u{05DC}\u{05E9}\u{05D5}\u{05DF}", "\u{05E9}\u{05E9}\u{05D5}\u{05DF}", "\u{05E9}\u{05DE}\u{05E9}\u{05D5}\u{05DF}"],
+        "\u{05E8}\u{05E0}\u{05D9}": ["\u{05E9}\u{05DE}\u{05E8}\u{05E0}\u{05D9}"],
+        "\u{05EA}\u{05E8}\u{05E6}\u{05D4}": ["\u{05E9}\u{05EA}\u{05E8}\u{05E6}\u{05D4}", "\u{05D5}\u{05E9}\u{05EA}\u{05E8}\u{05E6}\u{05D4}"],
+        "\u{05E2}\u{05DC}\u{05D9}": ["\u{05D1}\u{05E2}\u{05DC}\u{05D9}", "\u{05D5}\u{05D1}\u{05E2}\u{05DC}\u{05D9}", "\u{05E9}\u{05D1}\u{05E2}\u{05DC}\u{05D9}"],
+        "\u{05D7}\u{05E1}\u{05DF}": ["\u{05DE}\u{05D7}\u{05E1}\u{05DF}", "\u{05D5}\u{05DE}\u{05D7}\u{05E1}\u{05DF}"],
+        "\u{05E7}\u{05E8}\u{05D9}\u{05DF}": ["\u{05DC}\u{05D4}\u{05E7}\u{05E8}\u{05D9}\u{05DF}", "\u{05DE}\u{05E7}\u{05E8}\u{05D9}\u{05DF}"],
         // Arabic names hiding in everyday words: "actual" (so Ali), "at the
         // age of" (with Omar), "with hope", "in good (faith)"; and names that
         // start with the article's letters: "to despair" (Elias), "for the
         // important" (Ilham).
         "علي": ["فعلي"],
         "عمر": ["بعمر"],
-        "امل": ["بامل"],
+        "امل": ["بامل", "كامل", "وكامل"],
         "حسن": ["بحسن"],
         "الياس": ["للياس"],
         "الهام": ["للهام"],
+        // "Generous" (so Reem), "we have" (Dina), India (Hind), "her
+        // mouth" (Maha).
+        "ريم": ["كريم", "وكريم", "فكريم"],
+        "دينا": ["لدينا", "ولدينا", "فلدينا"],
+        "هند": ["الهند", "والهند", "بالهند", "للهند"],
+        "مها": ["فمها"],
         // Russian and Ukrainian names whose case forms spell a common word:
         // "hello" on the phone (Alla), "when" (Kolya), "ago" and "that's
         // why" (Toma), "cute" and "dear" (Mila), "on the left" (Lev).
@@ -444,6 +598,21 @@ public enum HebrewText {
         "тома": ["тому"],
         "мила": ["мило", "милой"],
         "лев": ["левом"],
+        // "Need" (Nadya), "any" (Lyuba), "bones" (Kostya), "that's why"
+        // (Tom), "data" (Dana), "people" (Lyuda), "has" (Maya).
+        "надя": ["надо"],
+        "люба": ["любой"],
+        "костя": ["костей"],
+        "том": ["тому"],
+        "дана": ["дано", "дані"],
+        "женя": ["жена", "жены", "жену", "женой"],
+        "люда": ["люди", "людей"],
+        "леся": ["леса", "лесу"],
+        "нина": ["нині"],
+        "мая": ["має", "маю"],
+        "рада": ["ради"],
+        "ната": ["нато"],
+        "аня": ["ані"],
     ]
 
     /// The Hebrew geresh, and the plain and typographic apostrophes a
@@ -474,8 +643,10 @@ public enum HebrewText {
         }
         let core = normalize(String(String.UnicodeScalarView(scalars[..<markerIndex])))
         let ending = normalize(String(String.UnicodeScalarView(scalars[scalars.index(after: markerIndex)...])))
+        // "Don't" is no Don and "can't" no Can: that ending is never a nickname's.
+        if ending == "t", core.hasSuffix("n") { return [] }
         guard ending == "ה", core.count > 2, core.hasSuffix("ל") else { return [core] }
-        return [core, String(core.dropLast())]
+        return [core, normalize(String(core.dropLast()))]
     }
 
     /// A short, closed list of affectionate nicknames and alternate
@@ -580,6 +751,7 @@ public enum HebrewText {
     /// name: "שיר לי" ("a song for me") must not read as "שירלי".
     static let wordsThatNeverEndAName: Set<String> = [
         "לי", "לו", "לה", "לך", "לנו", "לכם", "להם", "של", "את", "עם", "על", "אל", "כי", "גם", "זה", "זו", "לא",
+        "\u{05DE}\u{05D4}", "\u{05DE}\u{05D9}", "\u{05DB}\u{05DC}",
     ]
 
     /// A word with each final letter written as its ordinary form, the
@@ -610,6 +782,10 @@ public enum HebrewText {
     /// one of the attached prepositions ("le-savta'le", "to grandma'le").
     public static func stripAttachedPrefixOrVariant(rawWord: String, normalizedWord: String, leaving stem: String) -> Bool {
         if stripAttachedPrefix(from: normalizedWord, leaving: stem) { return true }
+        if hasFinalLetterCandidate(splittingPresentationForms(rawWord)) {
+            let typed = typedSpelling(rawWord)
+            if typed != normalizedWord, stripAttachedPrefix(from: typed, leaving: stem) { return true }
+        }
         // A word with a mark in it can still be a listed nickname: the
         // closing quote of a quoted 'savtush' stopped it being looked up.
         if diminutiveCores(rawWord).contains(where: { stripAttachedPrefix(from: $0, leaving: stem) }) { return true }
@@ -657,9 +833,40 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
     /// written, which comes again at every word, isn't taken apart at all.
     private var hasEnabledAlert: Bool { alerts.contains(where: \.isEnabled) }
 
+    // Keep a pause on the word before it. Only letters on both sides
+    // make a break, leaving numbers and single dots in abbreviations alone.
+    fileprivate static func followsPause(_ text: String, at index: String.Index) -> Bool {
+        guard index > text.startIndex else { return false }
+        var start = text.index(before: index)
+        switch text[start] {
+        case ",", "\u{060C}", "…": break
+        case ".":
+            guard text[index] != "." else { return false }
+            while start > text.startIndex && text[text.index(before: start)] == "." {
+                text.formIndex(before: &start)
+            }
+            guard text.distance(from: start, to: index) >= 3 else { return false }
+        default: return false
+        }
+        return start > text.startIndex && text[text.index(before: start)].isLetter && text[index].isLetter
+    }
+
+    private static func captionWords(_ text: String) -> [Substring] {
+        let line = HebrewText.separatingJoiners(HebrewText.removingDirectionMarks(text))
+        var words: [Substring] = []
+        for raw in line.split(whereSeparator: \.isWhitespace) {
+            var start = raw.startIndex
+            for index in raw.indices.dropFirst() where followsPause(line, at: index) {
+                words.append(line[start..<index])
+                start = index
+            }
+            words.append(line[start..<raw.endIndex])
+        }
+        return words
+    }
+
     static func droppingCutOffWord(_ text: String) -> String {
-        var words = HebrewText.separatingJoiners(HebrewText.removingDirectionMarks(text))
-            .split(whereSeparator: { $0.isWhitespace })
+        var words = captionWords(text)
         guard let last = words.last, last.hasSuffix("...") || last.hasSuffix("…") else { return text }
         while let word = words.last, HebrewText.normalize(String(word)).isEmpty { words.removeLast() }
         if !words.isEmpty { words.removeLast() }
@@ -671,10 +878,9 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
     /// and "savta" written as "sav", a mark and "ta" stayed silent.
     public func matches(in text: String) -> [KeywordMatch] {
         guard hasEnabledAlert else { return [] }
-        let captionRaw = HebrewText.separatingJoiners(HebrewText.removingDirectionMarks(text))
-            .split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let captionRaw = Self.captionWords(text)
         var plans: [ExactText: Plan] = [:]
-        return matching(captionRaw.map { CaptionWord(raw: $0) }) { phrase in
+        return matching(captionRaw.map { CaptionWord(raw: String($0)) }) { phrase in
             if let plan = plans[ExactText(phrase)] { return plan }
             let plan = Plan(phrase: phrase)
             plans[ExactText(phrase)] = plan
@@ -685,6 +891,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
     /// A saved phrase as matching reads it, worked out once per phrase.
     final class Plan {
         let words: [String]
+        let isSingleMona: Bool
         let isHan: Bool
         let isInflectable: Bool
         let variants: Set<String>
@@ -693,6 +900,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
 
         init(phrase: String) {
             words = HebrewText.phraseWords(phrase)
+            isSingleMona = words.count == 1 && words[0] == "مني" && phrase.unicodeScalars.contains("ى")
             isHan = HebrewText.containsHan(phrase)
             isInflectable = words.count == 1 && HebrewText.inflectableOfferedWords.contains(words[0])
             variants = isInflectable ? HebrewText.spellingVariants[words[0]] ?? [] : []
@@ -709,6 +917,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
         let raw: String
         let normalized: String
         let trimmed: String
+        let blocksNameJoin: Bool
         /// Read with `HebrewText.normalize`, as `droppingCutOffWord` reads
         /// the words after a cut-off one.
         private(set) lazy var isBlank: Bool = HebrewText.normalize(raw).isEmpty
@@ -718,6 +927,8 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
             self.raw = raw
             normalized = HebrewText.normalizeCaptionWord(raw)
             trimmed = KeywordAlertMatcher.trimmingEdgePunctuation(raw)
+            let last = raw.last { !"\"'”’»›)]}\u{05F3}\u{05F4}".contains($0) }
+            blocksNameJoin = last.map { ".!?\u{2026},\u{060C}".contains($0) } ?? false
         }
 
         func reading(for phrase: String, _ plan: Plan, language: String) -> Reading {
@@ -757,8 +968,16 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
             : HebrewText.isNameCaseForm(normalized, of: plan.words[0])
                 || HebrewText.isLatinNameWithS(normalized, of: plan.words[0], captionLanguage: language)
 
-        private(set) lazy var startsPhrase: Bool =
+        // "From me" also follows "and" or "so". A full name or an
+        // alert explicitly saved with ya still accepts either spelling.
+        private var isFromMe: Bool {
+            (normalized == "مني" || normalized == "ومني" || normalized == "فمني") && raw.unicodeScalars.contains("ي")
+        }
+
+        private(set) lazy var startsPhrase: Bool = !(plan.isSingleMona && isFromMe) && (
             HebrewText.stripAttachedPrefixOrVariant(rawWord: raw, normalizedWord: normalized, leaving: plan.words[0])
+                || HebrewText.startsSavedPhrase(normalized, stem: plan.words[0], wordCount: plan.words.count)
+        )
 
         private(set) lazy var isJoinedPair: Bool =
             HebrewText.stripAttachedPrefix(from: HebrewText.foldingFinalLetters(normalized), leaving: plan.joined)
@@ -783,7 +1002,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
     }
 
     /// The matches among `caption`, the line's words split at spaces and
-    /// word joiners, with direction marks taken out.
+    /// word joiners or pauses, with direction marks taken out.
     func matching(_ caption: [CaptionWord], plan planFor: (String) -> Plan) -> [KeywordMatch] {
         // One entry per caption word, even one of pure punctuation that
         // normalizes to the empty string, so a word's index always means
@@ -870,6 +1089,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
                     guard !word.normalized.isEmpty, !next.normalized.isEmpty,
                           !HebrewText.wordsThatTakeNoName.contains(word.normalized),
                           !HebrewText.wordsThatNeverEndAName.contains(next.normalized),
+                          !caption[index].blocksNameJoin,
                           word.gluesWith(next) else { continue }
                     let matchedText = caption[index].trimmed + " " + caption[index + 1].trimmed
                     let match = KeywordMatch(alertID: alert.id, phrase: alert.phrase, matchedText: matchedText, wordIndex: index)
@@ -1035,7 +1255,12 @@ final class KeywordAlertReader {
                 start = nil
             } else {
                 for scalar in scalars.dropFirst() where HebrewText.wordJoiners.contains(scalar) { return nil }
-                if start == nil { start = index }
+                if let from = start, KeywordAlertMatcher.followsPause(text, at: index) {
+                    words.append(word(text, from..<index, at: words.count))
+                    start = index
+                } else if start == nil {
+                    start = index
+                }
             }
             index = next
         }

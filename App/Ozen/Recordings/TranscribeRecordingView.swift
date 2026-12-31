@@ -7,7 +7,6 @@ import OzenKit
 struct TranscribeRecordingView: View {
     @Bindable var model: TranscribeRecordingModel
     var onClose: (() -> Void)?
-    @State private var confirmingStop = false
     @State private var confirmingLeave = false
     @Environment(\.dismiss) private var dismiss
     /// The Start button vanishes with the form it sits in; VoiceOver is
@@ -20,12 +19,12 @@ struct TranscribeRecordingView: View {
         content
             .navigationTitle(tr("המרת הקלטה לטקסט", "Transcribe a recording"))
             .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(model.isWorking || model.state.leavingLosesText)
-            .interactiveDismissDisabled(model.isWorking || model.state.leavingLosesText)
+            .navigationBarBackButtonHidden(model.state.keepsItsScreen)
+            .interactiveDismissDisabled(model.state.keepsItsScreen)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if model.isWorking {
-                        Button(tr("עצירה", "Stop")) { confirmingStop = true }
+                        Button(tr("עצירה", "Stop")) { model.confirmingStop = true }
                             .accessibilityIdentifier("transcribeStopButton")
                     } else if model.state.leavingLosesText {
                         Button(tr("סגירה", "Close")) { confirmingLeave = true }
@@ -46,13 +45,17 @@ struct TranscribeRecordingView: View {
                     Announcement.post(text)
                 }
             }
-            .onDisappear { Task { await model.close() } }
+            .onAppear { RecordingOnScreen.shared.appeared(model, leave: leave) }
+            .onDisappear {
+                RecordingOnScreen.shared.disappeared(model)
+                Task { await model.close() }
+            }
             .confirmationDialog(
                 tr("לעצור את ההמרה לטקסט?", "Stop turning the recording into text?"),
-                isPresented: $confirmingStop,
+                isPresented: $model.confirmingStop,
                 titleVisibility: .visible
             ) {
-                Button(tr("עצירה", "Stop"), role: .destructive) { model.stop() }
+                Button(tr("עצירה", "Stop"), role: .destructive, action: model.stop)
                 Button(tr("להמשיך", "Keep going"), role: .cancel) {}
             } message: {
                 Text(tr("הטקסט שכבר נוצר לא יישמר.", "What was already turned into text won’t be saved."))

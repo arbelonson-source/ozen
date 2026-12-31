@@ -28,6 +28,21 @@ struct CaptionThemeResolutionTests {
         #expect(CaptionTheme(.highContrast, system: .light).preferredScheme == .dark)
     }
 
+    @Test("Ocean and Paper keep their own backgrounds, number colours and system appearance")
+    func fixedTintedLooks() {
+        let presets: [(DisplayPreferences.Theme, ColorScheme)] = [(.ocean, .dark), (.paper, .light)]
+        for (choice, scheme) in presets {
+            let palette = CaptionColors.look(for: choice)
+            for phone in [ColorScheme.light, .dark] {
+                let theme = CaptionTheme(choice, system: phone)
+                #expect(theme.colorScheme == scheme)
+                #expect(theme.preferredScheme == scheme)
+                #expect(theme.background == Color(rgb: palette.background))
+                #expect(theme.numberText == Color(rgb: palette.numberText))
+            }
+        }
+    }
+
     @Test("Increase Contrast draws words still being heard as strongly as finished ones, and thickens cards")
     func increasedContrast() {
         for look in DisplayPreferences.Theme.allCases {
@@ -52,5 +67,15 @@ struct CaptionThemeResolutionTests {
             #expect(ReadableColor(color: color).resolve(in: light) != color)
             #expect(ReadableColor(color: color).resolve(in: dark) == color)
         }
+    }
+
+    @Test("the flash, the sound list and the banners take each sound level's colour from one place")
+    func flashTintHasOneSource() {
+        for importance in SoundEvent.Importance.allCases {
+            let hue = AlertFlash.hue(for: importance)
+            #expect(SoundAlertsView.tint(importance) == Color.systemTint(hue))
+            #expect(SoundAlertsView.tint(importance).deepShade == Color(rgb: AlertFlash.lightScreenTint(for: importance)))
+        }
+        #expect(Color.systemTint(AlertFlash.standInHue).deepShade == Color(rgb: AlertFlash.standInLightScreenTint))
     }
 }

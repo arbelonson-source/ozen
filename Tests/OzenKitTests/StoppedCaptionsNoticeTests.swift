@@ -30,6 +30,52 @@ struct StoppedCaptionsNoticeTests {
         )
     }
 
+    @Test("a retry with the microphone off leaves a notice with the system until listening resumes")
+    func microphoneRetryWhileAway() throws {
+        for kind in [PipelineFailure.Kind.audioSessionFailed, .noAudioInputs] {
+            let failure = PipelineFailure(kind: kind, detail: "no input")
+            let stopped = try #require(cause(.failed(failure), retryScheduled: true))
+            var notice = StoppedCaptionsNotice()
+            let update = notice.update(for: stopped, appIsActive: false, isEnabled: true)
+            guard case .schedule(let content, let delay) = update else {
+                Issue.record("no delayed microphone warning")
+                return
+            }
+            #expect(content == StoppedCaptionsNotice.content(for: .failed(failure)))
+            #expect(delay == StoppedCaptionsNotice.otherAppDelay)
+            #expect(notice.update(for: stopped, appIsActive: false, isEnabled: true) == nil)
+            let resumed = notice.update(for: cause(.listening), appIsActive: false, isEnabled: true)
+            #expect(resumed == .cancelScheduled(identifier: content.identifier))
+        }
+    }
+
+    @Test("another attempt keeps the original timer and opting out cancels it")
+    func retryTimerSurvivesStarting() throws {
+        let failed = PipelineFailure(kind: .noAudioInputs, detail: "missing")
+        let busy = PipelineFailure(kind: .audioSessionFailed, detail: "busy")
+        let first = try #require(cause(.failed(failed), retryScheduled: true))
+        let second = try #require(cause(.failed(busy), retryScheduled: true))
+        var notice = StoppedCaptionsNotice()
+        _ = notice.update(for: first, appIsActive: false, isEnabled: true)
+        #expect(notice.update(for: nil, appIsActive: false, isEnabled: true, starting: true) == nil)
+        #expect(notice.update(for: second, appIsActive: false, isEnabled: true) == nil)
+        let optedOut = notice.update(for: second, appIsActive: false, isEnabled: false)
+        #expect(optedOut == .cancelScheduled(identifier: StoppedCaptionsNotice.identifier))
+    }
+
+    @Test("a final microphone failure replaces a scheduled retry notice immediately")
+    func microphoneRetriesEnded() throws {
+        let failure = PipelineFailure(kind: .audioSessionFailed, detail: "no input")
+        let retry = try #require(cause(.failed(failure), retryScheduled: true))
+        var notice = StoppedCaptionsNotice()
+        #expect(notice.update(for: retry, appIsActive: true, isEnabled: true) == nil)
+        #expect(notice.update(for: retry, appIsActive: false, isEnabled: false) == nil)
+        _ = notice.update(for: retry, appIsActive: false, isEnabled: true)
+        let final = notice.update(for: cause(.failed(failure)), appIsActive: false, isEnabled: true)
+        let content = StoppedCaptionsNotice.content(for: .failed(failure))
+        #expect(final == .replace(old: .cancelScheduled(identifier: content.identifier), new: .post(content)))
+    }
+
     @Test("a failure nothing will retry is a stop; one with a retry lined up is not")
     func failureWithoutRetry() {
         #expect(cause(.failed(glitch)) == .failed(glitch))
@@ -72,10 +118,10 @@ struct StoppedCaptionsNoticeTests {
 
     @Test("sound alerts alone, which leave the phase idle or paused, are told about when another app or a stuck call has the microphone")
     func soundsOnlyInterrupted() {
-        #expect(cause(.idle, interrupted: true, soundsOnly: true) == .otherAppHasMicrophone)
-        #expect(cause(.paused, interrupted: true, soundsOnly: true) == .otherAppHasMicrophone)
+        #expect(cause(.idle, interrupted: true, soundsOnly: true) == .soundAlertsPausedByAnotherApp)
+        #expect(cause(.paused, interrupted: true, soundsOnly: true) == .soundAlertsPausedByAnotherApp)
         #expect(cause(.idle, interrupted: true, byCall: true, soundsOnly: true) == nil)
-        #expect(cause(.idle, interrupted: true, byCall: true, callEnded: true, soundsOnly: true) == .callEnded)
+        #expect(cause(.idle, interrupted: true, byCall: true, callEnded: true, soundsOnly: true) == .soundAlertsStoppedAfterCall)
         #expect(cause(.idle, interrupted: true) == nil)
     }
 
@@ -284,7 +330,8 @@ struct StoppedCaptionsNoticeTests {
         let computer = StoppedCaptionsNotice.content(for: .failed(engineFailure(.homeServerUnreachable))).body
 
         #expect(callEnded.contains("אחרי שיחת הטלפון"))
-        #expect(permission == speechPermission)
+        #expect(permission != speechPermission)
+        #expect(speechPermission.contains("דיבור"))
         #expect(permission.contains("הרשאה"))
         #expect(storage.contains("מקום"))
         #expect(noMic.contains("מיקרופון"))
@@ -349,6 +396,22 @@ struct StoppedCaptionsNoticeTests {
     private func scheduledDelay(_ update: StoppedCaptionsNotice.Update?) -> TimeInterval? {
         guard case .schedule(_, let delay)? = update else { return nil }
         return delay
+    }
+
+    @Test("a retained sound warning changes its advice when the microphone goes silent")
+    func retainedWarningChanges() {
+        var notice = StoppedCaptionsNotice()
+        func update(_ cause: StoppedCaptionsNotice.Cause?, at now: TimeInterval) -> StoppedCaptionsNotice.Update? {
+            notice.update(for: cause, appIsActive: false, isEnabled: true, now: now)
+        }
+        #expect(update(.soundAlertsNotWorking, at: 0) != nil)
+        #expect(update(nil, at: 61) == nil)
+        #expect(update(.soundAlertsNotWorking, at: 65) == nil)
+        #expect(update(nil, at: 66) == nil)
+        #expect(update(.soundAlertsMicrophoneSilent, at: 70) == .revise(StoppedCaptionsNotice.content(for: .soundAlertsMicrophoneSilent)))
+        #expect(update(.soundAlertsMicrophoneSilent, at: 71) == nil)
+        #expect(update(nil, at: 72) == nil)
+        #expect(update(.soundAlertsNotWorking, at: 73) == .revise(StoppedCaptionsNotice.content(for: .soundAlertsNotWorking)))
     }
 
     @Test("sound alerts that fail 50 seconds, work 20, and fail again are still told: the minute counts across the gaps")

@@ -7,20 +7,41 @@ import Testing
 /// genuinely started -- no sleep-based guessing about scheduling order.
 private actor Counter {
     private(set) var value = 0
-    private var waiters: [(Int, CheckedContinuation<Void, Never>)] = []
+    private var waiters: [(id: UUID, threshold: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
     func increment() {
         value += 1
-        waiters.removeAll { threshold, continuation in
-            guard value >= threshold else { return false }
-            continuation.resume()
+        waiters.removeAll { waiter in
+            guard value >= waiter.threshold else { return false }
+            waiter.continuation.resume()
             return true
         }
     }
 
     func waitUntilAtLeast(_ threshold: Int) async {
         if value >= threshold { return }
-        await withCheckedContinuation { waiters.append((threshold, $0)) }
+        await withCheckedContinuation { waiters.append((UUID(), threshold, $0)) }
+    }
+
+    /// Also ends when the waiting task is cancelled, as a test is once its
+    /// time limit runs out: for a count that a call cancelled before it
+    /// started never makes, a plain wait held the test, and the whole run
+    /// with it, for good.
+    func waitUntilAtLeastUnlessCancelled(_ threshold: Int) async {
+        if value >= threshold { return }
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() } else { waiters.append((id, threshold, continuation)) }
+            }
+        } onCancel: {
+            Task { await self.stopWaiting(id) }
+        }
+    }
+
+    private func stopWaiting(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume()
     }
 }
 
@@ -328,7 +349,15 @@ struct DownloadCoordinatorTests {
                 await replacement.wait()
                 return url
             }
-            await started.waitUntilAtLeast(2)
+            // Past its time limit the test is cancelled and the replacement
+            // may never start. The stopped one has ended by now, and the
+            // open gate lets a replacement that did start end too, so
+            // nothing is left running when the test stops here.
+            await started.waitUntilAtLeastUnlessCancelled(2)
+            guard !Task.isCancelled else {
+                await replacement.open()
+                throw CancellationError()
+            }
             _ = try? await stopped.value
             if await coordinator.progress(for: url) == nil { forgotten += 1 }
             await replacement.open()
@@ -367,5 +396,32 @@ struct DownloadCoordinatorTests {
     @Test("stopping a download that isn't running does nothing")
     func cancelNothing() async {
         await DownloadCoordinator().cancel(for: URL(fileURLWithPath: "/tmp/ozen-test/model-idle"))
+    }
+    @Test("a caller already cancelled when it asks starts no download")
+    func cancelledCallerStartsNothing() async {
+        let coordinator = DownloadCoordinator()
+        let url = URL(fileURLWithPath: "/tmp/ozen-test/model-cancelled-caller")
+        let runs = Checks()
+        let go = Gate()
+
+        let caller = Task { () -> Bool in
+            await go.wait()
+            do {
+                _ = try await coordinator.run(for: url) {
+                    runs.add()
+                    return url
+                }
+                return false
+            } catch is CancellationError {
+                return true
+            } catch {
+                return false
+            }
+        }
+        caller.cancel()
+        await go.open()
+        #expect(await caller.value, "the cancelled caller was not refused")
+        #expect(runs.count == 0, "a download started for a caller that was already cancelled")
+        #expect(await coordinator.progress(for: url) == nil)
     }
 }

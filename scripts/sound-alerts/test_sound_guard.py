@@ -104,9 +104,10 @@ class SoundGuardTest(unittest.TestCase):
     def test_columns_beside_the_verdict_do_not_change_the_comparison(self):
         rows = [(name, value, "0.6123", "smoke_detector", 1, 0, 0) for (name, _), value in zip(INDEX, (1, 0, 1, 0))]
         header = ("name", "alerted", "smoke_confidence", "smoke_label", "smoke_beat", "co_beat", "co_alerted")
-        self.assertEqual(0, self.run_exact("write", (1, 0, 1, 0), "--reason", "first").returncode)
         (self.folder / "classifier.tsv").write_text(lines(header, *rows))
         files = [str(self.index), str(self.folder / "classifier.tsv"), str(self.folder / "exact.tsv")]
+        written = subprocess.run([sys.executable, str(HERE / "sound_guard.py"), "write", *files, "--column", "iphone-app", "--exact", "--reason", "first"], capture_output=True, text=True)
+        self.assertEqual(0, written.returncode, written.stderr)
         same = subprocess.run([sys.executable, str(HERE / "sound_guard.py"), "compare", *files, "--column", "iphone-app", "--exact"], capture_output=True, text=True)
         self.assertEqual(0, same.returncode, same.stdout)
         rows[2] = ("egg-alone", 0, "0.6123", "smoke_detector", 1, 0, 0)
@@ -121,6 +122,85 @@ class SoundGuardTest(unittest.TestCase):
         for app, replay in (("SAMPLES_PER_WINDOW", "WINDOW"), ("SAMPLES_BETWEEN_WINDOWS", "HOP")):
             wanted = int(re.search(app + r" = ([0-9_]+)", kotlin).group(1))
             self.assertEqual(wanted, int(re.search("^%s = ([0-9_]+)" % replay, python, re.M).group(1)))
+
+
+MONOXIDE = [("co-alone", "monoxide-alone"), ("co-bg", "monoxide+bg0"), ("co-quiet", "monoxide+bg-6"), ("co-control", "monoxide-control")]
+
+
+class MonoxideColumnsTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.index = self.folder / "index.tsv"
+        self.index.write_text(lines(("name", "kind"), *INDEX, *MONOXIDE))
+        self.baseline = self.folder / "baseline.tsv"
+        self.names = [name for name, _ in INDEX + MONOXIDE]
+        self.results((1, 0, 1, 0, 0, 0, 0, 0), (0, 0, 0, 0, 1, 1, 0, 0), (1, 0, 1, 0, 0, 0, 0, 0), (0, 0, 0, 0, 1, 1, 1, 0))
+        self.assertEqual(0, self.run_guard("write", "--reason", "first").returncode)
+
+    def results(self, android, android_co, iphone, iphone_co):
+        for phone, alerted, co in (("android", android, android_co), ("iphone", iphone, iphone_co)):
+            rows = [(name, a, c) for name, a, c in zip(self.names, alerted, co)]
+            (self.folder / (phone + ".tsv")).write_text(lines(("name", "alerted", "co_alerted"), *rows))
+
+    def run_guard(self, command, *extra):
+        files = [str(self.index), str(self.folder / "android.tsv"), str(self.folder / "iphone.tsv"), str(self.baseline)]
+        return subprocess.run([sys.executable, str(HERE / "sound_guard.py"), command, *files, *extra], capture_output=True, text=True)
+
+    def test_the_baseline_has_a_column_for_each_phone_and_one_for_its_carbon_monoxide_alert(self):
+        header = [line for line in self.baseline.read_text().splitlines() if not line.startswith("#")][0]
+        self.assertEqual("name\tkind\tandroid\tiphone\tandroid-co\tiphone-co", header)
+
+    def test_same_results_pass(self):
+        done = self.run_guard("compare")
+        self.assertEqual(0, done.returncode, done.stdout)
+        self.assertIn("android-co: carbon monoxide alarm tests alerted: 2 of 3", done.stdout)
+
+    def test_a_missed_carbon_monoxide_alarm_fails_and_is_named(self):
+        self.results((1, 0, 1, 0, 0, 0, 0, 0), (0, 0, 0, 0, 0, 1, 0, 0), (1, 0, 1, 0, 0, 0, 0, 0), (0, 0, 0, 0, 1, 1, 1, 0))
+        done = self.run_guard("compare")
+        self.assertEqual(1, done.returncode)
+        self.assertIn("NOW MISSED android-co: co-alone", done.stdout)
+
+    def test_a_carbon_monoxide_alert_on_a_smoke_clip_or_a_look_alike_fails(self):
+        self.results((1, 0, 1, 0, 0, 0, 0, 0), (0, 1, 0, 0, 1, 1, 0, 0), (1, 0, 1, 0, 0, 0, 0, 0), (0, 0, 0, 0, 1, 1, 1, 1))
+        done = self.run_guard("compare")
+        self.assertEqual(1, done.returncode)
+        self.assertIn("NEW FALSE ALERT android-co: fire-tap-6", done.stdout)
+        self.assertIn("NEW FALSE ALERT iphone-co: co-control", done.stdout)
+
+    def test_a_smoke_alert_on_a_carbon_monoxide_clip_is_a_false_alert(self):
+        self.results((1, 0, 1, 0, 0, 1, 0, 0), (0, 0, 0, 0, 1, 1, 0, 0), (1, 0, 1, 0, 0, 0, 0, 0), (0, 0, 0, 0, 1, 1, 1, 0))
+        done = self.run_guard("compare")
+        self.assertEqual(1, done.returncode)
+        self.assertIn("NEW FALSE ALERT android: co-bg", done.stdout)
+
+    def test_the_summary_reports_smoke_alerts_on_carbon_monoxide_clips_and_controls(self):
+        self.results((1, 0, 1, 0, 0, 1, 0, 1), (0, 0, 0, 0, 1, 1, 0, 0), (1, 0, 1, 0, 0, 0, 0, 0), (0, 0, 0, 0, 1, 1, 1, 0))
+        done = self.run_guard("compare")
+        self.assertIn("android: smoke alerts on carbon monoxide clips and controls: 2 of 4", done.stdout)
+        self.assertIn("iphone: smoke alerts on carbon monoxide clips and controls: 0 of 4", done.stdout)
+        self.assertNotIn("android-co: smoke alerts", done.stdout)
+
+    def test_results_without_the_carbon_monoxide_column_fail_when_the_baseline_has_it(self):
+        (self.folder / "iphone.tsv").write_text(lines(("name", "alerted"), *[(name, 0) for name in self.names]))
+        done = self.run_guard("compare")
+        self.assertNotEqual(0, done.returncode)
+        self.assertIn("co_alerted", done.stdout + done.stderr)
+
+    def test_a_baseline_without_the_carbon_monoxide_columns_fails_when_the_results_have_them(self):
+        self.baseline.write_text(lines(("name", "kind", "android", "iphone"), *[(name, kind, 0, 0) for name, kind in INDEX + MONOXIDE]))
+        done = self.run_guard("compare")
+        self.assertNotEqual(0, done.returncode)
+        self.assertIn("android-co", done.stdout + done.stderr)
+
+    def test_the_committed_baselines_watch_carbon_monoxide(self):
+        for file, columns in (("alarm-baseline.tsv", "name\tkind\tandroid\tiphone\tandroid-co\tiphone-co"), ("alarm-baseline-iphone-classifier.tsv", "name\tkind\tiphone-app\tiphone-app-co")):
+            header = [line for line in (HERE / file).read_text().splitlines() if not line.startswith("#")][0]
+            self.assertEqual(columns, header, file)
+            kinds = {line.split("\t")[1] for line in (HERE / file).read_text().splitlines() if not line.startswith("#")}
+            self.assertTrue({"monoxide-alone", "monoxide+bg0", "monoxide+bg-6", "monoxide-control"} <= kinds, file)
 
 
 if __name__ == "__main__":

@@ -115,6 +115,8 @@ class FileTranscriber(
     }
 
     val busy: Boolean get() = shown.value is FileTranscription.Working
+    internal var runNumber = 0L
+        private set
 
     /** A file shared over finished text that nothing else holds is held and asked about first. */
     fun open(uri: Uri): Boolean {
@@ -198,6 +200,7 @@ class FileTranscriber(
         val uri = source ?: return
         val first = ready.model ?: ready.toDownload
         val opening = working(first, if (first.file in installed) Stage.Loading else Stage.Downloading)
+        runNumber += 1
         work.start(opening, backTo = ::readyPage) {
             textKept = false
             leftForRecovery = false

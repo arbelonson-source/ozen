@@ -5,6 +5,7 @@ import Testing
 private struct Gone: Error {}
 
 private actor Connection: HomeServerSocket {
+    nonisolated let audioBytes = ArrivalCounter()
     private var queue = [#"{"type":"ready","model":"ivrit","version":1}"#]
     private var waiters: [CheckedContinuation<String, Error>] = []
     private var isClosed = false
@@ -22,7 +23,10 @@ private actor Connection: HomeServerSocket {
     var isBeingRead: Bool { !isClosed && !waiters.isEmpty }
 
     func send(text: String) async throws { if isClosed { throw Gone() } }
-    func send(data: Data) async throws { if isClosed { throw Gone() } }
+    func send(data: Data) async throws {
+        if isClosed { throw Gone() }
+        audioBytes.increment(by: data.count)
+    }
     func ping() async throws { if isClosed { throw Gone() } }
 
     func close() async {
@@ -39,11 +43,18 @@ final class KillableComputer: HomeServerConnecting, @unchecked Sendable {
     private var up = true
     private var latest: Connection?
     private var opens = 0
+    private var openDelay = Duration.zero
 
     var asked: Int { lock.withLock { opens } }
+    var audioBytes: Int { lock.withLock { latest?.audioBytes.value ?? 0 } }
+
+    /// How long each connection takes to open, like a computer on a slow Wi-Fi or a busy test machine.
+    func opening(takes delay: Duration) { lock.withLock { openDelay = delay } }
 
     func open(_ url: URL) async throws -> any HomeServerSocket {
-        try lock.withLock {
+        let delay = lock.withLock { openDelay }
+        if delay > .zero { try? await Task.sleep(for: delay) }
+        return try lock.withLock {
             opens += 1
             guard up else { throw Gone() }
             let connection = Connection()
@@ -54,9 +65,9 @@ final class KillableComputer: HomeServerConnecting, @unchecked Sendable {
 
     func start() { lock.withLock { up = true } }
 
+    /// Cuts the connection the engine is reading. One still being opened is waited for: with none read yet, the latest is a check's, already closed, and cutting it left the engine's connection alive and the captions at home.
     func dropConnection() async {
-        let connection = lock.withLock { latest }
-        await connection?.close()
+        await connectionBeingRead()?.close()
     }
 
     private func connectionBeingRead() async -> Connection? {
@@ -69,13 +80,17 @@ final class KillableComputer: HomeServerConnecting, @unchecked Sendable {
     }
 
     func kill() async {
-        lock.withLock { up = false }
-        await dropConnection()
+        let connection = lock.withLock {
+            up = false
+            return latest
+        }
+        await connection?.close()
     }
 
-    func says(_ utterance: Int, _ words: String, final: Bool) async {
+    func says(_ utterance: Int, _ words: String, final: Bool, endSeconds: Double? = nil) async {
         let connection = await connectionBeingRead()
-        await connection?.deliver(#"{"type":"text","utterance":\#(utterance),"text":"\#(words)","final":\#(final),"confidence":0.9}"#)
+        let timing = endSeconds.map { ",\"end_s\":\($0)" } ?? ""
+        await connection?.deliver(#"{"type":"text","utterance":\#(utterance),"text":"\#(words)","final":\#(final),"confidence":0.9\#(timing)}"#)
     }
 }
 
@@ -128,6 +143,49 @@ struct HomeServerKilledTests {
 
     private func phoneSays(_ words: String) {
         phone.emit(TranscriptToken(utteranceID: UUID(), text: words, isFinal: true, timestamp: Date().timeIntervalSince1970))
+    }
+
+    @Test("Delayed home captions use the voice in each sentence even when both speakers have finished", arguments: [true, false])
+    func delayedHomeCaptions(readerFirst: Bool) async throws {
+        let captions = await captionsAtHome()
+        defer { captions.stop() }
+        try #require(captions.activeEngineKind == .homeServer && captions.phase.isListening)
+        let profile = SpeakerProfile(name: "Dana", embedding: [1, 0, 0], hidden: true)
+        captions.enroll(profile: profile)
+        captions.setSpeakerProfiles([profile])
+        captions.setKeywordAlerts([KeywordAlert(phrase: "Avi")])
+        var snapshots: [[String]] = []
+        var alerts: [String] = []
+        captions.onCaptionsChanged = { [weak captions] in
+            snapshots.append(captions?.segments.map(\.text) ?? [])
+        }
+        captions.onKeywordHits = { _, segment in alerts.append(segment.text) }
+
+        let first: Float = readerFirst ? 0.5 : -0.5
+        let stretches: [(Int, Float)] = [(30, first), (10, 0), (35, -first), (5, 0)]
+        for (chunks, level) in stretches {
+            let chunk = [Float](repeating: level, count: 1_600)
+            for _ in 0..<chunks { audio.push(chunk) }
+        }
+        try #require(await eventually {
+            computer.audioBytes == 256_000 && captions.stats.audioChunksReceived == 80
+        })
+
+        let guest = "The train leaves tomorrow morning"
+        let reader = "Avi has the tickets for tonight"
+        await computer.says(0, readerFirst ? reader : guest, final: true, endSeconds: 3.3)
+        try #require(await eventually { captions.stats.tokensReceived == 1 })
+        #expect(captions.segments.map(\.text) == (readerFirst ? [] : [guest]))
+        await computer.says(1, readerFirst ? guest : reader, final: true, endSeconds: 7.8)
+        try #require(await eventually { captions.stats.tokensReceived == 2 })
+        captions.commitStaleSegments(now: Date().timeIntervalSince1970 + HiddenVoice.longestWait + 0.1)
+        #expect(captions.segments.map(\.text) == [guest])
+        #expect(captions.segments.first?.isSettled == true)
+        #expect(captions.committedLineCount == 1)
+        #expect(snapshots.last == [guest])
+        #expect(snapshots.allSatisfy { $0.isEmpty || $0 == [guest] })
+        #expect(alerts.isEmpty)
+        #expect(captions.keywordHits.isEmpty)
     }
 
     @Test("every sentence shows once: the unfinished one is rewritten and the one before the last is not heard again")

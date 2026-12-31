@@ -285,6 +285,29 @@ struct CloudSpeechEngineTests {
         #expect(Set(received.map(\.utteranceID)).count == 1)
     }
 
+    @Test("a filtered final keeps the preview without a lost line")
+    func countedPreview() async throws {
+        let http = FakeCloudHTTP(answers: [.text("שלום"), .text("תודה שצפיתם")])
+        let dropped = DroppedLines()
+        let engine = CloudSpeechEngine(http: http, droppedLines: dropped, apiKey: { "sk-test" })
+        let (audio, input) = AsyncStream<[Float]>.makeStream()
+        let tokens = engine.stream(languageCode: "he", audio: audio)
+        let collected = Task {
+            var received: [TranscriptToken] = []
+            for try await token in tokens { received.append(token) }
+            return received
+        }
+        for chunk in speech(seconds: 3) { input.yield(chunk) }
+        #expect(await eventually { http.transcriptionRequests.count == 1 })
+        for chunk in silence(seconds: 1) { input.yield(chunk) }
+        input.finish()
+        let received = try await collected.value
+        #expect(received.map(\.text) == ["שלום", "שלום"])
+        #expect(dropped.summary == DroppedLines().summary)
+        #expect(received.map(\.isFinal) == [false, true])
+        #expect(Set(received.map(\.utteranceID)).count == 1)
+    }
+
     @Test("a 30 second sentence: live requests carry only its newest seconds, the finished line still carries all of it", .timeLimit(.minutes(1)))
     func longSentenceSendsLess() async throws {
         let http = FakeCloudHTTP(answers: [.text("מילה")])
@@ -316,6 +339,39 @@ struct CloudSpeechEngineTests {
         let lastLive = try #require(received[..<firstFinal].last)
         #expect(lastLive.text.split(separator: " ").count == 5, "\(lastLive.text)")
         #expect(received.filter(\.isFinal).count == 2)
+    }
+
+    @Test("Only a reused preview consumes audio past the 28-second quiet cut", arguments: ["", "שלום לכולם"])
+    func previewBeyondQuietCut(finalReply: String) async throws {
+        let words = ["שלום", "לכולם", "ניפגש", "מחר"]
+        let http = FakeCloudHTTP(answers: (words + [finalReply, "בבוקר"]).map { .text($0) })
+        let (audio, input) = AsyncStream<[Float]>.makeStream()
+        defer { input.finish() }
+        let tokens = engine(http).stream(languageCode: "he", audio: audio)
+        let part = [Float](repeating: 0.25, count: 112_000)
+        var last = [Float](repeating: 0.25, count: 108_000)
+        // The last live pass cuts at 27.5 s. The final can see the quieter dip at 26.5 s.
+        for i in -400..<400 {
+            last[88_000 + i] = 0
+            last[104_000 + i] = 0.125
+        }
+        for (index, samples) in [part, part, part, last].enumerated() {
+            input.yield(samples)
+            try #require(await eventually { http.transcriptionRequests.count == index + 1 })
+        }
+        input.yield([Float](repeating: 0.25, count: 8_000))
+        input.finish()
+        var received: [TranscriptToken] = []
+        for try await token in tokens { received.append(token) }
+
+        let sent = try http.transcriptionRequests.map(secondsSent)
+        try #require(sent.count == 6)
+        #expect(abs(sent.prefix(4).reduce(0, +) - 27.5) < 0.00001)
+        #expect(sent[4] == 26.5)
+        #expect(sent[5] == (finalReply.isEmpty ? 0.75 : 1.75))
+        let preview = words.joined(separator: " ")
+        #expect(received.last { !$0.isFinal }?.text == preview)
+        #expect(received.filter(\.isFinal).map(\.text) == [finalReply.isEmpty ? preview : finalReply, "בבוקר"])
     }
 
     @Test("while two people are still talking their words show as one live line, a space apart; finished, they become two")
@@ -358,6 +414,39 @@ struct CloudSpeechEngineTests {
         let received = try await collected.value
         #expect(received.map(\.text) == ["שלום", "שלום לכולם"])
         #expect(http.transcriptionRequests.count >= 3)
+    }
+
+    @Test("a full empty reply keeps the preview and moves past the cut, a failed request keeps the audio", arguments: [
+        ("", false), ("פעמון, פסנתר, חתול", false), ("", true),
+    ])
+    func fullLiveReplyWithoutWords(reply: String, failed: Bool) async throws {
+        let http = FakeCloudHTTP(answers: [.text("שלום"), failed ? .offline : .text(reply), .text("לכולם"), .text("שלום לכולם שוב")])
+        let engine = engine(http)
+        await engine.setVocabulary(["פעמון", "פסנתר", "חתול"])
+        let (audio, input) = AsyncStream<[Float]>.makeStream()
+        defer { input.finish() }
+        let tokens = engine.stream(languageCode: "he", audio: audio)
+        let part = speech(seconds: 4.1).flatMap { $0 }
+        for step in 1...3 {
+            input.yield(part)
+            try #require(await eventually { http.transcriptionRequests.count == step })
+        }
+        input.finish()
+        var received: [TranscriptToken] = []
+        for try await token in tokens { received.append(token) }
+
+        let sent = try http.transcriptionRequests.map(secondsSent)
+        try #require(sent.count == 4)
+        #expect(sent[1] > 7 && sent[1] <= 8)
+        #expect(sent[3] == Double(3 * part.count) / 16_000)
+        if failed {
+            #expect(sent[2] == sent[1])
+        } else {
+            #expect(abs(sent[1] + sent[2] - sent[3]) < 0.00001)
+        }
+        #expect(received.map(\.text) == ["שלום", failed ? "לכולם" : "שלום לכולם", "שלום לכולם שוב"])
+        #expect(received.map(\.isFinal) == [false, false, true])
+        #expect(Set(received.map(\.utteranceID)).count == 1)
     }
 
     @Test("a live request that fails is not tried again; only a final one is worth a second request")
@@ -538,6 +627,39 @@ struct CloudSpeechEngineTests {
         await engine.setVocabulary(["דנה", "יוסי", "מרים"])
         let tokens = try await transcribe(engine, speech(seconds: 1) + silence(seconds: 1))
         #expect(tokens.isEmpty)
+    }
+
+    @Test("somebody calling two listed words, or three names with a call mark, is a line though it is the list in order, and what was dropped is counted by reason", arguments: [
+        (["דנה", "הצילו"], "דנה, הצילו!", true), (["דנה", "הצילו"], "דנה, הצילו.", true),
+        (["אבי", "רותי", "דני"], "אבי! רותי! דני!", true), (["אבי", "רותי", "דני"], "אבי, רותי, דני.", false),
+    ])
+    func listedWordsCalled(names: [String], said: String, shown: Bool) async throws {
+        let dropped = DroppedLines()
+        let engine = CloudSpeechEngine(http: FakeCloudHTTP(answers: [.text(said)]), droppedLines: dropped, failedSegmentPauseSeconds: 0.001, apiKey: { "sk-test" })
+        await engine.setVocabulary(names)
+        let finals = try await transcribe(engine, speech(seconds: 1) + silence(seconds: 1)).filter(\.isFinal)
+        #expect(finals.map(\.text) == (shown ? [said] : []))
+        #expect(dropped.count(.namesList) == (shown ? 0 : 1))
+    }
+
+    @Test("a service that takes the names as terms to listen for has no text to read back, so the whole list in order is a line")
+    func termsAreNotReadBack() async throws {
+        let http = FakeCloudHTTP(answers: [.status(200, #"{"text":"אבי, רותי, דני."}"#)])
+        let engine = CloudSpeechEngine(provider: .elevenLabs, http: http, failedSegmentPauseSeconds: 0.001, apiKey: { "k" })
+        await engine.setVocabulary(["אבי", "רותי", "דני"])
+        let finals = try await transcribe(engine, speech(seconds: 1) + silence(seconds: 1)).filter(\.isFinal)
+        #expect(finals.map(\.text) == ["אבי, רותי, דני."])
+    }
+
+    @Test("the answer \"You.\" is a line in English, and still the model's filler in Hebrew", arguments: [("en", ["You."]), ("he", [String]())])
+    func answerInTheSpokenLanguage(language: String, lines: [String]) async throws {
+        let (audio, input) = AsyncStream<[Float]>.makeStream()
+        let tokens = engine(FakeCloudHTTP(answers: [.text("You.")])).stream(languageCode: language, audio: audio)
+        for chunk in speech(seconds: 1) + silence(seconds: 1) { input.yield(chunk) }
+        input.finish()
+        var finals: [String] = []
+        for try await token in tokens where token.isFinal { finals.append(token.text) }
+        #expect(finals == lines)
     }
 
     @Test("a names list set while a request is out leaves the line that request heard")

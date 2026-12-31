@@ -66,12 +66,13 @@ class ListeningService : Service() {
         running = true
         finished = false
         if (intent?.action == ACTION_PAUSE) {
-            captions.stopFromNotification()
+            captions.pauseByHand()
             finish()
             return START_NOT_STICKY
         }
         val restart = intent == null || intent.action == ACTION_RESUME
         if (restart && !captions.resumeAfterRestart()) {
+            if (intent?.action == ACTION_RESUME) foregroundOnlyToLeave()
             finish()
             return START_NOT_STICKY
         }
@@ -98,6 +99,23 @@ class ListeningService : Service() {
         if (soundsOnly) captions.listenForSoundsOnly() else captions.listen(afterRestart = restart)
         watcher.start()
         return START_STICKY
+    }
+
+    /**
+     * The phone's restart started this service as one that must come to the
+     * foreground (below Android 11), and Android 8-10 end the whole app when
+     * such a service stops before it does. It comes up with its notice and is
+     * taken down at once; if the phone refuses even that, it stops as before.
+     */
+    private fun foregroundOnlyToLeave() {
+        runCatching {
+            val notice = notice(content(), public = false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIFICATION_ID, notice)
+            }
+        }
     }
 
     private fun foregroundRefused(error: Exception): Int {
@@ -200,7 +218,8 @@ class ListeningService : Service() {
      */
     private fun refresh() {
         val screen = CaptionState.screen.value
-        if (ServiceKeepAlive.ends(screen.phase, screen.pausedForSpeech, screen.soundsOnly, screen.pausedForRecording, screen.startsAgainAfterRecording)) {
+        val startsAgain = screen.startsAgainAfterRecording || captions.pipeline.startsAfterVoiceSample
+        if (ServiceKeepAlive.ends(screen.phase, screen.pausedForSpeech, screen.soundsOnly, screen.pausedForRecording, startsAgain)) {
             finish()
             return
         }

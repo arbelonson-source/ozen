@@ -43,6 +43,25 @@ public struct TranscriptSegment: Identifiable, Sendable, Equatable {
     public func languageCode(orCurrent current: String) -> String {
         languageCode ?? current
     }
+
+    /// How far behind the newest pass the shown line's time may be. "Nothing
+    /// has been said for a while" is measured from it, in minutes.
+    static let shownTimeMayLag: TimeInterval = 2
+
+    /// Whether showing `update` in place of this line would change nothing a
+    /// reader sees. Another pass over the same words still moves the time and
+    /// the confidence, and a line being written isn't marked by either; once
+    /// it is finished they count, so a finished line is always written.
+    func readsTheSame(as update: TranscriptSegment) -> Bool {
+        if self == update { return true }
+        guard !isCommitted, !update.isCommitted,
+              abs(update.lastUpdateTimestamp - lastUpdateTimestamp) < Self.shownTimeMayLag else { return false }
+        var same = update
+        same.lastUpdateTimestamp = lastUpdateTimestamp
+        same.confidence = confidence
+        same.scoredBy = scoredBy
+        return self == same
+    }
 }
 
 /// When a caption line should say "this may not be what was said".
@@ -217,7 +236,7 @@ public struct CaptionStabilizer: Sendable {
         if liveAgreements.count > 4 {
             liveAgreements = liveAgreements.filter { $0.key == token.utteranceID }
         }
-        return liveAgreements[token.utteranceID, default: LiveAgreement()].settle(token.text)
+        return liveAgreements[token.utteranceID, default: LiveAgreement()].settle(token.text, at: token.timestamp)
     }
 
     /// Where each line is in `segments`, which lines are only ever added
@@ -381,10 +400,11 @@ public struct CaptionStabilizer: Sendable {
     /// without re-scanning the whole transcript. Only ever looks at lines
     /// that are still open, not every line ever said.
     @discardableResult
-    public mutating func commitStale(now: TimeInterval) -> [TranscriptSegment] {
+    public mutating func commitStale(now: TimeInterval, awaitingDecode: Bool = false) -> [TranscriptSegment] {
+        let threshold = awaitingDecode ? 2 * silenceCommitThreshold : silenceCommitThreshold
         var justCommitted: [TranscriptSegment] = []
         for index in openIndices.sorted() {
-            if now - segments[index].lastUpdateTimestamp >= silenceCommitThreshold {
+            if now - segments[index].lastUpdateTimestamp >= threshold {
                 segments[index].isCommitted = true
                 segments[index].isProvisionalCommit = true
                 provisionalCommits.insert(segments[index].id)

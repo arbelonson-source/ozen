@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.core
 
 import java.io.File
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -19,6 +20,33 @@ import kotlin.test.assertTrue
 class SoundAlertsSharedCasesTest {
     private val table: JsonObject =
         Json.parseToJsonElement(File(System.getProperty("ozen.fixtures"), "logic/sound-alerts.json").readText(Charsets.UTF_8)).jsonObject
+
+    @Test
+    fun competingSirens() = runTest {
+        for (item in table.getValue("competingSirens").jsonArray.map { it.jsonObject }) {
+            val detector = FakeSoundDetector()
+            val (pipeline, _, _) = makePipeline(soundDetector = detector)
+            val announced = ArrayList<String>()
+            pipeline.onSoundAlert = { announced.add(it.event.identifier) }
+            val settings = AppSettings.default
+            val muted = item.getValue("muted").jsonArray.map { it.jsonPrimitive.content }.toSet()
+            settings.soundAlerts = SoundAlertPreferences(mutedIdentifiers = muted)
+            pipeline.start(settings)
+            for ((index, key) in listOf("first", "second").withIndex()) {
+                val labels = item.getValue(key).jsonArray.map { it.jsonArray }.map { it[0].jsonPrimitive.content to it[1].jsonPrimitive.double }
+                detector.pushReading(SoundEventCatalog.matchingObservations(labels, 0.3, 100.0 + index))
+            }
+            val note = item.getValue("note").jsonPrimitive.content
+            val recorded = item.getValue("recorded").jsonPrimitive.int
+            val expected = item.getValue("announced").jsonArray.map { it.jsonPrimitive.content }
+            assertTrue(eventually { pipeline.soundAlerts.size == recorded }, note)
+            assertEquals(expected, announced, note)
+            assertEquals(expected.first(), pipeline.screenSoundAlert?.event?.identifier, note)
+            assertEquals(expected.first(), pipeline.bannerSoundAlert?.event?.identifier, note)
+            assertEquals(101.0, pipeline.screenSoundAlert?.timestamp, note)
+            pipeline.stop()
+        }
+    }
 
     private fun strings(key: String) = table.getValue(key).jsonArray.map { it.jsonPrimitive.content }
 

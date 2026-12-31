@@ -15,6 +15,10 @@ on:
           - iPhone SE (3rd generation)
           - App Store iPhone 6.9-inch
           - App Store iPad 13-inch
+      full_keyboard_access:
+        description: Turn on Full Keyboard Access in the simulator and run only KeyboardWalkUITests (which press Tab, Space, Return and Escape); with a test chosen below, that test only. Off, a run of every test leaves KeyboardWalkUITests out
+        type: boolean
+        default: false
       test:
         description: Run only this test of OzenScreenshotUITests (e.g. testOnboardingGermanAccessibilityText), or of another class as Class/testName (e.g. RightToLeftUITests/testHebrewOnboardingFooterAndSwipeMirror); empty runs them all
         type: string
@@ -124,21 +128,31 @@ jobs:
           echo "runtime=$RUNTIME" >> "$GITHUB_OUTPUT"
           echo "device_type=$DEVICE_TYPE" >> "$GITHUB_OUTPUT"
 
-      - name: Boot the simulator
-        # The tidy status bar is set at the start of each test run (below),
-        # so a fresh simulator made for a second run gets it too.
-        timeout-minutes: 8
-        run: |
-          xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
-          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}"
-
       - name: Work out which tests to run
         id: only
         env:
           ONLY_TEST: ${{ inputs.test }}
+          KEYBOARD_ACCESS: ${{ inputs.full_keyboard_access }}
         run: |
           ONLY=""
-          if [ -n "$ONLY_TEST" ]; then
+          if [ -z "$ONLY_TEST" ]; then
+            # The keyboard tests need Full Keyboard Access, which can change
+            # how the other tests behave, so the two kinds of
+            # run are kept apart: all the other tests with it off, only
+            # these with it on.
+            if [ "$KEYBOARD_ACCESS" = true ]; then
+              ONLY=" -only-testing:OzenUITests/KeyboardWalkUITests"
+            else
+              ONLY=" -skip-testing:OzenUITests/KeyboardWalkUITests -skip-testing:OzenUITests/LongLectureUITests"
+            fi
+          else
+            case "$ONLY_TEST" in
+              *KeyboardWalkUITests*)
+                if [ "$KEYBOARD_ACCESS" != true ]; then
+                  echo "KeyboardWalkUITests need full_keyboard_access: set it, or the Tab tests find no focus" >&2
+                  exit 1
+                fi ;;
+            esac
             if ! printf '%s' "$ONLY_TEST" | grep -qE '^([A-Za-z0-9_]+/)?test[A-Za-z0-9_]*( ([A-Za-z0-9_]+/)?test[A-Za-z0-9_]*)*$'; then
               echo "Not a test name: $ONLY_TEST" >&2
               exit 1
@@ -163,6 +177,20 @@ jobs:
             -scheme OzenUITests \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             2>&1 | tee xcodebuild-raw.log | xcpretty
+
+      - name: Boot the simulator
+        # Keep the simulator off during compilation, as in the iOS test job.
+        # The tidy status bar is set at the start of each test run (below),
+        # so a fresh simulator made for a second run gets it too.
+        timeout-minutes: 8
+        run: |
+          xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
+          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}"
+
+      - name: Turn on Full Keyboard Access
+        if: ${{ inputs.full_keyboard_access }}
+        timeout-minutes: 8
+        run: bash scripts/enable-full-keyboard-access.sh "${{ steps.sim.outputs.udid }}"
 
       - name: Run the screenshot UI tests
         # Ends the run as a failure, where the job's own limit would end it
@@ -197,6 +225,7 @@ jobs:
           WATCHDOG_SILENCE_SECONDS: 600
           WATCHDOG_ATTEMPTS: 2
           WATCHDOG_XCTEST_ONLY: 1
+          WATCHDOG_PREPARE: ${{ inputs.full_keyboard_access && 'bash scripts/enable-full-keyboard-access.sh' || '' }}
           WATCHDOG_TOTAL_SECONDS: ${{ inputs.test == '' && 4380 || 2340 }}
           WATCHDOG_MIN_ATTEMPT_SECONDS: ${{ inputs.test == '' && 2400 || 600 }}
           ONLY_ARGS: ${{ steps.only.outputs.args }}
@@ -220,14 +249,9 @@ jobs:
 
       - name: Verify tests actually ran (don't just trust a green exit code)
         # A run that selected no test at all ("Executed 0 tests", run
-        # 49919407597) ended green with no screenshot.
-        run: |
-          if ! grep -qE "Executed [1-9][0-9]* tests?," xcodebuild-raw.log; then
-            echo "No tests were actually executed - failing rather than trusting a green checkmark." >&2
-            grep -E "Executed|Test Suite" xcodebuild-raw.log || true
-            exit 1
-          fi
-          grep -E "Executed [0-9]+ tests?," xcodebuild-raw.log | tail -n 1
+        # 49919407597) ended green with no screenshot. Only the last
+        # attempt counts: an earlier one that stalled may have run tests.
+        run: bash scripts/verify-tests-ran.sh xcodebuild-raw.log
 
       - name: Keep the raw test log
         # Every run, the cut-off ones included, and before anything else

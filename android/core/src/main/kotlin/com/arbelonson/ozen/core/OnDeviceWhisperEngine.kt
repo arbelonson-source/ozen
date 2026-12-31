@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.core
 
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.DurationUnit
 import kotlin.time.TimeSource
@@ -62,6 +63,7 @@ class OnDeviceWhisperEngine(
     private val finishedLineFullWindow: Boolean = false,
     private val minimumWindowSeconds: Double = 0.0,
     finishedLineMinimumWindowSeconds: Double? = null,
+    private val droppedLines: DroppedLines = DroppedLines.shared,
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.WhisperKit
 
@@ -181,8 +183,20 @@ class OnDeviceWhisperEngine(
     // MARK: - TranscriptionEngine
 
     override suspend fun setCellularDownloadAllowed(allowed: Boolean) {
-        synchronized(lock) { cellularDownloadAllowed = allowed }
+        synchronized(lock) {
+            cellularDownloadAllowed = allowed
+            loader.setCellularDownloadAllowed(allowed)
+        }
     }
+
+    @Volatile private var intakeProgress = AudioIntake.Progress()
+
+    override val intakeSamples: Long get() = intakeProgress.samples
+    override val hasUndecodedSpeech: Boolean get() = intakeProgress.waiting
+
+    @Volatile private var yieldedFinals = AtomicInteger()
+
+    override val finalsYielded: Int get() = yieldedFinals.get()
 
     override suspend fun cancelDownload() {
         loader.cancelDownload()
@@ -313,8 +327,19 @@ class OnDeviceWhisperEngine(
 
     override val isLoadingModel: Boolean get() = synchronized(lock) { preparing > 0 }
 
-    override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> =
-        tokenFlow { tokens -> streamLock.withLock { runStreaming(languageCode, audio, tokens) } }
+    override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> {
+        val progress = AudioIntake.Progress()
+        intakeProgress = progress
+        val finals = AtomicInteger()
+        yieldedFinals = finals
+        return tokenFlow { tokens ->
+            try {
+                streamLock.withLock { runStreaming(languageCode, audio, tokens, finals, progress) }
+            } finally {
+                progress.waiting = false
+            }
+        }
+    }
 
     // MARK: - Streaming
 
@@ -346,13 +371,19 @@ class OnDeviceWhisperEngine(
         null
     }
 
-    private suspend fun runStreaming(languageCode: String, audio: Flow<FloatArray>, tokens: SendChannel<TranscriptToken>) {
+    private suspend fun runStreaming(
+        languageCode: String,
+        audio: Flow<FloatArray>,
+        tokens: SendChannel<TranscriptToken>,
+        finals: AtomicInteger,
+        progress: AudioIntake.Progress,
+    ) {
         val pipe = synchronized(lock) { passes } ?: throw NotPrepared()
         val specialTokenBegin = pipe.specialTokenBegin
 
         // Made where the model runs too: its buffer holds 30 s of audio,
         // about 1.9 MB to clear at every start of captions.
-        val intake = withContext(passDispatcher) { AudioIntake(voiceScorerOrNull(), (pauseSeconds * sampleRate).toInt()) }
+        val intake = withContext(passDispatcher) { AudioIntake(voiceScorerOrNull(), (pauseSeconds * sampleRate).toInt(), progress) }
         coroutineScope {
             // Taken in where the model runs, not on the collector's thread:
             // the app collects the captions on its main thread, and the voice
@@ -367,7 +398,7 @@ class OnDeviceWhisperEngine(
                 }
             }
             try {
-                streamLoop(pipe, specialTokenBegin, languageCode, intake, tokens)
+                streamLoop(pipe, specialTokenBegin, languageCode, intake, tokens, finals)
             } finally {
                 intakeJob.cancel()
             }
@@ -380,6 +411,7 @@ class OnDeviceWhisperEngine(
         languageCode: String,
         intake: AudioIntake,
         tokens: SendChannel<TranscriptToken>,
+        finals: AtomicInteger,
     ) {
         val livePass = WhisperPassOptions.live(languageCode)
         val finalPass = WhisperPassOptions.final(languageCode)
@@ -430,6 +462,8 @@ class OnDeviceWhisperEngine(
         var lastShownText = ""
         var lastShownConfidence: Float? = null
         var previewsSkipped = false
+        var waitingAt = -1
+        var waitingSince = timeSource.markNow()
 
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -476,9 +510,22 @@ class OnDeviceWhisperEngine(
             val tooLong = total >= maxSamples
             val isFinal = pauseReached || tooLong || status.finished
             val stillTalkingAtCap = tooLong && !pauseReached && !status.finished
-            if (isFinal && !stillTalkingAtCap &&
-                intake.holdForQuietVoice(lineEndAtPause ?: speechEnd, padSamples, quietVoiceMostSamples)
-            ) continue
+            if (isFinal && !stillTalkingAtCap) {
+                // A voice score needs at most 256 ms of new audio. Give a
+                // stalled microphone half a second, then finish with what we have.
+                if (waitingAt != gone + total) {
+                    waitingAt = gone + total
+                    waitingSince = timeSource.markNow()
+                }
+                if (intake.holdForQuietVoice(
+                        lineEndAtPause ?: speechEnd, padSamples, quietVoiceMostSamples,
+                        waitForMore = waitingSince.elapsedNow().inWholeMilliseconds < 500,
+                    )
+                ) {
+                    if (!status.finished) delay(50)
+                    continue
+                }
+            }
             val interval = secondsBetweenLivePasses(lastLivePassSeconds)
             val enoughNewAudio = total - samplesAtLastPass >= (interval * sampleRate).toInt()
             val speechSoFar = speechEnd - (status.firstSpeechStart ?: speechEnd)
@@ -636,6 +683,7 @@ class OnDeviceWhisperEngine(
                         // changes its mind about words as well as about itself.
                         uncertainWords = if (isFinal) WhisperPassScoring.uncertainWords(it, specialTokenBegin, languageCode) else emptyList(),
                         temperature = it.temperature ?: 0f,
+                        scoredOverTokens = true,
                     )
                 }
                 // A live pass that used all its room was looping on one sound
@@ -657,6 +705,7 @@ class OnDeviceWhisperEngine(
                 PassOutcome(
                     seen = summaries.size,
                     accepted = pass.segments.size,
+                    dropped = pass.dropped,
                     text = pass.text,
                     confidence = CaptionConfidence.whisperConfidence(pass.segments),
                     uncertainWords = pass.segments.flatMap { it.uncertainWords },
@@ -664,6 +713,7 @@ class OnDeviceWhisperEngine(
                 )
             }
             val text = outcome.text
+            if (isFinal) droppedLines.add(outcome.dropped)
             synchronized(lock) {
                 tally.recordSegments(seen = outcome.seen, accepted = outcome.accepted)
                 if (isFinal) tally.recordFinalPass(cameBackEmpty = text.isEmpty())
@@ -676,6 +726,7 @@ class OnDeviceWhisperEngine(
             val shown = if (text.isEmpty()) lastShownText else text
             val shownConfidence = if (text.isEmpty()) lastShownConfidence else outcome.confidence
             if (shown.isNotEmpty()) {
+                if (isFinal) finals.incrementAndGet()
                 tokens.trySend(
                     TranscriptToken(
                         utteranceID = utteranceID,
@@ -739,6 +790,7 @@ class OnDeviceWhisperEngine(
 private class PassOutcome(
     val seen: Int,
     val accepted: Int,
+    val dropped: List<DropReason>,
     val text: String,
     val confidence: Float?,
     val uncertainWords: List<String>,

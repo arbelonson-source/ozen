@@ -44,7 +44,10 @@ nonisolated final class ReportedLines: @unchecked Sendable {
 @MainActor
 @Observable
 final class TranscribeRecordingModel {
-    private(set) var state: FileTranscription = .idle
+    private(set) var state: FileTranscription = .idle {
+        didSet { if !isWorking { confirmingStop = false } }
+    }
+    var confirmingStop = false
     private(set) var shareText = ""
     private(set) var subtitlesURL: URL?
 
@@ -220,8 +223,12 @@ final class TranscribeRecordingModel {
         running = Task { [weak self] in await self?.run(ready, model: model) }
     }
 
-    func stop() {
-        running?.cancel()
+    // The dialog must only stop the task it was opened for.
+    var stop: @MainActor () -> Void {
+        { [weak self, running] in
+            guard self?.isWorking == true else { return }
+            running?.cancel()
+        }
     }
 
     /// iOS lets a locked or left app finish its work only for a short while.

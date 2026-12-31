@@ -140,6 +140,65 @@ class CaptionPipelineDownloadNetworkTest {
     }
 
     @Test
+    fun `Download now follows a retry of this model and expires once it is ready`() = runTest {
+        val (pipeline, engine) = makeNetworkPipeline(network = FakeNetworkMonitor(NetworkConditions.cellular))
+        pipeline.start(cellularSettings())
+        engine.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelDownloadFailed, "interrupted")
+        pipeline.approveCellularDownload()
+        engine.availability = EngineAvailability.Available
+        pipeline.retry()
+        assertTrue(pipeline.phase.isListening)
+        assertEquals(listOf(true, true), engine.cellularAllowedSeen)
+        pipeline.restart(cellularSettings())
+        assertEquals(EngineUnavailability.Kind.WaitingForWiFi, pipeline.phase.failure?.engineUnavailability?.kind)
+        assertEquals(2, engine.prepareCount)
+        pipeline.setAllowCellularModelDownload(true)
+        assertTrue(pipeline.phase.isListening)
+        assertEquals(3, engine.prepareCount)
+        pipeline.stop()
+    }
+
+    @Test
+    fun `Download now ends on Stop or a change of model file even with the same variant`() = runTest {
+        for (stop in listOf(false, true)) {
+            val (pipeline, engine) = makeNetworkPipeline(network = FakeNetworkMonitor(NetworkConditions.cellular))
+            val original = cellularSettings().apply {
+                spokenLanguage = UILanguage.Hebrew
+                phoneModelFile = PhoneModelCatalog.OZEN_HEBREW_FILE
+            }
+            pipeline.start(original)
+            engine.availability = EngineAvailability.unavailable(EngineUnavailability.Kind.ModelDownloadFailed, "interrupted")
+            pipeline.approveCellularDownload()
+            assertEquals(listOf(true), engine.cellularAllowedSeen)
+            engine.availability = EngineAvailability.Available
+            if (stop) {
+                pipeline.stop()
+                pipeline.start(original)
+            } else {
+                val changed = original.copy().apply { phoneModelFile = PhoneModelCatalog.GENERAL_FILE }
+                assertFalse(changed.phoneModel.file == original.phoneModel.file)
+                assertEquals(original.whisperModelVariant, changed.whisperModelVariant)
+                pipeline.retry(changed)
+            }
+            assertEquals(EngineUnavailability.Kind.WaitingForWiFi, pipeline.phase.failure?.engineUnavailability?.kind)
+            assertEquals(1, engine.prepareCount)
+            pipeline.stop()
+        }
+    }
+
+    @Test
+    fun `a Download now tap that arrives after Stop cannot authorize the next start`() = runTest {
+        val (pipeline, engine) = makeNetworkPipeline(network = FakeNetworkMonitor(NetworkConditions.cellular))
+        pipeline.start(cellularSettings())
+        pipeline.stop()
+        pipeline.approveCellularDownload()
+        pipeline.start(cellularSettings())
+        assertEquals(EngineUnavailability.Kind.WaitingForWiFi, pipeline.phase.failure?.engineUnavailability?.kind)
+        assertEquals(0, engine.prepareCount)
+        pipeline.stop()
+    }
+
+    @Test
     fun `turning on the setting while waiting starts the download`() = runTest {
         val (pipeline, _) = makeNetworkPipeline(network = FakeNetworkMonitor(NetworkConditions.cellular))
         pipeline.start(cellularSettings())

@@ -1,12 +1,9 @@
 import SwiftUI
 import OzenKit
 
-/// One utterance. `isCommitted` drives the only visual difference that
-/// matters here: committed text is at full strength and permanent, pending
-/// text is dimmer to signal "still settling" — nothing is ever truncated in
-/// either state. Only the colour changes, never the slant or weight: Hebrew
-/// has no italic, so iOS would skew the letters of the very line being read,
-/// and a change of weight re-wraps the line at the moment it locks in.
+/// Pending speech keeps a stroke in the reading margin even when Increase
+/// Contrast gives it the same colour as finished speech. The words keep
+/// their weight and width when the stroke goes away.
 struct CaptionRow: View {
     let segment: TranscriptSegment
     let speakerName: String?
@@ -21,75 +18,129 @@ struct CaptionRow: View {
     /// The spoken language's code, for a line with no letters of its own.
     let languageCode: String
     @Environment(\.openURL) private var openURL
+    @ScaledMetric(relativeTo: .subheadline) private var nameSize: Double = 16
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var starPulse = false
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if showsSpeakerLabel, let speakerName {
-                HStack(spacing: 6) {
-                    Text(speakerName)
-                        .font(.system(size: max(15, display.fontSize * 0.5), weight: .semibold))
-                    Circle()
-                        .frame(width: 10, height: 10)
-                }
-                .foregroundStyle(SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: speakerName, slots: speakerSlots, on: theme.colorScheme))
-            }
+    // The scroll view gives each side 20 points. Keep the speaker dot
+    // and pending stroke on the same axis inside the leading margin.
+    private static let margin: CGFloat = 16
+    private static let dot: CGFloat = 10
 
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if isStarred {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: max(14, display.fontSize * 0.6)))
-                        .foregroundStyle(Color.yellow.readable(on: theme.colorScheme))
-                }
-                if isKeywordHit {
-                    // The yellow field alone is easy to miss scrolling back
-                    // with weak eyes; a bell marks the line the way the star
-                    // and question mark mark theirs.
-                    Image(systemName: "bell.fill")
-                        .font(.system(size: max(14, display.fontSize * 0.6)))
-                        .foregroundStyle(theme.text)
-                }
-                if isUncertain {
-                    // Not a colour change: the words stay as readable as
-                    // every other line, with a mark saying they may be wrong.
-                    Image(systemName: "questionmark.circle")
-                        .font(.system(size: max(14, display.fontSize * 0.6)))
-                        .foregroundStyle(theme.pendingText)
-                }
-                Text(
-                    caption: CaptionLayout.displayText(segment.text, languageCode: languageCode),
-                    emphasizingNumbers: display.emphasizeNumbers,
-                    languageCode: languageCode,
-                    size: display.fontSize,
-                    // A line still being written keeps its dimmer colour
-                    // throughout, numbers included, so it reads as unfinished.
-                    numberColor: segment.isCommitted ? theme.numberText : nil,
-                    uncertainWords: marksUncertainWords && segment.isCommitted ? segment.uncertainWords : [],
-                    // Only once the engine says the line is final: a
-                    // number still being heard can change under her finger.
-                    linkingPhoneNumbers: segment.isSettled,
-                    boxingNumbers: theme.boxesNumbers
-                )
-                    .font(.system(size: display.fontSize, weight: display.boldText ? .bold : .medium))
-                    .foregroundStyle(segment.isCommitted ? theme.text : theme.pendingText)
-                    // A tappable number takes the theme's own number colour,
-                    // not the system blue, which is dim on the light theme.
-                    .tint(theme.numberText)
-                    .boxingNumbers(theme.boxesNumbers, color: theme.numberText, fontSize: display.fontSize)
-                    .multilineTextAlignment(.leading)
-                    .lineSpacing(display.fontSize * 0.15)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, isKeywordHit ? 8 : 0)
-                    .padding(.vertical, isKeywordHit ? 4 : 0)
-                    .background(
-                        // A keyword line keeps a soft yellow field behind it,
-                        // so the reader can find "where my name was said"
-                        // after the buzz, even a screenful later.
-                        isKeywordHit ? Color.yellow.opacity(theme.colorScheme == .dark ? 0.22 : 0.35) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 8)
-                    )
+    private var heading: String? { showsSpeakerLabel ? speakerName : nil }
+
+    private var headingSize: Double {
+        let preferred = max(16, nameSize, display.fontSize * 0.5)
+        return min(preferred, display.fontSize * 0.8, 32)
+    }
+
+    private var markCount: Int {
+        (isStarred ? 1 : 0) + (isKeywordHit ? 1 : 0) + (isUncertain ? 1 : 0)
+    }
+
+    @ViewBuilder
+    private var marks: some View {
+        if isStarred {
+            Image(systemName: "star.fill")
+                .foregroundStyle(Color.yellow.readable(on: theme.colorScheme))
+                .symbolEffect(.bounce, value: starPulse)
+        }
+        if isKeywordHit {
+            Image(systemName: "bell.fill")
+                .foregroundStyle(theme.text)
+        }
+        if isUncertain {
+            Image(systemName: "questionmark.circle")
+                .foregroundStyle(theme.pendingText)
+        }
+    }
+
+    private func speakerHeading(_ name: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Self.margin - Self.dot) {
+            Circle()
+                .frame(width: Self.dot, height: Self.dot)
+            Text(name)
+                .font(.system(size: headingSize, weight: .semibold))
+                .multilineTextAlignment(.leading)
+                .lineSpacing(headingSize * 0.1)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if markCount > 0 {
+                HStack(spacing: 6) { marks }
+                    .font(.system(size: min(22, headingSize)))
+                    .fixedSize()
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: name, slots: speakerSlots, on: theme.colorScheme))
+    }
+
+    private var words: some View {
+        Text(
+            caption: CaptionLayout.displayText(segment.text, languageCode: languageCode),
+            emphasizingNumbers: display.emphasizeNumbers,
+            languageCode: languageCode,
+            size: display.fontSize,
+            numberColor: segment.isCommitted ? theme.numberText : nil,
+            uncertainWords: marksUncertainWords && segment.isCommitted ? segment.uncertainWords : [],
+            linkingPhoneNumbers: segment.isSettled,
+            boxingNumbers: theme.boxesNumbers
+        )
+        .font(.system(size: display.fontSize, weight: display.boldText ? .bold : .medium))
+        .contentTransition(.identity)
+        .foregroundStyle(segment.isCommitted ? theme.text : theme.pendingText)
+        .tint(theme.numberText)
+        .boxingNumbers(theme.boxesNumbers, color: theme.numberText, fontSize: display.fontSize)
+        .multilineTextAlignment(.leading)
+        .lineSpacing(display.fontSize * 0.15)
+        .fixedSize(horizontal: false, vertical: true)
+        .background {
+            if isKeywordHit {
+                let field = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                field
+                    .fill(theme.keyword?.field ?? Color(rgb: CaptionColors.highlightField(onDark: theme.colorScheme == .dark)))
+                    .overlay {
+                        if let keyword = theme.keyword {
+                            field.strokeBorder(keyword.edge, lineWidth: 1.5)
+                        }
+                    }
+                    .padding(.horizontal, -6)
+                    .padding(.vertical, -3)
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: max(5, display.fontSize * 0.12)) {
+            if let heading { speakerHeading(heading) }
+            HStack(alignment: markCount > 1 ? .top : .firstTextBaseline, spacing: 8) {
+                // A repeated speaker has no heading. Keep all the marks
+                // in one narrow column beside those words.
+                if heading == nil, markCount > 0 {
+                    VStack(spacing: 2) { marks }
+                        .font(.system(size: min(24, max(14, display.fontSize * 0.5))))
+                        .frame(width: min(30, max(18, display.fontSize * 0.65)))
+                        .fixedSize()
+                }
+                words
+            }
+            .padding(.leading, Self.margin)
+            .background(alignment: .leading) {
+                if !segment.isSettled {
+                    Capsule()
+                        .fill(display.theme == .highContrast ? Color.white : Color.green.readable(on: theme.colorScheme))
+                        .frame(width: 3)
+                        .frame(width: Self.dot)
+                        .padding(.vertical, 2)
+                        .transition(.identity)
+                }
+            }
+        }
+        .padding(.leading, -Self.margin)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        .onChange(of: isStarred) { _, starred in
+            if starred && !reduceMotion { starPulse.toggle() }
+        }
         // Each line reads the way its own words do, whatever language the
         // buttons around it are in: Hebrew from the right, English from
         // the left.
@@ -135,6 +186,7 @@ struct NameSpeakerSheet: View {
     @State private var renaming: String?
     @FocusState private var typing: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var tooOldText: String {
         tr("השורה הזו ישנה מדי כדי לזהות ממנה את הקול. אפשר ללחוץ לחיצה ארוכה על שורה חדשה יותר של אותו אדם.", "This line is too old to recognize the voice from. Press and hold a newer line by the same person.")
@@ -144,19 +196,48 @@ struct NameSpeakerSheet: View {
         segment.speakerClusterID.flatMap { id in viewModel.pipeline.speakerClusters.first(where: { $0.id == id })?.name }
     }
 
-    private var trimmedName: String { SavedPersonMerge.submitted(name, savedNames: savedNames) }
+    private var savedSpeakers: [SavedSpeaker] { SavedSpeaker.grouping(viewModel.settings.speakerProfiles) }
+    private var trimmedName: String { SavedPersonMerge.submitted(name, savedNames: savedSpeakers.map(\.name)) }
     private var canSave: Bool { !trimmedName.isEmpty && segment.speakerClusterID != nil }
+
+    private var hiddenStatus: String {
+        tr("לא להציג בכתוביות את המילים של האדם הזה", "Don't caption this person") + " — " + tr("פעיל", "On")
+    }
 
     /// Someone already saved, split off as a new "speaker 3": one tap puts
     /// the right name in the field instead of typing it again. It used to
     /// save and close at once, and a near-miss on the next row filed this
     /// voice under the wrong person, with deleting that person the only way
     /// back; Save still commits it.
-    private var savedNames: [String] {
-        SavedSpeaker.grouping(viewModel.settings.speakerProfiles).map(\.name)
+    private func savedChoice<Title: View>(_ speaker: SavedSpeaker, @ViewBuilder title: () -> Title) -> some View {
+        Button {
+            name = speaker.name
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                title()
+                if speaker.isHidden {
+                    Text(hiddenStatus)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .multilineTextAlignment(.leading)
+        }
+        .accessibilityLabel(Text(verbatim: speaker.name))
+        .accessibilityValue(Text(verbatim: speaker.isHidden ? hiddenStatus : ""))
     }
 
     var body: some View {
+        let speakers = savedSpeakers
+        let current = currentName
+        let chosenName = SavedPersonMerge.destination(renaming: current, to: trimmedName, savedNames: speakers.map(\.name))
+        // A spelling change like Dana to dana keeps the current person's
+        // setting unless Save would land on a different saved person.
+        let target = speakers.first { $0.name == chosenName }
+        let hidden = target?.isHidden ?? speakers.contains {
+            $0.name == current && $0.isHidden && SavedPersonMerge.isSamePerson($0.name, name)
+        }
         NavigationStack {
             Form {
                 Section {
@@ -175,6 +256,7 @@ struct NameSpeakerSheet: View {
                         // A filled field is read as its value alone, with no name.
                         .accessibilityLabel(tr("שם", "Name"))
                         .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
                         .focused($typing)
                         .submitLabel(.done)
                         .onSubmit { if canSave { askOrSave() } }
@@ -183,20 +265,26 @@ struct NameSpeakerSheet: View {
                         Text(tooOldText)
                             .font(.body)
                             .foregroundStyle(.readable(.orange))
+                    } else if segment.speakerClusterID == nil {
+                        Text(tr("עדיין לא זוהה קול לשורה הזו. נסו שוב אחרי שהאדם ידבר עוד קצת.", "No voice has been identified for this line yet. Try again after the person talks a bit more."))
+                    } else if hidden {
+                        Text(hiddenStatus)
+                            .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text(segment.speakerClusterID == nil
-                             ? tr("עדיין לא זוהה קול לשורה הזו. נסו שוב אחרי שהאדם ידבר עוד קצת.", "No voice has been identified for this line yet. Try again after the person talks a bit more.")
-                             : tr("מעכשיו כל מה שהקול הזה יגיד יופיע עם השם הזה.", "From now on, everything this voice says will show with this name."))
+                        Text(tr("מעכשיו כל מה שהקול הזה יגיד יופיע עם השם הזה.", "From now on, everything this voice says will show with this name."))
                     }
                 }
-                if segment.speakerClusterID != nil, !savedNames.isEmpty {
+                if segment.speakerClusterID != nil, !speakers.isEmpty {
                     Section(tr("דוברים שמורים", "Saved speakers")) {
-                        ForEach(savedNames, id: \.self) { saved in
-                            let chosen = SavedPersonMerge.isChosen(saved, typed: name, savedNames: savedNames, renaming: currentName)
-                            Button {
-                                name = saved
-                            } label: {
+                        ForEach(speakers) { speaker in
+                            let saved = speaker.name
+                            let chosen = saved == chosenName
+                            savedChoice(speaker) {
                                 Label(saved, systemImage: chosen ? "checkmark.circle.fill" : "person.wave.2")
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
                             .accessibilityAddTraits(chosen ? .isSelected : [])
                         }
@@ -215,7 +303,7 @@ struct NameSpeakerSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .confirmationDialog(renamingTitle, isPresented: askingAboutRename, titleVisibility: .visible) {
             Button(tr("לשנות בכל מקום", "Change everywhere")) { save(onlyThisLine: false) }
             Button(tr("רק בשורה הזו", "Only this line")) { save(onlyThisLine: true) }
@@ -225,7 +313,7 @@ struct NameSpeakerSheet: View {
             // Focus asked for while the sheet is still sliding up is often
             // dropped: wait for it to settle.
             try? await Task.sleep(for: .milliseconds(400))
-            typing = segment.speakerClusterID != nil && savedNames.isEmpty
+            typing = segment.speakerClusterID != nil && savedSpeakers.isEmpty
         }
     }
 
@@ -264,6 +352,18 @@ struct NameSpeakerSheet: View {
     }
 }
 
+// Alerts can sit over a sheet. Keep the theme's tint over a solid base
+// so text behind an alert never shows through its words.
+private struct CaptionAlertBackground: View {
+    let tint: Color
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        shape.fill(Color(uiColor: .systemBackground))
+            .overlay(shape.fill(tint))
+    }
+}
+
 /// The sound-event banner: big icon, the Hebrew name, importance colour.
 /// Tapping dismisses. Critical alerts (sirens, smoke detector) are red and
 /// stay longer; everything else is calm.
@@ -274,6 +374,8 @@ struct SoundAlertBanner: View {
     var heardAt: String? = nil
     let onDismiss: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .title3) private var iconSize: CGFloat = 30
     @State private var rung = false
 
     private var heardWhileAway: String? {
@@ -289,32 +391,42 @@ struct SoundAlertBanner: View {
         SoundAlertSpeech.spoken(alert.event)
     }
 
+    private var soundAndTime: some View {
+        let layout = BannerIconLayout.layout(at: dynamicTypeSize)
+        return layout {
+            Image(systemName: alert.event.systemImage)
+                .font(.system(size: min(iconSize, 40), weight: .semibold))
+                .frame(minHeight: 32)
+                .symbolEffect(.bounce, value: rung)
+                .onAppear { if !reduceMotion, heardAt == nil { rung = true } }
+            VStack(alignment: .leading, spacing: 4) {
+                BannerTitle(alert.event.name, style: .sound)
+                Text(heardWhileAway ?? (alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .opacity(BannerPalette.subtitleOpacity)
+            }
+            .multilineTextAlignment(.leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var body: some View {
         Button(action: onDismiss) {
-            HStack(spacing: 14) {
-                // One hop as it arrives, to catch the eye.
-                Image(systemName: alert.event.systemImage)
-                    .font(.system(size: 30, weight: .semibold))
-                    .symbolEffect(.bounce, value: rung)
-                    .onAppear { if !reduceMotion, heardAt == nil { rung = true } }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(alert.event.name)
-                        .font(.title3.weight(.bold))
-                    Text(heardWhileAway ?? (alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
-                        .font(.subheadline)
-                        .opacity(BannerPalette.subtitleOpacity)
-                }
-                Spacer()
+            BannerFrame {
+                soundAndTime
+            } close: {
                 Image(systemName: "xmark")
                     .font(.headline)
-                    .opacity(0.7)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .frame(width: 44, height: 44)
+                    .padding(.trailing, 6)
+                    .opacity(BannerPalette.subtitleOpacity)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
             .frame(maxWidth: .infinity)
             // White on the system orange of a doorbell alert is under 3:1;
             // the deeper shade keeps the words readable at a glance.
-            .background(SoundAlertsView.tint(alert.event.importance).deepShade.opacity(BannerPalette.fillAlpha), in: RoundedRectangle(cornerRadius: 16))
+            .background(CaptionAlertBackground(tint: SoundAlertsView.tint(alert.event.importance).deepShade.opacity(BannerPalette.fillAlpha)))
             .foregroundStyle(.white)
             .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
         }
@@ -352,6 +464,7 @@ struct AlertFlashOverlay: View {
     let alert: SoundAlert?
     var standIn: BuzzStandIn? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var flashing: Run?
     /// Kept after a flash ends, so its last fade doesn't change colour.
     @State private var tint = Tint.sound(.critical)
@@ -374,9 +487,15 @@ struct AlertFlashOverlay: View {
     }
 
     private var colour: Color {
+        if colorScheme == .light {
+            switch tint {
+            case .sound(let importance): return Color(rgb: AlertFlash.lightScreenTint(for: importance))
+            case .heard: return Color(rgb: AlertFlash.standInLightScreenTint)
+            }
+        }
         switch tint {
-        case .sound(let importance): SoundAlertsView.tint(importance)
-        case .heard: .yellow
+        case .sound(let importance): return SoundAlertsView.tint(importance)
+        case .heard: return Color.systemTint(AlertFlash.standInHue)
         }
     }
 
@@ -447,11 +566,13 @@ struct KeywordHitPill: View {
         Button(action: onDismiss) {
             Label(text, systemImage: "text.badge.star")
                 .font(.headline)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(Color.yellow.opacity(0.9), in: Capsule())
-                .foregroundStyle(.black)
                 .frame(minHeight: 44)
+                .background(CaptionAlertBackground(tint: Color(rgb: CaptionColors.keywordHighlight).opacity(CaptionColors.keywordPillAlpha)))
+                .foregroundStyle(.black)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

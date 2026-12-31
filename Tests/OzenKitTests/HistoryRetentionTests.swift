@@ -174,6 +174,22 @@ struct HistoryRetentionTests {
         #expect(store.load(id: live.id) != nil)
     }
 
+    @Test("the writer says which conversations it deleted")
+    func writerNamesWhatItDeleted() throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let writer = TranscriptHistoryWriter(store: store, queue: DispatchQueue(label: "test.retention.ids"))
+        let old = conversation(startedDaysAgo: 400, endedDaysAgo: 400)
+        let onScreen = conversation(startedDaysAgo: 400, endedDaysAgo: 400)
+        let recent = conversation(startedDaysAgo: 1, endedDaysAgo: 1)
+        for record in [old, onScreen, recent] { try store.save(record) }
+
+        #expect(writer.deleteExpiredIDsNow(retention: .forever, now: now, protecting: []).isEmpty)
+        #expect(writer.deleteExpiredIDsNow(retention: .year, now: now, protecting: [onScreen.id]) == [old.id])
+        #expect(store.load(id: onScreen.id) != nil)
+        #expect(store.load(id: recent.id) != nil)
+    }
+
     @Test("the writer does nothing when set to keep forever, and prunes behind queued saves otherwise")
     func writerPrunes() async throws {
         let (store, dir) = makeStore()

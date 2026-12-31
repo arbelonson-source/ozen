@@ -3,12 +3,31 @@ import OzenKit
 
 @MainActor
 public enum SpeakingOutputRoute {
-    private static var chosenSpeaker = false
+    private static let speaker = ReplySpeakerOverride { port in
+        let session = AVAudioSession.sharedInstance()
+        switch port {
+        case .speaker:
+            guard (try? session.setActive(true)) != nil else { return false }
+            return (try? session.overrideOutputAudioPort(.speaker)) != nil
+        case .system:
+            guard session.currentRoute.outputs.allSatisfy({ $0.portType == .builtInSpeaker }) else { return true }
+            return (try? session.overrideOutputAudioPort(.none)) != nil
+        }
+    }
+
+    static var isOverridingSpeaker: Bool { speaker.isOverriding }
+
     nonisolated(unsafe) private static var routeObserver: NSObjectProtocol?
+
+    public static var pendingChoice: Bool { speaker.pending }
+
+    public static func cancelPendingChoice() {
+        speaker.cancelPendingChoice()
+    }
 
     public static func outputs() -> [SpeakingOutput] {
         startWatchingDevices()
-        if chosenSpeaker { return [SpeakingOutput(kind: .phoneSpeaker, name: "")] }
+        if speaker.requested && !speaker.pending { return [SpeakingOutput(kind: .phoneSpeaker, name: "")] }
         return AVAudioSession.sharedInstance().currentRoute.outputs.map {
             SpeakingOutput(kind: kind(of: $0), name: $0.portName)
         }
@@ -16,7 +35,7 @@ public enum SpeakingOutputRoute {
 
     public static func settleSeconds() -> Double {
         let session = AVAudioSession.sharedInstance()
-        let kinds = chosenSpeaker ? [SpeakingOutput.Kind.phoneSpeaker] : session.currentRoute.outputs.map(kind(of:))
+        let kinds = session.currentRoute.outputs.map(kind(of:))
         let kind = ReplySettle.routeKind(of: kinds)
         let onDevice = kind == .phoneSpeaker || kind == .earpiece
         let latency = onDevice ? nil : Int((session.outputLatency * 1_000).rounded())
@@ -24,12 +43,15 @@ public enum SpeakingOutputRoute {
     }
 
     @discardableResult
-    public static func useSpeaker() -> Bool {
+    public static func useSpeaker(whenAccepted: @escaping @MainActor () -> Void = {}) -> Bool {
         startWatchingDevices()
-        let session = AVAudioSession.sharedInstance()
-        setPlayingCategory(session)
-        chosenSpeaker = (try? session.overrideOutputAudioPort(.speaker)) != nil
-        return chosenSpeaker
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        speaker.choose(outputs: Set(outputs.map(\.uid)), whenAccepted: whenAccepted)
+        return speaker.isOverriding
+    }
+
+    static func restoreIfIdle() {
+        speaker.restoreIfIdle()
     }
 
     private static func setPlayingCategory(_ session: AVAudioSession) {
@@ -41,12 +63,14 @@ public enum SpeakingOutputRoute {
         )
     }
 
-    static func prepareToSpeak() {
-        let session = AVAudioSession.sharedInstance()
-        setPlayingCategory(session)
-        guard chosenSpeaker else { return }
-        try? session.setActive(true)
-        if (try? session.overrideOutputAudioPort(.speaker)) == nil { chosenSpeaker = false }
+    static func prepareToSpeak(generation: Int) {
+        checkRoute(devicesChanged: false)
+        setPlayingCategory(AVAudioSession.sharedInstance())
+        speaker.begin(generation: generation)
+    }
+
+    public static func finishSpeaking(generation: Int) {
+        speaker.end(generation: generation)
     }
 
     private static func kind(of port: AVAudioSessionPortDescription) -> SpeakingOutput.Kind {
@@ -61,6 +85,16 @@ public enum SpeakingOutputRoute {
         }
     }
 
+    private static func checkRoute(devicesChanged: Bool) {
+        guard speaker.requested || speaker.isOverriding else { return }
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        speaker.routeChanged(
+            devicesChanged: devicesChanged,
+            outputs: Set(outputs.map(\.uid)),
+            onSpeaker: outputs.contains { $0.portType == .builtInSpeaker }
+        )
+    }
+
     private static func startWatchingDevices() {
         guard routeObserver == nil else { return }
         routeObserver = NotificationCenter.default.addObserver(
@@ -68,8 +102,8 @@ public enum SpeakingOutputRoute {
         ) { note in
             let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             let reason = raw.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
-            guard reason == .newDeviceAvailable || reason == .oldDeviceUnavailable else { return }
-            MainActor.assumeIsolated { chosenSpeaker = false }
+            let devicesChanged = reason == .newDeviceAvailable || reason == .oldDeviceUnavailable
+            MainActor.assumeIsolated { checkRoute(devicesChanged: devicesChanged) }
         }
     }
 }

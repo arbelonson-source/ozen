@@ -16,6 +16,7 @@ struct PhasePresentation {
         /// Cut the phone off mid-phrase; captions then come back by themselves.
         case stopSpeaking
         case retry
+        case retrySounds
         case openSystemSettings
         case openEngineSettings
         /// Settings, opened where the phone's own backup model is offered.
@@ -54,6 +55,8 @@ struct PhasePresentation {
         case .pause: tr("השהיית כתוביות", "Pause captions")
         case .resume: tr("המשך כתוביות", "Continue captions")
         case .start: tr("התחלת כתוביות", "Start captions")
+        case .stopSpeaking: tr("עצירת הדיבור", "Stop speaking")
+        case .retrySounds: tr("נסו שוב", "Try again")
         default: nil
         }
     }
@@ -63,6 +66,7 @@ struct PhasePresentation {
         switch action {
         case .pause: "pause.fill"
         case .resume, .start: "play.fill"
+        case .stopSpeaking: "stop.fill"
         default: systemImage
         }
     }
@@ -71,6 +75,9 @@ struct PhasePresentation {
     /// button's own words now give.
     var stateDetail: String? {
         guard let detail, actionLabel != nil else { return detail }
+        if action == .stopSpeaking, let separator = detail.range(of: " · ") {
+            return String(detail[..<separator.lowerBound])
+        }
         let hints = [
             tr("הקישו כדי להשהות", "Tap to pause"),
             tr("הקישו כדי להמשיך", "Tap to continue"),
@@ -99,12 +106,33 @@ struct PhasePresentation {
         spokenLanguage: UILanguage = .hebrew,
         network: NetworkConditions? = nil,
         soundsOnly: Bool = false,
+        soundsOnlyRequested: Bool = false,
         builtInOffered: Bool = false,
         modelGettingReady: Bool = false,
+        starterCover: Bool = false,
         modelJustReady: Bool = false,
         pausedForRecording: Bool = false,
         soundAlertsPaused: Bool = false
     ) {
+        // A night chosen during a call can still have the old listening
+        // phase. The choice survives a lost microphone, too. Only actual
+        // capture earns the green listening state below.
+        if soundsOnlyRequested, !soundsOnly, !pausedForSpeech, !pausedForRecording,
+           phase == .idle || phase == .paused || phase.isListening {
+            self.init(
+                title: interruptedBySystem
+                    ? tr("ההתראות על צלילים מושהות בגלל שיחה או אפליקציה אחרת", "Sound alerts paused for a call or another app")
+                    : tr("ההתראות על צלילים מופעלות מחדש", "Sound alerts are starting again"),
+                detail: interruptedBySystem
+                    ? tr("הן ימשיכו לבד כשהמיקרופון יתפנה", "They’ll continue on their own once the microphone is free")
+                    : nil,
+                systemImage: interruptedBySystem ? "phone.fill" : "arrow.clockwise",
+                tint: .orange,
+                action: .retrySounds
+            )
+            return
+        }
+
         // Only captions the call interrupted come back when it ends: ones
         // she paused or stopped herself stay that way, and saying they
         // would continue on their own was false. So was it over a failure
@@ -204,9 +232,17 @@ struct PhasePresentation {
         // The phone's built-in recognition writes the captions until the
         // chosen model, still to download, is ready (see `BuiltInWhileWaiting`).
         case .listening where coveringForCloud && coverReason == .waitingForWiFi:
-            let detail = modelGettingReady
-                ? tr("בזיהוי הדיבור המובנה בטלפון, בזמן שהמודל בהכנה · הקישו כדי להשהות", "With the phone’s built-in recognition while the model gets ready · Tap to pause")
-                : tr("בזיהוי הדיבור המובנה בטלפון, עד שהמודל יירד ב־Wi‑Fi · הקישו כדי להשהות", "With the phone’s built-in recognition until the model downloads over Wi‑Fi · Tap to pause")
+            let detail: String
+            switch (starterCover, modelGettingReady) {
+            case (true, true):
+                detail = tr("עם מודל התחלה קטן, בזמן שהמודל שבחרתם בהכנה · הקישו כדי להשהות", "With a small starter model while the model you chose gets ready · Tap to pause")
+            case (true, false):
+                detail = tr("עם מודל התחלה קטן, עד שהמודל שבחרתם יירד ב־Wi‑Fi · הקישו כדי להשהות", "With a small starter model until the model you chose downloads over Wi‑Fi · Tap to pause")
+            case (false, true):
+                detail = tr("בזיהוי הדיבור המובנה בטלפון, בזמן שהמודל בהכנה · הקישו כדי להשהות", "With the phone’s built-in recognition while the model gets ready · Tap to pause")
+            case (false, false):
+                detail = tr("בזיהוי הדיבור המובנה בטלפון, עד שהמודל יירד ב־Wi‑Fi · הקישו כדי להשהות", "With the phone’s built-in recognition until the model downloads over Wi‑Fi · Tap to pause")
+            }
             self.init(title: tr("מאזינה", "Listening"), detail: detail, systemImage: "waveform", tint: .green, action: .pause)
 
         case .listening where coveringForCloud && engine == .homeServer && coveredEngine == .cloud:
@@ -236,7 +272,7 @@ struct PhasePresentation {
 
         case .failed(let failure):
             self.init(failure: failure, engine: engine, spokenLanguage: spokenLanguage)
-            if scheduledRetry != nil, !HomeServer.missingAddress(failure.engineUnavailability) {
+            if scheduledRetry != nil, failure.silentInput == nil, !HomeServer.missingAddress(failure.engineUnavailability) {
                 // The pipeline is already on it. Say so, calmly, and keep
                 // the tap as "try right now" rather than the only way out.
                 self = PhasePresentation(
@@ -342,6 +378,13 @@ struct PhasePresentation {
                 action: .openSystemSettings
             )
 
+        case .audioSessionFailed where failure.silentInput != nil:
+            self.init(
+                title: CaptionProblemText.microphoneSilent,
+                detail: tr("בדקו את מתג ההשתקה, ואז הקישו כדי לנסות שוב או בחרו מיקרופון אחר למטה", "Check the mute switch, then tap to retry or choose another microphone below"),
+                systemImage: "mic.slash", tint: .red, action: .retry
+            )
+
         case .audioSessionFailed:
             self.init(title: CaptionProblemText.microphoneNotResponding(inputName: failure.inputName), detail: tr("הקישו כדי לנסות שוב", "Tap to try again"), systemImage: "exclamationmark.triangle", tint: .red, action: .retry)
 
@@ -358,6 +401,14 @@ struct PhasePresentation {
 
     private init(engineFailure: EngineUnavailability?, engine: TranscriptionEngineKind?, spokenLanguage: UILanguage) {
         switch engineFailure?.kind {
+        case .speechRecognitionRestricted:
+            self.init(
+                title: CaptionProblemText.speechRecognitionBlocked,
+                detail: [CaptionProblemText.whoCanAllowSpeechRecognition, tr("הקישו כדי לנסות שוב", "Tap to try again")].joined(separator: " · "),
+                systemImage: "waveform.slash",
+                tint: .red,
+                action: .retry
+            )
         case .permissionDenied:
             self.init(
                 title: tr("אין אישור לזיהוי דיבור", "No speech recognition permission"),

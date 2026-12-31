@@ -198,4 +198,30 @@ done
 result skipped "${passed}INSTRUMENTATION_STATUS_CODE: -3\nINSTRUMENTATION_STATUS_CODE: -4\n$done_line"
 [ "$status" = 0 ] || fail "skipped tests beside passing ones failed the run ($status)"
 
+counts="$tmp/counts"
+mkdir -p "$counts/app/build"
+count_test() {
+  local line code name status=0
+  {
+    for line in "${@:3}"; do
+      code=${line##*:}
+      name=${line%:*}
+      printf 'INSTRUMENTATION_STATUS: class=Test\nINSTRUMENTATION_STATUS: test=%s\nINSTRUMENTATION_STATUS_CODE: %s\n' "$name" "$code"
+    done
+    echo "INSTRUMENTATION_CODE: -1"
+  } > "$counts/app/build/instrument.txt"
+  (cd "$counts" && SELECTORS="$1" python3 "$here/device-tests/count-tests.py") >"$counts/out" 2>&1 || status=$?
+  if [ "$status" != "$2" ]; then
+    cat "$counts/out" >&2
+    echo "Wrong result for $*" >&2
+    exit 1
+  fi
+}
+count_test all 0 pass:1 pass:0 skip:1 skip:-4
+count_test all 1 pass:1 pass:0 other:1
+count_test all 1 pass:1 pass:0 pass:1
+count_test all 1 skip:1 skip:-3
+count_test 'Test#one' 1 one:1 one:-4 two:1 two:0
+count_test 'Test#one' 0 one:1 one:0 two:1 two:-4
+
 echo "run-on-emulator: ok"

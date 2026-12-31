@@ -1,9 +1,15 @@
 package com.arbelonson.ozen
 
-import android.content.ClipData
-import android.content.ClipboardManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,11 +28,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,29 +52,31 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.arbelonson.ozen.core.ConversationStats
 import com.arbelonson.ozen.core.DisplayPreferences
@@ -71,6 +85,7 @@ import com.arbelonson.ozen.core.PhoneNumbers
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.UncertainWords
 import com.arbelonson.ozen.core.tr
+import com.arbelonson.ozen.ui.OzenColors
 import java.util.UUID
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -97,10 +112,10 @@ internal fun CaptionLines(
     // Read here, not by the screen that holds the list: a new word composes the list alone.
     val lines = readLines()
     val lastIndex = if (trailing != null) lines.size else lines.lastIndex
-    // The saved-conversation card can arrive after the lines (it is looked
-    // up while captions start), and above them it pushes the newest down.
-    LaunchedEffect(lines.size, lines.lastOrNull()?.text, following, display.fontSize, trailing != null, leading != null) {
-        if (following) list.follow(lastIndex, marks)
+    // A speaker label, a line mark or the saved-conversation card can
+    // arrive after the words and push them below the screen.
+    LaunchedEffect(lines.size, lines.lastOrNull(), following, display, trailing != null, leading != null) {
+        if (following && lastIndex >= 0) list.follow(lastIndex, marks, waitForLayout = true)
     }
     // The buttons coming back, or a turn of the phone, change the room the
     // lines have; the list keeps its top, so the newest line was left under
@@ -112,12 +127,24 @@ internal fun CaptionLines(
     // measuring, which throws.
     LaunchedEffect(list, following) {
         if (!following) return@LaunchedEffect
-        snapshotFlow { list.layoutInfo.viewportSize.height }
+        snapshotFlow { list.layoutInfo.viewportSize }
             .distinctUntilChanged()
             .collect {
                 withFrameNanos { }
                 if (list.layoutInfo.totalItemsCount > 0) list.follow(list.layoutInfo.totalItemsCount - 1, marks)
             }
+    }
+    // A late speaker name on an earlier line can push unchanged words off
+    // the bottom. Only follow if the reader is still where we left them.
+    LaunchedEffect(list, following) {
+        if (!following) return@LaunchedEffect
+        snapshotFlow { list.canScrollForward }.collect { clipped ->
+            if (!clipped || list.isScrollInProgress) return@collect
+            withFrameNanos { }
+            if (list.isScrollInProgress || !list.canScrollForward || list.place() != marks.at) return@collect
+            val last = list.layoutInfo.totalItemsCount - 1
+            if (last >= 0) list.follow(last, marks)
+        }
     }
     // In sp, as the words are: a larger text size set on the phone grows the
     // room between lines along with the words. In dp it stayed the same.
@@ -142,19 +169,15 @@ internal fun CaptionLines(
             val card = leading?.takeIf { first }
             val note = earlier?.takeIf { first }
             val missed = away?.takeIf { line.id == it.line }
-            // A new line fades in where it lands; the lines already there
-            // stay still, as moving them would move what she is reading.
-            Box(Modifier.animateItem(fadeInSpec = tween(250), placementSpec = null, fadeOutSpec = null)) {
-                if (card != null || note != null || missed != null || gap != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        card?.invoke()
-                        if (note != null) EarlierLinesNote(note, display.fontSize, look) { conversation -> onOpen(conversation, note.line) }
-                        if (missed != null) AwayDivider(missed.count, display.fontSize, look) else if (gap != null) QuietGapDivider(gap, display.fontSize, look)
-                        row()
-                    }
-                } else {
+            if (card != null || note != null || missed != null || gap != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    card?.invoke()
+                    if (note != null) EarlierLinesNote(note, display.fontSize, look) { conversation -> onOpen(conversation, note.line) }
+                    if (missed != null) AwayDivider(missed.count, display.fontSize, look) else if (gap != null) QuietGapDivider(gap, display.fontSize, look)
                     row()
                 }
+            } else {
+                row()
             }
         }
         if (trailing != null) item(key = "model-fit-offer") { trailing() }
@@ -168,7 +191,7 @@ internal fun PipelinePhase.modelGettingReady(): Boolean {
 }
 
 /** Where the screen's own following last left the list, and how many of its moves are under way. */
-internal class FollowMarks {
+internal class FollowMarks(val stillFollowing: () -> Boolean = { true }) {
     var scrolling = 0
     var at: Pair<Any?, Int>? = null
 }
@@ -176,7 +199,11 @@ internal class FollowMarks {
 /** The first line in sight and how far it is scrolled: lines added below or dropped above leave it alone. */
 internal fun LazyListState.place(): Pair<Any?, Int> = layoutInfo.visibleItemsInfo.firstOrNull()?.key to firstVisibleItemScrollOffset
 
-private suspend fun LazyListState.follow(lastIndex: Int, marks: FollowMarks) {
+private suspend fun LazyListState.follow(lastIndex: Int, marks: FollowMarks, waitForLayout: Boolean = false) {
+    // An editor can rebuild the list during measurement. While we wait,
+    // a reader can still move back with TalkBack or the keyboard.
+    if (waitForLayout) withFrameNanos { }
+    if (!marks.stillFollowing() || isScrollInProgress) return
     marks.scrolling++
     try {
         scrollToEnd(lastIndex)
@@ -199,25 +226,31 @@ private suspend fun LazyListState.scrollToEnd(lastIndex: Int) {
 
 @Composable
 internal fun JumpToLatest(title: String, look: CaptionTheme, modifier: Modifier, onTap: () -> Unit) {
+    CaptionJump(
+        title, Icons.Rounded.ArrowDownward, look, modifier.padding(bottom = 8.dp),
+        onClickLabel = tr("מעבר לשורה האחרונה", "Jump to the last line"), onTap = onTap,
+    )
+}
+
+@Composable
+private fun CaptionJump(title: String, icon: ImageVector, look: CaptionTheme, modifier: Modifier, onClickLabel: String? = null, onTap: () -> Unit) {
+    val shape = RoundedCornerShape(24.dp)
     Row(
         modifier = modifier
-            .padding(bottom = 8.dp)
             .heightIn(min = 48.dp)
-            .background(look.background.copy(alpha = 0.9f), RoundedCornerShape(24.dp))
-            .border(width = 1.dp, color = look.chrome.copy(alpha = 0.5f), shape = RoundedCornerShape(24.dp))
-            .clickable(onClickLabel = tr("מעבר לשורה האחרונה", "Jump to the last line"), role = Role.Button, onClick = onTap)
+            .clip(shape)
+            .background(look.background)
+            .border(width = 1.dp, color = look.chrome.copy(alpha = 0.5f), shape = shape)
+            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onTap)
             .padding(horizontal = 18.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = "↓", color = look.chrome, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clearAndSetSemantics {})
-        Text(text = title, color = look.chrome, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp))
+        Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp), tint = look.chrome)
+        Text(text = title, color = look.chrome, fontSize = 18.sp, lineHeight = 1.35.em, fontWeight = FontWeight.SemiBold)
     }
 }
 
-/**
- * Above the first line said while the screen was away, as on the iPhone:
- * how many lines she missed, so she knows where she stopped reading.
- */
 /**
  * Above the oldest line kept, as on the iPhone: the earlier ones are a
  * tap away while they are saved, opened at the newest of them.
@@ -227,7 +260,7 @@ private fun EarlierLinesNote(earlier: EarlierLines, captionSize: Double, look: C
     val size = maxOf(15.0, captionSize * 0.5).sp
     val saved = earlier.conversation
     if (saved == null) {
-        Text(tr("שורות מוקדמות יותר כבר לא מוצגות", "Earlier lines are no longer shown"), color = look.pendingText, fontSize = size, modifier = Modifier.fillMaxWidth())
+        Text(tr("שורות מוקדמות יותר כבר לא מוצגות", "Earlier lines are no longer shown"), color = look.pendingText, fontSize = size, lineHeight = 1.35.em, modifier = Modifier.fillMaxWidth())
         return
     }
     Row(
@@ -235,8 +268,8 @@ private fun EarlierLinesNote(earlier: EarlierLines, captionSize: Double, look: C
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("💬", fontSize = size, modifier = Modifier.clearAndSetSemantics {})
-        Text(tr("שורות מוקדמות יותר נשמרו. הקישו כדי לקרוא אותן", "Earlier lines were saved. Tap to read them"), color = look.chrome, fontSize = size, fontWeight = FontWeight.SemiBold)
+        Icon(Icons.Rounded.ChatBubble, contentDescription = null, modifier = Modifier.size(22.dp), tint = look.chrome)
+        Text(tr("שורות מוקדמות יותר נשמרו. הקישו כדי לקרוא אותן", "Earlier lines were saved. Tap to read them"), color = look.chrome, fontSize = size, lineHeight = 1.35.em, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -253,6 +286,7 @@ private fun AwayDivider(count: Int, captionSize: Double, look: CaptionTheme) {
             text = tr("נאמר כשהאפליקציה לא הייתה על המסך · %1", "Said while the app wasn’t on the screen · %1", listOf(lines)),
             color = look.pendingText,
             fontSize = maxOf(15.0, captionSize * 0.5).sp,
+            lineHeight = 1.35.em,
             fontWeight = FontWeight.SemiBold,
         )
         Box(modifier = Modifier.weight(1f).height(2.dp).background(look.pendingText))
@@ -270,16 +304,18 @@ private fun QuietGapDivider(gap: QuietGap, captionSize: Double, look: CaptionThe
     val spoken = tr("אחרי הפסקה, מהשעה %1", "After a break, from %1", listOf(time))
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clearAndSetSemantics { contentDescription = spoken },
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.weight(1f).height(1.dp).background(look.pendingText.copy(alpha = 0.5f)))
         Text(
             text = time,
+            modifier = Modifier.padding(horizontal = 10.dp),
             color = look.pendingText,
             fontSize = maxOf(15.0, captionSize * 0.45).sp,
+            lineHeight = 1.35.em,
+            textAlign = TextAlign.Center,
             fontWeight = FontWeight.Medium,
-            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum", lineBreak = LineBreak.Heading),
         )
         Box(modifier = Modifier.weight(1f).height(1.dp).background(look.pendingText.copy(alpha = 0.5f)))
     }
@@ -288,24 +324,10 @@ private fun QuietGapDivider(gap: QuietGap, captionSize: Double, look: CaptionThe
 /** Back at the newest line after a while away, a way up to where the lines she missed begin, until she goes there or sees the mark. */
 @Composable
 internal fun AwayJump(count: Int, look: CaptionTheme, onTap: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .background(look.background.copy(alpha = 0.9f), RoundedCornerShape(24.dp))
-            .border(width = 1.dp, color = look.chrome.copy(alpha = 0.5f), shape = RoundedCornerShape(24.dp))
-            .clickable(role = Role.Button, onClick = onTap)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text = "↑", color = look.chrome, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clearAndSetSemantics {})
-        Text(
-            text = tr("מה שנאמר בינתיים · %1", "What was said meanwhile · %1", listOf(ConversationStats.linesText(count))),
-            color = look.chrome,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 10.dp),
-        )
-    }
+    CaptionJump(
+        tr("מה שנאמר בינתיים · %1", "What was said meanwhile · %1", listOf(ConversationStats.linesText(count))),
+        Icons.Rounded.ArrowUpward, look, Modifier, onTap = onTap,
+    )
 }
 
 /**
@@ -341,19 +363,20 @@ private fun CaptionLineRow(
 ) {
     onCaptionRowComposed?.invoke(line.id)
     val doubtful = if (display.markUncertainLines) line.doubtfulWords else emptyList()
-    val spoken = UncertainWords.spoken(line.text, doubtful)
+    val spoken = remember(line.text, doubtful) {
+        if (doubtful.isEmpty()) emptyList() else UncertainWords.spoken(line.text, doubtful)
+    }
     val colour = if (line.isFinal) look.text else look.pendingText
-    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val star = if (line.starred) tr("ביטול הסימון", "Remove mark") else tr("סימון כחשובה", "Mark as important")
     val copy = tr("העתקה", "Copy")
     val fix = tr("תיקון מילה", "Fix a word")
     val ask = tr("לבקש שיחזרו על זה", "Ask them to repeat that")
     val who = tr("מי מדבר?", "Who is speaking?")
-    val open =tr("פתיחת השיחה כולה, לשיתוף או לחיפוש", "Open the whole conversation, to share or search")
+    val open = tr("פתיחת השיחה כולה, לשיתוף או לחיפוש", "Open the whole conversation, to share or search")
     val problem = tr("הכתוביות לא טובות? לסמן בעיה", "Captions not good? Mark a problem")
     val context = LocalContext.current
-    val copyLine = { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(copy, line.copied)) }
-    val uris = LocalUriHandler.current
+    val copyLine = { context.copySensitiveText(copy, line.copied) }
+    val openExternal = rememberOpenExternal()
     var menu by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxWidth().onHold { menu = true }) {
         CaptionLineContent(
@@ -363,24 +386,18 @@ private fun CaptionLineRow(
             doubtful = doubtful,
             spoken = spoken,
             colour = colour,
-            onLayout = { layout = it },
-            layout = { layout },
-            actions = listOf(
-                CustomAccessibilityAction(star) { onStar(); true },
-            ) + listOfNotNull(onAskToRepeat).map { say ->
-                CustomAccessibilityAction(ask) { say(); true }
-            } + listOf(
-                CustomAccessibilityAction(who) { onName(); true },
-            ) + listOf(fix).filter { line.isFinal }.map {
-                CustomAccessibilityAction(it) { onFix(); true }
-            } + listOf(
-                CustomAccessibilityAction(copy) { copyLine(); true },
-            ) + listOfNotNull(line.conversation).map { conversation ->
-                CustomAccessibilityAction(open) { onOpen(conversation); true }
-            } + listOf(
-                CustomAccessibilityAction(problem) { onMarkProblem(); true },
-            ) + line.phones.map { phone ->
-                CustomAccessibilityAction(tr("להתקשר ל־%1", "Call %1", listOf(PhoneNumbers.spokenForm(phone, line.spoken)))) { uris.openUri(phone.url); true }
+            actions = buildList {
+                add(CustomAccessibilityAction(star) { onStar(); true })
+                onAskToRepeat?.let { say -> add(CustomAccessibilityAction(ask) { say(); true }) }
+                add(CustomAccessibilityAction(who) { onName(); true })
+                if (line.isFinal) add(CustomAccessibilityAction(fix) { onFix(); true })
+                add(CustomAccessibilityAction(copy) { copyLine(); true })
+                line.conversation?.let { conversation -> add(CustomAccessibilityAction(open) { onOpen(conversation); true }) }
+                add(CustomAccessibilityAction(problem) { onMarkProblem(); true })
+                for (phone in line.phones) {
+                    val call = tr("להתקשר ל־%1", "Call %1", listOf(PhoneNumbers.spokenForm(phone, line.spoken)))
+                    add(CustomAccessibilityAction(call) { openExternal(phone.url) })
+                }
             },
         )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -405,15 +422,13 @@ private fun CaptionLineContent(
     doubtful: List<String>,
     spoken: List<String>,
     colour: Color,
-    onLayout: (TextLayoutResult) -> Unit,
-    layout: () -> TextLayoutResult?,
     actions: List<CustomAccessibilityAction>,
 ) {
     val speaker = line.speaker?.takeIf { display.showSpeakerNames }
     CompositionLocalProvider(LocalLayoutDirection provides if (line.rightToLeft) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (speaker != null && line.showsSpeaker) SpeakerLabel(speaker, line.speakerCluster, line.speakerSlot, display.fontSize, look)
-            CaptionLineWords(line, display, look, doubtful, spoken, colour, onLayout, layout, actions, speaker)
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (speaker != null && line.showsSpeaker) SpeakerLabel(speaker, line, display, look)
+            CaptionLineWords(line, display, look, doubtful, spoken, colour, actions, speaker)
         }
     }
 }
@@ -424,15 +439,25 @@ private fun CaptionLineContent(
  * every line instead, so the label itself is skipped.
  */
 @Composable
-private fun SpeakerLabel(name: String, cluster: Int?, slot: Int?, captionSize: Double, look: CaptionTheme) {
-    val colour = SpeakerColour.of(cluster, name, look.isLight, slot)
+private fun SpeakerLabel(name: String, line: CaptionLine, display: DisplayPreferences, look: CaptionTheme) {
+    val colour = SpeakerColour.of(line.speakerCluster, name, look.isLight, line.speakerSlot)
+    val labelSize = maxOf(16.0, display.fontSize * 0.5).sp
     Row(
-        modifier = Modifier.semantics { hideFromAccessibility() },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+            .drawBehind { drawSpeakerDot(colour, labelSize) }
+            .semantics { hideFromAccessibility() },
     ) {
-        Box(modifier = Modifier.size(10.dp).background(colour, CircleShape))
-        Text(name, color = colour, fontSize = maxOf(15.0, captionSize * 0.5).sp, fontWeight = FontWeight.SemiBold)
+        Box(Modifier.weight(1f)) {
+            Text(
+                name,
+                color = colour,
+                fontSize = labelSize,
+                lineHeight = 1.35.em,
+                textAlign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        LineMarks(line, display, look, inHeading = true)
     }
 }
 
@@ -444,45 +469,53 @@ private fun CaptionLineWords(
     doubtful: List<String>,
     spoken: List<String>,
     colour: Color,
-    onLayout: (TextLayoutResult) -> Unit,
-    layout: () -> TextLayoutResult?,
     actions: List<CustomAccessibilityAction>,
     speaker: String?,
 ) {
     val languageCode = line.languageCode ?: LocalSpokenLanguage.current
     val decimalComma = line.languageCode?.let { usesDecimalComma(it) } ?: LocalDecimalComma.current
-    Row(modifier = Modifier.fillMaxWidth()) {
-        if (line.starred) StarMark(display.fontSize, starColour(look.isLight))
-        if (line.important) BellMark(display.fontSize, look.text)
-        if (display.markUncertainLines && line.unsure) UnsureMark(display.fontSize, look.pendingText)
+    val numberColor = if (line.isFinal) look.numberText else null
+    val openPhone = if (line.phones.isNotEmpty()) rememberOpenExternal() else null
+    val text = remember(line.text, display.emphasizeNumbers, numberColor, doubtful, openPhone, decimalComma, languageCode, look.boxesNumbers) {
+        captionText(
+            line.text,
+            display.emphasizeNumbers,
+            numberColor = numberColor,
+            doubtfulWords = doubtful,
+            openPhone = openPhone,
+            decimalComma = decimalComma,
+            languageCode = languageCode,
+            boxNumbers = look.boxesNumbers,
+        )
+    }
+    val boxes = look.boxesNumbers && text.hasStringAnnotations(BOXED_NUMBER, 0, text.length)
+    val dots = doubtful.isNotEmpty() && text.hasStringAnnotations(DOUBTFUL_WORD, 0, text.length)
+    val layout = if (boxes || dots) remember { mutableStateOf<TextLayoutResult?>(null) } else null
+    // A plain line needs no extra drawing pass. Read the layout of a
+    // marked line only while drawing, so a word never composes it twice.
+    val marks = if (layout == null && !line.important) Modifier else Modifier.drawBehind {
+        if (line.important) drawKeywordField(look.isLight, look.keyword)
+        layout?.value?.let {
+            if (boxes) drawNumberBoxes(it, look.numberText)
+            if (dots) drawDoubtDots(it, colour)
+        }
+    }
+    val pending = if (line.isSettled) Modifier else Modifier.drawBehind {
+        drawPendingMarker(if (look.boxesNumbers) look.numberText else OzenColors.statusGood(dark = !look.isLight))
+    }
+    Row(modifier = Modifier.fillMaxWidth().then(pending)) {
+        if (speaker == null || !line.showsSpeaker) LineMarks(line, display, look, inHeading = false)
         Text(
-            text = captionText(
-                line.text,
-                display.emphasizeNumbers,
-                numberColor = if (line.isFinal) look.numberText else null,
-                doubtfulWords = doubtful,
-                linkingPhoneNumbers = line.phones.isNotEmpty(),
-                decimalComma = decimalComma,
-                languageCode = languageCode,
-                boxNumbers = look.boxesNumbers,
-            ),
+            text = text,
             style = LocalTextStyle.current.copy(textDirection = TextDirection.Content),
             color = colour,
             fontSize = display.fontSize.sp,
             lineHeight = (display.fontSize * 1.25).sp,
             fontWeight = if (display.boldText) FontWeight.Bold else FontWeight.Medium,
-            onTextLayout = onLayout,
+            onTextLayout = { layout?.value = it },
             modifier = Modifier
                 .weight(1f, fill = false)
-                .then(if (line.important) Modifier.background(importantField(look.isLight), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp) else Modifier)
-                // Read only here, as it is drawn: read while composing, the
-                // layout each new word gives composed the line a second time.
-                .drawBehind {
-                    layout()?.let {
-                        drawNumberBoxes(it, look.numberText)
-                        drawDoubtDots(it, colour)
-                    }
-                }
+                .then(marks)
                 // One stop for a screen reader, as on the iPhone: the marks
                 // beside the words are heard here, not each on its own.
                 .semantics {
@@ -495,79 +528,99 @@ private fun CaptionLineWords(
     }
 }
 
-// The iPhone's soft yellow field, so the line where a name was said is found again scrolling back.
-private fun importantField(light: Boolean) = Color.Yellow.copy(alpha = if (light) 0.35f else 0.22f)
-
 @Composable
-private fun BellMark(fontSize: Double, colour: Color) {
-    val side = maxOf(14.0, fontSize * 0.6)
-    val inset = with(LocalDensity.current) { ((fontSize * 1.25 - side) / 2).sp.toDp() }
-    val size = with(LocalDensity.current) { side.sp.toDp() }
-    Canvas(
-        modifier = Modifier
-            .padding(top = inset)
-            .padding(end = 8.dp)
-            .size(size)
-            .clearAndSetSemantics {
-                contentDescription = tr("מכילה מילה חשובה", "Contains an important word")
-                hideFromAccessibility()
-            },
-    ) {
-        val w = this.size.width
-        val h = this.size.height
-        val bell = Path().apply {
-            moveTo(w * 0.5f, h * 0.08f)
-            cubicTo(w * 0.22f, h * 0.08f, w * 0.2f, h * 0.35f, w * 0.2f, h * 0.55f)
-            lineTo(w * 0.1f, h * 0.75f)
-            lineTo(w * 0.9f, h * 0.75f)
-            lineTo(w * 0.8f, h * 0.55f)
-            cubicTo(w * 0.8f, h * 0.35f, w * 0.78f, h * 0.08f, w * 0.5f, h * 0.08f)
-            close()
-        }
-        drawPath(bell, colour)
-        drawCircle(colour, radius = w * 0.1f, center = Offset(w * 0.5f, h * 0.86f))
+private fun LineMarks(line: CaptionLine, display: DisplayPreferences, look: CaptionTheme, inHeading: Boolean) {
+    val visible = remember(line.id) { MutableTransitionState(line.starred) }
+    visible.targetState = line.starred
+    val star: (@Composable (Modifier) -> Unit)? = if (visible.isIdle && !line.starred) null else {
+        { modifier -> CaptionStar(visible, starColour(look.isLight), modifier) }
     }
-}
-
-@Composable
-private fun StarMark(fontSize: Double, colour: Color) {
-    val side = maxOf(14.0, fontSize * 0.6)
-    val inset = with(LocalDensity.current) { ((fontSize * 1.25 - side) / 2).sp.toDp() }
-    Text(
-        "★",
-        color = colour,
-        fontSize = side.sp,
-        lineHeight = side.sp,
-        modifier = Modifier
-            .padding(top = inset)
-            .padding(end = 8.dp)
-            .clearAndSetSemantics {
-                contentDescription = tr("מסומנת כחשובה. ", "Marked as important. ").trim()
-                hideFromAccessibility()
-            },
+    CaptionMarks(
+        display.fontSize,
+        star = star,
+        bell = if (line.important) look.text else null,
+        unsure = if (display.markUncertainLines && line.unsure) look.pendingText else null,
+        inHeading = inHeading,
     )
 }
 
 @Composable
-internal fun UnsureMark(fontSize: Double, colour: Color) {
-    val label = tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim()
-    val side = maxOf(14.0, fontSize * 0.6)
-    val inset = with(LocalDensity.current) { ((fontSize * 1.25 - side) / 2).sp.toDp() }
-    val diameter = with(LocalDensity.current) { side.sp.toDp() }
-    Box(
-        modifier = Modifier
-            .padding(top = inset)
-            .padding(end = 8.dp)
-            .size(diameter)
-            .border(width = 2.dp, color = colour, shape = CircleShape)
-            .clearAndSetSemantics {
-                contentDescription = label
-                hideFromAccessibility()
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("?", color = colour, fontSize = (side * 0.7).sp, lineHeight = (side * 0.7).sp, fontWeight = FontWeight.Bold)
+internal fun UnsureMark(fontSize: Double, colour: Color, star: (@Composable (Modifier) -> Unit)? = null) {
+    CaptionMarks(fontSize, star = star, unsure = colour)
+}
+
+@Composable
+private fun CaptionMarks(
+    fontSize: Double,
+    star: (@Composable (Modifier) -> Unit)? = null,
+    bell: Color? = null,
+    unsure: Color? = null,
+    inHeading: Boolean = false,
+) {
+    if (star == null && bell == null && unsure == null) return
+    // A speaker heading already has room beside the name. Keep the
+    // words below at full width even as a star or an alert arrives.
+    if (inHeading) {
+        val label = with(LocalDensity.current) { maxOf(16.0, fontSize * 0.5).sp.toDp() }
+        val side = label.coerceIn(16.dp, 22.dp)
+        val top = maxOf(0.dp, (label * 1.35f - side) / 2)
+        Row(Modifier.padding(start = 8.dp, top = top), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            CaptionMarkIcons(star, bell, unsure, Modifier.size(side))
+        }
+        return
     }
+    // Adding a star to a marked line should not rewrap the words.
+    val count = (if (star != null) 1 else 0) + listOfNotNull(bell, unsure).size
+    val width = with(LocalDensity.current) { maxOf(14.0, fontSize * 0.6).sp.toDp() }
+    val size = if (count == 1) width else with(LocalDensity.current) { maxOf(14.0, fontSize * 0.5).sp.toDp() }
+    val lineHeight = with(LocalDensity.current) { (fontSize * 1.25).sp.toDp() }
+    val gap = 2.dp
+    val inset = maxOf(0.dp, (lineHeight - size * count - gap * (count - 1)) / 2)
+    Column(
+        modifier = Modifier.padding(top = inset, end = 8.dp).width(width),
+        verticalArrangement = Arrangement.spacedBy(gap),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        CaptionMarkIcons(star, bell, unsure, Modifier.size(size))
+    }
+}
+
+@Composable
+private fun CaptionMarkIcons(star: (@Composable (Modifier) -> Unit)?, bell: Color?, unsure: Color?, modifier: Modifier) {
+    star?.invoke(modifier)
+    if (bell != null) CaptionMark(Icons.Rounded.Notifications, bell, tr("מכילה מילה חשובה", "Contains an important word"), modifier)
+    if (unsure != null) CaptionMark(Icons.Rounded.HelpOutline, unsure, tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim(), modifier)
+}
+
+// Start in the line's saved state. Only a change while the row is on
+// screen animates, and scaling the icon keeps the word positions steady.
+@Composable
+internal fun CaptionStar(visible: MutableTransitionState<Boolean>, colour: Color, modifier: Modifier = Modifier) {
+    val still = ReducedMotion.isOn()
+    AnimatedVisibility(
+        visibleState = visible,
+        enter = if (still) EnterTransition.None else fadeIn(tween(80)) + scaleIn(
+            initialScale = 0.55f,
+            animationSpec = keyframes {
+                durationMillis = 220
+                1.16f at 110
+            },
+        ),
+        exit = if (still) ExitTransition.None else fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.5f),
+    ) {
+        CaptionMark(Icons.Rounded.Star, colour, tr("מסומנת כחשובה. ", "Marked as important. ").trim(), modifier)
+    }
+}
+
+@Composable
+private fun CaptionMark(icon: ImageVector, colour: Color, label: String, modifier: Modifier) {
+    Icon(
+        icon, contentDescription = null, tint = colour,
+        modifier = modifier.clearAndSetSemantics {
+            contentDescription = label
+            hideFromAccessibility()
+        },
+    )
 }
 
 /** A row of dots under each doubted word, line by line where a word wraps. */

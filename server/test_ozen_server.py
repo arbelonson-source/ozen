@@ -773,6 +773,21 @@ class StuckPass(unittest.TestCase):
             self.ask(t, np.zeros(1600, dtype=np.float32), release)
         self.assertLess(abs(time.time() - float(open(t.hang_marker).read())), 5)
 
+    def test_the_notice_for_a_second_hang_does_not_claim_a_restart(self):
+        release = threading.Event()
+        t = self.machine(lambda *a: (release.wait(1.5), ("", None, []))[1])
+        with open(t.hang_marker, "w") as marker:
+            marker.write(str(time.time() - 120))
+        folder = os.path.dirname(t.hang_marker)
+        S.watch_problems(folder)
+        self.addCleanup(S.watch_problems, "")
+        with self.assertRaises(S.PassTooSlow):
+            self.ask(t, np.zeros(1600, dtype=np.float32), release)
+        self.assertEqual(t.exits, [])
+        text = S.link_status.read_text(folder, "last-problem.txt", 1)
+        self.assertNotIn("restarted itself", text)
+        self.assertIn("took too long", text)
+
     def test_a_second_hang_within_ten_minutes_fails_the_pass_instead_of_restarting(self):
         release = threading.Event()
         t = self.machine(lambda *a: (release.wait(1.5), ("", None, []))[1])
@@ -1262,6 +1277,130 @@ class QuietEndOfASentence(unittest.TestCase):
         self.assertEqual(len(ends), 2, ends)
         self.assertAlmostEqual(ends[0], 2.7, delta=0.06)
 
+    def test_a_full_buffer_keeps_the_soft_words_before_a_waiting_pause(self):
+        class Phone(Socket):
+            async def send(self, text):
+                await super().send(text)
+                if json.loads(text).get("final"):
+                    session.finished = True
+
+        heard = []
+
+        def counting(audio, options=None):
+            heard.append(len(audio))
+            return silero_by_level(audio)
+
+        gpu = WindowGPU(live_seconds=0.01)
+        session = S.Session(Phone(), gpu, "he", [], live_interval=0.3)
+        session.add_audio(pcm(0.6, self.NOTHING) + pcm(1.5, self.LOUD) + pcm(0.6, self.SOFT)
+                          + pcm(1.2, self.NOTHING) + pcm(1.0, self.LOUD) * 24 + pcm(1.6, self.NOTHING))
+        with mock.patch.object(S, "get_speech_timestamps", counting):
+            asyncio.run(asyncio.wait_for(session.run(), 10))
+        ends = [f["end_s"] for f in map(json.loads, session.ws.sent) if f.get("final")]
+        self.assertEqual(len(ends), 2, ends)
+        self.assertAlmostEqual(ends[0], 3.0, delta=0.06)
+        self.assertAlmostEqual(ends[1], 28.2, delta=0.06)
+        self.assertTrue(heard)
+        self.assertLessEqual(max(heard), (session.quiet_lead + session.quiet_voice_most) * S.RATE)
+        self.assertTrue(all(n <= session.max_utterance * S.RATE for n, _ in gpu.passes), gpu.passes)
+
+    def test_a_stop_at_the_length_limit_keeps_the_last_soft_half_second(self):
+        gpu = WindowGPU(live_seconds=0.01)
+        session = S.Session(Socket(), gpu, "he", [], live_interval=0.3)
+        session.add_audio(pcm(1.0, self.LOUD) * 27 + pcm(0.5, self.LOUD) + pcm(0.5, self.SOFT))
+        session.finished = True
+        with mock.patch.object(S, "get_speech_timestamps", silero_by_level):
+            asyncio.run(asyncio.wait_for(session.run(), 10))
+        self.assertEqual(gpu.passes, [(28 * S.RATE, True)])
+
+    def test_a_live_line_keeps_a_soft_last_word_right_at_the_length_limit(self):
+        class Phone(Socket):
+            async def send(self, text):
+                await super().send(text)
+                frame = json.loads(text)
+                if frame["type"] == "text":
+                    if frame["final"]:
+                        session.finished = True
+                    else:
+                        session.add_audio(tail)
+
+        audio = pcm(1.0, self.LOUD) * 27 + pcm(0.5, self.LOUD)
+        tail = pcm(0.5, self.SOFT)
+        for heard in (True, False):
+            with self.subTest(heard=heard):
+                gpu = WindowGPU(live_seconds=0.01)
+                session = S.Session(Phone(), gpu, "he", [], live_interval=0.3)
+                session.add_audio(audio)
+                detector = silero_by_level if heard else lambda audio, options=None: []
+                with mock.patch.object(S, "get_speech_timestamps", detector):
+                    asyncio.run(asyncio.wait_for(session.run(), 10))
+                ends = [f["end_s"] for f in map(json.loads, session.ws.sent) if f.get("final")]
+                self.assertEqual(len(ends), 1, ends)
+                self.assertEqual(gpu.passes[:-1], [(len(audio) // 2, False)])
+                if heard:
+                    self.assertEqual(gpu.passes[-1], (28 * S.RATE, True))
+                    self.assertEqual(ends[0], 28.0)
+                else:
+                    self.assertAlmostEqual(ends[0], 27.8, delta=0.06)
+
+    def test_the_last_partial_detector_block_only_needs_a_voice_check_when_soft(self):
+        class Phone(Socket):
+            async def send(self, text):
+                await super().send(text)
+                if json.loads(text).get("final"):
+                    calls.append(detector.call_count)
+                    session.finished = True
+
+        cap = int(S.Session.max_utterance * S.RATE)
+        tail = cap % S.DETECTOR_BLOCK
+        self.assertGreater(tail, 0)
+        loud = (pcm(1.0, self.LOUD) * 28)[:2 * (cap - tail)]
+        for level in (self.SOFT, self.LOUD, self.NOTHING):
+            with self.subTest(level=level):
+                calls = []
+                gpu = WindowGPU(live_seconds=0.01)
+                session = S.Session(Phone(), gpu, "he", [], live_interval=0.3)
+                session.add_audio(loud + pcm(1.0, level)[:2 * tail])
+                with mock.patch.object(S, "get_speech_timestamps", side_effect=silero_by_level) as detector:
+                    asyncio.run(asyncio.wait_for(session.run(), 10))
+                if level == self.SOFT:
+                    self.assertEqual(gpu.passes, [(cap, True)])
+                    self.assertEqual(calls, [1])
+                else:
+                    self.assertLess(gpu.passes[0][0], cap)
+                    self.assertEqual(calls[0], 0)
+
+    def test_later_speech_does_not_split_a_confirmed_soft_word_at_the_cap(self):
+        first = pcm(1.0, self.LOUD) * 27 + pcm(0.5, self.LOUD) + pcm(0.5, self.SOFT)
+        more = pcm(1.0, self.NOTHING) + pcm(1.5, self.LOUD) + pcm(1.5, self.NOTHING)
+
+        def finish():
+            session.add_audio(more)
+            session.finished = True
+
+        async def play():
+            loop = asyncio.get_running_loop()
+
+            def detect(audio, options=None):
+                if not session.finished:
+                    loop.call_soon_threadsafe(finish)
+                return silero_by_level(audio)
+
+            with mock.patch.object(S, "get_speech_timestamps", detect):
+                await asyncio.wait_for(session.run(), 10)
+
+        for during_check in (False, True):
+            with self.subTest(during_check=during_check):
+                gpu = WindowGPU(live_seconds=0.01)
+                session = S.Session(Socket(), gpu, "he", [], live_interval=0.3)
+                session.add_audio(first)
+                if not during_check:
+                    finish()
+                asyncio.run(play())
+                self.assertEqual(gpu.passes[0], (28 * S.RATE, True))
+                self.assertEqual(len(gpu.passes), 2, gpu.passes)
+                self.assertAlmostEqual(gpu.passes[1][0] / S.RATE, 2.8, delta=0.06)
+
     def test_a_real_pause_between_two_sentences_waiting_together_is_not_bridged(self):
         session = S.Session(Socket(), WindowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
         # The first sentence ends just inside a detector reading, which rounds
@@ -1323,6 +1462,101 @@ class QuietEndOfASentence(unittest.TestCase):
                                   silero=lambda audio, options=None: [])
         self.assertEqual(len(ends), 1, ends)
         self.assertAlmostEqual(ends[0], 2.4, delta=0.06)
+
+
+CLIPS_DIR = os.path.join(os.path.dirname(SERVER_DIR), "scripts", "model-release", "clips")
+LOUDEST_FRAME_RMS = 0.1
+FRAME = 160
+
+
+def frame_loudness(audio):
+    whole = len(audio) - len(audio) % FRAME
+    return np.sqrt(np.mean(audio[:whole].reshape(-1, FRAME) ** 2, axis=1))
+
+
+def read_clip(name):
+    """A clip scaled so its loudest 10 ms is the same for all of them: they
+    differ a hundredfold in level, and one stand-in for Silero has to fit
+    every one."""
+    import wave
+    with wave.open(os.path.join(CLIPS_DIR, name)) as clip:
+        assert (clip.getframerate(), clip.getnchannels(), clip.getsampwidth()) == (S.RATE, 1, 2), name
+        audio = np.frombuffer(clip.readframes(clip.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+    return audio * (LOUDEST_FRAME_RMS / frame_loudness(audio).max())
+
+
+def voice_by_loudness(audio, options=None):
+    """Silero as the voice a tenth as loud as the loudest 10 ms, gaps under
+    0.1 s closed."""
+    stretches = []
+    for number in np.flatnonzero(frame_loudness(audio) >= 0.1 * LOUDEST_FRAME_RMS):
+        start, end = number * FRAME, (number + 1) * FRAME
+        if stretches and start - stretches[-1]["end"] < S.RATE // 10:
+            stretches[-1]["end"] = end
+        else:
+            stretches.append({"start": start, "end": end})
+    return stretches
+
+
+class FinalLineDelay(unittest.TestCase):
+    """How long after someone stops talking the finished line is sent.
+
+    The five clips of scripts/model-release/clips are played in real time in
+    100 ms frames, as the phone sends them, each followed by 1.5 s of quiet.
+    The model is stood in for by a pass that takes 0.05 s, and Silero by the
+    clip's own loudness, so what is timed is this server's own waiting: the
+    pause, the voice check at its end and the hand-over to the model. The
+    time the model itself takes depends on the computer and is not in it.
+
+    Measured 2026-12-20 on a 16-core builder laptop: median 0.84 s, worst
+    0.98 s. The budget is 1.3 s, 0.46 s over the median: a busy CI machine
+    shifts these timings by tens of milliseconds, while a longer pause or an
+    extra wait before the pass is a change of a quarter second or more, and
+    that is what should fail."""
+
+    CLIPS = ("00.wav", "01.wav", "02.wav", "03.wav", "04.wav")
+    QUIET_AFTER = 1.5
+    FRAME_SECONDS = 0.1
+    MEDIAN_BUDGET_SECONDS = 1.3
+
+    async def delay_after(self, name):
+        audio = read_clip(name)
+        speech_end = voice_by_loudness(audio)[-1]["end"] / S.RATE
+        sent = []
+
+        class Clocked:
+            async def send(self, text):
+                if json.loads(text)["final"]:
+                    sent.append(time.monotonic())
+
+        session = S.Session(Clocked(), SlowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
+        samples = np.concatenate([audio, np.zeros(int(self.QUIET_AFTER * S.RATE), dtype=np.float32)])
+        step = int(self.FRAME_SECONDS * S.RATE)
+        worker = asyncio.create_task(session.run())
+        start = time.monotonic()
+        for i in range(0, len(samples), step):
+            await asyncio.sleep(max(0.0, start + (i + step) / S.RATE - time.monotonic()))
+            session.add_chunk(samples[i:i + step])
+        at_end = time.monotonic()
+        session.finished = True
+        session.changed.set()
+        await asyncio.wait_for(worker, 10)
+        self.assertTrue(sent, name)
+        self.assertLess(sent[-1], at_end, f"{name}: the last line came only when the stream ended")
+        return sent[-1] - (start + speech_end)
+
+    def play_all(self):
+        async def together():
+            return await asyncio.gather(*(self.delay_after(name) for name in self.CLIPS))
+        with mock.patch.object(S, "get_speech_timestamps", voice_by_loudness):
+            return asyncio.run(together())
+
+    def test_the_median_wait_for_a_finished_line_stays_in_budget(self):
+        delays = sorted(float(d) for d in self.play_all())
+        median, worst = delays[len(delays) // 2], delays[-1]
+        print(f"FINAL-LINE-DELAY server median {median:.2f} s, worst {worst:.2f} s, "
+              f"all {[round(d, 2) for d in delays]}")
+        self.assertLessEqual(median, self.MEDIAN_BUDGET_SECONDS, delays)
 
 
 def tone(amplitude, count=1024):
@@ -2747,7 +2981,7 @@ class LaunchScripts(unittest.TestCase):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), encoding="utf-8") as f:
             return f.read()
 
-    def run_loop(self, runs, err_bytes=0, more_stubs=None):
+    def run_loop(self, runs, err_bytes=0, more_stubs=None, code="x\n"):
         home = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, home, True)
         body = self.script("setup.sh").split('cat > "$home_dir/run.sh" <<RUN\n')[1].split("\nRUN\n")[0]
@@ -2767,10 +3001,12 @@ class LaunchScripts(unittest.TestCase):
             with open(path, "w") as f:
                 f.write(text)
             os.chmod(path, 0o755)
-        files = {"run.sh": generated, "clock": "1000\n", "pairing-code": "x\n",
+        files = {"run.sh": generated, "clock": "1000\n", "pairing-code": code,
                  "runs": "".join(f"{lasted} {status}\n" for lasted, status in runs), "server.err": "e" * err_bytes}
         for name, text in files.items():
-            with open(os.path.join(home, name), "w") as f:
+            if text is None:
+                continue
+            with open(os.path.join(home, name), "w", encoding="utf-8", newline="") as f:
                 f.write(text)
         with open(os.path.join(home, "server.err"), "a") as err:
             done = subprocess.run(["bash", os.path.join(home, "run.sh")], stderr=err, timeout=60,
@@ -2778,7 +3014,7 @@ class LaunchScripts(unittest.TestCase):
         return home, done.returncode
 
     def read(self, home, name):
-        with open(os.path.join(home, name)) as f:
+        with open(os.path.join(home, name), encoding="utf-8", newline="") as f:
             return f.read()
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
@@ -2796,6 +3032,77 @@ class LaunchScripts(unittest.TestCase):
         err = self.read(home, "server.err")
         self.assertIn("another program is using its port", err)
         self.assertNotIn("graphics card", err)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_a_crash_is_restarted_with_the_growing_wait_and_its_own_message(self):
+        for crash in (1, 134, 137, 139):
+            with self.subTest(status=crash):
+                home, status = self.run_loop([(1, crash), (1, crash), (1, 0)])
+                self.assertEqual(status, 0)
+                self.assertEqual(self.read(home, "delays").split(), ["5", "10"])
+                err = self.read(home, "server.err")
+                self.assertIn(f"stopped unexpectedly (exit status {crash})", err)
+                self.assertNotIn("graphics card", err)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_a_clean_stop_a_stop_signal_or_a_usage_error_ends_the_launcher(self):
+        for ending in (0, 2, 126, 127, 129, 130, 143):
+            with self.subTest(status=ending):
+                home, status = self.run_loop([(1, ending), (1, 0)])
+                self.assertEqual(status, ending)
+                self.assertFalse(os.path.exists(os.path.join(home, "delays")))
+                self.assertEqual(self.read(home, "runs"), "1 0\n")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_a_pairing_code_file_the_server_would_read_as_empty_ends_the_launcher_with_a_usage_error(self):
+        for code in ("", "\n", "  \r\n", "\ufeff", "\ufeff\r\n", "\u05e9\u05dc\u05d5\u05dd\n", "\x7f\n"):
+            with self.subTest(code=code):
+                home, status = self.run_loop([(1, 1), (1, 0)], code=code)
+                self.assertEqual(status, 2)
+                self.assertEqual(self.read(home, "runs"), "1 1\n1 0\n")
+                self.assertIn("pairing-code is empty", self.read(home, "server.err"))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_a_pairing_code_with_a_byte_order_mark_or_windows_line_ending_still_starts_the_server(self):
+        for code in ("\ufeffx\r\n", "x\r\n", "\ufeffx"):
+            with self.subTest(code=code):
+                home, status = self.run_loop([(1, 0)], code=code)
+                self.assertEqual(status, 0)
+                self.assertEqual(self.read(home, "runs"), "")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_a_missing_pairing_code_file_says_it_is_missing_and_ends_the_launcher(self):
+        home, status = self.run_loop([(1, 0)], code=None)
+        self.assertEqual(status, 2)
+        self.assertEqual(self.read(home, "runs"), "1 0\n")
+        err = self.read(home, "server.err")
+        self.assertIn("pairing-code is missing", err)
+        self.assertNotIn("is empty", err)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
+    def test_setup_makes_a_new_code_when_the_file_holds_no_usable_code(self):
+        text = self.script("setup.sh")
+        start = text.index('code_file="$home_dir/pairing-code"')
+        snippet = text[start:text.index('chmod 600 "$code_file"', start)]
+        cases = {"missing": None, "empty": "", "blank": " \r\n", "mark only": "\ufeff\n",
+                 "non-ASCII": "\u05e9\u05dc\u05d5\u05dd\n"}
+        for name, code in cases.items():
+            with self.subTest(case=name):
+                home = tempfile.mkdtemp()
+                self.addCleanup(shutil.rmtree, home, True)
+                if code is not None:
+                    with open(os.path.join(home, "pairing-code"), "w", encoding="utf-8", newline="") as f:
+                        f.write(code)
+                subprocess.run(["bash", "-c", "set -euo pipefail\n" + snippet],
+                               env=dict(os.environ, home_dir=home, token_python="python3"), check=True)
+                self.assertRegex(self.read(home, "pairing-code"), r"^[A-Za-z0-9_-]{16}\n$")
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        with open(os.path.join(home, "pairing-code"), "w", encoding="utf-8", newline="") as f:
+            f.write("\ufeffkeep-me\r\n")
+        subprocess.run(["bash", "-c", "set -euo pipefail\n" + snippet],
+                       env=dict(os.environ, home_dir=home, token_python="python3"), check=True)
+        self.assertEqual(self.read(home, "pairing-code"), "\ufeffkeep-me\r\n")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "run.sh is the Linux launcher")
     def test_a_restart_loop_rolls_server_err_over_in_place(self):
@@ -3502,7 +3809,7 @@ class BadFramesFromPairedPhone(unittest.TestCase):
 
 
 class DocNumbers(unittest.TestCase):
-    """The numbers the server's README and the main README promise, read
+    """The numbers the server's README and the home computer pages promise, read
     from the code that keeps them."""
 
     def doc(self, *parts):
@@ -3533,9 +3840,9 @@ class DocNumbers(unittest.TestCase):
         self.assertIn(f'{{"type": "hello", "version": {version},', docstring)
         self.assertIn(f'{{"type": "ready", "model": "...", "version": {version}}}', docstring)
 
-    def test_the_main_readme_gives_the_pause_that_finishes_a_line(self):
+    def test_the_home_computer_requirements_give_the_pause_that_finishes_a_line(self):
         self.assertIn(f"a sentence counts as finished after a {S.Session.pause} s pause whatever the card",
-                      self.doc("..", "README.md"))
+                      self.doc("..", "docs", "home-computer-requirements.md"))
 
     def test_the_linux_removal_steps_undo_each_step_the_linux_setup_took(self):
         removal = self.doc("..", "docs", "home-computer.md").split("## Removing it", 1)[1]
@@ -3552,8 +3859,10 @@ class DocNumbers(unittest.TestCase):
         self.assertIn(f"rm {path}", removal)
         self.assertIn('sudo loginctl enable-linger "$USER"', readme)
         self.assertIn('sudo loginctl disable-linger "$USER"', removal)
-        rule = re.search(r"`sudo ufw allow (from \S+ to any port \d+ proto tcp)`", readme).group(1)
-        self.assertIn(f"sudo ufw delete allow {rule}", removal)
+        rules = re.findall(r"`sudo ufw allow (from \S+ to any port \d+ proto tcp)`", readme)
+        self.assertTrue(rules, "No example firewall rule in the setup instructions")
+        for rule in rules:
+            self.assertIn(f"sudo ufw delete allow {rule}", removal)
 
 
 class EncryptedHomePort(unittest.TestCase):
@@ -3877,6 +4186,29 @@ class PlainProblems(unittest.TestCase):
             asyncio.run(run())
             self.assertNotIn(notice, self.read(page))
 
+    def test_a_good_pairing_code_reveals_a_model_failure_until_loading_succeeds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = self.page(folder)
+            S.watch_problems(folder)
+            self.addCleanup(S.watch_problems, "")
+            models = S.OnDemandTranscriber(mock.Mock(side_effect=[RuntimeError("card full"), object()]), "turbo", 5, 600)
+
+            async def run():
+                with self.assertRaises(RuntimeError):
+                    await models.loaded()
+                for token, expected, missing in [
+                    ("wrong", "wrong pairing code", "speech models could not be loaded"),
+                    ("correct", "speech models could not be loaded", "wrong pairing code"),
+                ]:
+                    ws = PhoneSocket({"type": "hello", "token": token, "purpose": "check"}, [])
+                    await S.handle(ws, models, "correct", 1.0)
+                    self.assertIn(expected, self.read(page))
+                    self.assertNotIn(missing, self.read(page))
+                await models.loaded()
+                self.assertNotIn("speech models could not be loaded", self.read(page))
+
+            asyncio.run(run())
+
     def test_a_refused_phone_is_the_newest_problem_and_a_good_phone_clears_it(self):
         with tempfile.TemporaryDirectory() as folder:
             page = self.page(folder)
@@ -3961,6 +4293,102 @@ class Backlog(unittest.TestCase):
         first = json.loads(session.ws.sent[0])
         self.assertGreaterEqual(first["end_s"], 100)
         self.assertLessEqual(sum(n for _, n in windows), self.seconds(30))
+
+    def after_a_live_line(self, *later, gpu=None):
+        """A line on screen from 7 s of talk, then each stretch of `later`
+        arriving at once, as it piles up during a slow pass. The frames sent."""
+        session = self.session(gpu or SlowGPU(0.05))
+
+        async def go():
+            worker = asyncio.ensure_future(session.run())
+            session.add_audio(pcm(7, 0.3))
+            while not session.ws.sent:
+                await asyncio.sleep(0.01)
+            for seconds in later:
+                before = len(session.ws.sent)
+                session.add_audio(pcm(seconds, 0.3))
+                while len(session.ws.sent) == before:
+                    await asyncio.sleep(0.01)
+            session.finished = True
+            session.changed.set()
+            await asyncio.wait_for(worker, 10)
+
+        async def limited():
+            await asyncio.wait_for(go(), 15)
+
+        logging.disable(logging.WARNING)
+        try:
+            asyncio.run(limited())
+        finally:
+            logging.disable(logging.NOTSET)
+        return [json.loads(text) for text in session.ws.sent]
+
+    def test_a_line_on_screen_is_ended_at_a_skip_and_the_next_words_get_a_new_number(self):
+        frames = self.after_a_live_line(125)
+        kinds = [frame["type"] for frame in frames]
+        self.assertIn("skipped", kinds)
+        at = kinds.index("skipped")
+        shown = [frame for frame in frames[:at] if frame["type"] == "text"]
+        # 132 s waited and the newest 30 are kept; the first 7 were read.
+        self.assertEqual(frames[at], {"type": "skipped", "seconds": 95, "end_s": 102.0})
+        self.assertEqual(frames[at + 1], {**shown[-1], "final": True})
+        after = [frame for frame in frames[at + 2:] if frame["type"] == "text"]
+        self.assertEqual(after[0]["utterance"], shown[-1]["utterance"] + 1)
+        self.assertGreater(after[0]["end_s"], 102)
+
+    def test_words_are_never_changed_after_a_skip_under_the_same_number(self):
+        texts = [frame for frame in self.after_a_live_line(125) if frame["type"] == "text"]
+        for number in {frame["utterance"] for frame in texts}:
+            ends = [frame["end_s"] for frame in texts if frame["utterance"] == number]
+            self.assertLessEqual(max(ends) - min(ends), S.Session.max_utterance, "line %d" % number)
+
+    def test_a_skip_with_nothing_on_screen_says_only_what_was_skipped(self):
+        session = self.session()
+        session.add_audio(pcm(130, 0.3))
+        session.finished = True
+        logging.disable(logging.WARNING)
+        try:
+            asyncio.run(asyncio.wait_for(session.run(), 10))
+        finally:
+            logging.disable(logging.NOTSET)
+        frames = [json.loads(text) for text in session.ws.sent]
+        self.assertEqual(frames[0], {"type": "skipped", "seconds": 100, "end_s": 100.0})
+        self.assertEqual(next(frame for frame in frames if frame["type"] == "text")["utterance"], 0)
+
+    def test_a_computer_20_seconds_behind_says_so_and_says_when_it_has_caught_up(self):
+        behind = [frame for frame in self.after_a_live_line(40, 3, 3, 3, 3) if frame["type"] == "behind"]
+        self.assertEqual(behind[0], {"type": "behind", "seconds": 40})
+        self.assertEqual(behind[-1], {"type": "behind", "seconds": 0})
+
+    def test_a_computer_that_keeps_up_never_says_it_is_behind(self):
+        frames = self.after_a_live_line(*[3] * 12)
+        self.assertEqual({frame["type"] for frame in frames}, {"text"})
+
+    def test_a_cut_line_stays_in_the_context_for_the_next_pass(self):
+        gpu = SlowGPU(0.05)
+        gpu.context = True
+        session = self.session(gpu)
+        session.previous_text = "before"
+        session.live_frame = {"type": "text", "utterance": 0, "text": "the train", "final": False}
+        asyncio.run(session.end_skipped_line(self.seconds(100)))
+        self.assertEqual(session.prompt(), "before the train")
+
+    def test_the_last_pass_tells_the_phone_it_caught_up(self):
+        session = self.session()
+        session.add_audio(pcm(24, 0.3))
+        session.finished = True
+        asyncio.run(asyncio.wait_for(session.run(), 10))
+        frames = [json.loads(text) for text in session.ws.sent]
+        self.assertEqual(frames[0], {"type": "behind", "seconds": 24})
+        self.assertEqual(frames[-1], {"type": "behind", "seconds": 0})
+
+    def test_a_skip_counts_neither_the_live_words_nor_the_pauses_as_lost_speech(self):
+        session = self.session()
+        session.add_audio(pcm(7, 0.3) + pcm(60, 0) + pcm(65, 0.3))
+        session.live_read = self.seconds(7)
+        with self.assertLogs(S.log, "WARNING"):
+            asyncio.run(session.end_skipped_line(session.skip_backlog()))
+        self.assertEqual(json.loads(session.ws.sent[0]), {"type": "skipped", "seconds": 35, "end_s": 102.0})
 
 
 class Goodbye(unittest.TestCase):

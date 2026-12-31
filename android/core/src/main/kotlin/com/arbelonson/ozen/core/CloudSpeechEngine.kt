@@ -56,6 +56,7 @@ class CloudSpeechEngine(
      * megabytes of that every request.
      */
     private val audioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val droppedLines: DroppedLines = DroppedLines.shared,
     private val apiKey: () -> String?,
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.Cloud
@@ -178,6 +179,7 @@ class CloudSpeechEngine(
             var utteranceID = UUID.randomUUID()
             var samplesAtLastPass = 0
             var lastShownText = ""
+            var lastShownEnd = 0
             var lastLivePassSeconds = 0.0
             var failuresInARow = 0
             var live = LiveWindow(SAMPLE_RATE)
@@ -255,7 +257,7 @@ class CloudSpeechEngine(
                 val started = timeSource.markNow()
                 for (attempt in 1..(if (isFinal) 2 else 1)) {
                     try {
-                        turns = transcribe(window, key, languageCode)
+                        turns = transcribe(window, key, languageCode, isFinal, lastShownText.isNotEmpty())
                         lastFailure = null
                         renewApproval(key)
                         break
@@ -316,11 +318,13 @@ class CloudSpeechEngine(
 
                 val timestamp = nowSeconds()
                 if (!isFinal) {
-                    val text = (turns ?: emptyList()).joinToString(" ")
-                    val shown = livePass?.let { live.line(text, it) }
+                    val text = turns?.joinToString(" ") ?: continue
+                    val pass = livePass ?: continue
+                    val shown = live.line(text, pass)
                     if (shown != null) {
                         tokens.trySend(TranscriptToken(utteranceID = utteranceID, text = shown, isFinal = false, timestamp = timestamp))
                         lastShownText = shown
+                        lastShownEnd = pass.end
                     }
                 } else {
                     // A final request that came back empty must not take away
@@ -350,13 +354,16 @@ class CloudSpeechEngine(
                             ),
                         )
                     }
-                    intake.drop(end)
+                    // A quiet cut can precede the preview that now stands as the final.
+                    val consumed = if (line.cut && turns.isEmpty()) maxOf(end, lastShownEnd) else end
+                    intake.drop(consumed)
                     utteranceID = UUID.randomUUID()
                     samplesAtLastPass = 0
                     lastShownText = ""
+                    lastShownEnd = 0
                     lastLivePassSeconds = 0.0
                     live = LiveWindow(SAMPLE_RATE)
-                    if (status.finished && total - end == 0) break
+                    if (status.finished && total == consumed) break
                 }
             }
         } finally {
@@ -364,7 +371,7 @@ class CloudSpeechEngine(
         }
     }
 
-    private suspend fun transcribe(window: FloatArray, key: String, languageCode: String): List<String> {
+    private suspend fun transcribe(window: FloatArray, key: String, languageCode: String, isFinal: Boolean, hasPreview: Boolean): List<String> {
         // The echo check matches the names this request was sent with,
         // even if the list changes while it is out.
         val (names, echo) = synchronized(lock) { vocabulary to echo }
@@ -391,8 +398,16 @@ class CloudSpeechEngine(
             if (!currentCoroutineContext().isActive) throw CancellationException("cancelled")
             throw CloudSpeechError.classifying(error)
         }
-        return CloudSpeech.turns(provider.transcript(response), filter)
-            .filter { !(echo?.isEcho(it) ?: false) }
+        val dropped = ArrayList<DropReason>()
+        // No score and no voice count comes with the words here, so only a
+        // line that can hardly be anything else is taken for the list.
+        val heard = CloudSpeech.turns(provider.transcript(response), filter.forSpeech(languageCode), dropped).filter {
+            val readBack = provider.readsNamesAsText && echo?.isLikelyReadBack(it) == true
+            if (readBack) dropped.add(DropReason.NamesList)
+            !readBack
+        }
+        if (isFinal && (!hasPreview || heard.isNotEmpty())) droppedLines.add(dropped)
+        return heard
     }
 
     companion object {
@@ -437,38 +452,41 @@ class CloudSpeechEngine(
  */
 class LiveWindow(val sampleRate: Int) {
     /** [settles]: whether the words that come back for it stay as they are. */
-    data class Pass(val start: Int, val end: Int, val settles: Boolean)
+    data class Pass(val start: Int, val end: Int, val settles: Boolean, val atLimit: Boolean = false)
 
     /** Where the part not yet settled starts, in samples from the sentence's first. */
     var start: Int = 0
         private set
     private val settled = ArrayList<String>()
+    private var preview: String? = null
 
     /** The stretch of [heard], the sentence so far from its first sample, that the next live request carries. */
     fun pass(heard: FloatArray): Pass {
         val rate = sampleRate.toDouble()
         if (heard.size - start < (PIECE_SECONDS * rate).toInt()) return Pass(start, heard.size, settles = false)
+        val limit = start + (LONGEST_PIECE_SECONDS * rate).toInt()
         val cut = UtteranceCut.quietestPoint(
             samples = heard,
-            before = minOf(heard.size, start + (LONGEST_PIECE_SECONDS * rate).toInt()),
+            before = minOf(heard.size, limit),
             lookBack = (CUT_LOOK_BACK_SECONDS * rate).toInt(),
             frame = (CUT_FRAME_SECONDS * rate).toInt(),
         )
-        return Pass(start, cut, settles = true)
+        return Pass(start, cut, settles = true, atLimit = heard.size >= limit)
     }
 
     /**
      * The live line once [pass] came back with [text]: the settled pieces'
      * words, then these. Null when it heard no words, so the screen keeps
-     * what it shows. A piece settles only with words in it, or noise a
-     * model hears as nothing would be settled as nothing; the next request
-     * tries again with more audio, as every request did before.
+     * what it shows. An empty piece can grow until the limit. Beyond
+     * that the cut cannot move, so keep any words already shown for it.
      */
     fun line(text: String, pass: Pass): String? {
-        if (text.isEmpty()) return null
-        val shown = (settled + text).joinToString(" ")
+        if (text.isEmpty() && !pass.atLimit) return null
+        if (text.isNotEmpty()) preview = text
+        val shown = if (text.isEmpty()) null else (settled + text).joinToString(" ")
         if (pass.settles) {
-            settled.add(text)
+            preview?.let { settled.add(it) }
+            preview = null
             start = pass.end
         }
         return shown

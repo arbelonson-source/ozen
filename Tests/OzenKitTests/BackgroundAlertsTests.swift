@@ -207,6 +207,30 @@ struct LockScreenTestTests {
         #expect(LockScreenTest.delayAfterLock <= 10)
     }
 
+    @Test("checking the lock deadline never sends a test and a second tap extends the window")
+    func armDeadline() {
+        var test = LockScreenTest()
+        let firstDeadline = 1_000 + LockScreenTest.lockWindow
+        #expect(test.deadline(at: 1_000) == nil)
+        test.arm(at: 1_000)
+        #expect(test.deadline(at: 999) == nil)
+        #expect(test.deadline(at: 1_030) == firstDeadline)
+        test.arm(at: 1_060)
+        #expect(test.deadline(at: firstDeadline + 1) == firstDeadline + 60)
+        #expect(test.delayOnLeaving(at: firstDeadline + 60) == LockScreenTest.delayAfterLock)
+        #expect(test.deadline(at: firstDeadline + 60) == nil)
+        test.arm(at: 2_000)
+        #expect(test.deadline(at: 2_000 + LockScreenTest.lockWindow + 1) == nil)
+    }
+
+    @Test("the armed prompt asks to check for delivery without claiming the test was sent")
+    func armedInstructions() {
+        Localization.$override.withValue(.english) {
+            #expect(LockScreenTest.instructions.contains("check for the test alert"))
+            #expect(!LockScreenTest.instructions.contains("Sent"))
+        }
+    }
+
     @Test("it goes once, never without a tap, and not when the phone is locked long after")
     func onceOnlyAndOnlyAfterATap() {
         var test = LockScreenTest()

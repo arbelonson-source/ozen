@@ -1,5 +1,5 @@
 {
- "about": "Cases for name and word alert matching (KeywordAlertMatcher), run by both OzenKitTests (Swift) and core KeywordMatchingSharedCasesTest (Kotlin). alerts: the saved alerts (isEnabled defaults to true). text: one caption line. language: the caption language the matcher is told (empty when absent). live: matched as live text, whose last word may still be cut off. matches: in order, each found alert's phrase, the text as it appeared, and the index of its first word. knownDifference: skipped on both sides with the note printed. note: what the case is about.",
+ "about": "Cases for name and word alert matching (KeywordAlertMatcher), run by both OzenKitTests (Swift) and core KeywordMatchingSharedCasesTest (Kotlin). alerts: the saved alerts (isEnabled defaults to true). text: one caption line. language: the caption language the matcher is told (empty when absent). live: matched as live text, whose last word may still be cut off. matches: in order, each found alert's phrase, the text as it appeared, and the index of its first word. search: optional list of {query, found}: a one-word History search over a saved conversation of this one line (TranscriptHistoryStore.matchingSegmentIDs) finds the line or not. knownDifference: skipped on both sides with the note printed. note: what the case is about.",
  "cases": [
   {
    "alerts": [
@@ -683,6 +683,174 @@
    "text": "على الطاولة",
    "note": "على means on",
    "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "منى"
+    }
+   ],
+   "text": "هذا مني ومني فمني",
+   "language": "ar",
+   "note": "The name Mona skips 'from me' alone and with 'and' or 'so'",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "مُنَى"
+    }
+   ],
+   "text": "مِنِّي وَمِـنِّي فَمِنِّي، يا مُنَى وَمُنَى فمنى",
+   "language": "ar",
+   "live": true,
+   "note": "Vowel marks and tatweel keep the final letter distinct on a live caption",
+   "matches": [
+    {
+     "phrase": "مُنَى",
+     "matchedText": "مُنَى",
+     "wordIndex": 4
+    },
+    {
+     "phrase": "مُنَى",
+     "matchedText": "وَمُنَى",
+     "wordIndex": 5
+    },
+    {
+     "phrase": "مُنَى",
+     "matchedText": "فمنى",
+     "wordIndex": 6
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "منى"
+    }
+   ],
+   "text": "قلت لمنى ولمنى رأي آخر",
+   "language": "ar",
+   "note": "The name retains its attached prepositions",
+   "matches": [
+    {
+     "phrase": "منى",
+     "matchedText": "لمنى",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "منى",
+     "matchedText": "ولمنى",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "مني"
+    }
+   ],
+   "text": "قالت منى هذا مني",
+   "language": "ar",
+   "note": "An alert saved with ya still finds both spellings",
+   "matches": [
+    {
+     "phrase": "مني",
+     "matchedText": "منى",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "مني",
+     "matchedText": "مني",
+     "wordIndex": 3
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "منى حسن"
+    }
+   ],
+   "text": "قالت مني حسن",
+   "language": "ar",
+   "note": "The rest of a full name still allows the alternate spelling",
+   "matches": [
+    {
+     "phrase": "منى حسن",
+     "matchedText": "مني حسن",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "خذ مني"
+    },
+    {
+     "phrase": "علي"
+    },
+    {
+     "phrase": "على الباب"
+    }
+   ],
+   "text": "خذ مني على الباب يا علي",
+   "language": "ar",
+   "note": "Literal phrases remain available alongside the Ali exception",
+   "matches": [
+    {
+     "phrase": "خذ مني",
+     "matchedText": "خذ مني",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "على الباب",
+     "matchedText": "على الباب",
+     "wordIndex": 2
+    },
+    {
+     "phrase": "علي",
+     "matchedText": "علي",
+     "wordIndex": 5
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ريم"
+    },
+    {
+     "phrase": "كريم"
+    }
+   ],
+   "text": "ريم وكريم فكريم ثم وريم",
+   "language": "ar",
+   "note": "Karim after 'and' or 'so' belongs to the Karim alert. Reem remains a separate name",
+   "matches": [
+    {
+     "phrase": "ريم",
+     "matchedText": "ريم",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "كريم",
+     "matchedText": "وكريم",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "كريم",
+     "matchedText": "فكريم",
+     "wordIndex": 2
+    },
+    {
+     "phrase": "ريم",
+     "matchedText": "وريم",
+     "wordIndex": 4
+    }
+   ]
   },
   {
    "alerts": [
@@ -2673,6 +2841,574 @@
   {
    "alerts": [
     {
+     "phrase": "גבי"
+    },
+    {
+     "phrase": "דינה"
+    },
+    {
+     "phrase": "אשר"
+    },
+    {
+     "phrase": "חיים"
+    },
+    {
+     "phrase": "מיכה"
+    },
+    {
+     "phrase": "גדי"
+    },
+    {
+     "phrase": "עדה"
+    },
+    {
+     "phrase": "צבי"
+    },
+    {
+     "phrase": "שמחה"
+    },
+    {
+     "phrase": "ורד"
+    },
+    {
+     "phrase": "רז"
+    },
+    {
+     "phrase": "מור"
+    }
+   ],
+   "text": "לגבי ולגבי שלגבי מדינה ומדינה שמדינה כאשר וכאשר מאשר ומאשר שמאשר באשר ובאשר החיים והחיים שהחיים כשהחיים בחיים ובחיים שבחיים לחיים ולחיים מהחיים שמיכה ושמיכה בגדי ובגדי שבגדי ועדה העדה והעדה מצבי ומצבי בשמחה ובשמחה השמחה והשמחה הורד והורד מורד שורד ברז וברז שמור ושמור",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 1",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "תום"
+    },
+    {
+     "phrase": "רוני"
+    },
+    {
+     "phrase": "רונית"
+    },
+    {
+     "phrase": "רינה"
+    },
+    {
+     "phrase": "רות"
+    },
+    {
+     "phrase": "רותי"
+    },
+    {
+     "phrase": "נעה"
+    },
+    {
+     "phrase": "ליאת"
+    },
+    {
+     "phrase": "אפרת"
+    },
+    {
+     "phrase": "גיא"
+    },
+    {
+     "phrase": "גילה"
+    },
+    {
+     "phrase": "דליה"
+    }
+   ],
+   "text": "בתום ובתום כתום וכתום כרוני וכרוני כרונית וכרונית מרינה ומרינה שרות ושרות כשרות וכשרות שרותי ושרותי הנעה מנעה מליאת מאפרת שגיא ושגיא הגיא מגילה ומגילה מדליה ומדליה",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 2",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "חיה"
+    },
+    {
+     "phrase": "טובה"
+    },
+    {
+     "phrase": "יהודית"
+    },
+    {
+     "phrase": "יפה"
+    },
+    {
+     "phrase": "ירדן"
+    },
+    {
+     "phrase": "ישי"
+    },
+    {
+     "phrase": "מתן"
+    },
+    {
+     "phrase": "נתי"
+    },
+    {
+     "phrase": "סתיו"
+    },
+    {
+     "phrase": "עומר"
+    },
+    {
+     "phrase": "פרי"
+    },
+    {
+     "phrase": "ציון"
+    }
+   ],
+   "text": "שחיה ושחיה החיה והחיה הטובה והטובה לטובה ולטובה היהודית והיהודית היפה והיפה הירדן והירדן שישי ושישי שלישי במתן שנתי ושנתי הסתיו והסתיו בסתיו העומר בעומר כפרי וכפרי לציון הציון והציון",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 3",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "צילה"
+    },
+    {
+     "phrase": "קרן"
+    },
+    {
+     "phrase": "רן"
+    },
+    {
+     "phrase": "רם"
+    },
+    {
+     "phrase": "רפי"
+    },
+    {
+     "phrase": "רענן"
+    },
+    {
+     "phrase": "שרון"
+    },
+    {
+     "phrase": "תמי"
+    },
+    {
+     "phrase": "ברכה"
+    },
+    {
+     "phrase": "לילי"
+    },
+    {
+     "phrase": "ליה"
+    },
+    {
+     "phrase": "מאי"
+    }
+   ],
+   "text": "הצילה והצילה מצילה שקרן ושקרן הקרן והקרן מרן שמרן כרם וכרם ברם מרפי לרענן מרענן ומרענן השרון כשרון וכשרון כתמי וכתמי הברכה והברכה בברכה ובברכה שלילי ושלילי כליה וכליה במאי ובמאי שמאי ושמאי",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 4",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "נויה"
+    },
+    {
+     "phrase": "נוי"
+    },
+    {
+     "phrase": "נורה"
+    },
+    {
+     "phrase": "עוז"
+    },
+    {
+     "phrase": "עידו"
+    },
+    {
+     "phrase": "עידן"
+    },
+    {
+     "phrase": "צור"
+    },
+    {
+     "phrase": "קים"
+    },
+    {
+     "phrase": "מלכה"
+    },
+    {
+     "phrase": "אורה"
+    },
+    {
+     "phrase": "אמיתי"
+    },
+    {
+     "phrase": "בלה"
+    }
+   ],
+   "text": "בנויה ובנויה שנויה בנוי ובנוי מנוי ומנוי שנוי מנורה ומנורה מעוז העידו והעידו העידן בעידן מצור ומצור הקים והקים שהקים להקים מקים ומקים שקים ממלכה וממלכה המלכה והמלכה ולכאורה האמיתי והאמיתי מבלה ומבלה",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 5",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דור"
+    },
+    {
+     "phrase": "דורי"
+    },
+    {
+     "phrase": "הגר"
+    },
+    {
+     "phrase": "הלן"
+    },
+    {
+     "phrase": "ורדה"
+    },
+    {
+     "phrase": "יערה"
+    },
+    {
+     "phrase": "לב"
+    },
+    {
+     "phrase": "סופי"
+    },
+    {
+     "phrase": "שאול"
+    },
+    {
+     "phrase": "שון"
+    },
+    {
+     "phrase": "רני"
+    },
+    {
+     "phrase": "תרצה"
+    }
+   ],
+   "text": "כדור וכדור הדור והדור כדורי וכדורי מהגר ומהגר להלן ולהלן שלהלן הורדה והורדה להורדה שיערה ושיערה כלב וכלב שלב ושלב הסופי והסופי בסופי לשאול ולשאול לשון ולשון ששון שמשון שמרני שתרצה ושתרצה",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 6",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "עלי"
+    },
+    {
+     "phrase": "חסן"
+    },
+    {
+     "phrase": "קרין"
+    },
+    {
+     "phrase": "אלה"
+    },
+    {
+     "phrase": "ים"
+    },
+    {
+     "phrase": "שי"
+    },
+    {
+     "phrase": "רון"
+    },
+    {
+     "phrase": "אור"
+    }
+   ],
+   "text": "בעלי ובעלי שבעלי מחסן ומחסן להקרין מקרין שאלה ושאלה מים ומים שמים שים ושים משי ומשי כשרון וכשרון מאור",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 7",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "امل"
+    },
+    {
+     "phrase": "ريم"
+    },
+    {
+     "phrase": "دينا"
+    },
+    {
+     "phrase": "هند"
+    },
+    {
+     "phrase": "مها"
+    }
+   ],
+   "text": "كامل وكامل كريم وكريم لدينا ولدينا فلدينا الهند والهند بالهند للهند فمها",
+   "note": "everyday words that spell a prefix and a common name: Arabic",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "надя"
+    },
+    {
+     "phrase": "люба"
+    },
+    {
+     "phrase": "костя"
+    },
+    {
+     "phrase": "том"
+    },
+    {
+     "phrase": "дана"
+    },
+    {
+     "phrase": "женя"
+    },
+    {
+     "phrase": "люда"
+    },
+    {
+     "phrase": "леся"
+    },
+    {
+     "phrase": "нина"
+    },
+    {
+     "phrase": "мая"
+    },
+    {
+     "phrase": "рада"
+    },
+    {
+     "phrase": "ната"
+    },
+    {
+     "phrase": "аня"
+    }
+   ],
+   "text": "надо любой костей тому дано дані жена жены жену женой люди людей леса лесу нині має маю ради нато ані",
+   "note": "everyday words that read as a case form of a common name: Russian and Ukrainian",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "גבי"
+    },
+    {
+     "phrase": "דינה"
+    },
+    {
+     "phrase": "אשר"
+    },
+    {
+     "phrase": "עלי"
+    }
+   ],
+   "text": "דיברתי עם גבי ודינה הלכה לאשר ושעלי יבוא",
+   "note": "the same names still fire alone and behind other prefixes",
+   "matches": [
+    {
+     "phrase": "גבי",
+     "matchedText": "גבי",
+     "wordIndex": 2
+    },
+    {
+     "phrase": "דינה",
+     "matchedText": "ודינה",
+     "wordIndex": 3
+    },
+    {
+     "phrase": "אשר",
+     "matchedText": "לאשר",
+     "wordIndex": 5
+    },
+    {
+     "phrase": "עלי",
+     "matchedText": "ושעלי",
+     "wordIndex": 6
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Надя"
+    },
+    {
+     "phrase": "Люба"
+    },
+    {
+     "phrase": "Том"
+    }
+   ],
+   "text": "Наде и Любе и Тома",
+   "note": "the same Russian names still fire in their other case forms",
+   "matches": [
+    {
+     "phrase": "Надя",
+     "matchedText": "Наде",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Люба",
+     "matchedText": "Любе",
+     "wordIndex": 2
+    },
+    {
+     "phrase": "Том",
+     "matchedText": "Тома",
+     "wordIndex": 4
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "שלמה"
+    },
+    {
+     "phrase": "מיכל"
+    }
+   ],
+   "text": "של מה זה מי כל האנשים",
+   "note": "two everyday words side by side are not glued into a name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "זה הבן. ציון בא מחר",
+   "note": "a name is not glued across the end of a sentence",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "זה בן.” ציון בא מחר",
+   "note": "a period before a closing quotation mark ends the sentence",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Maryann"
+    }
+   ],
+   "text": "“Mary.” Ann is here",
+   "note": "a quoted English sentence cannot supply half a name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "“זה בן?” ציון בא מחר",
+   "note": "a quoted question ends the sentence",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "זה בן!״ ציון בא מחר",
+   "note": "a Hebrew double quote after an exclamation mark does not hide the boundary",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "זה בן…׳ ציון בא מחר",
+   "note": "a Hebrew single quote after an ellipsis does not hide the boundary",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "זה (\"בן.\") ציון בא מחר",
+   "note": "a sentence can end inside nested quotes and parentheses",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "“בן” ציון בא מחר",
+   "note": "a closing quote alone leaves a split name intact",
+   "matches": [
+    {
+     "phrase": "בנציון",
+     "matchedText": "בן ציון",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    },
+    {
+     "phrase": "Can"
+    },
+    {
+     "phrase": "Won"
+    }
+   ],
+   "text": "I don't know, I can't and I won’t",
+   "note": "an English n't is not a nickname ending",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    },
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Don't call Don or Dana'le",
+   "note": "the names themselves and a nickname ending still fire",
+   "matches": [
+    {
+     "phrase": "Don",
+     "matchedText": "Don",
+     "wordIndex": 2
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana'le",
+     "wordIndex": 4
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
      "phrase": "Dan"
     }
    ],
@@ -3043,6 +3779,96 @@
   {
    "alerts": [
     {
+     "phrase": "גבי"
+    }
+   ],
+   "text": "גבי יש עדכון לגבי מחר",
+   "note": "only the first word is a name. The later word means about",
+   "matches": [
+    {
+     "phrase": "גבי",
+     "matchedText": "גבי",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "נוי"
+    }
+   ],
+   "text": "בית שבנוי היטב",
+   "note": "an extra Hebrew prefix still leaves the word meaning built",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "מתן עזרה"
+    }
+   ],
+   "text": "הצוות עוסק במתן עזרה ראשונה",
+   "matches": [
+    {
+     "phrase": "מתן עזרה",
+     "matchedText": "במתן עזרה",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דינה לוי"
+    }
+   ],
+   "text": "קיבלתי הודעה מדינה לוי",
+   "matches": [
+    {
+     "phrase": "דינה לוי",
+     "matchedText": "מדינה לוי",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "גדי ים"
+    }
+   ],
+   "text": "קניתי בגדי ים",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "גיא כהן"
+    }
+   ],
+   "text": "שגיא כהן הגיע",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "גבי לוי"
+    }
+   ],
+   "text": "התקשרתי לגבי לוי",
+   "note": "a matching surname disambiguates the prefixed first name",
+   "matches": [
+    {
+     "phrase": "גבי לוי",
+     "matchedText": "לגבי לוי",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
      "phrase": "תל אביב"
     }
    ],
@@ -3205,6 +4031,267 @@
      "wordIndex": 2
     }
    ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Wait...Dana",
+   "language": "en",
+   "note": "three dots separate a name from the previous word",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "סבתא"
+    }
+   ],
+   "text": "רגע...סבתא",
+   "language": "he",
+   "live": true,
+   "note": "a name after three dots is complete on a live line",
+   "matches": [
+    {
+     "phrase": "סבתא",
+     "matchedText": "סבתא",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Wait…Dana",
+   "language": "en",
+   "live": true,
+   "note": "an ellipsis inside a live line leaves the following name intact",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "סבתא"
+    }
+   ],
+   "text": "רגע…סבתא",
+   "language": "he",
+   "note": "a single ellipsis separates two Hebrew words",
+   "matches": [
+    {
+     "phrase": "סבתא",
+     "matchedText": "סבתא",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Wait,Dana,Dana",
+   "language": "en",
+   "note": "each name after a comma has its own position",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "סבתא"
+    }
+   ],
+   "text": "רגע,סבתא",
+   "language": "he",
+   "live": true,
+   "note": "a comma separates Hebrew words on a live line",
+   "matches": [
+    {
+     "phrase": "סבתא",
+     "matchedText": "סבתא",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    },
+    {
+     "phrase": "Noa"
+    }
+   ],
+   "text": "Dana,Noa...",
+   "language": "en",
+   "live": true,
+   "note": "only the name after the comma is cut off",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    },
+    {
+     "phrase": "Noa"
+    }
+   ],
+   "text": "Dana,Noa...",
+   "language": "en",
+   "note": "both names count once the line is final",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Noa",
+     "matchedText": "Noa",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "סבתא"
+    },
+    {
+     "phrase": "דנה"
+    }
+   ],
+   "text": "סבתא…דנה…",
+   "language": "he",
+   "live": true,
+   "note": "the final ellipsis holds back only the last name",
+   "matches": [
+    {
+     "phrase": "סבתא",
+     "matchedText": "סבתא",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "סבתא"
+    },
+    {
+     "phrase": "דנה"
+    }
+   ],
+   "text": "סבתא…דנה…",
+   "language": "he",
+   "note": "a final line keeps both names around an ellipsis",
+   "matches": [
+    {
+     "phrase": "סבתא",
+     "matchedText": "סבתא",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "דנה",
+     "matchedText": "דנה",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "14"
+    },
+    {
+     "phrase": "25"
+    },
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "3.14 1,25 Wait,Dana",
+   "language": "en",
+   "note": "decimal points and decimal commas stay inside numbers",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana",
+     "wordIndex": 3
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    },
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Don't,Danaher",
+   "language": "en",
+   "note": "a contraction and a longer word contain no standalone name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Wait...Bandana",
+   "language": "en",
+   "note": "the end of a longer word after three dots cannot trigger a name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Da...na Da…na",
+   "language": "en",
+   "note": "fragments across an ellipsis cannot form a single name",
+   "matches": []
   },
   {
    "alerts": [
@@ -3637,6 +4724,1263 @@
    ],
    "text": "ο Νίκοσα ήρθε",
    "note": "Greek final sigma: a longer word is not the name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ברוך"
+    }
+   ],
+   "text": "ברוכ בא",
+   "note": "Hebrew final letters: a caption word spelled with the ordinary kaf at its end is still the name",
+   "matches": [
+    {
+     "phrase": "ברוך",
+     "matchedText": "ברוכ",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "ברוך",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "אברהם"
+    }
+   ],
+   "text": "אברהמ בא",
+   "note": "Hebrew final letters: a caption word spelled with the ordinary mem at its end is still the name",
+   "matches": [
+    {
+     "phrase": "אברהם",
+     "matchedText": "אברהמ",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "אברהם",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "אלון"
+    }
+   ],
+   "text": "אלונ בא",
+   "note": "Hebrew final letters: a caption word spelled with the ordinary nun at its end is still the name",
+   "matches": [
+    {
+     "phrase": "אלון",
+     "matchedText": "אלונ",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "אלון",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "יוסף"
+    }
+   ],
+   "text": "יוספ בא",
+   "note": "Hebrew final letters: a caption word spelled with the ordinary pe at its end is still the name",
+   "matches": [
+    {
+     "phrase": "יוסף",
+     "matchedText": "יוספ",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "יוסף",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "פרץ"
+    }
+   ],
+   "text": "פרצ בא",
+   "note": "Hebrew final letters: a caption word spelled with the ordinary tsadi at its end is still the name",
+   "matches": [
+    {
+     "phrase": "פרץ",
+     "matchedText": "פרצ",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "פרץ",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "אלונ"
+    }
+   ],
+   "text": "אלון בוא",
+   "note": "Hebrew final letters: a name saved with the ordinary nun at its end still finds the word with the final nun",
+   "matches": [
+    {
+     "phrase": "אלונ",
+     "matchedText": "אלון",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "אלונ",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "אברהמ"
+    }
+   ],
+   "text": "אברהם בא",
+   "note": "Hebrew final letters: a name saved with the ordinary mem at its end still finds the word with the final mem",
+   "matches": [
+    {
+     "phrase": "אברהמ",
+     "matchedText": "אברהם",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "אברהמ",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "אלון"
+    }
+   ],
+   "text": "תגידו לאלונ",
+   "note": "Hebrew final letters: an attached prefix and an ordinary nun at the end together",
+   "matches": [
+    {
+     "phrase": "אלון",
+     "matchedText": "לאלונ",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "אלון"
+    }
+   ],
+   "text": "אלוני בא",
+   "note": "Hebrew final letters: Aloni is a different name: the name does not fire on a word that goes on past it",
+   "matches": [],
+   "search": [
+    {
+     "query": "אלון",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דן"
+    }
+   ],
+   "text": "דני בא",
+   "note": "Hebrew final letters: Dani is a different name from Dan, in an alert and in a search of two letters",
+   "matches": [],
+   "search": [
+    {
+     "query": "דן",
+     "found": false
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "שלום"
+    }
+   ],
+   "text": "שלומי בא",
+   "note": "Hebrew final letters: Shlomi is a different name from Shalom; a search for a word of three letters or more also finds it with a suffix",
+   "matches": [],
+   "search": [
+    {
+     "query": "שלום",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנ"
+    }
+   ],
+   "text": "ראיתי את הבן",
+   "note": "Hebrew final letters: a name saved with an ordinary nun keeps the list of everyday words that hide the name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנ"
+    }
+   ],
+   "text": "בן בא",
+   "note": "Hebrew final letters: a name saved with an ordinary nun at the end finds the final nun",
+   "matches": [
+    {
+     "phrase": "בנ",
+     "matchedText": "בן",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דן"
+    }
+   ],
+   "text": "ולדן ומדן ושדן",
+   "note": "Hebrew prefixes before a name that ends in a final letter keep working: and-to, and-from, and-that",
+   "matches": [
+    {
+     "phrase": "דן",
+     "matchedText": "ולדן",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "דן",
+     "matchedText": "ומדן",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "דן",
+     "matchedText": "ושדן",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "שלום"
+    }
+   ],
+   "text": "ש\u05b8\u05c1לו\u05b9ם בא",
+   "note": "Hebrew vowel marks: vowel marks in the caption",
+   "matches": [
+    {
+     "phrase": "שלום",
+     "matchedText": "ש\u05b8\u05c1לו\u05b9ם",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "שלום",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ש\u05b8\u05c1לו\u05b9ם"
+    }
+   ],
+   "text": "שלום בא",
+   "note": "Hebrew vowel marks: vowel marks in the saved word",
+   "matches": [
+    {
+     "phrase": "ש\u05b8\u05c1לו\u05b9ם",
+     "matchedText": "שלום",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "ש\u05b8\u05c1לו\u05b9ם",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בראשית"
+    }
+   ],
+   "text": "ב\u05b0\u05bcר\u05b5אש\u05b4\u05c1\u0596ית ברא",
+   "note": "Hebrew vowel marks: vowel marks and a cantillation mark in the caption",
+   "matches": [
+    {
+     "phrase": "בראשית",
+     "matchedText": "ב\u05b0\u05bcר\u05b5אש\u05b4\u05c1\u0596ית",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "בראשית",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ב\u05b0\u05bcר\u05b5אש\u05b4\u05c1\u0596ית"
+    }
+   ],
+   "text": "בראשית ברא",
+   "note": "Hebrew vowel marks: vowel marks and a cantillation mark in the saved word",
+   "matches": [
+    {
+     "phrase": "ב\u05b0\u05bcר\u05b5אש\u05b4\u05c1\u0596ית",
+     "matchedText": "בראשית",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "ב\u05b0\u05bcר\u05b5אש\u05b4\u05c1\u0596ית",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "שרה"
+    }
+   ],
+   "text": "\ufb2aרה בא",
+   "note": "Hebrew vowel marks: a shin with its dot written as one presentation-form letter in the caption",
+   "matches": [
+    {
+     "phrase": "שרה",
+     "matchedText": "\ufb2aרה",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "שרה",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "\ufb2aרה"
+    }
+   ],
+   "text": "שרה בא",
+   "note": "Hebrew vowel marks: a shin with its dot written as one presentation-form letter in the saved word",
+   "matches": [
+    {
+     "phrase": "\ufb2aרה",
+     "matchedText": "שרה",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "\ufb2aרה",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דוד"
+    }
+   ],
+   "text": "\ufb33וד בא",
+   "note": "Hebrew vowel marks: a dalet with its dagesh written as one presentation-form letter",
+   "matches": [
+    {
+     "phrase": "דוד",
+     "matchedText": "\ufb33וד",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "דוד",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דן"
+    }
+   ],
+   "text": "ל\u05b0ד\u05b8ן בא",
+   "note": "Hebrew vowel marks: a prefix and vowel marks together",
+   "matches": [
+    {
+     "phrase": "דן",
+     "matchedText": "ל\u05b0ד\u05b8ן",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ג'ון"
+    }
+   ],
+   "text": "ג׳ון בא",
+   "note": "Geresh and gershayim: saved with the ASCII apostrophe, said with the Hebrew geresh",
+   "matches": [
+    {
+     "phrase": "ג'ון",
+     "matchedText": "ג׳ון",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "ג'ון",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ג׳ון"
+    }
+   ],
+   "text": "ג'ון בא",
+   "note": "Geresh and gershayim: saved with the Hebrew geresh, said with the ASCII apostrophe",
+   "matches": [
+    {
+     "phrase": "ג׳ון",
+     "matchedText": "ג'ון",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "ג׳ון",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "גון"
+    }
+   ],
+   "text": "ג׳ון בא",
+   "note": "Geresh and gershayim: saved without the geresh",
+   "matches": [
+    {
+     "phrase": "גון",
+     "matchedText": "ג׳ון",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "גון",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ג'ון"
+    }
+   ],
+   "text": "גון בא",
+   "note": "Geresh and gershayim: said without the geresh",
+   "matches": [
+    {
+     "phrase": "ג'ון",
+     "matchedText": "גון",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "ג'ון",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "צה״ל"
+    }
+   ],
+   "text": "צה\"ל בא",
+   "note": "Geresh and gershayim: Hebrew gershayim against the ASCII quote",
+   "matches": [
+    {
+     "phrase": "צה״ל",
+     "matchedText": "צה\"ל",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "צה״ל",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "צהל"
+    }
+   ],
+   "text": "צה״ל בא",
+   "note": "Geresh and gershayim: saved without the gershayim",
+   "matches": [
+    {
+     "phrase": "צהל",
+     "matchedText": "צה״ל",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "צהל",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ג'ון"
+    }
+   ],
+   "text": "תגידו לג׳ון",
+   "note": "Geresh and gershayim: an attached prefix before a name with a geresh",
+   "matches": [
+    {
+     "phrase": "ג'ון",
+     "matchedText": "לג׳ון",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דן"
+    }
+   ],
+   "text": "\"דן\" בא",
+   "note": "Geresh and gershayim: ASCII quotes around the name are no part of it",
+   "matches": [
+    {
+     "phrase": "דן",
+     "matchedText": "דן",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "גון"
+    }
+   ],
+   "text": "גונה בא",
+   "note": "Geresh and gershayim: a different name with the same first letters",
+   "matches": []
+  },
+  {
+   "alerts": [],
+   "text": "גבר אוהב ללמוד ביום ראשון",
+   "note": "Geresh and gershayim: a search for a name with a geresh does not find a line that only holds its letters apart",
+   "matches": [],
+   "search": [
+    {
+     "query": "ג'ון",
+     "found": false
+    }
+   ]
+  },
+  {
+   "alerts": [],
+   "text": "שירת בצה\"ל שנתיים",
+   "note": "Geresh and gershayim: a search finds the abbreviation with or without its gershayim",
+   "matches": [],
+   "search": [
+    {
+     "query": "צהל",
+     "found": true
+    },
+    {
+     "query": "צה״ל",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [],
+   "text": "אמרתי לדני שבאנו",
+   "note": "Hebrew final letters: a search for a two-letter name does not find a longer name",
+   "matches": [],
+   "search": [
+    {
+     "query": "דן",
+     "found": false
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "إيمان"
+    }
+   ],
+   "text": "ايمان جاء",
+   "note": "Arabic spelling: alef with hamza below against a plain alef (saved first)",
+   "matches": [
+    {
+     "phrase": "إيمان",
+     "matchedText": "ايمان",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "إيمان",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ايمان"
+    }
+   ],
+   "text": "إيمان جاء",
+   "note": "Arabic spelling: alef with hamza below against a plain alef (said first)",
+   "matches": [
+    {
+     "phrase": "ايمان",
+     "matchedText": "إيمان",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "ايمان",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "آمنة"
+    }
+   ],
+   "text": "امنه جاء",
+   "note": "Arabic spelling: alef with madda and ta marbuta against a plain alef and ha (saved first)",
+   "matches": [
+    {
+     "phrase": "آمنة",
+     "matchedText": "امنه",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "آمنة",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "امنه"
+    }
+   ],
+   "text": "آمنة جاء",
+   "note": "Arabic spelling: alef with madda and ta marbuta against a plain alef and ha (said first)",
+   "matches": [
+    {
+     "phrase": "امنه",
+     "matchedText": "آمنة",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "امنه",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "فاطمة"
+    }
+   ],
+   "text": "فاطمه جاء",
+   "note": "Arabic spelling: ta marbuta against ha (saved first)",
+   "matches": [
+    {
+     "phrase": "فاطمة",
+     "matchedText": "فاطمه",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "فاطمة",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "فاطمه"
+    }
+   ],
+   "text": "فاطمة جاء",
+   "note": "Arabic spelling: ta marbuta against ha (said first)",
+   "matches": [
+    {
+     "phrase": "فاطمه",
+     "matchedText": "فاطمة",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "فاطمه",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "مصطفى"
+    }
+   ],
+   "text": "مصطفي جاء",
+   "note": "Arabic spelling: alef maqsura against ya (saved first)",
+   "matches": [
+    {
+     "phrase": "مصطفى",
+     "matchedText": "مصطفي",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "مصطفى",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "مصطفي"
+    }
+   ],
+   "text": "مصطفى جاء",
+   "note": "Arabic spelling: alef maqsura against ya (said first)",
+   "matches": [
+    {
+     "phrase": "مصطفي",
+     "matchedText": "مصطفى",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "مصطفي",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "محمد"
+    }
+   ],
+   "text": "مح\u0640مد جاء",
+   "note": "Arabic spelling: tatweel (saved first)",
+   "matches": [
+    {
+     "phrase": "محمد",
+     "matchedText": "مح\u0640مد",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "محمد",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "مح\u0640مد"
+    }
+   ],
+   "text": "محمد جاء",
+   "note": "Arabic spelling: tatweel (said first)",
+   "matches": [
+    {
+     "phrase": "مح\u0640مد",
+     "matchedText": "محمد",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "مح\u0640مد",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "م\u064fح\u064eم\u064e\u0651د"
+    }
+   ],
+   "text": "محمد جاء",
+   "note": "Arabic spelling: vowel marks (saved first)",
+   "matches": [
+    {
+     "phrase": "م\u064fح\u064eم\u064e\u0651د",
+     "matchedText": "محمد",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "م\u064fح\u064eم\u064e\u0651د",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "محمد"
+    }
+   ],
+   "text": "م\u064fح\u064eم\u064e\u0651د جاء",
+   "note": "Arabic spelling: vowel marks (said first)",
+   "matches": [
+    {
+     "phrase": "محمد",
+     "matchedText": "م\u064fح\u064eم\u064e\u0651د",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "محمد",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ٱبراهيم"
+    }
+   ],
+   "text": "ابراهيم جاء",
+   "note": "Arabic spelling: alef wasla against a plain alef (saved first)",
+   "matches": [
+    {
+     "phrase": "ٱبراهيم",
+     "matchedText": "ابراهيم",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "ٱبراهيم",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "ابراهيم"
+    }
+   ],
+   "text": "ٱبراهيم جاء",
+   "note": "Arabic spelling: alef wasla against a plain alef (said first)",
+   "matches": [
+    {
+     "phrase": "ابراهيم",
+     "matchedText": "ٱبراهيم",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "ابراهيم",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "مسؤول"
+    }
+   ],
+   "text": "مسوول جاء",
+   "note": "Arabic spelling: hamza on waw against a plain waw",
+   "matches": [
+    {
+     "phrase": "مسؤول",
+     "matchedText": "مسوول",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "مسؤول",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "مسوول"
+    }
+   ],
+   "text": "مسؤول جاء",
+   "note": "Arabic spelling: a plain waw saved against hamza on waw",
+   "matches": [
+    {
+     "phrase": "مسوول",
+     "matchedText": "مسؤول",
+     "wordIndex": 0
+    }
+   ],
+   "search": [
+    {
+     "query": "مسوول",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "نورة"
+    }
+   ],
+   "text": "نور جاء",
+   "note": "Arabic spelling: Nour is not Noura",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "نور"
+    }
+   ],
+   "text": "نورة جاءت",
+   "note": "Arabic spelling: Noura is not Nour",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "احمد"
+    }
+   ],
+   "text": "احمدي جاء",
+   "note": "Arabic spelling: a longer word is not the name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "احمد"
+    }
+   ],
+   "text": "قلت لأحمد",
+   "note": "Arabic spelling: an attached prefix before a name written with hamza",
+   "matches": [
+    {
+     "phrase": "احمد",
+     "matchedText": "لأحمد",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [],
+   "text": "اتصل محمد بي",
+   "note": "Arabic spelling: a search for one name does not find another",
+   "matches": [],
+   "search": [
+    {
+     "query": "احمد",
+     "found": false
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "מ"
+    }
+   ],
+   "text": "ומ בא",
+   "note": "Hebrew final letters: a one-letter alert still finds the letter behind an attached vav",
+   "matches": [
+    {
+     "phrase": "מ",
+     "matchedText": "ומ",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "מ"
+    }
+   ],
+   "text": "מ בא",
+   "note": "Hebrew final letters: a one-letter alert still finds the letter standing alone",
+   "matches": [
+    {
+     "phrase": "מ",
+     "matchedText": "מ",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "נועמ"
+    }
+   ],
+   "text": "נועמל'ה בא",
+   "note": "Hebrew final letters: a name typed with the ordinary mem is still found in its nickname with the lamed marked off",
+   "matches": [
+    {
+     "phrase": "נועמ",
+     "matchedText": "נועמל'ה",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "נועם"
+    }
+   ],
+   "text": "נועמל'ה בא",
+   "note": "Hebrew final letters: a name written properly is found in its nickname with the lamed marked off",
+   "matches": [
+    {
+     "phrase": "נועם",
+     "matchedText": "נועמל'ה",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [],
+   "text": "דנ בא",
+   "note": "Hebrew final letters: a search typed with the final nun finds the line written with the ordinary one",
+   "matches": [],
+   "search": [
+    {
+     "query": "דן",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [],
+   "text": "דן בא",
+   "note": "Hebrew final letters: a search typed with the ordinary nun finds the line written with the final one",
+   "matches": [],
+   "search": [
+    {
+     "query": "דנ",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [],
+   "text": "דני בא",
+   "note": "Hebrew final letters: a short search does not find a longer name",
+   "matches": [],
+   "search": [
+    {
+     "query": "דן",
+     "found": false
+    },
+    {
+     "query": "דנ",
+     "found": false
+    }
+   ]
+  },
+  {
+   "alerts": [],
+   "text": "חיימ בא",
+   "note": "Hebrew final letters: a search for a plural finds the line written with the ordinary mem",
+   "matches": [],
+   "search": [
+    {
+     "query": "חיים",
+     "found": true
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "נ"
+    }
+   ],
+   "text": "כן בן הן שן אמרו",
+   "note": "Hebrew final letters: a one-letter alert is not read as a prefix letter plus that letter in the common words yes, son, they and tooth",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "מ"
+    }
+   ],
+   "text": "הם שם",
+   "note": "Hebrew final letters: a one-letter alert is not read as a prefix letter plus that letter in the words they and there",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "ומDana שמDana בא",
+   "note": "Hebrew final letters: a prefix that ends in an ordinary letter still finds a name written in other letters behind it",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "ומDana",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "שמDana",
+     "wordIndex": 1
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "ו\ufb3eDana ש\ufb3eDana ו\ufb3bDana בא",
+   "note": "Hebrew final letters: a prefix whose last letter is written with its dagesh as one presentation-form letter (a mem, a kaf) still finds a name written in other letters behind it",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "ו\ufb3eDana",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "ש\ufb3eDana",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "ו\ufb3bDana",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "ו\ufb3eDanaher ט\ufb3eDana בא",
+   "note": "Hebrew final letters: a presentation-form mem does not make the name fire inside a longer word, or behind letters that are not a prefix",
    "matches": []
   }
  ]

@@ -1,5 +1,19 @@
 import Foundation
 import OzenKit
+import SwiftUI
+
+struct HistoryHeading: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .textCase(nil)
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
 
 extension HistoryDays {
     static func localOffset(at time: TimeInterval) -> Int {

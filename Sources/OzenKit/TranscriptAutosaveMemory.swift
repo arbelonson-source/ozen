@@ -16,8 +16,20 @@ final class TranscriptFolderEdits: @unchecked Sendable {
         return (epoch, counts[key] ?? 0)
     }
 
+    static let trackedLimit = 512
+
+    var trackedKeys: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts.count
+    }
+
     func bump(_ key: String) {
         lock.lock()
+        if counts.count >= Self.trackedLimit, counts[key] == nil {
+            epoch += 1
+            counts.removeAll()
+        }
         counts[key, default: 0] += 1
         lock.unlock()
     }
@@ -57,6 +69,8 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
     private var lastRefresh: [String: Date] = [:]
     private var readCount = 0
     private var refreshCount = 0
+    private var writtenByteCount = 0
+    private var recordReadCount = 0
 
     init(edits: TranscriptFolderEdits = TranscriptFolderEdits()) {
         self.edits = edits
@@ -64,9 +78,14 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
 
     var reads: Int { locked { readCount } }
     var refreshes: Int { locked { refreshCount } }
+    var recordReads: Int { locked { recordReadCount } }
 
+    var writtenBytes: Int { locked { writtenByteCount } }
+
+    func countWritten(_ bytes: Int) { locked { writtenByteCount += bytes } }
     func countRead() { locked { readCount += 1 } }
     func countRefresh() { locked { refreshCount += 1 } }
+    func countRecordRead() { locked { recordReadCount += 1 } }
 
     func remembered(_ url: URL) -> Remembered? {
         let key = url.lastPathComponent
@@ -172,17 +191,39 @@ final class TranscriptAutosaveMemory: @unchecked Sendable {
 /// for a line equal to it in every field, its letters compared as stored (two
 /// spellings of "é" are equal strings but are written apart) and its numbers
 /// bit for bit (0 and -0 are equal but are written apart); any other line is
-/// encoded afresh. The lines are put into the conversation's own encoding
-/// where its empty list of lines is, so the file holds what encoding the whole
-/// conversation writes. A conversation whose details could hold that empty
-/// list twice is encoded whole, as before.
+/// encoded afresh. Write the metadata first so a file cut off in a line
+/// still has the conversation's ID, start time and title. The array stays
+/// last on every save so adding a line changes only the end of the file.
 final class TranscriptEncodedLines: @unchecked Sendable {
-    private static let emptyLines = Data(#""segments":[]"#.utf8)
+    private static let segmentsField = Data(#","segments":"#.utf8)
+    private static let emptyLines = segmentsField + Data("[]".utf8)
+
+    static let keptOutputLimit = 32 * 1024 * 1024
 
     private let lock = NSLock()
+    private let outputLimit: Int
     private var conversation: UUID?
     private var lines: [UUID: (line: SavedSegment, data: Data)] = [:]
     private var count = 0
+    private var output: (id: UUID, data: Data)?
+
+    init(outputLimit: Int = TranscriptEncodedLines.keptOutputLimit) {
+        self.outputLimit = outputLimit
+    }
+
+    var heldOutputBytes: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return output?.data.count ?? 0
+    }
+
+    /// What the last `encode` produced, if it was this conversation.
+    func lastOutput(of id: UUID) -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let output, output.id == id else { return nil }
+        return output.data
+    }
 
     /// Lines encoded so far, for tests.
     var encodes: Int {
@@ -199,12 +240,20 @@ final class TranscriptEncodedLines: @unchecked Sendable {
         guard id == nil || conversation == id else { return }
         conversation = nil
         lines = [:]
+        output = nil
     }
 
     func encode(_ record: TranscriptSessionRecord) throws -> Data {
         lock.lock()
         defer { lock.unlock() }
+        let data = try encodeLocked(record)
+        output = data.count <= outputLimit ? (record.id, data) : nil
+        return data
+    }
+
+    private func encodeLocked(_ record: TranscriptSessionRecord) throws -> Data {
         let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
         var shellRecord = record
         shellRecord.segments = []
         let shell = try encoder.encode(shellRecord)
@@ -237,14 +286,33 @@ final class TranscriptEncodedLines: @unchecked Sendable {
         }
         conversation = record.id
         lines = next
-        let split = found.upperBound - 1
         var out = Data(capacity: size)
-        out.append(shell[shell.startIndex..<split])
+        out.append(shell[..<found.lowerBound])
+        out.append(shell[found.upperBound..<(shell.endIndex - 1)])
+        out.append(Self.segmentsField)
+        out.append(UInt8(ascii: "["))
         for (index, part) in parts.enumerated() {
             if index > 0 { out.append(UInt8(ascii: ",")) }
             out.append(part)
         }
-        out.append(shell[split..<shell.endIndex])
+        out.append(contentsOf: "]}".utf8)
+        return out
+    }
+
+    /// Edits keep fields written by newer versions, including any inside a line.
+    static func encodeEdited(_ object: [String: Any]) throws -> Data {
+        guard object.count > 1, let segments = object["segments"] as? [Any] else {
+            return try JSONSerialization.data(withJSONObject: object, options: .sortedKeys)
+        }
+        var metadata = object
+        metadata.removeValue(forKey: "segments")
+        var out = try JSONSerialization.data(withJSONObject: metadata, options: .sortedKeys)
+        let rows = try JSONSerialization.data(withJSONObject: segments, options: .sortedKeys)
+        out.reserveCapacity(out.count + segmentsField.count + rows.count)
+        out.removeLast()
+        out.append(segmentsField)
+        out.append(rows)
+        out.append(UInt8(ascii: "}"))
         return out
     }
 

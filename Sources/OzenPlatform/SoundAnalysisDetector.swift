@@ -49,6 +49,10 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
     }
 
     public func observations(audio: AsyncStream<[Float]>, availability: @escaping @Sendable (Bool) -> Void) -> AsyncStream<SoundObservation> {
+        readings(audio: audio, availability: availability).individualObservations()
+    }
+
+    public func readings(audio: AsyncStream<[Float]>, availability: @escaping @Sendable (Bool) -> Void) -> AsyncStream<[SoundObservation]> {
         let forwardingConfidence = forwardingConfidence
         let windowSeconds = windowSeconds
         return AsyncStream { continuation in
@@ -73,13 +77,13 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
                     // the classifier; the policy's shared cooldown keeps one
                     // alert when both hear it. An empty chunk resets it.
                     if smokeAlarmBeat.add(chunk) {
-                        continuation.yield(SoundObservation(identifier: Self.smokeDetector, confidence: Self.smokeAlarmBeatConfidence, timestamp: Date().timeIntervalSince1970))
+                        continuation.yield([SoundObservation(identifier: Self.smokeDetector, confidence: Self.smokeAlarmBeatConfidence, timestamp: Date().timeIntervalSince1970)])
                     }
                     // The four short beeps of a carbon monoxide alarm, heard
                     // the same way, as its own critical sound. An empty chunk
                     // resets it too.
                     if carbonMonoxideBeat.add(chunk) {
-                        continuation.yield(SoundObservation(identifier: Self.carbonMonoxideAlarm, confidence: Self.smokeAlarmBeatConfidence, timestamp: Date().timeIntervalSince1970))
+                        continuation.yield([SoundObservation(identifier: Self.carbonMonoxideAlarm, confidence: Self.smokeAlarmBeatConfidence, timestamp: Date().timeIntervalSince1970)])
                     }
                     // A gap: sound alerts were off. A new analyzer forgets
                     // the audio the old one held, so none of it is
@@ -132,7 +136,7 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
 
     private static func makeSession(
         format: AVAudioFormat,
-        continuation: AsyncStream<SoundObservation>.Continuation,
+        continuation: AsyncStream<[SoundObservation]>.Continuation,
         forwardingConfidence: Double,
         windowSeconds: Double
     ) -> Session? {
@@ -173,7 +177,7 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
 /// the detector's loop sets up a new analyzer rather than ending the
 /// stream of observations.
 final class ClassificationObserver: NSObject, SNResultsObserving, @unchecked Sendable {
-    private let continuation: AsyncStream<SoundObservation>.Continuation
+    private let continuation: AsyncStream<[SoundObservation]>.Continuation
     private let minimumConfidence: Double
     private let lock = NSLock()
     private var failed = false
@@ -182,7 +186,7 @@ final class ClassificationObserver: NSObject, SNResultsObserving, @unchecked Sen
         lock.withLock { failed }
     }
 
-    init(continuation: AsyncStream<SoundObservation>.Continuation, minimumConfidence: Double) {
+    init(continuation: AsyncStream<[SoundObservation]>.Continuation, minimumConfidence: Double) {
         self.continuation = continuation
         self.minimumConfidence = minimumConfidence
     }
@@ -199,14 +203,14 @@ final class ClassificationObserver: NSObject, SNResultsObserving, @unchecked Sen
     }
 
     func forward(_ candidates: [(identifier: String, confidence: Double)], timestamp: TimeInterval) {
-        let rival = candidates.filter { SoundEventCatalog.smokeAlarmRivals.contains($0.identifier) }.map { $0.confidence }.max()
-        for observation in SoundEventCatalog.matchingObservations(from: candidates, minimumConfidence: minimumConfidence, timestamp: timestamp) {
-            if observation.identifier == SoundAnalysisDetector.smokeDetector, let rival {
-                continuation.yield(SoundObservation(identifier: observation.identifier, confidence: observation.confidence, timestamp: observation.timestamp, rivalConfidence: rival))
-            } else {
-                continuation.yield(observation)
-            }
-        }
+        let reading = SoundEventCatalog.matchingObservations(from: candidates, minimumConfidence: minimumConfidence, timestamp: timestamp)
+        guard !reading.isEmpty else { return }
+        let rival = candidates.lazy.filter { SoundEventCatalog.smokeAlarmRivals.contains($0.identifier) }.map { $0.confidence }.max()
+        continuation.yield(reading.map { observation in
+            guard observation.identifier == SoundAnalysisDetector.smokeDetector, let rival else { return observation }
+            return SoundObservation(identifier: observation.identifier, confidence: observation.confidence,
+                                    timestamp: observation.timestamp, rivalConfidence: rival)
+        })
     }
 
     func request(_ request: SNRequest, didFailWithError error: Error) {

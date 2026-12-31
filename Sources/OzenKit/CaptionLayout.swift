@@ -302,6 +302,23 @@ extension CaptionLayout {
         guard let focusedLineID else { return false }
         return focusedLineID != newestLineID
     }
+
+    /// A new caption can leave VoiceOver on the line that was newest when
+    /// focus arrived. Only moving focus again changes what the reader chose.
+    public struct ReadingFocus: Sendable {
+        private var focusedAtEnd: UUID?
+
+        public init() {}
+
+        public mutating func moved(to lineID: UUID?, newestLineID: UUID?) {
+            focusedAtEnd = lineID == newestLineID ? lineID : nil
+        }
+
+        public func followsGrowth(pinned: Bool, readerScrolled: Bool, focusedLineID: UUID?, newestLineID: UUID) -> Bool {
+            guard pinned, !readerScrolled else { return false }
+            return focusedLineID == focusedAtEnd || !CaptionLayout.readsBack(focusedLineID: focusedLineID, newestLineID: newestLineID)
+        }
+    }
 }
 
 extension CaptionLayout {

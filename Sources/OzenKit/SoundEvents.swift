@@ -128,10 +128,16 @@ public enum SoundEventCatalog {
     /// alarms it rightly does (see `SoundEventPolicy.smokeAlarmRivalMargin`).
     public static let smokeAlarmRivals: Set<String> = ["beep", "microwave_oven"]
 
+    public static func isOtherSoundReading(_ identifier: String) -> Bool {
+        identifier != "smoke_detector" && !beatOnlyIdentifiers.contains(identifier)
+    }
+
     public static func isSupported(_ identifier: String, byClassifierLabels known: Set<String>?) -> Bool {
         guard let known else { return true }
         return known.contains(identifier) || beatOnlyIdentifiers.contains(identifier)
     }
+
+    static let phoneFamily: Set<String> = ["telephone_bell_ringing", "ringtone", "telephone"]
 
     /// Labels one physical sound is often scored under at once, beyond the
     /// ones that already share a cooldown: a smoke alarm also reads as an
@@ -139,7 +145,7 @@ public enum SoundEventCatalog {
     static let lookalikeGroups: [Set<String>] = [
         ["smoke_detector", "alarm_clock", "beep"],
         ["civil_defense_siren", "siren", "ambulance_siren", "police_siren", "fire_engine_siren"],
-        ["telephone_bell_ringing", "ringtone", "telephone"],
+        phoneFamily,
     ]
 
     /// Whether two labels may be one physical sound: the same sound, or a
@@ -275,11 +281,40 @@ public protocol SoundEventDetecting: Sendable {
     /// and true again once one has worked for a while. A detector that
     /// can't fail need not override it.
     func observations(audio: AsyncStream<[Float]>, availability: @escaping @Sendable (Bool) -> Void) -> AsyncStream<SoundObservation>
+
+    /// Keep competing labels together until each has passed the user's alert policy.
+    func readings(audio: AsyncStream<[Float]>, availability: @escaping @Sendable (Bool) -> Void) -> AsyncStream<[SoundObservation]>
 }
 
 public extension SoundEventDetecting {
     func observations(audio: AsyncStream<[Float]>, availability: @escaping @Sendable (Bool) -> Void) -> AsyncStream<SoundObservation> {
         observations(audio: audio)
+    }
+
+    func readings(audio: AsyncStream<[Float]>, availability: @escaping @Sendable (Bool) -> Void) -> AsyncStream<[SoundObservation]> {
+        let source = observations(audio: audio, availability: availability)
+        return AsyncStream { continuation in
+            let task = Task {
+                for await observation in source { continuation.yield([observation]) }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
+/// Individual scores remain available to callers that measure the classifier itself.
+public extension AsyncStream where Element == [SoundObservation] {
+    func individualObservations() -> AsyncStream<SoundObservation> {
+        AsyncStream<SoundObservation> { continuation in
+            let task = Task {
+                for await reading in self {
+                    for observation in reading { continuation.yield(observation) }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 }
 
@@ -394,6 +429,8 @@ public struct SoundEventPolicy: Sendable, Equatable {
     public var persistenceWindowSeconds: TimeInterval
     private var lastAlertAt: [String: TimeInterval] = [:]
     private var pendingSince: [String: TimeInterval] = [:]
+    private var notificationRingWindow: Range<TimeInterval> = 0..<0
+    private var previousNotificationRingWindow: Range<TimeInterval> = 0..<0
 
     /// Sounds that are continuous by nature — a siren, a running tap, an
     /// alarm that keeps sounding — as opposed to a one-shot sound like a
@@ -439,9 +476,30 @@ public struct SoundEventPolicy: Sendable, Equatable {
             : minimumConfidence
     }
 
+    /// A report can arrive after the next notification. Keep the whole
+    /// overlapping window and compare the time the classifier heard it.
+    mutating func ignoreNotificationRing(at start: TimeInterval, for duration: TimeInterval) {
+        guard duration > 0 else { return }
+        let window = start..<(start + duration)
+        if notificationRingWindow.overlaps(window) || start == notificationRingWindow.upperBound {
+            let from = min(notificationRingWindow.lowerBound, start)
+            let until = max(notificationRingWindow.upperBound, window.upperBound)
+            notificationRingWindow = from..<until
+        } else {
+            // A report stamped before this notification can still be queued.
+            // Keep the preceding interval separate so a real ring in the gap counts.
+            previousNotificationRingWindow = notificationRingWindow
+            notificationRingWindow = window
+        }
+    }
+
     /// The alert to show for this reading, or nil.
     public mutating func evaluate(_ observation: SoundObservation) -> SoundAlert? {
         guard preferences.isEnabled else { return nil }
+        if notificationRingWindow.contains(observation.timestamp) || previousNotificationRingWindow.contains(observation.timestamp),
+           SoundEventCatalog.phoneFamily.contains(observation.identifier) {
+            return nil
+        }
         guard observation.confidence >= requiredConfidence(for: observation.identifier) else { return nil }
         guard let event = SoundEventCatalog.event(for: observation.identifier) else { return nil }
         guard event.importance >= preferences.minimumImportance else { return nil }

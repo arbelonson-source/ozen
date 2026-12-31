@@ -30,6 +30,7 @@ object EmergencyChannelNotice {
 
     fun title(warning: Warning): String = when (warning) {
         Warning.NoBuzz -> tr("התראות חירום לא ירטטו", "Emergency alerts won’t buzz")
+        Warning.Off -> tr("התראות חירום כבויות", "Emergency alerts are off")
         else -> title()
     }
 

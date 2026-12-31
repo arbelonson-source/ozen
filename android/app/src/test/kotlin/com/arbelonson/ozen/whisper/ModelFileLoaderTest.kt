@@ -1,8 +1,10 @@
 package com.arbelonson.ozen.whisper
 
+import com.arbelonson.ozen.LoadCrashLaunch
 import com.arbelonson.ozen.core.EnginePreparationProgress
 import com.arbelonson.ozen.core.EngineUnavailability
 import com.arbelonson.ozen.core.NetworkConditions
+import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelDownloader
 import com.arbelonson.ozen.core.PhoneModelSource
 import com.arbelonson.ozen.core.ReleaseFileFetching
@@ -15,6 +17,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -69,6 +72,16 @@ private class FillsThePhone(private val data: ByteArray, private val room: Int) 
     override fun sha256(file: File): String = digest(file.readBytes())
 }
 
+private class Failing(private val error: IOException, private val data: ByteArray = ByteArray(0)) : ReleaseFileFetching {
+    override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
+        FileOutputStream(appendingTo, from > 0).use { it.write(data) }
+        received(data.size.toLong())
+        if (data.isEmpty()) throw error
+    }
+
+    override fun sha256(file: File): String = digest(file.readBytes())
+}
+
 private fun digest(data: ByteArray) = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
 
 class ModelFileLoaderTest {
@@ -98,6 +111,21 @@ class ModelFileLoaderTest {
         assertNull(loader.pendingDownloadMegabytes())
         val failure = assertFailsWith<EngineUnavailability> { loader.load("he", cellularDownloadAllowed = false) {} }
         assertEquals(EngineUnavailability.Kind.ModelNotOnDevice, failure.kind)
+    }
+
+    @Test
+    fun `offline fallback skips only the crashed model until retry`() = runBlocking {
+        val crashed = requireNotNull(PhoneModelCatalog.byFile("ggml-base-q5_1.bin"))
+        val guard = LoadCrashLaunch(crashed)
+        fun installed(name: String): ModelFileLoader {
+            val model = File(folder, name).apply { writeBytes(data) }
+            return ModelFileLoader(model, "/lib", network = { NetworkConditions.offline }, backupAllowed = guard::backupAllowed)
+        }
+        val marked = installed(crashed.file)
+        assertFalse(marked.hasModelOnPhone())
+        assertTrue(installed("ggml-small-q5_1.bin").hasModelOnPhone())
+        guard.dismiss()
+        assertTrue(marked.hasModelOnPhone())
     }
 
     @Test
@@ -160,6 +188,43 @@ class ModelFileLoaderTest {
         assertTrue(keptWhileChecking, "$asked")
         assertTrue(asked.first()!! >= 5.minutes, "$asked")
         assertNull(asked.last(), "kept up after the download: $asked")
+    }
+
+    private suspend fun downloadFailure(fetcher: ReleaseFileFetching): EngineUnavailability =
+        assertFailsWith<EngineUnavailability> { loader(fetcher).load("en", cellularDownloadAllowed = true) {} }
+
+    @Test
+    fun `a download the connection cut off says so, so a starter cut off by it is tried again when the connection returns`() = runBlocking {
+        val failure = downloadFailure(Failing(java.net.SocketException("Software caused connection abort")))
+        assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, failure.kind)
+        assertTrue(failure.connectionLost, failure.detail)
+        assertTrue(downloadFailure(Failing(java.net.SocketTimeoutException("Read timed out"))).connectionLost)
+    }
+
+    @Test
+    fun `a download stopped because Wi-Fi went with mobile-data downloads off says the connection is lost, so the starter waits for Wi-Fi`() = runBlocking {
+        val network = AtomicReference(NetworkConditions.wifi)
+        val wifiGoes = object : ReleaseFileFetching {
+            override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
+                FileOutputStream(appendingTo, from > 0).use { it.write(data, 0, 1_000) }
+                network.set(NetworkConditions.cellular)
+                received(1_000)
+            }
+
+            override fun sha256(file: File): String = digest(file.readBytes())
+        }
+        val loader = ModelFileLoader(file, "/lib", download = PhoneModelDownloader(file, source, wifiGoes), network = { network.get() }) { _, _ -> null }
+        val failure = assertFailsWith<EngineUnavailability> { loader.load("en", cellularDownloadAllowed = false) {} }
+        assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, failure.kind)
+        assertTrue(failure.connectionLost, failure.detail)
+    }
+
+    @Test
+    fun `a download that arrived damaged or that the server refused is a failed download, not a lost connection`() = runBlocking {
+        val damaged = downloadFailure(Failing(IOException("unused"), data.copyOf().also { it[7] = (it[7] + 1).toByte() }))
+        assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, damaged.kind)
+        assertFalse(damaged.connectionLost, damaged.detail)
+        assertFalse(downloadFailure(Failing(IOException("HTTP 503 from example.invalid"))).connectionLost)
     }
 
     @Test
@@ -368,6 +433,53 @@ class ModelFileLoaderTest {
         }
         val failure = assertFailsWith<EngineUnavailability> {
             loader.load("en", cellularDownloadAllowed = true) { if ((it.fraction ?: 0.0) > 0.3) network = NetworkConditions.cellular }
+        }
+        assertEquals(EngineUnavailability.Kind.ModelLoadFailed, failure.kind)
+        assertContentEquals(data, file.readBytes())
+    }
+
+    @Test
+    fun `turning cellular downloads off during a download on the phone plan stops it, and keeps what came`() = runBlocking {
+        val loader = ModelFileLoader(file, "/lib", download = PhoneModelDownloader(file, source, ChunkedModel(data)), network = { NetworkConditions.cellular }) { path, _ ->
+            opened.add(path)
+            null
+        }
+        val failure = assertFailsWith<EngineUnavailability> {
+            loader.load("en", cellularDownloadAllowed = true) { if ((it.fraction ?: 0.0) > 0.3) loader.setCellularDownloadAllowed(false) }
+        }
+        assertEquals(EngineUnavailability.Kind.ModelDownloadFailed, failure.kind)
+        val kept = File(file.path + ".part").length()
+        assertTrue(kept in 1 until data.size, "went on over the phone plan: $kept of ${data.size}")
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun `turning cellular downloads off during a download on Wi-Fi does not stop it`() = runBlocking {
+        val loader = ModelFileLoader(file, "/lib", download = PhoneModelDownloader(file, source, ChunkedModel(data)), network = { NetworkConditions.wifi }) { path, _ ->
+            opened.add(path)
+            null
+        }
+        val failure = assertFailsWith<EngineUnavailability> {
+            loader.load("en", cellularDownloadAllowed = true) { if ((it.fraction ?: 0.0) > 0.3) loader.setCellularDownloadAllowed(false) }
+        }
+        assertEquals(EngineUnavailability.Kind.ModelLoadFailed, failure.kind)
+        assertContentEquals(data, file.readBytes())
+    }
+
+    @Test
+    fun `turning cellular downloads on during a download that began without them lets it go on over the phone plan`() = runBlocking {
+        var network = NetworkConditions.wifi
+        val loader = ModelFileLoader(file, "/lib", download = PhoneModelDownloader(file, source, ChunkedModel(data)), network = { network }) { path, _ ->
+            opened.add(path)
+            null
+        }
+        val failure = assertFailsWith<EngineUnavailability> {
+            loader.load("en", cellularDownloadAllowed = false) {
+                if ((it.fraction ?: 0.0) > 0.3) {
+                    loader.setCellularDownloadAllowed(true)
+                    network = NetworkConditions.cellular
+                }
+            }
         }
         assertEquals(EngineUnavailability.Kind.ModelLoadFailed, failure.kind)
         assertContentEquals(data, file.readBytes())

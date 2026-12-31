@@ -71,6 +71,21 @@ class SessionJournalTest {
     }
 
     @Test
+    fun `a failed caption removal is reported and can be retried after reopening`() {
+        val file = temporaryFile()
+        val blocked = SessionJournal(file) { _, _ -> throw java.io.IOException("full") }
+        blocked.append("listening", 10.0)
+        blocked.append("  line (1): keep until removal succeeds", 11.0)
+        assertFalse(blocked.removeEntries(ProblemSnapshot::isCaptionLine))
+
+        val reopened = SessionJournal(file)
+        assertTrue(reopened.entries().any { ProblemSnapshot.isCaptionLine(it.text) })
+        assertTrue(reopened.removeEntries(ProblemSnapshot::isCaptionLine))
+        assertEquals(listOf("listening"), reopened.entries().map { it.text })
+        assertTrue(reopened.removeEntries(ProblemSnapshot::isCaptionLine))
+    }
+
+    @Test
     fun `the caption lines a marked problem kept can be taken out, and everything else stays`() {
         val file = temporaryFile()
         val journal = SessionJournal(file)

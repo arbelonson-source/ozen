@@ -16,13 +16,15 @@ import java.util.concurrent.Executors
 object StartCaptionsRequest {
     const val ACTION = "com.arbelonson.ozen.action.START_CAPTIONS"
     const val SHORTCUT_ID = "start-captions"
+    const val ENTRY = "com.arbelonson.ozen.StartCaptions"
 
     internal var shortcutWork: Executor = Executors.newSingleThreadExecutor { Thread(it, "ozen-shortcut").apply { isDaemon = true } }
 
     private val shortcutChange = ShortcutChange()
 
-    fun launchIntent(context: Context): Intent =
-        Intent(context, MainActivity::class.java).setAction(ACTION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun entryIntent(context: Context): Intent = Intent().setClassName(context, ENTRY).setAction(ACTION)
+
+    fun launchIntent(context: Context): Intent = entryIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun launchPendingIntent(context: Context): PendingIntent =
         PendingIntent.getActivity(context, 0, launchIntent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -37,25 +39,36 @@ object StartCaptionsRequest {
     }
 
     fun publishShortcut(context: Context) {
-        val label = tr("התחלת כתוביות", "Start captions")
-        val shortcut = ShortcutInfoCompat.Builder(context, SHORTCUT_ID)
-            .setShortLabel(label)
-            .setLongLabel(label)
-            .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
-            .setIntent(Intent(context, MainActivity::class.java).setAction(ACTION))
-            .build()
         val app = context.applicationContext
+        val language = Localization.language
         shortcutWork.execute {
+            // The first translated label can still be loading when the activity opens.
+            val label = tr("התחלת כתוביות", "Start captions", language)
             shortcutChange.publishIfNeeded(
                 label,
                 present = { runCatching { ShortcutManagerCompat.getDynamicShortcuts(app).any { it.id == SHORTCUT_ID } }.getOrDefault(false) },
-                publish = { runCatching { ShortcutManagerCompat.setDynamicShortcuts(app, listOf(shortcut)) }.getOrDefault(false) },
+                publish = { runCatching { ShortcutManagerCompat.setDynamicShortcuts(app, listOf(shortcut(app, label))) }.getOrDefault(false) },
             )
         }
     }
 
+    private fun shortcut(app: Context, label: String) =
+        ShortcutInfoCompat.Builder(app, SHORTCUT_ID)
+            .setShortLabel(label)
+            .setLongLabel(label)
+            .setIcon(IconCompat.createWithResource(app, R.mipmap.ic_launcher))
+            .setIntent(entryIntent(app))
+            .build()
+
+    fun refusedFreshRequest(action: String?, target: String?, newIntent: Boolean, recreated: Boolean, fromHistory: Boolean): Boolean =
+        action == ACTION && target != ENTRY && !newIntent && !recreated && !fromHistory
+
+    fun deferredFreshRequest(action: String?, target: String?, newIntent: Boolean, recreated: Boolean, fromHistory: Boolean): Boolean =
+        action == ACTION && target == ENTRY && !newIntent && !recreated && !fromHistory
+
     fun shouldStart(
         action: String?,
+        target: String?,
         newIntent: Boolean,
         recreated: Boolean,
         fromHistory: Boolean,
@@ -63,7 +76,7 @@ object StartCaptionsRequest {
         crashGuardAllows: Boolean,
         firstAppearancePending: Boolean,
     ): Boolean {
-        if (action != ACTION) return false
+        if (action != ACTION || target != ENTRY) return false
         if (walkthroughShowing) return false
         if (!crashGuardAllows) return false
         if (newIntent) return true

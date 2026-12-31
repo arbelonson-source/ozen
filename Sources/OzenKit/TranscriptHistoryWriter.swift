@@ -34,9 +34,17 @@ public final class TranscriptHistoryWriter: Sendable {
     /// being saved with nothing on screen saying so.
     public var lastFailure: String? { failure.value }
 
-    public init(store: TranscriptHistoryStore, queue: DispatchQueue = DispatchQueue(label: "ozen.history-writer", qos: .utility)) {
+    private let log: @Sendable (String) -> Void
+
+    /// `log` hears of a delete the phone refused, in words that name the file and never what the conversation said.
+    public init(
+        store: TranscriptHistoryStore,
+        queue: DispatchQueue = DispatchQueue(label: "ozen.history-writer", qos: .utility),
+        log: @escaping @Sendable (String) -> Void = { _ in }
+    ) {
         self.store = store
         self.queue = queue
+        self.log = log
     }
 
     /// Queues a save and returns immediately. `finished` runs on the
@@ -55,9 +63,10 @@ public final class TranscriptHistoryWriter: Sendable {
             let record = make()
             var saved = true
             if lastWritten.record != record {
-                saved = failure.capture { try store.save(record, throttleCaches: record.endedAt == nil) }
+                let saving = pendingSaves.keepingManualTitle(in: record)
+                saved = failure.capture { try store.save(saving, throttleCaches: record.endedAt == nil) }
                 lastWritten.record = saved ? record : nil
-                pendingSaves.records[record.id] = saved ? nil : record
+                pendingSaves.records[record.id] = saved ? nil : saving
                 pendingRenames.dropTexts(of: record)
             }
             // Unchanged, this one wasn't written again, so nothing cleared
@@ -78,9 +87,10 @@ public final class TranscriptHistoryWriter: Sendable {
     /// the whole conversation's search index too.
     public func saveNow(_ record: TranscriptSessionRecord) {
         queue.sync { [store, failure, lastWritten, pendingRenames, pendingSaves] in
-            let saved = failure.capture { try store.save(record, updateSearchCaches: false) }
+            let saving = pendingSaves.keepingManualTitle(in: record)
+            let saved = failure.capture { try store.save(saving, updateSearchCaches: false) }
             lastWritten.record = saved ? record : nil
-            pendingSaves.records[record.id] = saved ? nil : record
+            pendingSaves.records[record.id] = saved ? nil : saving
             pendingRenames.dropTexts(of: record)
             Self.catchUp(pendingSaves, other: record.id, pendingRenames, store: store, failure: failure)
         }
@@ -107,8 +117,7 @@ public final class TranscriptHistoryWriter: Sendable {
             var read = false
             var kept = failure.capture(counts: { _ in read }) { try store.rename(id: id, title: title) { read = true } }
             if var waiting = pendingSaves.records[id] {
-                let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                waiting.title = trimmed.isEmpty ? nil : trimmed
+                waiting.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
                 waiting.titleIsAutomatic = false
                 pendingSaves.records[id] = waiting
                 kept = true
@@ -140,6 +149,7 @@ public final class TranscriptHistoryWriter: Sendable {
         try queue.sync { [store, pendingRenames, pendingSaves] in
             let waiting = pendingSaves.records[id].map { (try? store.keepingSavedDetails(of: $0)) ?? $0 }
             guard var record = try waiting ?? store.loadThrowing(id: id) else { return nil }
+            if waiting?.title == "" { record.title = nil }
             for waiting in pendingRenames.texts where waiting.sessionID == id {
                 if let index = record.segments.firstIndex(where: { $0.id == waiting.segmentID }) {
                     record.segments[index].text = waiting.text
@@ -377,12 +387,12 @@ public final class TranscriptHistoryWriter: Sendable {
 
     /// Deletes a conversation after any autosave of it already queued, so
     /// that autosave can't write it back a moment after it was deleted.
-    public func deleteNow(id: UUID) throws {
-        try queue.sync { [store, failure, lastWritten, pendingRenames, pendingSaves] in
+    public func deleteNow(id: UUID, journal: SessionJournal? = nil) throws {
+        try queue.sync { [store, failure, lastWritten, pendingRenames, pendingSaves, log] in
+            try store.delete(id: id, journal: journal, log: log)
             lastWritten.record = nil
             pendingSaves.records[id] = nil
             pendingRenames.texts.removeAll { $0.sessionID == id }
-            try store.delete(id: id)
             // Deleting the one conversation that could not be written left
             // the warning up until the next save, while captions were stopped
             // for good.
@@ -405,13 +415,23 @@ public final class TranscriptHistoryWriter: Sendable {
     }
 
     /// Deletes conversations that have outlived the retention setting,
-    /// after the saves already queued. Returns how many were deleted.
+    /// after the saves already queued. Returns how many were deleted. The
+    /// caption lines marked problems kept of a deleted conversation leave
+    /// `journal` too.
     @discardableResult
-    public func deleteExpiredNow(retention: HistoryRetention, now: TimeInterval, protecting protected: Set<UUID>) -> Int {
-        guard let cutoff = retention.cutoff(now: now) else { return 0 }
-        return queue.sync { [store, lastWritten] in
+    public func deleteExpiredNow(retention: HistoryRetention, now: TimeInterval, protecting protected: Set<UUID>, journal: SessionJournal? = nil) -> Int {
+        deleteExpiredIDsNow(retention: retention, now: now, protecting: protected, journal: journal).count
+    }
+
+    /// The same as `deleteExpiredNow`, returning which conversations went.
+    public func deleteExpiredIDsNow(retention: HistoryRetention, now: TimeInterval, protecting protected: Set<UUID>, journal: SessionJournal? = nil) -> Set<UUID> {
+        guard let cutoff = retention.cutoff(now: now) else {
+            if let journal { store.retryJournalCleanup(journal, log: log) }
+            return []
+        }
+        return queue.sync { [store, lastWritten, log] in
             lastWritten.record = nil
-            return store.deleteConversations(inactiveBefore: cutoff, protecting: protected)
+            return store.deleteConversationIDs(inactiveBefore: cutoff, protecting: protected, journal: journal, log: log)
         }
     }
 
@@ -486,6 +506,17 @@ private final class PendingRenames: @unchecked Sendable {
 /// the writer's queue.
 private final class PendingSaves: @unchecked Sendable {
     var records: [UUID: TranscriptSessionRecord] = [:]
+
+    /// The store takes nil to mean keep the saved name and an empty
+    /// string to mean remove it. Later captions can arrive before a retry.
+    func keepingManualTitle(in record: TranscriptSessionRecord) -> TranscriptSessionRecord {
+        guard let waiting = records[record.id], !waiting.titleIsAutomatic, let name = waiting.title,
+              record.title == nil || record.titleIsAutomatic else { return record }
+        var saving = record
+        saving.title = name
+        saving.titleIsAutomatic = false
+        return saving
+    }
 
     /// A voice renamed while they wait would otherwise come back under the
     /// old name when they are finally written.

@@ -1,6 +1,9 @@
 import asyncio
 import json
+import os
 import socket
+import sys
+import tempfile
 import unittest
 
 import websockets
@@ -84,6 +87,48 @@ class WaitReady(unittest.TestCase):
             finally:
                 server.close()
         self.assertFalse(asyncio.run(go()))
+
+
+class CodeFile(unittest.TestCase):
+    def write(self, raw):
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "pairing-code")
+        with open(path, "wb") as f:
+            f.write(raw)
+        self.addCleanup(lambda: (os.remove(path), os.rmdir(folder)))
+        return path
+
+    def test_a_byte_order_mark_and_line_ends_are_not_part_of_the_code(self):
+        for raw in (b"abc-123", b"abc-123\n", b"\xef\xbb\xbfabc-123\r\n", b"\xef\xbb\xbf  abc-123  \r\n"):
+            with self.subTest(raw=raw):
+                self.assertEqual(W.read_code(self.write(raw)), "abc-123")
+
+    def test_the_command_line_answers_a_server_whose_code_file_starts_with_a_byte_order_mark(self):
+        path = self.write(b"\xef\xbb\xbffake-code-1\r\n")
+
+        async def go():
+            port, seen = free_port(), []
+            server = await serve(port, "fake-code-1", seen)
+            try:
+                child = await asyncio.create_subprocess_exec(
+                    sys.executable, "-I", W.__file__, path, str(port), "5",
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                await asyncio.wait_for(child.communicate(), 60)
+                return child.returncode
+            finally:
+                server.close()
+        self.assertEqual(asyncio.run(go()), 0)
+
+    def test_the_probe_asks_for_a_check_so_the_models_are_not_loaded(self):
+        async def go():
+            port, seen = free_port(), []
+            server = await serve(port, "c", seen)
+            try:
+                await W.wait(port, "c", 5, lambda t: None)
+            finally:
+                server.close()
+            return seen
+        self.assertEqual(asyncio.run(go())[0]["purpose"], "check")
 
 
 class DownloadModels(unittest.TestCase):

@@ -115,6 +115,20 @@
    {"op": "ingest", "u": 0, "text": "אני חושבת שכן", "final": false, "at": 7, "speaker": null, "newTurn": false, "returns": [[0, "אני חושבת שכן", false, true, null, 0, 7]], "after": [[0, "אני חושבת שכן", false, true, null, 0, 7]]},
    {"op": "commitStale", "at": 13.5, "returns": [[0, "אני חושבת שכן", true, true, null, 0, 7]], "after": [[0, "אני חושבת שכן", true, true, null, 0, 7]]},
    {"op": "commitAll", "returns": [[0, "אני חושבת שכן", true, false, null, 0, 7]], "after": [[0, "אני חושבת שכן", true, false, null, 0, 7]]}
+  ]},
+  {"name": "on a hot phone, passes 4 s apart, a corrected word is shown at once and not a pass later", "steps": [
+   {"op": "ingest", "u": 0, "text": "take two pills after the meal", "final": false, "at": 0, "speaker": null, "newTurn": false, "returns": [[0, "take two pills after the meal", false, false, null, 0, 0]], "after": [[0, "take two pills after the meal", false, false, null, 0, 0]]},
+   {"op": "ingest", "u": 0, "text": "take two pills after the meal today", "final": false, "at": 4, "speaker": null, "newTurn": false, "returns": [[0, "take two pills after the meal today", false, false, null, 0, 4]], "after": [[0, "take two pills after the meal today", false, false, null, 0, 4]]},
+   {"op": "ingest", "u": 0, "text": "take three pills after the meal today", "final": false, "at": 8, "speaker": null, "newTurn": false, "returns": [[0, "take three pills after the meal today", false, false, null, 0, 8]], "after": [[0, "take three pills after the meal today", false, false, null, 0, 8]]},
+   {"op": "ingest", "u": 0, "text": "take three pills after the meal today please", "final": false, "at": 12, "speaker": null, "newTurn": false, "returns": [[0, "take three pills after the meal today please", false, false, null, 0, 12]], "after": [[0, "take three pills after the meal today please", false, false, null, 0, 12]]}
+  ]},
+  {"name": "passes close together again after a slow one hold the words they agreed on", "steps": [
+   {"op": "ingest", "u": 0, "text": "take two pills after the meal", "final": false, "at": 0, "speaker": null, "newTurn": false, "returns": [[0, "take two pills after the meal", false, false, null, 0, 0]], "after": [[0, "take two pills after the meal", false, false, null, 0, 0]]},
+   {"op": "ingest", "u": 0, "text": "take two pills after the meal today", "final": false, "at": 3, "speaker": null, "newTurn": false, "returns": [[0, "take two pills after the meal today", false, false, null, 0, 3]], "after": [[0, "take two pills after the meal today", false, false, null, 0, 3]]},
+   {"op": "ingest", "u": 0, "text": "take two pills after the meal today please", "final": false, "at": 3.6, "speaker": null, "newTurn": false, "returns": [[0, "take two pills after the meal today please", false, false, null, 0, 3.6]], "after": [[0, "take two pills after the meal today please", false, false, null, 0, 3.6]]},
+   {"op": "ingest", "u": 0, "text": "take three pills after the meal today please", "final": false, "at": 4.2, "speaker": null, "newTurn": false, "returns": [[0, "take two pills after the meal today please", false, false, null, 0, 4.2]], "after": [[0, "take two pills after the meal today please", false, false, null, 0, 4.2]]},
+   {"op": "ingest", "u": 0, "text": "take two pills after the meal today please now", "final": false, "at": 4.8, "speaker": null, "newTurn": false, "returns": [[0, "take two pills after the meal today please now", false, false, null, 0, 4.8]], "after": [[0, "take two pills after the meal today please now", false, false, null, 0, 4.8]]},
+   {"op": "ingest", "u": 0, "text": "take three pills after the meal today.", "final": true, "at": 6, "speaker": null, "newTurn": false, "returns": [[0, "take three pills after the meal today.", true, false, null, 0, 6]], "after": [[0, "take three pills after the meal today.", true, false, null, 0, 6]]}
   ]}
  ]
 }

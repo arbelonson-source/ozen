@@ -9,7 +9,15 @@ class BatteryWatchTest {
     private var shown: BatteryWarning? = null
     private val warned = mutableListOf<BatteryWarning>()
     private var withdrawn = 0
-    private val watch = BatteryWatch(show = { shown = it }, warned = { warned += it }, withdraw = { withdrawn += 1 })
+    private val announced = mutableListOf<BatteryWarning>()
+    private val watch = BatteryWatch(
+        show = { warning, announce ->
+            shown = warning
+            if (announce) announced += requireNotNull(warning)
+        },
+        warned = { warned += it },
+        withdraw = { withdrawn += 1 },
+    )
 
     @Test
     fun `nothing is said while nothing listens`() {
@@ -75,5 +83,62 @@ class BatteryWatchTest {
         assertEquals(false, watch.listeningChanged(false))
         assertEquals(true, watch.listeningChanged(true))
         assertEquals(false, watch.listeningChanged(true))
+    }
+
+    @Test
+    fun `a reply and a charger during a pause both restore the current warning quietly`() {
+        watch.reading(0.10f, pluggedIn = false, listening = true)
+        watch.listeningChanged(false)
+        assertNull(shown)
+        watch.reading(0.10f, pluggedIn = true, listening = false)
+        watch.listeningChanged(true)
+        watch.reading(0.10f, pluggedIn = true, listening = true)
+        assertNull(shown)
+        watch.reading(0.09f, pluggedIn = false, listening = true)
+        assertEquals(BatteryWarning.Critical(9), shown)
+        watch.listeningChanged(false)
+        watch.listeningChanged(true)
+        watch.reading(null, pluggedIn = false, listening = true)
+        assertNull(shown)
+        watch.reading(0.08f, pluggedIn = false, listening = true)
+        assertEquals(BatteryWarning.Critical(8), shown)
+        assertEquals(listOf<BatteryWarning>(BatteryWarning.Critical(10)), warned)
+        assertEquals(warned, announced)
+    }
+
+    @Test
+    fun `while listening the banner tracks the level and clears above the threshold`() {
+        watch.reading(0.20f, pluggedIn = false, listening = true)
+        assertEquals(BatteryWarning.Low(20), shown)
+        watch.reading(0.22f, pluggedIn = false, listening = true)
+        assertNull(shown)
+        watch.reading(0.18f, pluggedIn = false, listening = true)
+        assertEquals(BatteryWarning.Low(18), shown)
+        watch.reading(0.10f, pluggedIn = false, listening = true)
+        assertEquals(BatteryWarning.Critical(10), shown)
+        watch.reading(0.05f, pluggedIn = false, listening = true)
+        assertEquals(BatteryWarning.Critical(5), shown)
+        watch.reading(null, pluggedIn = false, listening = true)
+        assertNull(shown)
+        assertEquals(listOf(BatteryWarning.Low(20), BatteryWarning.Critical(10)), warned)
+        assertEquals(warned, announced)
+    }
+
+    @Test
+    fun `dismissal lasts through pauses and charging until a fresh threshold`() {
+        watch.reading(0.19f, pluggedIn = false, listening = true)
+        watch.dismiss()
+        assertNull(shown)
+        watch.listeningChanged(false)
+        watch.reading(0.17f, pluggedIn = false, listening = true)
+        assertNull(shown)
+        watch.reading(0.10f, pluggedIn = false, listening = true)
+        assertEquals(BatteryWarning.Critical(10), shown)
+        watch.dismiss()
+        watch.reading(0.10f, pluggedIn = true, listening = false)
+        watch.reading(0.09f, pluggedIn = false, listening = true)
+        assertNull(shown)
+        assertEquals(listOf(BatteryWarning.Low(19), BatteryWarning.Critical(10)), warned)
+        assertEquals(warned, announced)
     }
 }

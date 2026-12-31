@@ -2,6 +2,7 @@
 import Foundation
 import SwiftUI
 import OzenKit
+import OzenPlatform
 
 @MainActor
 enum VoiceOverWalkFixtures {
@@ -17,6 +18,41 @@ enum VoiceOverWalkFixtures {
 
     static func logFocus(_ text: String) {
         log("focused: " + text)
+    }
+
+    static func logTime(_ event: String) {
+        log("at \(Int(Date().timeIntervalSince1970 * 1000)) ms: \(event)")
+    }
+
+    private static func footprintMegabytes() -> Double {
+        Double(DeviceMemory.footprintBytes() ?? 0) / 1_048_576
+    }
+
+    private static func seedLongLecture(into viewModel: LiveCaptionViewModel) {
+        guard let text = ProcessInfo.processInfo.environment["OZEN_LONG_LECTURE"], let lecture = try? LongLecture(recipe: Data(text.utf8)) else {
+            log("lecture: no recipe")
+            return
+        }
+        var record = lecture.record()
+        let shift = Date().timeIntervalSince1970 - 4 * 3_600 - record.startedAt
+        record.startedAt += shift
+        record.endedAt = record.endedAt.map { $0 + shift }
+        record.segments = record.segments.map { line in
+            var moved = line
+            moved.startTimestamp += shift
+            return moved
+        }
+        record.title = "Lecture seven fourteen"
+        _ = try? viewModel.historyStore.save(record)
+        log("lecture first: \(record.segments.first?.text ?? "")")
+        log("lecture last: \(record.segments.last?.text ?? "")")
+        log("lecture words: \(lecture.nearEndWord) \(lecture.absentWord)")
+        Task { @MainActor in
+            while !Task.isCancelled {
+                log(String(format: "memory MB: %.1f", footprintMegabytes()))
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
     }
 
     private static func log(_ entry: String) {
@@ -43,6 +79,9 @@ enum VoiceOverWalkFixtures {
         if steps.contains("longHistory") {
             _ = try? viewModel.historyStore.save(longConversation())
         }
+        if steps.contains("lectureHistory") {
+            seedLongLecture(into: viewModel)
+        }
         if steps.contains("savedVoices") {
             viewModel.seedSavedVoicesForScreenshots([tr("דנה", "Dana"), tr("דנה אברהמי", "Dana Abrahami")])
         }
@@ -58,6 +97,14 @@ enum VoiceOverWalkFixtures {
         if steps.contains("yellowTheme") {
             viewModel.display.theme = .highContrast
         }
+        if steps.contains("speakerReflow") {
+            viewModel.display.fontSize = 64
+            for number in 1...12 {
+                viewModel.pipeline.addLineForScreenshots("Now serving ticket \(number).")
+            }
+            viewModel.pipeline.addLineForScreenshots("Please wait here.", newSpeaker: true)
+        }
+        takeStepsOnDemand(viewModel)
         let later = steps.intersection(["alarm", "monoxideAlarm", "keyword", "microphoneDrop", "repeatNotHeard", "backupOffer", "secureLinkFailed", "homeBusy"])
         guard !later.isEmpty else { return }
         Task { @MainActor in
@@ -71,6 +118,41 @@ enum VoiceOverWalkFixtures {
             if later.contains("monoxideAlarm") { viewModel.pipeline.hearSoundForScreenshots("carbon_monoxide_alarm") }
             if later.contains("homeBusy") { viewModel.pipeline.failHomeBusyForScreenshots() }
         }
+    }
+
+    /// Takes a step at the moment the test asks for it, once the screen it
+    /// needs is up: the test writes the step's name into a file, and it is
+    /// removed when the step is taken.
+    private static func takeStepsOnDemand(_ viewModel: LiveCaptionViewModel) {
+        guard let path = ProcessInfo.processInfo.environment["OZEN_STEP_FILE"] else { return }
+        Task { @MainActor in
+            while !Task.isCancelled {
+                if let step = try? String(contentsOfFile: path, encoding: .utf8) {
+                    switch step {
+                    case "alarm": viewModel.pipeline.hearSoundForScreenshots("smoke_detector")
+                    case "nameLastSpeaker":
+                        let name = "Main entrance reception and patient liaison office at the North Wing rehabilitation and outpatient surgery centre"
+                        if let last = viewModel.segments.last, viewModel.nameSpeaker(of: last, name: name) {
+                            log("named last speaker")
+                        }
+                    case "startCaptions": PendingAppAction.shared.post(.startCaptions)
+                    case "showBigText": PendingAppAction.shared.post(.showBigText)
+                    case "sharedRecording": RecordingScreenPresenter.openSeededForScreenshots(viewModel: viewModel)
+                    default: log("unknown step: \(step)")
+                    }
+                    try? FileManager.default.removeItem(atPath: path)
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+
+    static func recordingModel(_ viewModel: LiveCaptionViewModel, partway: Bool) -> TranscribeRecordingModel {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("walk.m4a")
+        let file = RecordingFile(url: url, displayName: tr("בוקר טוב, איך ישנת הלילה?", "Good morning, how did you sleep?"), cleanups: [])
+        let model = TranscribeRecordingModel(file: file, host: LiveRecordingHost(viewModel: viewModel))
+        model.seedForScreenshots(partway: partway)
+        return model
     }
 
     private static func longConversation() -> TranscriptSessionRecord {
@@ -109,10 +191,7 @@ struct VoiceOverWalkRecordingScreen: View {
     @State private var model: TranscribeRecordingModel
 
     init(viewModel: LiveCaptionViewModel) {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("walk.m4a")
-        let file = RecordingFile(url: url, displayName: tr("בוקר טוב, איך ישנת הלילה?", "Good morning, how did you sleep?"), cleanups: [])
-        let model = TranscribeRecordingModel(file: file, host: LiveRecordingHost(viewModel: viewModel))
-        model.seedForScreenshots(partway: VoiceOverWalkFixtures.steps.contains("recordingPartway"))
+        let model = VoiceOverWalkFixtures.recordingModel(viewModel, partway: VoiceOverWalkFixtures.steps.contains("recordingPartway"))
         _model = State(initialValue: model)
     }
 

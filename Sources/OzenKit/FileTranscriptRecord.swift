@@ -21,7 +21,8 @@ public enum FileTranscriptRecord {
                 speakerName: nil,
                 speakerClusterID: nil,
                 startTimestamp: startedAt + line.startSeconds,
-                isCommitted: true
+                isCommitted: true,
+                recordingEndSeconds: line.endSeconds > line.startSeconds ? line.endSeconds : nil
             )
         }
         return TranscriptSessionRecord(
@@ -43,7 +44,7 @@ public enum FileTranscriptRecord {
     public static func lines(of record: TranscriptSessionRecord) -> [TranscribedLine] {
         record.segments.map { segment in
             let offset = segment.startTimestamp - record.startedAt
-            return TranscribedLine(startSeconds: offset, endSeconds: offset, text: segment.text)
+            return TranscribedLine(startSeconds: offset, endSeconds: segment.recordingEndSeconds ?? offset, text: segment.text)
         }
     }
 

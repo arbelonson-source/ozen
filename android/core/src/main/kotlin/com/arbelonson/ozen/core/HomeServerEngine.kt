@@ -57,17 +57,31 @@ class HomeServerEngine(
     private val approvalSeconds: Double = DEFAULT_APPROVAL_SECONDS,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val certificatePin: String? = null,
+    private val droppedLines: DroppedLines = DroppedLines.shared,
     /** Told what release the computer says it runs, at each hello it answers. */
     private val onRelease: (address: String, release: String?) -> Unit = { _, _ -> },
+    /** True while a pairing code is saved on the phone, also when [token] gives none because it would not open just now. */
+    private val codeKept: () -> Boolean = { false },
 ) : TranscriptionEngine {
     override val kind: TranscriptionEngineKind = TranscriptionEngineKind.HomeServer
+
+    /** Voice checks and resumed history need the time of the speech, even for late replies. */
+    @Volatile
+    internal var includeSpeechBounds = false
+
+    private val pairingCode = token()
+
+    internal fun hasCurrentCode(): Boolean = pairingCode == token()
 
     private class Target(val url: URI, val token: String, val pin: String?)
 
     private val lock = Any()
     private var speechDetector = EnergyVoiceDetector.forWhisperLines()
     private var samplesSent = 0
-    private var speechSinceReply: Int? = null
+    private val speechBlock = FloatArray(EnergyVoiceDetector.BLOCK_SAMPLES)
+    private var blockFill = 0
+    private var answeredInBlock = 0
+    private var speechSinceReply = 0
     private var stalled = false
     private var pingSentAt: TimeMark? = null
     private var pongLost = false
@@ -218,7 +232,9 @@ class HomeServerEngine(
             pongLost = false
             pingSentAt = null
             samplesSent = 0
-            speechSinceReply = null
+            blockFill = 0
+            answeredInBlock = 0
+            speechSinceReply = 0
             speechDetector = EnergyVoiceDetector.forWhisperLines()
         }
         // Not children of this call, as the Swift engine's tasks are not: a
@@ -228,8 +244,12 @@ class HomeServerEngine(
             var stopped = false
             audio.takeWhile { chunk ->
                 ensureActive()
-                sendIgnoringFailure { socket.send(HomeServer.pcm16(chunk)) }
-                if (noteSent(chunk)) {
+                val pcm = HomeServer.pcm16(chunk)
+                // A reply can reach receive() before send() resumes.
+                noteSending(pcm)
+                sendIgnoringFailure { socket.send(pcm) }
+                ensureActive()
+                if (noReplyAfterSpeech()) {
                     stopped = true
                     false
                 } else {
@@ -290,6 +310,9 @@ class HomeServerEngine(
     private suspend fun receive(socket: HomeServerSocket, run: UUID, tokens: SendChannel<TranscriptToken>, stopping: AtomicBoolean, speechFilter: WhisperResultFilter) {
         val ids = HashMap<Long, UUID>()
         val shown = HashMap<Long, String>()
+        val spans = HashMap<Long, Pair<Int, Int>>()
+        var previousEnd = 0
+        var startKnown = true
         // A frame for a line that already got its final would otherwise
         // get a fresh id and show the same words again as a new line.
         var finished = HashSet<Long>()
@@ -321,6 +344,7 @@ class HomeServerEngine(
                         val id = ids[number] ?: continue
                         val words = shown[number]?.let { trimmingWhitespace(it) }
                         if (words.isNullOrEmpty()) continue
+                        val span = if (includeSpeechBounds) spans[number] else null
                         tokens.trySend(
                             TranscriptToken(
                                 utteranceID = id,
@@ -328,6 +352,8 @@ class HomeServerEngine(
                                 isFinal = true,
                                 isCutOff = true,
                                 timestamp = nowSeconds(),
+                                speechStartSample = span?.first,
+                                speechEndSample = span?.second,
                             ),
                         )
                     }
@@ -355,10 +381,24 @@ class HomeServerEngine(
             // working: garbage arriving often enough would otherwise keep
             // the stall check from ever handing captions to the phone.
             val message = HomeServerMessage.parse(frame) ?: continue
-            noteReply()
+            val sent = noteReply()
             if (message is HomeServerMessage.Refused && message.code.isNotEmpty()) closedBecause = message.code
             if (message !is HomeServerMessage.Text || message.utterance in finished) continue
             val number = message.utterance
+            // end_s counts from the first sample sent. It rounds to milliseconds,
+            // so a valid reply may be up to eight samples ahead at 16 kHz.
+            val end = message.endSample?.takeIf { it.toLong() <= sent.toLong() + 8 }
+                ?.coerceAtMost(sent)?.takeIf { it > previousEnd }
+            val span = if (includeSpeechBounds && startKnown && end != null) previousEnd to end else null
+            // A final can trim silence from a longer live pass. Only finals
+            // advance the boundary, including ones that produced no words.
+            if (message.isFinal) {
+                startKnown = end != null
+                if (end != null) previousEnd = end
+                spans.remove(number)
+            } else if (span != null) {
+                spans[number] = span
+            }
             val id = ids[number] ?: UUID.randomUUID()
             ids[number] = id
             // The same checks the phone's own model gets: the names list
@@ -366,14 +406,17 @@ class HomeServerEngine(
             // model barely heard. A server that sends no segments gets its
             // whole text checked as one, without Whisper's numbers.
             val echo = synchronized(lock) { echo }
-            val text = speechFilter.acceptedText(
+            val pass = speechFilter.passText(
                 message.segments ?: listOf(WhisperSegmentSummary(message.text, 0f, 0f, 1f)),
+                null,
                 echo,
             )
+            val text = pass.text
             // A final pass that comes back empty (the model changed its
             // mind about a quiet tail) keeps what was already on screen.
             val words = if (text.isEmpty()) (shown[number] ?: "") else text
             if (message.isFinal) {
+                if (text.isNotEmpty() || words.isEmpty()) droppedLines.add(pass.dropped)
                 ids.remove(number)
                 shown.remove(number)
                 finished.add(number)
@@ -389,6 +432,8 @@ class HomeServerEngine(
                     isFinal = message.isFinal,
                     timestamp = nowSeconds(),
                     confidence = message.confidence,
+                    speechStartSample = span?.first,
+                    speechEndSample = span?.second,
                 ),
             )
         }
@@ -399,29 +444,34 @@ class HomeServerEngine(
     }
 
     /**
-     * A server that stays connected but stops answering would leave the
-     * captions frozen with nothing to say why. It always answers within
-     * about 28 s of speech starting (its longest line), so speech sent
-     * for `stallSeconds` with no reply at all means it is stuck: true
-     * here closes the connection, and the phone's own model takes over.
+     * Count speech in the same blocks as the server, even when a block
+     * crosses two sends. A brief noise followed by silence must never
+     * turn into 35 seconds of unanswered speech.
      */
-    private fun noteSent(chunk: FloatArray): Boolean = synchronized(lock) {
-        samplesSent += chunk.size
-        val speech = speechDetector.isSpeech(chunk)
-        if (speechSinceReply == null && speech) {
-            speechSinceReply = samplesSent
+    private fun noteSending(pcm: ByteArray) = synchronized(lock) {
+        samplesSent += pcm.size / 2
+        for (offset in pcm.indices step 2) {
+            val value = (pcm[offset].toInt() and 0xff) or (pcm[offset + 1].toInt() shl 8)
+            speechBlock[blockFill++] = value / 32768f
+            if (blockFill == speechBlock.size) {
+                if (speechDetector.isSpeech(speechBlock)) speechSinceReply += blockFill - answeredInBlock
+                blockFill = 0
+                answeredInBlock = 0
+            }
         }
-        val start = speechSinceReply ?: return@synchronized false
-        if (!((samplesSent - start).toDouble() >= stallSeconds * 16_000)) return@synchronized false
+    }
+
+    private fun noReplyAfterSpeech(): Boolean = synchronized(lock) {
+        if (speechSinceReply < stallSeconds * 16_000) return@synchronized false
         stalled = true
         true
     }
 
-    private fun noteReply() {
-        synchronized(lock) {
-            speechSinceReply = null
-            lastHeardAt = timeSource.markNow()
-        }
+    private fun noteReply(): Int = synchronized(lock) {
+        speechSinceReply = 0
+        answeredInBlock = blockFill
+        lastHeardAt = timeSource.markNow()
+        samplesSent
     }
 
     /**
@@ -465,10 +515,19 @@ class HomeServerEngine(
     private fun destination(): Target {
         val url = HomeServer.url(address)
             ?: throw EngineUnavailability.homeServerUnreachable(if (HomeServer.needsEncryptedAddress(address)) HomeServer.NEEDS_ENCRYPTION else HomeServer.NO_ADDRESS)
-        val code = token()
-        if (code.isNullOrEmpty()) throw EngineUnavailability.homeServerRejected(HomeServer.NO_CODE)
+        val code = pairingCode
+        if (code.isNullOrEmpty()) throw missingCode()
         return Target(url, code, certificatePin)
     }
+
+    /**
+     * No code to send. With none saved, only the person can help. A saved one
+     * the phone could not open just now was taken for none: nothing tried
+     * again, and the person was told to pair again over a hiccup that had
+     * passed a second later. It is tried again like a computer that did not answer.
+     */
+    private fun missingCode(): EngineUnavailability =
+        if (codeKept()) EngineUnavailability.homeServerUnreachable(HomeServer.CODE_NOT_OPENED) else EngineUnavailability.homeServerRejected(HomeServer.NO_CODE)
 
     /**
      * Opens a connection, says hello and waits for the server's answer.
@@ -488,8 +547,15 @@ class HomeServerEngine(
             // Sent inside the timed wait: a connection that never completes
             // (a computer asleep, a route that goes nowhere) holds the send
             // itself, for the system's minute rather than these seconds.
-            val hello = HomeServer.hello(target.token, languageCode, terms, purpose, client, beam)
-            val reply = firstReply(socket, handshakeSeconds, hello)
+            // The hello is made only once the connection is open: opening
+            // can take seconds, and a code deleted meanwhile must not be
+            // sent. A replaced one is not looked up: this engine keeps the
+            // code it was built with for its own computer, and the pipeline
+            // builds a new engine for the new code.
+            val reply = firstReply(socket, handshakeSeconds) {
+                if (token().isNullOrEmpty()) throw missingCode()
+                HomeServer.hello(target.token, languageCode, terms, purpose, client, beam)
+            }
             return when (val message = HomeServerMessage.parse(reply)) {
                 is HomeServerMessage.Ready -> socket.also { onRelease(address, message.release) }
                 is HomeServerMessage.Refused ->
@@ -515,9 +581,12 @@ class HomeServerEngine(
     private fun Throwable.isCertificateMismatch(): Boolean =
         generateSequence(this) { it.cause }.any { it.message == PinnedTrustManager.MISMATCH }
 
-    private suspend fun firstReply(socket: HomeServerSocket, seconds: Double, after: String? = null): String = supervisorScope {
+    private suspend fun firstReply(socket: HomeServerSocket, seconds: Double, after: (() -> String)? = null): String = supervisorScope {
         val reply = async {
-            if (after != null) socket.send(after)
+            if (after != null) {
+                socket.opened()
+                socket.send(after())
+            }
             socket.receive()
         }
         val timer = async<String> {

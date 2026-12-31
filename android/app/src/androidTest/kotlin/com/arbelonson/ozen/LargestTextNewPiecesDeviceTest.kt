@@ -15,9 +15,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -52,6 +56,7 @@ import com.arbelonson.ozen.ui.OzenTheme
 import java.io.File
 import java.util.UUID
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -71,6 +76,7 @@ class LargestTextNewPiecesDeviceTest {
     private val notificationIds = listOf(9101, 9102)
     private var scale = "1.0"
     private var prefix = ""
+    @Volatile private var directionShown: LayoutDirection? = null
 
     @Before
     fun rememberTheScreen() {
@@ -182,16 +188,26 @@ class LargestTextNewPiecesDeviceTest {
     }
 
     private fun showContent(content: @Composable () -> Unit) {
+        directionShown = null
         compose.runOnUiThread {
             compose.activity.setContent {
                 OzenTheme(dark = true) {
-                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
-                        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) { content() }
+                    val direction = if (Localization.language.isRightToLeft) LayoutDirection.Rtl else LayoutDirection.Ltr
+                    CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
+                            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                                val seen = LocalLayoutDirection.current
+                                SideEffect { directionShown = seen }
+                                content()
+                            }
+                        }
                     }
                 }
             }
         }
         compose.waitForIdle()
+        val expected = if (Localization.language.isRightToLeft) LayoutDirection.Rtl else LayoutDirection.Ltr
+        assertEquals("$prefix: the shown pieces are laid out in the wrong direction", expected, directionShown)
     }
 
     @Test
@@ -209,6 +225,8 @@ class LargestTextNewPiecesDeviceTest {
             val attention = compose.onAllNodes(hasText(tr("שימו לב!", "Attention!")), useUnmergedTree = true).fetchSemanticsNodes()
             assertTrue("$prefix: the carbon monoxide banner has no \"Attention!\" line", attention.isNotEmpty())
             assertTrue("$prefix: the carbon monoxide banner's \"Attention!\" line is cut off without scrolling: size ${attention[0].size}, shown ${attention[0].boundsInRoot}", checks.wholly(attention[0]))
+            val title = compose.onNode(hasText(event.name), useUnmergedTree = true).fetchSemanticsNode()
+            assertTrue("$prefix: the alert prompt is below the title in the scroll fade", attention[0].boundsInRoot.bottom <= title.boundsInRoot.top)
             compose.runOnUiThread { CaptionState.sound(null) }
             click(tr("הגדרות", "Settings"))
             click(tr("צלילים בבית", "Sounds at home"))
@@ -289,6 +307,9 @@ class LargestTextNewPiecesDeviceTest {
             inEnglishAndHebrew {
                 click(tr("היסטוריה", "History"))
                 click(title, substring = true)
+                val more = tr("עוד", "More")
+                reach(more)
+                click(more)
                 reach(tr("שיתוף ככתוביות (SRT)", "Share as subtitles (.srt)"))
                 checks.assertNothingCutOrOverlapping("the conversation actions in $prefix")
                 checks.assertEveryControlIsAFingerBig("the conversation actions in $prefix")
@@ -366,9 +387,24 @@ class LargestTextNewPiecesDeviceTest {
         shell("am start -n ${app.packageName}/.MainActivity")
     }
 
+    private fun shadeRoot(): AccessibilityNodeInfo {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (true) {
+            instrumentation.uiAutomation.rootInActiveWindow?.let { return it }
+            if (System.currentTimeMillis() > deadline) error("$prefix: no notification shade window to read")
+            Thread.sleep(300)
+        }
+    }
+
+    private fun shadeShows(text: String): Boolean {
+        fun walk(node: AccessibilityNodeInfo): Boolean =
+            (node.isVisibleToUser && node.text?.toString()?.contains(text) == true) || (0 until node.childCount).any { index -> node.getChild(index)?.let(::walk) == true }
+        return walk(shadeRoot())
+    }
+
     private fun expandOzenNotifications() {
         repeat(3) {
-            val root = instrumentation.uiAutomation.rootInActiveWindow ?: return
+            val root = shadeRoot()
             val buttons = ArrayList<AccessibilityNodeInfo>()
             fun walk(node: AccessibilityNodeInfo) {
                 if (node.contentDescription?.toString()?.startsWith("Expand", ignoreCase = true) == true) buttons += node
@@ -377,6 +413,17 @@ class LargestTextNewPiecesDeviceTest {
             walk(root)
             buttons.minByOrNull { it.boundsOnScreen().top }?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             Thread.sleep(1_200)
+        }
+        val body = tr("ההורדה נכשלה. כדי לנסות שוב, בחרו את המודל מחדש בהגדרות.", "The download failed. To try again, choose the model again in Settings.")
+        val deadline = System.currentTimeMillis() + 15_000
+        // Another notification can fill this small screen: Android's own "Set a screen lock" stands above Ozen's on a fresh emulator.
+        while (!shadeShows(body) && System.currentTimeMillis() < deadline) {
+            shell("input swipe 360 1000 360 700 300")
+            Thread.sleep(1_000)
+        }
+        if (!shadeShows(body)) {
+            picture("stuck-no-ozen-notification")
+            error("$prefix: no Ozen notification is visible in the notification shade")
         }
     }
 

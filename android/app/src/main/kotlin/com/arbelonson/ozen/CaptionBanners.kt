@@ -2,6 +2,7 @@ package com.arbelonson.ozen
 
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -41,6 +42,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -146,9 +148,9 @@ internal fun ProblemMarkedDialog(keptSound: Boolean, keptCaptions: Boolean, repo
  * up, as VoiceOver does on the iPhone.
  */
 @Composable
-internal fun SavingTroubleBanner(settingsUnreadable: Boolean, onlyUnreadable: Boolean, onDismiss: () -> Unit) {
-    val title = SavingTroubleNotice.titleFor(onlyUnreadable)
-    val detail = SavingTroubleNotice.detailFor(settingsUnreadable)
+internal fun SavingTroubleBanner(settingsUnreadable: Boolean, onlyUnreadable: Boolean, onDismiss: () -> Unit, wasReset: Boolean = false) {
+    val title = SavingTroubleNotice.titleFor(onlyUnreadable, wasReset)
+    val detail = SavingTroubleNotice.detailFor(settingsUnreadable, wasReset)
     NoticeBanner(
         Icons.Rounded.Warning,
         NoticeTone.Warning,
@@ -265,7 +267,12 @@ internal fun HomeComputerOutOfDateBanner(address: String, onHelp: () -> Unit, on
 
 /** "Battery at 19%", as the iPhone's: deeper red when the phone may shut down, the close button puts it away. */
 @Composable
-internal fun BatteryBanner(warning: BatteryWarning, onDismiss: () -> Unit) {
+internal fun BatteryBanner(
+    warning: BatteryWarning,
+    onDismiss: () -> Unit,
+    announce: Boolean = true,
+    visible: Boolean = true,
+) {
     val critical = warning is BatteryWarning.Critical
     val title = tr("הסוללה ב־%1%", "Battery at %1%", listOf("${warning.percent}"))
     val detail = if (critical) {
@@ -278,7 +285,16 @@ internal fun BatteryBanner(warning: BatteryWarning, onDismiss: () -> Unit) {
         if (critical) NoticeTone.Emergency else NoticeTone.Warning,
         title,
         detail,
-        Modifier.politeAfterAlerts(noticeSpeech(title, detail), mergeDescendants = true),
+        if (visible) {
+            Modifier.politeAfterAlerts(
+                noticeSpeech(title, detail),
+                mergeDescendants = true,
+                announce = announce,
+                announcementKey = critical,
+            )
+        } else {
+            Modifier.semantics(mergeDescendants = true) {}
+        },
     ) { BannerClose(tr("סגירה", "Close"), LocalContentColor.current, onDismiss) }
 }
 
@@ -370,12 +386,18 @@ internal fun LighterModelOffer(model: PhoneModel, waiting: Boolean, inUseBytes: 
     }
 }
 
-/** The app was ended while it set up the chosen model, most likely for lack of memory; the captions wait for her choice instead of starting on their own. */
+/** The app was ended while it set up the model, most likely for lack of memory; the captions wait for a tap instead of starting on their own. Base has no [lighter] model to offer: only another try. */
 @Composable
-internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseBytes: Long?, switching: PhoneModelSwitch?, onSwitch: () -> Unit, onRetry: () -> Unit) {
+internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel?, inUseBytes: Long?, switching: PhoneModelSwitch?, onSwitch: () -> Unit, onRetry: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val title = tr("אוזן נסגרה בזמן שהכינה את מודל הדיבור", "Ozen closed while setting up the speech model")
-    val body = tr(
+    val body = if (lighter == null) {
+        tr(
+            "ייתכן שאין בטלפון הזה מספיק זיכרון בשביל המודל ״\u2068%1\u2069״. סגירה של אפליקציות אחרות יכולה לעזור.",
+            "This phone may not have enough memory for %1. Closing other apps can help.",
+            listOf(model.displayName),
+        )
+    } else tr(
         "ייתכן שאין בטלפון הזה מספיק זיכרון בשביל המודל ״\u2068%1\u2069״. המודל ״\u2068%2\u2069״ (%3) קל יותר.",
         "This phone may not have enough memory for %1. %2 (%3) is lighter.",
         listOf(model.displayName, lighter.displayName, ByteSize.text(lighter.bytes)),
@@ -384,7 +406,7 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseByt
     // the empty screen's text: a screen reader hears why, as on the iPhone.
     val context = LocalContext.current
     LaunchedEffect(model.file) {
-        AnnouncementHold.waitOut { ScreenReader.saidText(context, "$title. $body") }
+        AnnouncementHold.waitOut { ScreenReader.saidOnce(context, "model-load-crash-" + model.file, "$title. $body") }
     }
     Column(
         modifier = Modifier.padding(top = 24.dp).fillMaxWidth().clip(MaterialTheme.shapes.large).background(colors.surfaceContainerHigh)
@@ -401,9 +423,9 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseByt
                 )
             }
         }
-        ReplacedModelLine(inUseBytes)
+        if (lighter != null) ReplacedModelLine(inUseBytes)
         switching?.let { LoadCrashSwitchStatus(it) }
-        if (switching is PhoneModelSwitch.Failed) ModelSwitchRetry(tr("הורדת ״\u2068%1\u2069״ שוב", "Download %1 again", listOf(lighter.displayName)), onSwitch)
+        if (lighter != null && switching is PhoneModelSwitch.Failed) ModelSwitchRetry(tr("הורדת ״\u2068%1\u2069״ שוב", "Download %1 again", listOf(lighter.displayName)), onSwitch)
         Row(horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Page, Alignment.End), modifier = Modifier.fillMaxWidth()) {
             Text(
                 tr("נסו שוב", "Try again"),
@@ -413,7 +435,7 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel, inUseByt
             )
             // While the lighter model downloads, or waits for a connection
             // it resumes on by itself, a second tap would do nothing.
-            if (switching == null || switching is PhoneModelSwitch.Idle || switching is PhoneModelSwitch.NotEnoughRoom) Text(
+            if (lighter != null && (switching == null || switching is PhoneModelSwitch.Idle || switching is PhoneModelSwitch.NotEnoughRoom)) Text(
                 tr("החלפה", "Switch"),
                 color = colors.primary,
                 style = MaterialTheme.typography.labelLarge,
@@ -456,8 +478,10 @@ private fun LoadCrashSwitchStatus(switching: PhoneModelSwitch) {
     } ?: return
     val context = LocalContext.current
     val latest by rememberUpdatedState(text)
-    LaunchedEffect(switching::class) {
-        AnnouncementHold.waitOut { ScreenReader.saidText(context, latest) }
+    // A download's percentages are one state; another file, or more room to free, is news.
+    val state = "${switching::class.java.name} ${switching.fileOrNull} ${if (switching is PhoneModelSwitch.Downloading) "" else text}"
+    LaunchedEffect(state) {
+        AnnouncementHold.waitOut { ScreenReader.saidOnChange(context, "model-load-crash-status", state, latest) }
     }
     Text(
         text,
@@ -473,8 +497,9 @@ internal fun ListeningCutCard(text: String, onDismiss: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     LaunchedEffect(text) {
-        AnnouncementHold.waitOut { ScreenReader.saidText(context, text) }
+        AnnouncementHold.waitOut { ScreenReader.saidOnce(context, "listening-cut-$text", text) }
     }
+    val close = { ScreenReader.forgetSaid("listening-cut-$text"); onDismiss() }
     Column(
         modifier = Modifier.padding(top = 24.dp).fillMaxWidth().clip(MaterialTheme.shapes.large).background(colors.surfaceContainerHigh)
             .padding(start = OzenSpacing.Page, top = OzenSpacing.Page, bottom = OzenSpacing.Unit, end = OzenSpacing.Page).testTag("listening-cut"),
@@ -487,7 +512,7 @@ internal fun ListeningCutCard(text: String, onDismiss: () -> Unit) {
             tr("אישור", "OK"),
             color = colors.primary,
             style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.align(Alignment.End).clickable(role = Role.Button, onClick = onDismiss).testTag("listening-cut-dismiss").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).wrapContentSize(Alignment.Center),
+            modifier = Modifier.align(Alignment.End).clickable(role = Role.Button, onClick = close).testTag("listening-cut-dismiss").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).wrapContentSize(Alignment.Center),
         )
     }
 }
@@ -567,11 +592,32 @@ internal fun <T : Any> ArrivingBanner(shown: T?, content: @Composable (T) -> Uni
     if (shown != null) kept[0] = shown
     AnimatedVisibility(
         visible = shown != null,
-        enter = expandVertically(expandFrom = Alignment.Top) + slideInVertically { -it / 2 } + fadeIn(),
-        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        enter = bannerEnter,
+        exit = bannerExit,
     ) {
         @Suppress("UNCHECKED_CAST")
         (kept[0] as T?)?.let { Box(Modifier.padding(bottom = 12.dp)) { content(it) } }
+    }
+}
+
+private val bannerEnter = expandVertically(expandFrom = Alignment.Top) + slideInVertically { -it / 2 } + fadeIn()
+private val bannerExit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+
+@Composable
+internal fun ArrivingMissedSounds(shown: List<MissedSound>, content: @Composable (MissedSound) -> Unit) {
+    val change = updateTransition(shown, label = "Missed sounds")
+    // Keep the closing banner in its own place until it finishes folding up.
+    val items = if (shown.size < change.currentState.size) change.currentState + shown else shown + change.currentState
+    for (missed in items.distinctBy { it.alert.id }) {
+        key(missed.alert.id) {
+            change.AnimatedVisibility(
+                visible = { sounds -> sounds.any { it.alert.id == missed.alert.id } },
+                enter = bannerEnter,
+                exit = bannerExit,
+            ) {
+                Box(Modifier.padding(bottom = 12.dp)) { content(missed) }
+            }
+        }
     }
 }
 

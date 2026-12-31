@@ -30,7 +30,7 @@ class SettingsFilesSharedCasesTest {
         "soundMinimum" to settings.soundAlerts.minimumImportance.rawValue.toDouble(),
         "soundMuted" to settings.soundAlerts.mutedIdentifiers.sorted(),
         "soundSensitive" to settings.soundAlerts.sensitiveIdentifiers.sorted(),
-        "keywords" to settings.keywordAlerts.map { listOf(it.phrase, it.isEnabled) },
+        "keywords" to settings.keywordAlerts.map { listOf(it.id.toString(), it.phrase, it.isEnabled) },
         "quietHours" to listOf(settings.quietHours.isEnabled, settings.quietHours.startHour.toDouble(), settings.quietHours.endHour.toDouble()),
         "haptic" to settings.hapticOnSpeechResume,
         "notifyInBackground" to settings.notifyWhenInBackground,

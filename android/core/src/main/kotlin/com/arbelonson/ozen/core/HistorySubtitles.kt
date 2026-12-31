@@ -14,21 +14,21 @@ object HistorySubtitles {
         }
         return spoken.indices.map { index ->
             val start = starts[index]
-            val next = if (index + 1 < starts.size) starts[index + 1] else lastEnd(record, start)
-            TranscribedLine(start, minOf(maxOf(next, start), start + LONGEST_CUE_SECONDS), said(spoken[index]))
+            val recorded = spoken[index].recordingEndSeconds?.takeIf { record.fromRecording && it > start }
+            val next = if (index + 1 < starts.size) starts[index + 1] else lastEnd(record, start, recorded)
+            val end = minOf(maxOf(next, start), recorded ?: (start + LONGEST_CUE_SECONDS))
+            TranscribedLine(start, end, spoken[index].text, speaker(spoken[index]))
         }
     }
 
     fun srt(record: TranscriptSessionRecord, languageCode: String): String =
         TranscriptFormats.srt(lines(record), record.languageCode ?: languageCode)
 
-    private fun lastEnd(record: TranscriptSessionRecord, start: Double): Double {
+    private fun lastEnd(record: TranscriptSessionRecord, start: Double, recorded: Double?): Double {
         val endedAt = record.endedAt
-        return if (endedAt != null && endedAt.isFinite() && endedAt - record.startedAt > start) endedAt - record.startedAt else start + LAST_CUE_SECONDS
+        return if (endedAt != null && endedAt.isFinite() && endedAt - record.startedAt > start) endedAt - record.startedAt else recorded ?: (start + LAST_CUE_SECONDS)
     }
 
-    private fun said(segment: SavedSegment): String {
-        val name = segment.speakerName
-        return if (name.isNullOrEmpty() || TranscriptSessionSummary.isUnknownSpeakerLabel(name)) segment.text else "$name: ${segment.text}"
-    }
+    private fun speaker(segment: SavedSegment): String? =
+        segment.speakerName?.takeUnless { it.isEmpty() || TranscriptSessionSummary.isUnknownSpeakerLabel(it) }
 }

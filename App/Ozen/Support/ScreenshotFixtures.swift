@@ -1,6 +1,8 @@
 #if DEBUG
 import Foundation
+import Observation
 import OzenKit
+import OzenPlatform
 
 /// Builds a view model seeded with a canned conversation, for the UI test
 /// target to screenshot. Reuses the real production `CaptionPipeline` (real
@@ -42,6 +44,8 @@ enum ScreenshotFixtures {
         /// family member would see the app on her phone.
         case galleryDark
         case galleryLight
+        case galleryOcean
+        case hebrewGalleryPaper
         /// The Hebrew App Store picture in the light theme, at the gallery's
         /// size: `hebrewLightTheme`'s 50 ran the conversation past the screen.
         case hebrewGalleryLight
@@ -87,6 +91,23 @@ enum ScreenshotFixtures {
         }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("ozen-screenshot-\(UUID().uuidString).json")
+        if VoiceOverWalkFixtures.steps.contains("unreadableHistory") {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-unreadable-\(UUID())", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? Data("{}".utf8).write(to: folder.appendingPathComponent("\(UUID()).json"))
+            let model = LiveCaptionViewModel(
+                settingsStore: SettingsStore(fileURL: url),
+                pipeline: CaptionPipeline(
+                    audio: AVAudioInputManager(),
+                    engineFactory: { _ in AppleSpeechEngine() },
+                    embedder: MFCCSpeakerEmbedder()
+                ),
+                historyStore: TranscriptHistoryStore(directoryURL: folder)
+            )
+            model.setAppLanguage(.english)
+            model.completeOnboarding()
+            return model
+        }
         let homeServerVariants: [Variant] = [.homeServer, .homeServerOutOfDate, .homeServerOutOfDateGerman]
         if homeServerVariants.contains(variant) || variant == .cloud || variant == .cloudEnglish || variant == .cloudLanguageFallbackEnglish {
             var seeded = AppSettings.default
@@ -94,7 +115,11 @@ enum ScreenshotFixtures {
             if !homeServerVariants.contains(variant) { seeded.cloudProvider = .gemini }
             try? SettingsStore(fileURL: url).save(seeded)
         }
-        let viewModel = LiveCaptionViewModel(settingsStore: SettingsStore(fileURL: url))
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: SettingsStore(fileURL: url),
+            openingChoiceFile: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-opening-\(UUID().uuidString).json"),
+            synthesizer: ProcessInfo.processInfo.arguments.contains("-uiTestHoldReply") ? HeldReplyVoice() : nil
+        )
 
         switch variant {
         case .onboarding:
@@ -113,8 +138,10 @@ enum ScreenshotFixtures {
         viewModel.completeOnboarding()
         // The conversation is written with `tr`, so the language has to be
         // set before it is seeded for its lines to come out in English.
-        if variant == .galleryDark || variant == .galleryLight || variant == .modelFitEnglish || variant == .awaySound {
+        if [.galleryDark, .galleryLight, .galleryOcean, .modelFitEnglish, .awaySound].contains(variant) {
             viewModel.setAppLanguage(.english)
+        } else if variant == .hebrewGalleryPaper {
+            viewModel.setAppLanguage(.hebrew)
         } else if variant == .arabic {
             viewModel.setAppLanguage(.arabic)
         } else if variant == .amharicBigCaptions {
@@ -144,7 +171,11 @@ enum ScreenshotFixtures {
         // Seeded directly rather than through the Settings toggle, which
         // also kicks off a real notification-permission request -- not
         // something a screenshot test should be poking.
-        viewModel.notifyWhenInBackground = true
+        // A previous fixture can leave a listening record, and a fresh
+        // simulator has no notification permission. Test warnings separately.
+        let captionGallery = ProcessInfo.processInfo.arguments.contains("-uiTestCaptionGallery")
+        viewModel.notifyWhenInBackground = !captionGallery
+        if captionGallery { viewModel.dismissListeningCut() }
 
         switch variant {
         case .hebrewDefault:
@@ -174,6 +205,9 @@ enum ScreenshotFixtures {
             viewModel.display.theme = .light
         case .english:
             viewModel.setAppLanguage(.english)
+            if ProcessInfo.processInfo.arguments.contains("-uiTestPendingVoiceImport") {
+                viewModel.recordingImport = RecordingImport.Result(added: ["Dana": 1])
+            }
         case .arabic:
             viewModel.setAppLanguage(.arabic)
         case .amharicBigCaptions, .hindiBigCaptions:
@@ -200,6 +234,9 @@ enum ScreenshotFixtures {
             viewModel.pipeline.addLineForScreenshots("This is the newest caption.")
         case .galleryDark:
             break
+        case .galleryOcean, .hebrewGalleryPaper:
+            viewModel.display.fontSize = 32
+            viewModel.display.theme = variant == .galleryOcean ? .ocean : .paper
         case .galleryLight:
             // At 40, and still at 36, the conversation ran past the screen
             // and its top sat under the clock.
@@ -237,6 +274,30 @@ enum ScreenshotFixtures {
 
         VoiceOverWalkFixtures.apply(to: viewModel)
         return viewModel
+    }
+}
+
+// A real utterance can finish while UI automation is still closing the composer.
+@MainActor
+@Observable
+private final class HeldReplyVoice: SpeechSynthesizing {
+    private var generation: Int?
+    var isSpeaking: Bool { generation != nil }
+    var isBusy: Bool { isSpeaking }
+    let hasHebrewVoice = true
+    @ObservationIgnored var onSpeakingChanged: (@MainActor (Bool, Int) -> Void)?
+
+    func refreshVoice() {}
+
+    func speak(_ text: String, rate: Float, generation: Int) {
+        self.generation = generation
+        onSpeakingChanged?(true, generation)
+    }
+
+    func stop() {
+        guard let generation else { return }
+        self.generation = nil
+        onSpeakingChanged?(false, generation)
     }
 }
 #endif

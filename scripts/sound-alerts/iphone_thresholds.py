@@ -5,6 +5,7 @@ from pathlib import Path
 
 CURRENT = 0.6
 FORWARDED = 0.3
+SMOKE_BEAT_CONFIDENCE = 0.9
 THRESHOLDS = (0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
 COLUMNS = ("alerted", "smoke_confidence", "smoke_label", "smoke_beat", "co_beat", "co_alerted")
 CONDITIONS = (("alone", "alarm-alone"), ("equal loudness", "alarm+bg0"), ("6 dB below", "alarm+bg-6"))
@@ -38,7 +39,7 @@ def load(index_path, results_path):
 
 
 def alerts(test, threshold):
-    return test["beat"] or test["confidence"] >= threshold
+    return (test["beat"] and SMOKE_BEAT_CONFIDENCE >= threshold) or test["confidence"] >= threshold
 
 
 def cell(tests, threshold):
@@ -79,6 +80,14 @@ def report(tests, thresholds):
     lines += ["", "carbon monoxide alerts: %d of %d real alarm tests, %d of %d non-alarm tests (the beat detector fired on %d and %d)" % (
         sum(t["co_alerted"] for t in real), len(real), sum(t["co_alerted"] for t in other), len(other),
         sum(t["co_beat"] for t in real), sum(t["co_beat"] for t in other))]
+    monoxide = [t for t in tests if t["kind"].startswith("monoxide")]
+    if monoxide:
+        parts = []
+        for label, kind in (("alone", "monoxide-alone"), ("equal loudness", "monoxide+bg0"), ("6 dB below", "monoxide+bg-6")):
+            chosen = [t for t in monoxide if t["kind"] == kind]
+            parts.append("%s %d of %d" % (label, sum(t["co_alerted"] for t in chosen), len(chosen)))
+        controls = [t for t in monoxide if t["kind"] == "monoxide-control"]
+        lines += ["", "carbon monoxide alarm tests alerted: %s; look-alike controls %d of %d" % (", ".join(parts), sum(t["co_alerted"] for t in controls), len(controls))]
     top = {}
     for t in tests:
         if t["confidence"] > 0:

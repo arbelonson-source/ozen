@@ -262,6 +262,32 @@ class CloudSpeechEngineTest {
     }
 
     @Test
+    fun `a filtered final keeps the preview without a lost line`() = runTest {
+        val http = http(listOf(FakeCloudHTTP.Answer.Text("שלום"), FakeCloudHTTP.Answer.Text("You.")))
+        val feed = AudioFeed()
+        val dropped = DroppedLines()
+        val engine = CloudSpeechEngine(
+            http = http,
+            timeSource = testScheduler.timeSource,
+            audioDispatcher = StandardTestDispatcher(testScheduler),
+            droppedLines = dropped,
+            apiKey = { "sk-test" },
+        )
+        val collected = collecting(engine.stream("he", feed.flow))
+        feed.add(speech(3.0))
+        assertTrue(eventually { http.transcriptionRequests.size == 1 })
+        feed.add(silence(1.0))
+        feed.finish()
+        collected.job.join()
+        assertNull(collected.error)
+        val received = collected.tokens
+        assertEquals(listOf("שלום", "שלום"), received.map { it.text })
+        assertEquals(DroppedLines().summary, dropped.summary)
+        assertEquals(listOf(false, true), received.map { it.isFinal })
+        assertEquals(1, received.map { it.utteranceID }.toSet().size)
+    }
+
+    @Test
     fun `a 30 second sentence, live requests carry only its newest seconds, the finished line still carries all of it`() = runTest(timeout = 1.minutes) {
         val http = http(listOf(FakeCloudHTTP.Answer.Text("מילה")))
         val feed = AudioFeed()
@@ -327,6 +353,86 @@ class CloudSpeechEngineTest {
         assertNull(collected.error)
         assertEquals(listOf("שלום", "שלום לכולם"), collected.tokens.map { it.text })
         assertTrue(http.transcriptionRequests.size >= 3)
+    }
+
+    @Test
+    fun onlyAReusedPreviewConsumesAudioPastTheQuietCut() = runTest {
+        for (finalReply in listOf("", "שלום לכולם")) {
+            val words = listOf("שלום", "לכולם", "ניפגש", "מחר")
+            val http = http((words + listOf(finalReply, "בבוקר")).map { FakeCloudHTTP.Answer.Text(it) })
+            val feed = AudioFeed()
+            val collected = collecting(engine(http).stream("he", feed.flow))
+            val part = FloatArray(112_000) { 0.25f }
+            val last = FloatArray(108_000) { 0.25f }
+            // The last live pass cuts at 27.5 s. The final can see the quieter dip at 26.5 s.
+            last.fill(0f, 87_600, 88_400)
+            last.fill(0.125f, 103_600, 104_400)
+            for ((index, samples) in listOf(part, part, part, last).withIndex()) {
+                feed.add(listOf(samples))
+                assertTrue(eventually { http.transcriptionRequests.size == index + 1 })
+            }
+            feed.add(listOf(FloatArray(8_000) { 0.25f }))
+            feed.finish()
+            collected.job.join()
+            assertNull(collected.error)
+            val sent = http.transcriptionRequests.map { secondsSent(it) }
+            assertEquals(6, sent.size)
+            assertEquals(27.5, sent.take(4).sum(), 0.00001)
+            assertEquals(26.5, sent[4])
+            assertEquals(if (finalReply.isEmpty()) 0.75 else 1.75, sent[5])
+            val preview = words.joinToString(" ")
+            assertEquals(preview, collected.tokens.last { !it.isFinal }.text)
+            val finals = collected.tokens.filter { it.isFinal }.map { it.text }
+            assertEquals(listOf(finalReply.ifEmpty { preview }, "בבוקר"), finals)
+        }
+    }
+
+    @Test
+    fun `a failed full live piece stays for the next pass but an empty answer moves on without shortening the final`() = runTest {
+        checkFullLivePiece(emptyList())
+    }
+
+    @Test
+    fun `a full live reply that just reads back the vocabulary stays hidden and lets the next words through`() = runTest {
+        checkFullLivePiece(listOf("פעמון", "פסנתר", "חתול"))
+    }
+
+    private suspend fun TestScope.checkFullLivePiece(vocabulary: List<String>) {
+        val http = http(
+            listOf(
+                FakeCloudHTTP.Answer.Offline,
+                FakeCloudHTTP.Answer.Text(vocabulary.joinToString(", ")),
+                FakeCloudHTTP.Answer.Text("שלום"),
+                FakeCloudHTTP.Answer.Text("שלום לכולם"),
+            ),
+        )
+        val feed = AudioFeed()
+        val engine = engine(http)
+        engine.setVocabulary(vocabulary)
+        val collected = collecting(engine.stream("he", feed.flow))
+        // A steady tone becomes background noise. Leave a short dip between syllables.
+        fun talk(seconds: Double) = List((seconds * 16_000).toInt() / chunk) { index ->
+            val level = if (index % 6 == 5) 0.001f else 0.05f
+            FloatArray(chunk) { level * sin(it.toFloat() * 0.3f) }
+        }
+        val batches = listOf(talk(8.0), talk(2.1), talk(2.1))
+        for ((index, batch) in batches.withIndex()) {
+            feed.add(batch)
+            assertTrue(eventually { http.transcriptionRequests.size == index + 1 }, "batch $index")
+        }
+        assertTrue(eventually { collected.tokens.singleOrNull()?.text == "שלום" })
+        feed.finish()
+        collected.job.join()
+        assertNull(collected.error)
+        val sent = http.transcriptionRequests.map { secondsSent(it) }
+        assertEquals(4, sent.size)
+        assertTrue(sent.first() in 7.0..8.0)
+        assertEquals(sent[0], sent[1])
+        assertEquals(batches.sumOf { it.size } * chunk / 16_000.0, sent.last())
+        assertEquals(sent.last(), sent[1] + sent[2], 0.001)
+        assertEquals(listOf("שלום", "שלום לכולם"), collected.tokens.map { it.text })
+        assertEquals(listOf(false, true), collected.tokens.map { it.isFinal })
+        assertEquals(1, collected.tokens.map { it.utteranceID }.toSet().size)
     }
 
     @Test
@@ -489,6 +595,51 @@ class CloudSpeechEngineTest {
         engine.setVocabulary(listOf("דנה", "יוסי", "מרים"))
         val tokens = transcribe(engine, speech(1.0) + silence(1.0))
         assertTrue(tokens.isEmpty())
+    }
+
+    @Test
+    fun `somebody calling two listed words, or three names with a call mark, is a line though it is the list in order, and what was dropped is counted by reason`() = runTest {
+        val pair = listOf("דנה", "הצילו")
+        val children = listOf("אבי", "רותי", "דני")
+        val cases = listOf(
+            Triple(pair, "דנה, הצילו!", true), Triple(pair, "דנה, הצילו.", true),
+            Triple(children, "אבי! רותי! דני!", true), Triple(children, "אבי, רותי, דני.", false),
+        )
+        for ((names, said, shown) in cases) {
+            val dropped = DroppedLines()
+            val engine = CloudSpeechEngine(
+                http = http(listOf(FakeCloudHTTP.Answer.Text(said))),
+                failedSegmentPauseSeconds = 0.001,
+                timeSource = testScheduler.timeSource,
+                audioDispatcher = StandardTestDispatcher(testScheduler),
+                droppedLines = dropped,
+                apiKey = { "sk-test" },
+            )
+            engine.setVocabulary(names)
+            val finals = transcribe(engine, speech(1.0) + silence(1.0)).filter { it.isFinal }
+            assertEquals(if (shown) listOf(said) else emptyList(), finals.map { it.text })
+            assertEquals(if (shown) 0 else 1, dropped.count(DropReason.NamesList), said)
+        }
+    }
+
+    @Test
+    fun `a service that takes the names as terms to listen for has no text to read back, so the whole list in order is a line`() = runTest {
+        val http = http(listOf(FakeCloudHTTP.Answer.Status(200, """{"text":"אבי, רותי, דני."}""")))
+        val engine = providerEngine(CloudProvider.ElevenLabs, http, "k")
+        engine.setVocabulary(listOf("אבי", "רותי", "דני"))
+        val finals = transcribe(engine, speech(1.0) + silence(1.0)).filter { it.isFinal }
+        assertEquals(listOf("אבי, רותי, דני."), finals.map { it.text })
+    }
+
+    @Test
+    fun `the answer You is a line in English, and still the model's filler in Hebrew`() = runTest {
+        for ((language, lines) in listOf("en" to listOf("You."), "he" to emptyList())) {
+            val feed = AudioFeed()
+            feed.add(speech(1.0) + silence(1.0))
+            feed.finish()
+            val tokens = engine(http(listOf(FakeCloudHTTP.Answer.Text("You.")))).stream(language, feed.flow).toList()
+            assertEquals(lines, tokens.filter { it.isFinal }.map { it.text }, language)
+        }
     }
 
     @Test

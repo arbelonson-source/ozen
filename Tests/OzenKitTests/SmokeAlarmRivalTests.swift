@@ -42,6 +42,13 @@ struct SmokeAlarmRivalTests {
         #expect(policy.evaluate(smoke(0.8, rival: 0.8))?.event.identifier == "smoke_detector")
     }
 
+    @Test("a close beep score cannot suppress a carbon monoxide alarm")
+    func carbonMonoxideIgnoresRivals() {
+        var policy = SoundEventPolicy()
+        let alarm = SoundObservation(identifier: "carbon_monoxide_alarm", confidence: 0.9, timestamp: 100, rivalConfidence: 0.9)
+        #expect(policy.evaluate(alarm)?.event.identifier == "carbon_monoxide_alarm")
+    }
+
     @Test("only the smoke detector is checked against rivals")
     func otherSoundsIgnoreRivals() {
         var policy = SoundEventPolicy()

@@ -232,7 +232,8 @@ class HomeServerTest {
         )) {
             assertEquals(whole, HomeServerPairing.from(URI(link)), link)
         }
-        assertEquals("192.168.1.20", HomeServerPairing.from(URI("ozen:pair?address=192.168.1.20&code=example-code-123"))?.address)
+        assertEquals("wss://desktop.tail.ts.net", HomeServerPairing.from(URI("ozen:pair?address=wss://desktop.tail.ts.net&code=example-code-123"))?.address)
+        assertTrue(HomeServerPairing.isRefusedLink(URI("ozen:pair?address=192.168.1.20&code=example-code-123")))
         for (link in listOf(
             "ozen:pair?address=wss://192.168.1.20:8766&code=",
             "ozen:pair?address=ws://8.8.8.8:8765&code=example-code-123",
@@ -255,7 +256,7 @@ class HomeServerTest {
             assertNull(HomeServerPairing.from(URI(link)), link)
             assertTrue(HomeServerPairing.isPairingLink(URI(link)), link)
         }
-        assertNull(HomeServerPairing.from(URI("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123"))?.pin)
+        assertNull(assertNotNull(HomeServerPairing.from(URI("ozen://pair?address=wss://desktop.tail.ts.net&code=example-code-123"))).pin)
     }
 
     @Test

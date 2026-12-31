@@ -2,6 +2,7 @@ import SwiftUI
 import OzenKit
 
 struct AwayAlertsBlockedBanner: View {
+    let reach: NotificationReach
     let claim: () -> Bool
     @Environment(\.openURL) private var openURL
     @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 26
@@ -12,7 +13,7 @@ struct AwayAlertsBlockedBanner: View {
     }
 
     private var spoken: String {
-        "\(AwayAlertsNotice.title). \(AwayAlertsNotice.detail)"
+        "\(AwayAlertsNotice.title(for: reach)). \(AwayAlertsNotice.detail(for: reach))"
     }
 
     var body: some View {
@@ -25,8 +26,8 @@ struct AwayAlertsBlockedBanner: View {
                 Image(systemName: "bell.slash.fill")
                     .font(.system(size: iconSize, weight: .semibold))
                 VStack(alignment: .leading, spacing: 2) {
-                    BannerTitle(AwayAlertsNotice.title)
-                    Text(AwayAlertsNotice.detail)
+                    BannerTitle(AwayAlertsNotice.title(for: reach))
+                    Text(AwayAlertsNotice.detail(for: reach))
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
                         .opacity(BannerPalette.subtitleOpacity)
@@ -45,6 +46,7 @@ struct AwayAlertsBlockedBanner: View {
         .accessibilityLabel(spoken)
         .accessibilityAddTraits([.isButton, .isHeader])
         .accessibilityHint(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"))
+        .announcingEachChange(of: spoken)
         .onAppear { if claim() { Announcement.post(spoken) } }
         .accessibilityIdentifier("awayAlertsBlockedBanner")
     }

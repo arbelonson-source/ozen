@@ -136,4 +136,95 @@ struct SpeechPauseCoordinatorTests {
         Localization.$override.withValue(.hebrew) { #expect(!synthesizer.canSay("123")) }
         Localization.$override.withValue(.english) { #expect(synthesizer.canSay("123")) }
     }
+
+    @Test("with captions stopped or paused by hand, the session goes back once the phone is quiet")
+    func releasesWhenCaptionsAreStopped() {
+        var coordinator = SpeechPauseCoordinator()
+        _ = coordinator.willSpeak(captionsListening: false)
+        let generation = coordinator.generation
+        let idle = coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .idle)
+        #expect(idle)
+        let paused = coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .paused)
+        #expect(paused)
+    }
+
+    @Test("a call outlasting the settle delay hands audio back once for stopped or manually paused captions",
+          arguments: [PipelinePhase.idle, .paused])
+    func releaseAfterCall(phase: PipelinePhase) {
+        var coordinator = SpeechPauseCoordinator()
+        _ = coordinator.willSpeak(captionsListening: false)
+        let generation = coordinator.generation
+        let during = coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: phase, duringCall: true)
+        #expect(!during)
+        let ended = coordinator.actionAfterCall(phase: phase, synthesizerBusy: false, soundsOnly: false)
+        #expect(ended == .releaseSession)
+        let repeated = coordinator.actionAfterCall(phase: phase, synthesizerBusy: false, soundsOnly: false)
+        #expect(repeated == .none)
+    }
+
+    @Test("the call ending rechecks who needs the session and forgets a superseded phrase")
+    func keepsSessionAfterCallWhenNeeded() {
+        var coordinator = SpeechPauseCoordinator()
+        _ = coordinator.willSpeak(captionsListening: false)
+        let generation = coordinator.generation
+        let early = coordinator.actionAfterCall(phase: .idle, synthesizerBusy: false, soundsOnly: false)
+        #expect(early == .none)
+        _ = coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .idle, duringCall: true)
+        for (phase, busy, sounds) in [(PipelinePhase.listening, false, false), (.idle, true, false), (.paused, false, true)] {
+            var atEnd = coordinator
+            let action = atEnd.actionAfterCall(phase: phase, synthesizerBusy: busy, soundsOnly: sounds)
+            #expect(action == .none)
+            let later = atEnd.actionAfterCall(phase: .idle, synthesizerBusy: false, soundsOnly: false)
+            #expect(later == .none)
+        }
+        _ = coordinator.willSpeak(captionsListening: false)
+        let replacement = coordinator.actionAfterCall(phase: .idle, synthesizerBusy: false, soundsOnly: false)
+        #expect(replacement == .none)
+    }
+
+    @Test("running captions keep the session, and so do captions held for the phrase")
+    func keepsItWhileCaptionsRun() {
+        var coordinator = SpeechPauseCoordinator()
+        _ = coordinator.willSpeak(captionsListening: false)
+        let generation = coordinator.generation
+        let listening = coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .listening)
+        #expect(!listening)
+        let starting = coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .startingAudio)
+        #expect(!starting)
+
+        var held = SpeechPauseCoordinator()
+        let paused = held.willSpeak(captionsListening: true)
+        #expect(paused)
+        let holding = held.shouldReleaseSession(generation: held.generation, synthesizerBusy: false, phase: .paused)
+        #expect(!holding)
+    }
+
+    @Test("a newer phrase, a phrase still playing or a call keep the session")
+    func keepsItWhenSpeechContinues() {
+        var coordinator = SpeechPauseCoordinator()
+        _ = coordinator.willSpeak(captionsListening: false)
+        let first = coordinator.generation
+        _ = coordinator.willSpeak(captionsListening: false)
+        let stale = coordinator.shouldReleaseSession(generation: first, synthesizerBusy: false, phase: .idle)
+        #expect(!stale)
+        let busy = coordinator.shouldReleaseSession(generation: coordinator.generation, synthesizerBusy: true, phase: .idle)
+        #expect(!busy)
+        let interrupted = coordinator.shouldReleaseSession(generation: coordinator.generation, synthesizerBusy: false, phase: .idle, duringCall: true)
+        #expect(!interrupted)
+        let quiet = coordinator.shouldReleaseSession(generation: coordinator.generation, synthesizerBusy: false, phase: .idle)
+        #expect(quiet)
+    }
+
+    @Test("listening for sounds alone keeps the session, whatever the phase says")
+    func keepsItForSoundsOnly() {
+        var coordinator = SpeechPauseCoordinator()
+        _ = coordinator.willSpeak(captionsListening: false)
+        let generation = coordinator.generation
+        let listening = coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .idle, soundsOnly: true)
+        #expect(!listening)
+        let paused = coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .paused, soundsOnly: true)
+        #expect(!paused)
+        let stopped = coordinator.shouldReleaseSession(generation: generation, synthesizerBusy: false, phase: .idle, soundsOnly: false)
+        #expect(stopped)
+    }
 }

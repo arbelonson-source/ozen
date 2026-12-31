@@ -28,8 +28,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -663,6 +665,7 @@ class PhoneModelChooserTest {
         assertTrue(fetched.isEmpty())
         assertNull(saved().phoneModelFile)
         assertEquals(0, applied)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
     }
 
     @Test
@@ -897,6 +900,101 @@ class PhoneModelChooserTest {
         assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
         assertTrue("ggml-base-q5_1.bin" in chooser.partial.value)
         assertNull(saved().phoneModelFile)
+    }
+
+    private fun hebrewOnSmall() {
+        have("ggml-small-q5_1.bin")
+        settings.change {
+            it.spokenLanguage = UILanguage.Hebrew
+            it.phoneModelFile = "ggml-small-q5_1.bin"
+            it.whisperModelVariant = "small"
+        }
+    }
+
+    @Test
+    fun `a language change ends an unavailable model's retry before the timer fires`() {
+        hebrewOnSmall()
+        val file = PhoneModelCatalog.OZEN_HEBREW_FILE
+        breaksLeft = 1
+        chooser.choose(file, byHand = true)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Retrying(file, 15), chooser.switching.value)
+        speak(UILanguage.English)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        scope.advanceTimeBy(15_000)
+        scope.runCurrent()
+        chooser.resumeWaiting()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertEquals(listOf(file), fetched)
+        assertEquals(1_000_000L, File(models, "$file.part").length())
+        assertEquals("small", saved().phoneModel.variant)
+        assertEquals(0, applied)
+    }
+
+    @Test
+    fun `a Hebrew-only model stops waiting for Wi-Fi as soon as English is selected`() {
+        hebrewOnSmall()
+        network = NetworkConditions.cellular
+        val file = PhoneModelCatalog.OZEN_HEBREW_FILE
+        chooser.choose(file, byHand = true)
+        assertEquals(PhoneModelSwitch.WaitingForWiFi(file), chooser.switching.value)
+        speak(UILanguage.English)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertTrue(fetched.isEmpty())
+    }
+
+    @Test
+    fun `a Hebrew-only download that breaks after English is selected never enters the retry wait`() {
+        hebrewOnSmall()
+        val file = PhoneModelCatalog.OZEN_HEBREW_FILE
+        cutAt = 1_000_000
+        whenReceived = {
+            speak(UILanguage.English)
+            throw IOException("connection reset")
+        }
+        chooser.choose(file, byHand = true)
+        scope.runCurrent()
+        assertEquals(listOf(file), fetched)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertEquals("small", saved().phoneModel.variant)
+        assertEquals(0, applied)
+    }
+
+    @Test
+    fun `an offered model picked by hand still retries after a language change`() {
+        hebrewOnSmall()
+        val file = "ggml-base-q5_1.bin"
+        breaksLeft = 1
+        chooser.choose(file, byHand = true)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Retrying(file, 15), chooser.switching.value)
+        speak(UILanguage.Arabic)
+        assertEquals(PhoneModelSwitch.Retrying(file, 15), chooser.switching.value)
+        scope.advanceTimeBy(15_000)
+        scope.runCurrent()
+        assertEquals(listOf(0L, 1_000_000L), starts)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertEquals(file, saved().phoneModel.file)
+        assertEquals(1, applied)
+    }
+
+    @Test
+    fun `a failed download for the old language cannot keep offering a dead retry`() {
+        hebrewOnSmall()
+        val file = PhoneModelCatalog.OZEN_HEBREW_FILE
+        corrupt = true
+        chooser.choose(file, byHand = true)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Failed(file), chooser.switching.value)
+        speak(UILanguage.English)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        chooser.retryDownload(file)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        assertEquals(listOf(file), fetched)
+        assertEquals("small", saved().phoneModel.variant)
+        assertEquals(0, applied)
     }
 
     private fun runOutTheWaits() {
@@ -1316,6 +1414,29 @@ class PhoneModelChooserTest {
     }
 
     @Test
+    fun `a Hebrew-only model that arrives after the language changed leaves the model in use`() {
+        have("ggml-small-q5_1.bin")
+        settings.change {
+            it.spokenLanguage = UILanguage.Hebrew
+            it.phoneModelFile = "ggml-small-q5_1.bin"
+            it.whisperModelVariant = "small"
+            it.handPickedModelFile = it.phoneModelFile
+        }
+        whenReceived = { if (settings.current.value.spokenLanguage == UILanguage.Hebrew) speak(UILanguage.English) }
+        chooser.choose("ggml-ozen-a3-q5_0.bin", byHand = true)
+        scope.runCurrent()
+        assertEquals(listOf("ggml-ozen-a3-q5_0.bin"), fetched)
+        assertEquals(PhoneModelSwitch.Idle, chooser.switching.value)
+        val restored = saved()
+        assertEquals(UILanguage.English, restored.spokenLanguage)
+        assertEquals("ggml-small-q5_1.bin", restored.phoneModel.file)
+        assertEquals("ggml-small-q5_1.bin", restored.handPickedModelFile)
+        assertEquals("small", restored.whisperModelVariant)
+        assertEquals(0, applied)
+        assertTrue("ggml-ozen-a3-q5_0.bin" in chooser.installed.value)
+    }
+
+    @Test
     fun `a model picked by hand and still on its way stays picked when the language changes`() {
         slowEnglishPhoneMovingToBase(byHand = true)
         speak(UILanguage.Arabic)
@@ -1346,7 +1467,7 @@ class PhoneModelChooserTest {
         assertEquals("base", saved().phoneModel.variant)
     }
 
-    private fun afterRestart(): Pair<SettingsHolder, PhoneModelChooser> {
+    private fun afterRestart(owner: CoroutineScope = scope): Pair<SettingsHolder, PhoneModelChooser> {
         settings.waitForWrites()
         val reopened = SettingsHolder(SettingsStore(File(folder, "ozen-settings.json")))
         return reopened to PhoneModelChooser(
@@ -1355,13 +1476,423 @@ class PhoneModelChooserTest {
             fetcher = { fetcher },
             network = { network },
             freeSpace = { free },
-            scope = scope,
+            scope = owner,
             measure = { measured },
             applied = { applied += 1 },
             totalMemory = { memory },
             io = StandardTestDispatcher(scope.testScheduler),
             device = "Pixel 7",
         )
+    }
+
+    private fun waitForPickedModel() {
+        settings.change { it.hasCompletedOnboarding = true }
+        have(PhoneModelCatalog.OZEN_HEBREW_FILE)
+        network = NetworkConditions.cellular
+        chooser.choose("ggml-base-q5_1.bin", byHand = true)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-base-q5_1.bin"), chooser.switching.value)
+    }
+
+    @Test
+    fun `a hand pick survives a restart and waits for a known unmetered connection before switching`() {
+        waitForPickedModel()
+        network = null
+        val (reopened, restarted) = afterRestart()
+        scope.runCurrent()
+        val file = "ggml-base-q5_1.bin"
+        for (connection in listOf(null, NetworkConditions.cellular, NetworkConditions.offline, NetworkConditions(true, isConstrained = true))) {
+            network = connection
+            restarted.resumeWaiting()
+            scope.runCurrent()
+            assertEquals(PhoneModelSwitch.WaitingForWiFi(file), restarted.switching.value)
+            assertTrue(fetched.isEmpty())
+            assertEquals(PhoneModelCatalog.OZEN_HEBREW_FILE, reopened.current.value.phoneModel.file)
+        }
+        whenHashing = { assertEquals(PhoneModelCatalog.OZEN_HEBREW_FILE, reopened.current.value.phoneModel.file) }
+        network = NetworkConditions.wifi
+        restarted.resumeWaiting()
+        restarted.resumeWaiting()
+        scope.runCurrent()
+        assertTrue(reopened.waitForWrites())
+        assertEquals(listOf(file), fetched)
+        assertEquals(file, reopened.current.value.handPickedModelFile)
+        assertEquals(file, reopened.current.value.phoneModel.file)
+        assertEquals(PhoneModelSwitch.Idle, restarted.switching.value)
+        assertEquals(1, applied)
+    }
+
+    @Test
+    fun `reset settings cannot revive an old wait even when the default model is still installed`() {
+        waitForPickedModel()
+        val (_, eligible) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-base-q5_1.bin"), eligible.switching.value)
+        settings.change { it.hasCompletedOnboarding = false }
+        network = NetworkConditions.wifi
+        val (reset, restarted) = afterRestart()
+        scope.runCurrent()
+        assertFalse(reset.current.value.hasCompletedOnboarding)
+        assertEquals(PhoneModelSwitch.Idle, restarted.switching.value)
+        settings.change { it.hasCompletedOnboarding = true }
+        val (_, again) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, again.switching.value)
+        assertTrue(fetched.isEmpty())
+        assertEquals(0, applied)
+    }
+
+    @Test
+    fun `a partial file without a confirmed picker choice never starts a download`() {
+        settings.change { it.hasCompletedOnboarding = true }
+        have(PhoneModelCatalog.OZEN_HEBREW_FILE)
+        have("ggml-base-q5_1.bin.part")
+        val (_, restarted) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, restarted.switching.value)
+        assertTrue(fetched.isEmpty())
+    }
+
+    @Test
+    fun `a restored Wi-Fi wait cannot use an earlier mobile data permission`() {
+        waitForPickedModel()
+        settings.change { it.allowCellularModelDownload = true }
+        val (reopened, restarted) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-base-q5_1.bin"), restarted.switching.value)
+        reopened.change { it.allowCellularModelDownload = false }
+        restarted.resumeWaiting()
+        scope.runCurrent()
+        assertTrue(fetched.isEmpty())
+        assertNull(reopened.current.value.phoneModelFile)
+    }
+
+    @Test
+    fun `a restored pick still needs Wi-Fi for connection retries after the last timer`() {
+        waitForPickedModel()
+        settings.change { it.allowCellularModelDownload = true }
+        breaksLeft = -1
+        network = NetworkConditions.wifi
+        val (reopened, restarted) = afterRestart()
+        scope.runCurrent()
+        runOutTheWaits()
+        val file = "ggml-base-q5_1.bin"
+        assertEquals(PhoneModelSwitch.Failed(file), restarted.switching.value)
+        assertEquals(7, fetched.size)
+        breaksLeft = 0
+        for (connection in listOf(NetworkConditions.cellular, null)) {
+            network = connection
+            restarted.resumeWaiting()
+            scope.runCurrent()
+            assertEquals(7, fetched.size)
+            assertNull(reopened.current.value.phoneModelFile)
+        }
+        network = NetworkConditions.wifi
+        restarted.resumeWaiting()
+        scope.runCurrent()
+        assertTrue(reopened.waitForWrites())
+        assertEquals(8, fetched.size)
+        assertEquals(file, reopened.current.value.phoneModel.file)
+    }
+
+    @Test
+    fun `closing the caption session immediately after Stop cannot revive the pick`() {
+        waitForPickedModel()
+        val session = CoroutineScope(StandardTestDispatcher(scope.testScheduler))
+        val (_, restarted) = afterRestart(session)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-base-q5_1.bin"), restarted.switching.value)
+        restarted.cancelDownload()
+        session.cancel()
+        network = NetworkConditions.wifi
+        val (_, again) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, again.switching.value)
+        assertTrue(fetched.isEmpty())
+        assertEquals(0, applied)
+    }
+
+    @Test
+    fun `a hand pick resumes on the Wi-Fi already reported before the chooser reopened`() {
+        waitForPickedModel()
+        network = NetworkConditions.wifi
+        val (reopened, _) = afterRestart()
+        scope.runCurrent()
+        assertTrue(reopened.waitForWrites())
+        assertEquals(listOf("ggml-base-q5_1.bin"), fetched)
+        assertEquals("ggml-base-q5_1.bin", reopened.current.value.phoneModel.file)
+    }
+
+    @Test
+    fun `a restored pick checks the connection again before fetching the first byte`() {
+        waitForPickedModel()
+        val (reopened, restarted) = afterRestart()
+        scope.runCurrent()
+        network = NetworkConditions.wifi
+        restarted.resumeWaiting()
+        network = NetworkConditions.cellular
+        scope.runCurrent()
+        assertTrue(fetched.isEmpty())
+        assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-base-q5_1.bin"), restarted.switching.value)
+        assertNull(reopened.current.value.phoneModelFile)
+    }
+
+    @Test
+    fun `Stop on reopening retires the waiting pick before the next process`() {
+        waitForPickedModel()
+        network = NetworkConditions.wifi
+        val (_, restarted) = afterRestart()
+        restarted.cancelDownload()
+        scope.runCurrent()
+        val (_, again) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, again.switching.value)
+        assertTrue(fetched.isEmpty())
+        assertEquals(0, applied)
+    }
+
+    @Test
+    fun `a deleted partial model is not recreated after a restart`() {
+        val part = File(models, "ggml-base-q5_1.bin.part")
+        part.writeBytes(ByteArray(4))
+        waitForPickedModel()
+        assertTrue(part.delete())
+        network = NetworkConditions.wifi
+        val (_, restarted) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, restarted.switching.value)
+        assertTrue(fetched.isEmpty())
+    }
+
+    private fun waitOnStalePart(): File {
+        val part = File(models, "ggml-base-q5_1.bin.part")
+        part.writeBytes(ByteArray(4))
+        waitForPickedModel()
+        assertTrue(part.setLastModified(System.currentTimeMillis() - 8L * 24 * 60 * 60 * 1000))
+        return part
+    }
+
+    @Test
+    fun `a restored pick whose stale partial is cleared downloads again from the start`() {
+        val part = waitOnStalePart()
+        network = NetworkConditions.wifi
+        val (reopened, _) = afterRestart()
+        scope.runCurrent()
+        assertFalse(part.exists())
+        assertTrue(reopened.waitForWrites())
+        assertEquals(listOf(0L), starts)
+        assertEquals("ggml-base-q5_1.bin", reopened.current.value.phoneModel.file)
+    }
+
+    @Test
+    fun `clearing a stale partial on mobile data keeps the pick waiting for Wi-Fi through another restart`() {
+        val part = waitOnStalePart()
+        settings.change { it.allowCellularModelDownload = true }
+        val (_, restarted) = afterRestart()
+        scope.runCurrent()
+        restarted.refreshInstalled()
+        restarted.resumeWaiting()
+        scope.runCurrent()
+        assertFalse(part.exists())
+        val (_, again) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-base-q5_1.bin"), again.switching.value)
+        assertTrue(fetched.isEmpty())
+        network = NetworkConditions.wifi
+        again.resumeWaiting()
+        scope.runCurrent()
+        assertEquals(listOf(0L), starts)
+    }
+
+    @Test
+    fun `a look at the files before the saved pick is read leaves its stale partial for the pick`() {
+        val part = waitOnStalePart()
+        network = NetworkConditions.wifi
+        val (_, restarted) = afterRestart()
+        restarted.refreshInstalled()
+        assertTrue(part.exists())
+        scope.runCurrent()
+        assertFalse(part.exists())
+        assertEquals(listOf(0L), starts)
+    }
+
+    private fun restoredPickThatGaveUp(): Pair<SettingsHolder, PhoneModelChooser> {
+        File(models, "ggml-base-q5_1.bin.part").writeBytes(ByteArray(4))
+        waitForPickedModel()
+        breaksLeft = -1
+        network = NetworkConditions.wifi
+        val reopened = afterRestart()
+        scope.runCurrent()
+        runOutTheWaits()
+        assertEquals(PhoneModelSwitch.Failed("ggml-base-q5_1.bin"), reopened.second.switching.value)
+        assertEquals(7, fetched.size)
+        breaksLeft = 0
+        network = NetworkConditions.cellular
+        return reopened
+    }
+
+    @Test
+    fun `trying again by hand after a restored pick gave up uses mobile data when it is allowed`() {
+        val (reopened, restarted) = restoredPickThatGaveUp()
+        reopened.change { it.allowCellularModelDownload = true }
+        restarted.resumeWaiting()
+        scope.runCurrent()
+        assertEquals(7, fetched.size)
+        restarted.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertTrue(reopened.waitForWrites())
+        assertEquals(8, fetched.size)
+        assertEquals("ggml-base-q5_1.bin", reopened.current.value.phoneModel.file)
+    }
+
+    @Test
+    fun `trying again by hand after a restored pick gave up waits for Wi-Fi when mobile data is off`() {
+        val (reopened, restarted) = restoredPickThatGaveUp()
+        reopened.change { it.allowCellularModelDownload = false }
+        restarted.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-base-q5_1.bin"), restarted.switching.value)
+        assertEquals(7, fetched.size)
+    }
+
+    @Test
+    fun `trying again after the partial of a restored pick was cleared does not fetch it`() {
+        val (reopened, restarted) = restoredPickThatGaveUp()
+        reopened.change { it.allowCellularModelDownload = true }
+        scope.launch { restarted.delete("ggml-base-q5_1.bin") }
+        scope.runCurrent()
+        restarted.retryDownload("ggml-base-q5_1.bin")
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, restarted.switching.value)
+        assertEquals(7, fetched.size)
+    }
+
+    @Test
+    fun `deleting a restored partial download also forgets the pick on disk`() {
+        waitForPickedModel()
+        val file = "ggml-base-q5_1.bin"
+        File(models, "$file.part").writeBytes(ByteArray(4))
+        val (_, restarted) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi(file), restarted.switching.value)
+        scope.launch { assertEquals(PhoneModelDeletion.Result.Freed(4), restarted.delete(file)) }
+        scope.runCurrent()
+        network = NetworkConditions.wifi
+        val (_, again) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, again.switching.value)
+        assertTrue(fetched.isEmpty())
+    }
+
+    @Test
+    fun `only the last hand pick survives and a missing old model never selects the unchecked pick`() {
+        waitForPickedModel()
+        chooser.choose("ggml-small-q5_1.bin", byHand = true)
+        scope.runCurrent()
+        val (reopened, restarted) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-small-q5_1.bin"), restarted.switching.value)
+        File(models, PhoneModelCatalog.OZEN_HEBREW_FILE).delete()
+        network = NetworkConditions.wifi
+        restarted.resumeWaiting()
+        scope.runCurrent()
+        assertTrue(fetched.isEmpty())
+        assertEquals(PhoneModelSwitch.Idle, restarted.switching.value)
+        assertEquals(PhoneModelCatalog.OZEN_HEBREW_FILE, reopened.current.value.phoneModel.file)
+        assertEquals(0, applied)
+    }
+
+    private fun waitForMultilingualModel(byHand: Boolean = true): String {
+        hebrewOnSmall()
+        settings.change { it.hasCompletedOnboarding = true }
+        network = NetworkConditions.cellular
+        val file = "ggml-base-q5_1.bin"
+        chooser.choose(file, byHand)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi(file), chooser.switching.value)
+        return file
+    }
+
+    private fun chooseEnglish(holder: SettingsHolder, models: PhoneModelChooser) {
+        EngineSettings(
+            holder,
+            CloudKeyStore(File(folder, "cloud-keys"), ReversingCipher()),
+            HomeServerCodeStore(File(folder, "home-server-code"), ReversingCipher(), holder),
+            checkHomeComputer = { error("No server needed") },
+            scope = scope,
+            followLanguage = models::followLanguage,
+        ) {}.chooseSpokenLanguage(UILanguage.English)
+    }
+
+    @Test
+    fun `changing language keeps a manual Wi-Fi wait through a restart`() {
+        val file = waitForMultilingualModel()
+        chooseEnglish(settings, chooser)
+        scope.runCurrent()
+        val (reopened, restarted) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi(file), restarted.switching.value)
+        assertTrue(fetched.isEmpty())
+        assertEquals("small", reopened.current.value.phoneModel.variant)
+        network = NetworkConditions.wifi
+        restarted.resumeWaiting()
+        scope.runCurrent()
+        assertTrue(reopened.waitForWrites())
+        assertEquals(listOf(file), fetched)
+        assertEquals(file, reopened.current.value.handPickedModelFile)
+        assertEquals(UILanguage.English, reopened.current.value.spokenLanguage)
+    }
+
+    @Test
+    fun `changing language after restoring a manual Wi-Fi wait still switches once checked`() {
+        val file = waitForMultilingualModel()
+        val (reopened, restarted) = afterRestart()
+        scope.runCurrent()
+        chooseEnglish(reopened, restarted)
+        assertEquals(PhoneModelSwitch.WaitingForWiFi(file), restarted.switching.value)
+        assertTrue(fetched.isEmpty())
+        network = NetworkConditions.wifi
+        restarted.resumeWaiting()
+        scope.runCurrent()
+        assertTrue(reopened.waitForWrites())
+        assertEquals(listOf(file), fetched)
+        assertEquals(file, reopened.current.value.phoneModel.file)
+        assertEquals(file, reopened.current.value.handPickedModelFile)
+        assertEquals(1, applied)
+    }
+
+    @Test
+    fun `changing language cannot promote an automatic wait to a manual pick on reopening`() {
+        waitForMultilingualModel(byHand = false)
+        chooseEnglish(settings, chooser)
+        scope.runCurrent()
+        network = NetworkConditions.wifi
+        val (reopened, restarted) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.Idle, restarted.switching.value)
+        assertTrue(fetched.isEmpty())
+        assertNull(reopened.current.value.handPickedModelFile)
+    }
+
+    @Test
+    fun `an ineligible hand pick is forgotten if the language changed before reopening`() {
+        val file = "ggml-small-q5_1.bin"
+        have(file)
+        settings.change {
+            it.hasCompletedOnboarding = true
+            it.phoneModelFile = file
+        }
+        network = NetworkConditions.cellular
+        chooser.choose(PhoneModelCatalog.OZEN_HEBREW_FILE, byHand = true)
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi(PhoneModelCatalog.OZEN_HEBREW_FILE), chooser.switching.value)
+        settings.change { it.spokenLanguage = UILanguage.English }
+        network = NetworkConditions.wifi
+        val (reopened, restarted) = afterRestart()
+        scope.runCurrent()
+        assertTrue(fetched.isEmpty())
+        assertEquals(PhoneModelSwitch.Idle, restarted.switching.value)
+        assertEquals(file, reopened.current.value.phoneModel.file)
     }
 
     private fun modelAfterRestartInArabic(): String {

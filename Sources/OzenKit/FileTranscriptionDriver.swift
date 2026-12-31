@@ -158,7 +158,7 @@ public struct FileTranscriptionDriver: Sendable {
         if let stop = await finishTail(&state, report) { return stop }
         if TranscriptionProgress.endsEarly(heardSeconds: seconds(state.received), totalSeconds: durationSeconds) { endMissing = true }
         report(progress(state, done: endMissing ? nil : max(seconds(state.received), durationSeconds ?? 0)))
-        if state.lines.isEmpty { return .failed(.noSpeech) }
+        if state.lines.isEmpty { return .failed(endMissing ? .couldNotRead : .noSpeech) }
         return .finished(lines: await finalLines(state), endMissing: endMissing)
     }
 

@@ -15,6 +15,7 @@ targets:
     sources:
       - path: App/Ozen
       - path: App/Shared
+      - path: Tests/OzenKitTests/LongLecture.swift
     dependencies:
       - package: OzenKit
         product: OzenKit
@@ -70,8 +71,10 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         CFBundleDevelopmentRegion: he
         CFBundleDisplayName: "Ozen"
-        # The home screen shows the English name; Siri still answers to the
-        # Hebrew one ("start captions in Ozen", said in Hebrew).
+        # The home screen shows this name, or the Hebrew one on a phone set
+        # to Hebrew (InfoPlist.xcstrings); Siri answers to the Hebrew name
+        # whatever the phone's language ("start captions in Ozen", said in
+        # Hebrew).
         INAlternativeAppNames:
           - INAlternativeAppName: "אוזן"
             INAlternativeAppNamePronunciationHint: "Ozen"
@@ -94,7 +97,7 @@ targets:
         SWIFT_APPROACHABLE_CONCURRENCY: YES
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        MARKETING_VERSION: "0.4.0"
+        MARKETING_VERSION: "0.4.2"
         CURRENT_PROJECT_VERSION: "2"
         # Empty except in testflight.yml, which names the App Store
         # profile for each target; one command-line setting can't.
@@ -128,7 +131,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.arbelonson.ozen.Ozen.Captions
         # Shared code that only makes sense in the app checks this.
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) OZEN_WIDGET_EXTENSION"
-        MARKETING_VERSION: "0.4.0"
+        MARKETING_VERSION: "0.4.2"
         CURRENT_PROJECT_VERSION: "2"
         PROVISIONING_PROFILE_SPECIFIER: "$(OZEN_WIDGET_PROFILE)"
         SKIP_INSTALL: YES
@@ -145,6 +148,9 @@ targets:
     # them on macOS (AVAudioSession, Accelerate specifics, etc.).
     sources:
       - path: App/OzenTests
+      - path: scripts/model-release/clips/00.wav
+      - path: scripts/model-release/clips/01.wav
+      - path: scripts/model-release/clips/02.wav
       - path: Tests/OzenKitTests
       - path: Tests/OzenPlatformTests
     dependencies:
@@ -170,6 +176,7 @@ targets:
     # it runs from `.github/workflows/ui-screenshots.yml`, by hand.
     sources:
       - path: App/OzenUITests
+      - path: Tests/Fixtures/logic/long-lecture.json
     dependencies:
       - target: Ozen
     settings:

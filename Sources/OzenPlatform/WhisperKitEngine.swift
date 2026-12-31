@@ -70,6 +70,10 @@ public actor WhisperKitEngine: TranscriptionEngine {
 
     public nonisolated var reportsDecodeProgress: Bool { true }
     public nonisolated var reportsSpeechPositions: Bool { true }
+    public nonisolated var intakeSamples: Int? { yieldedFinals.intake.samples }
+    public nonisolated var hasUndecodedSpeech: Bool { yieldedFinals.intake.isWaiting }
+    private nonisolated let yieldedFinals = YieldedFinals()
+    public nonisolated var finalsYielded: Int { yieldedFinals.count }
 
     public func setDecodeProgress(_ report: (@Sendable (_ position: Int, _ tokens: Int) -> Void)?) async {
         decodeProgress = report
@@ -144,7 +148,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
     }
 
     public func cancelDownload() async {
-        await store.cancelDownload(variant: modelVariant)
+        await store.withdrawDownload(variant: modelVariant, owner: ObjectIdentifier(self))
     }
 
     public func setVocabulary(_ terms: [String]) async {
@@ -193,11 +197,17 @@ public actor WhisperKitEngine: TranscriptionEngine {
 
         let variant = modelVariant
         let allowCellular = cellularDownloadAllowed
+        // Taken with the permission: a repair download starts after a load,
+        // and a switch-off in between must still count against it.
+        let mark = store.cellularPolicy.mark
+        let owner = ObjectIdentifier(self)
         let downloadAndReport: @Sendable () async throws -> URL = { [store] in
             progress(EnginePreparationProgress(stage: .downloadingModel, fraction: 0, detail: variant))
             return try await store.download(
                 variant: variant,
                 allowCellular: allowCellular,
+                since: mark,
+                owner: owner,
                 checking: { progress(EnginePreparationProgress(stage: .checkingModel, detail: variant)) }
             ) { fraction in
                 progress(EnginePreparationProgress(stage: .downloadingModel, fraction: fraction, detail: variant))
@@ -211,12 +221,13 @@ public actor WhisperKitEngine: TranscriptionEngine {
         } else {
             do {
                 folder = try await downloadAndReport()
+                try Task.checkCancellation()
                 fetchedThisTime = true
             } catch {
                 if StorageSpaceGate.isOutOfSpace(error) {
                     return Self.outOfSpace(variant: modelVariant, error: error)
                 }
-                return .unavailable(.modelDownloadFailed, "\(modelVariant): \(error)")
+                return .unavailable(EngineUnavailability(kind: .modelDownloadFailed, detail: "\(modelVariant): \(error)", connectionLost: ConnectionCutOff.isCutOff(error)))
             }
         }
 
@@ -256,12 +267,14 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     // asked for whatever is missing and tried once more.
                     guard let plan = LoadFailurePlan.after(loadFailureOf: store.state(of: variant), fetchedThisTime: fetchedThisTime) else { throw error }
                     if plan.checksFiles {
-                        removedDamaged = await store.removeIfDamaged(variant: variant, allowCellular: allowCellular)
+                        let stillAllowed = allowCellular && !store.cellularPolicy.isRevoked(since: mark)
+                        removedDamaged = await store.removeIfDamaged(variant: variant, allowCellular: stillAllowed)
                     }
                     guard removedDamaged || plan.refetchesWhenIntact else { throw error }
                     loadingMarker.settle(loadingNote)
                     do {
                         folder = try await downloadAndReport()
+                        try Task.checkCancellation()
                     } catch let downloadError {
                         if StorageSpaceGate.isOutOfSpace(downloadError) {
                             return Self.outOfSpace(variant: variant, error: downloadError)
@@ -269,7 +282,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                         return .unavailable(EngineUnavailability(
                             kind: .modelDownloadFailed,
                             detail: "\(variant): load failed (\(error)); repair download failed: \(downloadError)",
-                            modelWasRemoved: removedDamaged
+                            modelWasRemoved: removedDamaged,
+                            connectionLost: ConnectionCutOff.isCutOff(downloadError)
                         ))
                     }
                     progress(EnginePreparationProgress(stage: .loadingModel, detail: variant, isFirstTime: firstTime))
@@ -306,8 +320,12 @@ public actor WhisperKitEngine: TranscriptionEngine {
             // The tokenizer is fetched from the internet on the very first
             // load. Offline at that moment is a connection problem, and
             // saying "model broken" would send the user the wrong way.
-            if !store.hasCachedTokenizer() {
-                return .unavailable(.modelDownloadFailed, "\(modelVariant): first load needs the internet once to fetch the tokenizer: \(error)")
+            if !store.hasCachedTokenizer(for: modelVariant) {
+                return .unavailable(EngineUnavailability(
+                    kind: .modelDownloadFailed,
+                    detail: "\(modelVariant): first load needs the internet once to fetch the tokenizer: \(error)",
+                    connectionLost: ConnectionCutOff.isCutOff(error)
+                ))
             }
             return .unavailable(.modelLoadFailed, "\(modelVariant): \(error)")
         }
@@ -385,11 +403,12 @@ public actor WhisperKitEngine: TranscriptionEngine {
         languageCode: String,
         audio: AsyncStream<[Float]>
     ) -> AsyncThrowingStream<TranscriptToken, Error> {
-        AsyncThrowingStream { continuation in
+        let finals = yieldedFinals.begin()
+        return AsyncThrowingStream { continuation in
             let task = Task {
                 await self.beginStreaming()
                 do {
-                    try await self.runStreaming(languageCode: languageCode, audio: audio, continuation: continuation)
+                    try await self.runStreaming(languageCode: languageCode, audio: audio, continuation: continuation, finals: finals)
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish()
@@ -461,7 +480,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
     private func runStreaming(
         languageCode: String,
         audio: AsyncStream<[Float]>,
-        continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
+        continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation,
+        finals: YieldedFinals.Stream
     ) async throws {
         guard var pipe else { throw EngineError.notPrepared }
 
@@ -472,6 +492,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
         // (see `VoiceEvidence`).
         let silero = SileroVoiceScorer()
         let intake = SpeechIntake(
+            progress: finals.intake,
             detector: .forWhisperLines(),
             pauseSamples: pauseSamples,
             voiceScorer: silero.map { scorer in scorer.score },
@@ -484,7 +505,10 @@ public actor WhisperKitEngine: TranscriptionEngine {
             }
             intake.markFinished()
         }
-        defer { intakeTask.cancel() }
+        defer {
+            intakeTask.cancel()
+            finals.intake.finish()
+        }
 
         // Reports how far the decoding has got in the audio this stream was
         // given, for the replay grace (`reportsDecodeProgress`). `gone` is
@@ -718,7 +742,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     avgLogprob: Self.averageLogprob(of: $0, specialTokenBegin: specialTokenBegin) ?? $0.avgLogprob,
                     compressionRatio: $0.compressionRatio,
                     uncertainWords: Self.uncertainWords(in: $0, tokenizer: wordTokenizer),
-                    temperature: $0.temperature
+                    temperature: $0.temperature,
+                    scoredOverTokens: true
                 )
             }
             // A live pass that used all its room was looping on one sound
@@ -741,6 +766,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             // content that never reaches the screen.
             let acceptedSegments = pass.segments
             let text = pass.text
+            if isFinal { DroppedLines.shared.add(pass.dropped) }
             let confidence = CaptionConfidence.whisperConfidence(of: acceptedSegments)
             if InferencePlacementPlan.countsTowardModelFit(loadedPlacement) {
                 tally.recordSegments(seen: summaries.count, accepted: acceptedSegments.count)
@@ -757,6 +783,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             let shown = text.isEmpty ? lastShownText : text
             let shownConfidence = text.isEmpty ? lastShownConfidence : confidence
             if !shown.isEmpty {
+                if isFinal { finals.add() }
                 continuation.yield(TranscriptToken(
                     utteranceID: utteranceID,
                     text: shown,

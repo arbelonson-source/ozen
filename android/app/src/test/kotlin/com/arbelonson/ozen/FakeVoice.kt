@@ -7,6 +7,7 @@ internal class FakeVoice : SpeechSynthesizing {
     override var isBusy = false
     override var hasHebrewVoice = true
     override var onSpeakingChanged: ((Boolean) -> Unit)? = null
+    override var onNotSpoken: (() -> Unit)? = null
     var refuses = false
     val said = mutableListOf<String>()
     val rates = mutableListOf<Float>()
@@ -26,6 +27,11 @@ internal class FakeVoice : SpeechSynthesizing {
     }
 
     override fun stop() = finish()
+
+    fun engineFailed() {
+        finish()
+        onNotSpoken?.invoke()
+    }
 
     fun finish() {
         isBusy = false

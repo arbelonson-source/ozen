@@ -1,5 +1,7 @@
 package com.arbelonson.ozen.whisper
 
+import com.arbelonson.ozen.core.CellularDownloadStopped
+import com.arbelonson.ozen.core.ConnectionCutOff
 import com.arbelonson.ozen.core.EnginePreparationProgress
 import com.arbelonson.ozen.core.EngineUnavailability
 import com.arbelonson.ozen.core.ModelDownloadGate
@@ -40,14 +42,23 @@ class ModelFileLoader(
     private val leastMemoryBytes: Long? = null,
     /** The phone's total memory, or null when unknown. */
     private val totalMemory: () -> Long? = { null },
+    private val backupAllowed: (String) -> Boolean = { true },
     private val open: (path: String, libraryDir: String) -> WhisperModel? = { path, libraryDir -> WhisperModel.load(path, libraryDir) },
 ) : WhisperModelLoader {
     override suspend fun pendingDownloadMegabytes(): Int? =
         if (file.isFile) null else download?.let { withContext(Dispatchers.IO) { it.pendingMegabytes() } }
 
-    override suspend fun hasModelOnPhone(): Boolean = file.isFile
+    override suspend fun hasModelOnPhone(): Boolean = backupAllowed(file.name) && file.isFile
 
     @Volatile private var downloading: AtomicBoolean? = null
+
+    // Told by the engine at every change of the setting, so a download that is
+    // running reads the answer as it is now, not as it was when it began.
+    @Volatile private var cellularNow: Boolean? = null
+
+    override fun setCellularDownloadAllowed(allowed: Boolean) {
+        cellularNow = allowed
+    }
 
     override suspend fun cancelDownload() {
         downloading?.set(true)
@@ -61,7 +72,7 @@ class ModelFileLoader(
         refuseWithoutMemory()
         val existed = file.isFile
         if (!existed) {
-            fetch(download ?: throw EngineUnavailability(EngineUnavailability.Kind.ModelNotOnDevice, "${file.name} is not on this phone"), cellularDownloadAllowed, progress)
+            fetch(download ?: throw EngineUnavailability(EngineUnavailability.Kind.ModelNotOnDevice, "${file.name} is not on this phone"), { cellularNow ?: cellularDownloadAllowed }, progress)
         }
         progress(EnginePreparationProgress(EnginePreparationProgress.Stage.LoadingModel, detail = variant ?: file.name))
         var opened: WhisperModel? = null
@@ -116,7 +127,7 @@ class ModelFileLoader(
         }
     }
 
-    private suspend fun fetch(download: PhoneModelDownloader, cellularAllowed: Boolean, progress: (EnginePreparationProgress) -> Unit) {
+    private suspend fun fetch(download: PhoneModelDownloader, cellularAllowed: () -> Boolean, progress: (EnginePreparationProgress) -> Unit) {
         val stopped = AtomicBoolean(false)
         downloading = stopped
         // The listening service keeps the app up, but with the screen off the
@@ -136,7 +147,7 @@ class ModelFileLoader(
                 try {
                     // Room is asked for only when the download can start: asking
                     // clears other apps' caches.
-                    if (ModelDownloadGate.decide(network(), cellularAllowed) == ModelDownloadGate.Decision.Proceed) {
+                    if (ModelDownloadGate.decide(network(), cellularAllowed()) == ModelDownloadGate.Decision.Proceed) {
                         download.pendingMegabytes()?.let { makeRoom(StorageSpaceGate.requiredMegabytes(it) * StorageSpaceGate.BYTES_PER_MEGABYTE) }
                     }
                     var shown = -1.0
@@ -147,8 +158,8 @@ class ModelFileLoader(
                     }) { fraction ->
                         job.ensureActive()
                         if (stopped.get()) throw IOException("stopped: another model was chosen")
-                        if (ModelDownloadGate.decide(network(), cellularAllowed) == ModelDownloadGate.Decision.WaitForWiFi) {
-                            throw IOException("Wi-Fi went, and downloads on cellular data are off")
+                        if (ModelDownloadGate.decide(network(), cellularAllowed()) == ModelDownloadGate.Decision.WaitForWiFi) {
+                            throw CellularDownloadStopped()
                         }
                         if (fraction - shown >= 0.001 || (fraction == 1.0 && shown < 1.0)) {
                             shown = fraction
@@ -162,7 +173,9 @@ class ModelFileLoader(
         } catch (stopped: CancellationException) {
             throw stopped
         } catch (error: Exception) {
-            if (!StorageSpaceGate.isOutOfSpace(error)) throw EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "${file.name}: $error")
+            if (!StorageSpaceGate.isOutOfSpace(error)) {
+                throw EngineUnavailability(EngineUnavailability.Kind.ModelDownloadFailed, "${file.name}: $error", connectionLost = ConnectionCutOff.isCutOff(error))
+            }
             val left = download.pendingMegabytes()
             val missing = left?.let { StorageSpaceGate.shortfallMegabytes(it, freeBytes()) }
             throw EngineUnavailability(EngineUnavailability.Kind.NotEnoughStorage, "${file.name}: disk full: $error", left, missing)

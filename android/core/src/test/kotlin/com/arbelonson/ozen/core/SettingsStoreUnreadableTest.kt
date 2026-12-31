@@ -53,6 +53,33 @@ class SettingsStoreUnreadableTest {
     }
 
     @Test
+    fun `a blocked recovery preserves the damaged settings and retries on save`() {
+        val original = "{ not settings".toByteArray()
+        file.writeBytes(original)
+        val store = SettingsStore(file)
+        assertTrue(store.damagedCopy.mkdir())
+        val sentinel = File(store.damagedCopy, "sentinel").apply { writeText("keep") }
+
+        val session = store.load().copy()
+        assertTrue(store.isUnreadable)
+        assertContentEquals(original, file.readBytes())
+        assertEquals("keep", sentinel.readText())
+
+        session.speechRate = 0.5f
+        assertFailsWith<SettingsFileUnreadableException> { store.save(session) }
+        assertFailsWith<SettingsFileUnreadableException> { store.saveTakingUp(session) }
+        assertTrue(store.isUnreadable)
+        assertContentEquals(original, file.readBytes())
+        assertEquals("keep", sentinel.readText())
+
+        assertTrue(store.damagedCopy.deleteRecursively())
+        store.save(session)
+        assertFalse(store.isUnreadable)
+        assertContentEquals(original, store.damagedCopy.readBytes())
+        assertEquals(0.5f, SettingsStore(file).load().speechRate)
+    }
+
+    @Test
     fun `changes made while the file couldn't be read join it once it can, and the saved voices, names and fixes stay`() {
         SettingsStore(file).save(personal())
         lock()
@@ -177,6 +204,82 @@ class SettingsStoreUnreadableTest {
         unlock()
         store.load()
         assertFalse(store.isUnreadable)
+    }
+
+    @Test
+    fun `Only moving damaged settings aside raises a reset notice`() {
+        val store = SettingsStore(file)
+        store.load()
+        assertFalse(store.wasReset)
+        store.save(personal())
+        store.load()
+        assertFalse(store.wasReset)
+        lock()
+        store.load()
+        assertFalse(store.wasReset)
+        unlock()
+
+        file.writeText("{ not settings")
+        store.load()
+        assertTrue(store.wasReset)
+        store.save(personal())
+        store.load()
+        assertTrue(store.wasReset)
+
+        val later = SettingsStore(file)
+        later.load()
+        assertTrue(later.damagedCopy.exists())
+        assertFalse(later.wasReset)
+
+        assertTrue(later.damagedCopy.delete())
+        assertTrue(later.damagedCopy.mkdir())
+        File(later.damagedCopy, "sentinel").writeText("keep")
+        file.writeText("{ not settings")
+        val session = later.load()
+        assertFalse(later.wasReset)
+        assertFailsWith<SettingsFileUnreadableException> { later.save(session) }
+        assertFalse(later.wasReset)
+        assertTrue(later.damagedCopy.deleteRecursively())
+        later.saveTakingUp(session)
+        assertTrue(later.wasReset)
+    }
+
+    @Test
+    fun `deleting the damaged copy leaves the new settings and the reset notice as they are`() {
+        file.writeText("{ not settings")
+        val store = SettingsStore(file)
+        store.load()
+        val saved = personal()
+        store.save(saved)
+        val current = file.readBytes()
+        assertTrue(store.hasDamagedCopy)
+
+        assertTrue(store.deleteDamagedCopy())
+        assertFalse(store.hasDamagedCopy)
+        assertFalse(store.damagedCopy.exists())
+        assertTrue(store.deleteDamagedCopy())
+        assertTrue(store.wasReset)
+        assertContentEquals(current, file.readBytes())
+        assertEquals(saved.toJson(), store.load().toJson())
+    }
+
+    @Test
+    fun `A folder or symbolic link in place of the damaged copy stays intact`() {
+        val store = SettingsStore(file)
+
+        assertTrue(store.damagedCopy.mkdir())
+        val sentinel = File(store.damagedCopy, "sentinel").apply { writeText("keep") }
+        assertFalse(store.hasDamagedCopy)
+        assertFalse(store.deleteDamagedCopy())
+        assertEquals("keep", sentinel.readText())
+
+        assertTrue(store.damagedCopy.deleteRecursively())
+        val target = File(folder, "target").apply { writeText("keep") }
+        Files.createSymbolicLink(store.damagedCopy.toPath(), target.toPath())
+        assertFalse(store.hasDamagedCopy)
+        assertFalse(store.deleteDamagedCopy())
+        assertEquals(target.toPath(), Files.readSymbolicLink(store.damagedCopy.toPath()))
+        assertEquals("keep", target.readText())
     }
 
     @Test

@@ -267,6 +267,32 @@ struct CaptionLayoutOnScreenTests {
         #expect(CaptionLayout.readsBack(focusedLineID: older, newestLineID: nil))
     }
 
+    @Test("A late speaker name follows a new caption while VoiceOver stays on the preceding line")
+    func growthWithUnchangedFocus() {
+        let first = UUID()
+        let next = UUID()
+        var focus = CaptionLayout.ReadingFocus()
+        focus.moved(to: first, newestLineID: first)
+        #expect(focus.followsGrowth(pinned: true, readerScrolled: false, focusedLineID: first, newestLineID: next))
+        #expect(!focus.followsGrowth(pinned: false, readerScrolled: false, focusedLineID: first, newestLineID: next))
+        #expect(!focus.followsGrowth(pinned: true, readerScrolled: true, focusedLineID: first, newestLineID: next))
+    }
+
+    @Test("Moving back to a line that once was newest keeps the reader there as a heading grows")
+    func growthWhileReadingBack() {
+        let first = UUID()
+        let next = UUID()
+        var focus = CaptionLayout.ReadingFocus()
+        focus.moved(to: first, newestLineID: first)
+        focus.moved(to: next, newestLineID: next)
+        // Focus and height can change in the same update, before the focus handler unpins.
+        #expect(!focus.followsGrowth(pinned: true, readerScrolled: false, focusedLineID: first, newestLineID: next))
+        focus.moved(to: first, newestLineID: next)
+        #expect(!focus.followsGrowth(pinned: true, readerScrolled: false, focusedLineID: first, newestLineID: next))
+        #expect(focus.followsGrowth(pinned: true, readerScrolled: false, focusedLineID: next, newestLineID: next))
+        #expect(focus.followsGrowth(pinned: true, readerScrolled: false, focusedLineID: nil, newestLineID: next))
+    }
+
     @Test("while she reads back, a new line no longer takes the top one away, until twice the limit are drawn")
     func heldWhileReadingBack() {
         let limit = CaptionLayout.onScreenLineLimit
@@ -282,10 +308,10 @@ struct CaptionLayoutOnScreenTests {
         #expect(CaptionLayout.firstOnScreenIndex(lineCount: 5, heldAt: held) == 0)
     }
 
-    @Test("the README and the troubleshooting guide give the screen's line limit")
+    @Test("the features page and the troubleshooting guide give the screen's line limit")
     func docsGiveTheLimit() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        for doc in ["README.md", "docs/troubleshooting.md"] {
+        for doc in ["docs/features.md", "docs/troubleshooting.md"] {
             let text = try String(contentsOf: root.appendingPathComponent(doc), encoding: .utf8)
             #expect(text.contains("newest \(CaptionLayout.onScreenLineLimit) lines"), "\(doc)")
         }

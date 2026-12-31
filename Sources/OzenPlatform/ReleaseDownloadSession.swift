@@ -1,4 +1,5 @@
 import Foundation
+import OzenKit
 
 /// The one URLSession every release download goes through. On the phone it
 /// is a background session: iOS keeps fetching the model after she leaves
@@ -27,6 +28,8 @@ public final class ReleaseDownloadSession: NSObject, URLSessionDownloadDelegate,
         /// The file on disk is no longer the size the range was asked
         /// from: appending would put the bytes in the wrong place.
         case misplaced
+        /// Mobile data was turned off under an unrestricted download.
+        case revoked
     }
 
     /// Where a task's bytes go: appended to `destination` when the server
@@ -36,6 +39,9 @@ public final class ReleaseDownloadSession: NSObject, URLSessionDownloadDelegate,
         var source: String
         var destination: String
         var offset: Int64
+        // Older tasks have no policy. They still identify the destination
+        // to cancel, but cannot be joined under either network choice.
+        var allowsCellular: Bool?
     }
 
     private final class Transfer {
@@ -69,8 +75,18 @@ public final class ReleaseDownloadSession: NSObject, URLSessionDownloadDelegate,
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }
 
-    func fetch(_ request: URLRequest, placement: Placement, received: @escaping @Sendable (Int64) -> Void) async throws {
+    /// With `revocation`, the task is cancelled as soon as mobile data is
+    /// turned off, since iOS could otherwise move it onto cellular while
+    /// the app is suspended. Observed before the task is resumed, so a
+    /// switch-off during setup counts too.
+    func fetch(
+        _ request: URLRequest, placement: Placement,
+        revocation: (policy: CellularDownloadPolicy, mark: Int)? = nil,
+        received: @escaping @Sendable (Int64) -> Void
+    ) async throws {
         let task = await start(request, placement: placement, received: received)
+        let observer = revocation.map { $0.policy.observe(since: $0.mark) { task.cancel() } }
+        defer { if let observer { revocation?.policy.stopObserving(observer) } }
         do {
             try await withTaskCancellationHandler {
                 try await wait(for: task)
@@ -82,6 +98,8 @@ public final class ReleaseDownloadSession: NSObject, URLSessionDownloadDelegate,
             }
         } catch {
             if Task.isCancelled { throw CancellationError() }
+            if let revocation, revocation.policy.isRevoked(since: revocation.mark),
+               (error as? URLError)?.code == .cancelled { throw Failure.revoked }
             throw error
         }
     }
@@ -89,6 +107,8 @@ public final class ReleaseDownloadSession: NSObject, URLSessionDownloadDelegate,
     /// Joins a download of the same file still running from before, or
     /// carries on from what a cut-off one fetched, or starts afresh.
     func start(_ request: URLRequest, placement: Placement, received: @escaping @Sendable (Int64) -> Void) async -> URLSessionDownloadTask {
+        var placement = placement
+        placement.allowsCellular = request.allowsExpensiveNetworkAccess
         let running = await withCheckedContinuation { (continuation: CheckedContinuation<[URLSessionTask], Never>) in
             session.getAllTasks { continuation.resume(returning: $0) }
         }
@@ -96,7 +116,6 @@ public final class ReleaseDownloadSession: NSObject, URLSessionDownloadDelegate,
         let (joined, stale) = Self.sort(downloads.map { (Self.placement(of: $0), $0.state != .completed && $0.state != .canceling) }, for: placement)
         stale.forEach { downloads[$0].cancel() }
         let task: URLSessionDownloadTask
-        var placement = placement
         if let joined {
             task = downloads[joined]
         } else if let (data, resumed) = takeResumeData(for: placement) {

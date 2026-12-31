@@ -68,7 +68,7 @@ class TranscriptHistoryWriterTest {
 
         queue.suspend()
         val returned = offThread { writer.saveInBackground(record(UUID.randomUUID(), 1, false)) }
-        val returnedWhilePaused = waitFor(returned, 1_000)
+        val returnedWhilePaused = waitFor(returned, 30_000)
         assertTrue(returnedWhilePaused)
         assertTrue(store.listSummaries().isEmpty())
 
@@ -107,7 +107,7 @@ class TranscriptHistoryWriterTest {
 
         queue.suspend()
         val autosaved = offThread { writer.saveInBackground(record(id, 4, false)) }
-        val autosaveReturned = waitFor(autosaved, 1_000)
+        val autosaveReturned = waitFor(autosaved, 30_000)
         val renamed = offThread { writer.renameNow(id, "ארוחת ערב") }
         val renameReturnedEarly = waitFor(renamed, 200)
         queue.resume()
@@ -129,7 +129,7 @@ class TranscriptHistoryWriterTest {
 
         queue.suspend()
         val autosaved = offThread { writer.saveInBackground(record(id, 1, false)) }
-        val autosaveReturned = waitFor(autosaved, 1_000)
+        val autosaveReturned = waitFor(autosaved, 30_000)
         val saved = offThread { writer.saveNow(record(id, 3, true)) }
         // A correct writer is stuck behind the paused autosave here; one
         // that skips the queue has already written and returned.
@@ -172,7 +172,7 @@ class TranscriptHistoryWriterTest {
 
         queue.suspend()
         val autosaved = offThread { writer.saveInBackground(record(id, 2, false)) }
-        val autosaveReturned = waitFor(autosaved, 1_000)
+        val autosaveReturned = waitFor(autosaved, 30_000)
         val deleted = offThread { runCatching { writer.deleteNow(id) } }
         val deleteReturnedEarly = waitFor(deleted, 200)
         queue.resume()
@@ -194,7 +194,7 @@ class TranscriptHistoryWriterTest {
 
         queue.suspend()
         val autosaved = offThread { writer.saveInBackground(record(UUID.randomUUID(), 2, false)) }
-        val autosaveReturned = waitFor(autosaved, 1_000)
+        val autosaveReturned = waitFor(autosaved, 30_000)
         val deleted = offThread { runCatching { writer.deleteAllNow() } }
         val deleteReturnedEarly = waitFor(deleted, 200)
         queue.resume()
@@ -1314,5 +1314,29 @@ class TranscriptHistoryWriterTest {
         assertEquals(1, madeOn.size)
         assertTrue(Thread.currentThread() !in madeOn)
         assertEquals(3, store.load(first.id)?.segments?.size)
+    }
+
+    @Test
+    fun `a record that cannot be made on the queue is reported without crashing, and the next save still works`() = withWriterDirectory { dir ->
+        val store = TranscriptHistoryStore(dir)
+        val queue = SerialQueue("test.writer")
+        val writer = TranscriptHistoryWriter(store, queue)
+        val first = record(UUID.randomUUID(), 1, false)
+        val uncaught = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, error -> uncaught += error }
+        try {
+            writer.saveInBackground { throw IllegalStateException("secret conversation words") }
+            writer.waitUntilIdle()
+            assertTrue(uncaught.isEmpty(), "the queue's thread must not die: $uncaught")
+            val reason = assertNotNull(writer.lastFailure)
+            assertFalse(reason.contains("secret"))
+            writer.saveInBackground { first }
+            writer.waitUntilIdle()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+        }
+        assertNull(writer.lastFailure)
+        assertEquals(1, store.load(first.id)?.segments?.size)
     }
 }

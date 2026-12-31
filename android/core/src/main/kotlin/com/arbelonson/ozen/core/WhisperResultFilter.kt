@@ -30,6 +30,11 @@ data class WhisperSegmentSummary(
      * a retry with sharpened odds.
      */
     var temperature: Float = 0f,
+    /**
+     * Whether [compressionRatio] was measured over the token numbers, as the
+     * phone's engine does, and not over the text (see [TextRepetition]).
+     */
+    var scoredOverTokens: Boolean = false,
 ) {
     companion object {
         /**
@@ -256,7 +261,8 @@ class WhisperResultFilter(
      * [echo] drops segments that are just the vocabulary prompt read back (see
      * [PromptEchoDetector]).
      */
-    fun acceptedText(segments: List<WhisperSegmentSummary>, echo: PromptEchoDetector? = null): String = textOf(accepted(segments, echo))
+    fun acceptedText(segments: List<WhisperSegmentSummary>, echo: PromptEchoDetector? = null, voicedChunks: Int? = null): String =
+        textOf(accepted(segments, echo, voicedChunks))
 
     /**
      * What one pass of the phone's engine shows: [accepted] and the
@@ -267,13 +273,19 @@ class WhisperResultFilter(
      * half a megabyte and, on a cheap phone, one to two milliseconds.
      */
     fun passText(segments: List<WhisperSegmentSummary>, voicedChunks: Int?, echo: PromptEchoDetector? = null): PassText {
-        val kept = accepted(segments, echo)
+        val dropped = ArrayList<DropReason>()
+        val kept = sorted(segments, voicedChunks, echo, dropped)
         val text = textOf(kept)
-        return if (isUnvoicedPhrase(text, voicedChunks, echo)) PassText.nothing else PassText(kept, text)
+        if (!isUnvoicedPhrase(text, voicedChunks, echo)) return PassText(kept, text, dropped)
+        dropped.add(if (echo?.isWholePrompt(text) == true) DropReason.NamesList else DropReason.UnsurePhrase)
+        return PassText(emptyList(), "", dropped)
     }
 
-    /** See [passText]. */
-    class PassText(val segments: List<WhisperSegmentSummary>, val text: String) {
+    /**
+     * See [passText]. [dropped] is why each segment that isn't shown was
+     * dropped, for the counts in Diagnostics ([DroppedLines]): never the words.
+     */
+    class PassText(val segments: List<WhisperSegmentSummary>, val text: String, val dropped: List<DropReason> = emptyList()) {
         companion object {
             val nothing = PassText(emptyList(), "")
         }
@@ -283,7 +295,7 @@ class WhisperResultFilter(
         val joined = accepted
             .map { segment ->
                 val text = withoutNotes(trimmingWhisperWhitespace(stripSpecialTokens(segment.text)))
-                if (segment.compressionRatio > compressionRatioThreshold) repeatedSentence(text) ?: text else text
+                if (segment.compressionRatio > compressionRatioThreshold) withoutExactCopies(text) else text
             }
             .filter { it.isNotEmpty() }
             .joinToString(" ")
@@ -326,15 +338,75 @@ class WhisperResultFilter(
      * [PromptEchoDetector.isWholePrompt]); said with confidence it stays. With
      * other speech in the same pass it stays too: the name was most likely
      * said, as part of the line.
+     *
+     * [voicedChunks] is how much voice the whole pass held, so with other
+     * speech in the pass it can speak against a list read back, and not for
+     * one ([isReadBack]).
      */
-    fun accepted(segments: List<WhisperSegmentSummary>, echo: PromptEchoDetector? = null): List<WhisperSegmentSummary> {
+    fun accepted(segments: List<WhisperSegmentSummary>, echo: PromptEchoDetector? = null, voicedChunks: Int? = null): List<WhisperSegmentSummary> =
+        sorted(segments, voicedChunks, echo, ArrayList())
+
+    private fun sorted(
+        segments: List<WhisperSegmentSummary>,
+        voicedChunks: Int?,
+        echo: PromptEchoDetector?,
+        dropped: MutableList<DropReason>,
+    ): List<WhisperSegmentSummary> {
         val candidates = segments.filter { segment ->
-            accepts(segment) && echo?.isEcho(stripSpecialTokens(segment.text)) != true
+            when (val verdict = verdict(segment, voicedChunks)) {
+                Verdict.Kept -> true
+                Verdict.Blank -> false
+                is Verdict.Dropped -> {
+                    dropped.add(verdict.reason)
+                    false
+                }
+            }
         }
-        if (echo == null || !candidates.all { echo.isWholePrompt(stripSpecialTokens(it.text)) }) return candidates
-        return candidates.filter { segment ->
-            segment.noSpeechProb <= ambiguousNoSpeechThreshold && segment.avgLogprob >= ambiguousLogprobThreshold
+        if (echo == null) return candidates
+        val entries = candidates.map { echo.entriesReadBack(stripSpecialTokens(it.text)) }
+        val alone = null !in entries
+        val said = entries.sumOf { it ?: 0 }
+        val kept = candidates.filterIndexed { index, segment ->
+            val readBack = entries[index] != null && isReadBack(segment, said, alone, voicedChunks, echo)
+            if (readBack) dropped.add(DropReason.NamesList)
+            !readBack
         }
+        if (!kept.all { echo.isWholePrompt(stripSpecialTokens(it.text)) }) return kept
+        val sure = kept.filter { isSure(it) }
+        repeat(kept.size - sure.size) { dropped.add(DropReason.NamesList) }
+        return sure
+    }
+
+    /** Neither a guess nor written over what the model took for silence. */
+    private fun isSure(segment: WhisperSegmentSummary): Boolean =
+        segment.noSpeechProb <= ambiguousNoSpeechThreshold && segment.avgLogprob >= ambiguousLogprobThreshold
+
+    /**
+     * Whether a segment made only of entries of the names list, in the list's
+     * order, is the prompt read back and not somebody calling ("Dana, help!"
+     * with "Dana" and "help" on the list). [said] is how many entries the
+     * whole pass named, [alone] whether it wrote nothing else.
+     *
+     * Being sure isn't enough: on faint hiss ivrit.ai's Turbo wrote a
+     * three-name list back, commas, full stop and all, at -0.72 to -0.76, with
+     * no voiced chunk under it. In 45 minutes of kitchen, living-room and
+     * laundry noise 9 of 2,700 windows held any voice, and none more than one
+     * chunk. A chunk for each entry and one more is above that and below what
+     * a quick call takes; a line with a "!" or "?", which the prompt has none
+     * of, needs only what a lone phrase does ([isUnvoicedPhrase]), and with
+     * the longer count it stays even from an unsure model, as any other shout
+     * in a noisy room does.
+     */
+    private fun isReadBack(segment: WhisperSegmentSummary, said: Int, alone: Boolean, voicedChunks: Int?, echo: PromptEchoDetector): Boolean {
+        val text = stripSpecialTokens(segment.text)
+        val calledOut = PromptEchoDetector.isCalledOut(text)
+        if (alone && calledOut && voicedChunks != null && voicedChunks > said) return false
+        if (!isSure(segment)) return true
+        if (voicedChunks != null) {
+            if (voicedChunks < (if (calledOut) minimumPhraseVoicedChunks else said + 1)) return true
+            if (alone) return false
+        }
+        return echo.isLikelyReadBack(text)
     }
 
     /**
@@ -343,7 +415,9 @@ class WhisperResultFilter(
      * "applause" and "laughter" are words people say as well as its sound
      * tags, so there they only go when the model was also unsure, like "thank
      * you" (and in brackets, see [isBracketed]); in any other language they
-     * can only be the filler.
+     * can only be the filler. The same goes for the Hebrew words for
+     * "captions" and "translation" in Hebrew, one-word answers in a deaf
+     * person's home as much as credits.
      *
      * Speech in a language with its own list in
      * Sources/OzenKit/Resources/WhisperLanguageLines.json, shared with the
@@ -357,8 +431,8 @@ class WhisperResultFilter(
         var known = knownHallucinations
         var ambiguous = ambiguousHallucinations
         var prefixes = hallucinatedCreditPrefixes
-        if (language == UILanguage.English) {
-            val said = englishWordsAlsoSaid.map { normalize(it) }.filter { it in known }
+        val said = wordsAlsoSaid[language].orEmpty().map { normalize(it) }.filter { it in known }
+        if (said.isNotEmpty()) {
             known = known - said
             ambiguous = ambiguous + said
         }
@@ -406,44 +480,74 @@ class WhisperResultFilter(
         return multipleSpaces.replace(cleaned, " ").trim()
     }
 
-    fun accepts(segment: WhisperSegmentSummary): Boolean {
+    fun accepts(segment: WhisperSegmentSummary, voicedChunks: Int? = null): Boolean = verdict(segment, voicedChunks) == Verdict.Kept
+
+    private sealed interface Verdict {
+        data object Kept : Verdict
+        data object Blank : Verdict
+        class Dropped(val reason: DropReason) : Verdict
+    }
+
+    private fun verdict(segment: WhisperSegmentSummary, voicedChunks: Int?): Verdict {
         val text = withoutNotes(trimmingWhisperWhitespace(stripSpecialTokens(segment.text)))
-        if (text.isEmpty()) return false
+        if (text.isEmpty()) return Verdict.Blank
         // A lone "...", "-" or a music note is a well-known Whisper
         // hallucination on a quiet or noisy window that doesn't trip the
         // noSpeech/logprob thresholds together; normalize() already strips
         // exactly punctuation and symbols, so an empty result means no real
         // word survived.
         val normalized = normalize(text)
-        if (normalized.isEmpty()) return false
+        if (normalized.isEmpty()) return Verdict.Blank
         // "toda raba toda raba": a decoding loop over a known phrase is judged
         // as the phrase itself.
         val once = collapsingRepeats(text, maxRepeats = 1)
         val normalizedOnce = if (once == text) normalized else normalize(once)
-        if (isKnownHallucination(text, normalized) || isKnownHallucination(once, normalizedOnce)) return false
-        if (normalizedOnce in ambiguousHallucinations &&
-            (isBracketed(text) || segment.noSpeechProb > ambiguousNoSpeechThreshold || segment.avgLogprob < ambiguousLogprobThreshold)
-        ) {
-            return false
-        }
+        if (isKnownHallucination(text, normalized) || isKnownHallucination(once, normalizedOnce)) return Verdict.Dropped(DropReason.StockPhrase)
+        if (normalizedOnce in ambiguousHallucinations && (isBracketed(text) || !isSure(segment))) return Verdict.Dropped(DropReason.UnsurePhrase)
         // The reference implementation only treats "no speech" as decisive when
         // the model was also unsure of its tokens; a confident transcript in a
         // window the VAD thought was quiet is kept.
-        if (segment.noSpeechProb > noSpeechThreshold && segment.avgLogprob < logprobThreshold) return false
+        if (segment.noSpeechProb > noSpeechThreshold && segment.avgLogprob < logprobThreshold) return Verdict.Dropped(DropReason.UnsureLine)
         // A sentence that merely opens like a credit ("Subtitles by default
         // are off") is kept when the model was sure of it; an unsure one is
         // the made-up credit it so often writes on quiet.
-        if ((segment.noSpeechProb > ambiguousNoSpeechThreshold || segment.avgLogprob < ambiguousLogprobThreshold) &&
+        if (!isSure(segment) &&
             sequenceOf({ text }, { once }, { repeatedSentence(text) ?: text }).any {
                 it().let { line -> isCreditLine(line, normalize(line), anyRemainder = true) }
             }
         ) {
-            return false
+            return Verdict.Dropped(DropReason.StockPhrase)
         }
         if (segment.compressionRatio > compressionRatioThreshold) {
+            // A credit or an outro written over is still one, however few its
+            // letters' repeats score.
+            val sentence = repeatedSentence(text)
+            if (sentence != null && isKnownHallucination(sentence)) return Verdict.Dropped(DropReason.StockPhrase)
+            // "There's a fire! There's a fire! There's a fire!": people say a
+            // short sentence over exactly like this in an emergency, and to
+            // someone who didn't catch it. Three copies from a model that was
+            // sure are speech; four or five also need two voiced chunks each,
+            // because that is as many as a loop on silence was seen to write
+            // ("hitkadem banose haze" four times). Those are shown cut to three.
+            val said = if (isSure(segment)) phraseSaidOver(text) else null
+            if (said != null && !isKnownHallucination(said.phrase) && normalize(said.phrase) !in ambiguousHallucinations) {
+                if (said.copies <= 3) return Verdict.Kept
+                if (said.copies <= 5 && voicedChunks != null && voicedChunks >= VOICED_CHUNKS_PER_COPY * said.copies) return Verdict.Kept
+            }
             // Two or three copies of a sentence measured 2.5 to 3.6; the loops
             // Whisper wrote on household noise 11 to 25.
-            if (segment.compressionRatio > 2 * compressionRatioThreshold) return false
+            if (segment.compressionRatio > 2 * compressionRatioThreshold) return Verdict.Dropped(DropReason.Loop)
+            // Over the token numbers, a script the model splits into two or
+            // three pieces a letter (Amharic) looks like a loop when nothing in
+            // it is said twice: five of six ordinary sentences scored 2.5 to
+            // 3.4 and were dropped. The home computer goes by the letters,
+            // where they score 0.7 to 1.4, so the smaller of the two decides.
+            // Not for "toda toda toda...", which is a loop on either scale, nor
+            // for a line with a phrase said over: "hitkadem banose haze" three
+            // times, written on silence, scores under 2.4 over its letters too.
+            if (segment.scoredOverTokens && !saysAPhraseOver(text) && normalizedOnce !in ambiguousHallucinations && TextRepetition.score(text) <= compressionRatioThreshold) {
+                return Verdict.Kept
+            }
             // "Come on, come on, come on, come on, let's go!" (a phrase said
             // over for emphasis, with at least two real words outside it, from
             // a model that was sure) is kept below, cut to three.
@@ -454,19 +558,12 @@ class WhisperResultFilter(
             // empty. Kept, it is cut to three like any repeat; a longer phrase
             // over again, or "toda toda toda...", is still a loop.
             val word = normalizedOnce
-            if (once != text && word.split(" ").count { it.isNotEmpty() } <= 2 && word !in ambiguousHallucinations) return true
+            if (once != text && word.split(" ").count { it.isNotEmpty() } <= 2 && word !in ambiguousHallucinations) return Verdict.Kept
             val beside = wordsBesideEmphasis(text)
-            if (beside != null && beside >= 2 &&
-                segment.noSpeechProb <= ambiguousNoSpeechThreshold &&
-                segment.avgLogprob >= ambiguousLogprobThreshold &&
-                !isKnownHallucination(collapsingRepeats(text))
-            ) {
-                return true
-            }
-            val sentence = repeatedSentence(text)
-            if (sentence == null || isKnownHallucination(sentence)) return false
+            if (beside != null && beside >= 2 && isSure(segment) && !isKnownHallucination(collapsingRepeats(text))) return Verdict.Kept
+            if (sentence == null) return Verdict.Dropped(DropReason.Loop)
         }
-        return true
+        return Verdict.Kept
     }
 
     /**
@@ -566,7 +663,10 @@ class WhisperResultFilter(
         )
 
         /** See [forSpeech]. */
-        internal val englishWordsAlsoSaid: List<String> = listOf("you", "music", "applause", "laughter")
+        internal val wordsAlsoSaid: Map<UILanguage, List<String>> = mapOf(
+            UILanguage.English to listOf("you", "music", "applause", "laughter"),
+            UILanguage.Hebrew to listOf("כתוביות", "תרגום"),
+        )
 
         val defaultCreditLabels: List<String> = listOf(
             "כתוביות", "תרגום", "תמלול", "הפקה", "עריכה", "סנכרון", "subtitles", "translation", "captions", "ترجمة",
@@ -782,7 +882,7 @@ class WhisperResultFilter(
          */
         private fun isSpokenNumber(key: String): Boolean {
             if (key.isEmpty()) return false
-            return key.codePoints().allMatch { it == ' '.code || isNumberCodePoint(it) } || NumberEmphasis.isNumberWord(key) ||
+            return key.codePoints().allMatch { it == ' '.code || isNumberCodePoint(it) || isUnspacedNumeral(it) } || NumberEmphasis.isNumberWord(key) ||
                 key.split(' ').all { NumberWordProfile.isCountingWordInAnyLanguage(it) }
         }
 
@@ -821,6 +921,11 @@ class WhisperResultFilter(
                 }
             }
             if (bestSize < 0) return null
+            // "Get out now!" five times over is not a sentence of eight words
+            // said twice: shown as one, it ended in half a copy.
+            val period = TextRepetition.saidOver(keys)
+            if (period != null && period.size < bestSize) return null
+            if (TextRepetition.saidOver(keys.subList(0, bestSize)) != null) return null
             val sentence = tokens.subList(0, bestSize).joinToString(" ")
             // Two copies of two copies is a loop of four, and a "sentence" that
             // is itself a word or short phrase over again is a loop cut in half
@@ -830,6 +935,57 @@ class WhisperResultFilter(
             val unlooped = splitOnWhisperWhitespace(collapsingRepeats(sentence, maxRepeats = 1))
             if (unlooped.size < minimumWords || repeatedSentence(sentence, minimumWords, minimumSimilarity) != null) return null
             return sentence
+        }
+
+        internal const val VOICED_CHUNKS_PER_COPY = 2
+
+        internal class PhraseSaidOver(val phrase: String, val copies: Int)
+
+        /**
+         * [text] when it is nothing but one phrase of three words or more said
+         * over, its last copy perhaps cut off, and how many whole copies.
+         */
+        internal fun phraseSaidOver(text: String): PhraseSaidOver? {
+            val tokens = splitOnWhisperWhitespace(text).filter { normalize(it).isNotEmpty() }
+            val said = TextRepetition.saidOver(tokens.map { normalize(it) }) ?: return null
+            return if (said.size < 3) null else PhraseSaidOver(tokens.subList(0, said.size).joinToString(" "), said.copies)
+        }
+
+        /**
+         * Whether something in [text] comes back to back: two words or more
+         * twice, or one word three times. One word twice ("very very") is
+         * ordinary speech, and so is a number read out ("zero five zero five").
+         */
+        internal fun saysAPhraseOver(text: String): Boolean {
+            val words = splitOnWhisperWhitespace(text).map { normalize(it) }.filter { it.isNotEmpty() }
+            for (size in 1..words.size / 2) {
+                val compared = if (size == 1) 2 else size
+                for (start in 0..words.size - compared - size) {
+                    if ((start until start + compared).all { words[it] == words[it + size] } &&
+                        !words.subList(start, start + size).all { isSpokenNumber(it) }
+                    ) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        /**
+         * A sentence written two or three times over, each copy the same word
+         * for word, is shown once. Copies that only look alike stay as they
+         * are: "Sunday I take the white pill after food, Monday I take the blue
+         * pill after food" is alike to 70% too, and showing the first part
+         * alone read as complete while a dose was missing. Four or five copies
+         * are cut to three, as [collapsingRepeats] does for phrases up to four
+         * words.
+         */
+        internal fun withoutExactCopies(text: String): String {
+            val tokens = splitOnWhisperWhitespace(text).filter { normalize(it).isNotEmpty() }
+            val said = TextRepetition.saidOver(tokens.map { normalize(it) }) ?: return text
+            if (said.size < 5) return text
+            if (said.copies <= 3) return if (said.rest == 0) tokens.subList(0, said.size).joinToString(" ") else text
+            return (tokens.subList(0, 2 * said.size) + tokens.subList((said.copies - 1) * said.size, tokens.size)).joinToString(" ")
         }
 
         /**

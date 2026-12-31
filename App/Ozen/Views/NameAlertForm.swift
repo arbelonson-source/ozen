@@ -1,59 +1,89 @@
 import SwiftUI
 import OzenKit
 
-/// Type her name (or tap "savta", grandma) and the phone buzzes when it's said. Used
-/// by the walkthrough and by the caption screen's offer to phones set up
-/// before the walkthrough asked.
-struct NameAlertForm: View {
-    let viewModel: LiveCaptionViewModel
-    @State private var nameDraft = ""
+/// Keep the example visible while typing. A single-line placeholder clips
+/// long translations, especially beside the action in a narrow list row.
+struct AlertPhraseEntry: View {
+    let title: String
+    @Binding var text: String
+    let actionTitle: String
+    let canAdd: Bool
+    var focus: FocusState<Bool>.Binding? = nil
+    let add: () -> Void
+    @FocusState private var fieldFocused: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var formLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
+    private var stacked: Bool { dynamicTypeSize >= .xLarge }
+
+    private var layout: AnyLayout {
+        stacked
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
             : AnyLayout(HStackLayout(spacing: 10))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            formLayout {
-                TextField(tr("השם שלכם", "Your name"), text: $nameDraft)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .onTapGesture { (focus ?? $fieldFocused).wrappedValue = true }
+                .accessibilityHidden(true)
+            layout {
+                TextField("", text: $text)
+                    .autocorrectionDisabled()
+                    .accessibilityLabel(title)
                     .textFieldStyle(.roundedBorder)
-                    .submitLabel(.done)
-                    .onSubmit { addName() }
-                    .announcing(otherLettersNote, whenTurningTrue: HebrewText.isInOtherLetters(nameDraft, captionLanguage: viewModel.settings.languageCode))
-                    .announcing(severalWordsNote ?? "", whenTurningTrue: severalWordsNote != nil)
-                    .announcing(noLettersNote ?? "", whenTurningTrue: noLettersNote != nil)
-                Button(tr("הוספה", "Add")) { addName() }
-                    .buttonStyle(.bordered)
                     .controlSize(.large)
-                    .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil)
-                    .disabled(!AlertSuggestions.canBeFound(nameDraft))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .focused(focus ?? $fieldFocused)
+                    .submitLabel(.done)
+                    .onSubmit(add)
+                Button(action: add) {
+                    Label(actionTitle, systemImage: "plus")
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: !stacked, vertical: true)
+                        .frame(maxWidth: stacked ? .infinity : nil)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(!canAdd)
             }
+        }
+    }
+}
+
+struct NameAlertForm: View {
+    let viewModel: LiveCaptionViewModel
+    @State private var nameDraft = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            AlertPhraseEntry(
+                title: tr("השם שלכם", "Your name"), text: $nameDraft,
+                actionTitle: tr("הוספה", "Add"), canAdd: AlertSuggestions.canBeFound(nameDraft),
+                add: { addName() }
+            )
+            .announcing(otherLettersNote, whenTurningTrue: HebrewText.isInOtherLetters(nameDraft, captionLanguage: viewModel.settings.languageCode))
+            .announcing(severalWordsNote ?? "", whenTurningTrue: severalWordsNote != nil)
+            .announcing(noLettersNote ?? "", whenTurningTrue: noLettersNote != nil)
             if HebrewText.isInOtherLetters(nameDraft, captionLanguage: viewModel.settings.languageCode) || viewModel.settings.keywordAlerts.contains(where: { $0.isEnabled && HebrewText.isInOtherLetters($0.phrase, captionLanguage: viewModel.settings.languageCode) }) {
-                Text(otherLettersNote)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                guidance(otherLettersNote)
             }
             if let severalWordsNote {
-                Text(severalWordsNote)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                guidance(severalWordsNote)
             }
             if let noLettersNote {
-                Text(noLettersNote)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                guidance(noLettersNote)
             }
-            formLayout {
-                ForEach(AlertSuggestions.offeredNames(spoken: viewModel.settings.spokenLanguage), id: \.self) { word in
-                    suggestionButton(word)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { suggestions }
+                    .fixedSize()
+                VStack(spacing: 10) { suggestions }
             }
             if let addedText = AlertSuggestions.vibrationNote(for: viewModel.settings.keywordAlerts, in: viewModel.uiLanguage, captionLanguage: viewModel.settings.languageCode) {
                 Label(addedText, systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.readable(.green))
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         // A name typed and then "Next" or "Done" instead of "Add" was
@@ -73,6 +103,19 @@ struct NameAlertForm: View {
         tr("הכתוביות נכתבות באותיות של שפת הדיבור, ולכן ייתכן שמילה שנכתבה באותיות אחרות לא תימצא אף פעם.", "Captions are written in the letters of the spoken language, so a word written in other letters may never be found.")
     }
 
+    private func guidance(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(.readable(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var suggestions: some View {
+        ForEach(AlertSuggestions.offeredNames(spoken: viewModel.settings.spokenLanguage), id: \.self) { word in
+            suggestionButton(word)
+        }
+    }
+
     private func suggestionButton(_ word: String) -> some View {
         let added = viewModel.settings.keywordAlerts.contains {
             $0.isEnabled && HebrewText.normalize($0.phrase) == HebrewText.normalize(word)
@@ -82,11 +125,14 @@ struct NameAlertForm: View {
             Announcement.added(AlertSuggestions.label(for: word, in: viewModel.uiLanguage))
         } label: {
             Label(AlertSuggestions.label(for: word, in: viewModel.uiLanguage), systemImage: added ? "checkmark" : "plus")
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
         .controlSize(.large)
         .disabled(added)
-        .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil)
+        .accessibilityAddTraits(added ? .isSelected : [])
     }
 
     /// Said aloud only when the person added it here: on the way out of the
@@ -117,7 +163,7 @@ struct NameAlertSheet: View {
                     NameAlertForm(viewModel: viewModel)
                     Text(tr("אפשר להוסיף עוד מילים או למחוק מילים בהגדרות ← התראות ← מילים חשובות.", "You can add more words, or delete them, in Settings → Alerts → Important words."))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.readable(.secondary))
                 }
                 .font(.title3)
                 .padding(24)

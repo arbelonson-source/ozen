@@ -151,8 +151,68 @@ object HebrewText {
     fun stripNiqqud(text: String): String {
         // Most words have no vowel points, and each word of a line is
         // looked at again at every word said: those are kept as they are.
-        if (text.none { it in '\u0591'..'\u05C7' }) return text
-        return text.filteringScalars { !(it in 0x0591..0x05C7 && Character.getType(it) == Character.NON_SPACING_MARK.toInt()) }
+        if (text.none { it in '\u0591'..'\u05C7' || it in '\uFB1D'..'\uFB4E' }) return text
+        return splittingPresentationForms(text).filteringScalars {
+            !(it in 0x0591..0x05C7 && Character.getType(it) == Character.NON_SPACING_MARK.toInt())
+        }
+    }
+
+    /**
+     * A letter with its points written as one presentation-form character (a
+     * shin with its dot, a dalet with a dagesh, as a PDF or a word processor
+     * pastes them) becomes the letter and its points again, so [stripNiqqud]
+     * can take the points off.
+     */
+    internal fun splittingPresentationForms(text: String): String {
+        if (text.none { it in '\uFB1D'..'\uFB4E' }) return text
+        val split = StringBuilder(text.length + 4)
+        for (c in text) {
+            if (c in '\uFB1D'..'\uFB4E') split.append(Normalizer.normalize(c.toString(), Normalizer.Form.NFD)) else split.append(c)
+        }
+        return split.toString()
+    }
+
+    private fun isHebrewLetter(c: Char): Boolean = c in '\u05D0'..'\u05EA'
+
+    private fun ordinaryLetter(c: Char): Char = when (c) {
+        'ך' -> 'כ'
+        'ם' -> 'מ'
+        'ן' -> 'נ'
+        'ף' -> 'פ'
+        'ץ' -> 'צ'
+        else -> c
+    }
+
+    private fun finalLetter(c: Char): Char? = when (c) {
+        'כ' -> 'ך'
+        'מ' -> 'ם'
+        'נ' -> 'ן'
+        'פ' -> 'ף'
+        'צ' -> 'ץ'
+        else -> null
+    }
+
+    /**
+     * Each Hebrew word with its letters in the form the spelling rule gives:
+     * the final kaf, mem, nun, pe and tsadi only at the end of a word, the
+     * ordinary ones everywhere else. A name typed with an ordinary letter at
+     * its end, or a caption that writes one, is then the same string as the
+     * proper spelling, while a longer word ("Dani" for "Dan") stays another
+     * word. A letter standing alone is left as it is.
+     */
+    internal fun restoringFinalLetters(text: String): String {
+        if (text.none { it in '\u05DA'..'\u05E6' }) return text
+        var restored: CharArray? = null
+        for (index in 1 until text.length) {
+            val letter = text[index]
+            if (letter !in '\u05DA'..'\u05E6' || !isHebrewLetter(text[index - 1])) continue
+            val ordinary = ordinaryLetter(letter)
+            val final = finalLetter(ordinary) ?: continue
+            val continues = index + 1 < text.length && isHebrewLetter(text[index + 1])
+            val proper = if (continues) ordinary else final
+            if (proper != letter) (restored ?: text.toCharArray().also { restored = it })[index] = proper
+        }
+        return restored?.let { String(it) } ?: text
     }
 
     /**
@@ -219,7 +279,13 @@ object HebrewText {
      * The result is composed (NFC), so two spellings that Swift's string
      * comparison treats as equal compare equal here too.
      */
-    fun normalize(text: String): String = foldAccents(normalizeKeepingAccents(text))
+    fun normalize(text: String): String = restoringFinalLetters(typedSpelling(text))
+
+    /**
+     * [normalize] as the word was typed: the same folding, but each letter
+     * keeps the form it was written in, so "ומ" is still a vav and a mem.
+     */
+    internal fun typedSpelling(text: String): String = foldAccents(normalizeKeepingAccents(text))
 
     /**
      * [normalize] without the accent folding: "si" and "sí" stay two strings,
@@ -236,12 +302,12 @@ object HebrewText {
     }
 
     /**
-     * The letters a name is spelled two ways in, written as one: the Arabic alefs with hamza or madda as a plain alef,
+     * The letters a name is spelled two ways in, written as one: the Arabic alefs with hamza, madda or wasla as a plain alef,
      * a hamza on waw or ya as the plain letter, the Turkish dotless i as i, the Greek final sigma as the plain sigma,
      * [mergingEndings] also the alef maksura as ya and ta marbuta as ha. Shared by alert words and word fixes, as on the iPhone.
      */
     internal fun foldLetter(c: Char, mergingEndings: Boolean): Char = when {
-        c == 'أ' || c == 'إ' || c == 'آ' -> 'ا'
+        c == 'أ' || c == 'إ' || c == 'آ' || c == 'ٱ' -> 'ا'
         c == 'ؤ' -> 'و'
         c == 'ئ' -> 'ي'
         c == 'ı' -> 'i'
@@ -480,9 +546,25 @@ object HebrewText {
      */
     fun stripAttachedPrefix(word: String, stem: String): Boolean {
         if (word == stem) return true
-        if (everydayWordsNotNames[stem]?.contains(word) == true) return false
-        if (attachedPrefixes.any { isGlued(word, it, stem) }) return true
+        val everyday = everydayWordsNotNames[stem]
+        if (everyday?.contains(word) == true) return false
+        for (prefix in attachedPrefixes) {
+            if (isGlued(word, prefix, stem)) {
+                return everyday == null || (1 until prefix.length).none { word.substring(it) in everyday }
+            }
+        }
         return hasArabicPrefix(word, stem) || hasAmharicPrefix(word, stem)
+    }
+
+    // "To Gabi", "from Dina" and "in giving" also spell common words.
+    // Require the rest of the saved phrase. Other forms can be different
+    // names even with the same surname, such as Sagi and Guy.
+    internal fun startsSavedPhrase(word: String, stem: String, single: Boolean): Boolean {
+        if (single || word.length != stem.length + 1 || !word.endsWith(stem)) return false
+        return when (word) {
+            "\u05DC\u05D2\u05D1\u05D9", "\u05DE\u05D3\u05D9\u05E0\u05D4", "\u05D1\u05DE\u05EA\u05DF" -> true
+            else -> false
+        }
     }
 
     /**
@@ -565,25 +647,25 @@ object HebrewText {
         "טל" to setOf("בטל"),
         "חן" to setOf("לחן"),
         "גל" to setOf("הגל"),
-        "ים" to setOf("הים", "לים", "בים"),
+        "\u05D9\u05DD" to setOf("\u05D4\u05D9\u05DD", "\u05DC\u05D9\u05DD", "\u05D1\u05D9\u05DD", "\u05DE\u05D9\u05DD", "\u05D5\u05DE\u05D9\u05DD", "\u05E9\u05DE\u05D9\u05DD", "\u05E9\u05D9\u05DD", "\u05D5\u05E9\u05D9\u05DD"),
         "גיל" to setOf("בגיל", "הגיל", "לגיל"),
         // Common names of her generation, and the words they hide in:
         // a job, kosher and the minister; a camp; the uncle; Sharon.
         "שרה" to setOf("משרה", "ומשרה", "כשרה", "השרה", "והשרה", "שהשרה"),
         "חנה" to setOf("מחנה", "ומחנה"),
         "דוד" to setOf("הדוד", "והדוד", "שהדוד", "כשהדוד"),
-        "רון" to setOf("שרון", "ושרון"),
+        "\u05E8\u05D5\u05DF" to setOf("\u05E9\u05E8\u05D5\u05DF", "\u05D5\u05E9\u05E8\u05D5\u05DF", "\u05DB\u05E9\u05E8\u05D5\u05DF", "\u05D5\u05DB\u05E9\u05E8\u05D5\u05DF"),
         // Found in real speech the home computer wrote: "pains of" (as in
         // headaches), "full", "buildings of"; and a name never takes "the".
         "אבי" to setOf("כאבי", "וכאבי"),
         "לאה" to setOf("מלאה", "ומלאה", "שמלאה", "הלאה", "והלאה"),
         "בר" to setOf("כבר", "וכבר", "שבר", "ושבר", "הבר"),
-        "אלה" to setOf("כאלה", "וכאלה", "האלה", "והאלה"),
-        "שי" to setOf("ששי", "וששי"),
+        "\u05D0\u05DC\u05D4" to setOf("\u05DB\u05D0\u05DC\u05D4", "\u05D5\u05DB\u05D0\u05DC\u05D4", "\u05D4\u05D0\u05DC\u05D4", "\u05D5\u05D4\u05D0\u05DC\u05D4", "\u05E9\u05D0\u05DC\u05D4", "\u05D5\u05E9\u05D0\u05DC\u05D4"),
+        "\u05E9\u05D9" to setOf("\u05E9\u05E9\u05D9", "\u05D5\u05E9\u05E9\u05D9", "\u05DE\u05E9\u05D9", "\u05D5\u05DE\u05E9\u05D9"),
         "נתן" to setOf("שנתן", "כשנתן", "ושנתן"),
         "בני" to setOf("מבני", "ומבני"),
         "מרים" to setOf("המרים", "והמרים", "שהמרים"),
-        "אור" to setOf("האור", "באור", "לאור"),
+        "\u05D0\u05D5\u05E8" to setOf("\u05D4\u05D0\u05D5\u05E8", "\u05D1\u05D0\u05D5\u05E8", "\u05DC\u05D0\u05D5\u05E8", "\u05DE\u05D0\u05D5\u05E8"),
         "שיר" to setOf("השיר", "לשיר", "בשיר"),
         "אביב" to setOf("באביב", "האביב"),
         "אדם" to setOf("האדם", "והאדם", "לאדם", "באדם"),
@@ -593,16 +675,102 @@ object HebrewText {
         // A doctor's abbreviated title after the article spells the name
         // Hadar, which is said far more often than "the Dr.".
         "דר" to setOf("הדר", "והדר", "שהדר", "להדר", "בהדר", "מהדר", "כשהדר", "וכשהדר", "ושהדר", "שמהדר"),
+        // Common names and the everyday words they hide in, from a list of
+        // names crossed with how often each word is used: "about" and
+        // "when" (Gabi, Asher), "state" (Dina), "my husband" (Ali),
+        // "sixth" (Yishai), "orange" (Tom). Words the reader may well mean
+        // by the name ("to Yaron") stay out.
+        "\u05D2\u05D1\u05D9" to setOf("\u05DC\u05D2\u05D1\u05D9", "\u05D5\u05DC\u05D2\u05D1\u05D9", "\u05E9\u05DC\u05D2\u05D1\u05D9"),
+        "\u05D3\u05D9\u05E0\u05D4" to setOf("\u05DE\u05D3\u05D9\u05E0\u05D4", "\u05D5\u05DE\u05D3\u05D9\u05E0\u05D4", "\u05E9\u05DE\u05D3\u05D9\u05E0\u05D4"),
+        "\u05D0\u05E9\u05E8" to setOf("\u05DB\u05D0\u05E9\u05E8", "\u05D5\u05DB\u05D0\u05E9\u05E8", "\u05DE\u05D0\u05E9\u05E8", "\u05D5\u05DE\u05D0\u05E9\u05E8", "\u05E9\u05DE\u05D0\u05E9\u05E8", "\u05D1\u05D0\u05E9\u05E8", "\u05D5\u05D1\u05D0\u05E9\u05E8"),
+        "\u05D7\u05D9\u05D9\u05DD" to setOf("\u05D4\u05D7\u05D9\u05D9\u05DD", "\u05D5\u05D4\u05D7\u05D9\u05D9\u05DD", "\u05E9\u05D4\u05D7\u05D9\u05D9\u05DD", "\u05DB\u05E9\u05D4\u05D7\u05D9\u05D9\u05DD", "\u05D1\u05D7\u05D9\u05D9\u05DD", "\u05D5\u05D1\u05D7\u05D9\u05D9\u05DD", "\u05E9\u05D1\u05D7\u05D9\u05D9\u05DD", "\u05DC\u05D7\u05D9\u05D9\u05DD", "\u05D5\u05DC\u05D7\u05D9\u05D9\u05DD", "\u05DE\u05D4\u05D7\u05D9\u05D9\u05DD"),
+        "\u05DE\u05D9\u05DB\u05D4" to setOf("\u05E9\u05DE\u05D9\u05DB\u05D4", "\u05D5\u05E9\u05DE\u05D9\u05DB\u05D4"),
+        "\u05D2\u05D3\u05D9" to setOf("\u05D1\u05D2\u05D3\u05D9", "\u05D5\u05D1\u05D2\u05D3\u05D9", "\u05E9\u05D1\u05D2\u05D3\u05D9"),
+        "\u05E2\u05D3\u05D4" to setOf("\u05D5\u05E2\u05D3\u05D4", "\u05D4\u05E2\u05D3\u05D4", "\u05D5\u05D4\u05E2\u05D3\u05D4"),
+        "\u05E6\u05D1\u05D9" to setOf("\u05DE\u05E6\u05D1\u05D9", "\u05D5\u05DE\u05E6\u05D1\u05D9"),
+        "\u05E9\u05DE\u05D7\u05D4" to setOf("\u05D1\u05E9\u05DE\u05D7\u05D4", "\u05D5\u05D1\u05E9\u05DE\u05D7\u05D4", "\u05D4\u05E9\u05DE\u05D7\u05D4", "\u05D5\u05D4\u05E9\u05DE\u05D7\u05D4"),
+        "\u05D5\u05E8\u05D3" to setOf("\u05D4\u05D5\u05E8\u05D3", "\u05D5\u05D4\u05D5\u05E8\u05D3", "\u05DE\u05D5\u05E8\u05D3", "\u05E9\u05D5\u05E8\u05D3"),
+        "\u05E8\u05D6" to setOf("\u05D1\u05E8\u05D6", "\u05D5\u05D1\u05E8\u05D6"),
+        "\u05DE\u05D5\u05E8" to setOf("\u05E9\u05DE\u05D5\u05E8", "\u05D5\u05E9\u05DE\u05D5\u05E8"),
+        "\u05EA\u05D5\u05DD" to setOf("\u05D1\u05EA\u05D5\u05DD", "\u05D5\u05D1\u05EA\u05D5\u05DD", "\u05DB\u05EA\u05D5\u05DD", "\u05D5\u05DB\u05EA\u05D5\u05DD"),
+        "\u05E8\u05D5\u05E0\u05D9" to setOf("\u05DB\u05E8\u05D5\u05E0\u05D9", "\u05D5\u05DB\u05E8\u05D5\u05E0\u05D9"),
+        "\u05E8\u05D5\u05E0\u05D9\u05EA" to setOf("\u05DB\u05E8\u05D5\u05E0\u05D9\u05EA", "\u05D5\u05DB\u05E8\u05D5\u05E0\u05D9\u05EA"),
+        "\u05E8\u05D9\u05E0\u05D4" to setOf("\u05DE\u05E8\u05D9\u05E0\u05D4", "\u05D5\u05DE\u05E8\u05D9\u05E0\u05D4"),
+        "\u05E8\u05D5\u05EA" to setOf("\u05E9\u05E8\u05D5\u05EA", "\u05D5\u05E9\u05E8\u05D5\u05EA", "\u05DB\u05E9\u05E8\u05D5\u05EA", "\u05D5\u05DB\u05E9\u05E8\u05D5\u05EA"),
+        "\u05E8\u05D5\u05EA\u05D9" to setOf("\u05E9\u05E8\u05D5\u05EA\u05D9", "\u05D5\u05E9\u05E8\u05D5\u05EA\u05D9"),
+        "\u05E0\u05E2\u05D4" to setOf("\u05D4\u05E0\u05E2\u05D4", "\u05DE\u05E0\u05E2\u05D4"),
+        "\u05DC\u05D9\u05D0\u05EA" to setOf("\u05DE\u05DC\u05D9\u05D0\u05EA"),
+        "\u05D0\u05E4\u05E8\u05EA" to setOf("\u05DE\u05D0\u05E4\u05E8\u05EA"),
+        "\u05D2\u05D9\u05D0" to setOf("\u05E9\u05D2\u05D9\u05D0", "\u05D5\u05E9\u05D2\u05D9\u05D0", "\u05D4\u05D2\u05D9\u05D0"),
+        "\u05D2\u05D9\u05DC\u05D4" to setOf("\u05DE\u05D2\u05D9\u05DC\u05D4", "\u05D5\u05DE\u05D2\u05D9\u05DC\u05D4"),
+        "\u05D3\u05DC\u05D9\u05D4" to setOf("\u05DE\u05D3\u05DC\u05D9\u05D4", "\u05D5\u05DE\u05D3\u05DC\u05D9\u05D4"),
+        "\u05D7\u05D9\u05D4" to setOf("\u05E9\u05D7\u05D9\u05D4", "\u05D5\u05E9\u05D7\u05D9\u05D4", "\u05D4\u05D7\u05D9\u05D4", "\u05D5\u05D4\u05D7\u05D9\u05D4"),
+        "\u05D8\u05D5\u05D1\u05D4" to setOf("\u05D4\u05D8\u05D5\u05D1\u05D4", "\u05D5\u05D4\u05D8\u05D5\u05D1\u05D4", "\u05DC\u05D8\u05D5\u05D1\u05D4", "\u05D5\u05DC\u05D8\u05D5\u05D1\u05D4"),
+        "\u05D9\u05D4\u05D5\u05D3\u05D9\u05EA" to setOf("\u05D4\u05D9\u05D4\u05D5\u05D3\u05D9\u05EA", "\u05D5\u05D4\u05D9\u05D4\u05D5\u05D3\u05D9\u05EA"),
+        "\u05D9\u05E4\u05D4" to setOf("\u05D4\u05D9\u05E4\u05D4", "\u05D5\u05D4\u05D9\u05E4\u05D4"),
+        "\u05D9\u05E8\u05D3\u05DF" to setOf("\u05D4\u05D9\u05E8\u05D3\u05DF", "\u05D5\u05D4\u05D9\u05E8\u05D3\u05DF"),
+        "\u05D9\u05E9\u05D9" to setOf("\u05E9\u05D9\u05E9\u05D9", "\u05D5\u05E9\u05D9\u05E9\u05D9", "\u05E9\u05DC\u05D9\u05E9\u05D9"),
+        "\u05DE\u05EA\u05DF" to setOf("\u05D1\u05DE\u05EA\u05DF"),
+        "\u05E0\u05EA\u05D9" to setOf("\u05E9\u05E0\u05EA\u05D9", "\u05D5\u05E9\u05E0\u05EA\u05D9"),
+        "\u05E1\u05EA\u05D9\u05D5" to setOf("\u05D4\u05E1\u05EA\u05D9\u05D5", "\u05D5\u05D4\u05E1\u05EA\u05D9\u05D5", "\u05D1\u05E1\u05EA\u05D9\u05D5"),
+        "\u05E2\u05D5\u05DE\u05E8" to setOf("\u05D4\u05E2\u05D5\u05DE\u05E8", "\u05D1\u05E2\u05D5\u05DE\u05E8"),
+        "\u05E4\u05E8\u05D9" to setOf("\u05DB\u05E4\u05E8\u05D9", "\u05D5\u05DB\u05E4\u05E8\u05D9"),
+        "\u05E6\u05D9\u05D5\u05DF" to setOf("\u05DC\u05E6\u05D9\u05D5\u05DF", "\u05D4\u05E6\u05D9\u05D5\u05DF", "\u05D5\u05D4\u05E6\u05D9\u05D5\u05DF"),
+        "\u05E6\u05D9\u05DC\u05D4" to setOf("\u05D4\u05E6\u05D9\u05DC\u05D4", "\u05D5\u05D4\u05E6\u05D9\u05DC\u05D4", "\u05DE\u05E6\u05D9\u05DC\u05D4"),
+        "\u05E7\u05E8\u05DF" to setOf("\u05E9\u05E7\u05E8\u05DF", "\u05D5\u05E9\u05E7\u05E8\u05DF", "\u05D4\u05E7\u05E8\u05DF", "\u05D5\u05D4\u05E7\u05E8\u05DF"),
+        "\u05E8\u05DF" to setOf("\u05DE\u05E8\u05DF", "\u05E9\u05DE\u05E8\u05DF"),
+        "\u05E8\u05DD" to setOf("\u05DB\u05E8\u05DD", "\u05D5\u05DB\u05E8\u05DD", "\u05D1\u05E8\u05DD"),
+        "\u05E8\u05E4\u05D9" to setOf("\u05DE\u05E8\u05E4\u05D9"),
+        "\u05E8\u05E2\u05E0\u05DF" to setOf("\u05DC\u05E8\u05E2\u05E0\u05DF", "\u05DE\u05E8\u05E2\u05E0\u05DF", "\u05D5\u05DE\u05E8\u05E2\u05E0\u05DF"),
+        "\u05E9\u05E8\u05D5\u05DF" to setOf("\u05D4\u05E9\u05E8\u05D5\u05DF", "\u05DB\u05E9\u05E8\u05D5\u05DF", "\u05D5\u05DB\u05E9\u05E8\u05D5\u05DF"),
+        "\u05EA\u05DE\u05D9" to setOf("\u05DB\u05EA\u05DE\u05D9", "\u05D5\u05DB\u05EA\u05DE\u05D9"),
+        "\u05D1\u05E8\u05DB\u05D4" to setOf("\u05D4\u05D1\u05E8\u05DB\u05D4", "\u05D5\u05D4\u05D1\u05E8\u05DB\u05D4", "\u05D1\u05D1\u05E8\u05DB\u05D4", "\u05D5\u05D1\u05D1\u05E8\u05DB\u05D4"),
+        "\u05DC\u05D9\u05DC\u05D9" to setOf("\u05E9\u05DC\u05D9\u05DC\u05D9", "\u05D5\u05E9\u05DC\u05D9\u05DC\u05D9"),
+        "\u05DC\u05D9\u05D4" to setOf("\u05DB\u05DC\u05D9\u05D4", "\u05D5\u05DB\u05DC\u05D9\u05D4"),
+        "\u05DE\u05D0\u05D9" to setOf("\u05D1\u05DE\u05D0\u05D9", "\u05D5\u05D1\u05DE\u05D0\u05D9", "\u05E9\u05DE\u05D0\u05D9", "\u05D5\u05E9\u05DE\u05D0\u05D9"),
+        "\u05E0\u05D5\u05D9\u05D4" to setOf("\u05D1\u05E0\u05D5\u05D9\u05D4", "\u05D5\u05D1\u05E0\u05D5\u05D9\u05D4", "\u05E9\u05E0\u05D5\u05D9\u05D4"),
+        "\u05E0\u05D5\u05D9" to setOf("\u05D1\u05E0\u05D5\u05D9", "\u05D5\u05D1\u05E0\u05D5\u05D9", "\u05DE\u05E0\u05D5\u05D9", "\u05D5\u05DE\u05E0\u05D5\u05D9", "\u05E9\u05E0\u05D5\u05D9"),
+        "\u05E0\u05D5\u05E8\u05D4" to setOf("\u05DE\u05E0\u05D5\u05E8\u05D4", "\u05D5\u05DE\u05E0\u05D5\u05E8\u05D4"),
+        "\u05E2\u05D5\u05D6" to setOf("\u05DE\u05E2\u05D5\u05D6"),
+        "\u05E2\u05D9\u05D3\u05D5" to setOf("\u05D4\u05E2\u05D9\u05D3\u05D5", "\u05D5\u05D4\u05E2\u05D9\u05D3\u05D5"),
+        "\u05E2\u05D9\u05D3\u05DF" to setOf("\u05D4\u05E2\u05D9\u05D3\u05DF", "\u05D1\u05E2\u05D9\u05D3\u05DF"),
+        "\u05E6\u05D5\u05E8" to setOf("\u05DE\u05E6\u05D5\u05E8", "\u05D5\u05DE\u05E6\u05D5\u05E8"),
+        "\u05E7\u05D9\u05DD" to setOf("\u05D4\u05E7\u05D9\u05DD", "\u05D5\u05D4\u05E7\u05D9\u05DD", "\u05E9\u05D4\u05E7\u05D9\u05DD", "\u05DC\u05D4\u05E7\u05D9\u05DD", "\u05DE\u05E7\u05D9\u05DD", "\u05D5\u05DE\u05E7\u05D9\u05DD", "\u05E9\u05E7\u05D9\u05DD"),
+        "\u05DE\u05DC\u05DB\u05D4" to setOf("\u05DE\u05DE\u05DC\u05DB\u05D4", "\u05D5\u05DE\u05DE\u05DC\u05DB\u05D4", "\u05D4\u05DE\u05DC\u05DB\u05D4", "\u05D5\u05D4\u05DE\u05DC\u05DB\u05D4"),
+        "\u05D0\u05D5\u05E8\u05D4" to setOf("\u05D5\u05DC\u05DB\u05D0\u05D5\u05E8\u05D4"),
+        "\u05D0\u05DE\u05D9\u05EA\u05D9" to setOf("\u05D4\u05D0\u05DE\u05D9\u05EA\u05D9", "\u05D5\u05D4\u05D0\u05DE\u05D9\u05EA\u05D9"),
+        "\u05D1\u05DC\u05D4" to setOf("\u05DE\u05D1\u05DC\u05D4", "\u05D5\u05DE\u05D1\u05DC\u05D4"),
+        "\u05D3\u05D5\u05E8" to setOf("\u05DB\u05D3\u05D5\u05E8", "\u05D5\u05DB\u05D3\u05D5\u05E8", "\u05D4\u05D3\u05D5\u05E8", "\u05D5\u05D4\u05D3\u05D5\u05E8"),
+        "\u05D3\u05D5\u05E8\u05D9" to setOf("\u05DB\u05D3\u05D5\u05E8\u05D9", "\u05D5\u05DB\u05D3\u05D5\u05E8\u05D9"),
+        "\u05D4\u05D2\u05E8" to setOf("\u05DE\u05D4\u05D2\u05E8", "\u05D5\u05DE\u05D4\u05D2\u05E8"),
+        "\u05D4\u05DC\u05DF" to setOf("\u05DC\u05D4\u05DC\u05DF", "\u05D5\u05DC\u05D4\u05DC\u05DF", "\u05E9\u05DC\u05D4\u05DC\u05DF"),
+        "\u05D5\u05E8\u05D3\u05D4" to setOf("\u05D4\u05D5\u05E8\u05D3\u05D4", "\u05D5\u05D4\u05D5\u05E8\u05D3\u05D4", "\u05DC\u05D4\u05D5\u05E8\u05D3\u05D4"),
+        "\u05D9\u05E2\u05E8\u05D4" to setOf("\u05E9\u05D9\u05E2\u05E8\u05D4", "\u05D5\u05E9\u05D9\u05E2\u05E8\u05D4"),
+        "\u05DC\u05D1" to setOf("\u05DB\u05DC\u05D1", "\u05D5\u05DB\u05DC\u05D1", "\u05E9\u05DC\u05D1", "\u05D5\u05E9\u05DC\u05D1"),
+        "\u05E1\u05D5\u05E4\u05D9" to setOf("\u05D4\u05E1\u05D5\u05E4\u05D9", "\u05D5\u05D4\u05E1\u05D5\u05E4\u05D9", "\u05D1\u05E1\u05D5\u05E4\u05D9"),
+        "\u05E9\u05D0\u05D5\u05DC" to setOf("\u05DC\u05E9\u05D0\u05D5\u05DC", "\u05D5\u05DC\u05E9\u05D0\u05D5\u05DC"),
+        "\u05E9\u05D5\u05DF" to setOf("\u05DC\u05E9\u05D5\u05DF", "\u05D5\u05DC\u05E9\u05D5\u05DF", "\u05E9\u05E9\u05D5\u05DF", "\u05E9\u05DE\u05E9\u05D5\u05DF"),
+        "\u05E8\u05E0\u05D9" to setOf("\u05E9\u05DE\u05E8\u05E0\u05D9"),
+        "\u05EA\u05E8\u05E6\u05D4" to setOf("\u05E9\u05EA\u05E8\u05E6\u05D4", "\u05D5\u05E9\u05EA\u05E8\u05E6\u05D4"),
+        "\u05E2\u05DC\u05D9" to setOf("\u05D1\u05E2\u05DC\u05D9", "\u05D5\u05D1\u05E2\u05DC\u05D9", "\u05E9\u05D1\u05E2\u05DC\u05D9"),
+        "\u05D7\u05E1\u05DF" to setOf("\u05DE\u05D7\u05E1\u05DF", "\u05D5\u05DE\u05D7\u05E1\u05DF"),
+        "\u05E7\u05E8\u05D9\u05DF" to setOf("\u05DC\u05D4\u05E7\u05E8\u05D9\u05DF", "\u05DE\u05E7\u05E8\u05D9\u05DF"),
         // Arabic names hiding in everyday words: "actual" (so Ali), "at the
         // age of" (with Omar), "with hope", "in good (faith)"; and names that
         // start with the article's letters: "to despair" (Elias), "for the
         // important" (Ilham).
         "علي" to setOf("فعلي"),
         "عمر" to setOf("بعمر"),
-        "امل" to setOf("بامل"),
+        "امل" to setOf("بامل", "كامل", "وكامل"),
         "حسن" to setOf("بحسن"),
         "الياس" to setOf("للياس"),
         "الهام" to setOf("للهام"),
+        // "Generous" (so Reem), "we have" (Dina), India (Hind), "her
+        // mouth" (Maha).
+        "ريم" to setOf("كريم", "وكريم", "فكريم"),
+        "دينا" to setOf("لدينا", "ولدينا", "فلدينا"),
+        "هند" to setOf("الهند", "والهند", "بالهند", "للهند"),
+        "مها" to setOf("فمها"),
         // Russian and Ukrainian names whose case forms spell a common word:
         // "hello" on the phone (Alla), "when" (Kolya), "ago" and "that's why"
         // (Toma), "cute" and "dear" (Mila), "on the left" (Lev).
@@ -611,6 +779,21 @@ object HebrewText {
         "тома" to setOf("тому"),
         "мила" to setOf("мило", "милой"),
         "лев" to setOf("левом"),
+        // "Need" (Nadya), "any" (Lyuba), "bones" (Kostya), "that's why"
+        // (Tom), "data" (Dana), "people" (Lyuda), "has" (Maya).
+        "надя" to setOf("надо"),
+        "люба" to setOf("любой"),
+        "костя" to setOf("костей"),
+        "том" to setOf("тому"),
+        "дана" to setOf("дано", "дані"),
+        "женя" to setOf("жена", "жены", "жену", "женой"),
+        "люда" to setOf("люди", "людей"),
+        "леся" to setOf("леса", "лесу"),
+        "нина" to setOf("нині"),
+        "мая" to setOf("має", "маю"),
+        "рада" to setOf("ради"),
+        "ната" to setOf("нато"),
+        "аня" to setOf("ані"),
     )
 
     /**
@@ -643,9 +826,11 @@ object HebrewText {
         val markerIndex = (1 until scalars.size).firstOrNull { scalars[it] in diminutiveMarkers } ?: return emptyList()
         val core = normalize(String(scalars, 0, markerIndex))
         val ending = normalize(String(scalars, markerIndex + 1, scalars.size - markerIndex - 1))
+        // "Don't" is no Don and "can't" no Can: that ending is never a nickname's.
+        if (ending == "t" && core.endsWith("n")) return emptyList()
         val coreGraphemes = graphemesOf(core)
         if (ending != "ה" || coreGraphemes.size <= 2 || coreGraphemes.last() != "ל") return listOf(core)
-        return listOf(core, coreGraphemes.dropLast(1).joinToString(""))
+        return listOf(core, normalize(coreGraphemes.dropLast(1).joinToString("")))
     }
 
     /**
@@ -769,6 +954,7 @@ object HebrewText {
      */
     internal val wordsThatNeverEndAName: Set<String> = setOf(
         "לי", "לו", "לה", "לך", "לנו", "לכם", "להם", "של", "את", "עם", "על", "אל", "כי", "גם", "זה", "זו", "לא",
+        "\u05DE\u05D4", "\u05DE\u05D9", "\u05DB\u05DC",
     )
 
     /**
@@ -821,6 +1007,10 @@ object HebrewText {
      */
     fun stripAttachedPrefixOrVariant(rawWord: String, normalizedWord: String, stem: String): Boolean {
         if (stripAttachedPrefix(normalizedWord, stem)) return true
+        if (splittingPresentationForms(rawWord).any { it in '\u05DA'..'\u05E6' }) {
+            val typed = typedSpelling(rawWord)
+            if (typed != normalizedWord && stripAttachedPrefix(typed, stem)) return true
+        }
         // A word with a mark in it can still be a listed nickname: the closing
         // quote of a quoted 'savtush' stopped it being looked up.
         if (diminutiveCores(rawWord).any { stripAttachedPrefix(it, stem) }) return true
@@ -867,6 +1057,7 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
      */
     private class Plan(phrase: String) {
         val words = HebrewText.phraseWords(phrase)
+        val isSingleMona = words.singleOrNull() == "مني" && 'ى' in phrase
         val isHan = HebrewText.containsHan(phrase)
         val isInflectable = words.size == 1 && words[0] in HebrewText.inflectableOfferedWords
         val variants = if (isInflectable) HebrewText.spellingVariants[words[0]] ?: emptySet() else emptySet()
@@ -886,6 +1077,8 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
     private inner class CaptionWord(val raw: String) {
         val normalized = HebrewText.normalizeCaptionWord(raw)
         val trimmed = trimmingEdgePunctuation(raw)
+        val blocksNameJoin = raw.lastOrNull { it !in "\"'”’»›)]}\u05F3\u05F4" }
+            ?.let { it in ".!?\u2026,\u060C" } == true
         private val readings = HashMap<String, Reading>(2)
 
         fun readFor(phrase: String, plan: Plan): Reading = readings.getOrPut(phrase) { Reading(this, plan) }
@@ -908,7 +1101,15 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
             else -> HebrewText.isNameCaseForm(normalized, plan.words[0]) || HebrewText.isLatinNameWithS(normalized, plan.words[0], captionLanguage)
         }
 
-        val startsPhrase: Boolean = !plan.isHan && HebrewText.stripAttachedPrefixOrVariant(raw, normalized, plan.words[0])
+        // "From me" also follows "and" or "so". A full name or an
+        // alert explicitly saved with ya still accepts either spelling.
+        private val isFromMe: Boolean
+            get() = (normalized == "مني" || normalized == "ومني" || normalized == "فمني") && 'ي' in raw
+
+        val startsPhrase: Boolean = !plan.isHan && !(plan.isSingleMona && isFromMe) && (
+            HebrewText.stripAttachedPrefixOrVariant(raw, normalized, plan.words[0]) ||
+                HebrewText.startsSavedPhrase(normalized, plan.words[0], single = plan.words.size == 1)
+            )
 
         val isJoinedPair: Boolean =
             !plan.isHan && plan.words.size == 2 && HebrewText.stripAttachedPrefix(HebrewText.foldingFinalLetters(normalized), plan.joined)
@@ -948,7 +1149,7 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
     }
 
     /**
-     * The words of [text], split at spaces and word joiners, each the same
+     * The words of [text], split at spaces, joiners and pauses, each the same
      * object as the last call's word at that place when it reads the same,
      * so the words a line already had cost nothing.
      */
@@ -961,7 +1162,8 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
             if (isBetweenWords(codePoint)) {
                 if (start >= 0) words.add(captionWord(text, start, index, words.size))
                 start = -1
-            } else if (start < 0) {
+            } else if (start < 0 || followsPause(text, index)) {
+                if (start >= 0) words.add(captionWord(text, start, index, words.size))
                 start = index
             }
             index += Character.charCount(codePoint)
@@ -1084,7 +1286,7 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
                     if (word.normalized.isEmpty() || next.normalized.isEmpty()) continue
                     if (word.normalized in HebrewText.wordsThatTakeNoName) continue
                     if (next.normalized in HebrewText.wordsThatNeverEndAName) continue
-                    if (!word.gluesWith(next)) continue
+                    if (caption[index].blocksNameJoin || !word.gluesWith(next)) continue
                     val matchedText = caption[index].trimmed + " " + caption[index + 1].trimmed
                     unordered.add(KeywordMatch(alert.id, phrase, matchedText, index) to sequence)
                     sequence += 1
@@ -1175,6 +1377,32 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
 
         private fun isBetweenWords(codePoint: Int) = isKeywordWhitespace(codePoint) || HebrewText.isWordJoiner(codePoint)
 
+        // Keep the pause on the first word. A comma between digits and
+        // the single dots in an abbreviation belong to the original word.
+        private fun followsPause(text: String, index: Int): Boolean {
+            if (index == 0 || index == text.length) return false
+            var start = index - 1
+            when (text[start]) {
+                ',', '\u060C', '\u2026' -> Unit
+                '.' -> {
+                    if (text[index] == '.') return false
+                    while (start > 0 && text[start - 1] == '.') start--
+                    if (index - start < 3) return false
+                }
+                else -> return false
+            }
+            if (!Character.isLetter(text.codePointAt(index))) return false
+            while (start > 0) {
+                val left = text.codePointBefore(start)
+                when (Character.getType(left).toByte()) {
+                    Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK ->
+                        start -= Character.charCount(left)
+                    else -> return Character.isLetter(left)
+                }
+            }
+            return false
+        }
+
         /**
          * Where the words [droppingCutOffWord] keeps end in [text], a line
          * with its direction marks taken out that [endsInCutOffWord]: the
@@ -1186,7 +1414,10 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
                 while (end > 0 && isBetweenWords(text.codePointBefore(end))) end -= Character.charCount(text.codePointBefore(end))
                 if (end == 0) return 0
                 var start = end
-                while (start > 0 && !isBetweenWords(text.codePointBefore(start))) start -= Character.charCount(text.codePointBefore(start))
+                while (start > 0 && !isBetweenWords(text.codePointBefore(start))) {
+                    start -= Character.charCount(text.codePointBefore(start))
+                    if (followsPause(text, start)) break
+                }
                 if (HebrewText.normalize(text.substring(start, end)).isNotEmpty()) return start
                 end = start
             }
@@ -1194,7 +1425,14 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
 
         internal fun droppingCutOffWord(text: String): String {
             if (!endsInCutOffWord(text)) return text
-            val words = splitOnKeywordWhitespace(HebrewText.separatingJoiners(HebrewText.removingDirectionMarks(text))).toMutableList()
+            val line = HebrewText.removingDirectionMarks(text)
+            val separated = buildString {
+                for (index in line.indices) {
+                    if (followsPause(line, index)) append(' ')
+                    append(line[index])
+                }
+            }
+            val words = splitOnKeywordWhitespace(HebrewText.separatingJoiners(separated)).toMutableList()
             val last = words.lastOrNull() ?: return text
             if (!(last.endsWith("...") || last.endsWith("…"))) return text
             while (words.isNotEmpty() && HebrewText.normalize(words.last()).isEmpty()) words.removeAt(words.lastIndex)

@@ -20,7 +20,7 @@ struct SoundAlertReplayTests {
         var monoxideAlerted = false
 
         var line: String {
-            [name, alerted ? "1" : "0", String(format: "%.4f", smokeConfidence), smokeLabel, smokeBeat ? "1" : "0", monoxideBeat ? "1" : "0", monoxideAlerted ? "1" : "0"]
+            [name, alerted ? "1" : "0", String(smokeConfidence), smokeLabel, smokeBeat ? "1" : "0", monoxideBeat ? "1" : "0", monoxideAlerted ? "1" : "0"]
                 .joined(separator: "\t")
         }
     }
@@ -59,7 +59,7 @@ struct SoundAlertReplayTests {
         var policy = SoundEventPolicy()
         var smokeClass: [SoundObservation] = []
         for await observation in SoundAnalysisDetector().observations(audio: audio, availability: { failure.note($0) }) {
-            if observation.identifier != "smoke_detector" { heard.otherSounds += 1 }
+            if SoundEventCatalog.isOtherSoundReading(observation.identifier) { heard.otherSounds += 1 }
             if isSmokeClass(observation.identifier) { smokeClass.append(observation) }
             if let event = policy.evaluate(observation)?.event, event.importance == .critical {
                 if event.identifier == "smoke_detector" { heard.alerted = true }
