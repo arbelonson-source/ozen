@@ -237,7 +237,7 @@ class CaptionSession(
     // In a call the captions hear the caller, the sound alerts go on hearing
     // the room, and the caller's voice also plays for a person who hears some.
     private val callAudio = CallAudioSwitch(audio)
-    internal val callVoice = CallVoicePlayer(context, cancelEcho = { (audio as? AndroidAudioCapture)?.cancelsEcho = it })
+    internal val callVoice = CallVoicePlayer(context, cancelEcho = { (audio as? AndroidAudioCapture)?.cancelsEcho = it }, onNoLongerAloud = { calls.noLongerAloud() })
 
     val pipeline = CaptionPipeline(
         scope = scope,
@@ -990,8 +990,9 @@ class CaptionSession(
 
             override fun keepAlive() = ListeningService.startForCall(context).also { if (!it) note("The phone refused the service a call needs") }
 
-            override fun playVoice(on: Boolean) {
-                if (on) callVoice.start() else callVoice.stop()
+            override fun playVoice(on: Boolean): Boolean {
+                if (on) callVoice.start(settings.current.value.calls.callerVoice) else callVoice.stop()
+                return on && callVoice.aloud
             }
 
             override fun playAloud(on: Boolean) {

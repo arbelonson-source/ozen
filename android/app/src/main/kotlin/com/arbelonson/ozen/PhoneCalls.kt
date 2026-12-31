@@ -57,7 +57,7 @@ internal class PhoneCalls(
         fun keepAlive(): Boolean
 
         /** The caller's voice starts or stops playing. */
-        fun playVoice(on: Boolean)
+        fun playVoice(on: Boolean): Boolean
 
         fun playAloud(on: Boolean)
 
@@ -190,6 +190,11 @@ internal class PhoneCalls(
         host.playAloud(on)
     }
 
+    /** Something else than a choice took the voice off the loudspeaker. */
+    fun noLongerAloud() {
+        loud.value = false
+    }
+
     fun say(text: String, callId: String?): Boolean {
         val trimmed = text.trim()
         if (line.phase.value.call?.id != callId) return false
@@ -317,7 +322,7 @@ internal class PhoneCalls(
         talkedIn = call.call.id
         paragraphs = CallParagraphs()
         kept = host.keepAlive()
-        host.playVoice(true)
+        loud.value = host.playVoice(true)
         announcing?.cancel()
         announcing = scope.launch { sayConnected() }
         listeningForSilence?.cancel()

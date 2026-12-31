@@ -51,7 +51,8 @@ class PhoneCallsTest {
         override fun blinkLight() { did += "light" }
         override fun stopLight() { did += "dark" }
         override fun keepAlive(): Boolean { did += "service"; return serviceStarts }
-        override fun playVoice(on: Boolean) { did += "voice $on" }
+        var beginsAloud = false
+        override fun playVoice(on: Boolean): Boolean { did += "voice $on"; return on && beginsAloud }
         override fun playAloud(on: Boolean) { did += "aloud $on" }
         override fun lineWanted() = wanted()
         override fun newestLine() = line
@@ -221,6 +222,16 @@ class PhoneCallsTest {
         assertEquals(listOf("Hello"), line.said)
         line.end(CallEndReason.CallerLeft)
         assertFalse(calls.say("Are you there", "a"))
+    }
+
+    @Test
+    fun `a call that begins on the loudspeaker shows it, until something else than a choice ends that`() = calls { calls ->
+        host.beginsAloud = true
+        line.ring(name = "Dana", id = "a")
+        calls.answer("a")
+        assertTrue(calls.aloud.value)
+        calls.noLongerAloud()
+        assertFalse(calls.aloud.value)
     }
 
     @Test

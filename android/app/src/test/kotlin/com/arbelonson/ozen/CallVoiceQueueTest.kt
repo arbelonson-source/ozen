@@ -6,6 +6,7 @@ import com.arbelonson.ozen.core.AudioInputDescriptor
 import com.arbelonson.ozen.core.AudioPermission
 import com.arbelonson.ozen.core.CallAudioSwitch
 import com.arbelonson.ozen.core.CallSound
+import com.arbelonson.ozen.core.CallerVoice
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -48,19 +49,115 @@ class CallVoiceQueueTest {
         for (type in listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_BLE_SPEAKER)) assertFalse(CallVoicePlayer.isPrivate(type))
     }
 
+    private val phone = listOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+    private var outputs = phone
+    private var ended = 0
+
+    private fun voice() = CallVoiceChoice({ outputs }) { ended += 1 }.apply { begin() }
+
     @Test
     fun `the ear sensor works only while the voice is in the earpiece`() {
-        val phone = listOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
-        assertEquals(CallVoiceWay(isHeard = true, isAtTheEar = true, cancelsEcho = false), CallVoiceWay.of(phone, aloud = false, phoneSpeaks = false))
-        assertEquals(CallVoiceWay(isHeard = true, isAtTheEar = false, cancelsEcho = false), CallVoiceWay.of(phone + AudioDeviceInfo.TYPE_HEARING_AID, aloud = false, phoneSpeaks = false))
-        assertEquals(CallVoiceWay(isHeard = true, isAtTheEar = false, cancelsEcho = true), CallVoiceWay.of(phone, aloud = true, phoneSpeaks = false))
-        assertEquals(CallVoiceWay.Silent, CallVoiceWay.of(listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), aloud = false, phoneSpeaks = false))
+        val voice = voice()
+        assertEquals(CallVoiceWay(isHeard = true, isAtTheEar = true, cancelsEcho = false), voice.way(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE))
+        assertEquals(CallVoiceWay(isHeard = true, isAtTheEar = false, cancelsEcho = false), voice.way(AudioDeviceInfo.TYPE_HEARING_AID))
+        voice.choose(true)
+        assertEquals(CallVoiceWay(isHeard = true, isAtTheEar = false, cancelsEcho = true), voice.way(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
     }
 
     @Test
     fun `while the phone says a reply the caller's voice waits and nothing takes the reply out of the microphone`() {
-        val phone = listOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
-        for (aloud in listOf(true, false)) assertEquals(CallVoiceWay.Silent, CallVoiceWay.of(phone, aloud, phoneSpeaks = true))
+        for (aloud in listOf(true, false)) {
+            val voice = voice().apply { choose(aloud) }
+            voice.phoneSpeaks = true
+            voice.taken()
+            assertEquals(CallVoiceWay.Silent, voice.way(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE))
+            voice.phoneSpeaks = false
+            assertEquals(aloud, voice.aloud)
+            assertTrue(voice.way(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE).isHeard)
+        }
+    }
+
+    @Test
+    fun `nobody chose the loudspeaker, so a phone that plays there anyway is silent`() {
+        for (on in listOf(null, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HDMI)) assertEquals(CallVoiceWay.Silent, voice().way(on))
+    }
+
+    @Test
+    fun `a headset that goes silences the voice at once, and then it plays at the ear or not at all`() {
+        outputs = phone + AudioDeviceInfo.TYPE_WIRED_HEADSET
+        val voice = voice()
+        assertTrue(voice.way(AudioDeviceInfo.TYPE_WIRED_HEADSET).isHeard)
+        voice.headsetGoes()
+        assertEquals(CallVoiceWay.Silent, voice.way(AudioDeviceInfo.TYPE_WIRED_HEADSET))
+        outputs = phone
+        voice.outputsChanged()
+        assertEquals(CallVoiceWay.Silent, voice.way(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
+        assertTrue(voice.way(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE).isAtTheEar)
+        voice.headsetGoes()
+        voice.headsetWent()
+        assertTrue(voice.way(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE).isAtTheEar)
+    }
+
+    @Test
+    fun `only a choice makes the voice loud, and every other change ends that`() {
+        val changes = mapOf<String, (CallVoiceChoice) -> Unit>(
+            "headphones pulled out" to { it.headsetGoes() },
+            "a hearing aid connected" to { outputs = phone + AudioDeviceInfo.TYPE_HEARING_AID; it.outputsChanged() },
+            "Bluetooth gone" to { outputs = phone; it.outputsChanged() },
+            "another app's sound" to { it.taken() },
+            "the next call" to { it.begin() },
+        )
+        for ((what, change) in changes) {
+            outputs = if (what == "Bluetooth gone") phone + AudioDeviceInfo.TYPE_BLUETOOTH_A2DP else phone
+            val voice = voice().apply { choose(true) }
+            ended = 0
+            change(voice)
+            assertFalse(voice.aloud, what)
+            assertFalse(voice.way(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).isHeard, what)
+            assertEquals(if (what == "the next call") 0 else 1, ended, what)
+            voice.choose(true)
+            assertTrue(voice.way(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).isHeard, "$what, and then chosen again")
+        }
+    }
+
+    @Test
+    fun `a call begins the way the family chose, and no voice stays none until the loudspeaker is asked for`() {
+        val voice = voice()
+        voice.begin(CallerVoice.Aloud)
+        assertTrue(voice.aloud && voice.way(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).isHeard)
+        voice.headsetGoes()
+        voice.headsetWent()
+        assertFalse(voice.aloud || voice.way(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).isHeard)
+        outputs = phone + AudioDeviceInfo.TYPE_HEARING_AID
+        voice.begin(CallerVoice.Aloud)
+        assertFalse(voice.aloud, "somebody has hearing aids on")
+        assertTrue(voice.way(AudioDeviceInfo.TYPE_HEARING_AID).isHeard)
+        outputs = phone
+        voice.begin(CallerVoice.Off)
+        for (on in phone + AudioDeviceInfo.TYPE_HEARING_AID) assertEquals(CallVoiceWay.Silent, voice.way(on))
+        voice.outputsChanged()
+        assertEquals(CallVoiceWay.Silent, voice.way(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE))
+        voice.choose(true)
+        assertTrue(voice.way(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).isHeard)
+    }
+
+    @Test
+    fun `a list of the same outputs, as the phone gives when asked for changes, ends nothing`() {
+        val voice = voice().apply { choose(true) }
+        voice.outputsChanged()
+        outputs = phone + AudioDeviceInfo.TYPE_HDMI
+        voice.outputsChanged()
+        assertTrue(voice.aloud)
+    }
+
+    @Test
+    fun `another app's sound silences the voice until it is over, and it comes back at the ear`() {
+        val voice = voice().apply { choose(true) }
+        voice.taken()
+        assertEquals(CallVoiceWay.Silent, voice.way(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE))
+        voice.isTaken = false
+        assertTrue(voice.way(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE).isAtTheEar)
+        assertEquals(CallVoiceWay.Silent, voice.way(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
     }
 
     @Test

@@ -8,11 +8,11 @@ internal data class CallVoiceWay(val isHeard: Boolean, val isAtTheEar: Boolean, 
     companion object {
         val Silent = CallVoiceWay(isHeard = false, isAtTheEar = false, cancelsEcho = false)
 
-        fun of(outputs: List<Int>, aloud: Boolean, phoneSpeaks: Boolean): CallVoiceWay {
-            if (phoneSpeaks) return Silent
-            if (aloud) return CallVoiceWay(isHeard = true, isAtTheEar = false, cancelsEcho = true)
-            val own = outputs.filter(CallVoicePlayer::isPrivate)
-            return CallVoiceWay(own.isNotEmpty(), own.isNotEmpty() && own.all { it == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }, cancelsEcho = false)
+        val Aloud = CallVoiceWay(isHeard = true, isAtTheEar = false, cancelsEcho = true)
+
+        fun toOneself(playingOn: Int?): CallVoiceWay = when {
+            playingOn == null || !CallVoicePlayer.isPrivate(playingOn) -> Silent
+            else -> CallVoiceWay(isHeard = true, isAtTheEar = playingOn == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, cancelsEcho = false)
         }
     }
 }

@@ -52,6 +52,7 @@ import com.arbelonson.ozen.core.CallLineState
 import com.arbelonson.ozen.core.CallSettings
 import com.arbelonson.ozen.core.CallText
 import com.arbelonson.ozen.core.CallLine
+import com.arbelonson.ozen.core.CallerVoice
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.Chevron
 import com.arbelonson.ozen.ui.GroupFootnote
@@ -136,6 +137,15 @@ internal fun CallsSection(calls: CallSettings, access: CallsAccess, quietHours: 
             CallText.linkIntro + " " + CallText.linkNeeds
         },
     )
+    if (calls.takesCalls) {
+        SectionHeader(CallText.callerVoice)
+        SettingsGroup {
+            for ((way, name) in listOf(CallerVoice.Ear to CallText.callerVoiceEar, CallerVoice.Aloud to CallText.callerVoiceLoud, CallerVoice.Off to CallText.callerVoiceNone)) {
+                item { ChoiceRow(name, null, selected = calls.callerVoice == way) { access.onChange { it.copy(callerVoice = way) } } }
+            }
+        }
+        GroupFootnote(CallText.callerVoiceNote)
+    }
 }
 
 @Composable

@@ -278,6 +278,17 @@ class CallCaptions(
 }
 
 /**
+ * Where the caller's own voice plays when a call begins, for a person who
+ * hears some of it. Captions come either way. [Ear] is also a headset or a
+ * hearing aid: everything that only one person listens to.
+ */
+enum class CallerVoice(val rawValue: String) {
+    Ear("ear"),
+    Aloud("aloud"),
+    Off("off"),
+}
+
+/**
  * [showsCallerWhatWasHeard]: the caller sees the captions of what they
  * say, and can repeat a word that came out wrong. [usesSimpleScreen]: a call
  * is only who it is, very large captions and Hang up, for a person who
@@ -288,12 +299,14 @@ data class CallSettings(
     val nameShownToCallers: String = "",
     val showsCallerWhatWasHeard: Boolean = true,
     val usesSimpleScreen: Boolean = false,
+    val callerVoice: CallerVoice = CallerVoice.Ear,
 ) {
     internal fun toJsonObject(): JsonObject = buildJsonObject {
         put("takesCalls", takesCalls)
         put("nameShownToCallers", nameShownToCallers)
         put("showsCallerWhatWasHeard", showsCallerWhatWasHeard)
         put("usesSimpleScreen", usesSimpleScreen)
+        put("callerVoice", callerVoice.rawValue)
     }
 
     companion object {
@@ -304,6 +317,7 @@ data class CallSettings(
                 nameShownToCallers = (saved["nameShownToCallers"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "",
                 showsCallerWhatWasHeard = flag("showsCallerWhatWasHeard") ?: true,
                 usesSimpleScreen = flag("usesSimpleScreen") ?: false,
+                callerVoice = CallerVoice.entries.find { it.rawValue == (saved["callerVoice"] as? JsonPrimitive)?.takeIf { value -> value.isString }?.content } ?: CallerVoice.Ear,
             )
         }
     }
