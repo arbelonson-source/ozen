@@ -736,6 +736,16 @@ APPLE_NAMES = {
         "portuguese": "Reencaminhar para", "russian": "Переадресовать", "spanish": "Desviar a",
         "ukrainian": "Переадресувати",
     },
+    "tap Keypad": {
+        "hebrew": "לוח מקשים", "amharic": "Keypad", "arabic": "لوحة الأرقام", "chineseSimplified": "拨号键盘",
+        "french": "Clavier", "german": "Ziffernblock", "hindi": "कीपैड", "portuguese": "Teclado",
+        "russian": "Клавиатура", "spanish": "Teclado", "ukrainian": "Клавіші",
+    },
+    "then tap Paste": {
+        "hebrew": "הדבק", "amharic": "Paste", "arabic": "لصق", "chineseSimplified": "粘贴",
+        "french": "Coller", "german": "Einsetzen", "hindi": "पेस्ट करें", "portuguese": "Colar",
+        "russian": "Вставить", "spanish": "Pegar", "ukrainian": "Вставити",
+    },
 }
 
 # What Android's own Settings app calls its screens in each language

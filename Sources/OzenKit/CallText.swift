@@ -65,7 +65,6 @@ public enum CallText {
     public static var captionsStopped: String { tr("הכתוביות נעצרו, ולכן השיחה הסתיימה.", "Captions stopped, so the call ended.") }
     public static var takeCalls: String { tr("לקבל שיחות באוזן", "Take calls in Ozen") }
     public static var intro: String { tr("שיחות מצלצלות כאן, והדברים של מי שמתקשר מופיעים ככתוביות. אפשר לקבל אותן במספר שלכם, או דרך קישור פרטי.", "Calls ring here, and the caller’s words appear as captions. They can come to your own number, or through a private link.") }
-    public static var onlyWhileOpen: String { tr("שיחות מצלצלות רק כשאוזן פתוחה או מאזינה. שיחה שהוחמצה כשאוזן סגורה עדיין לא מופיעה בשום מקום.", "Calls ring only while Ozen is open or listening. A call missed while Ozen is closed isn’t shown anywhere yet.") }
     public static var privacy: String { tr("הדברים של מי שמתקשר מופיעים כטקסט בטלפון הזה, ונשמרים בהיסטוריה כשהשמירה פועלת. בתמלול בענן, הקול נשלח לאותו שירות מקוון.", "The caller’s words appear as text on this phone, and are saved in History while saving is on. With cloud transcription, the caller’s voice is sent to that online service.") }
     public static var lineLost: String { tr("החיבור נותק. אפשר להתקשר אליכם שוב.", "The connection was lost. The caller can call again.") }
     public static var stateConnected: String { tr("מחובר", "Connected") }
@@ -73,7 +72,6 @@ public enum CallText {
     public static var stateNotConnected: String { tr("לא מחובר", "Not connected") }
     public static var stateWrongLogin: String { tr("פרטים שגויים", "Wrong login") }
     public static var stateNotSetUp: String { tr("לא הוגדר", "Not set up") }
-    public static var turnOffForwardingToo: String { tr("אם הפניית השיחות פועלת, צריך לכבות גם אותה, אחרת לא יוכלו להשיג אתכם.", "If call forwarding is on, turn it off too. Otherwise callers can’t reach you.") }
     public static var ownNumber: String { tr("המספר שלכם", "Your own number") }
     public static var ownNumberIntro: String { tr("מתקשרים אליכם למספר הרגיל, והשיחה מצלצלת באוזן עם כתוביות. לשם כך צריך מספר נוסף מספק טלפון באינטרנט (SIP), ומפנים אליו את השיחות. אוזן בטלפון הזה עונה בו, בלי מחשב בבית.", "People call your usual number, and the call rings in Ozen with captions. For that you need a second number from an internet phone provider (SIP), and you forward your calls to it. Ozen on this phone answers it, with no home computer.") }
     public static var providerCharges: String { tr("הספק גובה תשלום על המספר. אוזן רק מקבלת שיחות ואף פעם לא מתקשרת.", "The provider charges for the number. Ozen only takes calls and never makes them.") }
@@ -92,9 +90,7 @@ public enum CallText {
     public static var lineConnected: String { tr("מחובר. שיחות שמופנות למספר הזה מצלצלות באוזן.", "Connected. Calls forwarded to this number ring in Ozen.") }
     public static var lineWrongLogin: String { tr("הספק לא קיבל את שם המשתמש או את הסיסמה. בדקו אותם ושמרו שוב.", "The provider didn’t accept the user name or password. Check them and save again.") }
     public static var lineUnreachable: String { tr("אין חיבור לספק. בדקו את שם השרת ואת האינטרנט. אוזן ממשיכה לנסות.", "Can’t reach the provider. Check the server name and the internet connection. Ozen keeps trying.") }
-    public static var forwardingTitle: String { tr("איך מפנים את השיחות לאוזן", "How to forward your calls to Ozen") }
     public static var beforeForwarding: String { tr("לפני שמתחילים", "Before you start") }
-    public static var forwardingCost: String { tr("הפניית שיחות עלולה לעלות כסף בחברת הטלפון, ובמיוחד למספר בחו״ל. כדאי לשאול אותם קודם.", "Forwarding can cost money with your phone company, above all to a number abroad. Ask them first.") }
     public static var forwardingOpen: String { tr("ב־iPhone, פתחו הגדרות ← יישומים ← טלפון.", "On the iPhone, open Settings → Apps → Phone.") }
     public static var forwardingTurnOn: String { tr("הקישו על הפניית שיחות והפעילו אותה. אם יש שני קווים, בחרו את הקו.", "Tap Call Forwarding and turn it on. If there are two lines, choose the line.") }
     public static var forwardingNumber: String { tr("הקישו על העברה אל, והקלידו את המספר שקיבלתם מהספק. אחר כך חזרו אחורה.", "Tap Forward To and type the number your provider gave you. Then go back.") }
@@ -110,4 +106,25 @@ public enum CallText {
     public static var unknownNumber: String { tr("מספר לא ידוע", "Unknown number") }
     public static var callFromUnknown: String { tr("שיחה ממספר לא ידוע", "Call from an unknown number") }
     public static var sayNoteLine: String { tr("מה ששולחים מוקרא בקול בשיחה.", "What you send is read aloud in the call.") }
+    public static var onlyWhileOpen: String { tr("אוזן מצלצלת רק כשהיא פתוחה או מאזינה. שיחות שהגיעו כשהייתה סגורה לא מופיעות בה.", "Ozen rings only while it is open or listening. It doesn’t show calls that came while it was closed.") }
+    public static var turnOffForwardingToo: String { tr("אם השיחות עדיין מופנות לכאן, צריך לכבות גם את ההפניה. אחרת השיחות המופנות לא יגיעו אליכם.", "If calls are still forwarded here, turn that off too. Otherwise the forwarded calls won’t reach you.") }
+    public static var forwardingCost: String { tr("שיחות מופנות עלולות להשתמש בדקות מהחבילה שלכם, ולעלות כסף נוסף אם המספר בחו״ל. כדאי לשאול את חברת הטלפון.", "Forwarded calls may use minutes from your plan, and can cost extra to a number abroad. Ask your phone company.") }
+    public static var providerNumber: String { tr("המספר מהספק", "Number from the provider") }
+    public static var unansweredTitle: String { tr("הפניית שיחות שלא עניתם להן", "Forward the calls you don’t take") }
+    public static var unansweredHow: String { tr("הטלפון מצלצל כרגיל, גם כשאוזן סגורה. פותחים את אוזן, דוחים את השיחה, והיא מצלצלת כאן עם כתוביות. גם שיחות שלא עונים להן מגיעות לכאן.", "The phone rings as always, even when Ozen is closed. Open Ozen and decline the call, and it rings here with captions. Calls nobody takes come here too.") }
+    public static var replacesVoicemail: String { tr("ההפניה באה במקום התא הקולי של חברת הטלפון. החברה יכולה להחזיר אותו.", "This takes the place of your phone company’s voicemail. The company can put it back.") }
+    public static var numberFirst: String { tr("הקלידו למעלה את המספר מהספק, והקוד יופיע כאן.", "Type the number from the provider above, and the code appears here.") }
+    public static var copyCode: String { tr("העתקת הקוד", "Copy the code") }
+    public static var codeCopied: String { tr("הקוד הועתק", "Code copied") }
+    public static var dialPaste: String { tr("פתחו את אפליקציית הטלפון והקישו על לוח מקשים. הקישו מעל הספרות, ואז על הדבק.", "Open the Phone app and tap Keypad. Tap above the digits, then tap Paste.") }
+    public static var dialCall: String { tr("הקישו על כפתור החיוג הירוק, וחכו להודעה שזה הצליח.", "Tap the green call button, and wait for the message that it worked.") }
+    public static var tryDeclining: String { tr("נסו: בקשו ממישהו להתקשר, פתחו את אוזן ודחו את השיחה.", "Try it: ask someone to call, open Ozen, and decline the call.") }
+    public static var checkCode: String { tr("כדי לבדוק אם ההפניה פועלת, חייגו באותה דרך:", "To check whether it’s on, call this code the same way:") }
+    public static var stopCode: String { tr("כדי לכבות את ההפניה, חייגו באותה דרך:", "To turn it off, call this code the same way:") }
+    public static var everyCallTitle: String { tr("להפנות את כל השיחות במקום זה", "Forward every call instead") }
+    public static var everyCallWarning: String { tr("הטלפון יפסיק לצלצל, וכל השיחות יגיעו לכאן. כשאוזן סגורה, אי אפשר להשיג אתכם.", "The phone stops ringing, and every call comes here. While Ozen is closed, nobody can reach you.") }
+    public static var dontDeclineYet: String { tr("הקו שלכם מתחבר: עדיין לא לדחות", "Connecting your line: don’t decline yet") }
+    public static var readyToDecline: String { tr("מוכן: דחו את השיחה והיא תגיע לכאן", "Ready: tap Decline and the call comes here") }
+    public static var declineWontReach: String { tr("הקו שלכם לא מחובר: שיחה שתידחה לא תגיע לכאן", "Your line isn’t connected: a declined call won’t come here") }
+    public static var phoneCallsOnly: String { tr("זה עובד בשיחות טלפון, לא בשיחות באפליקציות אחרות.", "This works for phone calls, not for calls in other apps.") }
 }
