@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import contextlib
+import html
 import importlib
 import io
 import json
@@ -304,6 +305,29 @@ class OneCall(HubCase):
         await settle()
         self.assertEqual(caller.told[-1], {"type": "ended", "reason": "line_lost"})
 
+    async def test_both_sides_hear_that_the_line_is_alive_while_there_is_a_call(self):
+        with mock.patch.object(C, "ALIVE_SECONDS", 0.02, create=True):
+            phone = await self.phone()
+            await asyncio.sleep(0.1)
+            self.assertEqual(phone.states(), ["ready"], "an idle phone isn't woken every few seconds for nothing")
+            caller = await self.caller()
+            await asyncio.sleep(0.1)
+            for wire in (phone, caller):
+                self.assertGreaterEqual(wire.told.count({"type": "alive"}), 2, "while it rings")
+            await self.answer(phone)
+            before = [wire.told.count({"type": "alive"}) for wire in (phone, caller)]
+            await asyncio.sleep(0.1)
+            for wire, count in zip((phone, caller), before):
+                self.assertGreaterEqual(wire.told.count({"type": "alive"}), count + 2)
+            phone.say(type="hang_up", id=self.hub.call.id)
+            await settle()
+            count = len(phone.told)
+            await asyncio.sleep(0.1)
+            self.assertEqual(len(phone.told), count)
+            line = self.hub.offer("line")
+            await asyncio.sleep(0.1)
+            self.assertEqual([frame for frame, _ in line.items], [{"type": "ringing"}], "another program knows by itself")
+
     async def test_both_sides_hear_a_minute_before_the_longest_call_ends(self):
         with mock.patch.object(C, "LONGEST_CALL_SECONDS", 60.1):
             phone, caller = await self.connected()
@@ -418,6 +442,21 @@ class AnotherProgramCalls(HubCase):
         ringing = self.hub.offer("line")
         self.assertEqual(await self.collect(self.hub.offer("line")), [{"type": "busy"}, "over"])
         ringing.hang_up()
+
+    async def test_a_slow_program_still_gets_the_last_event(self):
+        phone = await self.phone()
+        for flood in (0, 10, 140, 400):
+            caller = self.hub.offer("line")
+            await self.answer(phone)
+            call = self.hub.call.id
+            for _ in range(flood):
+                phone.say(type="say", id=call, text="a" * 500)
+            phone.say(type="hang_up", id=call)
+            await settle()
+            self.assertIsNone(self.hub.call)
+            got = [event async for event in caller]
+            self.assertEqual(got[-1]["type"], "ended", flood)
+            self.assertLess(sum(len(json.dumps(event)) for event in got), 70_000)
 
     async def test_with_no_phone_the_provider_hears_so_at_once(self):
         self.assertEqual(await self.collect(self.hub.offer("line")), [{"type": "unavailable"}, "over"])
@@ -542,6 +581,57 @@ class WakingAPhone(HubCase):
         self.assertEqual(late.states(), ["ready", ("ended", "answered_elsewhere")])
         self.assertEqual(first.states()[-1], ("connected", None))
 
+    async def test_a_phone_that_wakes_after_another_took_the_call_is_told_that(self):
+        first = await self.registered()
+        await self.gone(await self.registered("b" * 64))
+        self.hub.offer("line")
+        await settle()
+        call = self.hub.call.id
+        await self.answer(first)
+        taken = ("ended", "answered_elsewhere")
+        during = await self.registered("b" * 64)
+        self.assertEqual(during.states(), ["ready", taken])
+        await self.gone(during)
+        first.say(type="hang_up", id=call)
+        await settle()
+        after = await self.registered("b" * 64)
+        self.assertEqual(after.states(), ["ready", taken])
+        after.say(type="answer", id=call)
+        await settle()
+        self.assertEqual(after.states(), ["ready", taken], "once is enough")
+        unnamed = await self.phone()
+        unnamed.say(type="answer", id=call)
+        await settle()
+        self.assertEqual(unnamed.states(), ["ready", taken])
+        await self.gone(first)
+        again = await self.registered()
+        self.assertEqual(again.states(), ["ready"], "the phone that had the call knows")
+
+    async def test_a_phone_that_declined_isnt_rung_again_when_it_reconnects(self):
+        hers, other = await self.registered(), await self.registered("b" * 64)
+        self.hub.offer("line")
+        await settle()
+        call = self.hub.call.id
+        hers.say(type="decline", id=call)
+        await self.gone(hers)
+        again = await self.registered()
+        self.assertEqual(again.states(), ["ready", ("ended", "declined")])
+        again.say(type="answer", id=call)
+        await settle()
+        self.assertIsNone(self.hub.call.phone)
+        await self.gone(other)
+        back = await self.registered("b" * 64)
+        self.assertEqual(back.states(), ["ready", ("ringing", None)], "it hadn't declined")
+        with mock.patch.object(C, "WHO_IS_IT_SECONDS", 0.02, create=True):
+            silent = await self.phone()
+            self.assertEqual(silent.states(), ["ready"])
+            await asyncio.sleep(0.05)
+            self.assertEqual(silent.states(), ["ready", ("ringing", None)], "one that doesn't say which it is rings a moment later")
+            quick = await self.phone()
+            quick.say(type="answer", id=call)
+            await settle()
+            self.assertEqual(quick.states()[-1], ("connected", None), "an answer may come first")
+
     async def test_when_no_phone_can_be_woken_the_caller_doesnt_wait(self):
         async def broken(*args):
             raise OSError(self.TOKEN)
@@ -556,6 +646,28 @@ class WakingAPhone(HubCase):
         await settle()
         self.assertIsNotNone(self.hub.call, "a connected phone still rings")
         self.assertNotIn(self.TOKEN, self.logged.getvalue())
+
+    async def test_a_broken_push_is_shown_where_the_family_looks_until_one_works(self):
+        notes = []
+        self.hub.note = notes.append
+        works = self.hub.wake
+
+        async def broken(*args):
+            raise OSError(self.TOKEN)
+
+        async def sent(*args):
+            pass
+
+        await self.gone(await self.registered())
+        for wake in (broken, broken, sent, works):
+            self.hub.wake = wake
+            caller = self.hub.offer("line")
+            await settle()
+            caller.hang_up()
+            await settle()
+        self.assertEqual([bool(note) for note in notes], [True, True, False])
+        self.assertIn("could not wake", notes[0])
+        self.assertNotIn(self.TOKEN, notes[0])
 
     async def test_the_tokens_are_kept_for_the_owner_alone_and_forgotten_when_asked(self):
         path = os.path.join(self.folder, "call-devices.json")
@@ -697,7 +809,34 @@ class LeakedLink(HubCase):
             self.now += minutes * 60 - 1
             self.assertEqual((await self.caller()).told, [{"type": "unavailable"}], minutes)
             self.now += 1
+            self.assertFalse(self.hub.links[0].is_quiet(self.now))
+            self.now += 3 * 3600
         self.assertEqual(phone.states().count(("ringing", None)), 15)
+
+    async def test_a_patient_caller_cant_ring_all_night_either(self):
+        phone = await self.phone()
+        for _ in range(8 * 3600 // 301):
+            await self.ring_and_leave()
+            self.now += 301
+        self.assertLessEqual(phone.states().count(("ringing", None)), 18)
+
+    async def test_six_calls_in_three_hours_make_it_quiet_for_three_and_an_answer_forgets_them(self):
+        phone = await self.phone()
+        for _ in range(2):
+            for _ in range(5):
+                self.assertTrue(await self.ring_and_leave())
+                self.now += 1200
+            caller = await self.caller()
+            await self.answer(phone)
+            caller.say(type="hang_up")
+            await settle()
+        for _ in range(6):
+            self.assertTrue(await self.ring_and_leave())
+            self.now += 1200
+        self.now += 3 * 3600 - 1200 - 1
+        self.assertFalse(await self.ring_and_leave())
+        self.now += 1
+        self.assertTrue(await self.ring_and_leave())
 
     async def test_declined_and_unanswered_calls_count_too(self):
         phone = await self.phone()
@@ -712,10 +851,10 @@ class LeakedLink(HubCase):
 
     async def test_calls_far_apart_and_an_answered_one_leave_it_ringing(self):
         phone = await self.phone()
-        for _ in range(6):
+        for _ in range(5):
             self.assertTrue(await self.ring_and_leave())
             self.now += 301
-        self.now += 600
+        self.now += 3 * 3600
         await self.ring_and_leave()
         await self.ring_and_leave()
         caller = await self.caller()
@@ -765,6 +904,23 @@ class NamesAndText(HubCase):
             self.assertEqual(C.plain(typed, 40), shown, ascii(typed))
         for junk in (None, 7, ["Dana"], {"a": 1}, True):
             self.assertEqual(C.plain(junk, 40), "")
+
+    async def test_no_name_reaches_the_phone_or_the_page_as_it_was_typed(self):
+        phone = await self.phone("\u202eSavta\n\x00" + "y" * 90)
+        await self.caller("\u202e<b>evil</b>\n\x00" + "x" * 90)
+        shown = phone.told[-1]["name"]
+        self.assertEqual(shown, ("<b>evil</b> " + "x" * 90)[:40])
+        await self.answer(phone)
+        self.assertEqual(phone.told[-1]["name"], shown)
+        line = self.hub.call.caller
+        self.assertEqual(line.name, shown)
+        phone.say(type="hang_up", id=self.hub.call.id)
+        await settle()
+        self.hub.offer("line", name="\u2067x\u2069\u0007", number="050-1234567\n")
+        await settle()
+        self.assertEqual((phone.told[-1]["name"], phone.told[-1]["from"]), ("x", "0501234567"))
+        await self.answer(phone)
+        self.assertEqual(self.hub.call.caller.items[-1][0], {"type": "connected", "name": "Savta " + "y" * 34})
 
     async def test_text_from_the_phone_is_cut_and_cleaned_and_an_empty_one_isnt_sent(self):
         phone, caller = await self.connected()
@@ -846,6 +1002,24 @@ class TooMuch(HubCase):
         self.assertEqual(caller.heard[1280:], spoken[-32000:])
         self.assertEqual([f["text"] for f in caller.told if f["type"] == "say"], ["line 0", "line 25", "line 50", "line 75"])
 
+    async def test_captions_shown_to_a_stalled_caller_dont_end_the_call(self):
+        phone, caller = await self.connected()
+        call = self.hub.call.id
+        caller.reading.clear()
+        phone.say(type="say", id=call, text="first")
+        for i in range(1000):
+            phone.say(type="heard", id=call, text=f"{i} " + "\u05e9\u05dc\u05d5\u05dd " * 90)
+            if i == 500:
+                phone.say(type="say", id=call, text="second")
+        await settle()
+        self.assertIsNotNone(self.hub.call)
+        caller.reading.set()
+        await settle()
+        after = caller.told[2:]
+        self.assertEqual([frame["text"] for frame in after if frame["type"] == "say"], ["first", "second"])
+        heard = [frame["text"].split()[0] for frame in after if frame["type"] == "heard"]
+        self.assertEqual(heard, ["999"])
+
     async def test_a_reader_with_64_kb_of_text_waiting_is_let_go(self):
         phone, caller = await self.connected()
         caller.reading.clear()
@@ -857,6 +1031,22 @@ class TooMuch(HubCase):
         caller.reading.set()
         await settle()
         self.assertTrue(caller.aborted)
+
+    async def test_a_socket_that_never_reads_is_let_go_without_waiting_for_it(self):
+        phone, caller = await self.connected()
+        caller.reading.clear()
+        phone.say(type="say", id=self.hub.call.id, text="stuck on its way")
+        await settle()
+        for _ in range(140):
+            phone.say(type="say", id=self.hub.call.id, text="a" * 500)
+        await asyncio.sleep(1.2)
+        self.assertTrue(caller.aborted, "too much text waits for it")
+        caller = await self.caller()
+        self.assertFalse(phone.aborted)
+        phone.transport.get_write_buffer_size = lambda: 65 * 1024
+        await asyncio.sleep(1.2)
+        self.assertTrue(phone.aborted, "too much waits in its connection")
+        self.assertEqual(caller.told[-1], {"type": "ended", "reason": "line_lost"})
 
     async def test_eight_silent_callers_dont_keep_a_real_one_out(self):
         phone = await self.phone()
@@ -965,6 +1155,9 @@ class PageText(unittest.TestCase):
                       "online speech service, your voice is sent to it. The computer that carries the call doesn't record it.", page)
         self.assertIn("Not for emergencies.", page)
         self.assertNotIn("Ozen doesn't record", page)
+        self.assertIn('"It shows on the other person\'s phone and may be saved there."', page)
+        self.assertIn('"Trying to reach the other phone. They can\'t hear you yet."', page)
+        self.assertNotRegex(page, "saved only in this browser|phone is ringing", "neither is known to be true")
 
     def test_a_preview_says_only_what_kind_of_page_it_is(self):
         page = page_text()
@@ -1073,8 +1266,8 @@ class RealCase(unittest.IsolatedAsyncioTestCase):
             if isinstance(message, str):
                 return json.loads(message)
 
-    async def phone(self, tls=False, name="Savta"):
-        ws = await self.connect(tls=tls)
+    async def phone(self, tls=False, name="Savta", **options):
+        ws = await self.connect(tls=tls, **options)
         await ws.send(json.dumps({"type": "hello", "token": CODE, "purpose": "calls", "client": "test", "name": name}))
         ready = await self.frame(ws)
         self.path = ready["calls"]["path"]
@@ -1313,12 +1506,16 @@ class RealRequests(RealCase):
                 self.assertEqual((await self.get(self.path)).status, 404)
         logging.getLogger("websockets.server").error("failed for %s", self.path, exc_info=(ValueError, ValueError(key), None))
         logging.getLogger("asyncio").warning("wrong %d", "arguments " + self.path)
+        await phone.send(json.dumps({"type": "device", "push": "t0ken" * 12}))
+        await phone.send(json.dumps({"type": "say", "id": "x", "text": "typed words"}))
         await phone.send(json.dumps({"type": "new_link"}))
         await asyncio.sleep(0.1)
         text = self.logged.getvalue()
         self.assertIn("GET /call/... HTTP/1.1", text, "this test must see the library's own request lines")
-        for secret in (key, key[:12], self.hub.links[0].key, "A" * 12):
-            self.assertNotIn(secret, text)
+        for secret in (key, self.hub.links[0].key, "A" * 22, "t0ken" * 12, "typed words"):
+            # The library shortens long frames in the middle.
+            parts = {secret[i:i + 5] for i in range(len(secret) - 4)}
+            self.assertEqual([part for part in parts if part in text], [], "part of a secret is in the log")
 
 
 class RealAttacks(RealCase):
@@ -1326,6 +1523,13 @@ class RealAttacks(RealCase):
         with contextlib.suppress(ConnectionError):
             while await asyncio.wait_for(reader.read(65536), wait):
                 pass
+
+    async def nobody_calls(self):
+        for _ in range(60):
+            if not self.hub.caller_sockets:
+                break
+            await asyncio.sleep(0.1)
+        self.assertEqual(self.hub.caller_sockets, {}, "the socket is still held")
 
     async def test_a_frame_over_the_limit_ends_the_call(self):
         phone, caller = await self.talking()
@@ -1363,9 +1567,10 @@ class RealAttacks(RealCase):
     async def test_a_message_in_endless_empty_pieces_is_cut(self):
         await self.phone()
         reader, writer = await self.rude(self.path + "/talk")
-        writer.write(piece(0x01, b"") + piece(0x00, b"") * 5000)
+        # Few enough to pass as something else than a flood of small frames.
+        writer.write(piece(0x01, b"") + piece(0x00, b"") * 150)
         await self.closes(reader)
-        self.assertEqual(self.hub.caller_sockets, {})
+        await self.nobody_calls()
 
     async def test_pings_whose_answers_are_never_read_dont_fill_the_memory(self):
         await self.phone()
@@ -1380,11 +1585,7 @@ class RealAttacks(RealCase):
                 if writer.transport.is_closing():
                     break
                 await asyncio.sleep(0.01)
-        for _ in range(60):
-            if not self.hub.caller_sockets:
-                break
-            await asyncio.sleep(0.1)
-        self.assertEqual(self.hub.caller_sockets, {}, "the socket is still held")
+        await self.nobody_calls()
 
     async def test_a_caller_who_stops_reading_gets_recent_sound_and_costs_little_memory(self):
         phone, caller = await self.talking()
@@ -1398,6 +1599,112 @@ class RealAttacks(RealCase):
         self.assertLessEqual(talking.sound_waiting, 32_000)
         ws = next(ws for ws, each in self.hub.caller_sockets.items() if each is talking)
         self.assertLessEqual(ws.transport.get_write_buffer_size(), 16_384)
+
+    async def stalled(self, who):
+        """The other end stops taking anything off this computer's hands, as a
+        phone out of reach does. Nothing is reset or closed. The system itself
+        takes in a few hundred kilobytes on localhost, so there is more."""
+        ends = {}
+        for each in ("phone", "caller"):
+            sock = socket.socket()
+            if each == who:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            sock.setblocking(False)
+            await asyncio.get_running_loop().sock_connect(sock, ("127.0.0.1", self.port))
+            if each == "phone":
+                ends[each] = await self.phone(sock=sock)
+            else:
+                ends[each] = await self.dial(sock=sock)
+        ringing = await self.frame(ends["phone"])
+        await ends["phone"].send(json.dumps({"type": "answer", "id": ringing["id"]}))
+        self.assertEqual((await self.frame(ends["phone"]))["state"], "connected")
+        self.assertEqual([(await self.frame(ends["caller"]))["type"] for _ in range(2)], ["ringing", "connected"])
+        lost = ends.pop(who)
+        lost.transport.pause_reading()
+        (other,) = ends.values()
+
+        async def talk():
+            while True:
+                await other.send(sound(0.5))
+                await asyncio.sleep(0.005)
+
+        async def end():
+            while (told := await self.frame(other, wait=30)).get("type") == "alive":
+                pass
+            return told
+
+        talking = asyncio.create_task(talk())
+        try:
+            with mock.patch.object(C, "MOST_AHEAD_SECONDS", 10_000), mock.patch.object(C, "FLOOD_PAUSE", 0):
+                return await asyncio.wait_for(end(), 10)
+        finally:
+            talking.cancel()
+
+    async def test_a_phone_or_caller_out_of_reach_frees_the_line_within_seconds(self):
+        with mock.patch.object(C, "SEND_SECONDS", 1, create=True):
+            self.assertEqual((await self.stalled("phone")), {"type": "ended", "reason": "line_lost"})
+            for _ in range(100):
+                if not self.hub.phones:
+                    break
+                await asyncio.sleep(0.05)
+            self.assertEqual(self.hub.phones, [], "the lost phone would still be rung")
+            self.assertEqual((await self.stalled("caller"))["reason"], "caller_left")
+            self.assertIsNone(self.hub.call)
+            self.assertEqual(self.hub.offer("line").items[0][0], {"type": "ringing"})
+
+    async def test_a_caller_who_sends_far_too_much_is_read_slowly(self):
+        await self.phone()
+        caller = await self.dial()
+        with mock.patch.object(self.hub, "sound_from_caller", return_value=False) as passed, \
+                mock.patch.object(C, "parsed", wraps=C.parsed) as read:
+            for _ in range(500):
+                await caller.send(bytes(3200))
+            for _ in range(500):
+                await caller.send("[" * 3200)
+            await asyncio.sleep(0.5)
+            first = passed.call_count + read.call_count
+        self.assertGreater(first, 3)
+        self.assertLess(first, 300, "a flood has to wait in its own connection")
+
+    async def test_a_flood_of_tiny_frames_is_cut_before_it_holds_up_captions(self):
+        await self.phone()
+        hello = piece(0x81, json.dumps({"type": "hello", "name": "x"}).encode())
+        for path, first in (("/", b""), (self.path + "/talk", hello)):
+            for kind in (0x89, 0x8A, 0x82, 0x81):
+                reader, writer = await self.rude(path)
+                writer.write(first + piece(kind, b"") * 40_000)
+                asleep = longest = 0
+                ended = asyncio.create_task(self.closes(reader))
+                while not ended.done():
+                    asleep = time.monotonic()
+                    await asyncio.sleep(0.005)
+                    longest = max(longest, time.monotonic() - asleep)
+                await ended
+                self.assertLess(longest, 0.25, (path[:5], hex(kind)))
+        # The flood may also come in one piece with the request itself.
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        self.addCleanup(writer.close)
+        writer.write(b"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                     b"Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n" + piece(0x89, b"") * 40_000)
+        started = time.monotonic()
+        await asyncio.sleep(0.01)
+        await self.closes(reader)
+        self.assertLess(time.monotonic() - started, 1.5)
+
+    async def test_the_pings_a_phone_needs_and_a_backlog_of_sound_are_no_flood(self):
+        phone, caller = await self.talking()
+        for _ in range(40):
+            await asyncio.wait_for(await phone.ping(), 5)
+        captions = await self.connect()
+        await captions.send(json.dumps({"type": "hello", "token": CODE, "purpose": "captions"}))
+        self.assertEqual((await self.frame(captions))["type"], "ready")
+        for frame in frames_of(bytes(32000 * 60), 1376):
+            await captions.send(frame)
+        await asyncio.wait_for(await captions.ping(), 10)
+        await phone.send(json.dumps({"type": "say", "id": self.call, "text": "still here"}))
+        while (told := await self.frame(caller))["type"] == "alive":
+            pass
+        self.assertEqual(told["text"], "still here")
 
     async def test_captions_stay_quick_while_callers_flood_the_page(self):
         await self.phone()
@@ -1513,6 +1820,30 @@ class Apart(unittest.TestCase):
     def test_a_missing_page_or_an_old_library_turns_off_only_calls(self):
         self.assertIn("calls are off", self.opened(patches=[(C, "PAGE_FILE", "no-such-page.html")]))
         self.assertIn("Run setup again", self.opened(patches=[(C.websockets, "__version__", "13.1")]))
+
+    def test_a_failure_is_shown_on_the_pairing_page_and_goes_when_calls_work_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = os.path.join(folder, "pairing.html")
+            with open(page, "w", encoding="utf-8") as f:
+                f.write("<h1>Ozen: pair a phone with this computer</h1>\n<p>code</p>")
+
+            def shown():
+                with open(page, encoding="utf-8") as f:
+                    return html.unescape(f.read())
+
+            args = types.SimpleNamespace(cert_dir=folder, no_calls=False)
+            before = S.problem_dir
+            self.addCleanup(setattr, S, "problem_dir", before)
+            S.problem_dir = folder
+            with mock.patch.object(C, "PAGE_FILE", "no-such-page.html"), self.assertLogs(S.log, "ERROR"):
+                self.assertIsNone(S.open_calls(args))
+            self.assertIn("Calls can't reach the phone", shown())
+            hub = S.open_calls(args)
+            self.assertNotIn("Calls can't reach the phone", shown())
+            hub.note("Ozen could not wake the phone")
+            self.assertIn("Ozen could not wake the phone", shown())
+            hub.note("")
+            self.assertNotIn("could not wake", shown())
 
     def test_the_command_line_has_a_switch_and_calls_are_on_without_it(self):
         seen = []
@@ -1681,6 +2012,25 @@ class PageBehaviour(unittest.TestCase):
         self.assertEqual(result["gone"], result["silent"])
         self.assertEqual((result["sent"], result["after"]), (75 + 50, 75 + 50 + 50))
 
+    def test_a_dead_line_ends_the_call_on_the_page(self):
+        result = self.run_page("""
+        const state = () => [elements.title.textContent, elements.detail.textContent, call === null];
+        const seconds = (n) => { for (let i = 0; i < n; i++) { now += 1000; timers.forEach((act) => act()); } };
+        let socket = await dial(); told(socket, { type: "ringing" });
+        for (let i = 0; i < 9; i++) { seconds(5); told(socket, { type: "alive" }); } result.alive = state();
+        seconds(20); result.ringing = state();
+        socket = await dial(); told(socket, { type: "connected", name: "Savta" });
+        seconds(12); socket.onmessage({ data: new ArrayBuffer(1280) }); seconds(12); result.talking = state();
+        seconds(10); result.dead = state(); result.closed = socket.readyState;
+        elements.start.listeners.submit({ preventDefault() {} }); await tick(); await tick(); seconds(20); result.neverOpened = state();
+        socket = await dial(); told(socket, { type: "connected" }); now += 600000; timers.forEach((act) => act()); result.wokenPage = state()""")
+        self.assertFalse(result["alive"][2])
+        self.assertEqual(result["ringing"], ["The connection was lost", "You can call again.", True])
+        self.assertFalse(result["talking"][2], "sound is a sign of life too")
+        self.assertEqual((result["dead"], result["closed"]), (result["ringing"], 3))
+        self.assertEqual(result["neverOpened"][0], "Couldn't connect")
+        self.assertFalse(result["wokenPage"][2], "a page that was frozen for a while first hears what is waiting for it")
+
     def test_coming_back_from_the_background_says_what_may_be_lost(self):
         result = self.run_page("""
         const socket = await dial(), notice = () => $("notice").textContent;
@@ -1721,6 +2071,28 @@ class PageBehaviour(unittest.TestCase):
         self.assertEqual(result["\u0420\u0443\u0441"][2], "polite", "with no Russian voice a screen reader reads it")
         self.assertEqual((result["count"], result["live"]), (2, "polite"))
         self.assertIn("one minute", result["ending"])
+
+    def test_the_page_doesnt_send_its_own_reading_voice_as_the_callers(self):
+        result = self.run_page("""
+        const socket = await dial(); told(socket, { type: "connected", name: "Savta" }); mic(500, 1); made.spoken.length = 0;
+        const count = () => sounds(socket), detail = () => elements.detail.textContent;
+        result.before = detail(); let sent = count();
+        told(socket, { type: "say", text: "I am at home" }); told(socket, { type: "say", text: "Come at five" });
+        mic(500, 6); result.whileReading = [count() - sent, detail(), $("notice").textContent];
+        made.spoken[0].onend(); mic(500, 1); result.stillReading = count() - sent;
+        made.spoken[1].onend(); mic(500, 2); result.after = [count() - sent, detail()];
+        told(socket, { type: "say", text: "stuck" });
+        for (let i = 0; i < 6; i++) { mic(500, 5); told(socket, { type: "alive" }); } sent = count(); mic(500, 1); result.neverEnded = [count() - sent, detail()];
+        told(socket, { type: "say", text: "off" }); elements.mute.listeners.click(); result.muted = detail();
+        elements.aloud.checked = false; elements.aloud.listeners.change(); elements.mute.listeners.click(); mic(500, 1); sent = count();
+        told(socket, { type: "say", text: "not read" }); mic(500, 1); result.notRead = count() - sent""")
+        self.assertEqual(result["whileReading"], [0, "Reading the reply aloud. They can't hear you until it ends.", ""])
+        self.assertEqual(result["stillReading"], 0)
+        self.assertGreater(result["after"][0], 35)
+        self.assertEqual(result["after"][1], result["before"])
+        self.assertEqual(result["neverEnded"], [25, result["before"]], "some browsers never say that they finished")
+        self.assertEqual(result["muted"], "Your microphone is off. They can't hear you.")
+        self.assertEqual(result["notRead"], 25)
 
     def test_the_language_comes_from_the_browser(self):
         for languages, expected in ((["he-IL"], ["he", "rtl"]), (["iw"], ["he", "rtl"]), (["fr-FR", "he"], ["he", "rtl"]),
