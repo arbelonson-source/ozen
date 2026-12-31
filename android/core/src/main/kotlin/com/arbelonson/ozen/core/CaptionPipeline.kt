@@ -2567,8 +2567,6 @@ class CaptionPipeline(
             if (isListeningForSoundsOnly) {
                 meanwhileRunningSince = now()
                 onPhaseChange?.invoke(phase)
-            } else {
-                restartMeanwhileSounds(current.reason)
             }
         }
     }
@@ -5573,7 +5571,7 @@ class CaptionPipeline(
         stopListeningForSounds()
         if (failure.kind != PipelineFailure.Kind.EngineUnavailable || systemInterrupted || isRecordingVoice) return
         if (soundDetector == null || !soundPolicy.preferences.isEnabled) return
-        val source = startCaptureOrNull() ?: return
+        val source = startCaptureOrNull() ?: return restartMeanwhileSounds(failure)
         soundsOnlyStoppedByItself = false
         beginSoundsOnly(source)
     }
