@@ -6,6 +6,7 @@ on:
       - server/setup-windows.ps1
       - server/requirements.txt
       - 'server/*.py'
+      - server/call-page.html
       - LICENSE
       - server/Ozen-Home-Setup.cmd
       - .github/workflows/release.yml
@@ -87,7 +88,7 @@ jobs:
           $r = Run 'RTX 2080 Ti, 11 GB' $big
           $r0 = $r
           Expect ($r.Code -eq 0) 'big card: setup exits 0'
-          foreach ($f in 'run.cmd', 'VERSION', 'LICENSE', 'ozen_server.py', 'enhance.py', 'try_server.py', 'pairing.py', 'lan_tls.py', 'link_status.py', 'calls.py', 'home_calls.py', 'call_push.py', 'phone_line.py', 'line_check.py', 'call-page.html', 'download_models.py', 'wait_ready.py', 'pairing-code', 'pairing.html', 'venv\Scripts\python.exe') {
+          foreach ($f in 'run.cmd', 'VERSION', 'LICENSE', 'ozen_server.py', 'enhance.py', 'try_server.py', 'pairing.py', 'lan_tls.py', 'link_status.py', 'calls.py', 'home_calls.py', 'call_push.py', 'phone_line.py', 'asterisk_guard.py', 'line_check.py', 'call-page.html', 'download_models.py', 'wait_ready.py', 'pairing-code', 'pairing.html', 'venv\Scripts\python.exe') {
               Expect (Test-Path (Join-Path $big $f)) "big card: $f was created"
           }
           Expect ((Get-Item (Join-Path $big 'pairing-code')).Length -ge 12) 'big card: pairing code is not empty'

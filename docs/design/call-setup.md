@@ -17,14 +17,14 @@ The caller’s number passes through Apple’s push service so the iPhone can sh
 
 ### On the family computer
 
-Use the same account that runs Ozen. Stop the home server before changing a line. In a terminal on Linux with this development version installed, run
+Windows is not supported yet. Have the person managing Linux [install Asterisk](phone-line.md#installation-notes-for-the-person-managing-linux) first. Use the same account that runs Ozen. Stop the home server before changing a line. In a terminal on Linux with this development version installed, run
 
 ```sh
 cd ~/ozen-server
 venv/bin/python home_calls.py setup
 ```
 
-Enter the server name, user name and password when asked. The password stays invisible as you type. If the company gave you a different secure port, add it after the name, as in `phone.example:5062`. The usual secure port is 5061. If sign-in fails, check the details with the company. Ozen keeps any previous settings. After two password refusals, Ozen waits an hour before trying again. Restarting the computer does not shorten the wait. Check the user name and password before trying setup again.
+Enter the server name, user name and password when asked. The password stays invisible as you type. If the company gave you a different secure port, add it after the name, as in `phone.example:5062`. The usual secure port is 5061. If sign-in fails, check the details with the company. Ozen keeps any previous settings. Connection failures do not count as password refusals. After two password refusals, Ozen waits an hour before trying again. Restarting the computer does not shorten the wait. Check the user name and password before trying setup again.
 
 After a successful check, start Ozen again. For a Linux service, run `systemctl --user start ozen-server.service`. If you normally run `./run.sh`, start it that way instead. In another terminal in the same folder run
 

@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import socket
 import ssl
+import sys
+import platform
 import stat
 import time
 import warnings
@@ -18,7 +20,6 @@ from line_check import LineCheck
 
 log = logging.getLogger("ozen")
 PRIVATE = "Use the account that runs Ozen. Keep the calls folder private (700) and its files private (600)."
-REFUSED = "The phone company refused the password, so check the user name and password."
 OFF = "The phone line is off."
 
 
@@ -39,11 +40,29 @@ def private(path, directory=False):
         return path.read_bytes()
 
 
+def install_help(system, distro=""):
+    if system != "linux":
+        return "Phone lines need Linux. Windows is not supported yet."
+    command = {
+        "arch": "use the AUR asterisk package with makepkg -si after reviewing its build files",
+        "fedora": "run sudo dnf install asterisk asterisk-pjsip",
+    }.get(distro, "run sudo apt install asterisk if available, or use Ubuntu 24.04")
+    return "Asterisk is missing. Ask the person managing this computer to " + command + "."
+
+
+class LineError(Exception):
+    def __init__(self, message, pause=0):
+        super().__init__(message)
+        self.pause = pause
+
+
 def explain(error):
+    if isinstance(error, FileNotFoundError):
+        return install_help(sys.platform, platform.freedesktop_os_release().get("ID", "") if sys.platform == "linux" else "")
+    if isinstance(error, LineError):
+        return str(error)
     if isinstance(error, PermissionError):
         return PRIVATE
-    if isinstance(error, LoginRefused):
-        return REFUSED
     if isinstance(error, ssl.SSLError):
         return "A secure connection failed. Check the server name, TLS port and computer clock."
     if isinstance(error, socket.gaierror):
@@ -55,35 +74,10 @@ def explain(error):
     return "Check the server name, port, user name and password."
 
 
-def now():
-    return time.time()
-
-
-def refusals():
-    try:
-        return json.loads(private(folder() / "refusals.json"))
-    except FileNotFoundError:
-        return []
-
-
-def quiet_seconds():
-    attempts = refusals()
-    return max(0, attempts[-1] + 3600 - now()) if len(attempts) == 2 else 0
-
-
-def record_refusal():
-    attempts = refusals()
-    if len(attempts) == 2:
-        attempts = []
-    link_status.atomic_write(folder() / "refusals.json", json.dumps(attempts + [now()]))
-
-
-class LoginRefused(Exception):
-    pass
-
-
-async def sign_in(settings, hub):
+async def sign_in(settings, hub, notify=None):
     from phone_line import PhoneLine
+    if sys.platform != "linux":
+        raise LineError(install_help(sys.platform))
     host, _, port = settings["server"].partition(":")
     port = int(port or 5061)
     if not host or not 1 <= port <= 65535:
@@ -91,17 +85,15 @@ async def sign_in(settings, hub):
     loop = asyncio.get_running_loop()
     addresses = await loop.getaddrinfo(host, port, family=socket.AF_INET, type=socket.SOCK_STREAM)
     line = PhoneLine(addresses[0][4], settings["user"], host, settings["password"], hub,
-                     tls=await asyncio.to_thread(ssl.create_default_context))
+                     tls=True, note_problem=notify or (lambda *_: None))
     try:
-        await line.start()
+        try:
+            await line.start()
+        except ValueError as error:
+            raise LineError(str(error)) from None
         await line.login.wait()
-        if line.refused:
-            record_refusal()
-            raise LoginRefused
         if line.valid_until <= loop.time():
-            raise ConnectionError
-        if refusals():
-            link_status.atomic_write(folder() / "refusals.json", "[]")
+            raise LineError(line.status["message"], line.quiet_seconds() if line.refused else 0)
         return line
     except BaseException:
         await line.close()
@@ -109,19 +101,19 @@ async def sign_in(settings, hub):
 
 
 async def setup():
+    if sys.platform != "linux":
+        print(install_help(sys.platform))
+        return False
     try:
         folder().mkdir(mode=0o700, exist_ok=True)
         private(folder(), directory=True)
-        if quiet_seconds():
-            print(REFUSED, "Wait until the one-hour pause ends before trying again.")
-            return False
         server = input("Phone company server (name or name:port): ").strip()
         user = input("User name: ").strip()
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
             password = getpass.getpass("Password (hidden): ")
         settings = dict(server=server, user=user, password=password)
-        line = await asyncio.wait_for(sign_in(settings, None), 15)
+        line = await asyncio.wait_for(sign_in(settings, None), 30)
         await line.close()
     except (getpass.GetPassWarning, EOFError):
         print("Run setup in a terminal so the password can stay hidden.")
@@ -147,6 +139,9 @@ def summary(status):
 
 
 def show():
+    if sys.platform != "linux":
+        print(install_help(sys.platform))
+        return
     try:
         private(folder(), directory=True)
         status = json.loads(private(folder() / "status.json"))
@@ -186,19 +181,17 @@ class HomeCalls:
             self.tasks.append(asyncio.create_task(self.connect()))
         self.tasks.append(asyncio.create_task(self.monitor()))
 
+    def report(self, message, kind):
+        self.problem = message or None
+        self.changed.set()
+
     async def connect(self):
         delay = 1
         while True:
             try:
                 private(folder(), directory=True)
-                pause = quiet_seconds()
-                if pause:
-                    self.problem = REFUSED
-                    self.changed.set()
-                    await asyncio.sleep(pause)
-                    continue
                 settings = json.loads(private(folder() / "line.json"))
-                line = await asyncio.wait_for(sign_in(settings, self.hub), 15)
+                line = await asyncio.wait_for(sign_in(settings, self.hub, self.report), 30)
                 self.check.line = line
                 self.problem = None
                 self.changed.set()
@@ -214,14 +207,11 @@ class HomeCalls:
                             pass
                 finally:
                     await line.close()
-                if line.refused:
-                    record_refusal()
-                    raise LoginRefused
-                self.problem = "The line disconnected. Trying again."
+                raise LineError(line.status["message"], line.quiet_seconds() if line.refused else 0)
             except Exception as error:
                 self.problem = explain(error)
-                if isinstance(error, LoginRefused):
-                    delay = 1
+                if isinstance(error, LineError) and error.pause:
+                    delay = error.pause
             self.check.line = None
             self.changed.set()
             await asyncio.sleep(delay)

@@ -22,9 +22,9 @@ from hpack import NeverIndexedHeaderTuple
 
 TIMEOUT = 3
 REUSE_TIMEOUT = 1
-OFF = "Waking the iPhone is off. Set up Apple push on the home computer."
+OFF = "Waking the iPhone is off. Add the Apple push key and settings on the home computer."
 PRIVATE = "Keep the call settings and Apple key private to the home computer user."
-NO_PHONE = "The phone needs to reconnect. Open Ozen on the iPhone and pair it again."
+NO_PHONE = "No phone is registered. Open Ozen on the iPhone and pair it again."
 UNREACHABLE = "The home computer cannot reach Apple. Check its internet connection."
 KEY = "Check the Apple push key, its Key ID and the developer team ID."
 APP = "Check that the app’s bundle ID matches Ozen and Push Notifications is on."

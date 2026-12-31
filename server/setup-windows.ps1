@@ -327,7 +327,7 @@ if ($dryRun) {
     Write-Host 'The speech model is downloaded.'
 }
 Step 5 'setting up the server to start with Windows...'
-Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'enhance.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py'), (Join-Path $here 'calls.py'), (Join-Path $here 'home_calls.py'), (Join-Path $here 'call_push.py'), (Join-Path $here 'phone_line.py'), (Join-Path $here 'line_check.py'), (Join-Path $here 'call-page.html'), (Join-Path $here 'download_models.py'), (Join-Path $here 'wait_ready.py'), (Join-Path $here 'setup-windows.ps1') $Dir -Force
+Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'enhance.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py'), (Join-Path $here 'calls.py'), (Join-Path $here 'home_calls.py'), (Join-Path $here 'call_push.py'), (Join-Path $here 'phone_line.py'), (Join-Path $here 'asterisk_guard.py'), (Join-Path $here 'line_check.py'), (Join-Path $here 'call-page.html'), (Join-Path $here 'download_models.py'), (Join-Path $here 'wait_ready.py'), (Join-Path $here 'setup-windows.ps1') $Dir -Force
 $license = Join-Path $here 'LICENSE'
 $source = Split-Path -Parent $here
 if (-not (Test-Path -LiteralPath $license) -and (Split-Path -Leaf $here) -eq 'server' -and
