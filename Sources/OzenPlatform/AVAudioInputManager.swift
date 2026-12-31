@@ -136,6 +136,21 @@ public final class AVAudioInputManager: AudioCapturing {
     }
 
     public func startCapture() throws -> AsyncStream<[Float]> {
+        let (stream, continuation) = AsyncStream<[Float]>.makeStream()
+        try startCapture(into: TapSink(yield: { samples, _ in continuation.yield(samples) }, finish: { continuation.finish() }))
+        return stream
+    }
+
+    public func startTimedCapture() throws -> AsyncStream<RecordedChunk> {
+        let (stream, continuation) = AsyncStream<RecordedChunk>.makeStream()
+        try startCapture(into: TapSink(
+            yield: { samples, began in continuation.yield(RecordedChunk(samples: samples, began: began)) },
+            finish: { continuation.finish() }
+        ))
+        return stream
+    }
+
+    private func startCapture(into sink: TapSink) throws {
         guard sessionPrepared else { throw CaptureError.sessionNotPrepared }
         stopCapture()
 
@@ -143,10 +158,9 @@ public final class AVAudioInputManager: AudioCapturing {
         // engine's input node can report a stale format, and rebuilding is
         // cheaper than reasoning about which of its states survived.
         engine = AVAudioEngine()
-        let (stream, continuation) = AsyncStream<[Float]>.makeStream()
         let tap = try TapState(
             inputFormat: engine.inputNode.outputFormat(forBus: 0),
-            continuation: continuation,
+            sink: sink,
             onLevel: { [weak self] level in
                 Task { @MainActor [weak self] in self?.inputLevel = level }
             }
@@ -162,7 +176,6 @@ public final class AVAudioInputManager: AudioCapturing {
             stopCapture()
             throw error
         }
-        return stream
     }
 
     /// Marks a capture as open without starting the engine, for tests of
@@ -173,8 +186,7 @@ public final class AVAudioInputManager: AudioCapturing {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1) else {
             throw CaptureError.invalidInputFormat
         }
-        let (_, continuation) = AsyncStream<[Float]>.makeStream()
-        activeTap = try TapState(inputFormat: format, continuation: continuation, onLevel: { _ in })
+        activeTap = try TapState(inputFormat: format, sink: TapSink(yield: { _, _ in }, finish: {}), onLevel: { _ in })
     }
 
     public func stopCapture() {
@@ -246,8 +258,8 @@ public final class AVAudioInputManager: AudioCapturing {
         // Objective-C API whose block type may not be marked sendable, Swift
         // 6 would add a main-actor check to it (SE-0423), and the audio
         // thread calling it would fail that check.
-        engine.inputNode.installTap(onBus: 0, bufferSize: 2_048, format: tap.inputFormat) { @Sendable buffer, _ in
-            tap.process(buffer)
+        engine.inputNode.installTap(onBus: 0, bufferSize: 2_048, format: tap.inputFormat) { @Sendable buffer, when in
+            tap.process(buffer, began: when.isHostTimeValid ? AVAudioTime.seconds(forHostTime: when.hostTime) : nil)
         }
     }
 
@@ -266,7 +278,7 @@ public final class AVAudioInputManager: AudioCapturing {
         engine.inputNode.removeTap(onBus: 0)
         let newFormat = engine.inputNode.outputFormat(forBus: 0)
         if newFormat.sampleRate > 0, newFormat.channelCount > 0,
-           let tap = try? TapState(inputFormat: newFormat, continuation: current.continuation, onLevel: current.onLevel) {
+           let tap = try? TapState(inputFormat: newFormat, sink: current.sink, onLevel: current.onLevel) {
             activeTap = tap
             installTap(tap)
             engine.prepare()
@@ -669,13 +681,20 @@ private final class NotificationObserverBag: @unchecked Sendable {
     }
 }
 
+/// Where a tap's sound goes, with the moment its first sample was recorded
+/// (the clock of `ProcessInfo.systemUptime`) when the system says it.
+private struct TapSink: Sendable {
+    let yield: @Sendable ([Float], TimeInterval?) -> Void
+    let finish: @Sendable () -> Void
+}
+
 /// Everything the audio-thread tap callback touches, bundled into one
 /// reference the callback can capture safely under strict concurrency.
 /// The converter is owned here (not by the manager) because it's bound to
 /// one specific input format and must be rebuilt when that changes.
 private final class TapState: @unchecked Sendable {
     let inputFormat: AVAudioFormat
-    let continuation: AsyncStream<[Float]>.Continuation
+    let sink: TapSink
     let onLevel: @Sendable (Float) -> Void
     private let converter: AVAudioConverter
     private let targetFormat: AVAudioFormat
@@ -684,7 +703,7 @@ private final class TapState: @unchecked Sendable {
 
     init(
         inputFormat: AVAudioFormat,
-        continuation: AsyncStream<[Float]>.Continuation,
+        sink: TapSink,
         onLevel: @escaping @Sendable (Float) -> Void,
         meterDemand: LevelMeterDemand = .shared
     ) throws {
@@ -709,14 +728,14 @@ private final class TapState: @unchecked Sendable {
         // and keeps the consonants above 4 kHz from folding back as noise.
         converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
         self.inputFormat = inputFormat
-        self.continuation = continuation
+        self.sink = sink
         self.onLevel = onLevel
         self.meterDemand = meterDemand
         self.converter = converter
         self.targetFormat = target
     }
 
-    func process(_ buffer: AVAudioPCMBuffer) {
+    func process(_ buffer: AVAudioPCMBuffer, began: TimeInterval?) {
         let ratio = targetFormat.sampleRate / inputFormat.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
         guard let output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return }
@@ -739,7 +758,7 @@ private final class TapState: @unchecked Sendable {
         guard status != .error, output.frameLength > 0, let channelData = output.floatChannelData else { return }
 
         let samples = Array(UnsafeBufferPointer(start: channelData[0], count: Int(output.frameLength)))
-        continuation.yield(samples)
+        sink.yield(samples, began)
 
         // Only the on-screen meters read the level. With none showing (the
         // screen is off all night) skip the RMS and the main-actor hop.
@@ -749,6 +768,6 @@ private final class TapState: @unchecked Sendable {
     }
 
     func finish() {
-        continuation.finish()
+        sink.finish()
     }
 }

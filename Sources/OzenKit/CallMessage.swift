@@ -14,6 +14,9 @@ enum CallMessage: Sendable, Equatable {
     /// The longest call the computer allows is nearly over.
     case ending(id: String)
     case ended(id: String, CallEndReason)
+    /// Every few seconds while a call rings or goes on here. Computers from
+    /// before it never say so.
+    case alive
 
     static let longestName = 40
     static let longestText = 500
@@ -29,6 +32,7 @@ enum CallMessage: Sendable, Equatable {
             self = .ready(path: Self.path(calls?["path"]))
         case "error":
             self = .refused(code: frame["code"] as? String ?? "")
+        case "alive": self = .alive
         case "link":
             guard let path = Self.path(frame["path"]) else { return nil }
             self = .link(path: path)

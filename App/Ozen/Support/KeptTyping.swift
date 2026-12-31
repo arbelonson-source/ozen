@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// What was typed in a form that closed because a call was answered: there
-/// again when the same form opens next. Closed by the person, a form keeps
-/// nothing, as always.
 @MainActor
 final class KeptTyping {
     static let shared = KeptTyping()

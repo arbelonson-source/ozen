@@ -8,13 +8,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -53,7 +53,7 @@ private class World(
     )
     val settings = AppSettings.default.apply { calls = CallSettings(takesCalls = true) }
     val conversations = mutableListOf<String>()
-    val calls = CallCaptions(test.backgroundScope, line, audio, pipeline, { settings }) { call ->
+    val calls = CallCaptions(test.backgroundScope, line, audio, pipeline, { settings }, { "${it.name} (in the call)" }) { call ->
         val lines = pipeline.segments.filter { it.isCommitted }.joinToString("/") { it.text }
         conversations += "${call?.name ?: "-"} after $lines"
     }
@@ -150,7 +150,7 @@ class CallCaptionsTest {
     }
 
     @Test
-    fun `a caller who says nothing leaves the captions running, and a dead microphone is still noticed`() = runTest {
+    fun `neither a silent caller nor a dead microphone stops the captions`() = runTest {
         val world = World(this, audioWatchdog = AudioStallWatchdog())
         world.call()
         listening(world, 1)
@@ -165,8 +165,9 @@ class CallCaptionsTest {
             world.line.sound?.hear(FloatArray(1_600) { 0.5f })
             world.pass(0.1)
         }
-        assertEquals(PipelineFailure.Kind.AudioSessionFailed, world.pipeline.phase.failure?.kind)
-        assertTrue(world.line.phase.value.isConnected)
+        assertEquals(PipelinePhase.Listening, world.pipeline.phase)
+        assertEquals(1, world.engine.streamsStarted)
+        assertTrue(world.calls.roomIsSilent.value)
     }
 
     @Test
@@ -180,10 +181,275 @@ class CallCaptionsTest {
         runCurrent()
         microphone.push(floatArrayOf(0.5f))
         runCurrent()
+        microphone.microphoneOnly = false
         microphone.capturingPlayback = true
         microphone.push(floatArrayOf(0.25f))
         runCurrent()
         assertEquals(listOf(0.5f), sent)
+    }
+
+    @Test
+    fun `during a call the room is heard and not the other app whose sound was captioned`() = runTest {
+        val world = World(this)
+        world.microphone.capturingPlayback = true
+        world.pipeline.start(world.settings)
+        world.room(0.125f)
+        world.soon("the other app in the captions") { 0.125f in world.hears }
+        world.call()
+        listening(world, 2)
+        assertTrue(world.microphone.microphoneOnly)
+        for (chunk in alarm) {
+            world.microphone.push(chunk)
+            runCurrent()
+        }
+        world.soon("the room's alarm") { world.pipeline.soundAlerts.isNotEmpty() }
+        assertTrue(world.line.toCaller.any { abs(it) > 0.2f })
+        world.line.end(CallEndReason.CallerLeft)
+        listening(world, 3)
+        assertFalse(world.microphone.microphoneOnly)
+        assertTrue(world.audio.capturingPlayback)
+        world.room(0.625f)
+        world.soon("the other app again") { 0.625f in world.hears }
+    }
+
+    // endregion
+
+    // region Who may hear the room
+
+    @Test
+    fun `what was said while muted never goes out afterwards`() = runTest {
+        val world = World(this)
+        world.call()
+        listening(world, 1)
+        world.line.setMuted(true)
+        world.microphone.push(FloatArray(1_600) { 0.75f })
+        world.line.setMuted(false)
+        world.microphone.push(FloatArray(1_600) { 0.625f })
+        runCurrent()
+        world.soon("the room after the mute") { 0.625f in world.line.toCaller }
+        assertFalse(0.75f in world.line.toCaller)
+    }
+
+    @Test
+    fun `only what was recorded wholly while open goes out`() {
+        var time = 0L
+        val sent = mutableListOf<Float>()
+        val sound = CallSound({ time }) { chunk -> chunk.forEach(sent::add) }
+        fun record(value: Float, began: Long?) = sound.sendRoom(floatArrayOf(value), began)
+        time = 1_000
+        record(0.1f, 1_500)
+        sound.sendsRoom = true
+        record(0.2f, 950)
+        record(0.3f, null)
+        record(0.4f, 1_100)
+        time = 2_000
+        sound.sendsRoom = true
+        record(0.5f, 1_900)
+        sound.sendsRoom = false
+        record(0.6f, 1_950)
+        time = 3_000
+        sound.sendsRoom = true
+        record(0.7f, 2_500)
+        record(0.8f, 3_100)
+        assertEquals(listOf(0.4f, 0.5f, 0.8f), sent)
+    }
+
+    @Test
+    fun `choosing sounds only ends the call and stays chosen`() = runTest {
+        val world = World(this)
+        world.pipeline.start(world.settings)
+        world.call()
+        listening(world, 2)
+        world.pipeline.listenForSoundsOnly(world.settings)
+        assertIs<CallPhase.Ended>(world.line.phase.value)
+        world.room(0.75f)
+        world.soon("the room at the detector") { 0.75f in world.detector.samplesSeen }
+        world.soon("the conversation is closed") { world.conversations.size == 2 }
+        world.pass(10.0)
+        assertTrue(world.pipeline.soundsOnlyChosen && world.pipeline.isListeningForSoundsOnly)
+        assertFalse(0.75f in world.line.toCaller)
+    }
+
+    private fun World.opened() = microphone.calls.count { it == "startCapture" }
+
+    @Test
+    fun `a microphone of nothing but zeros is said and opened again while captions go on`() = runTest {
+        val world = World(this)
+        world.call()
+        listening(world, 1)
+        world.room(0.25f)
+        val opened = world.opened()
+        repeat(79) { world.room(0f) }
+        assertFalse(world.calls.roomIsSilent.value)
+        assertTrue(world.calls.microphoneIsOn.value)
+        world.room(0f)
+        world.room(0f)
+        assertTrue(world.calls.roomIsSilent.value)
+        assertFalse(world.calls.microphoneIsOn.value)
+        assertTrue(world.line.phase.value.isConnected)
+        assertEquals(opened + 1, world.opened())
+        assertEquals(1, world.pipeline.stats.audioStalls)
+        world.caller(0.5f)
+        world.soon("the caller in the captions") { 0.5f in world.hears }
+        assertEquals(1, world.engine.streamsStarted)
+        assertEquals(PipelinePhase.Listening, world.pipeline.phase)
+        world.room(0.75f)
+        assertFalse(world.calls.roomIsSilent.value)
+        assertTrue(world.calls.microphoneIsOn.value)
+        world.soon("the room again, everywhere") { 0.75f in world.detector.samplesSeen && 0.75f in world.line.toCaller }
+    }
+
+    @Test
+    fun `a microphone that stays silent is opened again less and less often`() = runTest {
+        val world = World(this)
+        world.call()
+        listening(world, 1)
+        val opened = world.opened()
+        val tries = (1..40).map {
+            repeat(80) { world.room(0f) }
+            world.opened() - opened
+        }
+        assertEquals(listOf(1, 2, 2, 3, 3, 3, 3, 4), tries.take(8))
+        assertEquals(listOf(5, 6, 7, 8), listOf(tries[15], tries[23], tries[31], tries[39]))
+        assertEquals(1, world.pipeline.stats.audioStalls)
+        assertEquals(PipelinePhase.Listening, world.pipeline.phase)
+    }
+
+    @Test
+    fun `a microphone that delivers nothing at all is said after three seconds and started over`() = runTest {
+        val world = World(this)
+        world.call()
+        listening(world, 1)
+        world.room(0.25f)
+        world.soon("the room at the caller's") { 0.25f in world.line.toCaller }
+        val opened = world.opened()
+        world.microphone.startError = TestError()
+        world.pass(2.0)
+        assertFalse(world.calls.roomIsSilent.value)
+        assertTrue(world.calls.microphoneIsOn.value)
+        world.pass(2.0)
+        assertTrue(world.calls.roomIsSilent.value)
+        assertFalse(world.calls.microphoneIsOn.value)
+        assertEquals(opened + 1, world.opened())
+        assertEquals(1, world.pipeline.stats.audioStalls)
+        world.caller(0.5f)
+        world.soon("the caller in the captions") { 0.5f in world.hears }
+        assertEquals(1, world.engine.streamsStarted)
+        assertEquals(PipelinePhase.Listening, world.pipeline.phase)
+        world.microphone.startError = null
+        world.pass(3.0)
+        assertEquals(opened + 2, world.opened())
+        assertTrue(world.calls.roomIsSilent.value)
+        world.room(0.75f)
+        assertFalse(world.calls.roomIsSilent.value)
+        assertTrue(world.calls.microphoneIsOn.value)
+        world.soon("the room again, everywhere") { 0.75f in world.detector.samplesSeen && 0.75f in world.line.toCaller }
+        assertEquals(1, world.engine.streamsStarted)
+    }
+
+    @Test
+    fun `an audio session that never came up after the answer is said and set up again`() = runTest {
+        val world = World(this)
+        world.microphone.prepareError = TestError()
+        world.call()
+        world.soon("captions fail") { world.pipeline.phase.failure != null }
+        world.pass(1.5)
+        assertFalse(world.calls.roomIsSilent.value || world.calls.microphoneIsOn.value)
+        world.pass(1.5)
+        assertTrue(world.calls.roomIsSilent.value)
+        assertTrue(world.line.phase.value.isConnected)
+        world.microphone.prepareError = null
+        world.pass(3.0)
+        assertTrue(world.audio.isCapturing.value)
+        world.room(0.75f)
+        world.soon("the person at the caller's") { 0.75f in world.line.toCaller }
+        assertTrue(world.calls.microphoneIsOn.value)
+    }
+
+    @Test
+    fun `a mute in Ozen is not a silent room, and a silent room shows in a mute too`() = runTest {
+        val world = World(this)
+        world.call()
+        listening(world, 1)
+        world.line.setMuted(true)
+        repeat(200) { world.room(0.001f) }
+        assertFalse(world.calls.roomIsSilent.value)
+        world.soon("the detector went on") { world.detector.samplesSeen.size >= 200 * 1_600 }
+        repeat(81) { world.room(0f) }
+        assertTrue(world.calls.roomIsSilent.value)
+        assertTrue(world.line.toCaller.isEmpty())
+    }
+
+    @Test
+    fun `zeros are noticed while only the caller listens, and forgotten with the call`() = runTest {
+        val why = EngineUnavailability(EngineUnavailability.Kind.ModelLoadFailed, "no model")
+        val world = World(this, mapOf(TranscriptionEngineKind.WhisperKit to FakeEngine(availability = EngineAvailability.Unavailable(why))))
+        world.call()
+        world.soon("the microphone, for the caller alone") { world.calls.microphoneIsOn.value && world.pipeline.phase.failure != null }
+        repeat(82) { world.room(0f) }
+        assertTrue(world.calls.roomIsSilent.value)
+        assertTrue(world.audio.isCapturing.value)
+        world.line.end(CallEndReason.CallerLeft)
+        assertFalse(world.calls.roomIsSilent.value)
+    }
+
+    @Test
+    fun `nothing rings during a real phone call, and what rang is declined`() = runTest {
+        val world = World(this)
+        world.line.ring("Dana", id = "a")
+        assertTrue(world.line.phase.value.isBusy)
+        world.pipeline.systemInterruptionChanged(active = true)
+        assertEquals(CallPhase.Ended(IncomingCall("a", "Dana"), CallEndReason.Declined), world.line.phase.value)
+        world.line.ring("Noa", id = "b")
+        world.line.ring(source = CallSource.Line, id = "c")
+        assertEquals("a", world.line.phase.value.call?.id)
+        val pushed = IncomingCall("p", source = CallSource.Line)
+        world.line.open(pushed)
+        assertEquals(CallPhase.Ended(pushed, CallEndReason.Declined), world.line.phase.value)
+        world.pipeline.systemInterruptionChanged(active = false)
+        world.line.ring(source = CallSource.Line, id = "d")
+        assertIs<CallPhase.Ringing>(world.line.phase.value)
+    }
+
+    // endregion
+
+    // region What a marked problem keeps
+
+    @Test
+    fun `a marked problem keeps nothing of a call`() = runTest {
+        for (leaving in listOf("hangs up", "pauses", "stops")) {
+            val world = World(this)
+            world.pipeline.start(world.settings)
+            world.room(0.125f)
+            world.soon("the room, kept") { 0.125f in world.pipeline.recentAudioSamples.toList() }
+            world.say(UUID.randomUUID(), "from the room")
+            world.call("", CallSource.Line)
+            listening(world, 2)
+            world.caller(0.5f)
+            world.say(UUID.randomUUID(), "from the caller")
+            world.soon("the caller, captioned") { 0.5f in world.hears && world.pipeline.segments.size == 2 }
+            val outside = { world.pipeline.segmentsOutsideCalls.map { it.text } }
+            assertEquals(0, world.pipeline.recentAudioSamples.size)
+            assertEquals(listOf("from the room"), outside())
+            when (leaving) {
+                "pauses" -> world.pipeline.pause()
+                "stops" -> world.pipeline.stop()
+                else -> world.line.hangUp()
+            }
+            assertEquals(0, world.pipeline.recentAudioSamples.size)
+            world.soon("the conversation is closed") { world.conversations.size == 2 }
+            assertEquals(0, world.pipeline.recentAudioSamples.size, leaving)
+            assertEquals(listOf("from the room"), outside())
+            if (leaving == "pauses") world.pipeline.resume(world.settings)
+            if (leaving == "stops") world.pipeline.start(world.settings)
+            listening(world, 3)
+            world.room(0.625f)
+            world.say(UUID.randomUUID(), "after it")
+            assertEquals(listOf("from the room", "after it"), outside())
+            world.soon("the room, kept again") { 0.625f in world.pipeline.recentAudioSamples.toList() }
+            assertFalse(0.5f in world.pipeline.recentAudioSamples.toList())
+            world.pipeline.stop()
+        }
     }
 
     // endregion
@@ -464,17 +730,16 @@ class CallCaptionsTest {
         listening(world, 1)
         world.say(UUID.randomUUID(), "hello")
         world.pass(1.0)
-        assertTrue(world.line.heardTexts.isEmpty() && world.pipeline.callerLines.isEmpty())
+        assertTrue(world.line.heardTexts.isEmpty() && "in the call" !in world.pipeline.displayName(world.pipeline.segments[0]))
         world.line.end(CallEndReason.CallerLeft)
         world.soon("off") { world.pipeline.phase == PipelinePhase.Idle }
         world.call("Dana")
         listening(world, 2)
         world.say(UUID.randomUUID(), "hi")
-        world.pass(1.0)
         val (first, theirs) = world.pipeline.segments
-        assertEquals("Dana", world.pipeline.displayName(theirs))
-        assertEquals("Dana", world.pipeline.speakerNames()(theirs))
-        assertNotEquals("Dana", world.pipeline.displayName(first))
+        assertEquals("Dana (in the call)", world.pipeline.displayName(theirs))
+        assertEquals("Dana (in the call)", world.pipeline.speakerNames()(theirs))
+        assertFalse("in the call" in world.pipeline.displayName(first))
     }
 
     // endregion
@@ -512,10 +777,21 @@ class CallCaptionsTest {
         val sound = CallSound { }
         audio.enter(sound, backgroundScope)
         val forTheCallerAlone = microphone.onCaptureLost
-        audio.startCapture()
+        val captions = audio.startCapture()
+        backgroundScope.launch { captions.collect {} }
+        runCurrent()
+        val opened = { microphone.calls.count { it == "startCapture" } }
+        val before = opened()
         forTheCallerAlone?.invoke()
-        assertEquals(listOf("old"), told)
+        runCurrent()
+        assertEquals(before, opened())
         assertTrue(audio.isCapturing.value)
+        microphone.onCaptureLost?.invoke()
+        runCurrent()
+        assertEquals(before + 1, opened())
+        assertEquals(listOf("old"), told)
+        audio.stopCapture()
+        audio.leave()
         microphone.onCaptureLost?.invoke()
         assertEquals(listOf("old", "new"), told)
     }

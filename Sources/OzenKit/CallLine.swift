@@ -163,8 +163,9 @@ public protocol CallLine: AnyObject, Observable {
     /// For `CallCaptions` alone: told of every change, in order.
     var onPhaseChange: (@MainActor (CallPhase) -> Void)? { get set }
     /// For `CallCaptions` alone: asked before each ring. A call by link
-    /// doesn't ring during a sounds-only night; an ordinary call always
-    /// does. False turns the call away on this phone only.
+    /// doesn't ring during a sounds-only night, and nothing rings during a
+    /// real phone call. False turns the call away on this phone only; one
+    /// that a push announced is then `ended(declined)` at once.
     var mayRing: @MainActor (IncomingCall) -> Bool { get set }
 }
 
@@ -224,7 +225,7 @@ public final class FakeCallLine: CallLine {
 
     public func open(for call: IncomingCall) {
         open()
-        if !phase.isBusy, phase.call?.id != call.id { phase = .ringing(call) }
+        if !phase.isBusy, phase.call?.id != call.id { phase = mayRing(call) ? .ringing(call) : .ended(call, .declined) }
     }
 
     public func registerDevice(pushToken: String?, sandbox: Bool) { device = (pushToken, sandbox) }

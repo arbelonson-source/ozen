@@ -568,6 +568,36 @@ struct LiveCaptionViewModelTests {
         #expect(!viewModel.problemKeptSound)
     }
 
+    @Test("a problem marked during a call or after it keeps nothing the caller said, not even the line held for it")
+    func markedProblemKeepsNothingOfACall() async throws {
+        let engine = FakeEngine()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-vm-problem-call-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let journalURL = directory.appendingPathComponent("journal.log")
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: temporaryStore(),
+            pipeline: CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder()),
+            journal: SessionJournal(fileURL: journalURL),
+            problemAudio: ProblemAudioStore(directory: directory.appendingPathComponent("clips"))
+        )
+        viewModel.saveHistory = true
+        await viewModel.start()
+        func say(_ text: String) async {
+            let count = viewModel.segments.count
+            engine.emit(TranscriptToken(utteranceID: UUID(), text: text, isFinal: true, timestamp: Date().timeIntervalSince1970))
+            #expect(await eventually { viewModel.segments.count == count + 1 })
+        }
+        func kept() -> [String] { SessionJournal(fileURL: journalURL).entries().map(\.text).filter(ProblemSnapshot.isCaptionLine) }
+        viewModel.pipeline.callBegan(label: "")
+        await say("said by the caller")
+        viewModel.markProblem(heldLine: viewModel.segments.last)
+        #expect(kept().isEmpty && !viewModel.problemKeptCaptions && !viewModel.hasMarkedCaptionLines)
+        viewModel.pipeline.callIsOver()
+        await say("said in the room")
+        viewModel.markProblem(heldLine: viewModel.segments.first)
+        #expect(kept().count == 1 && kept()[0].hasSuffix("said in the room") && viewModel.problemKeptCaptions)
+    }
+
     @Test("start() drives the pipeline to listening")
     func startListens() async {
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())

@@ -4,10 +4,6 @@ import UIKit
 @testable import Ozen
 @testable import OzenKit
 
-/// A view in a real window of a given size, with what a person finds on it
-/// and where. SwiftUI only builds its accessibility elements once something
-/// asks for them, so the first use turns that on, as XCUITest does, for the
-/// test process alone.
 @MainActor
 final class DrawnScreen {
     struct Part: CustomStringConvertible {
@@ -71,7 +67,6 @@ final class DrawnScreen {
         return true
     }()
 
-    /// SwiftUI's own elements have one without declaring the protocol.
     private static func identifier(of element: NSObject) -> String {
         let name = NSSelectorFromString("accessibilityIdentifier")
         guard element.responds(to: name) else { return "" }

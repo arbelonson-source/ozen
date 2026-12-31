@@ -18,7 +18,9 @@ struct CallsInAppTests {
         let pipeline: CaptionPipeline
         let model: LiveCaptionViewModel
 
-        init(calls: CallSettings = CallSettings(takesCalls: true)) throws {
+        /// The fake microphone never makes a sound. Unless a test is about
+        /// that, the clock that notices it stands still.
+        init(calls: CallSettings = CallSettings(takesCalls: true), noticesSilentRoom: Bool = false) throws {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-calls-\(UUID())", isDirectory: true)
             store = SettingsStore(fileURL: folder.appendingPathComponent("settings.json"))
             var settings = AppSettings.default
@@ -29,7 +31,9 @@ struct CallsInAppTests {
             pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder())
             model = LiveCaptionViewModel(
                 settingsStore: store, pipeline: pipeline, historyStore: history, synthesizer: synthesizer,
-                callAudio: audio, makeCallLine: { _ in line }
+                callAudio: audio,
+                callSleep: { _ in try await Task.sleep(for: noticesSilentRoom ? .milliseconds(5) : .seconds(3_600)) },
+                makeCallLine: { _ in line }
             )
         }
 
@@ -221,6 +225,27 @@ struct CallsInAppTests {
         let call = try #require(app.history.listSummaries().first { $0.title != nil })
         let seconds = try #require(call.endedAt) - call.startedAt
         #expect((93...110).contains(seconds), "\(seconds)")
+    }
+
+    @Test("a microphone that gives only silence during a call is said on both screens, and nobody is told that the caller hears them")
+    func roomUnheard() async throws {
+        let app = try App(noticesSilentRoom: true)
+        #expect(!app.model.callRoomIsUnheard)
+        await app.model.start()
+        app.line.ring(name: "Dana", id: "a")
+        try #require(await app.answer())
+        #expect(await eventually { app.model.callRoomIsUnheard })
+        #expect(!app.model.callHearsMicrophone)
+        app.model.display.theme = .dark
+        let simple = try DrawnScreen(SimpleCallHost(viewModel: app.model), size: CGSize(width: 375, height: 667), text: .accessibilityExtraExtraExtraLarge)
+        #expect(await simple.waitFor { $0.parts.contains { $0.label.contains(CallText.roomUnheard) } }, "\(simple.parts)")
+        #expect(!simple.parts.contains { $0.label.contains(CallText.nobodySpeaks) })
+        simple.close()
+        let full = try DrawnScreen(LiveCaptionView(viewModel: app.model), size: CGSize(width: 402, height: 874))
+        #expect(await full.waitFor { $0.parts.contains { $0.label.contains(CallText.roomUnheardAlerts) } }, "\(full.parts)")
+        full.close()
+        app.line.end(.callerLeft)
+        #expect(!app.model.callRoomIsUnheard)
     }
 
     @Test("clearing the captions during a call leaves the call its name in History and its words on the screen")

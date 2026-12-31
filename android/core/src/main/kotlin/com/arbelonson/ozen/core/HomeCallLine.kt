@@ -103,7 +103,8 @@ class HomeCallLine(
     }
 
     override fun open(call: IncomingCall) {
-        change { announced(call) }
+        val rings = mayRing(call)
+        change { announced(call, rings) }
         open()
     }
 
@@ -387,13 +388,16 @@ class HomeCallLine(
                     heardThisSecond = false
                     secondPassed()
                 }
+                // Closing is how the reader hears of it, and connects again.
+                val dead = connection?.socket.takeIf { machine.takeLineDied() }
+                if (dead != null) scope.launch { dead.close() }
             }
         }
     }
 
     private fun startSound() {
         val outbox = connection?.outbox ?: return
-        sound = CallSound(outbox::put)
+        sound = CallSound(toCaller = outbox::put)
         heardThisSecond = false
         setMuted(false)
     }

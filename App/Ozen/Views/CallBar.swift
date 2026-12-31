@@ -191,8 +191,8 @@ extension CallBar {
         let calls = viewModel.calls
         self.init(
             call: call, since: calls.connectedSince, microphoneIsOn: viewModel.callHearsMicrophone,
-            isMuted: calls.line.isMuted, isQuiet: calls.line.isQuiet, nobodySpeaks: calls.nobodySpeaks, endsSoon: calls.line.endsSoon,
-            theme: theme, isCompact: isCompact, onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
+            isMuted: calls.line.isMuted, isQuiet: calls.line.isQuiet, nobodySpeaks: calls.nobodySpeaks,
+            roomUnheard: viewModel.callRoomIsUnheard, endsSoon: calls.line.endsSoon, theme: theme, isCompact: isCompact, onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
         )
     }
 }

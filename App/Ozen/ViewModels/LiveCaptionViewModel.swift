@@ -517,6 +517,7 @@ public final class LiveCaptionViewModel {
         modelStore: WhisperModelStore? = nil,
         modelLoadingMarker: ModelLoadingMarker? = nil,
         callAudio: CallAudioSwitch? = nil,
+        callSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         makeCallLine: ((@escaping @MainActor () async -> CallComputer?) -> any CallLine)? = nil,
         callsAround: CallsModel.Surroundings? = nil
     ) {
@@ -565,6 +566,8 @@ public final class LiveCaptionViewModel {
             CallCaptions(
                 line: line, audio: audio, pipeline: pipeline,
                 settings: { owner.viewModel?.settings ?? .default },
+                speaker: CallPresentation.speaker,
+                sleep: callSleep,
                 newConversation: { owner.viewModel?.startConversation(for: $0) }
             )
         }
@@ -762,7 +765,8 @@ public final class LiveCaptionViewModel {
     /// so whoever read the report couldn't find it.
     public func markProblem(heldLine: TranscriptSegment? = nil) {
         let now = Date().timeIntervalSince1970
-        let held = heldLine.map { line in pipeline.segments.last { $0.id == line.id } ?? line }
+        // A caller's words and voice are never kept beside the conversation.
+        let held = heldLine.flatMap { line in pipeline.isOfCall(line) ? nil : pipeline.segments.last { $0.id == line.id } ?? line }
         var reportSettings = settings
         reportSettings.helperPhone = ""
         let lines = ProblemSnapshot.lines(
@@ -770,7 +774,7 @@ public final class LiveCaptionViewModel {
             activeEngine: pipeline.activeEngineKind,
             input: selectedInput,
             stats: pipeline.stats,
-            segments: pipeline.segments,
+            segments: pipeline.segmentsOutsideCalls,
             held: held,
             device: Self.deviceStateText,
             utcOffsetSeconds: TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: now)),
@@ -780,7 +784,7 @@ public final class LiveCaptionViewModel {
                 self.pipeline.segments.firstIndex { $0.id == segment.id }.flatMap { self.conversationID(holdingLineAt: $0) }
             }
         )
-        problemKeptCaptions = settings.saveHistory
+        problemKeptCaptions = settings.saveHistory && (pipeline.segments.isEmpty || !pipeline.segmentsOutsideCalls.isEmpty)
         for line in lines {
             journal?.append(line, at: now)
         }
@@ -3904,6 +3908,10 @@ public final class LiveCaptionViewModel {
 
     /// The caller hears this phone's microphone right now.
     public var callHearsMicrophone: Bool { callCaptions?.microphoneIsOn ?? calls.line.sendsMicrophone }
+
+    /// During a call the microphone gives only silence: the caller's words
+    /// go on, but an alarm in the room would not be noticed.
+    public var callRoomIsUnheard: Bool { calls.isConnected && callCaptions?.roomIsSilent == true }
 
     /// What the caller said in this call, for the simple screen: nothing the
     /// room said before it, and nobody marked not to be captioned.

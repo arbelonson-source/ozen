@@ -199,8 +199,9 @@ interface CallLine {
 
     /**
      * For [CallCaptions] alone: asked before each ring. A call by link
-     * doesn't ring during a sounds-only night; an ordinary call always
-     * does. False turns the call away on this phone only.
+     * doesn't ring during a sounds-only night, and nothing rings during a
+     * real phone call. False turns the call away on this phone only; one
+     * that a push announced is then `Ended(Declined)` at once.
      */
     var mayRing: (IncomingCall) -> Boolean
 
@@ -252,7 +253,8 @@ class FakeCallLine(
 
     override fun open(call: IncomingCall) {
         open()
-        if (!phase.value.isBusy && phase.value.call?.id != call.id) move(CallPhase.Ringing(call))
+        if (phase.value.isBusy || phase.value.call?.id == call.id) return
+        move(if (mayRing(call)) CallPhase.Ringing(call) else CallPhase.Ended(call, CallEndReason.Declined))
     }
 
     override fun registerDevice(pushToken: String?, sandbox: Boolean) {

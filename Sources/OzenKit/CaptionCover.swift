@@ -9,8 +9,6 @@ public enum CaptionCover: CaseIterable, Sendable {
         return closing
     }
 
-    /// A call was answered: its captions, mute and hang up come to the front.
-    /// What was typed is kept elsewhere, so written big letters close too.
     public static func closingForCall(_ open: Set<CaptionCover>, recordingKeepsItsScreen: Bool) -> Set<CaptionCover> {
         recordingKeepsItsScreen ? [] : open.subtracting([.backupQuestion])
     }

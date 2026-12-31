@@ -42,7 +42,7 @@ struct CallLayoutTests {
             try store.save(settings)
             let audio = CallAudioSwitch(FakeAudioCapturer()), engine = engine, line = line
             pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder())
-            model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, callAudio: audio, makeCallLine: { _ in line })
+            model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, callAudio: audio, callSleep: { _ in try await Task.sleep(for: .seconds(3_600)) }, makeCallLine: { _ in line })
             model.setAppLanguage(.hebrew)
             model.completeOnboarding()
             _ = model.takeFirstAppearance()
