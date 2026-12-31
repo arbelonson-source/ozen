@@ -1,4 +1,4 @@
-import OzenKit
+@testable import OzenKit
 import SwiftUI
 import Testing
 import UIKit
@@ -24,7 +24,7 @@ struct CallScreensRenderTests {
 
     enum State: String, CaseIterable, Sendable {
         case ringing, connecting, connected, quiet, muted, missed, callerLeft, declined, newLink
-        case simpleConnecting, simpleReady, simpleReadySilent, simpleNoWords, simpleWords, simpleSilent, simpleRoomUnheard, simpleReadyRoomUnheard, simpleEnded, simpleLost, roomUnheard
+        case simpleConnecting, simpleReady, simpleReadySilent, simpleNoWords, simpleWords, simpleSilent, simpleRoomUnheard, simpleReadyRoomUnheard, simpleEnded, simpleLost, simpleLong, simpleLongSpeech, simpleLoudspeaker, loudspeaker, roomUnheard
         case ringingOverSheet, saying, sayingWithoutCall, settingsOff, settingsOn, ownNumber, ownNumberNotReady, callLink, callLinkProblem
     }
 
@@ -98,6 +98,13 @@ struct CallScreensRenderTests {
             line.ring(name: name)
             model.calls.answer()
         case .connected, .saying: talk()
+        case .loudspeaker:
+            model.calls.playsCaller = { CallsModel.Loudspeaker(isOn: true) { _ in } }
+            talk()
+        case .simpleLoudspeaker:
+            model.calls.playsCaller = { CallsModel.Loudspeaker(isOn: false) { _ in } }
+            simple(words: true)
+            talk(2)
         case .quiet:
             talk()
             line.goQuiet()
@@ -125,7 +132,7 @@ struct CallScreensRenderTests {
             if [.simpleReadySilent, .simpleSilent].contains(state) { line.goQuiet() }
             if state == .simpleLost { line.end(.lineLost) }
             if state == .simpleEnded { line.end(.callerLeft) }
-        case .settingsOff, .sayingWithoutCall, .simpleNoWords, .simpleReadyRoomUnheard, .roomUnheard: break
+        case .settingsOff, .sayingWithoutCall, .simpleLong, .simpleLongSpeech, .simpleNoWords, .simpleReadyRoomUnheard, .roomUnheard: break
         case .simpleRoomUnheard: simple(words: true)
         case .settingsOn, .ownNumber, .ownNumberNotReady, .callLink: model.callSettings.takesCalls = true
         case .callLinkProblem:
@@ -136,22 +143,33 @@ struct CallScreensRenderTests {
         case .roomUnheard:
             return AnyView(VStack {
                 CallBar(call: IncomingCall(id: "a", name: name), since: Date().timeIntervalSince1970 - 134, microphoneIsOn: false, isMuted: false,
-                        isQuiet: false, nobodySpeaks: true, roomUnheard: true, endsSoon: false, theme: CaptionTheme(model.display.theme), onMicrophone: {}, onHangUp: {})
+                        isQuiet: false, nobodySpeaks: true, roomUnheard: true, callerUnheard: true, endsSoon: false, theme: CaptionTheme(model.display.theme), onMicrophone: {}, onHangUp: {})
                 Spacer()
             }.background(CaptionTheme(model.display.theme).background).readingDirection(of: model.uiLanguage))
         case .simpleRoomUnheard, .simpleReadyRoomUnheard:
             let words = state == .simpleRoomUnheard
             return AnyView(SimpleCallScreen(
                 title: CallPresentation.title(IncomingCall(id: "a", source: .line, from: "+972501234567")), moment: words ? .reading : .waitingForWords,
-                nobodySpeaks: true, roomUnheard: true, lines: words ? Array(model.pipeline.segments.suffix(3)) : [],
+                nobodySpeaks: true, callerUnheard: true, lines: words ? Array(model.pipeline.segments.suffix(3)) : [],
                 display: model.display, theme: CaptionTheme(model.display.theme), languageCode: "he", onHangUp: {}
+            ).readingDirection(of: model.uiLanguage))
+        case .simpleLong, .simpleLongSpeech:
+            let hebrew = model.uiLanguage == .hebrew
+            let sentence = hebrew
+                ? "שלום זאת רותי מהמרפאה ורציתי להגיד שהתור שלך עבר ליום שלישי בשעה עשר וחצי"
+                : "Hello this is Ruth from the clinic and your appointment moved to Tuesday at half past ten"
+            let text = state == .simpleLong ? sentence : Array(repeating: sentence, count: 6).joined(separator: ", ")
+            return AnyView(SimpleCallScreen(
+                title: CallPresentation.title(IncomingCall(id: "a", source: .line, from: "+972501234567")), moment: .reading,
+                lines: [TranscriptSegment(id: UUID(), text: text, isCommitted: true, speakerClusterID: nil, startTimestamp: 0, lastUpdateTimestamp: 1, confidence: 1)],
+                display: model.display, theme: CaptionTheme(model.display.theme), languageCode: hebrew ? "he" : "en", onHangUp: {}
             ).readingDirection(of: model.uiLanguage))
         case .simpleNoWords:
             return AnyView(SimpleCallScreen(
                 title: CallPresentation.title(IncomingCall(id: "a", source: .line, from: "+972501234567")), moment: .noWords(why: CallText.noWordsComputer),
                 lines: [], display: model.display, theme: CaptionTheme(model.display.theme), languageCode: "he", onHangUp: {}
             ).readingDirection(of: model.uiLanguage))
-        case .simpleConnecting, .simpleReady, .simpleReadySilent, .simpleWords, .simpleSilent, .simpleLost, .simpleEnded:
+        case .simpleConnecting, .simpleReady, .simpleReadySilent, .simpleWords, .simpleSilent, .simpleLost, .simpleEnded, .simpleLoudspeaker:
             return AnyView(SimpleCallHost(viewModel: model))
         case .settingsOff, .settingsOn:
             return AnyView(NavigationStack { Form { CallsSection(viewModel: model) { Text(CallText.section).textCase(nil) } }.headerProminence(.increased) }.readingDirection(of: model.uiLanguage))
@@ -236,7 +254,7 @@ struct CallScreensRenderTests {
     @Test("the bar during a call stays slim, so the captions keep the screen")
     func barIsSlim() {
         func bar(quiet: Bool, roomUnheard: Bool = false) -> CallBar {
-            CallBar(call: IncomingCall(id: "a", name: "Dana"), since: Date().timeIntervalSince1970 - 3_753, microphoneIsOn: true, isMuted: false, isQuiet: quiet, roomUnheard: roomUnheard, endsSoon: false,
+            CallBar(call: IncomingCall(id: "a", name: "Dana"), since: Date().timeIntervalSince1970 - 3_753, microphoneIsOn: !roomUnheard, isMuted: false, isQuiet: quiet, roomUnheard: roomUnheard, callerUnheard: roomUnheard, endsSoon: false,
                     theme: CaptionTheme(.dark), onMicrophone: {}, onHangUp: {})
         }
         for device in [Device.phone, .small, .sideways, .tablet] {

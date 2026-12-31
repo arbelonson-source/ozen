@@ -13,19 +13,29 @@ struct CallBar: View {
     let isQuiet: Bool
     var nobodySpeaks = false
     var roomUnheard = false
+    /// The microphone doesn't reach the caller, and nobody turned it off.
+    var callerUnheard = false
     let endsSoon: Bool
     let theme: CaptionTheme
     /// Over another screen, which needs the room.
     var isCompact = false
+    var loudspeaker: CallsModel.Loudspeaker?
     let onMicrophone: () -> Void
     let onHangUp: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static var roomNote: String { "\(CallText.roomUnheard) \(CallText.roomUnheardAlerts)" }
+    /// What the microphone doesn't do, wherever it is shown. Over another
+    /// screen, which needs the room, without what follows for the alerts.
+    private var microphoneNote: String {
+        let caller = callerUnheard && !isMuted ? [CallText.callerUnheard] : []
+        let room = roomUnheard ? [CallText.roomUnheard] + (isCompact ? [] : [CallText.roomUnheardAlerts]) : []
+        return (caller + room).joined(separator: " ")
+    }
+    private var isDead: Bool { since != nil && !microphoneIsOn }
     /// "Microphone off" would be about a button nobody pressed.
-    private var namesMicrophone: Bool { isMuted || !roomUnheard }
+    private var namesMicrophone: Bool { isMuted || microphoneNote.isEmpty }
     /// Sideways there is no height for more than a row.
     private var isLow: Bool { isCompact || verticalSizeClass == .compact }
     private var large: Bool { dynamicTypeSize.isAccessibilitySize && !isLow }
@@ -39,21 +49,29 @@ struct CallBar: View {
                 VStack(alignment: .leading, spacing: 10) {
                     words
                     HStack(spacing: 10) {
+                        loudspeakerButton
                         microphoneButton
                         hangUpButton
                     }
                 }
             } else {
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     words
+                    loudspeakerButton
                     microphoneButton
                     hangUpButton
                 }
             }
-            if roomUnheard, !isCompact {
-                // Two sentences: at the largest sizes they would push the
-                // captions off a small phone.
-                note(Self.roomNote, systemImage: "ear")
+            if !microphoneNote.isEmpty {
+                // Up to three sentences: at the largest sizes they would
+                // push the captions off a small phone.
+                Text(microphoneNote)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.trailing, large ? 0 : 8)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("callMicrophoneNote")
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .padding(.bottom, 4)
             }
@@ -72,7 +90,7 @@ struct CallBar: View {
         .padding(.top, 6)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: isQuiet)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: nobodySpeaks)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: roomUnheard)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: microphoneNote)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: since)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("callBar")
@@ -80,7 +98,7 @@ struct CallBar: View {
         // Only once it is true: without the permission, or muted, nobody is
         // told that they are heard.
         .announcing(CallText.callerHears, whenTurningTrue: since != nil && microphoneIsOn && !isCompact)
-        .announcing(Self.roomNote, whenTurningTrue: roomUnheard)
+        .announcing(microphoneNote, whenTurningTrue: !microphoneNote.isEmpty)
         .announcing(CallText.quietLine, whenTurningTrue: isQuiet)
         .announcing(CallText.endsSoon, whenTurningTrue: endsSoon)
     }
@@ -103,7 +121,7 @@ struct CallBar: View {
                 EmptyView()
             } else if isQuiet {
                 note(CallText.quietLine, systemImage: "speaker.slash.fill")
-            } else if nobodySpeaks, !roomUnheard {
+            } else if nobodySpeaks, microphoneNote.isEmpty {
                 note(CallText.nobodySpeaks, systemImage: "ellipsis", calm: true)
             }
             if endsSoon {
@@ -146,14 +164,35 @@ struct CallBar: View {
             .transition(.opacity)
     }
 
+    @ViewBuilder
+    private var loudspeakerButton: some View {
+        if let loudspeaker, !isCompact {
+            Button { loudspeaker.set(!loudspeaker.isOn) } label: {
+                Image(systemName: loudspeaker.isOn ? "speaker.wave.3.fill" : "speaker.wave.2")
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                    .font(.title3.weight(.semibold))
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .frame(minWidth: 52, maxWidth: large ? .infinity : nil, minHeight: 52)
+                    .foregroundStyle(loudspeaker.isOn ? theme.background : theme.chrome)
+                    .background(loudspeaker.isOn ? theme.chrome : theme.chrome.opacity(0.14), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(SpeakingRoute.speakerButton)
+            .accessibilityAddTraits(loudspeaker.isOn ? .isSelected : [])
+            .accessibilityShowsLargeContentViewer { Label(SpeakingRoute.speakerButton, systemImage: "speaker.wave.3.fill") }
+            .accessibilityIdentifier("callLoudspeaker")
+        }
+    }
+
     private var microphoneButton: some View {
         Button(action: onMicrophone) {
-            Image(systemName: isMuted ? "mic.slash.fill" : "mic.fill")
+            Image(systemName: isMuted || isDead ? "mic.slash.fill" : "mic.fill")
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 .font(.title3.weight(.semibold))
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .frame(minWidth: 52, maxWidth: large ? .infinity : nil, minHeight: 52)
-                .foregroundStyle(isMuted ? .white : theme.chrome)
+                .foregroundStyle(isMuted ? .white : isDead ? warning : theme.chrome)
                 .background(isMuted ? Color.orange.deepShade : theme.chrome.opacity(0.14), in: Capsule())
                 .contentShape(Capsule())
         }
@@ -161,6 +200,7 @@ struct CallBar: View {
         .disabled(since == nil)
         .opacity(since == nil ? 0.5 : 1)
         .accessibilityLabel(isMuted ? CallText.turnMicrophoneOn : CallText.turnMicrophoneOff)
+        .accessibilityValue(isDead && !isMuted ? CallText.callerUnheard : "")
         .accessibilityShowsLargeContentViewer {
             Label(isMuted ? CallText.turnMicrophoneOn : CallText.turnMicrophoneOff, systemImage: isMuted ? "mic.fill" : "mic.slash.fill")
         }
@@ -192,7 +232,8 @@ extension CallBar {
         self.init(
             call: call, since: calls.connectedSince, microphoneIsOn: viewModel.callHearsMicrophone,
             isMuted: calls.line.isMuted, isQuiet: calls.line.isQuiet, nobodySpeaks: calls.nobodySpeaks,
-            roomUnheard: viewModel.callRoomIsUnheard, endsSoon: calls.line.endsSoon, theme: theme, isCompact: isCompact, onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
+            roomUnheard: viewModel.callRoomIsUnheard, callerUnheard: viewModel.callerCannotHear, endsSoon: calls.line.endsSoon,
+            theme: theme, isCompact: isCompact, loudspeaker: calls.loudspeaker, onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
         )
     }
 }

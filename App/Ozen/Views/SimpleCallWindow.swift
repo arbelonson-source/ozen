@@ -91,11 +91,13 @@ struct SimpleCallHost: View {
                     failure: viewModel.phase.failure, hasWords: !lines.isEmpty, ended: ended
                 ),
                 nobodySpeaks: calls.nobodySpeaks,
-                roomUnheard: viewModel.callRoomIsUnheard,
+                callerUnheard: viewModel.callerCannotHear,
+                endsSoon: calls.line.endsSoon,
                 lines: lines,
                 display: viewModel.display,
                 theme: theme,
                 languageCode: viewModel.settings.languageCode,
+                loudspeaker: calls.loudspeaker,
                 onHangUp: { calls.hangUp() }
             )
             .preferredColorScheme(theme.preferredScheme)

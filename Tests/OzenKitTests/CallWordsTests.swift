@@ -1,0 +1,79 @@
+import Foundation
+import Testing
+@testable import OzenKit
+
+@Suite("The words of a call, flowing")
+struct CallWordsTests {
+    private struct Table: Decodable {
+        struct Size: Decodable { let largest: Double, room: Double, sideways: Bool, size: Double }
+        struct Shown: Decodable { let name: String, room: Double, lineHeight: Double, paragraphs: [Int], shown: Int }
+        let wholeLines: Int, wholeLinesSideways: Int
+        let smallest: Double, paragraphGap: Double, pauseSeconds: Double, spokenWordsPerSecond: Double, returnsAfterSeconds: Double
+        let sizes: [Size], shown: [Shown]
+    }
+
+    private static func data() throws -> Data {
+        try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/logic/call-words.json"))
+    }
+
+    @Test("both phones use the same numbers")
+    func numbers() throws {
+        let table = try JSONDecoder().decode(Table.self, from: Self.data())
+        #expect(CallWords.wholeLines == table.wholeLines && CallWords.wholeLinesSideways == table.wholeLinesSideways)
+        #expect(CallWords.smallest == table.smallest && CallWords.paragraphGap == table.paragraphGap)
+        #expect(CallWords.pauseSeconds == table.pauseSeconds && CallWords.spokenWordsPerSecond == table.spokenWordsPerSecond)
+        #expect(CallWords.returnsAfterSeconds == table.returnsAfterSeconds)
+    }
+
+    @Test("the size leaves enough whole lines, and only whole lines are counted")
+    func room() throws {
+        let table = try JSONDecoder().decode(Table.self, from: Self.data())
+        #expect(table.sizes.count >= 8 && table.shown.count >= 6)
+        for entry in table.sizes {
+            let size = CallWords.size(largest: entry.largest, room: entry.room, sideways: entry.sideways) { $0 * 1.3 }
+            #expect(size == entry.size, "\(entry.largest) in \(entry.room)")
+        }
+        for entry in table.shown {
+            #expect(CallWords.linesShown(in: entry.room, lineHeight: entry.lineHeight, paragraphs: entry.paragraphs) == entry.shown, "\(entry.name)")
+        }
+    }
+
+    @Test("rows that follow without a pause are one paragraph")
+    func paragraphs() throws {
+        let table = try #require(try JSONSerialization.jsonObject(with: Self.data()) as? [String: Any])
+        let cases = try #require(table["rows"] as? [[String: Any]])
+        #expect(cases.count >= 7)
+        for entry in cases {
+            let name = try #require(entry["name"] as? String)
+            var ids: [String: UUID] = [:], paragraphs = CallParagraphs()
+            func rows(_ list: Any?) throws -> [CallParagraphs.Row] {
+                try #require(list as? [[Any]]).map { row in
+                    let key = try #require(row[0] as? String), id = ids[key] ?? UUID()
+                    ids[key] = id
+                    return CallParagraphs.Row(
+                        id: id, text: try #require(row[1] as? String),
+                        start: try #require(row[2] as? NSNumber).doubleValue, last: try #require(row[3] as? NSNumber).doubleValue
+                    )
+                }
+            }
+            var joined = paragraphs.join(try rows(entry["rows"]))
+            if entry["then"] != nil { joined = paragraphs.join(try rows(entry["then"])) }
+            #expect(joined.map(\.text) == entry["paragraphs"] as? [String], "\(name)")
+            #expect(joined.first?.id == ids["a"], "\(name)")
+        }
+    }
+
+    @Test("the words of a paragraph never move because more rows come after it")
+    func staysPut() {
+        var paragraphs = CallParagraphs(), rows: [CallParagraphs.Row] = [], before: [CallParagraphs.Paragraph] = []
+        for index in 0..<40 {
+            let start = Double(index) * 3 + (index % 9 == 0 ? 4 : 0)
+            rows.append(CallParagraphs.Row(id: UUID(), text: "w\(index)", start: start, last: start + 2))
+            let now = paragraphs.join(rows)
+            #expect(Array(now.dropLast().prefix(max(0, before.count - 1))) == Array(before.dropLast()))
+            if let last = before.last, now.count >= before.count { #expect(now[before.count - 1].text.hasPrefix(last.text)) }
+            before = now
+        }
+        #expect(before.count > 2 && before.count < 20)
+    }
+}
