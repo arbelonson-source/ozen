@@ -13,7 +13,7 @@ case "$1 $2" in
   "issue list") cat "$d/issues" ;;
   "issue view") cat "$d/comments" ;;
   "issue comment"|"issue create") echo "$*" >> "$d/said" ;;
-  "api repos/o/r/actions/workflows/ci.yml/runs?event=schedule&per_page=1"|"api repos/o/r/actions/workflows/android-device-tests.yml/runs?event=schedule&per_page=1")
+  "api repos/o/r/actions/workflows/ci.yml/runs?event=schedule&per_page=1"|"api repos/o/r/actions/workflows/android-device-tests.yml/runs?event=schedule&per_page=1"|"api repos/o/r/actions/workflows/android-wer-nightly.yml/runs?event=schedule&per_page=1")
     echo "${FAKE_LATEST:-55}"; exit "${FAKE_API_EXIT:-0}" ;;
   api*) cat "$d/jobs"; exit "${FAKE_API_EXIT:-0}" ;;
   *) echo "unexpected: gh $*" >&2; exit 9 ;;
@@ -108,5 +108,36 @@ for f in ci android-device-tests; do
   job=$(sed -n 's/^ *JOB: "\(.*\)"$/\1/p' "$workflows/$f.yml")
   [ -n "$job" ] && grep -qxF "    name: $job" "$workflows/$f.yml" || fail "$f.yml reports on a job it does not have: $job"
 done
+
+guards="$workflows/android-wer-nightly.yml"
+sed -n '/^  nightly-report:/,$p' "$guards" > "$tmp/report"
+for line in "if: always() && github.event_name == 'schedule'" 'needs: [wer, sound-alerts, sound-alerts-iphone]' \
+    'RESULT: ${{ needs[matrix.guard].result }}' 'JOB: ${{ matrix.job }}' 'TESTS: ${{ matrix.tests }}' \
+    'MACHINE: ${{ matrix.machine }}' 'run: bash scripts/report-nightly.sh'; do
+  grep -qF "$line" "$tmp/report" || fail "nightly guards missing $line"
+done
+
+guard() {
+  local id=$1 tests=$2 machine=$3 name
+  name=$(sed -n "/^  $id:$/ { n; s/^    name: //p; }" "$guards")
+  [ -n "$name" ] || fail "no job for $id"
+  grep -Fx -A3 "          - guard: $id" "$tmp/report" > "$tmp/guard" || fail "no report for $id"
+  grep -Fxq "            job: \"$name\"" "$tmp/guard" || fail "wrong job for $id"
+  grep -Fxq "            tests: $tests" "$tmp/guard" || fail "wrong issue for $id"
+  grep -Fxq "            machine: $machine" "$tmp/guard" || fail "wrong runner for $id"
+  printf '{"jobs":[{"name":"%s","runner_id":5,"steps":[{"name":"Compare","conclusion":"failure"}]}]}\n' "$name" > "$tmp/jobs"
+  local args=(GITHUB_WORKFLOW_REF=o/r/.github/workflows/android-wer-nightly.yml@refs/heads/master TESTS="$tests" MACHINE="$machine" JOB="$name")
+  echo "[$ANDROID]" > "$tmp/issues"
+  report failure "${args[@]}"
+  said "issue create --title The nightly $tests tests failed --body Did not pass: $url (stopped at: Compare)" "$id first failed"
+  printf '[{"number":3,"title":"The nightly %s tests failed"},%s]\n' "$tests" "$ANDROID" > "$tmp/issues"
+  report failure "${args[@]}"
+  said "issue comment 3 --body Did not pass: $url (stopped at: Compare)" "$id failed"
+  report success "${args[@]}"
+  said "issue comment 3 --body Green again. The nightly $tests checks passed in $url" "$id recovered"
+}
+guard wer "Hebrew accuracy" "Linux machine"
+guard sound-alerts "Android smoke alarm" "Linux machine"
+guard sound-alerts-iphone "iPhone smoke alarm" Mac
 
 echo "nightly report tests passed"

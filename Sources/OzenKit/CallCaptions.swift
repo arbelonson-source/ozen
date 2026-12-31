@@ -34,6 +34,9 @@ import Observation
 /// - The caller is shown only this call's own lines, never what the room
 ///   said, an earlier line, or anyone marked not to be captioned.
 /// - Sound alerts go on listening to the room.
+/// - Everything a caller said is captioned to its end, also when they hang
+///   up in the middle of a sentence and the next call is answered at once.
+///   What the next caller says meanwhile is kept, and captioned then.
 @MainActor
 @Observable
 public final class CallCaptions {
@@ -71,13 +74,49 @@ public final class CallCaptions {
         case soundsOnly(paused: Bool)
     }
 
-    /// What captions were when the call began; nil outside a call.
+    /// A call whose words are captioned now, or after those of the call
+    /// before it.
+    @MainActor
+    private final class Turn {
+        let call: IncomingCall
+        let sound: CallSound
+        /// Ends when the call does.
+        let whileItGoesOn: AsyncStream<Void>
+        private let over: AsyncStream<Void>.Continuation
+        private(set) var isOver = false
+        var isStarting = false
+        /// How much the recognizer had written as the caller left, or as it
+        /// began on a caller who had left already.
+        var writtenBefore = 0
+        /// The person stopped or paused captions since: that is their newest
+        /// wish.
+        var isUnwanted = false
+
+        init(_ call: IncomingCall, _ sound: CallSound) {
+            self.call = call
+            self.sound = sound
+            (whileItGoesOn, over) = AsyncStream<Void>.makeStream()
+        }
+
+        func end() {
+            isOver = true
+            over.finish()
+        }
+    }
+
+    /// The first is being captioned.
+    @ObservationIgnored private var turns: [Turn] = []
+    @ObservationIgnored private var isCaptioning = false
+    /// What captions were when the first of these calls began; nil outside
+    /// a call.
     @ObservationIgnored private var before: Before?
-    /// The person stopped or paused them since: that is their newest wish.
-    @ObservationIgnored private var personDecided = false
     /// Captions wait for a real phone call to give the microphone back.
     @ObservationIgnored private var resumesAfterPhoneCall = false
-    @ObservationIgnored private var turn = UUID()
+    /// Captions are on their way back to this after a call. Until they are
+    /// there they look paused or off.
+    @ObservationIgnored private var comingBack: (id: UUID, to: Before)?
+    /// It is this that stops them, not the person.
+    @ObservationIgnored private var isPuttingBack = false
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var watching: Task<Void, Never>?
 
@@ -135,81 +174,131 @@ public final class CallCaptions {
             guard let sound = line.sound else { return }
             audio.enter(sound)
             watchTheRoom()
-            let turn = UUID()
-            self.turn = turn
-            Task { await begin(call, turn: turn) }
+            turns.append(Turn(call, sound))
+            guard !isCaptioning else { return }
+            isCaptioning = true
+            Task { await captionTheCalls() }
         case .ended where audio.isInCall:
-            audio.leave()
+            // At once: what is still understood of this caller must not go
+            // to the next one.
+            following?.cancel()
+            following = nil
+            audio.callerLeft()
             watching?.cancel()
             watching = nil
-            let turn = UUID()
-            self.turn = turn
-            Task { await finish(turn: turn) }
+            turns.last?.writtenBefore = pipeline.stats.tokensReceived
+            turns.last?.end()
         default: break
         }
     }
 
     private func captionsSaid(_ event: CaptionPipeline.CallEvent) {
         switch event {
+        case .captionsEnded where isPuttingBack: break
         case .captionsEnded:
-            guard before != nil || audio.isInCall else { return }
-            personDecided = true
+            guard !turns.isEmpty else {
+                comingBack = nil
+                return
+            }
+            turns.forEach { $0.isUnwanted = true }
             resumesAfterPhoneCall = false
             line.hangUp()
+            audio.leave()
         case .phoneCall(true):
             line.decline()
             line.hangUp()
         case .phoneCall(false):
             guard resumesAfterPhoneCall else { return }
             resumesAfterPhoneCall = false
-            guard pipeline.phase == .paused, before == nil else { return }
-            Task { await pipeline.resume(settings: settings()) }
+            guard pipeline.phase == .paused, turns.isEmpty else { return }
+            bringBack(to: .running)
         }
     }
 
-    private func begin(_ call: IncomingCall, turn: UUID) async {
-        guard self.turn == turn else { return }
-        if before == nil {
-            before = whatCaptionsAre
-            personDecided = false
+    /// One call after the other: the recognizer hears one at a time, and
+    /// each is captioned to its end under its own name.
+    private func captionTheCalls() async {
+        while let turn = turns.first {
+            begin(turn)
+            for await _ in turn.whileItGoesOn {}
+            await pipeline.waitForLastWords(of: turn.sound, writtenBefore: turn.writtenBefore) { turn.isStarting } isWanted: { !turn.isUnwanted } isNextWaiting: { turns.count > 1 }
+            turns.removeFirst()
+            if turn.isUnwanted {
+                before = nil
+                turns.removeAll(where: \.isUnwanted)
+            }
+            if turns.isEmpty { finish() }
         }
+        isCaptioning = false
+    }
+
+    private func begin(_ turn: Turn) {
+        if before == nil { before = comingBack?.to ?? whatCaptionsAre }
         resumesAfterPhoneCall = false
+        comingBack = nil
         if pipeline.phase != .idle || pipeline.soundsOnlyChosen { pipeline.pauseForCall() }
-        newConversation(call)
-        follow(call)
+        audio.captionsTurn(to: turn.sound)
+        newConversation(turn.call)
+        pipeline.callBegan(label: turn.call.source == .link && !turn.call.name.isEmpty ? speaker(turn.call) : "")
+        if !turn.isOver { follow(turn.call) }
+        turn.writtenBefore = pipeline.stats.tokensReceived
+        turn.isStarting = true
+        Task { await start(turn) }
+    }
+
+    private func start(_ turn: Turn) async {
         await pipeline.resume(settings: settings())
-        if pipeline.phase == .idle { await pipeline.start(settings: settings()) }
+        if turns.first === turn, !turn.isUnwanted, pipeline.phase == .idle { await pipeline.start(settings: settings()) }
+        turn.isStarting = false
         // Captions that never got as far as the microphone (another file is
         // being transcribed, say) must not leave the caller with silence.
-        guard self.turn == turn, audio.isInCall, !audio.isCapturing, await audio.requestPermission() == .granted,
-              self.turn == turn, audio.isInCall, !audio.isCapturing
-        else { return }
+        func callerHearsNobody() -> Bool { turns.first === turn && !turn.isOver && !audio.isCapturing }
+        guard callerHearsNobody(), await audio.requestPermission() == .granted, callerHearsNobody() else { return }
         try? await audio.prepareSession(preferredInputUID: settings().preferredInputUID)
     }
 
-    private func finish(turn: UUID) async {
-        guard self.turn == turn, before != nil else { return }
-        await pipeline.waitForLastWords()
-        guard self.turn == turn, let before else { return }
-        self.before = nil
-        following?.cancel()
-        following = nil
-        if personDecided {
+    private func finish() {
+        guard let before else {
+            // As the person left them.
             pipeline.callIsOver()
+            audio.leave()
             newConversation(nil)
             return
         }
+        self.before = nil
         pipeline.pauseForCall(releasingAudio: before == .paused)
         pipeline.callIsOver()
+        audio.leave()
         newConversation(nil)
         switch before {
         case .running where pipeline.isInPhoneCall: resumesAfterPhoneCall = true
-        case .running: await pipeline.resume(settings: settings())
+        case .running: bringBack(to: before)
         case .paused: break
-        case .off: pipeline.stop()
+        case .off: stop()
         case .soundsOnly(let paused):
-            if !paused { pipeline.stop() }
-            await pipeline.listenForSoundsOnly(settings: settings(), broughtBack: true)
+            if !paused { stop() }
+            bringBack(to: before)
+        }
+    }
+
+    private func stop() {
+        isPuttingBack = true
+        pipeline.stop()
+        isPuttingBack = false
+    }
+
+    private func bringBack(to before: Before) {
+        let mine = UUID()
+        comingBack = (mine, before)
+        Task {
+            // The next call may be here already, and wants them otherwise.
+            guard comingBack?.id == mine else { return }
+            if case .soundsOnly = before {
+                await pipeline.listenForSoundsOnly(settings: settings(), broughtBack: true)
+            } else {
+                await pipeline.resume(settings: settings())
+            }
+            if comingBack?.id == mine { comingBack = nil }
         }
     }
 
@@ -233,7 +322,6 @@ public final class CallCaptions {
     /// on. Only what is on this phone's screen: a line held back for a
     /// hidden voice never gets here.
     private func follow(_ call: IncomingCall) {
-        pipeline.callBegan(label: call.source == .link && !call.name.isEmpty ? speaker(call) : "")
         following?.cancel()
         following = nil
         guard call.source == .link else { return }
@@ -245,7 +333,7 @@ public final class CallCaptions {
                     let heard = pipeline.newestLinesOfThisCall(Self.heardLines).map(\.text).joined(separator: " ")
                     if heard != told {
                         told = heard
-                        line.heard(heard)
+                        line.heard(heard, of: call.id)
                     }
                 }
                 guard (try? await sleep(.seconds(Self.heardSeconds))) != nil else { return }

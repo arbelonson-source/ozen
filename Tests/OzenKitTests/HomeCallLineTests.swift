@@ -250,6 +250,80 @@ struct HomeCallLineTests {
         #expect(socket.sentSound.count == 2 && setup.line.sound == nil && !sound.sendsRoom)
     }
 
+    @Test func soundCountsAsGoingOutOnlyOnceTheConnectionTookAWholeFrame() async throws {
+        let socket = CallSocket()
+        let setup = Setup(CallConnector(socket))
+        await setup.connected(to: socket)
+        let sound = try #require(setup.line.sound)
+        func hear(_ value: Float, _ count: Int) -> Bool {
+            sound.sendRoom(RecordedChunk(samples: [Float](repeating: value, count: count), began: ProcessInfo.processInfo.systemUptime))
+        }
+        #expect(!hear(0.5, 160), "half a frame reaches nobody")
+        #expect(!hear(0.5, 160), "a whole one that only waits in line doesn't either")
+        await soon("the frame") { socket.sentSound == [Self.pcm(0.5, 320)] }
+        await soon("counted") { hear(0.25, 320) }
+        setup.line.isMuted = true
+        #expect(!hear(0.125, 320))
+        setup.line.isMuted = false
+        #expect(!hear(0.75, 320), "each opening of the microphone starts from nothing")
+        await soon("counted again") { hear(0.75, 320) }
+        socket.takesSound = false
+        await soon("a connection that takes nothing any more") { !hear(0.75, 1_600) }
+        socket.takesSound = true
+    }
+
+    @Test func whatBelongsToAnotherCallNeverGoesOut() async throws {
+        let socket = CallSocket()
+        let setup = Setup(CallConnector(socket))
+        await setup.connected(to: socket, id: "dana")
+        setup.line.heard("hello", of: "dana")
+        setup.line.say("wait", to: "dana")
+        await soon("both") { socket.said.suffix(2) == ["heard dana", "say dana"] }
+        socket.call("dana", "ended", #","reason":"caller_left""#)
+        await soon("the end") { !setup.line.phase.isBusy }
+        setup.line.heard("late", of: "dana")
+        await setup.connected(to: socket, id: "noa")
+        let before = socket.sentTexts.count
+        setup.line.heard("see you tomorrow", of: "dana")
+        setup.line.say("yes, at eight", to: "dana")
+        setup.line.heard("good evening", of: "noa")
+        await soon("the newest call's own") { socket.sentTexts.count > before }
+        #expect(socket.said.dropFirst(before - 1) == ["heard noa"])
+        #expect(!socket.sentTexts.contains { $0.contains("late") || $0.contains("tomorrow") || $0.contains("eight") })
+    }
+
+    @Test(arguments: [false, true])
+    func whatOneComputerSaidIsForgottenWithItsAddressOrItsCode(inACall: Bool) async {
+        for change in [CallComputer(address: "wss://other.tail0example.ts.net", pairingCode: "secret", shownName: "Savta"),
+                       CallComputer(address: "wss://home.tail0example.ts.net", pairingCode: "other", shownName: "Savta")] {
+            let first = CallSocket(), second = CallSocket(helloReply: nil)
+            let setup = Setup(CallConnector(first, second))
+            if inACall {
+                await setup.connected(to: first)
+            } else {
+                setup.line.open()
+                await soon("ready") { setup.line.state == .ready }
+            }
+            first.deliver(.text(#"{"type":"call_status","line":true,"push":true}"#))
+            await soon("known") { setup.line.reach == CallReach(line: true, push: true) }
+            setup.line.open()
+            for _ in 0..<20 { await Task.yield() }
+            #expect(setup.line.reach != nil && setup.line.link == Self.link)
+            setup.computer = change
+            setup.line.open()
+            await soon("forgotten, though the other has said nothing yet") { setup.line.reach == nil && setup.line.link == nil }
+            #expect(setup.line.phase.isConnected == inACall)
+            if inACall {
+                first.deliver(.text(#"{"type":"call_status","line":true,"push":true}"#))
+                first.deliver(.text(#"{"type":"link","path":"/call/ZZZZZZZZZZZZZZZZZZZZZZ"}"#))
+                first.call("a", "ended", #","reason":"caller_left""#)
+                await soon("the other computer") { setup.connector.urls.count == 2 }
+                #expect(setup.line.reach == nil && setup.line.link == nil, "said by the one before")
+            }
+            setup.line.close()
+        }
+    }
+
     @Test func aMuteFromBeforeTheConnectionStaysAndEndsWithTheCall() async throws {
         let socket = CallSocket()
         let setup = Setup(CallConnector(socket))
@@ -425,7 +499,7 @@ struct HomeCallLineTests {
         setup.line.mayRing = { $0.source == .line }
         setup.line.open()
         await soon("ready") { setup.line.state == .ready }
-        setup.line.say("too early")
+        setup.line.say("too early", to: "a")
         socket.call("a", "ringing", #","source":"link""#)
         await soon("turned away") { socket.said == ["decline a"] }
         #expect(setup.phases.isEmpty)
@@ -434,8 +508,8 @@ struct HomeCallLineTests {
         setup.line.answer()
         socket.call("b", "connected")
         await soon("connected") { setup.line.phase.isConnected }
-        setup.line.say("hello")
-        setup.line.heard("what you said")
+        setup.line.say("hello", to: "b")
+        setup.line.heard("what you said", of: "b")
         await soon("both") { socket.said == ["decline a", "answer b", "say b", "heard b"] }
     }
 

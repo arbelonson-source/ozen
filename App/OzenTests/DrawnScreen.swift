@@ -18,6 +18,7 @@ final class DrawnScreen {
     struct Part: CustomStringConvertible {
         let identifier: String
         let label: String
+        let value: String
         let isButton: Bool
         let frame: CGRect
         var description: String { "\(identifier.isEmpty ? label : identifier) at \(frame)" }
@@ -25,6 +26,7 @@ final class DrawnScreen {
 
     let window: UIWindow
     private let host: UIHostingController<AnyView>
+    private var safe: UIEdgeInsets
 
     init(_ view: some View, size: CGSize, safe: UIEdgeInsets = .zero, text: UIContentSizeCategory = .large, wide: Bool = false) throws {
         _ = Self.elementsAreOn
@@ -36,11 +38,29 @@ final class DrawnScreen {
         host.traitOverrides.preferredContentSizeCategory = text
         host.traitOverrides.horizontalSizeClass = wide ? .regular : .compact
         host.traitOverrides.verticalSizeClass = size.height < 500 ? .compact : .regular
+        self.safe = safe
         window.rootViewController = host
         window.makeKeyAndVisible()
+        leaves(safe)
+    }
+
+    private func leaves(_ safe: UIEdgeInsets) {
         let given = window.safeAreaInsets
         host.additionalSafeAreaInsets = UIEdgeInsets(
             top: safe.top - given.top, left: safe.left - given.left, bottom: safe.bottom - given.bottom, right: safe.right - given.right
+        )
+    }
+
+    /// Brings a keyboard of this height, or takes it away: its place, and the
+    /// notice that the screens listen to. A simulator for which a real
+    /// keyboard counts as connected never shows its own.
+    func keyboard(_ height: CGFloat?) {
+        let size = window.bounds.size
+        leaves(UIEdgeInsets(top: safe.top, left: safe.left, bottom: max(height ?? 0, safe.bottom), right: safe.right))
+        let frame = CGRect(x: 0, y: size.height - (height ?? 0), width: size.width, height: height ?? 0)
+        NotificationCenter.default.post(
+            name: height == nil ? UIResponder.keyboardWillHideNotification : UIResponder.keyboardWillShowNotification, object: nil,
+            userInfo: [UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: frame), UIResponder.keyboardAnimationDurationUserInfoKey: 0.0]
         )
     }
 
@@ -50,10 +70,8 @@ final class DrawnScreen {
         host.traitOverrides.verticalSizeClass = size.height < 500 ? .compact : .regular
         host.additionalSafeAreaInsets = .zero
         window.layoutIfNeeded()
-        let given = window.safeAreaInsets
-        host.additionalSafeAreaInsets = UIEdgeInsets(
-            top: safe.top - given.top, left: safe.left - given.left, bottom: safe.bottom - given.bottom, right: safe.right - given.right
-        )
+        self.safe = safe
+        leaves(safe)
     }
 
     /// Presses a button the way VoiceOver does, by its identifier or label.
@@ -76,10 +94,13 @@ final class DrawnScreen {
     /// What is drawn in a part of the screen, on a dark background.
     func ink(in rect: CGRect) -> Ink {
         let size = window.bounds.size, format = UIGraphicsImageRendererFormat()
-        format.scale = 1
+        // At one pixel to a point no stroke of a small letter fills a whole
+        // pixel, and white letters measure gray.
+        let scale: CGFloat = 2
+        format.scale = scale
         let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
         let area = rect.intersection(window.bounds).integral
-        guard area.width >= 1, area.height >= 1, let cut = image.cgImage?.cropping(to: area) else { return Ink(isThere: false, strongest: 0) }
+        guard area.width >= 1, area.height >= 1, let cut = image.cgImage?.cropping(to: area.applying(CGAffineTransform(scaleX: scale, y: scale))) else { return Ink(isThere: false, strongest: 0) }
         var gray = [UInt8](repeating: 0, count: cut.width * cut.height)
         let context = CGContext(data: &gray, width: cut.width, height: cut.height, bitsPerComponent: 8, bytesPerRow: cut.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
         context?.draw(cut, in: CGRect(x: 0, y: 0, width: cut.width, height: cut.height))
@@ -96,6 +117,7 @@ final class DrawnScreen {
         Part(
             identifier: Self.identifier(of: element),
             label: element.accessibilityLabel ?? "",
+            value: element.accessibilityValue ?? "",
             isButton: element.accessibilityTraits.contains(.button),
             frame: window.convert(element.accessibilityFrame, from: nil)
         )

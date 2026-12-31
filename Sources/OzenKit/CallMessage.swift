@@ -57,14 +57,14 @@ enum CallMessage: Sendable, Equatable {
         }
     }
 
-    /// The link's own part of the address. It ends up in a link the person
-    /// sends to their family, so only the shape the computer makes counts.
     /// A real true or false: a number is none, though it would convert.
     private static func flag(_ value: Any?) -> Bool? {
         guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
         return value.boolValue
     }
 
+    /// The link's own part of the address. It ends up in a link the person
+    /// sends to their family, so only the shape the computer makes counts.
     private static func path(_ value: Any?) -> String? {
         guard let path = value as? String, path.hasPrefix("/call/") else { return nil }
         let key = path.dropFirst("/call/".count)

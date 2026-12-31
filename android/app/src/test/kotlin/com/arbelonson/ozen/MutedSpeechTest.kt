@@ -6,6 +6,8 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 class MutedSpeechTest {
+    private val onItsWay = ArrayDeque<Short>()
+    private var late = 0
     private val waiting = ArrayDeque<Short>()
     private val capacity = 6_400
     private var clock = 0L
@@ -15,11 +17,14 @@ class MutedSpeechTest {
 
     private fun pass(samples: Int) = repeat(samples) {
         clock += 62_500
-        if (waiting.size < capacity) waiting.addLast(spoken)
+        onItsWay.addLast(spoken)
+        if (onItsWay.size <= late) return@repeat
+        val next = onItsWay.removeFirst()
+        if (waiting.size < capacity) waiting.addLast(next)
     }
 
     private fun run(reads: Int, afterRead: (Int) -> Unit) {
-        val time = RecordedTime(AndroidAudioCapture.RATE, capacity)
+        val time = RecordedTime(AndroidAudioCapture.RATE, AndroidAudioCapture.mostOnItsWay(capacity))
         var done = 0
         CaptureLoop(
             first = "microphone",
@@ -29,7 +34,7 @@ class MutedSpeechTest {
             open = { null },
             read = { _, buffer ->
                 time.reading(clock)
-                if (waiting.size < buffer.size) pass(buffer.size - waiting.size)
+                while (waiting.size < buffer.size) pass(1)
                 for (at in buffer.indices) buffer[at] = waiting.removeFirst()
                 done += 1
                 afterRead(done)
@@ -61,6 +66,17 @@ class MutedSpeechTest {
             if (it != 5) return@run
             pass(160_000)
             unmuteAndSleep()
+        }
+        assertTrue(sent.isNotEmpty() && sent.all { it == OPEN / 32_768f }, "sent ${sent.distinct()}")
+    }
+
+    @Test
+    fun aDelayNobodyCanKnowAboutLetsNothingOutEither() {
+        late = 15_200
+        run(reads = 60) {
+            if (it != 20) return@run
+            call.sendsRoom = true
+            spoken = OPEN
         }
         assertTrue(sent.isNotEmpty() && sent.all { it == OPEN / 32_768f }, "sent ${sent.distinct()}")
     }

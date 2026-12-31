@@ -69,6 +69,10 @@ public final class HomeCallLine: CallLine {
     @ObservationIgnored private var connection: Connection?
     @ObservationIgnored private var connectedTo: CallComputer?
     @ObservationIgnored private var reconnectAfterCall = false
+    /// The settings name another computer or code than this connection's,
+    /// which stays for the call going on. What it still says about its link
+    /// and its calls isn't about the one in the settings.
+    @ObservationIgnored private var isOutdated = false
     @ObservationIgnored private var failures = 0
     @ObservationIgnored private var device: (pushToken: String?, sandbox: Bool)?
     /// A computer was given the address this phone is woken at.
@@ -118,7 +122,13 @@ public final class HomeCallLine: CallLine {
             Task { [weak self] in
                 guard let self else { return }
                 let wanted = await computer()
-                guard self.run == run, let connectedTo, wanted != connectedTo else { return }
+                guard self.run == run, let connectedTo else { return }
+                isOutdated = wanted?.address != connectedTo.address || wanted?.pairingCode != connectedTo.pairingCode
+                guard wanted != connectedTo else { return }
+                // What another computer said about its link and its calls is
+                // gone now, not once this one answers: a computer from
+                // before `call_status` never says anything about them.
+                if isOutdated { dropLink() }
                 if phase.isBusy { reconnectAfterCall = true } else { start() }
             }
         }
@@ -242,6 +252,7 @@ public final class HomeCallLine: CallLine {
         guard self.run == run else { return nil }
         guard let computer, !computer.pairingCode.isEmpty, let url = HomeServer.url(from: computer.address) else { return .notSetUp }
         connectedTo = computer
+        isOutdated = false
         let socket: any HomeServerSocket
         do {
             socket = try await connector.open(url, pinnedTo: computer.certificatePin)
@@ -293,8 +304,8 @@ public final class HomeCallLine: CallLine {
         }
         await Self.read(socket, into: connection.incoming) { [weak self] message in
             guard let self, self.run == run else { return }
-            if case .link(let path) = message { self.use(path: path, of: computer) }
-            if case .reach(let reach) = message { self.reach = reach }
+            if case .link(let path) = message, !self.isOutdated { self.use(path: path, of: computer) }
+            if case .reach(let reach) = message, !self.isOutdated { self.reach = reach }
             var rings = true
             if case .ringing(let call) = message { rings = self.mayRing(call) }
             self.change { $0.received(message, mayRing: rings, at: self.now()) }
@@ -341,14 +352,14 @@ public final class HomeCallLine: CallLine {
     public func hangUp() { change { $0.hangUp() } }
     public func clearEnded() { change { $0.clearEnded(); return [] } }
 
-    public func say(_ text: String) {
-        guard case .connected(let call, _) = phase else { return }
-        CallMessage.say(call.id, text).forEach { connection?.outbox.put($0) }
+    public func say(_ text: String, to call: IncomingCall.ID) {
+        guard isConnected(to: call) else { return }
+        CallMessage.say(call, text).forEach { connection?.outbox.put($0) }
     }
 
-    public func heard(_ text: String) {
-        guard case .connected(let call, _) = phase else { return }
-        connection?.outbox.put(CallMessage.heard(call.id, text))
+    public func heard(_ text: String, of call: IncomingCall.ID) {
+        guard isConnected(to: call) else { return }
+        connection?.outbox.put(CallMessage.heard(call, text))
     }
 
     private func change(_ step: (inout CallLineMachine) -> [String]) {
@@ -398,7 +409,8 @@ public final class HomeCallLine: CallLine {
 
     private func startSound() {
         guard let connection else { return }
-        let sound = CallSound { [outbox = connection.outbox] in outbox.put(sound: $0) }
+        let outbox = connection.outbox
+        let sound = CallSound(toCaller: { outbox.put(sound: $0) }, goesOut: { outbox.soundGoesOut })
         self.sound = sound
         connection.incoming.begin(sound)
         openMicrophone()
@@ -468,6 +480,15 @@ final class CallOutbox: @unchecked Sendable {
     private var texts: [String] = []
     private var sounds: [Data] = []
     private var short: [Float] = []
+    /// Another one each time the microphone closes.
+    private var opening = 0
+    private var openingInHand = 0
+    private var openingTaken: Int?
+
+    /// The connection has taken a frame of what the microphone heard since
+    /// it was last opened, and isn't stuck. What only waits here, or isn't
+    /// enough for a frame yet, reaches nobody.
+    var soundGoesOut: Bool { lock.withLock { openingTaken == opening } }
 
     init() {
         (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -483,7 +504,10 @@ final class CallOutbox: @unchecked Sendable {
             short += samples
             sounds += CallPCM.frames(from: &short)
             var waiting = sounds.reduce(0) { $0 + $1.count / 2 }
-            while waiting > Self.mostSound { waiting -= sounds.removeFirst().count / 2 }
+            while waiting > Self.mostSound {
+                waiting -= sounds.removeFirst().count / 2
+                openingTaken = nil
+            }
         }
         changed.yield()
     }
@@ -492,6 +516,7 @@ final class CallOutbox: @unchecked Sendable {
         lock.withLock {
             sounds = []
             short = []
+            opening += 1
         }
     }
 
@@ -505,6 +530,7 @@ final class CallOutbox: @unchecked Sendable {
     func next() -> Item? {
         lock.withLock {
             if !texts.isEmpty { return .text(texts.removeFirst()) }
+            openingInHand = opening
             return sounds.isEmpty ? nil : .sound(sounds.removeFirst())
         }
     }
@@ -521,7 +547,9 @@ final class CallOutbox: @unchecked Sendable {
         while !Task.isCancelled, let item = next() {
             switch item {
             case .text(let text): try await socket.send(text: text)
-            case .sound(let data): try await socket.send(data: data)
+            case .sound(let data):
+                try await socket.send(data: data)
+                lock.withLock { openingTaken = openingInHand }
             }
         }
     }

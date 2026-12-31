@@ -5,10 +5,10 @@ import Testing
 @Suite("The words of a call, flowing")
 struct CallWordsTests {
     private struct Table: Decodable {
-        struct Size: Decodable { let largest: Double, room: Double, sideways: Bool, size: Double }
+        struct Size: Decodable { let largest: Double, room: Double, sideways: Bool, large: Bool, size: Double }
         struct Shown: Decodable { let name: String, room: Double, lineHeight: Double, paragraphs: [Int], shown: Int }
-        let wholeLines: Int, wholeLinesSideways: Int
-        let smallest: Double, paragraphGap: Double, pauseSeconds: Double, spokenWordsPerSecond: Double, returnsAfterSeconds: Double
+        let wholeLines: Int, wholeLinesLarge: Int, wholeLinesSideways: Int
+        let largeCaptions: Double, smallest: Double, paragraphGap: Double, pauseSeconds: Double, spokenWordsPerSecond: Double, returnsAfterSeconds: Double
         struct Paragraph: Decodable {
             struct Step: Decodable { let text: String, lines: [String], finish: Bool? }
             let name: String, room: Int, steps: [Step]
@@ -24,6 +24,7 @@ struct CallWordsTests {
     func numbers() throws {
         let table = try JSONDecoder().decode(Table.self, from: Self.data())
         #expect(CallWords.wholeLines == table.wholeLines && CallWords.wholeLinesSideways == table.wholeLinesSideways)
+        #expect(CallWords.wholeLinesLarge == table.wholeLinesLarge && CallWords.largeCaptions == table.largeCaptions)
         #expect(CallWords.smallest == table.smallest && CallWords.paragraphGap == table.paragraphGap)
         #expect(CallWords.pauseSeconds == table.pauseSeconds && CallWords.spokenWordsPerSecond == table.spokenWordsPerSecond)
         #expect(CallWords.returnsAfterSeconds == table.returnsAfterSeconds)
@@ -34,8 +35,8 @@ struct CallWordsTests {
         let table = try JSONDecoder().decode(Table.self, from: Self.data())
         #expect(table.sizes.count >= 8 && table.shown.count >= 6)
         for entry in table.sizes {
-            let size = CallWords.size(largest: entry.largest, room: entry.room, sideways: entry.sideways) { $0 * 1.3 }
-            #expect(size == entry.size, "\(entry.largest) in \(entry.room)")
+            let size = CallWords.size(largest: entry.largest, room: entry.room, sideways: entry.sideways, large: entry.large) { $0 * 1.3 }
+            #expect(size == entry.size, "\(entry.largest) in \(entry.room), large \(entry.large)")
         }
         for entry in table.shown {
             #expect(CallWords.linesShown(in: entry.room, lineHeight: entry.lineHeight, paragraphs: entry.paragraphs) == entry.shown, "\(entry.name)")

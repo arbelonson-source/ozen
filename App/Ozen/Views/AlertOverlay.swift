@@ -63,6 +63,11 @@ private struct AlertOverlay: ViewModifier {
         return PillTimer(id: hit.id, seconds: seconds, voiceOverRunning: voiceOverRunning)
     }
 
+    /// Sideways with the keyboard up there is no height for more than what
+    /// is being typed. All of it is back when the keyboard goes.
+    @State private var keyboardIsUp = false
+    private var isTight: Bool { keyboardIsUp && verticalSizeClass == .compact && viewModel.calls.takesRoom }
+
     private var callInTheWay: IncomingCall? {
         urgentOnly || viewModel.calls.showsSimpleScreen ? nil : viewModel.calls.currentCall
     }
@@ -87,9 +92,9 @@ private struct AlertOverlay: ViewModifier {
                 if let call = calls.ringingCall {
                     CallRingingCard(call: call, onAnswer: { calls.answer() }, onDecline: { calls.decline() })
                 } else if let call = callInTheWay {
-                    CallBar(viewModel: viewModel, call: call, theme: CaptionTheme(viewModel.display.theme, system: systemScheme, contrast: contrast), isCompact: true)
+                    CallBar(viewModel: viewModel, call: call, theme: CaptionTheme(viewModel.display.theme, system: systemScheme, contrast: contrast), isCompact: true, isSlim: isTight)
                 } else if let ended = endedInTheWay {
-                    CallEndedCard(ended: ended, newLink: .idle, link: nil, onNewLink: {}, onClose: { calls.closeEnded() })
+                    CallEndedCard(ended: ended, newLink: .idle, link: nil, onNewLink: {}, onClose: { calls.closeEnded() }, isSlim: isTight)
                 }
             }
             // Sideways, with the keyboard up, every point counts.
@@ -110,9 +115,9 @@ private struct AlertOverlay: ViewModifier {
 
     @ViewBuilder
     private var alertStack: some View {
-        if shown != nil || shownHit != nil {
+        if isTight ? shown?.event.importance == .critical : shown != nil || shownHit != nil {
             PresentedAlertStack(soundID: shown?.id, keywordID: shownHit?.id) {
-                if let shown {
+                if let shown, !isTight || shown.event.importance == .critical {
                     let close: () -> Void = {
                         guard self.shown?.id == shown.id else { return }
                         withAnimation(reduceMotion ? nil : .default) { self.shown = nil }
@@ -123,7 +128,7 @@ private struct AlertOverlay: ViewModifier {
                         .accessibilityAction(.escape) { close() }
                         .transition(.banner(from: .top, reduceMotion: reduceMotion))
                 }
-                if let shownHit {
+                if let shownHit, !isTight {
                     let line = viewModel.segments.first { $0.id == shownHit.segmentID }
                     let close: () -> Void = {
                         guard self.shownHit?.id == shownHit.id else { return }
@@ -158,6 +163,9 @@ private struct AlertOverlay: ViewModifier {
             }
             alerts(over: content)
         }
+        .modifier(MeasuresLowScreen())
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardIsUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardIsUp = false }
         .overlay {
             AlertFlashOverlay(
                 alert: viewModel.currentScreenSoundAlert.flatMap { lets($0) ? $0 : nil },

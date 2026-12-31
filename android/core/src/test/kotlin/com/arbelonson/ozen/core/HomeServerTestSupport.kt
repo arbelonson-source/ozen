@@ -61,6 +61,9 @@ internal class ScriptedSocket(
         waiter?.complete(frame)
     }
 
+    // The computer closes like this once it has answered the end.
+    private var closing: Exception = ScriptedClosed()
+
     fun drop() {
         val pendingWaiters: List<CompletableDeferred<String>>
         val pendingPings: List<CompletableDeferred<Unit>>
@@ -74,7 +77,7 @@ internal class ScriptedSocket(
             pendingSends = helloSends.toList()
             helloSends.clear()
         }
-        pendingWaiters.forEach { it.completeExceptionally(ScriptedClosed()) }
+        pendingWaiters.forEach { it.completeExceptionally(closing) }
         pendingPings.forEach { it.completeExceptionally(ScriptedClosed()) }
         pendingSends.forEach { it.completeExceptionally(ScriptedClosed()) }
     }
@@ -121,6 +124,7 @@ internal class ScriptedSocket(
         if (text.contains(""""type":"report"""") && report != null) deliver(report)
         if (text == HomeServer.END) {
             afterEnd.forEach { deliver(it) }
+            closing = SocketClosed(1_000, "")
             drop()
         }
     }
@@ -136,7 +140,7 @@ internal class ScriptedSocket(
         val waiter = CompletableDeferred<String>()
         synchronized(lock) {
             if (queue.isNotEmpty()) return queue.removeFirst()
-            if (closed) throw ScriptedClosed()
+            if (closed) throw closing
             waiters.add(waiter)
         }
         try {

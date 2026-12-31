@@ -794,6 +794,7 @@ struct LiveCaptionView: View {
 
     var body: some View {
         followingScreen
+        .modifier(MeasuresLowScreen())
         .sheet(item: $openedConversation) { opened in
             NavigationStack {
                 HistoryDetailView(viewModel: viewModel, sessionID: opened.id, initialLineID: opened.lineID) {
@@ -1832,6 +1833,7 @@ struct LiveCaptionView: View {
             } else if let ended = calls.endedCard {
                 CallEndedCard(
                     ended: ended, newLink: calls.newLink, link: calls.line.link,
+                    offersMicrophone: ended.microphoneWasRefused && viewModel.microphoneAccess == .refused,
                     onNewLink: { askingAboutNewLink = true }, onClose: { calls.closeEnded() }
                 )
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))

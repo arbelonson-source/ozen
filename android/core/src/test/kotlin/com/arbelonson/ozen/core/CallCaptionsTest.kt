@@ -17,6 +17,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -46,19 +48,32 @@ private class World(
     private val engines: Map<TranscriptionEngineKind, FakeEngine> = mapOf(TranscriptionEngineKind.WhisperKit to FakeEngine()),
     audioWatchdog: AudioStallWatchdog = AudioStallWatchdog.disabled,
     val line: FakeCallLine = FakeCallLine(),
+    recognizer: TranscriptionEngine? = null,
+    cover: TranscriptionEngine? = null,
+    // Given when the recognizer is asked for once more.
+    another: TranscriptionEngine? = null,
+    recovery: AutoRecoveryPolicy = AutoRecoveryPolicy.disabled(),
 ) {
+    private var askedBefore = false
     val microphone = FakeAudioCapturer().apply { requiresPreparedSession = true }
     val audio = CallAudioSwitch(microphone)
     val engine = engines.getValue(TranscriptionEngineKind.WhisperKit)
     val detector = BeatDetector()
     val pipeline = test.captionPipeline(
         audio = audio,
-        engineFactory = { engines[it.engine] ?: FakeEngine(it.engine) },
+        engineFactory = {
+            if (another != null && it.engine == another.kind && askedBefore) return@captionPipeline another
+            if (it.engine == another?.kind) askedBefore = true
+            (if (it.engine == recognizer?.kind) recognizer else cover ?: recognizer) ?: engines[it.engine] ?: FakeEngine(it.engine)
+        },
         soundDetector = detector,
-        recovery = AutoRecoveryPolicy.disabled(),
+        recovery = recovery,
         audioWatchdog = audioWatchdog,
     )
-    val settings = AppSettings.default.apply { calls = CallSettings(takesCalls = true) }
+    val settings = AppSettings.default.apply {
+        calls = CallSettings(takesCalls = true)
+        if (recognizer != null) engine = recognizer.kind
+    }
     val conversations = mutableListOf<String>()
 
     /** Whose words over their lines were asked for. */
@@ -66,7 +81,18 @@ private class World(
     val calls = CallCaptions(test.backgroundScope, line, audio, pipeline, { settings }, ::words) { call ->
         val lines = pipeline.segments.filter { it.isCommitted }.joinToString("/") { it.text }
         conversations += "${call?.name ?: "-"} after $lines"
+        onNextConversation?.invoke()
     }
+    var onNextConversation: (() -> Unit)? = null
+
+    /** The caller says it, word by word and without a silence after it. */
+    fun callerSays(words: String) {
+        Words.sound(words).forEach { line.sound!!.hear(it) }
+        test.runCurrent()
+    }
+
+    /** The lines, each with whose it is. */
+    val written: List<String> get() = pipeline.segments.map { "${pipeline.displayName(it).take(4)}: ${it.text}${if (it.isCommitted) "" else " (open)"}" }
 
     private fun words(call: IncomingCall): String {
         asked += call.name
@@ -120,7 +146,10 @@ private class World(
         test.runCurrent()
     }
 
-    suspend fun soon(what: String, holds: () -> Boolean) = assertTrue(eventually(holds), "never came: $what")
+    suspend fun soon(what: String, holds: () -> Boolean) {
+        val came = eventually(holds)
+        assertTrue(came, "never came: $what, but $written while ${pipeline.phase}")
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -360,7 +389,7 @@ class CallCaptionsTest {
         world.microphone.startError = TestError()
         world.pass(2.0)
         assertFalse(world.calls.roomIsSilent.value)
-        assertTrue(world.calls.microphoneIsOn.value)
+        assertFalse(world.calls.microphoneIsOn.value)
         world.pass(2.0)
         assertTrue(world.calls.roomIsSilent.value)
         assertFalse(world.calls.microphoneIsOn.value)
@@ -529,6 +558,37 @@ class CallCaptionsTest {
         assertFalse(world.calls.microphoneIsOn.value || 0.5f in world.line.toCaller)
         world.room(0.75f)
         assertTrue(world.calls.microphoneIsOn.value && 0.75f in world.line.toCaller)
+        // Too short for a single piece of sound to arrive in it, or for
+        // anybody to look at the mute in between.
+        for (seenBetween in listOf(true, false)) {
+            world.line.setMuted(true)
+            if (seenBetween) runCurrent()
+            world.line.setMuted(false)
+            runCurrent()
+            assertFalse(world.calls.microphoneIsOn.value)
+            world.room(0.875f)
+            assertTrue(world.calls.microphoneIsOn.value && 0.875f in world.line.toCaller)
+        }
+    }
+
+    @Test
+    fun `the microphone shows off after a second in which nothing went out`() = runTest {
+        val world = World(this)
+        world.call()
+        listening(world, 1)
+        world.room(0.25f)
+        world.pass(0.9)
+        assertTrue(world.calls.microphoneIsOn.value)
+        // It still delivers: the second starts again.
+        world.room(0.75f)
+        world.pass(0.9)
+        assertTrue(world.calls.microphoneIsOn.value)
+        // And then nothing comes any more, not even a silence.
+        world.pass(0.2)
+        assertFalse(world.calls.microphoneIsOn.value)
+        assertTrue(world.audio.isCapturing.value && !world.calls.roomIsSilent.value)
+        world.room(0.875f)
+        assertTrue(world.calls.microphoneIsOn.value)
     }
 
     @Test
@@ -1063,6 +1123,26 @@ class CallCaptionsTest {
     }
 
     @Test
+    fun `what captions had not taken when they stopped comes first the next time`() = runTest {
+        val audio = CallAudioSwitch(FakeAudioCapturer())
+        val caller = CallSound()
+        audio.enter(caller, backgroundScope)
+        caller.hear(floatArrayOf(0.1f))
+        val first = audio.startCapture()
+        for (value in listOf(0.2f, 0.3f, 0.4f)) caller.hear(floatArrayOf(value))
+        assertEquals(listOf(0.1f, 0.2f), first.take(2).toList().map { it.single() })
+        audio.stopCapture()
+        assertEquals(0, first.toList().size)
+        caller.hear(floatArrayOf(0.5f))
+        // The caller hangs up before captions are back.
+        caller.finish()
+        audio.callerLeft()
+        // It ends by itself: the recognizer hears that no more comes.
+        assertEquals(listOf(0.3f, 0.4f, 0.5f), audio.startCapture().toList().map { it.single() })
+        audio.leave()
+    }
+
+    @Test
     fun `a microphone lost while open for the caller alone is opened again`() = runTest {
         val microphone = FakeAudioCapturer()
         val audio = CallAudioSwitch(microphone)
@@ -1109,4 +1189,429 @@ class CallCaptionsTest {
     }
 
     // endregion
+}
+
+/** What a caller says just before the end, recognized by one that closes a line only at a silence, or when it is told that no more comes. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class LastWordsTest {
+    private fun TestScope.home(computer: ListeningComputer) = OnTestTime(HomeServerEngine("10.0.0.5", { "1234" }, computer), ::virtualNow)
+
+    private fun TestScope.recognizers(): List<TranscriptionEngine> = listOf(
+        ClosesAtSilence(TranscriptionEngineKind.WhisperKit),
+        ClosesAtSilence(TranscriptionEngineKind.Cloud),
+        home(ListeningComputer()),
+    )
+
+    private suspend fun hears(world: World, words: String) =
+        world.soon("the guess") { world.written.lastOrNull()?.endsWith("$words (open)") == true }
+
+    @Test
+    fun `they are written to their end whoever hangs up`() = runTest {
+        for (byThePerson in listOf(false, true)) {
+            for (recognizer in recognizers()) {
+                val world = World(this, recognizer = recognizer)
+                world.call()
+                world.callerSays("see you tomorrow")
+                hears(world, "see you")
+                if (byThePerson) world.line.hangUp() else world.line.end(CallEndReason.CallerLeft)
+                world.line.clearEnded()
+                world.soon("closed") { world.conversations.size == 2 }
+                assertEquals(listOf("Dana: see you tomorrow"), world.written, recognizer.kind.name)
+                assertEquals(listOf("Dana after ", "- after see you tomorrow"), world.conversations)
+            }
+        }
+    }
+
+    @Test
+    fun `they are written whatever captions did before, and those are again what they were`() = runTest {
+        for (before in listOf(PipelinePhase.Listening, PipelinePhase.Paused, PipelinePhase.Idle)) {
+            val engine = ClosesAtSilence()
+            val world = World(this, recognizer = engine)
+            if (before != PipelinePhase.Idle) world.pipeline.start(world.settings)
+            if (before == PipelinePhase.Paused) world.pipeline.pause()
+            world.call()
+            world.callerSays("see you tomorrow")
+            hears(world, "see you")
+            world.line.end(CallEndReason.CallerLeft)
+            world.soon("closed") { world.conversations.size == 2 }
+            assertEquals(listOf("Dana: see you tomorrow"), world.written)
+            world.soon("as before") { world.pipeline.phase == before }
+            if (before != PipelinePhase.Listening) continue
+            world.room(0.625f)
+            world.soon("the room") { 0.625f in engine.samplesSeen }
+        }
+    }
+
+    @Test
+    fun `the next call at once takes nothing from either of the two`() = runTest {
+        for (recognizer in recognizers()) {
+            val world = World(this, recognizer = recognizer)
+            world.pipeline.start(world.settings)
+            world.call("Dana")
+            world.callerSays("see you tomorrow")
+            hears(world, "see you")
+            world.line.end(CallEndReason.CallerLeft)
+            world.call("Noa")
+            world.callerSays("good evening savta")
+            world.soon("the first two, and the third as a guess") { world.written == listOf("Dana: see you tomorrow", "Noa : good evening (open)") }
+            world.line.end(CallEndReason.CallerLeft)
+            world.soon("closed") { world.conversations.size == 3 }
+            assertEquals(listOf("Dana: see you tomorrow", "Noa : good evening savta"), world.written)
+            assertEquals(
+                listOf("Dana after ", "Noa after see you tomorrow", "- after see you tomorrow/good evening savta"),
+                world.conversations,
+            )
+            world.soon("captions run again") { world.pipeline.phase == PipelinePhase.Listening }
+        }
+    }
+
+    @Test
+    fun `the next caller hears the room while the one before is still being written`() = runTest {
+        val lastPass = PrepareGate()
+        val engine = ClosesAtSilence(lastPass = lastPass)
+        val world = World(this, recognizer = engine)
+        world.call("Dana")
+        world.callerSays("see you")
+        hears(world, "see")
+        world.line.end(CallEndReason.CallerLeft)
+        world.soon("told that no more comes") { engine.toldTheEnd == 1 }
+        world.call("Noa")
+        world.callerSays("good evening")
+        world.room(0.75f)
+        assertTrue(0.75f in world.line.toCaller && world.calls.microphoneIsOn.value)
+        assertEquals(listOf("Dana: see (open)"), world.written)
+        assertEquals(1, world.conversations.size)
+        // This one is over too before the first is done.
+        world.line.end(CallEndReason.CallerLeft)
+        world.call("Rina")
+        world.callerSays("hello savta")
+        lastPass.open()
+        world.soon("all three") { world.written == listOf("Dana: see you", "Noa : good evening", "Rina: hello (open)") }
+        world.line.hangUp()
+        world.soon("off, as before the first") { world.pipeline.phase == PipelinePhase.Idle && world.conversations.size == 4 }
+        assertEquals(listOf("Dana: see you", "Noa : good evening", "Rina: hello savta"), world.written)
+    }
+
+    @Test
+    fun `what was said while the model loaded is written also after the hang-up`() = runTest {
+        for (nextCall in listOf(false, true)) {
+            val loading = PrepareGate()
+            val world = World(this, recognizer = ClosesAtSilence(loading = loading))
+            world.call("Dana")
+            world.soon("loading") { world.pipeline.phase is PipelinePhase.PreparingEngine }
+            world.callerSays("see you tomorrow")
+            world.line.end(CallEndReason.CallerLeft)
+            if (nextCall) {
+                world.call("Noa")
+                world.callerSays("good evening")
+            }
+            world.pass(20.0)
+            assertTrue(world.pipeline.phase.isTransitioning && world.conversations.size == 1)
+            loading.open()
+            world.soon("written") { world.written.firstOrNull() == "Dana: see you tomorrow" }
+            if (nextCall) {
+                world.line.end(CallEndReason.CallerLeft)
+                world.soon("the second") { world.written == listOf("Dana: see you tomorrow", "Noa : good evening") }
+            }
+            world.soon("off again") { world.pipeline.phase == PipelinePhase.Idle }
+            assertFalse(world.microphone.isCapturing)
+        }
+    }
+
+    /**
+     * The captions' own connection to the home computer drops in the middle
+     * of a sentence, and the caller goes on, or hangs up just then.
+     */
+    @Test
+    fun `a break in the connection takes no word of the sentence it fell into`() = runTest {
+        for (hangsUpInIt in listOf(false, true)) {
+            val computer = ListeningComputer()
+            val world = World(this, recognizer = home(computer), cover = ClosesAtSilence())
+            world.call()
+            world.callerSays("see you tomorrow")
+            hears(world, "see you")
+            computer.vanish()
+            if (!hangsUpInIt) world.callerSays("good evening")
+            world.line.end(CallEndReason.CallerLeft)
+            world.soon("closed") { world.conversations.size == 2 }
+            assertEquals("Dana: see you tomorrow" + if (hangsUpInIt) "" else " good evening", world.written.last())
+            assertTrue(world.pipeline.segments.all { world.pipeline.isOfCall(it) && it.isCommitted })
+        }
+    }
+
+    /**
+     * It breaks after the computer was told that no more comes, before the
+     * answer to what was still open.
+     */
+    @Test
+    fun `a break after the end of the sound is no answer to it`() = runTest {
+        for (how in listOf(ListeningComputer.AtTheEnd.Breaks, ListeningComputer.AtTheEnd.GoesAway)) {
+            for (who in listOf("the phone", "the computer once it is back", "nobody")) {
+                val computer = ListeningComputer(how)
+                val world = World(this, recognizer = home(computer), cover = ClosesAtSilence(isMissing = who != "the phone"), recovery = AutoRecoveryPolicy())
+                world.call()
+                world.callerSays("see you tomorrow")
+                hears(world, "see you")
+                world.line.end(CallEndReason.CallerLeft)
+                if (who == "the computer once it is back") {
+                    world.soon("the break") { world.pipeline.phase is PipelinePhase.Failed }
+                    world.pass(2.0)
+                    computer.comesBack()
+                }
+                // Each of the phone's own tries starts the 8 seconds anew.
+                world.pass(30.0)
+                assertEquals(2, world.conversations.size, "$how, $who")
+                assertEquals(listOf("Dana: " + if (who == "nobody") "see you…" else "see you tomorrow"), world.written, "$how, $who")
+            }
+        }
+    }
+
+    /**
+     * What the recognizer hadn't read yet, or not finished, when the phone
+     * began to say a phrase. A long sentence began before the last seconds,
+     * which are all that is ever recognized again.
+     */
+    @Test
+    fun `a phrase the phone says takes nothing of what the caller had said before and doubles nothing`() = runTest {
+        for (sentence in listOf("unread", "guessed", "long", "finished")) {
+            val reading = PrepareGate()
+            val engine = ClosesAtSilence(reading = if (sentence == "unread") reading else null)
+            val world = World(this, recognizer = OnTestTime(engine, ::virtualNow))
+            world.call()
+            world.soon("listening") { world.pipeline.phase == PipelinePhase.Listening }
+            world.callerSays("see you")
+            // When a line began is known from its first guess.
+            if (sentence != "unread") hears(world, "see")
+            repeat(if (sentence == "long") 249 else 0) { world.callerSays("you") }
+            world.callerSays("tomorrow")
+            if (sentence != "unread") hears(world, "see you")
+            if (sentence == "finished") {
+                repeat(8) { world.caller(0f) }
+                world.soon("the line") { world.written == listOf("Dana: see you tomorrow") }
+            }
+            world.pipeline.pause(forSpeech = true)
+            world.callerSays("good evening")
+            world.pipeline.resume(world.settings)
+            reading.open()
+            world.line.end(CallEndReason.CallerLeft)
+            world.soon("closed") { world.conversations.size == 2 }
+            val expected = when (sentence) {
+                "long" -> listOf("Dana: see you…", "Dana: tomorrow good evening")
+                "finished" -> listOf("Dana: see you tomorrow", "Dana: good evening")
+                else -> listOf("Dana: see you tomorrow good evening")
+            }
+            assertEquals(expected, world.written, sentence)
+            if (sentence != "finished") continue
+            assertEquals(1_600, engine.samplesSeen.count { it == Words.sound("tomorrow").first().first() }, "it isn't recognized again")
+        }
+    }
+
+    /**
+     * However long the phone talks, the last words have their time after it.
+     * Only a pause that nothing ends isn't waited for.
+     */
+    @Test
+    fun `their time starts after the phrase the phone says`() = runTest {
+        for (resumes in listOf(true, false)) {
+            val world = World(this, recognizer = ClosesAtSilence())
+            world.call()
+            world.soon("listening") { world.pipeline.phase == PipelinePhase.Listening }
+            world.pipeline.pause(forSpeech = true)
+            world.callerSays("see you tomorrow")
+            world.line.end(CallEndReason.CallerLeft)
+            world.pass(if (resumes) 60.0 else 127.0)
+            assertEquals(1, world.conversations.size)
+            if (resumes) world.pipeline.resume(world.settings) else world.pass(2.0)
+            world.soon("closed") { world.conversations.size == 2 }
+            assertEquals(if (resumes) listOf("Dana: see you tomorrow") else emptyList(), world.written)
+        }
+    }
+
+    @Test
+    fun `the next caller waits no longer for that phrase than their own first words are kept`() = runTest {
+        val world = World(this, recognizer = ClosesAtSilence())
+        world.call("Dana")
+        world.callerSays("see you tomorrow")
+        hears(world, "see you")
+        world.pipeline.pause(forSpeech = true)
+        world.line.end(CallEndReason.CallerLeft)
+        // Longer than 45 seconds with nobody waiting.
+        world.pass(50.0)
+        assertEquals(1, world.conversations.size)
+        world.call("Noa")
+        world.callerSays("good evening")
+        // As long as she may wait, in the pieces a page sends.
+        repeat(2_250) { world.line.sound!!.hear(FloatArray(320)) }
+        world.pass(44.5)
+        assertEquals(1, world.conversations.size)
+        world.pass(1.0)
+        assertEquals(2, world.conversations.size)
+        world.callerSays("hello savta")
+        world.soon("from her first word") { world.written == listOf("Dana: see you…", "Noa : good evening", "Noa : hello savta") }
+    }
+
+    /**
+     * The model that Dana's call waits for never gets there. The next call,
+     * or the room, has a new one after her time is over; a download is no
+     * such thing, and is waited for.
+     */
+    @Test
+    fun `a model that never loads is not waited for by who comes next`() = runTest {
+        for (stage in listOf(EnginePreparationProgress.Stage.LoadingModel, EnginePreparationProgress.Stage.DownloadingModel)) {
+            for (nextCall in listOf(true, false)) {
+                val never = PrepareGate()
+                val stuck = ClosesAtSilence(loading = never, loadingShows = stage)
+                val fresh = ClosesAtSilence()
+                val world = World(this, recognizer = stuck, another = fresh)
+                val shown = PipelinePhase.PreparingEngine(EnginePreparationProgress(stage))
+                backgroundScope.launch { world.pipeline.start(world.settings) }
+                world.soon("the room begins to load it") { world.pipeline.phase == shown }
+                world.call("Dana")
+                runCurrent()
+                assertEquals(PipelinePhase.PreparingEngine(EnginePreparationProgress(EnginePreparationProgress.Stage.LoadingModel)), world.pipeline.phase)
+                stuck.showsAgain()
+                world.soon("how far it is") { world.pipeline.phase == shown }
+                world.callerSays("see you tomorrow")
+                world.line.end(CallEndReason.CallerLeft)
+                if (nextCall) {
+                    world.call("Noa")
+                    world.callerSays("good evening")
+                    // In the small pieces a page sends, far more than a minute of it.
+                    repeat(5_000) { world.line.sound!!.hear(FloatArray(320)) }
+                    world.callerSays("hello savta")
+                }
+                world.pass(44.0)
+                assertEquals(1, world.conversations.size)
+                world.pass(2.0)
+                assertEquals(2, world.conversations.size)
+                val waited = stage == EnginePreparationProgress.Stage.DownloadingModel
+                if (waited) {
+                    world.pass(5.0)
+                    assertTrue(world.pipeline.phase.isTransitioning)
+                    never.open()
+                }
+                if (nextCall) {
+                    world.soon("from the first word") { world.written == listOf("Noa : good evening", "Noa : hello savta") }
+                } else {
+                    world.soon("listening") { world.pipeline.phase == PipelinePhase.Listening }
+                    world.room(0.625f)
+                    world.soon("the room") { 0.625f in (if (waited) stuck else fresh).samplesSeen }
+                }
+                never.open()
+                world.pass(1.0)
+                assertEquals(PipelinePhase.Listening, world.pipeline.phase)
+            }
+        }
+    }
+
+    @Test
+    fun `what was said while the phone said a phrase is written also after the hang-up`() = runTest {
+        val world = World(this, recognizer = ClosesAtSilence())
+        world.call()
+        world.soon("listening") { world.pipeline.phase == PipelinePhase.Listening }
+        world.pipeline.pause(forSpeech = true)
+        world.callerSays("see you tomorrow")
+        world.line.end(CallEndReason.CallerLeft)
+        world.pass(5.0)
+        assertEquals(1, world.conversations.size)
+        world.pipeline.resume(world.settings)
+        world.soon("closed") { world.conversations.size == 2 }
+        assertEquals(listOf("Dana: see you tomorrow"), world.written)
+    }
+
+    /**
+     * Its answer never comes: the guess stays. And one that writes the line
+     * but never says it is done isn't waited for as long.
+     */
+    @Test
+    fun `a recognizer that never says it is done is not waited for forever`() = runTest {
+        for ((afterTheEnd, line, seconds) in listOf(
+            Triple(ClosesAtSilence.AfterTheEnd.SaysNothing, "see you…", 8.0),
+            Triple(ClosesAtSilence.AfterTheEnd.StaysOpen, "see you tomorrow", 1.5),
+        )) {
+            val world = World(this, recognizer = ClosesAtSilence(afterTheEnd = afterTheEnd))
+            world.call()
+            world.callerSays("see you tomorrow")
+            hears(world, "see you")
+            world.line.end(CallEndReason.CallerLeft)
+            world.pass(seconds - 0.1)
+            assertEquals(1, world.conversations.size, "$afterTheEnd")
+            world.pass(0.3)
+            assertEquals(2, world.conversations.size, "$afterTheEnd")
+            assertEquals(listOf("Dana: $line"), world.written)
+        }
+    }
+
+    @Test
+    fun `a person who stops captions stops them also during the last words`() = runTest {
+        val engine = ClosesAtSilence(lastPass = PrepareGate())
+        val world = World(this, recognizer = engine)
+        world.pipeline.start(world.settings)
+        world.call()
+        world.callerSays("see you tomorrow")
+        hears(world, "see you")
+        world.line.end(CallEndReason.CallerLeft)
+        world.soon("told that no more comes") { engine.toldTheEnd == 1 }
+        world.pipeline.stop()
+        world.pass(0.2)
+        assertEquals(2, world.conversations.size)
+        world.pass(10.0)
+        assertEquals(PipelinePhase.Idle, world.pipeline.phase)
+        assertFalse(world.microphone.isCapturing)
+        world.pipeline.start(world.settings)
+        world.room(0.625f)
+        world.soon("the room") { 0.625f in engine.samplesSeen }
+    }
+
+    @Test
+    fun `a call while captions are put back after the one before leaves them that way too`() = runTest {
+        for (before in listOf(PipelinePhase.Listening, PipelinePhase.Idle)) {
+            val world = World(this, recognizer = ClosesAtSilence())
+            if (before == PipelinePhase.Listening) world.pipeline.start(world.settings)
+            world.call("Dana")
+            world.soon("listening") { world.pipeline.phase == PipelinePhase.Listening }
+            var noaCalled = false
+            world.onNextConversation = {
+                // Exactly then: they still look paused.
+                if (world.conversations.size == 2 && !noaCalled) {
+                    noaCalled = true
+                    world.call("Noa")
+                }
+            }
+            world.line.end(CallEndReason.CallerLeft)
+            world.soon("the second") { world.conversations.size == 3 && world.pipeline.phase == PipelinePhase.Listening }
+            assertTrue(world.line.phase.value.isConnected)
+            world.callerSays("good evening")
+            world.line.end(CallEndReason.CallerLeft)
+            world.soon("closed") { world.conversations.size == 4 }
+            assertEquals(listOf("Noa : good evening"), world.written)
+            world.soon("as before") { world.pipeline.phase == before }
+        }
+    }
+
+    /**
+     * Dana's last words come in while Noa is already connected but not yet
+     * captioned, and the half second between two looks passes just then.
+     */
+    @Test
+    fun `the next caller is never shown them`() = runTest {
+        val lastPass = PrepareGate()
+        val world = World(this, recognizer = ClosesAtSilence(afterTheEnd = ClosesAtSilence.AfterTheEnd.StaysOpen, lastPass = lastPass))
+        world.call("Dana")
+        world.callerSays("see you tomorrow")
+        hears(world, "see you")
+        world.pass(1.0)
+        assertEquals(listOf("see you"), world.line.heardTexts)
+        world.line.end(CallEndReason.CallerLeft)
+        world.call("Noa")
+        lastPass.open()
+        world.soon("the last words") { world.written == listOf("Dana: see you tomorrow") }
+        world.pass(1.0)
+        assertEquals(listOf("Dana after "), world.conversations, "the second call's captions are held")
+        assertEquals(listOf("see you"), world.line.heardTexts)
+        assertTrue(world.line.cameTooLate.isEmpty(), "the sharing stops with the call")
+        world.callerSays("good evening savta")
+        world.soon("the words of the second") { world.line.heardTexts.last() == "good evening" }
+        assertTrue(world.line.heardTexts.drop(1).all { "good evening".startsWith(it) }, "only their own words")
+    }
 }

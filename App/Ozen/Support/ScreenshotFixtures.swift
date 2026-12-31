@@ -24,6 +24,8 @@ enum ScreenshotFixtures {
         case onboarding
         /// The same walkthrough with Ozen set to English.
         case onboardingEnglish
+        /// The walkthrough with the app following the phone's languages.
+        case onboardingFromPhone
         /// And in German, whose words run longest: "Überspringen" beside
         /// "Weiter", "Hinzufügen" beside the name field.
         case onboardingGerman
@@ -122,6 +124,8 @@ enum ScreenshotFixtures {
         )
 
         switch variant {
+        case .onboardingFromPhone:
+            return viewModel
         case .onboarding:
             viewModel.setAppLanguage(.hebrew)
             return viewModel
@@ -215,7 +219,7 @@ enum ScreenshotFixtures {
             viewModel.display.fontSize = 64
             viewModel.savesFailForScreenshots = true
             viewModel.pipeline.addLineForScreenshots(variant == .amharicBigCaptions ? ScriptCaptionSamples.amharic : ScriptCaptionSamples.hindi)
-        case .onboarding, .onboardingEnglish, .onboardingGerman:
+        case .onboarding, .onboardingFromPhone, .onboardingEnglish, .onboardingGerman:
             break
         case .quietHoursEnabled:
             viewModel.setAppLanguage(.hebrew)

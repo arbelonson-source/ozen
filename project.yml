@@ -84,7 +84,7 @@ targets:
         # Not read where it lies: iOS puts a copy in Ozen's Inbox, which
         # Ozen deletes when it is done with it.
         LSSupportsOpeningDocumentsInPlace: false
-        CFBundleDevelopmentRegion: he
+        CFBundleDevelopmentRegion: en
         CFBundleDisplayName: "Ozen"
         # The home screen shows this name, or the Hebrew one on a phone set
         # to Hebrew (InfoPlist.xcstrings); Siri answers to the Hebrew name
@@ -137,7 +137,7 @@ targets:
       path: App/OzenWidget/Info.plist
       properties:
         CFBundleDisplayName: "Ozen"
-        CFBundleDevelopmentRegion: he
+        CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [he, en, ar, ru, am, fr, es, uk, de, pt-PT, zh-Hans, hi]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)

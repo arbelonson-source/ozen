@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import OzenKit
 
@@ -49,5 +50,36 @@ struct RecognitionRequestPolicyTests {
         #expect(RecognitionRequestPolicy.respond(isCurrentRequest: true, requestHadSpeech: true, requestAudioSeconds: 6, consecutiveFailures: 0) == .restartCounting)
         #expect(RecognitionRequestPolicy.respond(isCurrentRequest: true, requestHadSpeech: false, requestAudioSeconds: 0.3, consecutiveFailures: 1) == .restartCounting)
         #expect(RecognitionRequestPolicy.respond(isCurrentRequest: true, requestHadSpeech: false, requestAudioSeconds: 0.3, consecutiveFailures: 2) == .giveUp)
+    }
+
+    @Test("a session is done at the end of its audio, once every request has had its last word")
+    func lastWords() {
+        let earlier = UUID(), newest = UUID()
+        var requests = OpenRecognitionRequests()
+        requests.began(earlier)
+        requests.began(newest)
+        requests.ended(newest)
+        requests.ended(earlier)
+        #expect(!requests.isDone && !requests.audioEnded)
+        requests.began(earlier)
+        requests.began(newest)
+        requests.audioEnded(silent: nil)
+        #expect(!requests.isDone && requests.audioEnded)
+        requests.ended(newest)
+        #expect(!requests.isDone)
+        requests.ended(earlier)
+        #expect(requests.isDone)
+    }
+
+    @Test("nobody waits for a request in which nothing was said, but for the one before it")
+    func silentRequest() {
+        let earlier = UUID(), newest = UUID()
+        var requests = OpenRecognitionRequests()
+        requests.began(earlier)
+        requests.began(newest)
+        requests.audioEnded(silent: newest)
+        #expect(!requests.isDone)
+        requests.ended(earlier)
+        #expect(requests.isDone)
     }
 }

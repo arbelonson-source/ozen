@@ -37,11 +37,16 @@ struct TypeToSpeakView: View {
     @FocusState private var focus: ReplyField?
     @State private var focusOnAppearance: ReplyField? = .draft
     @State private var keyboardVisible = false
+    @State private var sendKeyPresses = 0
+    /// Sideways with the keyboard up and a call above: the field and the
+    /// button that sends keep the little height there is.
+    private var isTight: Bool { keyboardVisible && focus == .draft && verticalSizeClass == .compact && viewModel.calls.takesRoom }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.screenIsLow) private var screenIsLow
 
     var body: some View {
         NavigationStack {
@@ -49,7 +54,7 @@ struct TypeToSpeakView: View {
                 Section {
                     VStack(spacing: 0) {
                         composer
-                            .padding(.vertical, 12)
+                            .padding(.vertical, isTight ? 2 : 12)
 
                         // On this leaf view, not the VStack that wraps the
                         // composer: putting it there made the VStack swallow
@@ -63,6 +68,7 @@ struct TypeToSpeakView: View {
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
+                    .id(ComposerInView.composer)
                 }
 
                 Section {
@@ -97,6 +103,9 @@ struct TypeToSpeakView: View {
             .navigationTitle(viewModel.calls.isConnected ? CallText.sayTitle : tr("להגיד משהו", "Say something"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { replyToolbar }
+            .toolbar(isTight ? .hidden : .automatic, for: .navigationBar)
+            .contentMargins(.top, isTight ? 4 : nil, for: .scrollContent)
+            .modifier(ComposerInView(isTight: isTight))
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 keyboardVisible = true
             }
@@ -119,6 +128,10 @@ struct TypeToSpeakView: View {
                 speakerPending = SpeakingOutputRoute.pendingChoice
             }
             .onChange(of: sendsToCaller) { _, _ in last = LastReply() }
+            // An ordinary call too: said again with one tap, the last answer
+            // would reach the next caller through the microphone.
+            .onChange(of: viewModel.calls.currentCall?.id) { _, _ in last = LastReply() }
+            .announcing(CallText.writtenInEndedCall, whenTurningTrue: viewModel.draftIsForEndedCall, alsoWhenFirstShown: true)
             .onChange(of: routeNotice) { _, notice in
                 if let notice, !showingBigText { Announcement.post(notice) }
             }
@@ -129,14 +142,15 @@ struct TypeToSpeakView: View {
             BigTextView(
                 text: $viewModel.typeToSpeakDraft,
                 display: viewModel.display,
-                canSpeak: sendsToCaller ? !isTooLong : viewModel.canSay(text),
+                canSpeak: !viewModel.draftIsForEndedCall && (sendsToCaller ? !isTooLong : viewModel.canSay(text)),
                 // `last` drives "Play again", so it has to track whatever
                 // was actually spoken last, not just what speakTyped() sent
                 // -- otherwise "Play again" can replay a stale, unrelated
                 // phrase after this screen speaks a different one.
-                onSpeak: { reply($0, to: destination) },
+                onSpeak: { if !viewModel.draftIsForEndedCall { reply($0, to: destination) } },
                 sendsToCaller: destination != .aloud,
-                waits: viewModel.calls.repliesWait
+                waits: viewModel.calls.repliesWait,
+                notSent: viewModel.draftIsForEndedCall ? CallText.writtenInEndedCall : nil
             )
             .alertOverlay(for: viewModel)
         }
@@ -209,8 +223,18 @@ struct TypeToSpeakView: View {
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if viewModel.calls.isConnected {
+        // One layout or the other around the same field, which would lose
+        // the keyboard if it were another one.
+        let layout = isTight ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+        return layout {
+            if viewModel.draftIsForEndedCall, !isTight {
+                Label(CallText.writtenInEndedCall, systemImage: "phone.down.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                    .foregroundStyle(.readable(.orange))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("sayEndedCallNote")
+            } else if viewModel.calls.isConnected, !isTight, !(screenIsLow && keyboardVisible && dynamicTypeSize.isAccessibilitySize) {
                 let reaches = sendsToCaller || viewModel.callHearsMicrophone
                 Label(Self.callNote(sendsToCaller: sendsToCaller, microphoneIsOn: viewModel.callHearsMicrophone), systemImage: reaches ? "phone.fill" : "mic.slash.fill")
                     .font(.subheadline.weight(.semibold))
@@ -219,49 +243,81 @@ struct TypeToSpeakView: View {
                     .accessibilityIdentifier("sayInCallNote")
             }
             draftField
-            if isTooLong {
-                Label(CallText.tooLong("\(CallPresentation.typedLimit)"), systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(.readable(.orange))
-                    .announcing(CallText.tooLong("\(CallPresentation.typedLimit)"), whenTurningTrue: true, alsoWhenFirstShown: true)
-            }
-            replyActions
+            if isTight { tightActions } else { besidesTyping }
+        }
+    }
 
-            if let silentNotice {
-                MediaVolumeNotice(notice: silentNotice)
-            }
+    /// Only what somebody needs who is typing: send it, or put the keyboard
+    /// away and have the rest back.
+    @ViewBuilder
+    private var tightActions: some View {
+        let destination = viewModel.replyDestination
+        Button { speakTyped(to: destination) } label: {
+            Label(sendsToCaller ? CallText.send : tr("השמעה", "Play"), systemImage: sendsToCaller ? "paperplane.fill" : "speaker.wave.3.fill")
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.roundedRectangle(radius: Self.actionRadius))
+        // Pressed, it puts the keyboard away, and there is room to say why.
+        .disabled(!viewModel.draftCanGo && !viewModel.draftIsForEndedCall)
+        .accessibilityIdentifier("tightSend")
+        .accessibilityShowsLargeContentViewer()
+        Button { focus = nil } label: {
+            Label(tr("הסתרת המקלדת", "Hide keyboard"), systemImage: "keyboard.chevron.compact.down")
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.roundedRectangle(radius: Self.actionRadius))
+        .accessibilityIdentifier("hideReplyKeyboard")
+        .accessibilityShowsLargeContentViewer()
+    }
 
-            if let routeNotice {
-                SpeakingRouteNotice(notice: routeNotice, pending: speakerPending) {
-                    if speakerPending {
-                        SpeakingOutputRoute.cancelPendingChoice()
-                    } else {
-                        SpeakingOutputRoute.useSpeaker { Announcement.post(SpeakingRoute.speakerChosenAnnouncement) }
-                    }
-                    speakerPending = SpeakingOutputRoute.pendingChoice
-                    outputs = SpeakingOutputRoute.outputs()
+    @ViewBuilder
+    private var besidesTyping: some View {
+        if isTooLong {
+            Label(CallText.tooLong("\(CallPresentation.typedLimit)"), systemImage: "exclamationmark.triangle")
+                .font(.footnote)
+                .foregroundStyle(.readable(.orange))
+                .announcing(CallText.tooLong("\(CallPresentation.typedLimit)"), whenTurningTrue: true, alsoWhenFirstShown: true)
+        }
+        replyActions
+
+        if let silentNotice {
+            MediaVolumeNotice(notice: silentNotice)
+        }
+
+        if let routeNotice {
+            SpeakingRouteNotice(notice: routeNotice, pending: speakerPending) {
+                if speakerPending {
+                    SpeakingOutputRoute.cancelPendingChoice()
+                } else {
+                    SpeakingOutputRoute.useSpeaker { Announcement.post(SpeakingRoute.speakerChosenAnnouncement) }
                 }
+                speakerPending = SpeakingOutputRoute.pendingChoice
+                outputs = SpeakingOutputRoute.outputs()
             }
+        }
 
-            if let text = last.text {
-                sayAgainRow(text)
-            }
+        if let text = last.text {
+            sayAgainRow(text)
+        }
 
-            if !sendsToCaller, UILanguage.isUnreadable(text, otherwise: Localization.language) {
-                Label(MissingVoiceHint.unreadableText, systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(.readable(.orange))
-            }
-            if !sendsToCaller, !viewModel.hasVoiceForAppLanguage {
-                Label(MissingVoiceHint.appLanguage(viewModel.uiLanguage.nativeName), systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(.readable(.orange))
-            }
-            if !sendsToCaller, !viewModel.hasHebrewVoice {
-                Label(MissingVoiceHint.hebrewShort(), systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(.readable(.orange))
-            }
+        if !sendsToCaller, UILanguage.isUnreadable(text, otherwise: Localization.language) {
+            Label(MissingVoiceHint.unreadableText, systemImage: "exclamationmark.triangle")
+                .font(.footnote)
+                .foregroundStyle(.readable(.orange))
+        }
+        if !sendsToCaller, !viewModel.hasVoiceForAppLanguage {
+            Label(MissingVoiceHint.appLanguage(viewModel.uiLanguage.nativeName), systemImage: "exclamationmark.triangle")
+                .font(.footnote)
+                .foregroundStyle(.readable(.orange))
+        }
+        if !sendsToCaller, !viewModel.hasHebrewVoice {
+            Label(MissingVoiceHint.hebrewShort(), systemImage: "exclamationmark.triangle")
+                .font(.footnote)
+                .foregroundStyle(.readable(.orange))
         }
     }
 
@@ -269,16 +325,26 @@ struct TypeToSpeakView: View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         let focused = focus == .draft
         let shortOnSpace = verticalSizeClass == .compact || dynamicTypeSize.isAccessibilitySize
-        let lines = shortOnSpace && keyboardVisible ? 2 : 4
+        // One whole line reads better than two with one cut in half.
+        let lines = isTight && dynamicTypeSize >= .accessibility4 ? 1 : shortOnSpace && keyboardVisible ? 2 : 4
         let destination = viewModel.replyDestination
         let prompt = destination != .aloud ? CallText.sayPrompt : tr("הקלידו מה להגיד…", "Type what to say…")
-        return TextField(prompt, text: $viewModel.typeToSpeakDraft, axis: .vertical)
+        // Told of every edit by itself: iOS may correct a word and press
+        // Send within one frame, and compared only as drawn that is neither.
+        let typed = Binding { viewModel.typeToSpeakDraft } set: { if viewModel.typed($0) { sendKeyPresses += 1 } }
+        return TextField(prompt, text: typed, axis: .vertical)
             .accessibilityLabel(prompt)
             .font(.title2)
             .lineLimit(1...lines)
             .focused($focus, equals: .draft)
             .submitLabel(.send)
             .onSubmit { speakTyped(to: destination) }
+            // A field that grows over several lines gets the Send key as a
+            // new line, and onSubmit never hears of it.
+            .onChange(of: sendKeyPresses) {
+                viewModel.takeBackSendKey()
+                speakTyped(to: destination)
+            }
             .textFieldStyle(.plain)
             .frame(minHeight: 44)
             .padding(.horizontal, 14)
@@ -297,24 +363,24 @@ struct TypeToSpeakView: View {
     // Never swap Play for Stop under a finger, or push Big Letters down
     // when a previous reply or an audio warning appears.
     private var replyActions: some View {
-        let canPlay = !viewModel.calls.repliesWait && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (sendsToCaller ? !isTooLong : viewModel.canSay(text))
-        return ViewThatFits(in: .horizontal) {
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                playbackButtons(canPlay: canPlay, stacked: false)
+                playbackButtons(canPlay: viewModel.draftCanGo, stacked: false)
                 bigTextButton(inline: true)
             }
             VStack(spacing: 8) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
-                        playbackButtons(canPlay: canPlay, stacked: false)
+                        playbackButtons(canPlay: viewModel.draftCanGo, stacked: false)
                     }
                     VStack(spacing: 8) {
-                        playbackButtons(canPlay: canPlay, stacked: true)
+                        playbackButtons(canPlay: viewModel.draftCanGo, stacked: true)
                     }
                 }
                 bigTextButton(inline: false)
             }
         }
+        .labelStyle(ListActionLabel())
         .controlSize(.large)
         .buttonBorderShape(.roundedRectangle(radius: Self.actionRadius))
         .font(.headline)
@@ -442,22 +508,26 @@ struct TypeToSpeakView: View {
         .onAppear { replayShown = true }
     }
 
+    /// The button and the keyboard's Send key. Said aloud, the words are left
+    /// in the field, editable: a typo caught right after speaking otherwise
+    /// meant retyping the whole sentence. The big-letters pad never clears
+    /// itself either.
     private func speakTyped(to destination: LiveCaptionViewModel.ReplyDestination) {
-        let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !phrase.isEmpty, reply(phrase, to: destination) else { return }
-        // Sent is sent: the field empties for the next words, and what went
-        // out stays under it.
-        if destination != .aloud { viewModel.typeToSpeakDraft = "" }
-        // Said aloud, it is left in the field, editable, rather than cleared: a typo caught
-        // right after speaking otherwise meant retyping the whole
-        // sentence. Matches the full-screen big-text pad, which never
-        // clears itself either (see `BigTextView`).
+        switch viewModel.giveDraft(to: destination) {
+        case .gave(let words):
+            last.gave(words, to: destination)
+            if destination != .aloud { Announcement.post(CallText.sent(words)) }
+        case .callHasEnded:
+            focus = nil
+            Announcement.post(CallText.writtenInEndedCall)
+        case .nothing: break
+        }
     }
 }
 
 /// The last reply, given again with one tap to where it went the first time:
 /// what was sent to a caller is never said aloud in the room, nor the other
-/// way round. Forgotten as a call by link begins and ends.
+/// way round. Forgotten as any call begins and ends.
 struct LastReply: Equatable {
     private(set) var text: String?
     private(set) var destination: LiveCaptionViewModel.ReplyDestination?
@@ -597,5 +667,26 @@ private struct QuickPhrasesEditor: View {
         viewModel.addQuickPhrase(newPhrase)
         newPhrase = ""
         if isNew { Announcement.added(phrase) }
+    }
+}
+
+/// A list that was scrolled stays where it was as everything above the field
+/// gives way, and the field would be over the edge. So it is brought back,
+/// and once more when the keyboard has arrived.
+private struct ComposerInView: ViewModifier {
+    static let composer = "composer"
+    let isTight: Bool
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { reader in
+            content.task(id: isTight) {
+                guard isTight else { return }
+                for wait in [0, 400] {
+                    try? await Task.sleep(for: .milliseconds(wait))
+                    guard !Task.isCancelled else { return }
+                    reader.scrollTo(Self.composer, anchor: .top)
+                }
+            }
+        }
     }
 }
