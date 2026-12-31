@@ -311,6 +311,9 @@ public final class LiveCaptionViewModel {
     /// A call is, or was, part of the interruption going on; one that began
     /// with no call is another app holding the microphone.
     private var interruptedByCall = false
+    /// A phone call is going on now. Unlike the end of an interruption, iOS
+    /// always announces the end of a call.
+    private var isCallInProgress = false
     /// When the last call ended with no interruption going on. iOS may
     /// report the interruption it caused a moment after the call's end.
     private var callEndedWithoutInterruptionAt: ContinuousClock.Instant?
@@ -632,6 +635,7 @@ public final class LiveCaptionViewModel {
         pipeline.onCaptionsChanged = { [weak self] in
             self?.refreshLockScreen()
         }
+        isCallInProgress = phoneCalls?.isCallInProgress == true
         phoneCalls?.onChange = { [weak self] inProgress in
             self?.phoneCallsChanged(inProgress: inProgress)
         }
@@ -795,7 +799,11 @@ public final class LiveCaptionViewModel {
         // Back on screen, try to take the microphone back: if that works
         // the call is over, and captions (and automatic recovery) resume.
         if isActive { deleteExpiredHistoryIfDue() }
-        if isActive, isInterruptedBySystem, let reclaimAudioSession {
+        // Sound alerts asked for in the middle of a call wait for its end:
+        // with the session handed back there is nothing to take back, which
+        // read as the call being over.
+        let soundsWait = isCallInProgress && (pipeline.soundsOnlyShown || pipeline.soundsOnlyWaitsForCall)
+        if isActive, isInterruptedBySystem, !soundsWait, let reclaimAudioSession {
             Task {
                 if await reclaimAudioSession(), isInterruptedBySystem {
                     systemInterruptionChanged(began: false)
@@ -868,6 +876,7 @@ public final class LiveCaptionViewModel {
     /// held, the app asks for it; if that doesn't work, she gets a
     /// notification instead of silently losing her alerts.
     func phoneCallsChanged(inProgress: Bool) {
+        isCallInProgress = inProgress
         reclaimAfterCallTask?.cancel()
         reclaimAfterCallTask = nil
         if inProgress {
@@ -907,6 +916,16 @@ public final class LiveCaptionViewModel {
     /// on the paused screen with nothing to do until she force-quits.
     public func reclaimMicrophoneAfterCall() {
         Task { await reclaimMicrophone() }
+    }
+
+    /// For "Try again" while a call or another app holds the microphone
+    /// sound alerts need. While it does, nothing changes, so its end still
+    /// starts them: marked as over here, a call longer than their retries
+    /// (about ten minutes) left them off for good.
+    func retrySoundsDuringCall() async {
+        guard isInterruptedBySystem, !isCallInProgress else { return }
+        if let reclaimAudioSession, await !reclaimAudioSession() { return }
+        if isInterruptedBySystem { systemInterruptionChanged(began: false) }
     }
 
     /// Returns once the microphone was taken back or found still held.

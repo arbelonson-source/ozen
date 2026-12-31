@@ -25,14 +25,16 @@ struct SoundsOnlyPresentationTests {
         #expect(PhasePresentation(phase: .paused, engine: nil, interruptedBySystem: true, soundsOnly: true).title != "מאזינה לצלילים בלבד")
     }
 
-    private func makeModel(_ audio: FakeAudioCapturer, engine: FakeEngine) -> LiveCaptionViewModel {
+    private func makeModel(
+        _ audio: FakeAudioCapturer, engine: FakeEngine, reclaimAudioSession: @escaping @MainActor () async -> Bool = { true }
+    ) -> LiveCaptionViewModel {
         let pipeline = CaptionPipeline(
             audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder(),
             soundDetector: FakeSoundDetector(), audioWatchdog: .disabled
         )
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-night-\(UUID()).json")
         return LiveCaptionViewModel(
-            settingsStore: SettingsStore(fileURL: file), pipeline: pipeline, reclaimAudioSession: { true }
+            settingsStore: SettingsStore(fileURL: file), pipeline: pipeline, reclaimAudioSession: reclaimAudioSession
         )
     }
 
@@ -95,6 +97,71 @@ struct SoundsOnlyPresentationTests {
         #expect(screen.presentation.action == (fromCaptions ? .resume : .start))
         screen.perform(screen.presentation.action)
         #expect(await eventually(within: .seconds(5)) { model.isListening && !pipeline.soundsOnlyShown })
+    }
+
+    @Test("Trying again during a long call keeps sound alerts waiting for its end", .timeLimit(.minutes(1)), arguments: [false, true])
+    func tryAgainDuringLongCall(fromCaptions: Bool) async throws {
+        let audio = FakeAudioCapturer()
+        var asked = 0
+        let model = makeModel(audio, engine: FakeEngine(), reclaimAudioSession: {
+            asked += 1
+            return false
+        })
+        let pipeline = model.pipeline
+        let screen = LiveCaptionView(viewModel: model)
+        pipeline.soundsOnlyRetryWait = { _ in }
+        defer { pipeline.stop() }
+        if fromCaptions { await model.start() }
+        await model.listenForSoundsOnly()
+        try #require(model.isListeningForSoundsOnly)
+
+        model.systemInterruptionChanged(began: true)
+        audio.startError = NSError(domain: "FakeAudio", code: 5)
+        let call = screen.presentation
+        for tap in 1...2 {
+            screen.perform(call.action)
+            #expect(await eventually(within: .seconds(5)) { asked == tap || pipeline.soundsOnlyStoppedByItself })
+            #expect(model.isInterruptedBySystem && pipeline.soundsOnlyShown)
+            #expect(screen.presentation.title == call.title)
+        }
+
+        audio.startError = nil
+        model.systemInterruptionChanged(began: false)
+        #expect(await eventually(within: .seconds(5)) { model.isListeningForSoundsOnly })
+        #expect(audio.isCapturing && !pipeline.soundsOnlyStoppedByItself)
+    }
+
+    @Test("Sound alerts asked for in a call wait for its end after the microphone was handed back", .timeLimit(.minutes(1)), arguments: [false, true])
+    func askedDuringLongCall(comesBackToTheApp: Bool) async throws {
+        let audio = FakeAudioCapturer()
+        let model = makeModel(audio, engine: FakeEngine())
+        let pipeline = model.pipeline
+        let screen = LiveCaptionView(viewModel: model)
+        model.callEndGrace = .milliseconds(1)
+        pipeline.soundsOnlyRetryWait = { _ in }
+        defer { pipeline.stop() }
+        await model.start()
+        model.systemInterruptionChanged(began: true)
+        model.phoneCallsChanged(inProgress: true)
+        pipeline.stop()
+        await model.listenForSoundsOnly()
+        try #require(pipeline.soundsOnlyWaitsForCall && !model.isListeningForSoundsOnly)
+
+        audio.startError = NSError(domain: "FakeAudio", code: 5)
+        if comesBackToTheApp {
+            model.sceneActivityChanged(isActive: false)
+            model.sceneActivityChanged(isActive: true)
+        } else {
+            screen.perform(screen.presentation.action)
+        }
+        for _ in 0..<100 { await Task.yield() }
+        #expect(model.isInterruptedBySystem && pipeline.soundsOnlyWaitsForCall)
+
+        audio.startError = nil
+        model.phoneCallsChanged(inProgress: false)
+        await model.finishReclaimAfterCall()
+        #expect(await eventually(within: .seconds(5)) { model.isListeningForSoundsOnly })
+        #expect(audio.isCapturing && !pipeline.soundsOnlyStoppedByItself)
     }
 
     @Test("A night requested during a call takes priority only while sound alerts are enabled", arguments: [false, true])

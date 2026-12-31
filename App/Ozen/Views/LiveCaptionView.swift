@@ -2415,7 +2415,7 @@ struct LiveCaptionView: View {
                       !viewModel.captionsHeldForSpeech, !viewModel.captionsHeldForRecording,
                       !viewModel.pipeline.isRecordingVoice else { return }
                 if viewModel.isInterruptedBySystem {
-                    await viewModel.reclaimMicrophone()
+                    await viewModel.retrySoundsDuringCall()
                 } else if viewModel.pipeline.soundsOnlyShown {
                     // A temporary refusal must keep the night and its retries.
                     await viewModel.listenForSoundsOnly(broughtBack: true)
