@@ -13,6 +13,8 @@ public final class PhoneCallMonitor {
     public private(set) var isCallInProgress = false
     public var onChange: (@MainActor (Bool) -> Void)?
     public var ownCalls: @MainActor () -> Set<UUID> = { [] }
+    public var onAnswered: (@MainActor () -> Void)?
+    private var wasAnswered = false
 
     #if os(iOS)
     private let observer = CXCallObserver()
@@ -35,10 +37,22 @@ public final class PhoneCallMonitor {
     /// call that starts and ends quickly reports twice, and the two hops
     /// here may not arrive in that order.
     private func refresh() {
+        let isAnswered = isAnotherCallAnswered
+        defer { wasAnswered = isAnswered }
         let inProgress = anyCallInProgress()
-        guard inProgress != isCallInProgress else { return }
-        isCallInProgress = inProgress
-        onChange?(inProgress)
+        if inProgress != isCallInProgress {
+            isCallInProgress = inProgress
+            onChange?(inProgress)
+        }
+        if isAnswered, !wasAnswered { onAnswered?() }
+    }
+
+    public var isAnotherCallAnswered: Bool {
+        Self.isSomebodyElseTalking(observer.calls.map { ($0.uuid, $0.hasEnded, ($0.hasConnected || $0.isOutgoing) && !$0.isOnHold) }, own: ownCalls())
+    }
+
+    static func isSomebodyElseTalking(_ calls: [(id: UUID, hasEnded: Bool, hasSound: Bool)], own: Set<UUID>) -> Bool {
+        calls.contains { !$0.hasEnded && $0.hasSound && !own.contains($0.id) }
     }
 
     private func anyCallInProgress() -> Bool {

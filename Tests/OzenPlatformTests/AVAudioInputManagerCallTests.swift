@@ -198,6 +198,23 @@ struct AVAudioInputManagerCallTests {
         manager.stopCapture()
     }
 
+    @Test("a call answered in another app is reported, whichever way it is heard of", .timeLimit(.minutes(1)), arguments: [true, false])
+    func answeredElsewhere(byTheSystem: Bool) async throws {
+        try await manager.prepareSession(preferredInputUID: nil)
+        try manager.openCaptureWithoutEngine()
+        manager.callTurn.callRings()
+        manager.isAnotherCallOn = { true }
+        if byTheSystem { await interrupt(.began) } else { manager.anotherCallWasAnswered() }
+        #expect(heard.interruptions == [true])
+        manager.anotherCallWasAnswered()
+        manager.callTurn.callOver()
+        await manager.callTurn.waitWhileHandingBack()
+        #expect(heard.interruptions == [true] && heard.lost == 0 && manager.callTurn.isOzens)
+        manager.isAnotherCallOn = { false }
+        #expect(await manager.reclaimSessionAfterInterruption(), "and its end brings the microphone back")
+        manager.stopCapture()
+    }
+
     @Test("Ozen's own call is not somebody else's")
     func ownCalls() {
         let (own, other) = (UUID(), UUID())
@@ -205,6 +222,9 @@ struct AVAudioInputManagerCallTests {
         #expect(PhoneCallMonitor.isSomebodyElseCalling([(own, false), (other, false)], own: [own]))
         #expect(!PhoneCallMonitor.isSomebodyElseCalling([(own, false), (other, true)], own: [own]))
         #expect(PhoneCallMonitor.isSomebodyElseCalling([(other, false)], own: []))
+        #expect(PhoneCallMonitor.isSomebodyElseTalking([(own, false, true), (other, false, true)], own: [own]))
+        #expect(!PhoneCallMonitor.isSomebodyElseTalking([(own, false, true), (other, false, false)], own: [own]), "it only rings, and may be declined")
+        #expect(!PhoneCallMonitor.isSomebodyElseTalking([(other, true, true)], own: []))
     }
 }
 

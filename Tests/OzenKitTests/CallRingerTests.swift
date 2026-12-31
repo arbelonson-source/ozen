@@ -16,7 +16,10 @@ struct CallRingerTests {
     private let ringer: CallRinger
     private let switches = Switches()
 
-    private final class Switches { var takesCalls = true }
+    private final class Switches {
+        var takesCalls = true
+        var isAnotherCallOn = false
+    }
 
     init() {
         line.connectsAtOnce = false
@@ -25,6 +28,7 @@ struct CallRingerTests {
             line: line, screen: screen, pushes: pushes, turn: turn,
             takesCalls: { [switches] in switches.takesCalls },
             caller: { SystemCaller(number: CallerNumber.forContacts($0.from), text: $0.name) },
+            isAnotherCallOn: { [switches] in switches.isAnotherCallOn },
             sleep: clock.sleep
         )
         ringer.settingsChanged()
@@ -341,6 +345,28 @@ struct CallRingerTests {
         line.connect()
         pushes.push("a")
         #expect(screen.ends == [.unanswered] && isClean && line.phase.call?.id == "link")
+    }
+
+    /// `CallCaptions` turns Ozen's call away then, whether it rang already
+    /// or a push brings it. Apple wants the push shown all the same.
+    @Test(arguments: [true, false]) func aCallInAnotherAppEndsTheRingAndLeavesItMissed(rangFirst: Bool) async {
+        if rangFirst { pushes.push("a") }
+        switches.isAnotherCallOn = true
+        let next = line.onPhaseChange
+        line.onPhaseChange = { [line] phase in
+            next?(phase)
+            if case .ringing = phase { line.decline() }
+        }
+        if rangFirst { line.decline() } else { pushes.push("a") }
+        await settle()
+        #expect(pushes.handled == 1 && screen.log == ["ring", "end"] && screen.ends == [.unanswered])
+        #expect(screen.asked.isEmpty && isClean)
+        switches.isAnotherCallOn = false
+        line.onPhaseChange = next
+        pushes.push("b")
+        #expect(screen.shown.count == 1, "the next one rings again")
+        screen.endCall()
+        #expect(isClean)
     }
 
     // MARK: - The system says no

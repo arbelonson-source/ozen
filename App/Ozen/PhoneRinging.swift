@@ -10,6 +10,7 @@ final class PhoneRinging {
         var lockScreenCaptionsShow: @MainActor () -> Bool
         var newestWords: @MainActor () -> String?
         var callRings: @MainActor () -> Void = {}
+        var isAnotherCallOn: @MainActor () -> Bool = { false }
         var isInFront: @MainActor () -> Bool
         var post: @MainActor (AlertNotificationContent) -> Void
         var withdraw: @MainActor (String) -> Void
@@ -31,7 +32,8 @@ final class PhoneRinging {
         ringer = CallRinger(
             line: line, screen: screen, pushes: pushes, turn: turn,
             takesCalls: around.takesCalls,
-            caller: { SystemCaller(number: CallerNumber.forContacts($0.from), text: around.callerText($0)) }
+            caller: { SystemCaller(number: CallerNumber.forContacts($0.from), text: around.callerText($0)) },
+            isAnotherCallOn: around.isAnotherCallOn
         )
         outside = CallWordsOutside(.init(
             isInFront: around.isInFront, isShownElsewhere: around.lockScreenCaptionsShow,
@@ -48,12 +50,15 @@ final class PhoneRinging {
     }
 
     convenience init(line: any CallLine, audio: AVAudioInputManager, phoneCalls: PhoneCallMonitor?, around: Surroundings) {
+        var around = around
+        around.isAnotherCallOn = { [weak phoneCalls] in phoneCalls?.isAnotherCallAnswered ?? false }
+        audio.isAnotherCallOn = around.isAnotherCallOn
         self.init(
             line: line, turn: audio.callTurn,
             screen: PhoneCallScreen(icon: Self.icon), pushes: PhoneCallPushes(), around: around
         )
         phoneCalls?.ownCalls = { [weak ringer] in ringer?.screenCalls ?? [] }
-        audio.isAnotherCallOn = { [weak phoneCalls] in phoneCalls?.isCallInProgress ?? false }
+        phoneCalls?.onAnswered = { [weak audio] in audio?.anotherCallWasAnswered() }
     }
 
     func settingsChanged() { ringer.settingsChanged() }

@@ -206,6 +206,10 @@ public final class CallSessionTurn {
     /// the call, so captions must not hear of it as another call.
     public func interruptionBegan() -> Bool {
         expectsLateEnd = false
+        if holder != .ozen, hardware?.sessionIsTaken == true {
+            anotherCallTookOver()
+            return false
+        }
         switch holder {
         case .ozen:
             return false
@@ -220,6 +224,16 @@ public final class CallSessionTurn {
             return false
         }
         return true
+    }
+
+    /// Somebody else's call was answered while Ozen's rang or went on. The
+    /// microphone is that call's now, and its end brings it back.
+    public func anotherCallTookOver() {
+        guard holder != .ozen else { return }
+        followUp?.cancel()
+        sessionIsLive = false
+        wasCut = true
+        if holder == .handingBack { holder = .ozen }
     }
 
     public func interruptionEnded() -> Bool {
@@ -293,6 +307,7 @@ public final class CallSessionTurn {
         }
         guard !hardware.sessionIsTaken else {
             settle()
+            expectsLateEnd = false
             hardware.interruptionWentOn()
             return
         }

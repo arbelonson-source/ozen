@@ -58,6 +58,7 @@ public final class CallRinger: SystemCallListener {
     @ObservationIgnored private let turn: CallSessionTurn
     @ObservationIgnored private let takesCalls: @MainActor () -> Bool
     @ObservationIgnored private let caller: @MainActor (IncomingCall) -> SystemCaller
+    @ObservationIgnored private let isAnotherCallOn: @MainActor () -> Bool
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var current: Ringing? {
         didSet { if ringsOnThePhone != (current != nil) { ringsOnThePhone = current != nil } }
@@ -77,6 +78,7 @@ public final class CallRinger: SystemCallListener {
         turn: CallSessionTurn,
         takesCalls: @escaping @MainActor () -> Bool,
         caller: @escaping @MainActor (IncomingCall) -> SystemCaller,
+        isAnotherCallOn: @escaping @MainActor () -> Bool = { false },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.line = line
@@ -85,6 +87,7 @@ public final class CallRinger: SystemCallListener {
         self.turn = turn
         self.takesCalls = takesCalls
         self.caller = caller
+        self.isAnotherCallOn = isAnotherCallOn
         self.sleep = sleep
         screen.listener = self
         pushes.onToken = { [weak self] token, sandbox in self?.tokenChanged(token, sandbox: sandbox) }
@@ -293,6 +296,9 @@ public final class CallRinger: SystemCallListener {
         case .callerLeft: leave(because: .callerLeft)
         case .answeredElsewhere: leave(because: .answeredElsewhere)
         case .lineLost: leave(because: .failed)
+        // Turned away for a call in another app, not by the person: the
+        // iPhone lists it as missed, so it can be called back.
+        case .declined where isAnotherCallOn(): leave(because: .unanswered)
         case .hungUp, .declined:
             // Done in Ozen. The system has no reason for that: it is asked
             // to end the call, as if it had been done on its own screen.

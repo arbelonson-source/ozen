@@ -801,6 +801,14 @@ extension AVAudioInputManager: CallSessionHardware {
         recoverFromConfigurationChange()
     }
 
+    /// Told by `PhoneCallMonitor`, for when iOS says nothing about the
+    /// microphone, or took it before it said whose call that was.
+    public func anotherCallWasAnswered() {
+        guard !callTurn.isOzens else { return }
+        callTurn.anotherCallTookOver()
+        interruptionWentOn()
+    }
+
     public func interruptionIsOver() {
         guard saidInterrupted else { return }
         saidInterrupted = false

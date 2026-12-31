@@ -195,6 +195,18 @@ struct CallSessionTurnTests {
         #expect(!phone.told.contains("lost"))
     }
 
+    @Test(arguments: [true, false]) func aCallAnsweredInAnotherAppWhileOzensRingsIsReportedAsOne(systemSaysFirst: Bool) async {
+        phone.record()
+        turn.callRings()
+        phone.session = .anotherCall
+        if systemSaysFirst { #expect(!turn.interruptionBegan(), "captions have to hear of this one") } else { turn.anotherCallTookOver() }
+        #expect(turn.isSettling)
+        turn.callOver()
+        await settle()
+        #expect(turn.isOzens && phone.told == ["went on"] && phone.activations == 0)
+        #expect(!turn.interruptionEnded(), "its end is the captions' to hear")
+    }
+
     @Test func aMicrophoneThatNeverComesBackIsReportedLost() async {
         phone.record()
         turn.callRings()
