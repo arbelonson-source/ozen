@@ -349,10 +349,11 @@ class ConversationSaver(
     /**
      * A call begins a conversation of its own, saved under [title], and what
      * is said in the room after it ([title] null) is another. The lines stay
-     * on screen, as after a long quiet. [at] is when the call began or ended.
+     * on screen, as after a long quiet. [at] is when the call began or ended,
+     * and [ended] when the call before it did, if that was earlier.
      */
-    fun startNew(title: String?, at: Double = now()) {
-        val ends = if (callTitle != null) at else currentLines.maxOfOrNull { it.lastUpdateTimestamp }
+    fun startNew(title: String?, at: Double = now(), ended: Double? = null) {
+        val ends = if (callTitle != null) ended ?: at else currentLines.maxOfOrNull { it.lastUpdateTimestamp }
         if (currentLines.isEmpty()) forgetCurrent() else closeInTurn(endedAt = ends)?.let { whenWritten(it) }
         callTitle = title
         callBegan = at.takeIf { title != null }

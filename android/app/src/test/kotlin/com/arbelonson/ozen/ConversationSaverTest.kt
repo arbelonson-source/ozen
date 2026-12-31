@@ -167,6 +167,23 @@ class ConversationSaverTest {
     }
 
     @Test
+    fun `two calls one after the other each keep their own length`() {
+        start()
+        saver.startNew("Call with Dana", at = clock)
+        clock += 60
+        say("See you on Tuesday")
+        val over = clock
+        clock += 10
+        val noa = clock
+        clock += 2
+        saver.startNew("Call with Noa", at = noa, ended = over)
+        clock += 30
+        say("Hi, it is Noa")
+        saver.startNew(null, at = clock, ended = clock)
+        assertEquals(mapOf("Call with Dana" to 60.0, "Call with Noa" to 32.0), saved().associate { it.title.orEmpty() to it.durationSeconds })
+    }
+
+    @Test
     fun `a name given to a call in History stays through the call's later saves`() {
         start()
         saver.startNew("Call with Dana")

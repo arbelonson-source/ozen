@@ -7,7 +7,6 @@ import com.arbelonson.ozen.core.CallSource
 import com.arbelonson.ozen.core.CallText
 import com.arbelonson.ozen.core.IncomingCall
 import com.arbelonson.ozen.core.SoundEvent
-import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -70,8 +69,6 @@ internal class PhoneCalls(
         /** This phone's microphone reaches the caller right now. */
         fun callerHears(): Boolean
 
-        fun newestLine(): UUID?
-
         /** The family chose the simple call screen for this person. */
         val simple: Boolean
     }
@@ -117,13 +114,19 @@ internal class PhoneCalls(
     var wanted = false
         private set
 
-    /** The last line on screen from before the call; the simple call screen shows only what came after it. */
-    var lineBefore: UUID? = null
+    /** The calls that captions wrote down before this one, as their lines count them; the simple call screen shows only what came after. */
+    var callsBefore = 0
         private set
 
-    /** The call that connected last. One declined or missed since has no words of its own. */
-    var talkedIn: String? = null
+    /**
+     * The call whose words captions write down, or wrote last. One that was
+     * declined or missed has none, and one that follows at once has none yet:
+     * captions are still at the last words of the call before.
+     */
+    var captioned: String? = null
         private set
+    private val began = HashMap<String, Double>()
+    private val ended = HashMap<String, Double>()
 
     private var endedHere = false
 
@@ -199,7 +202,7 @@ internal class PhoneCalls(
         val trimmed = text.trim()
         if (line.phase.value.call?.id != callId) return false
         if (!typedGoesToCaller || trimmed.isEmpty() || trimmed.length > CallTexts.LONGEST_MESSAGE) return false
-        line.say(trimmed)
+        line.say(trimmed, callId ?: return false)
         return true
     }
 
@@ -260,6 +263,7 @@ internal class PhoneCalls(
             }
             is CallScreen.Talking -> talk(next)
             is CallScreen.Over -> {
+                ended[next.call.id] = next.at
                 if (next.how.buzzes) host.buzz(AlertVibration.pattern(SoundEvent.Importance.Medium), SoundEvent.Importance.Medium)
                 if (next.how == CallOver.Missed && (!host.inFront || host.simple)) host.postMissed(next.call, next.at)
             }
@@ -318,9 +322,7 @@ internal class PhoneCalls(
     }
 
     private fun talk(call: CallScreen.Talking) {
-        lineBefore = host.newestLine()
-        talkedIn = call.call.id
-        paragraphs = CallParagraphs()
+        began[call.call.id] = call.since
         kept = host.keepAlive()
         loud.value = host.playVoice(true)
         announcing?.cancel()
@@ -343,6 +345,17 @@ internal class PhoneCalls(
         while (!host.callerHears()) delay(MICROPHONE_CHECK_MILLIS)
         host.announce(CallText.callerHears)
     }
+
+    /** Captions begin on this call, after the last word of the one before. */
+    fun captionsBegin(call: IncomingCall, callsBefore: Int) {
+        this.callsBefore = callsBefore
+        captioned = call.id
+        paragraphs = CallParagraphs()
+    }
+
+    fun began(callId: String): Double? = began[callId]
+
+    fun ended(callId: String): Double? = ended[callId]
 
     private fun stopTalking() {
         announcing?.cancel()

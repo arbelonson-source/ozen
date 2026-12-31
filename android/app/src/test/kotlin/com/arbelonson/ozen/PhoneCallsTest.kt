@@ -31,7 +31,6 @@ class PhoneCallsTest {
         override var simple = false
         var alarmBuzzing = false
         var serviceStarts = true
-        var line: UUID? = null
         val did = mutableListOf<String>()
         var buzzes = 0
         var wanted: () -> Unit = {}
@@ -55,7 +54,6 @@ class PhoneCallsTest {
         override fun playVoice(on: Boolean): Boolean { did += "voice $on"; return on && beginsAloud }
         override fun playAloud(on: Boolean) { did += "aloud $on" }
         override fun lineWanted() = wanted()
-        override fun newestLine() = line
         var microphoneReaches = true
         override fun callerHears() = microphoneReaches
         var heardNobody = false
@@ -280,19 +278,53 @@ class PhoneCallsTest {
     }
 
     @Test
-    fun `the simple screen begins after the last line from before the call`() = calls { calls ->
-        val before = UUID.randomUUID()
-        host.line = before
+    fun `a call has no words on the simple screen until captions are done with the call before it`() = calls { calls ->
+        fun said(text: String, call: Int?) = CaptionLine(UUID.randomUUID(), text, isFinal = true, call = call)
+        val lines = mutableListOf(said("in the room", null), said("an earlier call", 1))
+        fun shown() = wordsOf(calls.screen.value, lines, calls.captioned, calls.callsBefore).map { it.text }
+        val (dana, noa) = listOf(IncomingCall("a", "Dana"), IncomingCall("b", "Noa"))
         line.ring("Dana", id = "a"); calls.answer("a")
-        assertEquals(before, calls.lineBefore)
-        host.line = null
+        assertEquals(emptyList(), shown())
+        calls.captionsBegin(dana, callsBefore = 1)
+        lines += said("Dana here", 2)
+        assertEquals(listOf("Dana here"), shown())
         line.end(CallEndReason.CallerLeft)
-        line.ring("Dana", id = "b"); calls.answer("b")
-        assertNull(calls.lineBefore)
-        val lines = List(3) { CaptionLine(UUID.randomUUID(), "$it", isFinal = true) }
-        assertEquals(lines.drop(2), callLines(lines, lines[1].id))
-        assertEquals(lines, callLines(lines, null))
-        assertEquals(lines, callLines(lines, UUID.randomUUID()))
+        line.ring("Noa", id = "b"); calls.answer("b")
+        assertEquals(emptyList(), shown(), "Dana's words stood under Noa's name")
+        lines += said("and goodbye", 2)
+        assertEquals(emptyList(), shown(), "Dana's last words came to Noa's screen")
+        calls.captionsBegin(noa, callsBefore = 2)
+        assertEquals(emptyList(), shown())
+        lines += said("Noa here", 3)
+        assertEquals(listOf("Noa here"), shown())
+        line.end(CallEndReason.CallerLeft)
+        lines += said("bye", 3)
+        lines += said("in the room again", null)
+        assertEquals(listOf("Noa here", "bye"), shown())
+    }
+
+    @Test
+    fun `typed words go only to the call they were typed in`() = calls { calls ->
+        line.ring("Dana", id = "a"); calls.answer("a")
+        line.end(CallEndReason.CallerLeft)
+        line.ring("Noa", id = "b"); calls.answer("b")
+        assertFalse(calls.say("The door code is 4471", "a"))
+        assertTrue(line.said.isEmpty() && line.cameTooLate.isEmpty())
+        assertTrue(calls.say("Hello Noa", "b"))
+        assertEquals(listOf("Hello Noa"), line.said)
+    }
+
+    @Test
+    fun `History gets the times of each call, also when captions turn to it a moment late`() = calls { calls ->
+        line.ring("Dana", id = "a"); calls.answer("a")
+        val began = (calls.screen.value as CallScreen.Talking).since
+        advanceTimeBy(60_000)
+        line.end(CallEndReason.CallerLeft)
+        val ended = (calls.screen.value as CallScreen.Over).at
+        line.ring("Noa", id = "b"); calls.answer("b")
+        assertEquals(began to ended, calls.began("a") to calls.ended("a"))
+        assertEquals((calls.screen.value as CallScreen.Talking).since, calls.began("b"))
+        assertNull(calls.ended("b"))
     }
 
     @Test
@@ -333,25 +365,15 @@ class PhoneCallsTest {
     @Test
     fun `the simple screen shows only the call's own words, its last ones too, and not the room's after it`() {
         val call = IncomingCall("a", "Dana")
-        val (room, said, bye, after) = List(4) { CaptionLine(UUID.randomUUID(), "$it", isFinal = true) }
+        val (room, said, bye, after) = listOf(null, 1, 1, null).map { CaptionLine(UUID.randomUUID(), "$it", isFinal = true, call = it) }
         val over = CallScreen.Over(call, CallOver.CallerLeft, 0.0)
-        fun words(screen: CallScreen, vararg lines: CaptionLine, kept: List<CaptionLine>? = null, talkedIn: String? = "a") = wordsOf(screen, lines.toList(), room.id, kept, talkedIn)
+        fun words(screen: CallScreen, vararg lines: CaptionLine, captioned: String? = "a") = wordsOf(screen, lines.toList(), captioned, callsBefore = 0)
         assertTrue(words(CallScreen.Ringing(call), room).isEmpty())
         assertTrue(words(CallScreen.Connecting(call), room).isEmpty())
         assertEquals(listOf(said), words(CallScreen.Talking(call, 0.0), room, said))
         assertEquals(listOf(said, bye), words(over, room, said, bye), "a sentence still on its way when the caller hung up")
-        assertEquals(listOf(said, bye), words(over, room, said, bye, after, kept = listOf(said, bye)))
-        assertTrue(words(over.copy(how = CallOver.Declined), room, said, talkedIn = "an earlier call").isEmpty())
-    }
-
-    @Test
-    fun `a call that rings and is declined after another keeps none of its words`() = calls { calls ->
-        line.ring("Dana", id = "a"); calls.answer("a"); calls.hangUp("a")
-        assertEquals("a", calls.talkedIn)
-        line.ring("Noa", id = "b"); calls.decline("b")
-        assertEquals("a", calls.talkedIn)
-        line.ring("Noa", id = "c"); calls.answer("c")
-        assertEquals("c", calls.talkedIn)
+        assertEquals(listOf(said, bye), words(over, room, said, bye, after))
+        assertTrue(words(over.copy(how = CallOver.Declined), room, said, captioned = "an earlier call").isEmpty())
     }
 
     @Test

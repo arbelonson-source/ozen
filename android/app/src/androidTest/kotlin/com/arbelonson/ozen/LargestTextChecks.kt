@@ -13,7 +13,7 @@ import org.junit.Assert.assertTrue
 
 internal class LargestTextChecks(private val compose: ComposeTestRule, private val density: () -> Float) {
     fun everyNode(inDialog: Boolean): List<SemanticsNode> =
-        compose.onAllNodes(if (inDialog) hasAnyAncestor(isDialog()) else SemanticsMatcher("any") { true }, useUnmergedTree = true).fetchSemanticsNodes()
+        compose.onAllNodes(if (inDialog) hasAnyAncestor(isDialog()) else SemanticsMatcher("any") { true }, useUnmergedTree = true).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
 
     fun wholly(node: SemanticsNode) = node.boundsInRoot.height > 0f && node.size.height - node.boundsInRoot.height < 1f && node.size.width - node.boundsInRoot.width < 1f
 

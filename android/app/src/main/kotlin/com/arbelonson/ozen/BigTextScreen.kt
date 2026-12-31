@@ -91,6 +91,8 @@ internal fun BigTextScreen(
     toCaller: Boolean = false,
     /** A call began or ended a moment ago: Speak and Send stay in their place, and do nothing yet. */
     settled: Boolean = true,
+    /** Why Send does nothing. */
+    note: String? = null,
 ) {
     BackHandler(onBack = onClose)
     var flipped by rememberSaveable { mutableStateOf(false) }
@@ -215,7 +217,7 @@ internal fun BigTextScreen(
             }
             add(BigAction(Icons.Rounded.Close, tr("סגירה", "Close"), null, onClose))
         }
-        if (notSpoken || showSpeak) {
+        if (notSpoken || showSpeak || note != null) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.fillMaxWidth().heightIn(max = maxHeight / 3)
@@ -223,6 +225,7 @@ internal fun BigTextScreen(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = OzenSpacing.Page),
                 ) {
+                    if (note != null) Text(note, Modifier.politeAfterAlerts(note), color = look.text)
                     if (notSpoken) NotSpokenNotice(look.text, onTryAgain)
                     if (showSpeak && !toCaller) MediaVolumeNotice()
                 }

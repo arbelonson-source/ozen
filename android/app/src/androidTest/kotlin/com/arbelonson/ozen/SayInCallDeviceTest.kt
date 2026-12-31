@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
@@ -63,6 +64,7 @@ class SayInCallDeviceTest {
     fun putBack() { Localization.language = languageBefore }
 
     private val going = mutableStateOf<IncomingCall?>(null)
+    private val typedIn = mutableStateOf<String?>(null)
 
     private fun show(call: IncomingCall?, callerHears: Boolean = true) {
         going.value = call
@@ -70,10 +72,10 @@ class SayInCallDeviceTest {
             compose.activity.setContent {
                 OzenTheme(dark = true) {
                     SayScreen(
-                        draft.value, { draft.value = it }, speaking = false, phrases = listOf("One moment"),
+                        draft.value, { draft.value = it; typedIn.value = going.value?.id }, speaking = false, phrases = listOf("One moment"),
                         canSay = { it.isNotBlank() && it.length <= CallTexts.LONGEST_MESSAGE }, onSpeak = { given += it; true }, onStop = {},
                         onAddPhrase = {}, onRemovePhrase = {}, onRestorePhrase = { _, _ -> }, onMovePhrase = { _, _ -> }, onRestorePhrases = {}, phrasesAreDefault = true,
-                        look = CaptionTheme.of(DisplayPreferences.Theme.Dark, true, false), captionSize = 30.0, onClose = {}, call = going.value, callerHears = callerHears,
+                        look = CaptionTheme.of(DisplayPreferences.Theme.Dark, true, false), captionSize = 30.0, onClose = {}, call = going.value, callerHears = callerHears, typedIn = typedIn.value,
                     )
                 }
             }
@@ -135,6 +137,26 @@ class SayInCallDeviceTest {
         assertFalse(described("Play again: The code is 4471"))
         assertFalse(described(CallText.sendAgain("The code is 4471")))
         assertEquals(listOf("The code is 4471"), given)
+    }
+
+    @Test
+    fun whatWasTypedInOneCallIsNotSentToTheNextCaller() {
+        show(IncomingCall("a", "Dana"))
+        compose.onNode(hasSetTextAction()).performTextInput("The code is 4471")
+        compose.waitUntil { typedIn.value == "a" }
+        compose.runOnUiThread { going.value = IncomingCall("b", "Noa") }
+        compose.waitUntil(6_000) { shown(CallTexts.typedInEarlierCall) }
+        compose.mainClock.advanceTimeBy(3_000)
+        compose.onNodeWithText(CallText.send).performScrollTo().assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performImeAction()
+        compose.waitForIdle()
+        assertTrue("it went to Noa: $given", given.isEmpty())
+        assertEquals("The code is 4471", draft.value)
+        compose.onNode(hasSetTextAction()).performTextInput(", Noa")
+        compose.waitUntil { !shown(CallTexts.typedInEarlierCall) }
+        compose.onNodeWithText(CallText.send).performScrollTo().performClick()
+        compose.waitUntil { given.isNotEmpty() }
+        assertTrue("4471" in given.single() && "Noa" in given.single())
     }
 
     @Test

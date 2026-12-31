@@ -143,6 +143,8 @@ internal fun SayScreen(
     call: IncomingCall? = null,
     /** This phone's microphone reaches the caller right now. */
     callerHears: Boolean = true,
+    /** The call by link that [draft] was typed in. */
+    typedIn: String? = null,
 ) {
     // By link, what is typed goes to the caller's page and this phone stays quiet.
     val toCaller = call?.takeIf { it.source == CallSource.Link }
@@ -157,6 +159,7 @@ internal fun SayScreen(
         if (goesTo != toCaller?.id) delay(CHANGED_MILLIS)
         goesTo = toCaller?.id
     }
+    val typedBefore = toCaller != null && typedIn != null && typedIn != toCaller.id && draft.isNotBlank()
     val settled = goesTo == toCaller?.id
     var editing by rememberSaveable { mutableStateOf(false) }
     var newPhrase by rememberSaveable { mutableStateOf("") }
@@ -182,7 +185,7 @@ internal fun SayScreen(
     // What the pad says becomes "Play again" here, as on the iPhone.
     val speakTyped = {
         val phrase = draft.trim()
-        if (settled && phrase.isNotEmpty() && onSpeak(phrase)) {
+        if (settled && !typedBefore && phrase.isNotEmpty() && onSpeak(phrase)) {
             lastTyped = phrase
             // A message sent is shown as sent, and the field waits for the next one.
             if (toCaller != null) {
@@ -202,7 +205,7 @@ internal fun SayScreen(
     SideEffect { typing = typed }
     if (bigLetters) {
         BigTextScreen(
-            draft, onDraft, look, captionSize, canSpeak = canSay(draft), onSpeak = speakTyped, onClose = { bigLetters = false }, settled = settled,
+            draft, onDraft, look, captionSize, canSpeak = canSay(draft), onSpeak = speakTyped, onClose = { bigLetters = false }, settled = settled && !typedBefore, note = CallTexts.typedInEarlierCall.takeIf { typedBefore },
             notSpoken = notSpoken && toCaller == null, onTryAgain = onTryAgain, toCaller = toCaller != null,
         )
         return
@@ -263,10 +266,11 @@ internal fun SayScreen(
                             keyboardActions = KeyboardActions(onSend = { speakTyped() }),
                             modifier = Modifier.weight(1f).focusRequester(focus),
                         )
-                        if (low) FilledIconButton(speakTyped, Modifier.size(OzenSpacing.MinTouch), enabled = settled && draft.isNotBlank() && canSay(draft)) { Icon(sayIcon, contentDescription = play) }
+                        if (low) FilledIconButton(speakTyped, Modifier.size(OzenSpacing.MinTouch), enabled = settled && !typedBefore && draft.isNotBlank() && canSay(draft)) { Icon(sayIcon, contentDescription = play) }
                     }
                     if (toCaller != null) {
-                        if (!low) PrimaryButton(play, onClick = speakTyped, Modifier.fillMaxWidth(), sayIcon, enabled = settled && draft.isNotBlank() && canSay(draft))
+                        if (!low) PrimaryButton(play, onClick = speakTyped, Modifier.fillMaxWidth(), sayIcon, enabled = settled && !typedBefore && draft.isNotBlank() && canSay(draft))
+                        if (typedBefore) Text(CallTexts.typedInEarlierCall, color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         if (draft.trim().length > CallTexts.LONGEST_MESSAGE) Text(CallText.tooLong("${CallTexts.LONGEST_MESSAGE}"), color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     } else ReplyButtons {
                         // Stop is always there, dimmed until the phone talks: it used to appear
@@ -276,7 +280,7 @@ internal fun SayScreen(
                             play,
                             onClick = speakTyped,
                             icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                            enabled = settled && draft.isNotBlank() && canSay(draft),
+                            enabled = settled && !typedBefore && draft.isNotBlank() && canSay(draft),
                         )
                         StopReplyButton(speaking, onStop)
                     }

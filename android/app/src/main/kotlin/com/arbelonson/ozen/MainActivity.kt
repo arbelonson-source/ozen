@@ -599,6 +599,8 @@ private fun OzenApp(
         }
     }
     var sayDraft by rememberSaveable { mutableStateOf("") }
+    // The call by link it was typed in: the next caller must not get it by a tap on Send.
+    var sayDraftIn by rememberSaveable { mutableStateOf<String?>(null) }
     var awakeClock by remember { mutableDoubleStateOf(System.currentTimeMillis() / 1_000.0) }
     val clockLifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(state.phase.isListening) {
@@ -752,6 +754,7 @@ private fun OzenApp(
                                 draft = sayDraft,
                                 onDraft = {
                                     sayDraft = it
+                                    sayDraftIn = talking?.takeIf { by -> by.source == CallSource.Link }?.id
                                     app.captions.dismissReplyNotSpoken()
                                 },
                                 speaking = state.speaking,
@@ -773,6 +776,7 @@ private fun OzenApp(
                                 onTryAgain = { app.captions.speakReplyAgain() },
                                 call = talking,
                                 callerHears = callerHears,
+                                typedIn = sayDraftIn,
                             )
                         }
                         Front.History -> HistoryScreen(

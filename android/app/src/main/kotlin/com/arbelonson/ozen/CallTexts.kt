@@ -19,6 +19,7 @@ internal object CallTexts {
     val off: String get() = tr("כבוי", "Off")
     val lockedPhone: String get() = tr("כשהטלפון נעול, שיחה מופיעה כהתראה ולא על כל המסך. עונים משם, ונפתחת רק השיחה.", "On a locked phone, a call shows as a notification and not over the whole screen. Answering there opens only the call.")
 
+    val typedInEarlierCall: String get() = tr("הטקסט הזה נכתב בשיחה שהסתיימה. כדי לשלוח אותו בשיחה הזאת, שנו בו משהו.", "This was typed in a call that has ended. To send it in this call, change something in it.")
     val allowMicrophone: String get() = tr("מתן גישה למיקרופון", "Allow the microphone")
     val whyMicrophone: String get() = tr("כדי שישמעו אתכם בשיחות, אוזן צריכה גישה למיקרופון. גם בלעדיה מה שאומרים לכם יופיע בכתוביות, אבל בצד השני לא ישמעו כלום.", "For callers to hear you, Ozen needs the microphone. Without it their words still appear as captions, but they won’t hear anything.")
     val callersHearNothing: String get() = tr("לאוזן אין הרשאה למיקרופון, ולכן בצד השני של השיחה לא ישמעו כלום. הכתוביות יפעלו כרגיל.", "Ozen isn’t allowed to use the microphone, so callers won’t hear anything. Captions work as usual.")

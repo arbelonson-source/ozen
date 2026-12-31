@@ -147,8 +147,7 @@ internal fun SimpleCall(captions: CaptionSession, screen: CallScreen, look: Capt
     val callerUnheard by calls.callerUnheard.collectAsStateWithLifecycle()
     val microphoneOn by captions.callMicrophoneOn.collectAsStateWithLifecycle()
     val roomIsSilent by captions.roomIsSilent.collectAsStateWithLifecycle()
-    val kept by captions.lastCallWords.collectAsStateWithLifecycle()
-    val words = wordsOf(screen, state.lines, calls.lineBefore, kept, calls.talkedIn)
+    val words = wordsOf(screen, state.lines, calls.captioned, calls.callsBefore)
     val sound = state.sound?.takeIf { it.event.importance >= SoundEvent.Importance.High }
     LaunchedEffect(sound?.id) {
         if (sound == null) return@LaunchedEffect

@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ScrollAxisRange
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -476,7 +477,7 @@ private fun HangUp(style: TextStyle, gone: Boolean, onHangUp: () -> Unit) {
     val shown = Modifier.layout { button, room ->
         val measured = button.measure(room)
         layout(measured.width, measured.height) { if (!gone) measured.place(0, 0) }
-    }
+    }.then(if (gone) Modifier.clearAndSetSemantics {} else Modifier)
     Box(shown.fillMaxWidth().padding(horizontal = 32.dp).padding(bottom = 32.dp), contentAlignment = Alignment.Center) {
         BigButton(
             CallText.hangUp, Icons.Rounded.CallEnd, OzenColors.hangUp(LocalOzenHighContrast.current), OzenColors.onHangUp, style,
@@ -500,19 +501,15 @@ private fun BigButton(text: String, icon: ImageVector, container: Color, content
     }
 }
 
-/** The lines after [before], the newest line from before the call. */
-internal fun callLines(lines: List<CaptionLine>, before: UUID?): List<CaptionLine> =
-    if (before == null) lines else lines.drop(lines.indexOfFirst { it.id == before } + 1)
-
 /**
- * This call's own words: none before it connects, and once captions hear
- * the room again, the ones [kept] from its end. A call that never
- * connected ([talkedIn] is the last that did) has none.
+ * This call's own words: none before captions begin on it, also while they
+ * are still at the last words of the call before. [captioned] is the call they
+ * are at, or were last, and [callsBefore] counts those before it. What is said
+ * in the room after a call belongs to none.
  */
-internal fun wordsOf(screen: CallScreen, lines: List<CaptionLine>, before: UUID?, kept: List<CaptionLine>?, talkedIn: String?): List<CaptionLine> = when (screen) {
-    is CallScreen.Talking -> callLines(lines, before)
-    is CallScreen.Over -> if (screen.call.id == talkedIn) kept ?: callLines(lines, before) else emptyList()
-    CallScreen.None, is CallScreen.Ringing, is CallScreen.Connecting -> emptyList()
+internal fun wordsOf(screen: CallScreen, lines: List<CaptionLine>, captioned: String?, callsBefore: Int): List<CaptionLine> {
+    val call = (screen as? CallScreen.Talking)?.call ?: (screen as? CallScreen.Over)?.call
+    return if (call == null || call.id != captioned) emptyList() else lines.filter { (it.call ?: 0) > callsBefore }
 }
 
 internal const val SIMPLE_CALL = "simpleCall"

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -226,6 +227,35 @@ class CallsDeviceTest {
             scenario.recreate()
             compose.waitForIdle()
             assertFalse("the same call threw the settings away again", captionsInFront())
+        }
+    }
+
+    @Test
+    fun whatWasTypedInOneCallStaysThereWhenTheNextOneIsAnswered() {
+        val s = begin()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitFor("captions") { captionsInFront() }
+            answerInTheCard(s)
+            waitFor("the first call") { captionsInFront() && s.line.phase.value.isConnected }
+            fun type() = compose.onAllNodes(hasClickAction() and hasContentDescription(CallText.sayTitle)).onFirst().performClick()
+            type()
+            compose.onNode(hasSetTextAction()).performTextInput("The door code is 4471")
+            s.onMain { s.line.end(CallEndReason.CallerLeft) }
+            s.ring(name = "Noa", id = "b")
+            waitFor("the next ring") { exists(ANSWER_CALL) }
+            compose.onNodeWithTag(ANSWER_CALL).performClick()
+            waitFor("the next call") { captionsInFront() && s.line.phase.value.call?.id == "b" && s.line.phase.value.isConnected }
+            type()
+            compose.onNode(hasSetTextAction()).assert(hasText("The door code is 4471"))
+            waitFor("word that it belongs to the call before") { shown(CallTexts.typedInEarlierCall) }
+            compose.onNode(hasSetTextAction()).performImeAction()
+            SystemClock.sleep(2_500)
+            compose.onNode(hasSetTextAction()).performImeAction()
+            compose.waitForIdle()
+            assertTrue("it went out: ${s.line.said}", s.line.said.isEmpty() && s.line.cameTooLate.isEmpty())
+            compose.onNode(hasSetTextAction()).performTextInput(" for Noa")
+            compose.onNode(hasSetTextAction()).performImeAction()
+            waitFor("the changed text to go to the caller") { s.line.said.isNotEmpty() }
         }
     }
 

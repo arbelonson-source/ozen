@@ -907,13 +907,6 @@ class CaptionSession(
     /** Calls through the home computer: by the link the person hands out, or forwarded to it. */
     val callLine: CallLine = callLine ?: HomeCallLine(scope, connector, client = "Ozen ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}") { callComputer() }
 
-    /**
-     * The room's next words begin a moment after a call is over, and the
-     * screen that says so still shows the call's last ones. Null until then:
-     * the caller's last sentence may still be on its way.
-     */
-    internal val lastCallWords = MutableStateFlow<List<CaptionLine>?>(null)
-
     private val callCaptions = CallCaptions(
         scope,
         this.callLine,
@@ -922,10 +915,11 @@ class CaptionSession(
         settings = ::callSettings,
         speaker = CallTexts::speaker,
         newConversation = { call ->
-            lastCallWords.value = if (call == null) callLines(CaptionState.screen.value.lines, calls.lineBefore) else null
-            // The end was a moment ago: the caller's last words were waited for.
-            val at = if (call == null) (calls.screen.value as? CallScreen.Over)?.at else (this.callLine.phase.value as? CallPhase.Connected)?.since
-            conversations.startNew(call?.let(CallTexts::history), at ?: secondsNow())
+            // Said a moment late: the last words of the call before were waited for.
+            val ended = calls.captioned?.let(calls::ended)
+            val began = call?.let { calls.began(it.id) ?: secondsNow() }
+            if (call != null) calls.captionsBegin(call, callsBefore = pipeline.segments.maxOfOrNull { it.call ?: 0 } ?: 0)
+            conversations.startNew(call?.let(CallTexts::history), at = began ?: ended ?: secondsNow(), ended = ended)
         },
     )
 
@@ -1012,7 +1006,6 @@ class CaptionSession(
 
             override val simple get() = settings.current.value.calls.usesSimpleScreen
 
-            override fun newestLine() = CaptionState.screen.value.lines.lastOrNull()?.id
         },
     )
 

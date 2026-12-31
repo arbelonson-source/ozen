@@ -67,6 +67,8 @@ data class CaptionLine(
     val languageCode: String? = null,
     /** A pause can make the line editable while the engine can still revise its words. */
     val isProvisionalCommit: Boolean = false,
+    /** Which call it was said in, counted while the app runs; null in the room. */
+    val call: Int? = null,
 ) {
     val isSettled: Boolean get() = isFinal && !isProvisionalCommit
 }
@@ -474,6 +476,7 @@ object CaptionState {
                     showsSpeaker = showsSpeaker,
                     rightToLeft = shape.rightToLeft,
                     languageCode = segment.languageCode,
+                    call = segment.call,
                 )
                 val earlier = old ?: if (moved) (byId ?: before.associateBy { it.id }.also { byId = it })[segment.id] else null
                 earlier?.takeIf { it == made } ?: made
