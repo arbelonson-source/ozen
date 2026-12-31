@@ -98,6 +98,11 @@ RING_SECONDS = 45
 LONGEST_CALL_SECONDS = 4 * 3600
 WARN_BEFORE_SECONDS = 60
 HELLO_SECONDS = 10
+# A connection that has gone dead takes nothing, and the library's own ping
+# then waits behind what is stuck: the line stayed busy for five minutes.
+SEND_SECONDS = 10
+ALIVE_SECONDS = 5
+ALIVE = {"type": "alive"}
 MAX_NAME = 40
 MAX_TEXT = 500
 MAX_JSON = 4096
@@ -119,9 +124,15 @@ GOODBYE_WAIT = 1
 UNANSWERED_LIMIT = 3
 UNANSWERED_WITHIN = 600
 QUIET_SECONDS = (600, 1200, 2400, 3600)
+# For whoever leaves a little more time between calls.
+MANY_UNANSWERED = 6
+MANY_WITHIN = MANY_QUIET_SECONDS = 3 * 3600
 
 # A woken phone that connects this long after its call ended is told so.
 RECENTLY_ENDED_SECONDS = 60
+# After a decline, how long a phone that connects has to say which it is
+# before it rings: it may be the one that declined.
+WHO_IS_IT_SECONDS = 1
 
 LINKS_FILE = "call-links.json"
 DEVICES_FILE = "call-devices.json"
@@ -129,6 +140,9 @@ PAGE_FILE = "call-page.html"
 KEY = re.compile(r"[A-Za-z0-9_-]{22}")
 PUSH_TOKEN = re.compile(r"[A-Za-z0-9_:-]{16,512}")
 NUMBER = re.compile(r"\+?[0-9]{2,20}")
+# How the library shows a frame when everything is logged: with its text,
+# which is people's words or part of a key.
+LOGGED_FRAME = re.compile(r"^([<>] (?:TEXT|CONT|BINARY)\b).*", re.DOTALL)
 CALL_PATH = re.compile(r"/call/[^\s\"'<>]*")
 HOST = re.compile(r"[A-Za-z0-9.-]+(:\d{1,5})?|\[[0-9A-Fa-f:.]+\](:\d{1,5})?")
 # Joiners are part of spelling in some languages and of some emoji.
@@ -145,7 +159,7 @@ class KeepKeysOut(logging.Filter):
         self.keys = set()
 
     def without_keys(self, text):
-        text = CALL_PATH.sub("/call/...", text)
+        text = CALL_PATH.sub("/call/...", LOGGED_FRAME.sub(r"\1 ...", text))
         for key in self.keys:
             text = text.replace(key, "...")
         return text
@@ -222,7 +236,8 @@ class Pace:
 
 class Outbox:
     """What waits to go to one phone or caller. Old sound is dropped, text
-    never is: a reader too slow even for text is let go (`full`)."""
+    isn't: a reader too slow even for text is let go (`full`). The last event
+    always arrives, also then."""
 
     def __init__(self):
         self.items = collections.deque()
@@ -233,7 +248,7 @@ class Outbox:
         self.ready = asyncio.Event()
 
     def put_text(self, frame):
-        if self.closed:
+        if self.closed or self.full:
             return
         text = json.dumps(frame)
         self.text_waiting += len(text)
@@ -242,10 +257,19 @@ class Outbox:
         if self.text_waiting > MOST_TEXT_WAITING:
             self.full = True
             self.items.clear()
-            self.close()
+            self.sound_waiting = self.text_waiting = 0
+
+    def put_newest(self, frame):
+        """For what each one makes the one before it pointless."""
+        for i, (item, size) in enumerate(self.items):
+            if isinstance(item, dict) and item["type"] == frame["type"]:
+                self.text_waiting -= size
+                del self.items[i]
+                break
+        self.put_text(frame)
 
     def put_sound(self, frame):
-        if self.closed:
+        if self.closed or self.full:
             return
         self.items.append((frame, cost(frame)))
         self.sound_waiting += cost(frame)
@@ -291,8 +315,9 @@ class Caller(Outbox):
         self.calls.caller_left(self)
 
     def finish(self, frame):
-        self.put_text(frame)
-        self.close()
+        if not self.closed:
+            self.items.append((frame, 0))
+            self.close()
 
 
 class Phone(Outbox):
@@ -313,17 +338,24 @@ class Call:
         self.id = secrets.token_urlsafe(9)
         self.caller = caller
         self.ringing = []
-        # Phones that were woken and haven't declined, by push token.
+        # Connected after someone declined, and may be the same phone.
+        self.held = []
+        self.declined_by = []
+        # By push token: those that were woken, and of them those that may
+        # still ring.
+        self.sent_to = frozenset()
         self.woken = set()
         self.phone = None
         self.began = None
-        self.timers = []
+        self.ended = None
+        self.reason = None
+        self.timers = {}
 
-    def later(self, seconds, what, *args):
-        self.timers.append(asyncio.get_running_loop().call_later(max(0, seconds), what, *args))
+    def later(self, name, seconds, act, *args):
+        self.timers[name] = asyncio.get_running_loop().call_later(max(0, seconds), act, *args)
 
     def stop_timers(self):
-        for timer in self.timers:
+        for timer in self.timers.values():
             timer.cancel()
         self.timers.clear()
 
@@ -337,12 +369,12 @@ class Call:
 
 class Link:
     """One private address. After three calls in ten minutes that nobody
-    took it goes quiet, longer each time, so a link that got around can't
-    ring all night."""
+    took it goes quiet, longer each time, and after six in three hours for
+    three hours, so a link that got around can't ring all night."""
 
     def __init__(self, key):
         self.key = key
-        self.unanswered_at = collections.deque(maxlen=UNANSWERED_LIMIT)
+        self.unanswered_at = collections.deque(maxlen=MANY_UNANSWERED)
         self.times_quiet = 0
         self.quiet_until = None
 
@@ -354,11 +386,15 @@ class Link:
         return self.quiet_until is not None and now < self.quiet_until
 
     def unanswered(self, now):
+        def within(seconds):
+            return sum(now - at < seconds for at in self.unanswered_at)
+
         self.unanswered_at.append(now)
-        if len(self.unanswered_at) == UNANSWERED_LIMIT and now - self.unanswered_at[0] <= UNANSWERED_WITHIN:
+        if within(UNANSWERED_WITHIN) >= UNANSWERED_LIMIT:
             self.quiet_until = now + QUIET_SECONDS[min(self.times_quiet, len(QUIET_SECONDS) - 1)]
             self.times_quiet += 1
-            self.unanswered_at.clear()
+        if within(MANY_WITHIN) >= MANY_UNANSWERED:
+            self.quiet_until = now + MANY_QUIET_SECONDS
 
     def answered(self):
         self.unanswered_at.clear()
@@ -466,26 +502,28 @@ async def messages(ws):
 async def send_all(ws, outbox):
     try:
         async for item in outbox:
-            await ws.send(item if isinstance(item, bytes) else json.dumps(item))
-        if outbox.full:
-            ws.transport.abort()
-        else:
-            await ws.close()
+            if outbox.full:
+                ws.transport.abort()
+                return
+            await asyncio.wait_for(ws.send(item if isinstance(item, bytes) else json.dumps(item)), SEND_SECONDS)
+        await ws.close()
+    except asyncio.TimeoutError:
+        ws.transport.abort()
     except ConnectionClosed:
         pass
 
 
-async def let_go_if_stuck(ws):
+async def let_go_if_stuck(ws, outbox):
     """The library answers pings by itself, whether or not the answers are
     ever read."""
-    while ws.transport.get_write_buffer_size() <= MOST_TEXT_WAITING:
+    while ws.transport.get_write_buffer_size() <= MOST_TEXT_WAITING and not outbox.full:
         await asyncio.sleep(1)
     ws.transport.abort()
 
 
 @contextlib.asynccontextmanager
 async def carried(ws, outbox):
-    tasks = [asyncio.create_task(send_all(ws, outbox)), asyncio.create_task(let_go_if_stuck(ws))]
+    tasks = [asyncio.create_task(send_all(ws, outbox)), asyncio.create_task(let_go_if_stuck(ws, outbox))]
     try:
         yield
     except ConnectionClosed:
@@ -496,14 +534,16 @@ async def carried(ws, outbox):
 
 
 class Calls:
-    def __init__(self, folder, release="", clock=time.monotonic):
+    def __init__(self, folder, release="", clock=time.monotonic, note=lambda text: None):
+        """`note` shows the family a problem with calls, or with nothing in
+        it says that it is over."""
         if int(websockets.__version__.split(".")[0]) < 14:
             raise RuntimeError("the 'websockets' library is too old. Run setup again")
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), PAGE_FILE), encoding="utf-8") as f:
             self.page = f.read()
         for name in ("ozen", "asyncio", "websockets", "websockets.server"):
             logging.getLogger(name).addFilter(keep_keys_out)
-        self.folder, self.release, self.clock = folder, release, clock
+        self.folder, self.release, self.clock, self.note = folder, release, clock, note
         self.links = []
         self.use_links(read_links(self.links_path))
         self.devices = read_devices(self.devices_path)
@@ -511,7 +551,7 @@ class Calls:
         self.wake = None
         self.phones = []
         self.call = None
-        self.ended = collections.deque(maxlen=20)
+        self.over = collections.deque(maxlen=20)
         self.wrong_keys = SlowLane()
         self.pages_left = PAGES_AT_ONCE
         self.pages_counted = clock()
@@ -655,21 +695,24 @@ class Calls:
 
     def ring(self, caller):
         call = self.call = Call(caller)
-        call.later(RING_SECONDS, self.end, "no_answer")
+        call.later("ring", RING_SECONDS, self.end, "no_answer")
+        call.later("alive", ALIVE_SECONDS, self.say_alive, call)
         caller.put_text({"type": "ringing"})
         for phone in self.phones:
             self.ring_on(phone)
         if self.wake and self.devices:
-            call.woken = set(self.devices)
-            waking = asyncio.ensure_future(self.wake_phones(call))
-            call.timers.append(waking)
+            call.sent_to, call.woken = frozenset(self.devices), set(self.devices)
+            call.timers["wake"] = asyncio.ensure_future(self.wake_phones(call))
 
     async def wake_phones(self, call):
         try:
             await self.wake(call.id, call.caller.number, [{"push": token, "sandbox": sandbox}
                                                           for token, sandbox in self.devices.items()])
+            self.note("")
         except Exception as error:
             log.error("no phone could be woken for a call (%s)", type(error).__name__)
+            self.note("A call came in and Ozen could not wake the phone for it, so it may have been missed. Check this "
+                      "computer's internet connection, open Ozen on the phone once, and call again.")
             if self.call is call and call.phone is None:
                 call.woken.clear()
                 self.end_if_nobody_rings("line_lost")
@@ -681,17 +724,24 @@ class Calls:
     def stop_ringing_on(self, phone, reason):
         """The others ring on: a phone that is set not to ring at night turns
         every call away by itself, and must not do it for the whole family."""
-        if phone not in self.call.ringing:
+        call = self.call
+        if phone not in call.ringing + call.held:
             return
-        self.call.ringing.remove(phone)
-        phone.tell_over(self.call.frame("ended", reason=reason))
+        (call.ringing if phone in call.ringing else call.held).remove(phone)
+        phone.tell_over(call.frame("ended", reason=reason))
         if reason == "declined":
-            self.call.woken.discard(phone.device)
+            call.declined_by.append(phone)
+            call.woken.discard(phone.device)
         self.end_if_nobody_rings(reason)
 
     def end_if_nobody_rings(self, reason):
-        if not self.call.ringing and not self.call.woken:
+        if not self.call.ringing and not self.call.held and not self.call.woken:
             self.end(reason)
+
+    def ring_if_held(self, call, phone):
+        if self.call is call and phone in call.held:
+            call.held.remove(phone)
+            self.ring_on(phone)
 
     def talking(self, caller):
         return self.call is not None and self.call.caller is caller and self.call.phone is not None
@@ -772,15 +822,21 @@ class Calls:
             return
         link = self.links[0] if self.links else self.new_link()
         limit_frames(ws, 2 * MAX_FRAME)
+        ws.close_timeout = GOODBYE_WAIT
         keep_buffers_small(ws)
         phone = Phone(plain(hello.get("name"), MAX_NAME))
         phone.put_text({"type": "ready", "model": "", "version": 1, "server": self.release,
                         "calls": {"protocol": PROTOCOL, "path": link.path}})
-        for when, frame in self.ended:
-            if self.clock() - when < RECENTLY_ENDED_SECONDS:
-                phone.tell_over(frame)
-        if self.call and self.call.phone is None:
-            self.ring_on(phone)
+        for call in self.lately_over():
+            if call.phone is None and call.sent_to:
+                phone.tell_over(call.frame("ended", reason=call.reason))
+        call = self.call
+        if call and call.phone is None:
+            if any(each.device for each in call.declined_by):
+                call.held.append(phone)
+                asyncio.get_running_loop().call_later(WHO_IS_IT_SECONDS, self.ring_if_held, call, phone)
+            else:
+                self.ring_on(phone)
         self.phones.append(phone)
         log.info("line from %s: %s", peer, plain(hello.get("client"), 80) or "unknown app")
         try:
@@ -820,7 +876,7 @@ class Calls:
                 each.put_text({"type": "link", "path": path})
         elif kind == "device":
             self.keep_device(phone, frame)
-        elif kind == "answer" and (call is None or phone not in call.ringing or frame.get("id") != call.id):
+        elif kind == "answer" and (call is None or phone not in call.ringing + call.held or frame.get("id") != call.id):
             self.answered_too_late(phone, frame.get("id"))
         elif call is None or frame.get("id") != call.id:
             return
@@ -835,7 +891,7 @@ class Calls:
             elif kind == "say" and plain(frame.get("text"), MAX_TEXT):
                 call.caller.put_text({"type": "say", "text": plain(frame["text"], MAX_TEXT)})
             elif kind == "heard" and isinstance(frame.get("text"), str):
-                call.caller.put_text({"type": "heard", "text": plain(frame["text"][-MAX_TEXT:], MAX_TEXT)})
+                call.caller.put_newest({"type": "heard", "text": plain(frame["text"][-MAX_TEXT:], MAX_TEXT)})
             if call.caller.full:
                 self.end("caller_left")
 
@@ -846,10 +902,17 @@ class Calls:
         if not isinstance(call_id, str) or len(call_id) > 100 or call_id in phone.told_over \
                 or (call and call.phone is phone and call.id == call_id):
             return
-        reason = next((frame["reason"] for _, frame in self.ended if frame["id"] == call_id), "caller_left")
-        if call and call.id == call_id:
-            reason = "answered_elsewhere"
+        reason = "caller_left"
+        for each in [*self.over, *([call] if call else [])]:
+            if each.id == call_id:
+                reason = "answered_elsewhere" if self.taken_by_another(each, phone) else each.reason or "declined"
         phone.tell_over({"type": "call", "id": call_id, "state": "ended", "reason": reason})
+
+    def taken_by_another(self, call, phone):
+        return call.phone is not None and call.phone is not phone and (not phone.device or call.phone.device != phone.device)
+
+    def lately_over(self):
+        return [call for call in self.over if self.clock() - call.ended < RECENTLY_ENDED_SECONDS]
 
     def keep_device(self, phone, frame):
         """How to wake this phone when Ozen is closed on it. Null forgets it."""
@@ -865,11 +928,28 @@ class Calls:
             self.devices[token] = frame.get("sandbox") is True
             while len(self.devices) > MAX_PHONES:
                 del self.devices[next(iter(self.devices))]
-        if self.call and self.call.phone is None and phone not in self.call.ringing and token in self.call.woken:
-            self.call.woken.discard(token)
-            self.end_if_nobody_rings("declined")
+            self.recognize(phone)
         if self.devices != before:
             self.save_devices()
+
+    def recognize(self, phone):
+        """Now that the phone has said which one it is, it can hear what
+        became of a call it was woken for, and one it declined before its
+        connection dropped doesn't ring on it again."""
+        call, token = self.call, phone.device
+        for each in [*self.lately_over(), *([call] if call else [])]:
+            if token in each.sent_to and self.taken_by_another(each, phone) and each.id not in phone.told_over:
+                phone.tell_over(each.frame("ended", reason="answered_elsewhere"))
+        if call is None or call.phone is not None:
+            return
+        if phone in call.declined_by:
+            call.woken.discard(token)
+            self.end_if_nobody_rings("declined")
+        elif phone in call.held:
+            if token in [each.device for each in call.declined_by]:
+                self.stop_ringing_on(phone, "declined")
+            else:
+                self.ring_if_held(call, phone)
 
     def forget_device(self, token):
         if self.devices.pop(token, None) is None:
@@ -891,19 +971,31 @@ class Calls:
     def connect(self, phone):
         call = self.call
         call.stop_timers()
-        for other in call.ringing:
+        for other in call.ringing + call.held:
             if other is not phone:
                 other.tell_over(call.frame("ended", reason="answered_elsewhere"))
         call.ringing.clear()
+        call.held.clear()
         call.phone, call.began = phone, self.clock()
         phone.pace = Pace()
-        call.later(LONGEST_CALL_SECONDS - WARN_BEFORE_SECONDS, self.warn, call)
-        call.later(LONGEST_CALL_SECONDS, self.end, "hung_up")
+        call.later("warn", LONGEST_CALL_SECONDS - WARN_BEFORE_SECONDS, self.warn, call)
+        call.later("end", LONGEST_CALL_SECONDS, self.end, "hung_up")
+        call.later("alive", ALIVE_SECONDS, self.say_alive, call)
         if call.caller.link:
             call.caller.link.answered()
         phone.put_text(call.with_caller("connected"))
         call.caller.put_text({"type": "connected", "name": phone.name})
         log.info("call began")
+
+    def say_alive(self, call):
+        """A page or a phone that stops getting these knows that the line is
+        dead, which a person who can't hear would otherwise never learn. Only
+        during a call: an idle phone would have to wake up for each one."""
+        for phone in [call.phone] if call.phone else call.ringing:
+            phone.put_newest(ALIVE)
+        if call.caller.source == "link":
+            call.caller.put_newest(ALIVE)
+        call.later("alive", ALIVE_SECONDS, self.say_alive, call)
 
     def warn(self, call):
         call.phone.put_text(call.frame("ending", seconds=WARN_BEFORE_SECONDS))
@@ -914,15 +1006,14 @@ class Calls:
         isn't a call nobody took."""
         call, self.call = self.call, None
         call.stop_timers()
-        for phone in [call.phone] if call.phone else call.ringing:
+        call.ended, call.reason = self.clock(), reason
+        self.over.append(call)
+        for phone in [call.phone] if call.phone else call.ringing + call.held:
             phone.tell_over(call.frame("ended", reason=reason))
         if call.phone:
-            log.info("call ended after %d s", self.clock() - call.began)
-        else:
-            if self.wake and self.devices:
-                self.ended.append((self.clock(), call.frame("ended", reason=reason)))
-            if call.caller.link and reason != "line_lost" and not told:
-                call.caller.link.unanswered(self.clock())
+            log.info("call ended after %d s", call.ended - call.began)
+        elif call.caller.link and reason != "line_lost" and not told:
+            call.caller.link.unanswered(call.ended)
         # Whether someone pressed Decline or wasn't there is the person's own
         # business, not that of whoever has the link.
         if call.caller.source == "link" and reason == "declined":
