@@ -1907,12 +1907,20 @@ class Apart(unittest.TestCase):
         self.assertEqual(seen, [False, True])
 
     def test_setup_and_the_release_bring_the_files_along(self):
-        root = os.path.dirname(HERE)
-        for path in ("server/setup.sh", "server/setup-windows.ps1", ".github/workflows/release.yml", ".github/workflows/windows-setup.yml"):
-            with open(os.path.join(root, path), encoding="utf-8") as f:
-                line = next(line for line in f if "link_status.py" in line and "lan_tls.py" in line)
-            self.assertIn("calls.py", line, path)
-            self.assertIn("call-page.html", line, path)
+        root = Path(HERE).parent
+        needed = {p.name for p in Path(HERE).glob("*.py") if not p.name.startswith("test_")}
+        needed.add("call-page.html")
+        for path, marker in (
+            ("server/setup.sh", 'cp "$here/ozen_server.py"'),
+            ("server/setup-windows.ps1", "Copy-Item (Join-Path $here 'ozen_server.py')"),
+            (".github/workflows/release.yml", "zip -q ../ozen-home-server.zip "),
+            (".github/workflows/windows-setup.yml", "foreach ($f in 'run.cmd'"),
+        ):
+            with self.subTest(path=path):
+                lines = (root / path).read_text(encoding="utf-8").splitlines()
+                listed, = [line for line in lines if marker in line]
+                names = set(re.findall(r"[\w.-]+\.(?:py|html)\b", listed))
+                self.assertEqual(needed - names, set(), path)
 
 
 @unittest.skipUnless(shutil.which("node"), "needs node to run the page's own sound code")

@@ -1495,6 +1495,32 @@ class PhoneModelChooserTest {
     }
 
     @Test
+    fun `a replacement survives restart and removes the old file only after the switch is saved`() {
+        val old = PhoneModelCatalog.OZEN_HEBREW_FILE
+        val lighter = "ggml-base-q5_1.bin"
+        settings.change { it.hasCompletedOnboarding = true }
+        have(old)
+        network = NetworkConditions.cellular
+        chooser.replaceWith(lighter)
+        scope.runCurrent()
+        val (reopened, restarted) = afterRestart()
+        scope.runCurrent()
+        assertEquals(PhoneModelSwitch.WaitingForWiFi(lighter), restarted.switching.value)
+        assertTrue(fetched.isEmpty())
+        whenHashing = {
+            assertTrue(onPhone(old))
+            assertEquals(old, reopened.current.value.phoneModel.file)
+        }
+        network = NetworkConditions.wifi
+        restarted.resumeWaiting()
+        scope.runCurrent()
+        assertTrue(reopened.waitForWrites())
+        assertEquals(listOf(lighter), fetched)
+        assertEquals(lighter, saved().phoneModel.file)
+        assertFalse(onPhone(old))
+    }
+
+    @Test
     fun `a hand pick survives a restart and waits for a known unmetered connection before switching`() {
         waitForPickedModel()
         network = null
@@ -1518,6 +1544,7 @@ class PhoneModelChooserTest {
         assertEquals(listOf(file), fetched)
         assertEquals(file, reopened.current.value.handPickedModelFile)
         assertEquals(file, reopened.current.value.phoneModel.file)
+        assertTrue(onPhone(PhoneModelCatalog.OZEN_HEBREW_FILE))
         assertEquals(PhoneModelSwitch.Idle, restarted.switching.value)
         assertEquals(1, applied)
     }

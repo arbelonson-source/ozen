@@ -77,6 +77,8 @@ Do this once for the build. A family member installing Ozen doesn’t need a dev
 
 ## Private folder for the home computer helper
 
+Only the push service needs the extra Python package `h2`. To enable push, run `venv/bin/python -m pip install 'h2>=4.3,<5'` in the installed Ozen folder before starting the server. Skip this step for captions alone.
+
 On a Linux or Mac home computer, use the account that runs Ozen. Create `~/.ozen-calls` with permissions `700`. Save the downloaded file there as `push.p8` and create `push.json` alongside it. Set both files to `600`. Replace the three descriptions below with the values copied from Apple.
 
 ```json

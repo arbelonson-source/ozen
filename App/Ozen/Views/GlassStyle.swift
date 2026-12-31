@@ -13,8 +13,10 @@ enum OzenPalette {
 
     static let sheen = LinearGradient(colors: [teal, sky], startPoint: .topLeading, endPoint: .bottomTrailing)
 
+    // SwiftUI asks for these on its own drawing thread. Without @Sendable the
+    // closure belongs to the main thread, and that stopped the app.
     private static func color(_ light: UInt32, dark: UInt32? = nil) -> Color {
-        Color(uiColor: UIColor { traits in
+        Color(uiColor: UIColor { @Sendable traits in
             let rgb = traits.userInterfaceStyle == .dark ? (dark ?? light) : light
             return UIColor(
                 red: CGFloat((rgb >> 16) & 0xFF) / 255,

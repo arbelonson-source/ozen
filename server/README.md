@@ -75,7 +75,8 @@ through the firewall on home networks, and registers a task that starts
 the server when Windows starts, before anyone logs in, and restarts it if it
 stops (also when three passes in a row fail, as after a graphics-driver
 fault). Running setup again keeps the code but replaces `run.cmd`.
-[Save any custom options before updating](../docs/home-computer.md#keeping-it-updated).
+**Current source** keeps [custom options](../docs/home-computer.md#keeping-it-updated)
+in `C:\ozen\options.txt`. Edit that file and restart the server.
 If Windows only allowed the server to start at sign-in, subsequent
 installs keep that setting. The server log is `C:\ozen\server.log`.
 
@@ -133,7 +134,8 @@ to the phone's own model.
 ## Running it on Linux
 
 For home Wi-Fi on Windows, use the [Windows installer](#running-it-on-windows).
-Under WSL, the QR code may give the phone an internal address it can't reach.
+Under WSL, pairing skips the internal address because the phone may
+not reach it. A working Funnel or an explicit `--address` still works.
 
 On Linux, use the NVIDIA driver for graphics acceleration. Both Linux
 options need Python 3 with `venv` and `ensurepip`
@@ -157,7 +159,9 @@ model, starts the server in the background and waits up to five minutes
 for an answer. The setup log is `~/ozen-server/setup.log`.
 
 Setup replaces `run.sh`, and `--service` also replaces `ozen-server.service`.
-Keep service options in a [separate override](#starting-with-the-computer).
+**Current source** keeps server options in `~/ozen-server/options.txt`.
+For example, add `--final-model ivrit-ai/whisper-large-v3-ct2` on its
+own line and restart the server to use the second model on every start.
 To [update](../docs/home-computer.md#keeping-it-updated), get the newer
 source files and run setup again with the same options, including
 `--service` if you chose to start at boot.
@@ -266,7 +270,8 @@ at boot, replaces the background server started by the same installer
 and sets a five-second restart delay. If you started `run.sh` in a
 terminal, stop that copy first.
 
-To add the second model to the service on a card with 8 GB or more, run
+For settings that apply only to the service, use a separate override.
+For example, to add the second model on a card with 8 GB or more, run
 `systemctl --user edit ozen-server` and save this override. Adjust the
 path if you changed `OZEN_HOME`, then run
 `systemctl --user restart ozen-server`.
@@ -458,6 +463,8 @@ captions, name alerts and History can work on it.
 For ordinary calls, follow the [family setup guide](../docs/design/call-setup.md).
 On Linux, from the installed Ozen folder, run `venv/bin/python home_calls.py setup`
 with the server stopped. Start it again and run `venv/bin/python home_calls.py status`.
+Only the push service needs the extra Python package `h2`. To enable push, run `venv/bin/python -m pip install 'h2>=4.3,<5'` in the installed Ozen folder before starting the server. Skip this step for captions alone.
+
 The line and push each start only with their own settings in `~/.ozen-calls`.
 A missing line still allows links. Missing push means a phone must already be connected.
 The pairing page shows the last check. Paired phones on the calls connection

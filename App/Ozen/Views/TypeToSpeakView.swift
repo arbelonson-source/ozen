@@ -260,6 +260,14 @@ struct TypeToSpeakView: View {
             .focused($focus, equals: .draft)
             .submitLabel(.send)
             .onSubmit(speakTyped)
+            // A field that grows over several lines gets the Send key as a
+            // new line, and onSubmit never hears of it. The big-letters pad
+            // writes to the same draft, so only this field's own typing counts.
+            .onChange(of: viewModel.typeToSpeakDraft) { before, after in
+                guard focus == .draft, !showingBigText, Self.isReturn(from: before, to: after) else { return }
+                viewModel.typeToSpeakDraft = before
+                speakTyped()
+            }
             .textFieldStyle(.plain)
             .frame(minHeight: 44)
             .padding(.horizontal, 14)
@@ -273,6 +281,10 @@ struct TypeToSpeakView: View {
                 shape.strokeBorder(focused ? Color.accentColor : Color(.separator), lineWidth: focused ? 2 : 1)
                     .allowsHitTesting(false)
             }
+    }
+
+    private static func isReturn(from before: String, to after: String) -> Bool {
+        after.indices.contains { after[$0] == "\n" && after[..<$0] + after[after.index(after: $0)...] == before[...] }
     }
 
     // Never swap Play for Stop under a finger, or push Big Letters down
@@ -296,6 +308,7 @@ struct TypeToSpeakView: View {
                 bigTextButton(inline: false)
             }
         }
+        .labelStyle(ListActionLabel())
         .controlSize(.large)
         .buttonBorderShape(.roundedRectangle(radius: Self.actionRadius))
         .font(.headline)

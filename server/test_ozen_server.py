@@ -8,6 +8,7 @@ import logging.handlers
 import os
 import re
 import runpy
+import shlex
 import shutil
 import socket
 import subprocess
@@ -18,6 +19,7 @@ import time
 import types
 import unittest
 import weakref
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -39,6 +41,7 @@ sys.modules.setdefault("onnxruntime", types.ModuleType("onnxruntime"))
 
 import enhance as E
 import ozen_server as S
+import start_options
 
 
 class Model:
@@ -65,6 +68,80 @@ def setUpModule():
     patcher = mock.patch.object(S.link_status, "record_problem", keep_out_of_the_source_folder)
     patcher.start()
     unittest.addModuleCleanup(patcher.stop)
+
+
+class SetupOptions(unittest.TestCase):
+    def test_installer_defaults_do_not_override_a_later_install(self):
+        for name, line in [
+            ("run.cmd", r'"C:\ozen\python.exe" "C:\ozen\ozen_server.py" --final-model ivrit-ai/whisper-large-v3-ct2 '
+                        r'--log-file "C:\ozen\server.log" >> "C:\ozen\server.err" 2>&1'),
+            ("run.cmd", r'python ozen_server.py --final-model ivrit-ai/whisper-large-v3-ct2 >> server.log 2>&1'),
+            ("run.sh", 'exec venv/bin/python ozen_server.py --device cpu --compute-type int8 "$@"'),
+            ("run.sh", 'venv/bin/python ozen_server.py --device cpu --compute-type int8 "$@" || status=$?'),
+        ]:
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as folder:
+                launcher = Path(folder) / name
+                launcher.write_text(line)
+                start_options.migrate(launcher)
+                self.assertEqual((Path(folder) / "options.txt").read_text(), "")
+
+    def test_an_option_added_before_the_installer_default_is_kept_alone(self):
+        for line in [
+            r'"C:\ozen\python.exe" "C:\ozen\ozen_server.py" --host 127.0.0.1 --final-model ivrit-ai/whisper-large-v3-ct2 '
+            r'--log-file "C:\ozen\server.log" >> "C:\ozen\server.err" 2>&1',
+            r'python ozen_server.py --final-model ivrit-ai/whisper-large-v3-ct2 --host 127.0.0.1 >> server.log 2>&1',
+        ]:
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+                Path("run.cmd").write_text(line)
+                start_options.migrate(Path("run.cmd"))
+                options = S.parse_args(["@options.txt"])
+                self.assertEqual((options.host, options.final_model), ("127.0.0.1", S.parse_args([]).final_model))
+
+    def test_service_percent_is_literal_after_migration(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            unit = Path("ozen-server.service")
+            unit.write_text('ExecStart=run.sh --final-model "100%% ready"')
+            start_options.migrate(Path("run.sh"), unit)
+            self.assertEqual(S.parse_args(["@options.txt"]).final_model, "100% ready")
+
+    def test_options_keep_unquoted_backslashes(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            Path("options.txt").write_text(r"--final-model C:\models\large")
+            self.assertEqual(S.parse_args(["@options.txt"]).final_model, r"C:\models\large")
+
+    def test_migrated_values_round_trip(self):
+        for value in ["two words", "it's here", 'ends in "', "ends in \\", 'both\' " and \\']:
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+                launcher = Path("run.sh")
+                launcher.write_text('venv/bin/python ozen_server.py --final-model ' + shlex.quote(value) + ' "$@"')
+                start_options.migrate(launcher)
+                self.assertEqual(S.parse_args(["@options.txt"]).final_model, value)
+
+    def test_windows_update_keeps_options_on_both_sides_of_the_log_setting(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            launcher = home / "run.cmd"
+            launcher.write_text(
+                r'@echo off' + "\n" +
+                r'"C:\Ozen Home\venv\Scripts\python.exe" "C:\Ozen Home\ozen_server.py" '
+                r'--host 127.0.0.1 --log-file "C:\Ozen Home\server.log" '
+                r'--final-model "C:\my models\large" >> "C:\Ozen Home\server.err" 2>&1' + "\n"
+            )
+            command = [sys.executable, os.path.join(SERVER_DIR, "start_options.py"), str(launcher)]
+            subprocess.run(command, check=True)
+            with contextlib.chdir(home):
+                args = S.parse_args(["@options.txt"])
+                self.assertEqual(args.host, "127.0.0.1")
+                self.assertEqual(args.final_model, r"C:\my models\large")
+                self.assertEqual(args.log_file, "")
+                options = home / "options.txt"
+                options.write_text('--host 127.0.0.1\n--final-model "new choice"\n')
+                before = options.read_bytes()
+                subprocess.run(command, check=True)
+                self.assertEqual(options.read_bytes(), before)
+                args = S.parse_args(["--final-model", "default", "@options.txt"])
+                self.assertEqual(args.final_model, "new choice")
+                self.assertEqual(S.parse_args(["@options.txt", "--final-model", "once"]).final_model, "once")
 
 
 class Beam(unittest.TestCase):

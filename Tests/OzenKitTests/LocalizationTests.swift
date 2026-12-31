@@ -21,7 +21,7 @@ struct LocalizationTests {
         #expect(TimeUnitWord.minute(.one, in: .english) == "minute" && TimeUnitWord.minute(.other, in: .english) == "minutes")
     }
 
-    @Test("the phone's preferred languages resolve to the first one that's supported; Hebrew is the fallback")
+    @Test("the phone's preferred languages resolve to the first one that's supported; English when none is, Hebrew when there are none")
     func resolution() {
         #expect(AppLanguage.system.resolved(preferredLanguages: ["he-IL", "en-US"]) == .hebrew)
         #expect(AppLanguage.system.resolved(preferredLanguages: ["iw"]) == .hebrew)
@@ -38,8 +38,11 @@ struct LocalizationTests {
         #expect(AppLanguage.system.resolved(preferredLanguages: ["hi-IN", "en-US"]) == .hindi)
         // A preference nobody supports is skipped in favor of the next one...
         #expect(AppLanguage.system.resolved(preferredLanguages: ["da-DK", "de-DE"]) == .german)
-        // ...and falls back to Hebrew when none of them are supported at all.
-        #expect(AppLanguage.system.resolved(preferredLanguages: ["da-DK"]) == .hebrew)
+        // ...and English when the phone names languages and none is supported.
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["da-DK"]) == .english)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["it-IT"]) == .english)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["pl-PL", "ja-JP"]) == .english)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["it-IT", "he-IL"]) == .hebrew)
         #expect(AppLanguage.system.resolved(preferredLanguages: []) == .hebrew)
         #expect(AppLanguage.hebrew.resolved(preferredLanguages: ["en-US"]) == .hebrew)
         #expect(AppLanguage.english.resolved(preferredLanguages: ["he-IL"]) == .english)

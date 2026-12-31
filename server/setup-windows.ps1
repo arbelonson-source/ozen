@@ -327,7 +327,7 @@ if ($dryRun) {
     Write-Host 'The speech model is downloaded.'
 }
 Step 5 'setting up the server to start with Windows...'
-Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'enhance.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py'), (Join-Path $here 'calls.py'), (Join-Path $here 'home_calls.py'), (Join-Path $here 'call_push.py'), (Join-Path $here 'phone_line.py'), (Join-Path $here 'asterisk_guard.py'), (Join-Path $here 'line_check.py'), (Join-Path $here 'call-page.html'), (Join-Path $here 'download_models.py'), (Join-Path $here 'wait_ready.py'), (Join-Path $here 'setup-windows.ps1') $Dir -Force
+Copy-Item (Join-Path $here 'ozen_server.py'), (Join-Path $here 'enhance.py'), (Join-Path $here 'try_server.py'), (Join-Path $here 'pairing.py'), (Join-Path $here 'lan_tls.py'), (Join-Path $here 'link_status.py'), (Join-Path $here 'calls.py'), (Join-Path $here 'home_calls.py'), (Join-Path $here 'call_push.py'), (Join-Path $here 'phone_line.py'), (Join-Path $here 'asterisk_guard.py'), (Join-Path $here 'line_check.py'), (Join-Path $here 'call-page.html'), (Join-Path $here 'download_models.py'), (Join-Path $here 'wait_ready.py'), (Join-Path $here 'start_options.py'), (Join-Path $here 'setup-windows.ps1') $Dir -Force
 $license = Join-Path $here 'LICENSE'
 $source = Split-Path -Parent $here
 if (-not (Test-Path -LiteralPath $license) -and (Split-Path -Leaf $here) -eq 'server' -and
@@ -350,6 +350,8 @@ if (-not (Test-Path $codeFile)) {
 
 $site = Join-Path $Dir 'venv\Lib\site-packages\nvidia'
 $options = if ($accurate) { ' --final-model ivrit-ai/whisper-large-v3-ct2' } else { '' }
+& $venvPython (Join-Path $here 'start_options.py') (Join-Path $Dir 'run.cmd')
+if ($LASTEXITCODE -ne 0) { throw 'Could not save the server options from run.cmd.' }
 $run = @(
     '@echo off'
     "cd /d `"$Dir`""
@@ -358,7 +360,7 @@ $run = @(
     "set /p OZEN_TOKEN=<`"$codeFile`""
     ':start'
     "for %%F in (`"$Dir\server.err`") do if %%~zF GTR 5000000 move /y `"$Dir\server.err`" `"$Dir\server.err.1`" >nul"
-    "`"$venvPython`" `"$Dir\ozen_server.py`"$options --log-file `"$Dir\server.log`" >> `"$Dir\server.err`" 2>&1"
+    "`"$venvPython`" `"$Dir\ozen_server.py`"$options @options.txt --log-file `"$Dir\server.log`" >> `"$Dir\server.err`" 2>&1"
     'ping -n 6 127.0.0.1 >nul'
     'goto start'
 ) -join "`r`n"
