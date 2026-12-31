@@ -3031,7 +3031,7 @@ public final class LiveCaptionViewModel {
 
     /// Asks the room to say that again, aloud, straight from a caption line.
     public func askToRepeat() {
-        guard !calls.send(Self.repeatRequest) else { return }
+        if let call = calls.currentCall, calls.send(Self.repeatRequest, to: call.id) { return }
         repeatNotHeard = speak(Self.repeatRequest) ? outputVolume().flatMap { SpeakingVolume.notice(outputVolume: $0) } : nil
     }
 
@@ -3912,7 +3912,7 @@ public final class LiveCaptionViewModel {
     public func reply(_ text: String, to destination: ReplyDestination) -> Bool {
         switch destination {
         case .aloud: !calls.repliesWait && speak(text)
-        case .caller(let call): calls.currentCall?.id == call && calls.send(text)
+        case .caller(let call): calls.send(text, to: call)
         }
     }
 
