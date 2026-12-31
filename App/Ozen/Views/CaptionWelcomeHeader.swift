@@ -247,7 +247,7 @@ private struct CaptionEarMark: View {
     let ink: Color
 
     var body: some View {
-        Canvas { context, size in
+        Canvas { @Sendable [solid, ink] context, size in
             context.scaleBy(x: size.width, y: size.height)
             var ear = Path()
             ear.move(to: CGPoint(x: 0.343, y: 0.458))
