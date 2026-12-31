@@ -27,7 +27,6 @@ public enum CallText {
     public static var noName: String { tr("לא הוקלד שם", "No name was typed") }
     public static var answer: String { tr("לענות", "Answer") }
     public static var decline: String { tr("לדחות", "Decline") }
-    public static var answerHint: String { tr("ישמעו אתכם אחרי שהשיחה תתחבר", "The caller hears you once the call connects") }
     public static var openToAnswer: String { tr("כדי לענות, פתחו את אוזן.", "Open Ozen to answer.") }
     public static var missed: String { tr("שיחה שלא נענתה", "Missed call") }
     public static func callWithTyped(_ text: String) -> String { tr("שיחה עם ״%1״", "Call with “%1”", args: ["\(text)"]) }
@@ -107,4 +106,6 @@ public enum CallText {
     public static var ownNumberNotReady: String { tr("הטלפון הזה עוד לא מוכן לצלצל בשיחות רגילות, ולכן עוד מוקדם להפנות אליו שיחות. כשהוא יהיה מוכן, ההוראות יופיעו כאן.", "This phone isn’t ready to ring for ordinary calls yet, so it’s too early to forward calls to it. The steps will appear here once it is.") }
     public static var newLinkUnconfirmed: String { tr("עוד אין אישור שהקישור הוחלף. בדקו שהמחשב בבית פועל.", "There’s no confirmation yet that the link was changed. Check that the home computer is on.") }
     public static var sayNoteLineMuted: String { tr("המיקרופון כבוי. הטלפון אומר את זה בקול, אבל מי שמתקשר לא שומע.", "The microphone is off. The phone says it out loud, but the caller doesn’t hear it.") }
+    public static var answerHint: String { tr("עונה לשיחה. הדברים של מי שמתקשר יופיעו כאן.", "Answers the call. The caller’s words appear here.") }
+    public static var callerUnheard: String { tr("לא שומעים אתכם כרגע.", "The caller can’t hear you right now.") }
 }

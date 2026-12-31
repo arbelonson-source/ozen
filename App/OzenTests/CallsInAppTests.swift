@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 import UserNotifications
 @testable import Ozen
 @testable import OzenKit
@@ -12,6 +13,7 @@ struct CallsInAppTests {
     private struct App {
         let line = FakeCallLine(state: .off)
         let engine = FakeEngine()
+        let microphone = FakeAudioCapturer()
         let synthesizer = FakeSynthesizer()
         let store: SettingsStore
         let history: TranscriptHistoryStore
@@ -27,7 +29,7 @@ struct CallsInAppTests {
             settings.calls = calls
             try store.save(settings)
             history = TranscriptHistoryStore(directoryURL: folder.appendingPathComponent("history", isDirectory: true))
-            let audio = CallAudioSwitch(FakeAudioCapturer()), engine = engine, line = line
+            let audio = CallAudioSwitch(microphone), engine = engine, line = line
             pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder())
             model = LiveCaptionViewModel(
                 settingsStore: store, pipeline: pipeline, historyStore: history, synthesizer: synthesizer,
@@ -238,14 +240,135 @@ struct CallsInAppTests {
         #expect(!app.model.callHearsMicrophone)
         app.model.display.theme = .dark
         let simple = try DrawnScreen(SimpleCallHost(viewModel: app.model), size: CGSize(width: 375, height: 667), text: .accessibilityExtraExtraExtraLarge)
-        #expect(await simple.waitFor { $0.parts.contains { $0.label.contains(CallText.roomUnheard) } }, "\(simple.parts)")
-        #expect(!simple.parts.contains { $0.label.contains(CallText.nobodySpeaks) })
+        #expect(await simple.waitFor { $0.parts.contains { $0.label.contains(CallText.callerUnheard) } }, "\(simple.parts)")
+        #expect(!simple.parts.contains { $0.label.contains(CallText.nobodySpeaks) || $0.label.contains(CallText.roomUnheard) }, "one line, the one that matters to the person")
         simple.close()
+        let overAnother = try DrawnScreen(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), size: CGSize(width: 402, height: 874))
+        #expect(await overAnother.waitFor { $0.parts.contains { $0.label.contains(CallText.callerUnheard) } }, "the small bar too: \(overAnother.parts)")
+        overAnother.close()
         let full = try DrawnScreen(LiveCaptionView(viewModel: app.model), size: CGSize(width: 402, height: 874))
-        #expect(await full.waitFor { $0.parts.contains { $0.label.contains(CallText.roomUnheardAlerts) } }, "\(full.parts)")
+        #expect(await full.waitFor { $0.parts.contains { $0.label.contains(CallText.roomUnheardAlerts) && $0.label.contains(CallText.callerUnheard) } }, "both: \(full.parts)")
         full.close()
         app.line.end(.callerLeft)
         #expect(!app.model.callRoomIsUnheard)
+    }
+
+    @Test("a microphone that the caller doesn't hear, for whatever reason, is said on the simple screen, and gone when it works again")
+    func callerUnheard() async throws {
+        let app = try App()
+        await app.model.start()
+        app.model.callSettings.usesSimpleScreen = true
+        app.line.ring(from: "0501234567", source: .line, id: "a")
+        try #require(await app.answer())
+        await app.say("hello", at: 1)
+        let screen = try DrawnScreen(SimpleCallHost(viewModel: app.model), size: CGSize(width: 375, height: 667))
+        defer { screen.close() }
+        /// The room, as the microphone hears it for some seconds.
+        func room(for seconds: Double) async throws {
+            for _ in 0..<Int(seconds * 10) {
+                app.microphone.push((0..<1_600).map { sin(Float($0) / 8) * 0.2 })
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        try await room(for: 3)
+        #expect(!screen.parts.contains { $0.label.contains(CallText.callerUnheard) }, "\(screen.parts)")
+        app.line.isMuted = true
+        #expect(await eventually(within: .seconds(5)) { screen.parts.contains { $0.label.contains(CallText.callerUnheard) } }, "\(screen.parts)")
+        app.line.isMuted = false
+        try await room(for: 0.5)
+        #expect(await eventually(within: .seconds(2)) { !screen.parts.contains { $0.label.contains(CallText.callerUnheard) } }, "\(screen.parts)")
+    }
+
+    @Test("a minute before a call's limit both screens say so")
+    func lastMinute() async throws {
+        let app = try App()
+        await app.model.start()
+        app.model.callSettings.usesSimpleScreen = true
+        app.line.ring(name: "Dana", id: "a")
+        try #require(await app.answer())
+        await app.say("hello", at: 1)
+        let simple = try DrawnScreen(SimpleCallHost(viewModel: app.model), size: CGSize(width: 375, height: 667), text: .accessibilityExtraExtraExtraLarge)
+        defer { simple.close() }
+        #expect(await simple.waitFor { $0.part("simpleCallHangUp") != nil })
+        #expect(!simple.parts.contains { $0.label.contains(CallText.endsSoon) })
+        app.line.endSoon()
+        #expect(await simple.waitFor { $0.parts.contains { $0.label.contains(CallText.endsSoon) } }, "\(simple.parts)")
+        let other = try App()
+        await other.model.start()
+        other.line.ring(name: "Dana", id: "b")
+        try #require(await other.answer())
+        let full = try DrawnScreen(LiveCaptionView(viewModel: other.model), size: CGSize(width: 402, height: 874))
+        defer { full.close() }
+        #expect(await full.waitFor { $0.part("callHangUp") != nil })
+        #expect(!full.parts.contains { $0.label.contains(CallText.endsSoon) })
+        other.line.endSoon()
+        #expect(await full.waitFor { $0.parts.contains { $0.label.contains(CallText.endsSoon) } }, "\(full.parts)")
+    }
+
+    @Test("the button for giving the last reply again gives it only where it went: pressed during the call, as it ends and after it")
+    func replayPressed() async throws {
+        let app = try App()
+        await app.model.start()
+        app.line.ring(name: "Dana", id: "a")
+        try #require(await app.answer())
+        app.model.typeToSpeakDraft = "on my way"
+        let screen = try DrawnScreen(TypeToSpeakView(viewModel: app.model), size: CGSize(width: 402, height: 874))
+        defer { screen.close() }
+        #expect(await screen.waitFor { $0.parts.contains { $0.label == CallText.send } }, "\(screen.parts)")
+        #expect(screen.press(CallText.send))
+        #expect(await eventually { app.line.said == ["on my way"] })
+        let again = CallText.sendAgain("on my way")
+        #expect(await screen.waitFor { $0.parts.contains { $0.label == again } }, "\(screen.parts)")
+        #expect(screen.press(again))
+        #expect(await eventually { app.line.said == ["on my way", "on my way"] })
+        app.line.end(.callerLeft)
+        _ = screen.press(again)
+        let aloud = tr("השמעה חוזרת: %1", "Play again: %1", args: ["on my way"])
+        for _ in 0..<30 {
+            _ = screen.press(again)
+            _ = screen.press(aloud)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(app.line.said.count == 2)
+        #expect(app.synthesizer.requests.isEmpty, "what was for the caller is never said in the room")
+    }
+
+    @Test("big letters somebody closed by hand don't come back after a call; those the call closed do")
+    func privateLetters() async throws {
+        let app = try App()
+        await app.model.start()
+        let screen = try DrawnScreen(LiveCaptionView(viewModel: app.model), size: CGSize(width: 402, height: 874))
+        defer { screen.close() }
+        func openPad() async throws -> UITextView {
+            app.model.isShowingBigText = true
+            try #require(await eventually(within: .seconds(4)) { screen.covered != nil && screen.textViews.first?.isFirstResponder == true })
+            return try #require(screen.textViews.first)
+        }
+        func call(_ id: String) async throws {
+            app.line.ring(name: "Dana", id: id)
+            try #require(await app.answer())
+            try #require(await eventually(within: .seconds(3)) { screen.covered == nil })
+            app.line.end(.callerLeft)
+            app.model.calls.closeEnded()
+            try await Task.sleep(for: .milliseconds(900))
+        }
+        try await openPad().insertText("private")
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(screen.press(tr("סגירה", "Close")))
+        try #require(await eventually(within: .seconds(3)) { screen.covered == nil })
+        try await call("a")
+        #expect(try await openPad().text == "", "closed by hand: it isn't for whoever writes next")
+
+        screen.textViews.first?.insertText("half a sen")
+        try await Task.sleep(for: .milliseconds(200))
+        try await call("b")
+        #expect(try await openPad().text == "half a sen", "closed by the call")
+    }
+
+    @Test("the hint on Answer doesn't promise that the caller will hear")
+    func answerHint() {
+        Localization.$override.withValue(.english) { #expect(!CallText.answerHint.contains("hear")) }
+        Localization.$override.withValue(.hebrew) { #expect(!CallText.answerHint.contains("ישמעו")) }
     }
 
     @Test("clearing the captions during a call leaves the call its name in History and its words on the screen")

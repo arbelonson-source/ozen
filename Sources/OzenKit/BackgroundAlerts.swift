@@ -13,6 +13,10 @@ public struct AlertNotificationContent: Sendable, Equatable {
     /// Shown or updated without a sound, banner or lit screen: the notice is
     /// already there and only its words change.
     public var isQuiet = false
+    /// The words of a call that was answered: shown over whatever is on the
+    /// screen at every change, also a quiet one. The person is waiting for
+    /// them, and in the list nobody would see them.
+    public var comesUp = false
 
     /// Every group of notices. Each is registered as a category that keeps
     /// its title on a locked phone hiding previews: without one, a smoke

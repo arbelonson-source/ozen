@@ -37,6 +37,8 @@ public final class CallsModel {
         var withdrawNotification: @MainActor (String) -> Void = { _ in }
         /// Nobody has spoken for a while, since the given time.
         var isSilent: @MainActor (TimeInterval) -> Bool = { _ in false }
+        /// What the microphone hears goes out to the caller.
+        var callerHears: @MainActor () -> Bool = { true }
         var now: @MainActor () -> TimeInterval = { Date().timeIntervalSince1970 }
         var sleep: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
         var note: @MainActor (String) -> Void = { _ in }
@@ -48,6 +50,8 @@ public final class CallsModel {
     static let lateLinkSeconds: TimeInterval = 600
     static let silentAfter: TimeInterval = 5
     static let silenceCheckSeconds: TimeInterval = 0.5
+    /// A microphone needs a moment to start, and that is no fault.
+    static let unheardAfter: TimeInterval = 2
 
     public let line: any CallLine
     public private(set) var ended: Ended?
@@ -62,6 +66,8 @@ public final class CallsModel {
     /// Connected, and no speech for five seconds: a caller who says nothing,
     /// or a line without sound. The line alone knows only the second.
     public private(set) var nobodySpeaks = false
+    /// The microphone hasn't reached the caller for two seconds.
+    public private(set) var callerUnheard = false
     /// Set when a call starts, so turning the switch during one changes the
     /// next call and not the screen being read.
     private var usesSimpleScreen = false
@@ -89,6 +95,7 @@ public final class CallsModel {
     @ObservationIgnored private var previous = CallPhase.idle
     @ObservationIgnored private var isAppActive = true
     @ObservationIgnored private var askedToHangUp = false
+    @ObservationIgnored private var unheardSince: TimeInterval?
     @ObservationIgnored private var ringing: Task<Void, Never>?
     @ObservationIgnored private var hiding: Task<Void, Never>?
     @ObservationIgnored private var listeningForSilence: Task<Void, Never>?
@@ -128,6 +135,19 @@ public final class CallsModel {
     }
 
     public var isConnected: Bool { line.phase.isConnected }
+
+    /// The caller's voice on the phone's own loudspeaker, and not only in
+    /// the ear. For its button; nil shows none.
+    public struct Loudspeaker {
+        public let isOn: Bool
+        public let set: @MainActor (Bool) -> Void
+    }
+
+    /// Only for a call by link: an ordinary one has the iPhone's own button.
+    public var loudspeaker: Loudspeaker? {
+        guard isConnected, currentCall?.source == .link, voice != nil else { return nil }
+        return Loudspeaker(isOn: isAloud) { [weak self] in self?.setAloud($0) }
+    }
 
     /// Only who is calling, the words and one button; also for the few
     /// seconds that say the call is over.
@@ -175,6 +195,14 @@ public final class CallsModel {
 
     public static func fits(_ text: String) -> Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count <= CallPresentation.typedLimit
+    }
+
+    /// After a restart the saved settings can be read only once the phone was
+    /// unlocked. A call answered before that takes up the person's own
+    /// choice of screen then.
+    func settingsWereRead() {
+        guard currentCall != nil || ended?.wasAnswered == true else { return }
+        usesSimpleScreen = around.settings().usesSimpleScreen
     }
 
     public func closeEnded() {
@@ -250,6 +278,10 @@ public final class CallsModel {
         guard let since = connectedSince else { return false }
         let silent = line.isQuiet || around.isSilent(since)
         if nobodySpeaks != silent { nobodySpeaks = silent }
+        let now = around.now()
+        unheardSince = around.callerHears() ? nil : unheardSince ?? now
+        let unheard = unheardSince.map { now - $0 >= Self.unheardAfter } ?? false
+        if callerUnheard != unheard { callerUnheard = unheard }
         return true
     }
 
@@ -258,6 +290,8 @@ public final class CallsModel {
         if !phase.isConnected {
             listeningForSilence?.cancel()
             nobodySpeaks = false
+            callerUnheard = false
+            unheardSince = nil
         }
         switch phase {
         case .idle:

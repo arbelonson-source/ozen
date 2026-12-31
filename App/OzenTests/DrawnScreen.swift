@@ -4,6 +4,15 @@ import UIKit
 @testable import Ozen
 @testable import OzenKit
 
+/// A phone that plays the caller's voice at the ear, or aloud.
+@MainActor
+final class EarOrLoud: CallVoiceHardware {
+    let hasEarpiece = true
+    private(set) var voiceOutputs: [SpeakingOutput.Kind] = [.earpiece]
+    func playVoice(from queue: CallVoiceQueue?, cancellingEcho: Bool) {}
+    func useLoudspeaker(_ on: Bool) { voiceOutputs = [on ? .phoneSpeaker : .earpiece] }
+}
+
 @MainActor
 final class DrawnScreen {
     struct Part: CustomStringConvertible {
@@ -33,6 +42,49 @@ final class DrawnScreen {
         host.additionalSafeAreaInsets = UIEdgeInsets(
             top: safe.top - given.top, left: safe.left - given.left, bottom: safe.bottom - given.bottom, right: safe.right - given.right
         )
+    }
+
+    /// As turning the phone does it.
+    func turn(to size: CGSize, safe: UIEdgeInsets) {
+        window.frame = CGRect(origin: .zero, size: size)
+        host.traitOverrides.verticalSizeClass = size.height < 500 ? .compact : .regular
+        host.additionalSafeAreaInsets = .zero
+        window.layoutIfNeeded()
+        let given = window.safeAreaInsets
+        host.additionalSafeAreaInsets = UIEdgeInsets(
+            top: safe.top - given.top, left: safe.left - given.left, bottom: safe.bottom - given.bottom, right: safe.right - given.right
+        )
+    }
+
+    /// Presses a button the way VoiceOver does, by its identifier or label.
+    func press(_ name: String) -> Bool {
+        Self.elements(in: window).first { Self.identifier(of: $0) == name || $0.accessibilityLabel == name }?.accessibilityActivate() ?? false
+    }
+
+    var textViews: [UITextView] {
+        func all(in view: UIView) -> [UITextView] { ((view as? UITextView).map { [$0] } ?? []) + view.subviews.flatMap(all) }
+        return all(in: window)
+    }
+
+    /// The colors that stand out from the background, brightest first and
+    /// without the soft edges of letters.
+    struct Ink {
+        let isThere: Bool
+        let strongest: Int
+    }
+
+    /// What is drawn in a part of the screen, on a dark background.
+    func ink(in rect: CGRect) -> Ink {
+        let size = window.bounds.size, format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+        let area = rect.intersection(window.bounds).integral
+        guard area.width >= 1, area.height >= 1, let cut = image.cgImage?.cropping(to: area) else { return Ink(isThere: false, strongest: 0) }
+        var gray = [UInt8](repeating: 0, count: cut.width * cut.height)
+        let context = CGContext(data: &gray, width: cut.width, height: cut.height, bitsPerComponent: 8, bytesPerRow: cut.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        context?.draw(cut, in: CGRect(x: 0, y: 0, width: cut.width, height: cut.height))
+        let strongest = Int(gray.max() ?? 0)
+        return Ink(isThere: strongest > 60, strongest: strongest)
     }
 
     func close() {

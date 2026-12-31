@@ -591,6 +591,7 @@ public final class LiveCaptionViewModel {
                 return pipeline.nobodySpoke(for: CallsModel.silentAfter, since: $0)
                     && Date().timeIntervalSince1970 - lastWord >= CallsModel.silentAfter
             },
+            callerHears: { owner.viewModel?.callHearsMicrophone ?? true },
             note: { owner.viewModel?.note($0) }
         ))
         owner.viewModel = self
@@ -3922,6 +3923,9 @@ public final class LiveCaptionViewModel {
     /// go on, but an alarm in the room would not be noticed.
     public var callRoomIsUnheard: Bool { calls.isConnected && callCaptions?.roomIsSilent == true }
 
+    /// Not at once: a microphone that is only starting is no fault.
+    public var callerCannotHear: Bool { calls.isConnected && !callHearsMicrophone && (calls.callerUnheard || callRoomIsUnheard) }
+
     /// What the caller said in this call, for the simple screen: nothing the
     /// room said before it, and nobody marked not to be captioned.
     public var callLines: [TranscriptSegment] {
@@ -3980,7 +3984,6 @@ public final class LiveCaptionViewModel {
         let phoneRinging = make(calls.line, .init(
             takesCalls: { [weak self] in self?.mayTakeCalls ?? false },
             callerText: { CallPresentation.who($0) },
-            lockScreenCaptionsShow: { [weak self] in self?.lockScreenCaptionsShowing ?? false },
             newestWords: { [weak self] in self?.newestCallWords },
             // A push that started Ozen brought no screen, and only a screen
             // says when it goes away. Taken for being on one, an alarm heard
@@ -3991,7 +3994,7 @@ public final class LiveCaptionViewModel {
             },
             isInFront: { [weak self] in self?.isAppActive ?? false },
             computer: { [weak self] in self?.settingsStore.isUnreadable == false ? await self?.callComputer() : nil },
-            post: { [weak self] in self?.postNotification?($0) },
+            post: { [weak self] in self?.postAwayAlert($0) },
             withdraw: { [weak self] in self?.withdrawNotification?($0) }
         ))
         self.phoneRinging = phoneRinging
@@ -4028,14 +4031,13 @@ public final class LiveCaptionViewModel {
         if held != settings { takeUp(held) }
         refreshSavingTrouble()
         callsChanged()
+        calls.settingsWereRead()
     }
 
     /// What fits a notice, for a phone that stayed locked. Nil when the
     /// person keeps captions off the lock screen.
     private var newestCallWords: String? {
-        guard settings.display.lockScreenCaptions else { return nil }
-        let lines = LockScreenCaptions.lines(from: callLines, languageCode: settings.languageCode) { _ in nil }
-        return lines.isEmpty ? nil : lines.map(\.text).joined(separator: "\n")
+        settings.display.lockScreenCaptions ? CallWordsOutside.sentence(in: callLines) : nil
     }
 
     private func callComputer() async -> CallComputer? {

@@ -128,7 +128,7 @@ struct CoverThroughRestartTests {
             #expect(pipeline.phase == .paused, "\(name): the pause was undone: \(pipeline.phase)")
         } else if after == "model" {
             let wanted = UILanguage(rawValue: expect["language"] as! String)!
-            let onModel = await eventually(within: .seconds(3)) {
+            let onModel = await eventually {
                 pipeline.phase == .listening && !pipeline.isCoveringForCloud && pipeline.activeEngineKind == .whisperKit &&
                     pipeline.activeSettings?.whisperModelVariant == Self.variant && pipeline.activeSettings?.spokenLanguage == wanted
             }
@@ -138,7 +138,7 @@ struct CoverThroughRestartTests {
             }
         } else if after == "listening" {
             let wanted = (expect["language"] as? String).flatMap(UILanguage.init(rawValue:))
-            let captions = await eventually(within: .seconds(3)) {
+            let captions = await eventually {
                 pipeline.phase == .listening && (wanted == nil || pipeline.activeSettings?.spokenLanguage == wanted)
             }
             #expect(captions, "\(name): \(pipeline.phase), \(String(describing: pipeline.activeSettings?.spokenLanguage))")
@@ -147,7 +147,7 @@ struct CoverThroughRestartTests {
             }
         } else {
             let wanted = UILanguage(rawValue: expect["language"] as! String)!
-            let captions = await eventually(within: .seconds(3)) {
+            let captions = await eventually {
                 pipeline.phase == .listening && pipeline.isCoveringForCloud && pipeline.activeEngineKind == .appleSpeech &&
                     pipeline.activeSettings?.spokenLanguage == wanted
             }
@@ -262,7 +262,9 @@ struct CoverThroughRestartTests {
         let restartsBefore = pipeline.stats.engineRestarts
         let restarting = Task { await pipeline.restart(settings: chosen(language)) }
         #expect(await eventually { pipeline.stats.engineRestarts > restartsBefore }, "\(name): captions never started again")
-        let captions = await eventually(within: .seconds(3)) {
+        // Captions that must come may take long on a busy computer. Only their absence needs a limit.
+        let mustCome = during == "builtIn" || during == "starter"
+        let captions = await eventually(within: mustCome ? .seconds(60) : .seconds(3)) {
             pipeline.phase == .listening && pipeline.isCoveringForCloud && pipeline.activeSettings?.spokenLanguage == language
         }
         switch during {

@@ -36,6 +36,7 @@ class CallLineSharedCasesTest {
         is CallMessage.Ending -> "ending ${message.id}"
         is CallMessage.Ended -> "ended ${message.id} ${message.reason.rawValue}"
         CallMessage.Alive -> "alive"
+        is CallMessage.Reach -> "reach line=${message.reach.line} push=${message.reach.push}"
     }
 
     private fun said(phase: CallPhase): String = when (phase) {

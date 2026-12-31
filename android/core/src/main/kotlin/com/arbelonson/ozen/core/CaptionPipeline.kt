@@ -1790,36 +1790,56 @@ class CaptionPipeline(
         data class PhoneCall(val began: Boolean) : CallEvent
     }
 
-    private data class CallNow(val label: String, val earlier: Set<UUID>)
+    /**
+     * [call] is of their lines (see [TranscriptSegment.call]). [label]
+     * stands over them; "" when they gave no name. [voice] is
+     * the `speakerClusterID` of a named caller's lines, below every voice
+     * heard here. Their name and its color are there from a line's first
+     * moment, instead of once the voice analysis knows it, and no line of
+     * someone in the room shares them.
+     */
+    private data class Caller(val call: Int, val label: String, val voice: Int?)
 
-    // Lines of calls that are over, with what stands over them or "" when
-    // their caller gave no name.
-    private var callLines: Map<UUID, String> = emptyMap()
+    private data class CallNow(val caller: Caller, val earlier: Set<UUID>)
+
+    // Lines of calls that are over.
+    private var callLines: Map<UUID, Caller> = emptyMap()
 
     // The call going on: every line that wasn't there before it is its own.
     private var callNow: CallNow? = null
+    private var callsSoFar = 0
 
     internal fun callBegan(label: String) {
         callIsOver()
         val earlier = segments.mapTo(HashSet()) { it.id }
         callLines = callLines.filterKeys { it in earlier }
-        callNow = CallNow(label, earlier)
+        val lowest = segments.mapNotNull { it.speakerClusterID }.minOrNull() ?: 0
+        callsSoFar += 1
+        callNow = CallNow(Caller(callsSoFar, label, if (label.isEmpty()) null else minOf(lowest, 0) - 1), earlier)
     }
 
     /** After the call's last line. Its sound is forgotten however it ended. */
     internal fun callIsOver() {
         val call = callNow ?: return
-        callLines = callLines + segments.filter { it.id !in call.earlier }.associate { it.id to call.label }
+        callLines = callLines + segments.filter { it.id !in call.earlier }.associate { it.id to call.caller }
         callNow = null
         if (recentAudioIsOfCall) recentAudio.clear()
         recentAudioIsOfCall = false
     }
 
-    private fun caller(id: UUID, lines: Map<UUID, String>, call: CallNow?): String? =
-        lines[id] ?: call?.takeIf { id !in it.earlier }?.label
+    private fun caller(id: UUID, lines: Map<UUID, Caller>, call: CallNow?): Caller? =
+        lines[id] ?: call?.takeIf { id !in it.earlier }?.caller
+
+    private fun caller(line: UUID): Caller? = caller(line, callLines, callNow)
 
     /** Said in a call, by the caller: it stays out of whatever is sent or kept beside the conversation itself. */
     fun isOfCall(segment: TranscriptSegment): Boolean = caller(segment.id, callLines, callNow) != null
+
+    /** Those among the last [count] lines that were said in the call going on. Nothing of an earlier caller. */
+    internal fun newestLinesOfThisCall(count: Int): List<TranscriptSegment> {
+        val call = callNow ?: return emptyList()
+        return segments.takeLast(count).filter { it.id !in call.earlier }
+    }
 
     val segmentsOutsideCalls: List<TranscriptSegment> get() = segments.filterNot(::isOfCall)
 
@@ -3035,14 +3055,14 @@ class CaptionPipeline(
     fun displayName(forSegment: TranscriptSegment): String =
         // What the caller typed is all that is known of them: the voices
         // saved on this phone don't name a caller.
-        caller(forSegment.id, callLines, callNow).orEmpty().ifEmpty { clusterer.displayName(forSegment.speakerClusterID) }
+        caller(forSegment.id, callLines, callNow)?.label.orEmpty().ifEmpty { clusterer.displayName(forSegment.speakerClusterID) }
 
     /** [displayName] as the voices are named now, for a save made on another thread (see [EmbeddingClusterer.displayNames]). */
     fun speakerNames(): (TranscriptSegment) -> String {
         val names = clusterer.displayNames()
         val lines = callLines
         val call = callNow
-        return { caller(it.id, lines, call).orEmpty().ifEmpty { names(it.speakerClusterID) } }
+        return { caller(it.id, lines, call)?.label.orEmpty().ifEmpty { names(it.speakerClusterID) } }
     }
 
     /**
@@ -4086,14 +4106,14 @@ class CaptionPipeline(
      * [embedding] is null when none of [clusterID]'s own windows was clear:
      * the print of the voice the line had before is not theirs either.
      */
-    private fun giveVoice(embedding: FloatArray?, clusterID: Int, line: UUID, isClear: Boolean = true) {
+    internal fun giveVoice(embedding: FloatArray?, clusterID: Int, line: UUID, isClear: Boolean = true) {
         if (embedding != null) {
             keepPrint(VoicePrint(embedding, isClear), line)
         } else if (utteranceEmbeddings.remove(line) != null) {
             utteranceEmbeddingOrder.remove(line)
         }
         // A line the person moved to someone else stays there.
-        if (line in correctedUtterances) return
+        if (line in correctedUtterances || caller(line)?.voice != null) return
         utteranceClusterAssignments[line] = clusterID
         // Writing an unchanged value still tells every observer the
         // transcript changed and redraws the caption list, every 1.5 s
@@ -4189,13 +4209,15 @@ class CaptionPipeline(
     }
 
     private fun upsert(shown: TranscriptSegment) {
-        val segment = withHandFixes(shown)
+        val caller = caller(shown.id)
+        val fixed = withHandFixes(shown)
+        val segment = if (caller == null) fixed else fixed.copy(call = caller.call, speakerClusterID = caller.voice ?: fixed.speakerClusterID)
         val index = segments.indexOfLast { it.id == segment.id }
         if (index >= 0) {
             // The voice analysis and the person name the speaker on the shown
             // line only; the stabilizer's copy, committed after a pause,
             // has none or the one from before, and put that one back.
-            val speaker = utteranceClusterAssignments[segment.id] ?: segments[index].speakerClusterID ?: segment.speakerClusterID
+            val speaker = caller?.voice ?: utteranceClusterAssignments[segment.id] ?: segments[index].speakerClusterID ?: segment.speakerClusterID
             val merged = if (speaker == segment.speakerClusterID) segment else segment.copy(speakerClusterID = speaker)
             // Every write draws the caption list again, and a line being
             // written is read again several times a second.

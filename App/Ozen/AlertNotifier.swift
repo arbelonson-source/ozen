@@ -106,7 +106,9 @@ nonisolated final class AlertNotifier: Sendable {
     }
 
     func post(_ content: AlertNotificationContent) {
-        if content.isQuiet {
+        // One that comes up is the only place its words are: it is shown also
+        // when none is there yet, or the last one was swiped away.
+        if content.isQuiet, !content.comesUp {
             reviseIfDelivered(content)
             return
         }
@@ -199,6 +201,8 @@ nonisolated final class AlertNotifier: Sendable {
         body.sound = content.isQuiet ? nil : .default
         body.interruptionLevel = content.isQuiet ? .passive : .active
         body.relevanceScore = content.isUrgent ? 1 : 0.5
+        // Also without a sound: iOS shows it again in its new words.
+        if content.comesUp { body.interruptionLevel = .active }
         return body
     }
 

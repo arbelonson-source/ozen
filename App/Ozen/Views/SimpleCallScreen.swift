@@ -1,3 +1,4 @@
+import CoreText
 import OzenKit
 import SwiftUI
 import UIKit
@@ -64,19 +65,22 @@ struct SimpleCallScreen: View {
     /// The person can't hear that. Said where the next words will appear,
     /// and gone with them.
     var nobodySpeaks = false
-    /// The phone's own microphone gives only silence, so no alarm in the
-    /// room would be noticed. The caller's words go on.
-    var roomUnheard = false
+    /// The microphone doesn't reach the caller, for whatever reason. The
+    /// caller's words go on.
+    var callerUnheard = false
+    var endsSoon = false
     let lines: [TranscriptSegment]
     let display: DisplayPreferences
     let theme: CaptionTheme
     let languageCode: String
+    /// Only a call by link has it. For everybody else hanging up is the one
+    /// button on this screen.
+    var loudspeaker: CallsModel.Loudspeaker?
     let onHangUp: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     // Here and not with the words: captions that stop for a moment take the
-    // words away, and back again she goes on reading where she was.
-    @State private var sizes = SentenceSizes()
-    @State private var shownPart: SentencePart?
+    // words away, and back again they stand as they did.
+    @State private var layout = CallWordsLayout()
 
     private var isOver: Bool { if case .ended = moment { true } else { false } }
 
@@ -95,13 +99,18 @@ struct SimpleCallScreen: View {
                 if sideways {
                     HStack(spacing: 32) {
                         VStack(spacing: 8) {
-                            middle(size: size)
+                            middle(size: size, isSideways: true)
                             if showsWords { note(size: size, lines: 1) }
                         }
                         VStack(spacing: 12) {
                             who
                             Spacer(minLength: 0)
-                            ending(size: size * 0.75, grows: .bottom) { hangUp }
+                            ending(size: size * 0.75, grows: .bottom) {
+                                VStack(spacing: 24) {
+                                    speaker(height: 60)
+                                    hangUp
+                                }
+                            }
                         }
                         .frame(width: min(260, space.size.width * 0.32))
                         .padding(.trailing, 12)
@@ -112,11 +121,17 @@ struct SimpleCallScreen: View {
                         middle(size: size)
                         ending(size: size, grows: .top) {
                             VStack(spacing: 24) {
-                                if showsWords { note(size: size, lines: 2) }
+                                // A second button leaves a small phone too
+                                // little room for the words.
+                                if showsWords { note(size: size, lines: loudspeaker != nil && space.size.height < 700 ? 1 : 2) }
                                 // Away from the words, where a finger
                                 // scrolls, and from the edges, where a hand
                                 // holds the phone.
-                                hangUp.padding(.horizontal, 32)
+                                VStack(spacing: 32) {
+                                    speaker(height: 68)
+                                    hangUp
+                                }
+                                .padding(.horizontal, 32)
                             }
                         }
                         .padding(.top, showsWords ? 0 : 24)
@@ -136,7 +151,8 @@ struct SimpleCallScreen: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("simpleCallScreen")
         .announcingEachChange(of: announcement, alsoWhenFirstShown: true)
-        .announcing(CallText.roomUnheard, whenTurningTrue: details.contains(CallText.roomUnheard), alsoWhenFirstShown: true)
+        .announcing(CallText.callerUnheard, whenTurningTrue: details.contains(CallText.callerUnheard), alsoWhenFirstShown: true)
+        .announcing(CallText.endsSoon, whenTurningTrue: endsSoon, alsoWhenFirstShown: true)
     }
 
     private var announcement: String? {
@@ -156,23 +172,28 @@ struct SimpleCallScreen: View {
             .accessibilityIdentifier("simpleCallWho")
     }
 
-    /// Under the line, or after the last words: why there are none, then
-    /// what the phone can't hear, and only without that a caller's silence.
-    static func details(_ moment: Moment, nobodySpeaks: Bool, roomUnheard: Bool) -> [String] {
+    /// Under the line, or after the last words: why there are none, and then
+    /// the one thing that matters most now. A microphone that doesn't reach
+    /// the caller comes first, a caller's silence last.
+    static func details(_ moment: Moment, nobodySpeaks: Bool, callerUnheard: Bool = false, endsSoon: Bool = false) -> [String] {
         let connected = switch moment {
         case .connecting, .ended: false
         case .gettingReady, .waitingForWords, .noWords, .reading: true
         }
         var said = [moment.detail].compactMap { $0 }
-        if connected, roomUnheard {
-            said.append(CallText.roomUnheard)
+        if connected, callerUnheard {
+            said.append(CallText.callerUnheard)
+        } else if connected, endsSoon {
+            said.append(CallText.endsSoon)
         } else if nobodySpeaks, moment == .waitingForWords || moment == .reading {
             said.append(CallText.nobodySpeaks)
         }
         return said
     }
 
-    private var details: [String] { Self.details(moment, nobodySpeaks: nobodySpeaks, roomUnheard: roomUnheard) }
+    private var details: [String] {
+        Self.details(moment, nobodySpeaks: nobodySpeaks, callerUnheard: callerUnheard, endsSoon: endsSoon)
+    }
 
     /// The words stay on the screen when the call is over, but not when
     /// captions can't go on: then the screen says so where they were.
@@ -182,9 +203,9 @@ struct SimpleCallScreen: View {
     }
 
     @ViewBuilder
-    private func middle(size: Double) -> some View {
+    private func middle(size: Double, isSideways: Bool = false) -> some View {
         if showsWords {
-            SimpleCallWords(lines: lines, display: large(size), theme: theme, languageCode: languageCode, sizes: sizes, shownPart: $shownPart)
+            SimpleCallWords(lines: lines, largest: size, isSideways: isSideways, theme: theme, languageCode: languageCode, layout: layout)
                 .transition(.opacity)
         } else {
             saying(size: size)
@@ -242,12 +263,37 @@ struct SimpleCallScreen: View {
         .accessibilityIdentifier("simpleCallLine")
     }
 
-    private func large(_ size: Double) -> DisplayPreferences {
-        var display = display
-        display.fontSize = size
-        display.boldText = true
-        display.showSpeakerNames = false
-        return display
+    /// In words, quiet in colour and well apart from the red one.
+    @ViewBuilder
+    private func speaker(height: CGFloat) -> some View {
+        if let loudspeaker {
+            Button { loudspeaker.set(!loudspeaker.isOn) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: loudspeaker.isOn ? "checkmark" : "speaker.wave.2.fill")
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                        .accessibilityHidden(true)
+                    Text(SpeakingRoute.speakerButton)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.6)
+                        .multilineTextAlignment(.center)
+                }
+                .font(.title3.weight(.semibold))
+                .dynamicTypeSize(DynamicTypeSize.large...DynamicTypeSize.accessibility1)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+            }
+            .buttonStyle(CallButtonStyle(
+                fill: loudspeaker.isOn ? theme.chrome : theme.chrome.opacity(theme.cardFill),
+                words: loudspeaker.isOn ? theme.background : theme.chrome, edge: theme.chrome.opacity(0.6)
+            ))
+            .frame(maxWidth: 460)
+            .opacity(isOver ? 0 : 1)
+            .allowsHitTesting(!isOver)
+            .accessibilityHidden(isOver)
+            .accessibilityAddTraits(loudspeaker.isOn ? .isSelected : [])
+            .accessibilityIdentifier("simpleCallLoudspeaker")
+        }
     }
 
     @ViewBuilder
@@ -280,185 +326,204 @@ private struct WaitingDots: View {
     }
 }
 
-/// The caller's words, newest at the bottom and always whole (see
-/// `CallSentence`). A finger can pull the earlier ones back; a few seconds
-/// after it lets go the newest are there again, so a stray touch can't leave
-/// the person on old words.
+/// The caller's words, flowing like captions on TV (see `CallWords`): in one
+/// size and one color, new ones at the bottom, and once the room is full all
+/// of it moves up by a whole line. A finger can pull the earlier ones back;
+/// a few seconds after it lets go the newest are there again, so a stray
+/// touch can't leave the person on old words.
 private struct SimpleCallWords: View {
     let lines: [TranscriptSegment]
-    let display: DisplayPreferences
+    let largest: Double
+    let isSideways: Bool
     let theme: CaptionTheme
     let languageCode: String
+    let layout: CallWordsLayout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let sizes: SentenceSizes
-    @Binding var shownPart: SentencePart?
     @State private var heldAt = 0
     @State private var isHeld = false
-
-    private static let shown = 60
-    private static let returnsAfter: Duration = .seconds(8)
     private let end = "simpleCallEnd"
 
-    private struct Newest: Equatable {
-        let id: UUID?
-        let text: String?
-        let part: Int
-        let room: CGSize
-    }
-
-    private struct Turn: Equatable {
-        let sentence: UUID?
-        let part: Int
-        let hasNext: Bool
+    /// What makes the words move: not a word that has room in its line.
+    private struct Flow: Equatable {
+        let paragraph: UUID?
+        let lines: Int
+        let isHeld: Bool
     }
 
     var body: some View {
         GeometryReader { space in
-            let newest = lines.last
-            let whole = newest.map { sizes.newest(id: $0.id, text: words(of: $0), top: display.fontSize, room: space.size) }
-            let part = part(of: newest, count: whole?.parts.count ?? 0)
+            let size = CallWords.size(largest: largest, room: space.size.height, sideways: isSideways, lineHeight: CallWordsLayout.lineHeight)
+            let height = CallWordsLayout.lineHeight(size)
+            let paragraphs = layout.paragraphs(of: lines, size: size, width: space.size.width, languageCode: languageCode, isHeld: isHeld)
+            let shown = CallWords.linesShown(in: space.size.height, lineHeight: height, paragraphs: paragraphs.map(\.lines.count))
             ScrollViewReader { reader in
+                // Built from the bottom up, upside down and back: the place
+                // it rests at is the newest line. However the words above it
+                // change, nothing has to scroll to bring it back.
                 ScrollView {
-                    VStack(alignment: .leading, spacing: SentenceSizes.gap) {
-                        ForEach(lines.suffix(Self.shown).dropLast()) { row($0, text: $0.text, size: sizes.size(of: $0.id) ?? display.fontSize) }
-                        // Nothing after it: a sentence may need all the room
-                        // there is, down to the last point.
-                        VStack(spacing: 0) {
-                            if let newest, let whole {
-                                row(newest, text: whole.parts.isEmpty ? newest.text : whole.parts[part], size: whole.size)
-                                    .accessibilityLabel(newest.text)
-                                    .accessibilityIdentifier("newestSentence \(part + 1)/\(max(1, whole.parts.count))")
-                                    .id(part)
-                                    .transition(.opacity)
+                    VStack(alignment: .leading, spacing: height * CallWords.paragraphGap) {
+                        ForEach(layout.newestFirst(paragraphs)) { paragraph in
+                            VStack(spacing: 0) {
+                                ForEach(paragraph.lines) { line in
+                                    Text(verbatim: line.text)
+                                        .font(.system(size: size, weight: .bold))
+                                        .contentTransition(.identity)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .frame(height: height)
+                                        // Above the last whole line nothing
+                                        // is left standing, not even half.
+                                        .opacity(isHeld || line.below < shown ? 1 : 0)
+                                        .upsideDown()
+                                        .transition(.opacity)
+                                }
                             }
+                            // Hebrew from the right, English from the left,
+                            // whatever the language of the screen.
+                            .environment(\.layoutDirection, paragraph.readsRightToLeft ? .rightToLeft : .leftToRight)
+                            .contentShape(.accessibility, Rectangle())
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(paragraph.text)
+                            .accessibilityAddTraits(.isStaticText)
+                            .accessibilityIdentifier(paragraph.isNewest ? "newestWords" : "earlierWords")
+                            .accessibilitySortPriority(Double(paragraph.above))
                         }
-                        .id(end)
                     }
-                    .frame(maxWidth: .infinity, minHeight: space.size.height, alignment: .bottomLeading)
+                    .foregroundStyle(theme.text)
+                    .frame(maxWidth: .infinity, minHeight: space.size.height, alignment: .topLeading)
+                    .background(alignment: .top) { Color.clear.frame(height: 1).id(end) }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: Flow(paragraph: paragraphs.last?.id, lines: paragraphs.last?.lines.count ?? 0, isHeld: isHeld))
                 }
+                .upsideDown()
                 .scrollIndicators(.hidden)
-                .mask { fade(over: space.size.height - (whole?.height ?? 0)) }
+                .mask { fade(isHeld ? height : 0) }
                 .onUserScroll { scrolling in
-                    isHeld = true
-                    if !scrolling { heldAt += 1 }
-                }
-                .onAppear { reader.scrollTo(end, anchor: .bottom) }
-                .onChange(of: Newest(id: newest?.id, text: newest?.text, part: part, room: space.size)) { _, _ in
-                    if !isHeld { reader.scrollTo(end, anchor: .bottom) }
+                    // It also hears when the list was moved by Ozen itself.
+                    if scrolling { isHeld = true } else if isHeld { heldAt += 1 }
                 }
                 .task(id: heldAt) {
                     guard isHeld else { return }
-                    try? await Task.sleep(for: Self.returnsAfter)
+                    try? await Task.sleep(for: .seconds(CallWords.returnsAfterSeconds))
                     guard !Task.isCancelled else { return }
                     isHeld = false
-                    reader.scrollTo(end, anchor: .bottom)
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { reader.scrollTo(end, anchor: .top) }
                 }
             }
-            // The next part comes at a calm reading pace, and only once
-            // there is one: the last stays until somebody speaks again.
-            .task(id: Turn(sentence: newest?.id, part: part, hasNext: part + 1 < (whole?.parts.count ?? 0))) {
-                guard let newest, let whole, part + 1 < whole.parts.count else { return }
-                let read = sizes.secondsShown(SentencePart(sentence: newest.id, index: part))
-                try? await Task.sleep(for: .seconds(max(0, CallSentence.seconds(for: whole.parts[part]) - read)))
-                guard !Task.isCancelled else { return }
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { shownPart = SentencePart(sentence: newest.id, index: part + 1) }
-            }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("simpleCallWords")
     }
 
-    private func words(of line: TranscriptSegment) -> String {
-        CaptionLayout.displayText(line.text, languageCode: line.languageCode(orCurrent: languageCode))
-    }
-
-    private func part(of newest: TranscriptSegment?, count: Int) -> Int {
-        guard let newest, let shownPart, shownPart.sentence == newest.id else { return 0 }
-        return min(shownPart.index, max(0, count - 1))
-    }
-
-    private func row(_ line: TranscriptSegment, text: String, size: Double) -> some View {
-        var line = line, display = display
-        line.text = text
-        display.fontSize = size
-        return CaptionRow(
-            segment: line, speakerName: nil, showsSpeakerLabel: false, display: display, theme: theme,
-            isKeywordHit: false, isStarred: false, isUncertain: false,
-            languageCode: line.languageCode(orCurrent: languageCode)
-        )
-        // No phone number to tap by accident.
-        .allowsHitTesting(false)
-    }
-
-    /// Only over the earlier words, never over the newest sentence.
-    private func fade(over room: CGFloat) -> some View {
+    /// Only under a finger, where a line can stand halfway.
+    private func fade(_ height: CGFloat) -> some View {
         VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: max(0, min(display.fontSize * 1.2, room - SentenceSizes.gap)))
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: height)
             Color.black
         }
     }
 }
 
-struct SentencePart: Equatable {
-    let sentence: UUID
-    let index: Int
+private extension View {
+    func upsideDown() -> some View { scaleEffect(x: 1, y: -1) }
 }
 
-/// The size each sentence of a call has come down to. Not observed: it only
-/// remembers what follows from the words and the room.
+/// Breaks a call's words into lines itself, so that each stands in its own
+/// place and the screen can show whole ones only. Not observed: it follows
+/// from the words, the size and the width.
 @MainActor
-final class SentenceSizes {
-    struct Whole: Equatable {
+final class CallWordsLayout {
+    struct Line: Identifiable, Equatable {
+        /// Its place in the paragraph, which more words don't change.
+        let id: Int
+        let text: String
+        /// How many lines are under it on the screen.
+        let below: Int
+    }
+
+    struct Paragraph: Identifiable, Equatable {
+        let id: UUID
+        let text: String
+        let readsRightToLeft: Bool
+        let isNewest: Bool
+        let above: Int
+        var lines: [Line]
+    }
+
+    private struct Broken {
+        let text: String
         let size: Double
-        let height: CGFloat
-        /// Empty while the whole sentence fits.
-        let parts: [String]
+        let width: CGFloat
+        let lines: [String]
     }
 
-    static let gap: CGFloat = 24
-    private var sentences: [UUID: CallSentence] = [:]
-    private var last: (id: UUID, text: String, room: CGSize, whole: Whole)?
+    /// Farther up than anybody pulls the words back in a call.
+    private static let kept = 120
+    /// A little narrower than the room, so no line is ever squeezed.
+    private static let margin = 0.985
 
-    func size(of id: UUID) -> Double? { sentences[id]?.size }
+    private var joined = CallParagraphs()
+    private var broken: [UUID: Broken] = [:]
+    private var last: [Paragraph] = []
 
-    private var shown: (part: SentencePart, since: TimeInterval)?
-
-    /// How long this part has been there to read, from the first time it was
-    /// shown: a moment without the words doesn't start it over.
-    func secondsShown(_ part: SentencePart, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval {
-        if let shown, shown.part == part { return now - shown.since }
-        shown = (part, now)
-        return 0
+    /// The oldest first. While a finger holds the words, they stay as they
+    /// are: a new line would push away what is being read.
+    func paragraphs(of rows: [TranscriptSegment], size: Double, width: CGFloat, languageCode: String, isHeld: Bool) -> [Paragraph] {
+        let paragraphs = joined.join(rows.map { CallParagraphs.Row(id: $0.id, text: $0.text, start: $0.startTimestamp, last: $0.lastUpdateTimestamp) })
+        if isHeld, !last.isEmpty { return last }
+        let code = rows.last?.languageCode(orCurrent: languageCode) ?? languageCode
+        var below = 0, result: [Paragraph] = []
+        for (above, paragraph) in paragraphs.reversed().enumerated() where below < Self.kept {
+            let rightToLeft = CaptionLayout.readsRightToLeft(paragraph.text, languageCode: code)
+            var lines = lines(of: paragraph, isNewest: above == 0, size: size, width: width, languageCode: code, rightToLeft: rightToLeft)
+            let count = lines.count
+            lines = Array(lines.suffix(Self.kept - below))
+            result.append(Paragraph(
+                id: paragraph.id, text: paragraph.text, readsRightToLeft: rightToLeft, isNewest: above == 0, above: above,
+                lines: lines.enumerated().map { Line(id: count - lines.count + $0.offset, text: $0.element, below: below + lines.count - 1 - $0.offset) }
+            ))
+            below += count
+        }
+        last = result.reversed()
+        return last
     }
 
-    func newest(id: UUID, text: String, top: Double, room: CGSize) -> Whole {
-        if let last, last.id == id, last.text == text, last.room == room { return last.whole }
-        // Turned or resized, a screen starts over with what is on it.
-        if let last, last.room != room { sentences = [:] }
-        var sentence = sentences[id] ?? CallSentence(top: top)
-        sentence.update { Self.height(of: text, size: $0, width: room.width) <= room.height }
-        sentences[id] = sentence
-        let parts = sentence.isInParts
-            ? CallSentence.parts(of: text) { Self.height(of: $0, size: sentence.size, width: room.width) <= room.height }
-            : []
-        let whole = Whole(
-            size: sentence.size,
-            height: min(room.height, Self.height(of: parts.first ?? text, size: sentence.size, width: room.width)), parts: parts
-        )
-        last = (id, text, room, whole)
-        return whole
+    /// As the list is built, from the bottom up.
+    func newestFirst(_ paragraphs: [Paragraph]) -> [Paragraph] {
+        paragraphs.reversed().map { paragraph in
+            var paragraph = paragraph
+            paragraph.lines.reverse()
+            return paragraph
+        }
     }
 
-    /// As `CaptionRow` sets it: bold, with its line spacing. A little
-    /// narrower than the row, since a number in it may be drawn heavier.
-    static func height(of text: String, size: Double, width: CGFloat) -> CGFloat {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = size * 0.15
-        let words = NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: size, weight: .bold), .paragraphStyle: paragraph])
-        let bounds = words.boundingRect(
-            with: CGSize(width: width * 0.97, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
-        )
-        return max(44, bounds.height.rounded(.up) + 2)
+    private func lines(of paragraph: CallParagraphs.Paragraph, isNewest: Bool, size: Double, width: CGFloat, languageCode: String, rightToLeft: Bool) -> [String] {
+        let before = broken[paragraph.id].flatMap { $0.size == size && $0.width == width ? $0 : nil }
+        if let before, before.text == paragraph.text, isNewest || before.lines.last != "" { return before.lines }
+        var lines = Self.broken(CaptionLayout.displayText(paragraph.text, languageCode: languageCode), size: size, width: width, rightToLeft: rightToLeft)
+        // A guess that got shorter keeps its last line free for the next
+        // words: everything would go down and right up again.
+        if isNewest, let before, before.lines.count > lines.count { lines.append("") }
+        broken[paragraph.id] = Broken(text: paragraph.text, size: size, width: width, lines: lines)
+        return lines
+    }
+
+    static func lineHeight(_ size: Double) -> Double { (UIFont.systemFont(ofSize: size, weight: .bold).lineHeight + size * 0.1).rounded(.up) }
+
+    /// Where the words wrap. Each line carries the direction of the whole
+    /// paragraph, also one that has only a name or a number in it.
+    static func broken(_ text: String, size: Double, width: CGFloat, rightToLeft: Bool) -> [String] {
+        let words = NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: size, weight: .bold)])
+        let setter = CTTypesetterCreateWithAttributedString(words)
+        let string = words.string as NSString
+        var lines: [String] = [], start = 0
+        while start < string.length {
+            let count = max(1, CTTypesetterSuggestLineBreak(setter, start, width * margin))
+            let line = string.substring(with: NSRange(location: start, length: count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !line.isEmpty { lines.append((rightToLeft ? "\u{200F}" : "\u{200E}") + line) }
+            start += count
+        }
+        return lines
     }
 }
 
