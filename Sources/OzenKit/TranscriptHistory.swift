@@ -1068,7 +1068,8 @@ public struct TranscriptHistoryStore: Sendable {
         guard Self.isFresh(cacheURL, forRecordFile: url),
               let data = try? Data(contentsOf: cacheURL),
               let cached = try? JSONDecoder().decode(CachedSummary.self, from: data),
-              cached.format == Self.summaryFormat
+              cached.format == Self.summaryFormat,
+              cached.summary.segmentCount == 0 || cached.summary.lastLineAt != nil
         else { return nil }
         return cached.summary
     }
@@ -1998,8 +1999,11 @@ public struct TranscriptHistoryStore: Sendable {
         lock.lock()
         defer { lock.unlock() }
         do {
-            try pendingCleanup(journal, adding: [], log: log).finish(deleted: [], log: log)
+            var leftBehind = false
+            let pending = try pendingCleanup(journal, adding: [], log: log) { leftBehind = true }
+            expiryStatus.failed = !pending.finish(deleted: [], log: log) || leftBehind
         } catch {
+            expiryStatus.failed = false
             log("could not read pending journal cleanup")
         }
     }

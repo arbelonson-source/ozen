@@ -32,7 +32,7 @@ enum class HistoryRetention(val rawValue: String) {
     }
 }
 
-val TranscriptSessionSummary.lastActiveAt: Double get() = endedAt ?: lastLineAt ?: startedAt
+val TranscriptSessionSummary.lastActiveAt: Double get() = maxOf(startedAt, endedAt ?: startedAt, lastLineAt ?: startedAt)
 
 val TranscriptSessionSummary.isKeptByChoice: Boolean get() = starredCount > 0 || (title != null && !titleIsAutomatic)
 

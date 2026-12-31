@@ -1121,7 +1121,7 @@ class TranscriptHistoryStore(
             val container = parseHistoryBytes(data).asHistoryObject()
             val format = container.required("format").asHistoryInt()
             val summary = TranscriptSessionSummary.fromJsonElement(container.required("summary"))
-            if (format == SUMMARY_FORMAT) summary else null
+            summary.takeIf { format == SUMMARY_FORMAT && (it.segmentCount == 0 || it.lastLineAt != null) }
         }
     }
 
@@ -1692,8 +1692,11 @@ class TranscriptHistoryStore(
 
     internal fun retryJournalCleanup(journal: SessionJournal, log: (String) -> Unit) = synchronized(lock) {
         try {
-            pendingCleanup(journal, emptyList(), log).finish(emptyList(), log)
+            var leftBehind = false
+            val pending = pendingCleanup(journal, emptyList(), log) { leftBehind = true }
+            lastExpiryFailed.value = !pending.finish(emptyList(), log) || leftBehind
         } catch (_: Exception) {
+            lastExpiryFailed.value = false
             log("could not read pending journal cleanup")
         }
     }

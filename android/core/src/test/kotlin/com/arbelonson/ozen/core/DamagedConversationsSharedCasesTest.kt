@@ -72,11 +72,14 @@ class DamagedConversationsSharedCasesTest {
                 val named = case.getValue("name").jsonPrimitive.content
                 val content = case.getValue("content").takeIf { it !is JsonNull }?.jsonPrimitive?.content
                 val file = if (content == null) {
-                    val ended = now - ageDays * day
+                    val date = now - ageDays * day
+                    val started = case["startDaysAgo"]?.let { now - it.jsonPrimitive.double * day } ?: (date - 60)
+                    val line = case["lineDaysAgo"]?.let { now - it.jsonPrimitive.double * day } ?: (date - 60)
+                    val ended = case["endTime"]?.jsonPrimitive?.double ?: date
                     val record = TranscriptSessionRecord(
-                        id = if (named == "copied" || named == "recent") recent else id, startedAt = ended - 60, endedAt = ended, engine = TranscriptionEngineKind.WhisperKit,
+                        id = if (named == "copied" || named == "recent") recent else id, startedAt = started, endedAt = ended, engine = TranscriptionEngineKind.WhisperKit,
                         modelVariant = null, inputName = null,
-                        segments = listOf(SavedSegment(UUID.randomUUID(), "Gone soon", null, null, ended - 60, true)),
+                        segments = listOf(SavedSegment(UUID.randomUUID(), "Gone soon", null, null, line, true)),
                     )
                     assertTrue(store.save(record))
                     val saved = File(directory, "${record.id.toString().uppercase()}.json")

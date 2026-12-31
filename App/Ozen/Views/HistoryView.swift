@@ -109,10 +109,9 @@ struct HistoryView: View {
     }
 
     /// Its own section, so the saving section's disclosure can't hide it.
-    /// With deletion set to never, no sweep runs to clear an old failure.
     @ViewBuilder
     private var expiryFailureSection: some View {
-        if viewModel.historyStore.lastAutomaticExpiryFailed, viewModel.historyRetention != .forever {
+        if viewModel.historyStore.lastAutomaticExpiryFailed {
             Section {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
