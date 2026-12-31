@@ -3932,6 +3932,13 @@ public final class LiveCaptionViewModel {
     /// go on, but an alarm in the room would not be noticed.
     public var callRoomIsUnheard: Bool { calls.isConnected && callCaptions?.roomIsSilent == true }
 
+    /// Whether the permission is why the microphone gives nothing in this
+    /// call. A microphone that is allowed and broken says `.allowed`.
+    public var callMicrophoneAccess: MicrophoneAccess {
+        guard calls.isConnected, callCaptions?.microphoneIsNotAllowed == true else { return .allowed }
+        return microphoneAccess == .notAsked ? .notAsked : .refused
+    }
+
     /// Not at once: a microphone that is only starting is no fault.
     public var callerCannotHear: Bool { calls.isConnected && !callHearsMicrophone && (calls.callerUnheard || callRoomIsUnheard) }
 

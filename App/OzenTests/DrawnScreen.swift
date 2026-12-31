@@ -18,6 +18,7 @@ final class DrawnScreen {
     struct Part: CustomStringConvertible {
         let identifier: String
         let label: String
+        let value: String
         let isButton: Bool
         let frame: CGRect
         var description: String { "\(identifier.isEmpty ? label : identifier) at \(frame)" }
@@ -99,6 +100,7 @@ final class DrawnScreen {
         Part(
             identifier: Self.identifier(of: element),
             label: element.accessibilityLabel ?? "",
+            value: element.accessibilityValue ?? "",
             isButton: element.accessibilityTraits.contains(.button),
             frame: window.convert(element.accessibilityFrame, from: nil)
         )
