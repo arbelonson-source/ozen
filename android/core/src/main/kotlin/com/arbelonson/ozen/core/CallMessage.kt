@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -34,7 +35,12 @@ internal sealed interface CallMessage {
     /** Every few seconds while a call rings or goes on here. Computers from before it never say so. */
     data object Alive : CallMessage
 
+    /** Whether ordinary calls can get here; see [CallReach]. */
+    data class Reach(val reach: CallReach) : CallMessage
+
     companion object {
+        private fun flag(value: JsonElement?): Boolean? = (value as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+
         const val LONGEST_NAME = 40
         const val LONGEST_TEXT = 500
 
@@ -58,6 +64,7 @@ internal sealed interface CallMessage {
                 "error" -> Refused(text(frame["code"]) ?: "")
                 "link" -> path(frame["path"])?.let(::Link)
                 "alive" -> Alive
+                "call_status" -> flag(frame["line"])?.let { line -> flag(frame["push"])?.let { push -> Reach(CallReach(line, push)) } }
                 "call" -> call(frame)
                 else -> null
             }

@@ -63,6 +63,19 @@ public enum CallLineState: Sendable, Equatable {
     case needsAttention(CallLineProblem)
 }
 
+/// What the home computer last said about calls from an ordinary phone.
+public struct CallReach: Sendable, Equatable {
+    /// It is signed in to the phone company, so a forwarded call gets to it.
+    public let line: Bool
+    /// It can wake a phone for a call while Ozen is closed there.
+    public let push: Bool
+
+    public init(line: Bool, push: Bool) {
+        self.line = line
+        self.push = push
+    }
+}
+
 public enum CallPhase: Sendable, Equatable {
     case idle
     case ringing(IncomingCall)
@@ -113,6 +126,9 @@ public protocol CallLine: AnyObject, Observable {
     /// calls, and calls through the link of another phone of the family,
     /// still ring here.
     var needsAwayAddress: Bool { get }
+    /// Nil when it isn't known: no connection right now, or a computer from
+    /// before it said so.
+    var reach: CallReach? { get }
     var phase: CallPhase { get }
     /// The microphone is kept from the caller. Off again for each new call.
     var isMuted: Bool { get set }
@@ -184,6 +200,7 @@ public final class FakeCallLine: CallLine {
     public private(set) var state: CallLineState
     public private(set) var link: URL?
     public private(set) var needsAwayAddress = false
+    public var reach: CallReach?
     public private(set) var phase: CallPhase {
         didSet { if phase != oldValue { onPhaseChange?(phase) } }
     }
@@ -268,7 +285,6 @@ public final class FakeCallLine: CallLine {
 
     public func connect(at time: TimeInterval = Date().timeIntervalSince1970) {
         guard case .connecting(let call) = phase else { return }
-        isMuted = false
         startSound()
         phase = .connected(call, since: time)
         sound?.sendsRoom = sendsMicrophone
@@ -282,6 +298,7 @@ public final class FakeCallLine: CallLine {
             sound = nil
             isQuiet = false
             endsSoon = false
+            isMuted = false
             phase = .ended(call, reason)
         }
     }

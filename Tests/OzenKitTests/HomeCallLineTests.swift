@@ -250,6 +250,29 @@ struct HomeCallLineTests {
         #expect(socket.sentSound.count == 2 && setup.line.sound == nil && !sound.sendsRoom)
     }
 
+    @Test func aMuteFromBeforeTheConnectionStaysAndEndsWithTheCall() async throws {
+        let socket = CallSocket()
+        let setup = Setup(CallConnector(socket))
+        setup.line.open()
+        await soon("ready") { setup.line.state == .ready }
+        socket.call("a", "ringing")
+        await soon("the ring") { setup.line.phase.isBusy }
+        setup.line.answer()
+        setup.line.isMuted = true
+        socket.call("a", "connected")
+        await soon("connected") { setup.line.phase.isConnected }
+        let sound = try #require(setup.line.sound)
+        #expect(setup.line.isMuted && !sound.sendsRoom, "she muted it, and the iPhone shows mute")
+        setup.line.isMuted = false
+        #expect(sound.sendsRoom)
+        setup.line.isMuted = true
+        // The next one rings before the end of this one was said.
+        socket.call("b", "ringing")
+        socket.call("a", "ended", #","reason":"caller_left""#)
+        await soon("the end") { !setup.line.phase.isConnected }
+        #expect(!setup.line.isMuted, "the next call begins with an open microphone")
+    }
+
     @Test func aCallNobodyAnsweredHereNeverConnects() async {
         let socket = CallSocket()
         let setup = Setup(CallConnector(socket))
@@ -322,6 +345,26 @@ struct HomeCallLineTests {
         #expect(setup.line.phase == .ended(IncomingCall(id: "a", name: "Dana"), .lineLost))
         setup.line.clearEnded()
         #expect(setup.line.phase == .idle)
+    }
+
+    @Test func whatTheComputerSaysAboutOrdinaryCallsIsKnownWhileItIsThereAndNoFrameDisturbsACall() async throws {
+        let first = CallSocket(), second = CallSocket()
+        let setup = Setup(CallConnector(first, second))
+        await setup.connected(to: first)
+        #expect(setup.line.reach == nil)
+        first.deliver(.text(#"{"type":"call_status","line":true,"push":false,"message":"x","phones":2,"checked":null}"#))
+        await soon("known") { setup.line.reach == CallReach(line: true, push: false) }
+        for broken in ["", "{", "[]", "null", #"{"type":7}"#, #"{"type":"call_status"}"#, #"{"type":"call_status","line":1,"push":true}"#, #"{"type":"call","id":"a"}"#, #"{"type":"call","id":"a","state":"dancing"}"#, #"{"type":"weather","line":false}"#] {
+            first.deliver(.text(broken))
+        }
+        first.deliver(.data(Data([1])))
+        first.deliver(.data(Data()))
+        first.call("a", "ending")
+        await soon("all read") { setup.line.endsSoon }
+        #expect(setup.line.phase.isConnected && setup.line.state == .ready && !first.isClosed)
+        #expect(setup.line.reach == CallReach(line: true, push: false))
+        first.drop()
+        await soon("not known") { setup.line.reach == nil && setup.line.state == .unreachable }
     }
 
     @Test func anAnswerWhoseLineDropsGoesOutAgainByItselfAndTheCallConnects() async {
