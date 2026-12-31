@@ -45,6 +45,7 @@ struct TypeToSpeakView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.screenIsLow) private var screenIsLow
 
     var body: some View {
         NavigationStack {
@@ -126,6 +127,10 @@ struct TypeToSpeakView: View {
                 speakerPending = SpeakingOutputRoute.pendingChoice
             }
             .onChange(of: sendsToCaller) { _, _ in last = LastReply() }
+            // An ordinary call too: said again with one tap, the last answer
+            // would reach the next caller through the microphone.
+            .onChange(of: viewModel.calls.currentCall?.id) { _, _ in last = LastReply() }
+            .announcing(CallText.writtenInEndedCall, whenTurningTrue: viewModel.draftIsForEndedCall, alsoWhenFirstShown: true)
             .onChange(of: routeNotice) { _, notice in
                 if let notice, !showingBigText { Announcement.post(notice) }
             }
@@ -136,14 +141,15 @@ struct TypeToSpeakView: View {
             BigTextView(
                 text: $viewModel.typeToSpeakDraft,
                 display: viewModel.display,
-                canSpeak: sendsToCaller ? !isTooLong : viewModel.canSay(text),
+                canSpeak: !viewModel.draftIsForEndedCall && (sendsToCaller ? !isTooLong : viewModel.canSay(text)),
                 // `last` drives "Play again", so it has to track whatever
                 // was actually spoken last, not just what speakTyped() sent
                 // -- otherwise "Play again" can replay a stale, unrelated
                 // phrase after this screen speaks a different one.
-                onSpeak: { reply($0, to: destination) },
+                onSpeak: { if !viewModel.draftIsForEndedCall { reply($0, to: destination) } },
                 sendsToCaller: destination != .aloud,
-                waits: viewModel.calls.repliesWait
+                waits: viewModel.calls.repliesWait,
+                notSent: viewModel.draftIsForEndedCall ? CallText.writtenInEndedCall : nil
             )
             .alertOverlay(for: viewModel)
         }
@@ -220,7 +226,14 @@ struct TypeToSpeakView: View {
         // the keyboard if it were another one.
         let layout = isTight ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
         return layout {
-            if viewModel.calls.isConnected, !isTight {
+            if viewModel.draftIsForEndedCall, !isTight {
+                Label(CallText.writtenInEndedCall, systemImage: "phone.down.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                    .foregroundStyle(.readable(.orange))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("sayEndedCallNote")
+            } else if viewModel.calls.isConnected, !isTight, !(screenIsLow && keyboardVisible && dynamicTypeSize.isAccessibilitySize) {
                 let reaches = sendsToCaller || viewModel.callHearsMicrophone
                 Label(Self.callNote(sendsToCaller: sendsToCaller, microphoneIsOn: viewModel.callHearsMicrophone), systemImage: reaches ? "phone.fill" : "mic.slash.fill")
                     .font(.subheadline.weight(.semibold))
@@ -245,7 +258,8 @@ struct TypeToSpeakView: View {
         }
         .buttonStyle(.borderedProminent)
         .buttonBorderShape(.roundedRectangle(radius: Self.actionRadius))
-        .disabled(!canPlay)
+        // Pressed, it puts the keyboard away, and there is room to say why.
+        .disabled(!canPlay && !viewModel.draftIsForEndedCall)
         .accessibilityIdentifier("tightSend")
         .accessibilityShowsLargeContentViewer()
         Button { focus = nil } label: {
@@ -260,7 +274,7 @@ struct TypeToSpeakView: View {
     }
 
     private var canPlay: Bool {
-        !viewModel.calls.repliesWait && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (sendsToCaller ? !isTooLong : viewModel.canSay(text))
+        !viewModel.calls.repliesWait && !viewModel.draftIsForEndedCall && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (sendsToCaller ? !isTooLong : viewModel.canSay(text))
     }
 
     @ViewBuilder
@@ -489,6 +503,10 @@ struct TypeToSpeakView: View {
 
     private func speakTyped(to destination: LiveCaptionViewModel.ReplyDestination) {
         let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !viewModel.draftIsForEndedCall else {
+            focus = nil
+            return Announcement.post(CallText.writtenInEndedCall)
+        }
         guard !phrase.isEmpty, reply(phrase, to: destination) else { return }
         // Sent is sent: the field empties for the next words, and what went
         // out stays under it.
@@ -502,7 +520,7 @@ struct TypeToSpeakView: View {
 
 /// The last reply, given again with one tap to where it went the first time:
 /// what was sent to a caller is never said aloud in the room, nor the other
-/// way round. Forgotten as a call by link begins and ends.
+/// way round. Forgotten as any call begins and ends.
 struct LastReply: Equatable {
     private(set) var text: String?
     private(set) var destination: LiveCaptionViewModel.ReplyDestination?

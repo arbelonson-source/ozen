@@ -216,6 +216,58 @@ struct CallsInAppTests {
         #expect(app.synthesizer.requests.isEmpty)
     }
 
+    @Test("what was typed in a call never goes to the next caller: it stays in the field, the screen says that its call has ended, and only a change makes it words for the new call", arguments: [CallSource.link, .line])
+    func typedForSomebodyElse(_ source: CallSource) async throws {
+        let app = try App()
+        await app.model.start()
+        func ring(_ name: String, _ id: String) { app.line.ring(name: source == .link ? name : "", from: source == .line ? "0501234567" : nil, source: source, id: id) }
+        ring("Dana", "a")
+        try #require(await app.answer())
+        let screen = try DrawnScreen(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), size: CGSize(width: 402, height: 874))
+        defer { screen.close() }
+        #expect(await screen.waitFor { $0.part("sayInCallNote") != nil })
+        app.model.typeToSpeakDraft = "the code of the door"
+        #expect(!app.model.draftIsForEndedCall)
+        app.line.end(.callerLeft)
+        #expect(!app.model.draftIsForEndedCall, "no call is on: it can be said in the room, by hand")
+        ring("Noa", "b")
+        try #require(await app.answer())
+        #expect(await screen.waitFor { $0.part("sayEndedCallNote")?.label == CallText.writtenInEndedCall && $0.part("sayInCallNote") == nil }, "\(screen.parts)")
+        #expect(app.model.draftIsForEndedCall)
+        #expect(await eventually(within: .seconds(4)) { !app.model.calls.repliesWait })
+        let send = try #require(screen.parts.first { $0.isButton && $0.label == (source == .link ? CallText.send : tr("השמעה", "Play")) }, "\(screen.parts)")
+        _ = screen.press(send.label)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(app.line.said.isEmpty && app.synthesizer.requests.isEmpty)
+        #expect(app.model.typeToSpeakDraft == "the code of the door")
+
+        app.model.typeToSpeakDraft = "hello Noa"
+        #expect(await screen.waitFor { $0.part("sayEndedCallNote") == nil && $0.part("sayInCallNote") != nil }, "\(screen.parts)")
+        #expect(await screen.waitFor { _ in screen.press(send.label) && (source == .link ? app.line.said == ["hello Noa"] : app.synthesizer.requests.count == 1) }, "\(app.line.said) \(screen.parts)")
+    }
+
+    @Test("the last answer can be given again with one tap in the same call, and never in the next one", arguments: [CallSource.link, .line])
+    func lastAnswerIsForgotten(_ source: CallSource) async throws {
+        let app = try App()
+        await app.model.start()
+        func ring(_ id: String) { app.line.ring(name: source == .link ? "Dana" : "", from: source == .line ? "0501234567" : nil, source: source, id: id) }
+        ring("a")
+        try #require(await app.answer())
+        let screen = try DrawnScreen(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), size: CGSize(width: 402, height: 874))
+        defer { screen.close() }
+        #expect(await screen.waitFor { $0.part("sayInCallNote") != nil })
+        app.model.typeToSpeakDraft = "the code is 4711"
+        let send = source == .link ? CallText.send : tr("השמעה", "Play")
+        #expect(await screen.waitFor { $0.press(send) }, "\(screen.parts)")
+        app.model.typeToSpeakDraft = ""
+        func offersIt() -> Bool { screen.parts.contains { ($0.label + $0.value).contains("4711") } }
+        #expect(await screen.waitFor { _ in offersIt() }, "\(screen.parts)")
+        app.line.end(.callerLeft)
+        ring("b")
+        try #require(await app.answer())
+        #expect(await screen.waitFor { _ in !offersIt() }, "\(screen.parts)")
+    }
+
     @Test("History keeps a call as long as it was, not only from its first line to its last")
     func lengthOfACall() async throws {
         let app = try App()
@@ -284,8 +336,9 @@ struct CallsInAppTests {
         #expect(await eventually(within: .seconds(2)) { !screen.parts.contains { $0.label.contains(CallText.callerUnheard) } }, "\(screen.parts)")
     }
 
-    @Test("without the permission for the microphone the full screen leads to the phone's settings, and the simple one only says that the caller can't hear")
+    @Test("after a refusal both screens only say that the caller can't hear: the way to the phone's settings, which closes Ozen, comes on the full screen after the call")
     func withoutThePermission() async throws {
+        let settings = tr("פתיחת הגדרות הטלפון", "Open the phone’s settings")
         for simple in [false, true] {
             let app = try App(noticesSilentRoom: true, access: .refused)
             app.model.callSettings.usesSimpleScreen = simple
@@ -297,14 +350,19 @@ struct CallsInAppTests {
                 : try DrawnScreen(LiveCaptionView(viewModel: app.model), size: CGSize(width: 375, height: 667))
             defer { screen.close() }
             #expect(await eventually(within: .seconds(6)) { screen.parts.contains { $0.label.contains(CallText.callerUnheard) } }, "\(screen.parts)")
-            #expect((screen.part("callOpensSettings") != nil) == !simple, "\(screen.parts)")
+            #expect(!screen.parts.contains { $0.label.contains(settings) } && screen.part("callAllowsMicrophone") == nil, "not during the call: \(screen.parts)")
+            #expect(screen.parts.contains { $0.label.contains(CallText.microphoneAfterCall) } == !simple, "\(screen.parts)")
             if simple { #expect(screen.parts.filter(\.isButton).map(\.identifier) == ["simpleCallHangUp"], "nothing else to press: \(screen.parts)") }
             await app.say("can you hear me?", at: 1)
             #expect(app.model.callLines.last?.text == "can you hear me?", "captions go on without the microphone")
+            app.model.calls.hangUp()
+            #expect(await screen.waitFor { $0.part(simple ? "simpleCallLine" : "callEndedText") != nil }, "\(screen.parts)")
+            #expect(await screen.waitFor { ($0.part("callEndedOpensSettings")?.label == settings) == !simple }, "\(simple) \(screen.parts)")
+            #expect(!simple || !screen.parts.contains { $0.label.contains(settings) }, "\(screen.parts)")
             app.phone.access = .allowed
             app.model.sceneActivityChanged(isActive: false)
             app.model.sceneActivityChanged(isActive: true)
-            #expect(await eventually(within: .seconds(6)) { screen.part("callOpensSettings") == nil }, "\(screen.parts)")
+            #expect(await screen.waitFor { $0.part("callEndedOpensSettings") == nil }, "\(screen.parts)")
         }
     }
 
@@ -318,13 +376,13 @@ struct CallsInAppTests {
         let screen = try DrawnScreen(LiveCaptionView(viewModel: app.model), size: CGSize(width: 375, height: 667))
         defer { screen.close() }
         #expect(await eventually(within: .seconds(6)) { screen.part("callAllowsMicrophone") != nil }, "\(screen.parts)")
-        #expect(screen.part("callOpensSettings") == nil && app.model.callMicrophoneAccess == .notAsked)
+        #expect(app.model.callMicrophoneAccess == .notAsked)
         #expect(screen.press("callAllowsMicrophone"))
         app.microphone.permissionIsPending = false
         #expect(await eventually(within: .seconds(6)) { app.model.callMicrophoneAccess == .allowed && app.model.microphoneAccess == .allowed }, "\(screen.parts)")
         // Allowed now, and the fake microphone still gives no sound.
         #expect(await eventually(within: .seconds(6)) { app.model.callerCannotHear && screen.part("callMicrophoneNote") != nil }, "\(screen.parts)")
-        #expect(screen.part("callAllowsMicrophone") == nil && screen.part("callOpensSettings") == nil, "\(screen.parts)")
+        #expect(await screen.waitFor { $0.part("callAllowsMicrophone") == nil && $0.part("callMicrophoneNote") != nil }, "\(screen.parts)")
     }
 
     @Test("Settings hold how the caller's voice plays, and the next call begins that way")

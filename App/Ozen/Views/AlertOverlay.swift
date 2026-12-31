@@ -163,6 +163,7 @@ private struct AlertOverlay: ViewModifier {
             }
             alerts(over: content)
         }
+        .modifier(MeasuresLowScreen())
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardIsUp = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardIsUp = false }
         .overlay {

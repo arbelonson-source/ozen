@@ -106,36 +106,40 @@ struct SimpleCallScreen: View {
         max(chosen, min(96, max(50, (min(size.width, size.height) * 0.142).rounded())))
     }
 
+    /// Beside the words, with the phone sideways: who it is and the button.
+    static func columnWidth(_ width: Double) -> Double { min(220, width * 0.27) }
+
     var body: some View {
         GeometryReader { space in
             let sideways = space.size.width > space.size.height && space.size.height < 500
             let size = Self.fontSize(for: space.size, chosen: display.fontSize)
+            let column = Self.columnWidth(space.size.width), width = space.size.width - 32
             Group {
                 if sideways {
                     HStack(spacing: 32) {
                         VStack(spacing: 8) {
-                            middle(size: size, isSideways: true)
+                            middle(size: size, width: width - 44 - column, isSideways: true)
                             if showsWords { note(size: size, lines: 1) }
                         }
                         VStack(spacing: 12) {
                             who
                             Spacer(minLength: 0)
-                            ending(size: size * 0.75, grows: .bottom) { hangUp }
+                            ending(size: size * 0.75, width: column, grows: .bottom) { hangUp(width: column) }
                         }
-                        .frame(width: min(220, space.size.width * 0.27))
+                        .frame(width: column)
                         .padding(.trailing, 12)
                     }
                 } else {
                     VStack(spacing: 12) {
                         who
-                        middle(size: size)
-                        ending(size: size, grows: .top) {
+                        middle(size: size, width: width)
+                        ending(size: size, width: width, grows: .top) {
                             VStack(spacing: 24) {
                                 if showsWords { note(size: size, lines: 2) }
                                 // Away from the words, where a finger
                                 // scrolls, and from the edges, where a hand
                                 // holds the phone.
-                                hangUp.padding(.horizontal, 32)
+                                hangUp(width: width - 64).padding(.horizontal, 32)
                             }
                         }
                         .padding(.top, showsWords ? 0 : 24)
@@ -169,7 +173,7 @@ struct SimpleCallScreen: View {
             .dynamicTypeSize(DynamicTypeSize.large...DynamicTypeSize.accessibility2)
             .foregroundStyle(theme.pendingText)
             .lineLimit(2)
-            .minimumScaleFactor(0.6)
+            .minimumScaleFactor(0.45)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .accessibilityAddTraits(.isHeader)
@@ -207,12 +211,12 @@ struct SimpleCallScreen: View {
     }
 
     @ViewBuilder
-    private func middle(size: Double, isSideways: Bool = false) -> some View {
+    private func middle(size: Double, width: Double, isSideways: Bool = false) -> some View {
         if showsWords {
             SimpleCallWords(lines: lines, largest: size, isSideways: isSideways, needsLarge: display.fontSize > CallWords.largeCaptions, theme: theme, languageCode: languageCode, layout: layout)
                 .transition(.opacity)
         } else {
-            saying(size: size)
+            saying(size: size, width: width)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity)
         }
@@ -236,23 +240,23 @@ struct SimpleCallScreen: View {
 
     /// With words on the screen, that the call is over takes the place of
     /// the button, which is gone then.
-    private func ending(size: Double, grows edge: Alignment, @ViewBuilder of button: () -> some View) -> some View {
+    private func ending(size: Double, width: Double, grows edge: Alignment, @ViewBuilder of button: () -> some View) -> some View {
         button()
             .overlay(alignment: edge) {
-                if isOver, showsWords { saying(size: size).fixedSize(horizontal: false, vertical: true).transition(.opacity) }
+                if isOver, showsWords { saying(size: size, width: width).fixedSize(horizontal: false, vertical: true).transition(.opacity) }
             }
     }
 
-    private func saying(size: Double) -> some View {
+    private func saying(size: Double, width: Double) -> some View {
         VStack(spacing: size * 0.3) {
             if let line = moment.line {
                 Text(line)
-                    .font(.system(size: size * 0.72, weight: .semibold))
+                    .font(.system(size: WholeWords.size(size * 0.72, .semibold, of: line, in: width), weight: .semibold))
                     .foregroundStyle(theme.text)
             }
             ForEach(details, id: \.self) { detail in
                 Text(detail)
-                    .font(.system(size: size * 0.55, weight: .medium))
+                    .font(.system(size: WholeWords.size(size * 0.55, .medium, of: detail, in: width), weight: .medium))
                     .foregroundStyle(theme.pendingText)
                     .transition(.opacity)
             }
@@ -268,9 +272,9 @@ struct SimpleCallScreen: View {
     }
 
     @ViewBuilder
-    private var hangUp: some View {
+    private func hangUp(width: Double) -> some View {
         // Its room stays when the call is over, so nothing jumps.
-        SimpleHangUpButton(theme: theme, onHangUp: onHangUp)
+        SimpleHangUpButton(theme: theme, width: min(width, 460), onHangUp: onHangUp)
             .opacity(isOver ? 0 : 1)
             .allowsHitTesting(!isOver)
             .accessibilityHidden(isOver)
@@ -548,31 +552,54 @@ final class CallWordsLayout {
     /// has only a name or a number in it.
     static func directed(_ line: String, rightToLeft: Bool) -> String { line.isEmpty ? "" : (rightToLeft ? "\u{200F}" : "\u{200E}") + line }
 
-    static func width(of text: String, size: Double) -> Double {
-        let line = NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: size, weight: .bold)])
+    static func width(of text: String, size: Double, weight: UIFont.Weight = .bold) -> Double {
+        let line = NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: size, weight: weight)])
         return CTLineGetTypographicBounds(CTLineCreateWithAttributedString(line), nil, nil, nil)
+    }
+}
+
+/// A text that has no room for its longest word breaks it anywhere, without
+/// a hyphen, and in some languages one word is as wide as a small phone. So
+/// the letters are only as large as that word allows.
+@MainActor
+enum WholeWords {
+    static func size(_ size: Double, _ weight: UIFont.Weight, of text: String, in width: Double) -> Double {
+        let widest = text.split(whereSeparator: \.isWhitespace).map { CallWordsLayout.width(of: String($0), size: size, weight: weight) }.max() ?? 0
+        // Chinese needs no spaces, and may break between any two characters.
+        guard widest > width, width > 0, !text.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) else { return size }
+        return (size * width / widest * 0.98 * 2).rounded(.down) / 2
     }
 }
 
 /// One tap, as on any phone. See `FirstTouches` for what guards it.
 struct SimpleHangUpButton: View {
     let theme: CaptionTheme
+    let width: Double
     let onHangUp: () -> Void
     @State private var touches = FirstTouches(since: ProcessInfo.processInfo.systemUptime)
+    @ScaledMetric(relativeTo: .title) private var titleSize = 28.0
+
+    /// The icon beside the words, or above them where both have no room in
+    /// one row.
+    static func label(_ text: String, size: Double, width: Double) -> (size: Double, isStacked: Bool) {
+        let room = width - 32, beside = room - size * 1.4 - 12
+        if WholeWords.size(size, .bold, of: text, in: beside) == size { return (size, false) }
+        return (WholeWords.size(size, .bold, of: text, in: room), true)
+    }
 
     var body: some View {
+        let label = Self.label(CallText.hangUp, size: min(38, max(28, titleSize)), width: width)
+        let layout = label.isStacked ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
         Button {
             if touches.count(at: ProcessInfo.processInfo.systemUptime) { onHangUp() }
         } label: {
-            HStack(spacing: 12) {
+            layout {
                 Image(systemName: "phone.down.fill").accessibilityHidden(true)
-                Text(CallText.hangUp)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.7)
+                Text(CallText.hangUp).multilineTextAlignment(.center)
             }
-            .font(.title.weight(.bold))
-            .dynamicTypeSize(DynamicTypeSize.large...DynamicTypeSize.accessibility1)
+            .font(.system(size: label.size, weight: .bold))
             .padding(.horizontal, 16)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 84)
         }
         .buttonStyle(CallButtonStyle(fill: Color.red.deepShade, words: .white, edge: .clear))

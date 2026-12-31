@@ -294,6 +294,77 @@ struct CallLayoutTests {
         #expect(Rising.waiting(by: 0, of: 0) == 0)
     }
 
+    @Test("in every language no word of the simple screen is broken, on the button and beside the words too, down to the smallest iPhone", arguments: UILanguage.allCases)
+    func wholeWordsInEveryLanguage(_ language: UILanguage) {
+        func widest(_ text: String, _ size: Double, _ weight: UIFont.Weight) -> Double {
+            text.split(separator: " ").map { CallWordsLayout.width(of: String($0), size: size, weight: weight) }.max() ?? 0
+        }
+        Localization.$override.withValue(language) {
+            let titles = [CallText.connecting, CallText.wordsOnTheirWay, CallText.wordsWillAppear, CallText.noWords, CallText.ended]
+            let details = CallEnding.allCases.compactMap(\.detail) + [
+                CallText.connectionLost, CallText.callerUnheard, CallText.endsSoon, CallText.nobodySpeaks,
+                CallText.noWordsMicrophone, CallText.noWordsInternet, CallText.noWordsComputer, CallText.noWordsOther,
+            ]
+            for (width, sideways) in [(320.0, false), (375, false), (402, false), (568, true), (667, true), (874, true)] {
+                let room = sideways ? SimpleCallScreen.columnWidth(width) : width - 32
+                for large in [false, true] {
+                    let button = sideways ? room : room - 64
+                    let label = SimpleHangUpButton.label(CallText.hangUp, size: large ? 38 : 28, width: button)
+                    let inside = button - 32 - (label.isStacked ? 0 : label.size * 1.4 + 12)
+                    #expect(label.size >= 20, "\(width) \(CallText.hangUp) \(label)")
+                    #expect(language == .chineseSimplified || widest(CallText.hangUp, label.size, .bold) <= inside, "\(width) \(CallText.hangUp) \(label)")
+                    let size = (large ? 64.0 : 50) * (sideways ? 0.75 : 1)
+                    for (texts, part, weight) in [(titles, 0.72, UIFont.Weight.semibold), (details, 0.55, .medium)] {
+                        for text in texts {
+                            let fitted = WholeWords.size(size * part, weight, of: text, in: room)
+                            #expect(fitted >= 18, "\(width) \(fitted) \(text)")
+                            #expect(language == .chineseSimplified || widest(text, fitted, weight) <= room, "\(width) \(fitted) \(text)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("on the smallest iPhone at the largest text, in every language: both buttons of a ringing call are on the screen, captions have room during it, and how it ended is not under the buttons", arguments: AppLanguage.allCases.filter { $0 != .system })
+    func smallestIPhone(_ language: AppLanguage) async throws {
+        let room = Room(name: "enlarged", size: CGSize(width: 320, height: 568), safe: UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
+        let app = try await App(simple: false)
+        app.model.setAppLanguage(language)
+        defer { app.model.setAppLanguage(.hebrew) }
+        app.model.display.theme = .highContrast
+        app.line.ring(name: "Dana", id: "a")
+        let screen = try draw(LiveCaptionView(viewModel: app.model), room, .accessibilityExtraExtraExtraLarge)
+        defer { screen.close() }
+        #expect(await screen.waitFor { $0.part("callAnswer") != nil && $0.part("callDecline") != nil }, "\(screen.parts)")
+        try await Task.sleep(for: .milliseconds(800))
+        let answer = try check(screen.part("callAnswer"), "Answer", in: room, "\(screen.parts)"), decline = try check(screen.part("callDecline"), "Decline", in: room, "\(screen.parts)")
+        #expect(!answer.intersects(decline))
+
+        let streams = app.engine.streamsStarted
+        app.model.calls.answer()
+        try #require(await eventually { app.engine.streamsStarted > streams && app.model.phase.isListening })
+        app.engine.emit(TranscriptToken(utteranceID: UUID(), text: "Hello", isFinal: true, timestamp: 1))
+        #expect(await screen.waitFor { $0.part("callHangUp") != nil && $0.parts.contains { $0.label.contains("Hello") } }, "\(screen.parts)")
+        try await Task.sleep(for: .milliseconds(800))
+        var seen: Comment = "\(screen.parts)"
+        let hangUp = try check(screen.part("callHangUp"), "Hang up", in: room, seen)
+        let controls = try #require(screen.parts.filter { $0.isButton && !$0.identifier.hasPrefix("call") && $0.frame.minY > room.size.height / 2 }.map(\.frame.minY).min(), seen)
+        let line = try #require(screen.parts.first { $0.label.contains("Hello") }, seen).frame
+        // The row has the caller's name on top, and the words at its end.
+        let words = app.model.display.fontSize * 1.25
+        #expect(line.maxY - words >= hangUp.maxY && line.maxY <= controls, "the caption is \(line), the buttons begin at \(controls). \(seen)")
+        #expect(controls - hangUp.maxY > 100, "room for captions: \(hangUp.maxY) to \(controls). \(seen)")
+
+        app.line.end(.lineLost)
+        #expect(await screen.waitFor { $0.part("callEndedText") != nil && $0.part("callHangUp") == nil }, "\(screen.parts)")
+        try await Task.sleep(for: .milliseconds(800))
+        seen = "\(screen.parts)"
+        let ended = try #require(screen.part("callEndedText"), seen).frame
+        let below = try #require(screen.parts.filter { $0.isButton && !$0.identifier.hasPrefix("call") && $0.frame.minY > room.size.height / 3 }.map(\.frame.minY).min(), seen)
+        #expect(room.usable.contains(ended) && ended.maxY <= below, "the end is \(ended), the buttons begin at \(below). \(seen)")
+    }
+
     @Test("under a finger the words stay as they are, and a guess that gets shorter leaves its lines free")
     func layoutKeepsStill() {
         let layout = CallWordsLayout(), id = UUID()
@@ -449,6 +520,7 @@ struct CallLayoutTests {
         let room = Room(name: name, size: turned.size, safe: UIEdgeInsets(top: 0, left: turned.safe.left, bottom: 180, right: turned.safe.right))
         let app = try await App(simple: false)
         try await app.talk(saying: Self.words)
+        if text != .large { app.model.display.fontSize = 64 }
         let view = BigTextView(text: .constant("כן, אני מגיעה בעוד רבע שעה"), display: app.model.display, canSpeak: true, onSpeak: { _ in }, sendsToCaller: true)
         let screen = try draw(view.alertOverlay(for: app.model), room, text)
         defer { screen.close() }
@@ -456,11 +528,17 @@ struct CallLayoutTests {
         try await Task.sleep(for: .milliseconds(500))
         let seen: Comment = "\(name) \(text.rawValue) \(screen.parts)"
         let field = try #require(screen.textViews.first, seen), words = field.convert(field.bounds, to: nil)
-        let line = field.caretRect(for: field.beginningOfDocument).height
-        #expect(words.intersection(room.usable).height >= line && line > 40, "the words have \(words), a line \(line). \(seen)")
         let hangUp = try check(screen.part("callHangUp"), "Hang up", in: room, seen)
         let send = try #require(screen.parts.first { $0.isButton && $0.label == CallText.send }, seen).frame
-        #expect(room.usable.contains(send) && !send.intersects(words) && !hangUp.intersects(words) && !hangUp.intersects(send), seen)
+        for place in [field.beginningOfDocument, field.endOfDocument] {
+            field.selectedTextRange = field.textRange(from: place, to: place)
+            field.scrollRangeToVisible(field.selectedRange)
+            try await Task.sleep(for: .milliseconds(700))
+            // The caret stands out a little above and below its line.
+            let line = field.convert(field.caretRect(for: place), to: nil).insetBy(dx: 0, dy: 3)
+            #expect(line.height > 30 && line.minY >= hangUp.maxY && line.maxY <= send.minY, "the line at \(line) is cut: between \(hangUp.maxY) and \(send.minY). \(seen)")
+        }
+        #expect(room.usable.contains(send) && !hangUp.intersects(send) && words.height > 30, seen)
     }
 
     @Test("sideways with the keyboard up and no call, the text field is above the keyboard as well", arguments: ["sideways", "small sideways"], sizes)

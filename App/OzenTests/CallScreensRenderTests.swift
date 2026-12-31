@@ -15,7 +15,7 @@ struct CallScreensRenderTests {
         let language: AppLanguage
         let dark: Bool
         let large: Bool
-        var description: String { "\(language == .hebrew ? "he" : "en")-\(dark ? "dark" : "light")-\(large ? "large" : "normal")" }
+        var description: String { "\(language == .hebrew ? "he" : language == .english ? "en" : language.rawValue)-\(dark ? "dark" : "light")-\(large ? "large" : "normal")" }
         var textSize: UIContentSizeCategory { large ? .accessibilityExtraExtraExtraLarge : .large }
         static let all = [AppLanguage.hebrew, .english].flatMap { language in
             [true, false].flatMap { dark in [false, true].map { Look(language: language, dark: dark, large: $0) } }
@@ -27,7 +27,7 @@ struct CallScreensRenderTests {
     enum State: String, CaseIterable, Sendable {
         case ringing, connecting, connected, quiet, muted, missed, callerLeft, declined, newLink
         case simpleConnecting, simpleReady, simpleReadySilent, simpleNoWords, simpleWords, simpleSilent, simpleRoomUnheard, simpleReadyRoomUnheard, simpleEnded, simpleLost, simpleLong, simpleLongSpeech, loudspeaker, roomUnheard
-        case ringingOverSheet, saying, sayingWithoutCall, settingsOff, settingsOn, settingsNoMicrophone, typingEnded, ownNumber, ownNumberNotReady, callLink, callLinkProblem
+        case ringingOverSheet, saying, typing, sayingWithoutCall, settingsOff, settingsOn, settingsNoMicrophone, typingEnded, ownNumber, ownNumberNotReady, callLink, callLinkProblem
     }
 
     struct Device: Sendable {
@@ -37,6 +37,11 @@ struct CallScreensRenderTests {
         static let phone = Device(name: "phone", size: CGSize(width: 402, height: 874), safe: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0))
         static let small = Device(name: "small", size: CGSize(width: 375, height: 667), safe: UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
         static let sideways = Device(name: "sideways", size: CGSize(width: 874, height: 402), safe: UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62))
+        /// The smallest iPhone with its display enlarged, and the same as a
+        /// long sheet, where everything that scrolls shows at once.
+        static let enlarged = Device(name: "enlarged", size: CGSize(width: 320, height: 568), safe: UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
+        static let enlargedLong = Device(name: "enlargedLong", size: CGSize(width: 320, height: 1_400), safe: .zero)
+        static let enlargedSideways = Device(name: "enlargedSideways", size: CGSize(width: 568, height: 320), safe: .zero)
         static let tablet = Device(name: "tablet", size: CGSize(width: 1_032, height: 1_376), safe: UIEdgeInsets(top: 24, left: 0, bottom: 20, right: 0))
     }
 
@@ -54,6 +59,17 @@ struct CallScreensRenderTests {
         guard folder != nil else { return }
         for device in [Device.small, .sideways, .tablet] {
             for large in [false, true] { try await draw(state, Look(language: .hebrew, dark: true, large: large), on: device) }
+        }
+    }
+
+    @Test("in every other language, on the smallest iPhone at the largest text size", arguments: State.allCases)
+    func otherLanguages(_ state: State) async throws {
+        guard folder != nil, ProcessInfo.processInfo.environment["OZEN_CALL_LANGUAGES"] != nil else { return }
+        let long: [State] = [.settingsOn, .settingsNoMicrophone, .ownNumber, .ownNumberNotReady, .callLink, .callLinkProblem]
+        for language in AppLanguage.allCases where ![.system, .hebrew, .english].contains(language) {
+            let look = Look(language: language, dark: true, large: true)
+            try await draw(state, look, on: long.contains(state) ? .enlargedLong : .enlarged)
+            if state.rawValue.hasPrefix("simple") || state == .typing { try await draw(state, look, on: .enlargedSideways) }
         }
     }
 
@@ -107,7 +123,7 @@ struct CallScreensRenderTests {
             line.connectsAtOnce = false
             line.ring(name: name)
             model.calls.answer()
-        case .connected, .saying: talk()
+        case .connected, .saying, .typing: talk()
         case .typingEnded:
             talk()
             line.end(.callerLeft)
@@ -189,7 +205,7 @@ struct CallScreensRenderTests {
             return AnyView(NavigationStack { OwnNumberView(viewModel: model) }.readingDirection(of: model.uiLanguage))
         case .ownNumberNotReady: return AnyView(NavigationStack { OwnNumberView(viewModel: model) }.readingDirection(of: model.uiLanguage))
         case .callLink, .callLinkProblem: return AnyView(NavigationStack { CallLinkView(viewModel: model) }.readingDirection(of: model.uiLanguage))
-        case .saying, .sayingWithoutCall, .typingEnded: return AnyView(TypeToSpeakView(viewModel: model).alertOverlay(for: model))
+        case .saying, .typing, .sayingWithoutCall, .typingEnded: return AnyView(TypeToSpeakView(viewModel: model).alertOverlay(for: model))
         case .ringingOverSheet: return AnyView(SettingsView(viewModel: model).alertOverlay(for: model))
         default: return AnyView(LiveCaptionView(viewModel: model).readingDirection(of: model.uiLanguage))
         }
@@ -216,7 +232,7 @@ struct CallScreensRenderTests {
         let host = UIHostingController(rootView: screen(state, look))
         host.traitOverrides.preferredContentSizeCategory = look.textSize
         host.traitOverrides.horizontalSizeClass = device.name == "tablet" ? .regular : .compact
-        host.traitOverrides.verticalSizeClass = device.name == "sideways" ? .compact : .regular
+        host.traitOverrides.verticalSizeClass = device.size.height < 500 ? .compact : .regular
         window.rootViewController = host
         window.makeKeyAndVisible()
         let given = window.safeAreaInsets
@@ -232,10 +248,26 @@ struct CallScreensRenderTests {
         let name = "\(state.rawValue)-\(device.name)-\(look)"
         if let folder {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-                _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            func scrolling(in view: UIView) -> UIScrollView? {
+                if let list = view as? UIScrollView, list.contentSize.height > list.bounds.height { return list }
+                return view.subviews.lazy.compactMap(scrolling).first
             }
-            try #require(picture.pngData()).write(to: folder.appendingPathComponent("\(name).png"))
+            // Taller than the simulator can draw at once: page by page.
+            let list = device.name.hasSuffix("Long") ? scrolling(in: window) : nil
+            var page = 0, more = true
+            while more, page < 12 {
+                let picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                try #require(picture.pngData()).write(to: folder.appendingPathComponent("\(name)\(list == nil ? "" : "-\(page)").png"))
+                page += 1
+                more = false
+                if let list, list.contentOffset.y + list.bounds.height < list.contentSize.height - 1 {
+                    list.contentOffset.y = min(list.contentOffset.y + list.bounds.height * 0.9, list.contentSize.height - list.bounds.height)
+                    try await Task.sleep(for: .milliseconds(250))
+                    more = true
+                }
+            }
         }
         #expect(host.view.bounds.size == device.size, "\(name)")
     }
