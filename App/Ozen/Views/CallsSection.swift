@@ -182,6 +182,7 @@ struct CallLineStatus: View {
 /// how to forward all calls.
 struct OwnNumberView: View {
     @Bindable var viewModel: LiveCaptionViewModel
+    @ScaledMetric(relativeTo: .headline) private var numberCircle = 30.0
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var ready: Bool { Self.mayForward(phoneCanBeWoken: viewModel.calls.canBeWoken, computer: viewModel.calls.line.reach) }
@@ -290,7 +291,7 @@ struct OwnNumberView: View {
             Text("\(number)")
                 .font(.headline.monospacedDigit())
                 .foregroundStyle(.white)
-                .frame(minWidth: 30, minHeight: 30)
+                .frame(width: numberCircle, height: numberCircle)
                 .background(OzenPalette.tealFill, in: Circle())
                 .accessibilityHidden(true)
             Text(text)

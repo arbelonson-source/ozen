@@ -116,4 +116,6 @@ public enum CallText {
     public static var callerVoiceLoud: String { tr("ברמקול", "On the loudspeaker") }
     public static var callerVoiceNone: String { tr("בלי קול", "No voice") }
     public static var callerVoiceNote: String { tr("הכתוביות מופיעות בכל מקרה. ״ליד האוזן״ הוא גם באוזניות ובמכשירי שמיעה. ברמקול שומעים גם מי שנמצאים מסביב.", "Captions appear either way. At the ear includes headphones and hearing aids. On the loudspeaker, people nearby hear it too.") }
+    public static var writtenInEndedCall: String { tr("הטקסט הזה נכתב בשיחה שהסתיימה. כדי לשלוח אותו בשיחה הזאת, שנו בו משהו.", "This was typed in a call that has ended. To send it in this call, change something in it.") }
+    public static var microphoneAfterCall: String { tr("אפשר לאשר את המיקרופון אחרי השיחה.", "You can allow the microphone after the call.") }
 }

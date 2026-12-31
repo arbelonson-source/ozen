@@ -21,6 +21,8 @@ public final class CallsModel {
         public let seconds: TimeInterval?
         /// Answered, whether or not it got as far as being connected.
         public let wasAnswered: Bool
+        /// The caller heard nothing, because Ozen may not use the microphone.
+        public var microphoneWasRefused = false
         public var id: String { call.id }
     }
 
@@ -39,6 +41,7 @@ public final class CallsModel {
         var isSilent: @MainActor (TimeInterval) -> Bool = { _ in false }
         /// What the microphone hears goes out to the caller.
         var callerHears: @MainActor () -> Bool = { true }
+        var microphoneIsRefused: @MainActor () -> Bool = { false }
         var now: @MainActor () -> TimeInterval = { Date().timeIntervalSince1970 }
         var sleep: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
         var note: @MainActor (String) -> Void = { _ in }
@@ -344,7 +347,8 @@ public final class CallsModel {
         }
         let by: CallEnding.HungUpBy = askedToHangUp ? .person : around.isInterrupted() ? .phoneCall : around.captionsRun() ? .person : .captionsStopping
         let ending = CallEnding(reason, answered: answered, hungUpBy: by)
-        ended = Ended(call: call, ending: ending, at: now, seconds: seconds, wasAnswered: answered)
+        let refused = answered && around.microphoneIsRefused()
+        ended = Ended(call: call, ending: ending, at: now, seconds: seconds, wasAnswered: answered, microphoneWasRefused: refused)
         if let seconds { around.note("call ended after \(Int(seconds)) s") }
         if rangHere == call.id, !answered { settleNotification(call, ending, at: now) }
         if ending.buzzes { endCue = UUID() }
@@ -356,7 +360,8 @@ public final class CallsModel {
                 self?.repliesWait = false
             }
         }
-        guard let wait = ending.hidesAfter(simple: usesSimpleScreen), usesSimpleScreen || !around.screenReaderRuns() else { return }
+        // With something to do on the card, it waits for the person.
+        guard let wait = ending.hidesAfter(simple: usesSimpleScreen), usesSimpleScreen || !(around.screenReaderRuns() || refused) else { return }
         hiding = Task { [weak self, sleep = around.sleep] in
             do { try await sleep(wait) } catch { return }
             guard let self, !Task.isCancelled, self.newLink == .idle else { return }
