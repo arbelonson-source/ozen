@@ -30,6 +30,7 @@ struct OnboardingView: View {
     /// without a word as it opened.
     @State private var pickedModel: Bool
     @State private var finishing = false
+    @State private var pickedLanguage = false
     @State private var storage: (request: StorageRequest, value: OnboardingModelStorage)?
 
     init(viewModel: LiveCaptionViewModel) {
@@ -222,6 +223,7 @@ struct OnboardingView: View {
                 ForEach(UILanguage.allCases, id: \.self) { language in
                     VStack(alignment: .leading, spacing: 8) {
                         LanguageChoiceRow(name: language.spokenName, selected: selected == language) {
+                            pickedLanguage = true
                             Task { await viewModel.setSpokenLanguage(language) }
                         }
                         if selected == language, let note = languageNote {
@@ -561,12 +563,22 @@ struct OnboardingView: View {
         return languagePage
     }
 
+    private var languageOnSkip: UILanguage? {
+        guard let languagePage = steps.firstIndex(of: .language) else { return nil }
+        return viewModel.settings.spokenLanguageOnSkip(
+            preferredLanguages: Locale.preferredLanguages, pickedByHand: pickedLanguage,
+            pastTheQuestion: page > languagePage, ranBefore: viewModel.walkthroughRanBefore
+        )
+    }
+
     private var skipButton: some View {
         Button {
+            let language = languageOnSkip
             if let languagePage = skipsToLanguage {
+                if let language { Task { await viewModel.setSpokenLanguage(language) } }
                 withAnimation(reduceMotion ? nil : .default) { page = languagePage }
             } else {
-                finish()
+                finish(speaking: language)
             }
         } label: {
             // Bare text is a ~25 pt target beside the 50 pt Next
@@ -644,10 +656,11 @@ struct OnboardingView: View {
         }
     }
 
-    private func finish() {
+    private func finish(speaking language: UILanguage? = nil) {
         guard !finishing else { return }
         finishing = true
         Task {
+            if let language { await viewModel.setSpokenLanguage(language) }
             await viewModel.checkPhoneIfNeverChecked(modelPicked: pickedModel)
             withAnimation(reduceMotion ? nil : .default) {
                 viewModel.completeOnboarding(microphoneDenied: microphone == .denied)

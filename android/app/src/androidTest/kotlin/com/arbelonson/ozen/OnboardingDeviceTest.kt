@@ -1,5 +1,7 @@
 package com.arbelonson.ozen
 
+import java.util.Locale
+import android.os.LocaleList
 import android.Manifest
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -567,6 +569,41 @@ class OnboardingDeviceTest {
         assertEquals(false, app.settings.current.value.hasCompletedOnboarding)
         compose.onNodeWithText("Skip").performClick()
         compose.waitUntil(5_000) { app.settings.current.value.hasCompletedOnboarding }
+    }
+
+    @Test
+    fun onAPhoneInNoneOfTheAppsLanguagesSkipStartsCaptionsInEnglish() = onAnItalianPhone {
+        compose.onNodeWithText("Skip").performClick()
+        compose.onNodeWithText("Which language do people around you speak?").assertExists()
+        compose.waitUntil(5_000) { app.settings.current.value.languageCode == "en" }
+        compose.onNodeWithText("English").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("Skip").performClick()
+        compose.waitUntil(60_000) { app.settings.current.value.hasCompletedOnboarding }
+        assertEquals("en", app.settings.current.value.languageCode)
+    }
+
+    @Test
+    fun onAPhoneInNoneOfTheAppsLanguagesSkipKeepsHebrewThatWasTapped() = onAnItalianPhone {
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText(UILanguage.Hebrew.spokenName).performScrollTo().performClick()
+        compose.onNodeWithText("Skip").performClick()
+        compose.waitUntil(60_000) { app.settings.current.value.hasCompletedOnboarding }
+        assertEquals("he", app.settings.current.value.languageCode)
+    }
+
+    private fun onAnItalianPhone(walk: () -> Unit) {
+        val phone = LocaleList.getDefault()
+        try {
+            compose.runOnUiThread {
+                LocaleList.setDefault(LocaleList(Locale.ITALY))
+                app.settings.change { it.phoneSpeed = null }
+            }
+            compose.waitForIdle()
+            walk()
+        } finally {
+            compose.runOnUiThread { LocaleList.setDefault(phone) }
+        }
     }
 
     @Test

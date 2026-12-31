@@ -140,11 +140,12 @@ enum class AppLanguage(val rawValue: String, private val fixed: UILanguage?) {
 
     /**
      * [System] walks the phone's preferred languages in order and uses the
-     * first one a supported language matches; Hebrew is the fallback when
-     * none of them do.
+     * first one a supported language matches. A phone that names only
+     * other languages gets English; one that names none gets Hebrew.
      */
     fun resolved(preferredLanguages: List<String>): UILanguage =
-        fixed ?: preferredLanguages.firstNotNullOfOrNull { UILanguage.match(it) } ?: UILanguage.Hebrew
+        fixed ?: preferredLanguages.firstNotNullOfOrNull { UILanguage.match(it) }
+            ?: if (preferredLanguages.isEmpty()) UILanguage.Hebrew else UILanguage.English
 
     val chosen: UILanguage? get() = fixed
 

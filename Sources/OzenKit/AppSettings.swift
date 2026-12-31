@@ -466,6 +466,17 @@ public struct AppSettings: Codable, Sendable, Equatable, CustomStringConvertible
         return here
     }
 
+    /// What Skip in the walkthrough sets the spoken language to on a phone
+    /// that names only languages Ozen doesn't have, so that captions follow
+    /// the app into English; nil leaves it. A language tapped or already
+    /// passed, and a walkthrough shown again, are the person's own choice.
+    public func spokenLanguageOnSkip(preferredLanguages: [String], pickedByHand: Bool, pastTheQuestion: Bool, ranBefore: Bool) -> UILanguage? {
+        guard !pickedByHand, !pastTheQuestion, !ranBefore, appLanguage == .system, spokenLanguage == .hebrew,
+              !preferredLanguages.isEmpty, preferredLanguages.allSatisfy({ UILanguage.match(languageTag: $0) == nil })
+        else { return nil }
+        return .english
+    }
+
     public var walkthroughModelPicked: Bool {
         if deviceModelCheck != nil || keepsHandPick(in: spokenLanguage) { return true }
         // Older settings have no hand-pick marker. Only fit the language's untouched default.

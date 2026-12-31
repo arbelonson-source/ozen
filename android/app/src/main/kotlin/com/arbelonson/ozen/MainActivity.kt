@@ -668,6 +668,7 @@ private fun OzenApp(
                                 onAddAlert = app.captions::addAlert,
                                 onFinish = onboarding.finish,
                                 onFontSize = { size -> app.settings.change { it.display = it.display.copy(fontSize = size) } },
+                                shownAgain = app.captions.walkthroughShownAgain,
                             )
                         }
                         Front.Settings -> {

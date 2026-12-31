@@ -194,6 +194,7 @@ internal fun OnboardingScreen(
     onAddAlert: (String) -> Unit,
     onFinish: () -> Unit,
     onFontSize: (Double) -> Unit,
+    shownAgain: Boolean = false,
 ) {
     val pages = OnboardingPlan.pages(settings.engine)
     val languagePage = pages.indexOf(OnboardingPage.Language)
@@ -254,6 +255,17 @@ internal fun OnboardingScreen(
             }
         }
     }
+    var pickedLanguage by rememberSaveable { mutableStateOf(false) }
+    // A saved phone check marks a walkthrough that ran before; the engines
+    // with no check are covered by [shownAgain].
+    val followAppLanguageOnSkip = {
+        latestSettings.spokenLanguageOnSkip(
+            StartCaptionsRequest.phoneLanguages(),
+            pickedByHand = pickedLanguage,
+            pastTheQuestion = pager.currentPage > languagePage,
+            ranBefore = shownAgain || latestSettings.phoneSpeed != null,
+        )?.let(onSpokenLanguage)
+    }
     // A name typed and then "Next" or a swipe instead of "Add" was dropped
     // on the iPhone, and the name alert never came.
     LaunchedEffect(pager) {
@@ -303,7 +315,10 @@ internal fun OnboardingScreen(
                                 item { Point(Icons.Rounded.Keyboard, tr("ואפשר גם להקליד תשובה, והטלפון יקריא אותה בקול.", "And you can type a reply, and the phone will speak it aloud.")) }
                             }
                         }
-                        OnboardingPage.Language -> LanguagePage(settings.spokenLanguage, onSpokenLanguage)
+                        OnboardingPage.Language -> LanguagePage(settings.spokenLanguage) {
+                            pickedLanguage = true
+                            onSpokenLanguage(it)
+                        }
                         OnboardingPage.Model -> ModelPage(settings, phoneModels) { turnTo(page + 1) }
                         OnboardingPage.Microphone -> MicrophonePage(settings, microphone, notifications, microphoneCanAskAgain, onApproveMicrophone, onApproveNotifications, onOpenPhoneSettings, onOpenNotificationSettings)
                         OnboardingPage.Name -> NamePage(settings, nameDraft, addDraft, onAddAlert)
@@ -338,11 +353,9 @@ internal fun OnboardingScreen(
                 // or Arabic conversation as Hebrew-letter nonsense, after the
                 // Hebrew model downloaded. From that page on, Skip finishes.
                 onSkip = {
-                    if (pager.currentPage < languagePage && Localization.language != settings.spokenLanguage) {
-                        turnTo(languagePage)
-                    } else {
-                        finish()
-                    }
+                    val toTheQuestion = pager.currentPage < languagePage && Localization.language != settings.spokenLanguage
+                    if (!finishing) followAppLanguageOnSkip()
+                    if (toTheQuestion) turnTo(languagePage) else finish()
                 },
                 onFinish = { finish() },
             )

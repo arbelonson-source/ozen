@@ -363,6 +363,10 @@ class CaptionSession(
      */
     internal var launchHandled = false
 
+    /** Settings asked for the walkthrough again in this run of the app. */
+    var walkthroughShownAgain = false
+        private set
+
     fun firstAppearancePending(): Boolean = !launchHandled
 
     fun mayStartCaptions(): Boolean = loadCrash.mayStartCaptions(settings.current.value.engine)
@@ -1205,6 +1209,7 @@ class CaptionSession(
             replies.userTookControl()
             pipeline.stop()
         }
+        walkthroughShownAgain = true
         settings.change { it.hasCompletedOnboarding = false }
         forgetHandPause()
         launchHandled = false
