@@ -36,7 +36,19 @@ struct RetentionJournalSharedCasesTests {
             for entry in item["journal"] as! [[String: Any]] {
                 journal.append(entry["text"] as! String, at: now - (entry["daysAgo"] as! NSNumber).doubleValue * day)
             }
+            let blocked = item["blockedRetryFiles"] as? Bool == true
+            if blocked {
+                for name in [".pending-caption-removals", ".pending-expiry-removals"] {
+                    let blocker = folder.appendingPathComponent("history").appendingPathComponent(name)
+                    try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: false)
+                }
+            }
             store.deleteConversations(inactiveBefore: now - retentionDays * day, protecting: protected, journal: journal)
+            if blocked {
+                let expected = (item["keptDaysAgo"] as! [NSNumber]).map { now - $0.doubleValue * day }
+                #expect(store.listSummaries().map(\.startedAt) == expected)
+                #expect(store.lastAutomaticExpiryFailed)
+            }
             if sweeps > 0 {
                 #expect(store.listSummaries().count == 1)
                 #expect(journal.entries().contains { $0.text.contains("old words") })

@@ -1927,7 +1927,7 @@ public struct TranscriptHistoryStore: Sendable {
         var deleted = 0
         var deletedIDs: Set<UUID> = []
         let files = retentionFiles(protecting: protected, cutoff: cutoff, log: log)
-        let expired = files.filter { file in
+        var expired = files.filter { file in
             if let id = file.id, protected.contains(id) { return false }
             return file.expires(before: cutoff, onlyDamaged: onlyDamaged)
         }
@@ -1955,10 +1955,13 @@ public struct TranscriptHistoryStore: Sendable {
             } catch {
                 // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
-                guard PendingCaptionRemovals.clean(Array(targets.values), in: journal, checkOnly: true) else {
+                if !PendingCaptionRemovals.clean(Array(targets.values), in: journal, checkOnly: true) {
                     log("journal cleanup blocked expiry")
-                    if !onlyDamaged { expiryStatus.failed = !expired.isEmpty }
-                    return (0, [])
+                    leftInJournal = true
+                    expired.removeAll { file in
+                        guard let target = targets[file.url] else { return false }
+                        return !PendingCaptionRemovals.clean([target], in: journal, checkOnly: true)
+                    }
                 }
             }
         }

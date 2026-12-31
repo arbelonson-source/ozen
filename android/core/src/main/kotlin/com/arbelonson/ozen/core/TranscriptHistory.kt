@@ -1609,7 +1609,7 @@ class TranscriptHistoryStore(
     internal fun deleteExpiredFiles(cutoff: Double, protecting: Set<UUID>, onlyDamaged: Boolean, journal: SessionJournal?, log: (String) -> Unit): Int = synchronized(lock) {
         var deleted = 0
         val files = retentionFiles(protecting, cutoff, log)
-        val expired = files.filter { it.expires(cutoff, onlyDamaged) && it.id !in protecting }
+        var expired = files.filter { it.expires(cutoff, onlyDamaged) && it.id !in protecting }
         val targets = mutableMapOf<File, PendingCaptionRemovals.Target>()
         var leftInJournal = false
         val pending = journal?.let {
@@ -1636,8 +1636,11 @@ class TranscriptHistoryStore(
                 log("could not prepare journal cleanup")
                 if (!PendingCaptionRemovals.clean(targets.values, journal, checkOnly = true)) {
                     log("journal cleanup blocked expiry")
-                    if (!onlyDamaged) lastExpiryFailed.value = expired.isNotEmpty()
-                    return@synchronized 0
+                    leftInJournal = true
+                    expired = expired.filter { entry ->
+                        val target = targets[entry.file] ?: return@filter true
+                        PendingCaptionRemovals.clean(listOf(target), journal, checkOnly = true)
+                    }
                 }
                 null
             }

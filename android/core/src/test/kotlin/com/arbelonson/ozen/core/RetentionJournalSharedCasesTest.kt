@@ -53,7 +53,18 @@ class RetentionJournalSharedCasesTest {
                 for (entry in case.getValue("journal").jsonArray.map { it.jsonObject }) {
                     journal.append(entry.getValue("text").jsonPrimitive.content, now - entry.getValue("daysAgo").jsonPrimitive.double * day)
                 }
+                val blocked = case["blockedRetryFiles"]?.jsonPrimitive?.boolean == true
+                if (blocked) {
+                    for (name in listOf(".pending-caption-removals", ".pending-expiry-removals")) {
+                        assertTrue(File(directory, "history/$name").mkdir())
+                    }
+                }
                 store.deleteConversations(now - retentionDays * day, protected, journal)
+                if (blocked) {
+                    val kept = case.getValue("keptDaysAgo").jsonArray.map { now - it.jsonPrimitive.double * day }
+                    assertEquals(kept, store.listSummaries().map { it.startedAt })
+                    assertTrue(store.expiryFailed)
+                }
                 if (sweeps > 0) {
                     assertEquals(1, store.listSummaries().size)
                     assertTrue(journal.entries().any { "old words" in it.text })
