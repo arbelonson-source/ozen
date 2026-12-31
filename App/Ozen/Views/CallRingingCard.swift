@@ -13,6 +13,7 @@ struct CallRingingCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.screenIsLow) private var screenIsLow
     @AccessibilityFocusState private var focused: Bool
 
     static func spoken(_ call: IncomingCall) -> String {
@@ -37,8 +38,9 @@ struct CallRingingCard: View {
                 }
             }
         }
-        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
-        .padding(18)
+        // Both buttons have to be on the screen, whatever the language.
+        .dynamicTypeSize(...(screenIsLow ? DynamicTypeSize.accessibility1 : .accessibility3))
+        .padding(screenIsLow ? 12 : 18)
         .frame(maxWidth: 720)
         .foregroundStyle(.white)
         .background {
@@ -58,7 +60,7 @@ struct CallRingingCard: View {
     private var caller: some View {
         let layout = BannerIconLayout.layout(at: dynamicTypeSize)
         return layout {
-            RingingPhone()
+            if !screenIsLow || !dynamicTypeSize.isAccessibilitySize { RingingPhone() }
             VStack(alignment: .leading, spacing: 4) {
                 Text(CallText.ringing)
                     .font(.title2.weight(.bold))
@@ -133,8 +135,12 @@ struct CallButtonLabel: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: systemImage).accessibilityHidden(true)
+            // Between two words it wraps, and a single one gets smaller: with
+            // too little room it would break anywhere, "Ablehne-n".
             Text(title)
                 .multilineTextAlignment(.center)
+                .lineLimit(title.contains(" ") ? nil : 1)
+                .minimumScaleFactor(0.6)
                 .fixedSize(horizontal: !wraps, vertical: true)
         }
         .font(.title3.weight(.bold))

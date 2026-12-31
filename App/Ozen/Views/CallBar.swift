@@ -1,6 +1,5 @@
 import OzenKit
 import SwiftUI
-import UIKit
 
 /// Over the captions during a call: who, how long, whether the microphone is
 /// on, and hang up. Slim, since the captions are what the person came for.
@@ -24,11 +23,12 @@ struct CallBar: View {
     /// the call keeps one line with who it is, the microphone and the way out.
     var isSlim = false
     var loudspeaker: CallsModel.Loudspeaker?
-    /// Without the permission for the microphone there is a way to give it:
-    /// once refused, only in the iPhone's own settings.
-    var access = MicrophoneAccess.allowed
-    var onAllow: () -> Void = {}
-    @Environment(\.openURL) private var openURL
+    /// Nobody was asked for the microphone yet. After a refusal nothing is
+    /// offered here: iOS closes an app whose permission is changed in the
+    /// phone's settings, and the call with it. The card after the call does.
+    var isRefused = false
+    var onAllow: (() -> Void)?
+    @Environment(\.screenIsLow) private var screenIsLow
     let onMicrophone: () -> Void
     let onHangUp: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -40,13 +40,15 @@ struct CallBar: View {
     private var microphoneNote: String {
         let caller = callerUnheard && !isMuted ? [CallText.callerUnheard] : []
         let room = roomUnheard ? [CallText.roomUnheard] + (isCompact ? [] : [CallText.roomUnheardAlerts]) : []
-        return (caller + room).joined(separator: " ")
+        // At the largest text the captions need the line more.
+        let later = isRefused && !isCompact && !screenIsLow && !dynamicTypeSize.isAccessibilitySize ? [CallText.microphoneAfterCall] : []
+        return (caller + room + (caller.isEmpty ? [] : later)).joined(separator: " ")
     }
     private var isDead: Bool { since != nil && !microphoneIsOn }
     /// "Microphone off" would be about a button nobody pressed.
-    private var namesMicrophone: Bool { isMuted || microphoneNote.isEmpty }
+    private var namesMicrophone: Bool { isMuted || (microphoneNote.isEmpty && !screenIsLow) }
     /// Sideways there is no height for more than a row.
-    private var isLow: Bool { isCompact || verticalSizeClass == .compact }
+    private var isLow: Bool { isCompact || screenIsLow || verticalSizeClass == .compact }
     private var large: Bool { dynamicTypeSize.isAccessibilitySize && !isLow }
     private var live: Color { Color.green.readable(on: theme.colorScheme) }
     private var warning: Color { Color.orange.readable(on: theme.colorScheme) }
@@ -67,6 +69,8 @@ struct CallBar: View {
                     Button(action: onHangUp) {
                         Label(CallText.hangUp, systemImage: "phone.down.fill")
                             .font(.headline)
+                            .lineLimit(1)
+                            .fixedSize()
                             .padding(.horizontal, 14)
                             .frame(minWidth: 64, minHeight: 44)
                             .foregroundStyle(.white)
@@ -105,12 +109,9 @@ struct CallBar: View {
                     .accessibilityIdentifier("callMicrophoneNote")
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .padding(.bottom, 4)
-                if access != .allowed, !isCompact {
-                    Button {
-                        if access == .notAsked { return onAllow() }
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                    } label: {
-                        Text(access == .notAsked ? tr("לאשר את המיקרופון", "Approve the microphone") : tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"))
+                if let onAllow, !isCompact {
+                    Button(action: onAllow) {
+                        Text(tr("לאשר את המיקרופון", "Approve the microphone"))
                             .font(.subheadline.weight(.semibold))
                             .underline()
                             .frame(minHeight: 44)
@@ -118,7 +119,7 @@ struct CallBar: View {
                     }
                     .buttonStyle(.plain)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    .accessibilityIdentifier(access == .notAsked ? "callAllowsMicrophone" : "callOpensSettings")
+                    .accessibilityIdentifier("callAllowsMicrophone")
                 }
             }
         }
@@ -153,7 +154,7 @@ struct CallBar: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(CallPresentation.title(call))
                 .font(.headline)
-                .lineLimit(large ? 2 : 1)
+                .lineLimit(large || screenIsLow ? 2 : 1)
             if let since {
                 TimelineView(.periodic(from: Date(timeIntervalSince1970: since), by: 1)) { clock in
                     status(time: CallPresentation.duration(clock.date.timeIntervalSince1970 - since))
@@ -279,8 +280,8 @@ extension CallBar {
             call: call, since: calls.connectedSince, microphoneIsOn: viewModel.callHearsMicrophone,
             isMuted: calls.line.isMuted, isQuiet: calls.line.isQuiet, nobodySpeaks: calls.nobodySpeaks,
             roomUnheard: viewModel.callRoomIsUnheard, callerUnheard: viewModel.callerCannotHear, endsSoon: calls.line.endsSoon,
-            theme: theme, isCompact: isCompact, isSlim: isSlim, loudspeaker: calls.loudspeaker, access: viewModel.callMicrophoneAccess,
-            onAllow: { Task { await viewModel.askForTheMicrophone() } }, onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
+            theme: theme, isCompact: isCompact, isSlim: isSlim, loudspeaker: calls.loudspeaker, isRefused: viewModel.callMicrophoneAccess == .refused, onAllow: viewModel.callMicrophoneAccess == .notAsked ? { Task { await viewModel.askForTheMicrophone() } } : nil,
+            onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
         )
     }
 }

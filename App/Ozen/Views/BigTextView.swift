@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import OzenKit
 
 /// Type on the same phone or turn a reply around for someone across the table.
@@ -11,6 +12,8 @@ struct BigTextView: View {
     /// The call has just ended: the button stays where it was and does
     /// nothing for a moment.
     var waits = false
+    /// Why this text can't be sent, whatever is pressed.
+    var notSent: String?
 
     @State private var isFlipped = false
     @State private var clearedText: String?
@@ -59,13 +62,22 @@ struct BigTextView: View {
         let beside = compactHeight || (room.width >= 480 && room.height < 240)
         let layout = beside ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         return layout {
-            ZStack { words }
+            ZStack { words(in: room.height) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
                 .animation(reduceMotion || isEmpty ? nil : .easeInOut(duration: 0.34), value: isFlipped)
-            if let silentNotice {
+            if silentNotice != nil || notSent != nil {
                 ScrollView {
-                    MediaVolumeNotice(notice: silentNotice)
+                    Group {
+                        if let notSent {
+                            Label(notSent, systemImage: "phone.down.fill")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.readable(.orange))
+                                .accessibilityIdentifier("bigTextNotSent")
+                        } else if let silentNotice {
+                            MediaVolumeNotice(notice: silentNotice)
+                        }
+                    }
                         .padding(.horizontal, 16)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noticeHeight = $0 }
                 }
@@ -78,8 +90,20 @@ struct BigTextView: View {
         }
     }
 
+    /// Sideways with the keyboard up, under a call, there is less room than
+    /// one of these lines takes. The letters get smaller then, and the field
+    /// is exactly as high as the whole lines in it, so none is ever cut.
+    static func wholeLines(_ size: CGFloat, in height: CGFloat) -> (size: CGFloat, height: CGFloat) {
+        func line(_ size: CGFloat) -> CGFloat { UIFont.systemFont(ofSize: size, weight: .bold).lineHeight }
+        var size = size
+        while size > 20, line(size) > height { size -= 1 }
+        return (size, max(1, (height / line(size)).rounded(.down)) * line(size))
+    }
+
+
     @ViewBuilder
-    private var words: some View {
+    private func words(in height: CGFloat) -> some View {
+        let typed = compactHeight ? Self.wholeLines(fontSize, in: height) : (size: fontSize, height: height)
         if isFlipped {
             // Read-only while upside down: editing text that is drawn
             // rotated would put the cursor where no one expects it.
@@ -93,7 +117,7 @@ struct BigTextView: View {
                 .transition(handoff(toReader: true))
         } else {
             TextEditor(text: $text)
-                .font(.system(size: fontSize, weight: .bold))
+                .font(.system(size: typed.size, weight: .bold))
                 .foregroundStyle(theme.text)
                 .tint(theme.chrome)
                 .scrollContentBackground(.hidden)
@@ -103,15 +127,18 @@ struct BigTextView: View {
                 .background(alignment: .topLeading) {
                     if text.isEmpty {
                         Text(tr("כתבו כאן…", "Type here…"))
-                            .font(.system(size: fontSize, weight: .bold))
+                            .font(.system(size: typed.size, weight: .bold))
                             .foregroundStyle(theme.pendingText)
                             .lineLimit(2)
                             .minimumScaleFactor(0.6)
                             .padding(.horizontal, 5)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, compactHeight ? 0 : 8)
                             .accessibilityHidden(true)
                     }
                 }
+                .background(EditorMargins(vertical: compactHeight ? 0 : 8))
+                .frame(height: compactHeight ? typed.height : nil)
+                .clipped()
                 .padding(.horizontal, 16)
                 .padding(.top, compactHeight ? 0 : 8)
                 .transition(handoff(toReader: false))
@@ -294,5 +321,53 @@ private struct BigTextActionLabel: LabelStyle {
                 .minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// The room above and below the words inside a `TextEditor`, which SwiftUI
+/// has no word for. As they scroll, a line stands that much too high or too
+/// low, and a field of whole lines cuts it.
+private struct EditorMargins: UIViewRepresentable {
+    let vertical: CGFloat
+
+    final class Finder: UIView {
+        var vertical: CGFloat = 8
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            apply()
+        }
+
+        func apply() {
+            func editor(in view: UIView) -> UITextView? { view as? UITextView ?? view.subviews.lazy.compactMap(editor).first }
+            var above = superview
+            for _ in 0..<8 {
+                guard let view = above else { return }
+                if let editor = editor(in: view) {
+                    guard editor.textContainerInset.top != vertical else { return }
+                    editor.textContainerInset.top = vertical
+                    editor.textContainerInset.bottom = vertical
+                    return
+                }
+                above = view.superview
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Finder {
+        let view = Finder()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: Finder, context: Context) {
+        view.vertical = vertical
+        view.setNeedsLayout()
     }
 }

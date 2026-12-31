@@ -1,14 +1,19 @@
 import OzenKit
 import SwiftUI
+import UIKit
 
 struct CallEndedCard: View {
     let ended: CallsModel.Ended
     let newLink: CallsModel.NewLink
     let link: URL?
+    /// Now that nobody is on the line, the way to let the next caller hear.
+    var offersMicrophone = false
     let onNewLink: () -> Void
     let onClose: () -> Void
     /// One line, where somebody is typing and there is no height for more.
     var isSlim = false
+    @Environment(\.screenIsLow) private var screenIsLow
+    @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 24
 
@@ -43,13 +48,18 @@ struct CallEndedCard: View {
 
     private var slim: some View {
         HStack(spacing: 10) {
-            Text("\(ended.ending.title). \(detail)")
-                .font(.headline)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("callEndedText")
+            // All of it, or only that the call is over: never in tiny letters.
+            ViewThatFits(in: .horizontal) {
+                Text("\(ended.ending.title). \(detail)")
+                Text(ended.ending.title)
+            }
+            .font(.headline)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(ended.ending.title). \(detail)")
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("callEndedText")
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.headline)
@@ -104,6 +114,22 @@ struct CallEndedCard: View {
                 .accessibilityLabel(tr("סגירה", "Close"))
                 .accessibilityIdentifier("callEndedClose")
             }
+            if offersMicrophone {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(CallText.microphoneRefused)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    } label: {
+                        CallButtonLabel(title: tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"), systemImage: "mic.fill", wraps: true)
+                    }
+                    .buttonStyle(CallButtonStyle(fill: .white, words: tint, edge: .clear))
+                    .accessibilityIdentifier("callEndedOpensSettings")
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
+            }
             if ended.ending == .declined, ended.call.source == .link {
                 newLinkOffer
                     .padding(.horizontal, 16)
@@ -111,7 +137,7 @@ struct CallEndedCard: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+        .dynamicTypeSize(...(screenIsLow ? DynamicTypeSize.xxxLarge : .accessibility3))
         .frame(maxWidth: 720)
         .foregroundStyle(.white)
         .background(tint, in: RoundedRectangle(cornerRadius: 22, style: .continuous))

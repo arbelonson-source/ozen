@@ -600,6 +600,7 @@ public final class LiveCaptionViewModel {
                     && Date().timeIntervalSince1970 - lastWord >= CallsModel.silentAfter
             },
             callerHears: { owner.viewModel?.callHearsMicrophone ?? true },
+            microphoneIsRefused: { owner.viewModel?.microphoneAccess == .refused },
             note: { owner.viewModel?.note($0) }
         ))
         owner.viewModel = self
@@ -3102,7 +3103,22 @@ public final class LiveCaptionViewModel {
     /// is still the built-in one (see `AppSettings.displayedQuickPhrases`).
     /// What she has typed on the speaking sheet and not cleared, kept
     /// while the app runs so closing the sheet doesn't lose it.
-    public var typeToSpeakDraft = ""
+    public var typeToSpeakDraft = "" {
+        didSet {
+            guard typeToSpeakDraft != oldValue else { return }
+            draftCall = typeToSpeakDraft.allSatisfy(\.isWhitespace) ? nil : calls.currentCall?.id ?? draftCall
+        }
+    }
+    /// The call these words were last changed in. A next one has to be
+    /// answered by hand, so a change after that is meant for it. The same on
+    /// Android.
+    @ObservationIgnored private var draftCall: String?
+    /// Another call is on by now. Its caller must not get them, neither on
+    /// the page nor said aloud into the microphone.
+    public var draftIsForEndedCall: Bool {
+        guard !typeToSpeakDraft.isEmpty, let call = calls.currentCall, let draftCall else { return false }
+        return draftCall != call.id
+    }
 
     public var quickPhrases: [String] {
         AppSettings.displayedQuickPhrases(stored: settings.quickPhrases, language: uiLanguage)
@@ -3958,8 +3974,6 @@ public final class LiveCaptionViewModel {
     func startCallForScreenshots(_ call: IncomingCall) { startConversation(for: call) }
     #endif
 
-    /// Asks for notifications as calls are turned on: iOS asks once, and a
-    /// call that rings while Ozen is away shows nowhere else.
     public func refreshMicrophoneAccess() {
         let access = readMicrophoneAccess()
         if microphoneAccess != access { microphoneAccess = access }
@@ -3972,6 +3986,8 @@ public final class LiveCaptionViewModel {
         refreshMicrophoneAccess()
     }
 
+    /// Asks for notifications as calls are turned on: iOS asks once, and a
+    /// call that rings while Ozen is away shows nowhere else.
     public func askToNotifyAboutCalls() async {
         _ = await AlertNotifier.shared.requestAuthorization()
         refreshNotificationsAllowed()
