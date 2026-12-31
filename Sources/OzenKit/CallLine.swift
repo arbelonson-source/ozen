@@ -158,12 +158,14 @@ public protocol CallLine: AnyObject, Observable {
     func decline()
     func hangUp()
     /// Gives the caller what the person typed. A call by link shows it on
-    /// the page and reads it aloud there. Only in a call.
-    func say(_ text: String)
-    /// What the captions understood of the caller, for a call by link, whose
-    /// page shows it. `CallCaptions` sends it by itself when the setting is
-    /// on; screens don't call it.
-    func heard(_ text: String)
+    /// the page and reads it aloud there. `call` is the id of the call it was
+    /// typed in: another one may have been answered since, and its caller
+    /// must not get it. Nothing goes out then, nor outside a call.
+    func say(_ text: String, to call: IncomingCall.ID)
+    /// What the captions understood of the caller of `call`, for a call by
+    /// link, whose page shows it. `CallCaptions` sends it by itself when the
+    /// setting is on; screens don't call it.
+    func heard(_ text: String, of call: IncomingCall.ID)
     /// The old link stops working at once; the new one arrives in `link`.
     func makeNewLink()
     /// Puts an ended call away: `phase` goes back to `idle`.
@@ -188,6 +190,9 @@ public protocol CallLine: AnyObject, Observable {
 extension CallLine {
     /// Whether what the microphone hears goes to the caller right now.
     public var sendsMicrophone: Bool { phase.isConnected && !isMuted }
+
+    /// `call` is the one going on, and connected.
+    func isConnected(to call: IncomingCall.ID) -> Bool { phase.isConnected && phase.call?.id == call }
 }
 
 /// A line with nothing behind it, for previews and tests. `ring`,
@@ -212,6 +217,8 @@ public final class FakeCallLine: CallLine {
     public private(set) var device: (pushToken: String?, sandbox: Bool)?
     public private(set) var said: [String] = []
     public private(set) var heardTexts: [String] = []
+    /// What was meant for a call that isn't the one going on any more.
+    public private(set) var cameTooLate: [String] = []
     public private(set) var linksMade = 0
     /// Off, a test decides when an answered call connects.
     @ObservationIgnored public var connectsAtOnce = true
@@ -266,8 +273,13 @@ public final class FakeCallLine: CallLine {
         }
     }
 
-    public func say(_ text: String) { if phase.isConnected { said.append(text) } }
-    public func heard(_ text: String) { if phase.isConnected { heardTexts.append(text) } }
+    public func say(_ text: String, to call: IncomingCall.ID) {
+        if isConnected(to: call) { said.append(text) } else { cameTooLate.append(text) }
+    }
+
+    public func heard(_ text: String, of call: IncomingCall.ID) {
+        if isConnected(to: call) { heardTexts.append(text) } else { cameTooLate.append(text) }
+    }
 
     public func makeNewLink() {
         linksMade += 1

@@ -12,6 +12,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -36,6 +37,9 @@ internal class CallSocket(private val helloReply: String? = READY) : HomeServerS
     var pings = 0
         private set
     var answersPings = true
+
+    /** False for a connection that is stuck: nothing more fits into it. */
+    var takesSound = true
 
     /** Everything after the hello, as "type id". */
     val said: List<String> get() = sentTexts.drop(1).map { text ->
@@ -62,6 +66,7 @@ internal class CallSocket(private val helloReply: String? = READY) : HomeServerS
 
     override suspend fun send(data: ByteArray) {
         if (isClosed) throw IOException("closed")
+        while (!takesSound) delay(1)
         sentSound.add(data)
     }
 
@@ -393,6 +398,80 @@ class HomeCallLineTest {
     }
 
     @Test
+    fun `sound counts as going out only once the connection took a whole frame`() = runTest {
+        val socket = CallSocket()
+        val setup = Setup(this, socket)
+        setup.connect(socket)
+        val sound = setup.line.sound!!
+        fun hears(value: Float, count: Int) = sound.sendRoom(FloatArray(count) { value }, System.nanoTime())
+        assertFalse(hears(0.5f, 160), "half a frame reaches nobody")
+        assertFalse(hears(0.5f, 160), "a whole one that only waits in line doesn't either")
+        runCurrent()
+        assertContentEquals(pcm(0.5f, 320), socket.sentSound.single())
+        assertTrue(hears(0.25f, 320))
+        runCurrent()
+        setup.line.setMuted(true)
+        assertFalse(hears(0.125f, 320))
+        setup.line.setMuted(false)
+        assertFalse(hears(0.75f, 320), "each opening of the microphone starts from nothing")
+        runCurrent()
+        assertTrue(hears(0.75f, 320))
+        runCurrent()
+        socket.takesSound = false
+        var last = true
+        repeat(20) {
+            last = hears(0.75f, 1_600)
+            runCurrent()
+        }
+        assertFalse(last, "a connection that takes nothing any more")
+        socket.takesSound = true
+    }
+
+    @Test
+    fun `what belongs to another call never goes out`() = runTest {
+        val socket = CallSocket()
+        val setup = Setup(this, socket)
+        setup.connect(socket, "dana")
+        setup.line.heard("hello", "dana")
+        setup.line.say("wait", "dana")
+        runCurrent()
+        assertEquals(listOf("heard dana", "say dana"), socket.said.takeLast(2))
+        socket.call("dana", "ended", ""","reason":"caller_left"""")
+        runCurrent()
+        setup.line.heard("late", "dana")
+        setup.connect(socket, "noa")
+        val before = socket.said.size
+        setup.line.heard("see you tomorrow", "dana")
+        setup.line.say("yes, at eight", "dana")
+        setup.line.heard("good evening", "noa")
+        runCurrent()
+        assertEquals(listOf("heard noa"), socket.said.drop(before))
+        assertTrue(socket.sentTexts.none { "late" in it || "tomorrow" in it || "eight" in it })
+    }
+
+    @Test
+    fun `what one computer said is forgotten with its address or its code`() = runTest {
+        for (inACall in listOf(false, true)) {
+            for (change in listOf(away.copy(address = "wss://other.tail0example.ts.net"), away.copy(pairingCode = "other"))) {
+                val first = CallSocket()
+                val setup = Setup(this, first, CallSocket(helloReply = null))
+                if (inACall) setup.connect(first) else setup.open()
+                first.deliver(SocketFrame.Text("""{"type":"call_status","line":true,"push":true}"""))
+                runCurrent()
+                setup.open()
+                assertEquals(CallReach(line = true, push = true), setup.line.reach.value)
+                assertEquals(link, setup.line.link.value)
+                setup.computer = change
+                setup.open()
+                assertNull(setup.line.reach.value, "though the other has said nothing yet")
+                assertNull(setup.line.link.value)
+                assertEquals(inACall, setup.phase.isConnected)
+                setup.line.close()
+            }
+        }
+    }
+
+    @Test
     fun `a mute from before the connection stays, and ends with the call`() = runTest {
         val socket = CallSocket()
         val setup = Setup(this, socket)
@@ -581,7 +660,7 @@ class HomeCallLineTest {
         val setup = Setup(this, socket)
         setup.line.mayRing = { it.source == CallSource.Line }
         setup.open()
-        setup.line.say("too early")
+        setup.line.say("too early", "a")
         socket.call("a", "ringing", ""","source":"link"""")
         runCurrent()
         assertEquals(listOf("decline a"), socket.said)
@@ -591,8 +670,8 @@ class HomeCallLineTest {
         setup.line.answer()
         socket.call("b", "connected")
         runCurrent()
-        setup.line.say("hello")
-        setup.line.heard("what you said")
+        setup.line.say("hello", "b")
+        setup.line.heard("what you said", "b")
         runCurrent()
         assertEquals(listOf("decline a", "answer b", "say b", "heard b"), socket.said)
     }

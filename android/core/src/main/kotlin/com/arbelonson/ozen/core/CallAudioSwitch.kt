@@ -5,12 +5,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -29,13 +29,18 @@ import kotlinx.coroutines.launch
  */
 class CallSound(
     private val now: () -> Long = System::nanoTime,
+    // Whether anything given to toCaller since the microphone was last
+    // opened has really left the phone, for one that only puts it in line.
+    private val goesOut: () -> Boolean = { true },
     private val toCaller: (FloatArray) -> Unit = {},
 ) {
     private val lock = Any()
-    private var listener: Channel<FloatArray>? = null
+    private var listener: Listener? = null
     private val kept = ArrayDeque<FloatArray>()
     private var keptCount = 0
     private var finished = false
+
+    private class Listener(val hear: (FloatArray) -> Unit, val finish: () -> Unit)
 
     // Since when the caller may hear the room; null while they may not.
     private var openSince: Long? = null
@@ -47,7 +52,24 @@ class CallSound(
      */
     var sendsRoom: Boolean
         get() = synchronized(lock) { openSince != null && !finished }
-        set(value) = synchronized(lock) { openSince = if (value) openSince ?: now() else null }
+        set(value) {
+            val changed = synchronized(lock) {
+                val before = openSince
+                openSince = if (value) before ?: now() else null
+                (before != null) != value
+            }
+            if (changed) onSendsRoomChanged?.invoke()
+        }
+
+    /**
+     * At every mute and unmute: what is known about one opening of the
+     * microphone says nothing about the next.
+     */
+    @Volatile
+    internal var onSendsRoomChanged: (() -> Unit)? = null
+
+    /** Some of what the caller said waits for a listener. */
+    internal val hasUnheard: Boolean get() = synchronized(lock) { kept.isNotEmpty() }
 
     /**
      * What the microphone heard, from [beganNanos] on by the clock of
@@ -55,7 +77,7 @@ class CallSound(
      * recorded and still is: a piece can wait on its way here, and what was
      * said while muted must not go out once the mute is over. With null
      * nobody can say when it was recorded, so it stays here. True when it
-     * went out.
+     * was let through and the caller is really being reached.
      */
     fun sendRoom(samples: FloatArray, beganNanos: Long?): Boolean {
         // Under the lock: once the line has closed the microphone, not even
@@ -64,7 +86,7 @@ class CallSound(
             val since = openSince ?: return false
             if (finished || samples.isEmpty() || beganNanos == null || beganNanos - since <= 0) return false
             toCaller(samples)
-            return true
+            return goesOut()
         }
     }
 
@@ -73,11 +95,15 @@ class CallSound(
         if (samples.isEmpty()) return
         synchronized(lock) {
             if (finished) return
-            if (listener?.trySend(samples)?.isSuccess == true) return
+            listener?.let { return it.hear(samples) }
             kept.addLast(samples)
             keptCount += samples.size
-            while (keptCount > KEPT_SAMPLES && kept.size > 1) keptCount -= kept.removeFirst().size
+            forgetTheOldest()
         }
+    }
+
+    private fun forgetTheOldest() {
+        while (keptCount > KEPT_SAMPLES && kept.size > 1) keptCount -= kept.removeFirst().size
     }
 
     /**
@@ -87,21 +113,34 @@ class CallSound(
      */
     fun listen(): Flow<FloatArray> {
         val channel = Channel<FloatArray>(AudioFanOut.DEFAULT_BUFFER_LIMIT, BufferOverflow.DROP_OLDEST)
-        synchronized(lock) {
-            listener?.close()
-            kept.forEach { channel.trySend(it) }
-            kept.clear()
-            keptCount = 0
-            listener = if (finished) null else channel
-            if (finished) channel.close()
-        }
+        val mine = Listener({ channel.trySend(it) }, { channel.close() })
+        listen(mine)
         return flow {
             try {
                 for (chunk in channel) emit(chunk)
             } finally {
-                synchronized(lock) { if (listener === channel) listener = null }
+                synchronized(lock) { if (listener === mine) listener = null }
             }
         }
+    }
+
+    /** The same for a listener that takes each piece at once, on the thread it arrives on. */
+    internal fun listen(hear: (FloatArray) -> Unit, finish: () -> Unit) = listen(Listener(hear, finish))
+
+    private fun listen(next: Listener) = synchronized(lock) {
+        listener?.finish?.invoke()
+        kept.forEach(next.hear)
+        kept.clear()
+        keptCount = 0
+        listener = if (finished) null else next
+        if (finished) next.finish()
+    }
+
+    /** The listener stopped before it had passed these on. They come first for the next one. */
+    internal fun keepAgain(unheard: List<FloatArray>) = synchronized(lock) {
+        kept.addAll(0, unheard)
+        keptCount += unheard.sumOf { it.size }
+        forgetTheOldest()
     }
 
     /**
@@ -109,14 +148,14 @@ class CallSound(
      * round to ending: what the caller says in between would go to nobody.
      */
     fun stopListening() = synchronized(lock) {
-        listener?.close()
+        listener?.finish?.invoke()
         listener = null
     }
 
     /** The call is over: the listener's flow ends once it is read. */
     fun finish() = synchronized(lock) {
         finished = true
-        listener?.close()
+        listener?.finish?.invoke()
         listener = null
     }
 
@@ -148,16 +187,30 @@ class CallSound(
  * Captions of another app's sound wait during a call: the room is what the
  * alerts and the caller need. They go on by themselves after it.
  *
- * [enter] and [leave] are for [CallCaptions]. What [startCapture] gives
- * changes at the next [startCapture].
+ * Who hears the room and whose words are captioned are two things. Once
+ * the caller is gone captions still get what they said last, to its end,
+ * and by then the next caller may already hear the room.
+ *
+ * [enter], [callerLeft], [captionsTurn] and [leave] are for [CallCaptions].
+ * What [startCapture] gives changes at the next [startCapture].
  */
 class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Double = 8.0) : AudioCapturing {
+    // Who hears the room.
     private var call: CallSound? = null
+
+    // Whose words are captioned: this call's, or those of the one before it
+    // that isn't finished yet.
+    private var captioned: CallSound? = null
     private var scope: CoroutineScope? = null
     private val capturing = MutableStateFlow(false)
     private val reaching = MutableStateFlow(false)
     private var room: Channel<FloatArray>? = null
-    private var callersPace: CallPace? = null
+
+    // Whose sound the captions get, and on which way, while they capture.
+    private var feed: Feed? = null
+    private var reading: Job? = null
+
+    private class Feed(val caller: CallSound, val pace: CallPace)
 
     // Open for the caller alone.
     private var holding: Job? = null
@@ -197,9 +250,13 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     /** The microphone is running, in a call or not. */
     val isCapturing: StateFlow<Boolean> get() = capturing
 
-    /** The newest piece of the room went out to the caller. */
+    /**
+     * The caller hears the room right now. Starts from nothing at every
+     * mute, unmute, call and start of the microphone.
+     */
     val reachesCaller: StateFlow<Boolean> get() = reaching
     val isInCall: Boolean get() = call != null
+    private val isForACall: Boolean get() = call != null || captioned != null
 
     // The microphone remembers what was here when a recording began, and a
     // late word that an old one was lost must not reach the newer captions:
@@ -208,13 +265,15 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     override var onCaptureLost: (() -> Unit)? = microphone.onCaptureLost
         set(value) {
             field = value
-            if (call == null) microphone.onCaptureLost = value
+            if (!isForACall) microphone.onCaptureLost = value
         }
 
     /** [scope] is the pipeline's: the microphone is read there. */
     fun enter(call: CallSound, scope: CoroutineScope) {
         this.call = call
+        if (captioned == null) captioned = call
         reaching.value = false
+        call.onSendsRoomChanged = { reaching.value = false }
         this.scope = scope
         forgetSilence()
         microphone.microphoneOnly = true
@@ -223,16 +282,34 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
             sayRoomIsSilent()
             scope.launch { microphone.requestPermission() }
         }
-        if (!capturing.value) hold()
+        if (!capturing.value) startAgain()
     }
 
+    /** The call and its captions are over. */
     fun leave() {
-        call = null
-        notAllowed.value = false
-        forgetSilence()
-        startingOver?.cancel()
+        captioned = null
+        callerLeft()
         microphone.onCaptureLost = onCaptureLost
         microphone.microphoneOnly = false
+    }
+
+    /** The captions of the call before are done. */
+    internal fun captionsTurn(next: CallSound) {
+        captioned = next
+    }
+
+    /**
+     * The caller neither hears the room any more nor says anything.
+     * Captions still get the last they said, until [leave] or the next
+     * turn, and the microphone they have goes on for the sound alerts.
+     */
+    internal fun callerLeft() {
+        call?.onSendsRoomChanged = null
+        call = null
+        notAllowed.value = false
+        reaching.value = false
+        forgetSilence()
+        startingOver?.cancel()
         if (holding != null) letGo()
     }
 
@@ -253,7 +330,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
      * as the call begins, and what comes of it is noticed within a second.
      */
     override suspend fun requestPermission(): AudioPermission =
-        if (call == null) microphone.requestPermission() else AudioPermission.Granted
+        if (isForACall) AudioPermission.Granted else microphone.requestPermission()
 
     /**
      * In a call a session that can't be set up is no error: captions hear
@@ -267,7 +344,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            if (call == null) throw error
+            if (!isForACall) throw error
             return
         }
         if (call != null && !capturing.value) startAgain()
@@ -280,8 +357,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     override val roomSound: Flow<FloatArray>? get() = room?.receiveAsFlow()
 
     override fun startCapture(): Flow<FloatArray> {
-        val call = call
-        if (call != null) return callerSound(call)
+        captioned?.let { return callerSound(it) }
         return microphone.startCapture().also { capturing.value = true }
     }
 
@@ -290,8 +366,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
      * caller who is silent says nothing about the microphone.
      */
     override fun startTaggedCapture(): Flow<CapturedChunk> {
-        val call = call
-        if (call != null) return callerSound(call).map { CapturedChunk(it, playback = true) }
+        captioned?.let { caller -> return callerSound(caller).map { CapturedChunk(it, playback = true) } }
         return microphone.startTaggedCapture().also { capturing.value = true }
     }
 
@@ -300,8 +375,8 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
      * alerts on their own, and a voice being enrolled.
      */
     override fun startRoomCapture(): Flow<FloatArray> {
-        val call = call ?: return startCapture()
-        return roomOf(call, needsMicrophone = true).map { it.samples }
+        if (call == null) return microphone.startCapture().also { capturing.value = true }
+        return roomOf(needsMicrophone = true).map { it.samples }
     }
 
     override fun stopCapture() {
@@ -309,8 +384,10 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
         if (call != null) hold()
     }
 
-    // The microphone in a call.
+    // The microphone in a call. Once the caller is gone it isn't opened for
+    // the captions of what they said: those need none.
     private fun open(): Flow<CapturedChunk> {
+        if (call == null) return emptyFlow()
         val mine = Any()
         start = mine
         capturing.value = false
@@ -320,7 +397,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     }
 
     private fun hold() {
-        val call = call ?: return
+        if (call == null) return
         val source = try {
             open()
         } catch (_: Exception) {
@@ -329,7 +406,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
         val mine = start
         holding = scope?.launch {
             try {
-                source.collect { carry(it, call) }
+                source.collect(::carry)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -343,7 +420,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     // that can't be opened at all, which a recorder may say only once it is
     // read, ends it if [needsMicrophone]. Captions of the caller don't: it
     // is tried again as if it had been lost.
-    private fun roomOf(call: CallSound, needsMicrophone: Boolean): Flow<CapturedChunk> {
+    private fun roomOf(needsMicrophone: Boolean): Flow<CapturedChunk> {
         letGoOfHold()
         restarts?.close()
         val starts = Channel<Unit>(Channel.CONFLATED)
@@ -368,7 +445,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
                     if (restarts === starts) startOver(lost = true)
                 }.collect { chunk ->
                     heard = true
-                    carry(chunk, call)
+                    carry(chunk)
                     emit(chunk)
                 }
                 if (restarts === starts) capturing.value = false
@@ -414,13 +491,23 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     }
 
     private fun letGo() {
-        call?.stopListening()
+        stopReading()
         restarts?.close()
         restarts = null
         letGoOfHold()
         start = Any()
         microphone.stopCapture()
         capturing.value = false
+    }
+
+    private fun stopReading() {
+        reading?.cancel()
+        reading = null
+        feed?.let {
+            it.caller.stopListening()
+            it.caller.keepAgain(it.pace.takeBack())
+        }
+        feed = null
         room?.close()
         room = null
     }
@@ -435,10 +522,11 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     }
 
     // What another app plays, captioned in the microphone's place, is
-    // nothing the person says to the caller.
-    private fun carry(chunk: CapturedChunk, call: CallSound) {
+    // nothing the person says to the caller. To whoever is in the call by
+    // now: the microphone can go on from one call into the next.
+    private fun carry(chunk: CapturedChunk) {
         if (chunk.playback) return
-        reaching.value = call.sendRoom(chunk.samples, chunk.beganNanos)
+        reaching.value = call?.sendRoom(chunk.samples, chunk.beganNanos) == true
         checkForSilence(chunk.samples)
     }
 
@@ -466,7 +554,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
             notAllowed.value = false
             startOver(lost = true)
         }
-        if (!soundArrived) callersPace?.secondWithoutMicrophone()
+        if (!soundArrived) feed?.pace?.secondWithoutMicrophone()
         secondsWithoutSound = if (soundArrived) 0 else secondsWithoutSound + 1
         soundArrived = false
         if (secondsWithoutSound < LONGEST_WITHOUT_SOUND) return
@@ -494,29 +582,26 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
         silentRoom.value = false
     }
 
-    private fun callerSound(call: CallSound): Flow<FloatArray> {
-        val source = roomOf(call, needsMicrophone = false)
-        room?.close()
+    // The room is read beside the caller, not as part of the caller's flow:
+    // that one ends with the call, and the room goes on.
+    private fun callerSound(caller: CallSound): Flow<FloatArray> {
+        stopReading()
+        val source = roomOf(needsMicrophone = false)
         val heard = Channel<FloatArray>(AudioFanOut.DEFAULT_BUFFER_LIMIT, BufferOverflow.DROP_OLDEST)
+        val pace = CallPace()
         room = heard
-        val listening = call.listen()
-        // The first read can bring a minute of what the caller said while
-        // captions were getting ready, so the buffer is as long as theirs.
-        return channelFlow {
-            val pace = CallPace { trySend(it) }
-            callersPace = pace
-            val caller = launch { listening.collect(pace::callerSaid) }
-            try {
-                source.collect { chunk ->
-                    if (!chunk.playback) heard.trySend(chunk.samples)
-                    pace.timePassed(chunk.samples.size)
-                }
-            } finally {
-                if (callersPace === pace) callersPace = null
-                caller.cancel()
-                heard.close()
+        feed = Feed(caller, pace)
+        reading = scope?.launch {
+            source.collect { chunk ->
+                if (!chunk.playback) heard.trySend(chunk.samples)
+                pace.timePassed(chunk.samples.size)
             }
-        }.buffer(AudioFanOut.DEFAULT_BUFFER_LIMIT, BufferOverflow.DROP_OLDEST)
+        }
+        // At the end of the call nothing more comes, and the recognizer has
+        // to hear that: it closes a sentence at the silence after it, or at
+        // the end of its sound.
+        caller.listen(pace::callerSaid, pace::finish)
+        return pace.sound
     }
 
     private companion object {
@@ -526,26 +611,65 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
 }
 
 /**
- * Keeps the caller's sound running at the pace of the microphone. A page
- * sends nothing while its connection stutters or once the call is over;
- * the speech engines finish a line at the silence after it, so without
- * this the caller's last words would never become a finished line.
+ * The caller's sound on its way to the captions, kept running at the pace of
+ * the microphone. A page sends nothing while its connection stutters; the
+ * speech engines finish a line at the silence after it, so without this what
+ * the caller said before would stay a guess until they go on.
+ *
+ * Captions take it piece by piece, and whatever they haven't taken when they
+ * stop can be had back. They start over in the middle of a call when a
+ * recognizer is lost, and a word that was on its way then must not be lost
+ * with it.
  */
-private class CallPace(private val out: (FloatArray) -> Unit) {
+private class CallPace {
+    private class Piece(val samples: FloatArray, val isCallers: Boolean)
+
+    private val waiting = ArrayDeque<Piece>()
+    private val news = Channel<Unit>(Channel.CONFLATED)
+    private var ended = false
     private var quiet = 0
     private var hasSaidMore = false
+
+    /** For one collector. */
+    val sound: Flow<FloatArray> = flow {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val next = next()
+            if (next != null) emit(next) else if (isDone()) return@flow else news.receive()
+        }
+    }
+
+    @Synchronized
+    private fun next(): FloatArray? = waiting.removeFirstOrNull()?.samples
+
+    @Synchronized
+    private fun isDone(): Boolean = ended && waiting.isEmpty()
 
     @Synchronized
     fun callerSaid(samples: FloatArray) {
         quiet = 0
         hasSaidMore = true
-        out(samples)
+        put(samples, isCallers = true)
+    }
+
+    /** Nothing more comes after what is waiting. */
+    @Synchronized
+    fun finish() {
+        ended = true
+        news.trySend(Unit)
+    }
+
+    /** Ends it, and gives back what the caller said that nobody took. */
+    @Synchronized
+    fun takeBack(): List<FloatArray> {
+        finish()
+        return waiting.filter { it.isCallers }.map { it.samples }.also { waiting.clear() }
     }
 
     @Synchronized
     fun timePassed(samples: Int) {
         quiet += samples
-        if (quiet > GRACE) out(FloatArray(samples))
+        if (quiet > GRACE) put(FloatArray(samples), isCallers = false)
     }
 
     /**
@@ -554,8 +678,15 @@ private class CallPace(private val out: (FloatArray) -> Unit) {
      */
     @Synchronized
     fun secondWithoutMicrophone() {
-        if (!hasSaidMore) out(FloatArray(16_000))
+        if (!hasSaidMore) put(FloatArray(16_000), isCallers = false)
         hasSaidMore = false
+    }
+
+    private fun put(samples: FloatArray, isCallers: Boolean) {
+        if (ended) return
+        waiting.addLast(Piece(samples, isCallers))
+        if (waiting.size > AudioFanOut.DEFAULT_BUFFER_LIMIT) waiting.removeFirst()
+        news.trySend(Unit)
     }
 
     private companion object {

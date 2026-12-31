@@ -180,16 +180,18 @@ interface CallLine {
 
     /**
      * Gives the caller what the person typed. A call by link shows it on
-     * the page and reads it aloud there. Only in a call.
+     * the page and reads it aloud there. [call] is the id of the call it was
+     * typed in: another one may have been answered since, and its caller
+     * must not get it. Nothing goes out then, nor outside a call.
      */
-    fun say(text: String)
+    fun say(text: String, call: String)
 
     /**
-     * What the captions understood of the caller, for a call by link, whose
-     * page shows it. [CallCaptions] sends it by itself when the setting is
-     * on; screens don't call it.
+     * What the captions understood of the caller of [call], for a call by
+     * link, whose page shows it. [CallCaptions] sends it by itself when the
+     * setting is on; screens don't call it.
      */
-    fun heard(text: String)
+    fun heard(text: String, call: String)
 
     /** The old link stops working at once; the new one arrives in [link]. */
     fun makeNewLink()
@@ -223,6 +225,9 @@ interface CallLine {
     val sendsMicrophone: Boolean get() = phase.value.isConnected && !isMuted.value
 }
 
+/** [call] is the one going on, and connected. */
+internal fun CallLine.isConnectedTo(call: String): Boolean = phase.value.isConnected && phase.value.call?.id == call
+
 /**
  * A line with nothing behind it, for previews and tests. [ring],
  * [connect], [end], [goQuiet] and [endSoon] play the other side's part.
@@ -251,6 +256,9 @@ class FakeCallLine(
     var connectsAtOnce = true
     val said = mutableListOf<String>()
     val heardTexts = mutableListOf<String>()
+
+    /** What was meant for a call that isn't the one going on any more. */
+    val cameTooLate = mutableListOf<String>()
     var linksMade = 0
         private set
     private val sent = mutableListOf<Float>()
@@ -300,12 +308,12 @@ class FakeCallLine(
         sound?.sendsRoom = sendsMicrophone
     }
 
-    override fun say(text: String) {
-        if (phase.value.isConnected) said.add(text)
+    override fun say(text: String, call: String) {
+        (if (isConnectedTo(call)) said else cameTooLate).add(text)
     }
 
-    override fun heard(text: String) {
-        if (phase.value.isConnected) heardTexts.add(text)
+    override fun heard(text: String, call: String) {
+        (if (isConnectedTo(call)) heardTexts else cameTooLate).add(text)
     }
 
     override fun makeNewLink() {

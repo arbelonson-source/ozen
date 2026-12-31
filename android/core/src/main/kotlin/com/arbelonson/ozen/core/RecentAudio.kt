@@ -25,6 +25,7 @@ class RecentAudio(seconds: Double, sampleRate: Double) {
     val count: Int get() = if (isFull) capacity else next
 
     /** Every sample ever appended, cleared ones too: a position in the sound heard so far. A Long, as 16 kHz passes Int's range in about 37 hours. */
+    val isEmpty: Boolean get() = count == 0
     var totalAppended = 0L
         private set
 
