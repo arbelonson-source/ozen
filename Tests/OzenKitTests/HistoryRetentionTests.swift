@@ -211,6 +211,69 @@ struct HistoryRetentionTests {
         #expect(store.lastAutomaticExpiryFailed == blocked)
     }
 
+    @Test("A listing missing the newest caption time is rebuilt before deletion")
+    func missingLineTime() throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let record = conversation(startedDaysAgo: 40, endedDaysAgo: 40, lastLineDaysAgo: 1)
+        try store.save(record)
+        let file = dir.appendingPathComponent(TranscriptHistoryStore.summariesFolderName).appendingPathComponent("\(record.id).json")
+        var cached = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var summary = try #require(cached["summary"] as? [String: Any])
+        summary["lastLineAt"] = nil
+        cached["summary"] = summary
+        try JSONSerialization.data(withJSONObject: cached).write(to: file)
+        let listing = store.historyForDisplay(query: "", protecting: [])
+        #expect(HistoryRetention.month.expiringCount(in: listing.summaries, now: now) == 0)
+        let reads = store.recordFileReads
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day) == 0)
+        #expect(store.recordFileReads == reads)
+    }
+
+    @Test("Never clears a refused deletion when no captions await cleanup")
+    func neverWithoutPendingCaptions() throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (journal, old, live, _) = try markedConversations(in: store, at: dir, rewriteRefused: true)
+        for name in [".pending-caption-removals", ".pending-expiry-removals"] {
+            try Data("blocked".utf8).write(to: dir.appendingPathComponent(name))
+        }
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal) == 0)
+        #expect(store.lastAutomaticExpiryFailed)
+        let writer = TranscriptHistoryWriter(store: store)
+        #expect(writer.deleteExpiredNow(retention: .forever, now: now, protecting: [], journal: journal) == 0)
+        #expect(!store.lastAutomaticExpiryFailed)
+        #expect(store.load(id: old.id) != nil)
+    }
+
+    @Test("Never still retries a failed journal rewrite", arguments: ["unchanged", "invalidID", "damaged", "alternate"])
+    func retryWithNever(record: String) throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (journal, old, live, _) = try markedConversations(in: store, at: dir, rewriteRefused: true)
+        let primary = dir.appendingPathComponent(".pending-caption-removals")
+        if record == "alternate" { try Data("blocked".utf8).write(to: primary) }
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal) == 1)
+        #expect(store.load(id: old.id) == nil)
+        let file = record == "alternate" ? dir.appendingPathComponent(".pending-expiry-removals") : primary
+        if record == "alternate" { try FileManager.default.removeItem(at: primary) }
+        if record == "invalidID" {
+            let saved = try String(contentsOf: file, encoding: .utf8)
+            try Data(("[{\"stem\":\"invalid\"}," + saved.dropFirst()).utf8).write(to: file)
+        } else if record == "damaged" || record == "alternate" {
+            try Data((record == "alternate" ? "[{}]" : "broken").utf8).write(to: file)
+        }
+        let restarted = TranscriptHistoryStore(directoryURL: dir)
+        let writer = TranscriptHistoryWriter(store: restarted)
+        #expect(writer.deleteExpiredNow(retention: .forever, now: now, protecting: [], journal: journal) == 0)
+        #expect(restarted.lastAutomaticExpiryFailed)
+        let writable = SessionJournal(fileURL: dir.appendingPathComponent("journal.log"))
+        #expect(writer.deleteExpiredNow(retention: .forever, now: now, protecting: [], journal: writable) == 0)
+        #expect(!writable.entries().map(\.text).contains("  line (1): old"))
+        #expect(!restarted.lastAutomaticExpiryFailed)
+        #expect(restarted.load(id: live.id) != nil)
+    }
+
     @Test("Caption lines the journal can't drop show as a failed deletion until a retry drops them")
     func journalLeftBehindShowsAsFailed() throws {
         let (store, dir) = makeStore()

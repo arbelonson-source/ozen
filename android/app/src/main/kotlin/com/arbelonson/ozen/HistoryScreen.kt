@@ -509,7 +509,7 @@ fun HistoryScreen(
                         }
                     }
                 }
-                if (search.showsAll && expiryFailed && retention != HistoryRetention.Forever) {
+                if (search.showsAll && expiryFailed) {
                     item(key = "expiryFailed") { ExpiryFailedNotice() }
                 }
                 if (search.showsAll) item(key = "saving") {

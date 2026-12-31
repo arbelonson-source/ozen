@@ -52,10 +52,13 @@ struct DamagedConversationsSharedCasesTests {
                 url = directory.appendingPathComponent(name == "uuid" ? "\(id.uuidString).json" : "damaged-\(id.uuidString).json")
                 try Data(content.utf8).write(to: url)
             } else {
-                let ended = now - ageDays * day
+                let date = now - ageDays * day
+                let started = (item["startDaysAgo"] as? Double).map { now - $0 * day } ?? (date - 60)
+                let line = (item["lineDaysAgo"] as? Double).map { now - $0 * day } ?? (date - 60)
+                let ended = item["endTime"] as? Double ?? date
                 let record = TranscriptSessionRecord(
-                    id: name == "copied" || name == "recent" ? recent : id, startedAt: ended - 60, endedAt: ended, engine: .whisperKit, modelVariant: nil, inputName: nil,
-                    segments: [SavedSegment(id: UUID(), text: "Gone soon", speakerName: nil, speakerClusterID: nil, startTimestamp: ended - 60, isCommitted: true)]
+                    id: name == "copied" || name == "recent" ? recent : id, startedAt: started, endedAt: ended, engine: .whisperKit, modelVariant: nil, inputName: nil,
+                    segments: [SavedSegment(id: UUID(), text: "Gone soon", speakerName: nil, speakerClusterID: nil, startTimestamp: line, isCommitted: true)]
                 )
                 url = directory.appendingPathComponent("\(name == "copied" ? id : record.id).json")
                 if name == "copied" {

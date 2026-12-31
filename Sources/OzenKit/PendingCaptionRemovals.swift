@@ -15,17 +15,21 @@ struct PendingCaptionRemovals {
     }
 
     private let url: URL
+    private let recovery: URL
     private let pending: [Target]
     private let journal: SessionJournal
 
     init(directory: URL, journal: SessionJournal, adding targets: [Target], retryFile: URL? = nil, endForOpenWindow: (TimeInterval) -> TimeInterval) throws {
         self.journal = journal
         url = retryFile ?? directory.appendingPathComponent(".pending-caption-removals")
+        recovery = url.appendingPathExtension("recovery")
         let saved: [Target]
         do {
             saved = try JSONDecoder().decode([Target].self, from: Data(contentsOf: url))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             saved = []
+        } catch is DecodingError {
+            saved = try JSONDecoder().decode([Target].self, from: Data(contentsOf: recovery))
         }
         var closedWindow = false
         pending = try saved.filter { target in
@@ -37,7 +41,6 @@ struct PendingCaptionRemovals {
                 return true
             }
         }.map { target in
-            // An older expiry may have been the last conversation then.
             var bounded = target
             if let start = target.start {
                 if target.end == nil { closedWindow = true }
@@ -46,7 +49,6 @@ struct PendingCaptionRemovals {
             }
             return bounded
         }
-        // Persist a legacy bound before another failed rewrite can lose it.
         if !targets.isEmpty || closedWindow {
             try JSONEncoder().encode(pending + targets).write(to: url, options: .privateFile)
         }
@@ -61,8 +63,14 @@ struct PendingCaptionRemovals {
     @discardableResult
     func finish(deleted: [Target], log: (String) -> Void) -> Bool {
         if Self.clean(pending + deleted, in: journal) {
+            _ = unlink(recovery.path)
             try? FileManager.default.removeItem(at: url)
             return true
+        }
+        do {
+            try JSONEncoder().encode(pending + deleted).write(to: recovery, options: .privateFile)
+        } catch {
+            log("could not save a second copy of pending cleanup")
         }
         log("journal cleanup will retry")
         return false
