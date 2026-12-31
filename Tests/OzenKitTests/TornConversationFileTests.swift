@@ -100,6 +100,22 @@ struct TornConversationFileTests {
         #expect(editedRows.first?["futureDetail"] as? String == "keep this too")
     }
 
+    @Test("a cut before the start time in an older sorted file keeps complete lines through an edit")
+    func legacySortedFile() throws {
+        let bytes = Data(#"{"engine":"whisperKit","id":"\#(id)","segments":[\#(first),\#(second),{"id":"AAA"#.utf8)
+        let (store, dir) = try store(bytes)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let record = try #require(store.load(id: id))
+        #expect(record.startedAt == 1)
+        #expect(record.segments.map(\.text) == ["first", "second"])
+        #expect(store.listSummaries().first?.startedAt == 1)
+        try store.rename(id: id, title: "Recovered")
+        let saved = try Data(contentsOf: dir.appendingPathComponent("\(id).json"))
+        let edited = try JSONDecoder().decode(TranscriptSessionRecord.self, from: saved)
+        #expect(edited.startedAt == 1)
+        #expect(edited.segments == record.segments)
+    }
+
     @Test("a cut in the middle of a multi-byte character keeps the lines before it")
     func cutInsideACharacter() throws {
         var bytes = Data((head() + first + "," + second + ",{\"id\":\"AAAAAAAA-0000-4000-8000-000000000003\",\"text\":\"").utf8)

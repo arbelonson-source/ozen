@@ -1045,8 +1045,23 @@ public struct TranscriptHistoryStore: Sendable {
     /// is damaged for good and comes back nil.
     private static func decodeRecord(from data: Data) -> TranscriptSessionRecord? {
         if let record = try? JSONDecoder().decode(TranscriptSessionRecord.self, from: data) { return record }
-        guard let repaired = TornConversationFile.recovered(from: data) else { return nil }
+        guard let repaired = repairedRecord(from: data) else { return nil }
         return try? JSONDecoder().decode(TranscriptSessionRecord.self, from: repaired)
+    }
+
+    /// Older sorted files put the start after the lines. If the cut lost it,
+    /// fall back to the first readable caption's time, including when editing.
+    private static func repairedRecord(from data: Data) -> Data? {
+        guard let repaired = TornConversationFile.recovered(from: data) else { return nil }
+        guard var object = try? JSONSerialization.jsonObject(with: repaired) as? [String: Any],
+              object["startedAt"] == nil, let rows = object["segments"] as? [Any] else { return repaired }
+        for case let row as [String: Any] in rows {
+            guard let bytes = try? JSONSerialization.data(withJSONObject: row),
+                  let line = try? JSONDecoder().decode(SavedSegment.self, from: bytes) else { continue }
+            object["startedAt"] = line.startTimestamp
+            return try? TranscriptEncodedLines.encodeEdited(object)
+        }
+        return nil
     }
 
     private static func modificationDate(of url: URL) -> Date? {
@@ -1662,7 +1677,7 @@ public struct TranscriptHistoryStore: Sendable {
             read = try? Data(contentsOf: url)
         }
         guard let data = read,
-              var object = ((try? JSONSerialization.jsonObject(with: data)) ?? TornConversationFile.recovered(from: data).flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
+              var object = ((try? JSONSerialization.jsonObject(with: data)) ?? Self.repairedRecord(from: data).flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
               patch(&object)
         else { return false }
         let patched = try TranscriptEncodedLines.encodeEdited(object)
