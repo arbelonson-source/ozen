@@ -45,9 +45,7 @@ public enum CallPresentation {
     /// The number as people in Israel write it, so a familiar one looks
     /// familiar: +972501234567 is 050-123-4567. Any other comes as it is.
     public static func number(_ from: String?) -> String? {
-        guard let from else { return nil }
-        let digits = from.filter { ("0"..."9").contains($0) }
-        guard digits.count >= 3 else { return nil }
+        guard let from, let digits = CallerNumber.digits(from) else { return nil }
         let international = from.contains("+") || digits.hasPrefix("00")
         var local = digits.hasPrefix("00") ? String(digits.dropFirst(2)) : digits
         if local.hasPrefix("972"), local.count >= 11 {

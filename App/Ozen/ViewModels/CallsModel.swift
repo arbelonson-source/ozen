@@ -65,6 +65,10 @@ public final class CallsModel {
     /// Whether the iPhone's own call screen has this call, or had its chance
     /// to: then nothing here rings, buzzes or notifies for it.
     @ObservationIgnored var phoneRings: @MainActor (IncomingCall) -> Bool = { $0.source == .line }
+    @ObservationIgnored var wakes: @MainActor () -> Bool = { false }
+    /// A call rings on this iPhone even with Ozen closed. Only this phone's
+    /// part of it: the home computer has parts of its own.
+    public var canBeWoken: Bool { wakes() }
     /// The last call that rang here.
     @ObservationIgnored private var rangHere: String?
 

@@ -115,16 +115,24 @@ public final class PhoneCallScreen: NSObject, SystemCallScreen {
     }
 }
 
-/// CallKit's calls come on the main queue, as asked for in `setDelegate`,
-/// but aren't typed that way.
+/// For what CallKit and PushKit call. They do it on the main queue, as asked
+/// for in `setDelegate` and `start`, but their types don't say so, and Swift
+/// stops the app when code of the main thread runs on another one. That
+/// would be a call that doesn't ring, and after a few of them no push comes
+/// any more. So it is never a reason to stop: the work then waits for the
+/// main thread, and the system waits for it, as it does otherwise.
+func onMain(_ work: @MainActor () -> Void) {
+    if Thread.isMainThread { MainActor.assumeIsolated(work) } else { DispatchQueue.main.sync(execute: work) }
+}
+
 extension PhoneCallScreen: CXProviderDelegate {
     public nonisolated func providerDidReset(_ provider: CXProvider) {
-        MainActor.assumeIsolated { listener?.systemReset() }
+        onMain { listener?.systemReset() }
     }
 
     public nonisolated func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
         let (id, answer) = (action.callUUID, PhoneCallAnswer(action))
-        MainActor.assumeIsolated {
+        onMain {
             guard let listener else { return answer.hasFailed() }
             listener.systemAnswered(id, answer)
         }
@@ -132,13 +140,13 @@ extension PhoneCallScreen: CXProviderDelegate {
 
     public nonisolated func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         let id = action.callUUID
-        MainActor.assumeIsolated { listener?.systemEnded(id) }
+        onMain { listener?.systemEnded(id) }
         action.fulfill()
     }
 
     public nonisolated func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
         let (id, isMuted) = (action.callUUID, action.isMuted)
-        MainActor.assumeIsolated { listener?.systemMuted(id, isMuted) }
+        onMain { listener?.systemMuted(id, isMuted) }
         action.fulfill()
     }
 
@@ -150,15 +158,15 @@ extension PhoneCallScreen: CXProviderDelegate {
 
     public nonisolated func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
         guard let id = (action as? CXAnswerCallAction)?.callUUID else { return }
-        MainActor.assumeIsolated { listener?.systemStoppedWaiting(id) }
+        onMain { listener?.systemStoppedWaiting(id) }
     }
 
     public nonisolated func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
-        MainActor.assumeIsolated { listener?.systemAudio(isActive: true) }
+        onMain { listener?.systemAudio(isActive: true) }
     }
 
     public nonisolated func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
-        MainActor.assumeIsolated { listener?.systemAudio(isActive: false) }
+        onMain { listener?.systemAudio(isActive: false) }
     }
 }
 

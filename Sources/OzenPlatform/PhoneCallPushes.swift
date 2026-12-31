@@ -58,18 +58,16 @@ public final class PhoneCallPushes: NSObject, CallPushes {
     }
 }
 
-/// PushKit's calls come on the main queue, as asked for at `start`, but
-/// aren't typed that way.
 extension PhoneCallPushes: PKPushRegistryDelegate {
     public nonisolated func pushRegistry(_ registry: PKPushRegistry, didUpdate credentials: PKPushCredentials, for type: PKPushType) {
         guard type == .voIP else { return }
         let token = credentials.token
-        MainActor.assumeIsolated { onToken?(Self.text(token), isSandbox) }
+        onMain { onToken?(Self.text(token), isSandbox) }
     }
 
     public nonisolated func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
         guard type == .voIP else { return }
-        MainActor.assumeIsolated { onToken?(nil, isSandbox) }
+        onMain { onToken?(nil, isSandbox) }
     }
 
     public nonisolated func pushRegistry(
@@ -94,7 +92,7 @@ extension PhoneCallPushes: PKPushRegistryDelegate {
 
     private nonisolated func arrived(_ push: CallPush, mustReport: Bool, _ completion: @escaping () -> Void) {
         nonisolated(unsafe) let completion = completion
-        MainActor.assumeIsolated {
+        onMain {
             guard let onPush else { return completion() }
             onPush(push, mustReport) { completion() }
         }

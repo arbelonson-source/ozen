@@ -59,6 +59,8 @@ public final class CallSessionTurn {
     /// How long the system may take to give a connected call its session,
     /// or to take it back after one, before Ozen helps itself.
     static let systemLimit = Duration.seconds(3)
+    /// How long an interruption during a call may last without a word.
+    static let interruptionLimit = Duration.seconds(10)
 
     public private(set) var holder = Holder.ozen
     /// During a call: the session is active, whoever activated it.
@@ -67,6 +69,9 @@ public final class CallSessionTurn {
     private var wasCut = false
     private var systemHasActivated = false
     private var isLettingGo = false
+    /// The call has no microphone and asking for it failed. Ozen goes on
+    /// asking.
+    private var isWithoutMicrophone = false
     /// iOS may report the end of the interruption its own ringtone caused
     /// after Ozen has already taken the microphone back.
     private var expectsLateEnd = false
@@ -89,8 +94,10 @@ public final class CallSessionTurn {
     /// and gets its sound when the session comes.
     public var engineMayRun: Bool { holder == .ozen || sessionIsLive }
     /// No sound from the microphone is expected right now, so its silence
-    /// is not a fault.
-    public var isSettling: Bool { !engineMayRun }
+    /// is not a fault. It is one as soon as asking for it has failed: then
+    /// the person has to see that neither the caller nor the sound alerts
+    /// hear the room.
+    public var isSettling: Bool { !engineMayRun && !isWithoutMicrophone }
 
     // MARK: - The call
 
@@ -134,7 +141,7 @@ public final class CallSessionTurn {
         hardware?.configureSession()
         // Given while Ozen was still letting go, which may have switched it
         // off again.
-        if systemHasActivated { await activateForTheCall() }
+        if systemHasActivated, await !activateForTheCall() { helpIfTheSystemDoesNot() }
     }
 
     /// The caller is on the line, and the answer was fulfilled.
@@ -153,6 +160,7 @@ public final class CallSessionTurn {
             let isAsItWas = !wasCut && sessionIsLive == (hardware?.microphoneIsWanted == true)
             if isAsItWas { holder = .ozen } else { handBack(waitingForTheSystem: false) }
         case .call:
+            isWithoutMicrophone = false
             hardware?.stopEngine()
             handBack(waitingForTheSystem: systemHasActivated)
         }
@@ -206,6 +214,10 @@ public final class CallSessionTurn {
     /// the call, so captions must not hear of it as another call.
     public func interruptionBegan() -> Bool {
         expectsLateEnd = false
+        if holder != .ozen, hardware?.sessionIsTaken == true {
+            anotherCallTookOver()
+            return false
+        }
         switch holder {
         case .ozen:
             return false
@@ -214,12 +226,24 @@ public final class CallSessionTurn {
             sessionIsLive = false
         case .call:
             sessionIsLive = false
+            // iOS doesn't promise to say when it is over.
+            helpIfTheSystemDoesNot(after: Self.interruptionLimit)
         case .handingBack:
             followUp?.cancel()
             holder = .ozen
             return false
         }
         return true
+    }
+
+    /// Somebody else's call was answered while Ozen's rang or went on. The
+    /// microphone is that call's now, and its end brings it back.
+    public func anotherCallTookOver() {
+        guard holder != .ozen else { return }
+        followUp?.cancel()
+        sessionIsLive = false
+        wasCut = true
+        if holder == .handingBack { holder = .ozen }
     }
 
     public func interruptionEnded() -> Bool {
@@ -230,7 +254,7 @@ public final class CallSessionTurn {
         case .ringing:
             wasCut = true
         case .call:
-            Task { await activateForTheCall() }
+            helpIfTheSystemDoesNot(after: .zero)
         case .handingBack:
             break
         }
@@ -250,24 +274,32 @@ public final class CallSessionTurn {
     private func goLive() {
         followUp?.cancel()
         sessionIsLive = true
+        isWithoutMicrophone = false
         hardware?.interruptionIsOver()
         hardware?.startEngine()
     }
 
-    private func activateForTheCall() async {
-        guard holder == .call, !sessionIsLive, let hardware else { return }
-        guard await hardware.acquireSession() else { return }
-        guard holder == .call, !sessionIsLive else { return }
-        goLive()
+    /// False when the call needs the session and can't have it.
+    private func activateForTheCall() async -> Bool {
+        guard holder == .call, !sessionIsLive, let hardware else { return true }
+        let worked = await hardware.acquireSession()
+        guard holder == .call, !sessionIsLive else { return true }
+        if worked { goLive() } else { isWithoutMicrophone = true }
+        return worked
     }
 
     /// Without the session the caller hears nothing and a smoke alarm in
-    /// the room isn't noticed.
-    private func helpIfTheSystemDoesNot() {
+    /// the room isn't noticed. The caller's captions still help, so the call
+    /// goes on, and so does the asking.
+    private func helpIfTheSystemDoesNot(after limit: Duration = systemLimit) {
         followUp?.cancel()
         followUp = Task { [weak self, sleep] in
-            guard (try? await sleep(Self.systemLimit)) != nil, !Task.isCancelled else { return }
-            await self?.activateForTheCall()
+            guard (try? await sleep(limit)) != nil else { return }
+            var pause = 1
+            while !Task.isCancelled, await self?.activateForTheCall() == false {
+                guard (try? await sleep(.seconds(pause))) != nil else { return }
+                pause = min(pause * 2, 10)
+            }
         }
     }
 
@@ -293,6 +325,7 @@ public final class CallSessionTurn {
         }
         guard !hardware.sessionIsTaken else {
             settle()
+            expectsLateEnd = false
             hardware.interruptionWentOn()
             return
         }

@@ -16,7 +16,10 @@ struct CallRingerTests {
     private let ringer: CallRinger
     private let switches = Switches()
 
-    private final class Switches { var takesCalls = true }
+    private final class Switches {
+        var takesCalls = true
+        var isAnotherCallOn = false
+    }
 
     init() {
         line.connectsAtOnce = false
@@ -25,6 +28,7 @@ struct CallRingerTests {
             line: line, screen: screen, pushes: pushes, turn: turn,
             takesCalls: { [switches] in switches.takesCalls },
             caller: { SystemCaller(number: CallerNumber.forContacts($0.from), text: $0.name) },
+            isAnotherCallOn: { [switches] in switches.isAnotherCallOn },
             sleep: clock.sleep
         )
         ringer.settingsChanged()
@@ -155,13 +159,34 @@ struct CallRingerTests {
         #expect(line.phase == .ended(IncomingCall(id: "a", source: .line, from: "0501234567"), .hungUp) && isClean)
     }
 
-    /// The computer has one call at a time: a push for the next caller means
-    /// that the first has given up, even when nothing else could say so.
-    @Test func theNextCallerRingsWhenTheFirstGaveUpUnheard() async {
+    /// A push can come late, for a caller who has long given up. Only the
+    /// computer knows which call is the one that rings now.
+    @Test(arguments: [true, false]) func aPushForAnotherCallNeverTurnsAwayTheOneThatRings(broughtByAPush: Bool) async {
+        let real = IncomingCall(id: "b", source: .line, from: "0529999999")
+        if broughtByAPush { pushes.push("b", from: real.from) } else {
+            line.open()
+            line.ring(from: real.from, source: .line, id: "b")
+        }
+        let before = pushes.handled
+        pushes.push("a")
+        #expect(pushes.handled == before + 1 && screen.log == ["ring", "ring"], "iOS is shown a call for it all the same")
+        #expect(screen.shown.values.map(\.number) == [real.from] && screen.ends.isEmpty && line.phase == .ringing(real))
+        let answer = screen.accept()
+        line.connect()
+        await settle()
+        #expect(answer.result == .connected && line.phase.call?.id == "b")
+        line.end(.callerLeft)
+        await settle()
+        #expect(isClean)
+    }
+
+    @Test func theNextCallerRingsOnceTheComputerSaysThatTheFirstGaveUp() async {
         pushes.push("a")
         pushes.push("b", from: "0529999999")
-        #expect(screen.shown.values.map(\.number) == ["0529999999"] && screen.ends == [.unanswered])
-        #expect(line.phase == .ringing(IncomingCall(id: "b", source: .line, from: "0529999999")) && pushes.handled == 2)
+        #expect(screen.shown.values.map(\.number) == ["0501234567"])
+        line.end(.callerLeft)
+        line.ring(from: "0529999999", source: .line, id: "b")
+        #expect(screen.shown.values.map(\.number) == ["0529999999"] && screen.ends == [.callerLeft])
         let answer = screen.accept()
         line.connect()
         await settle()
@@ -340,7 +365,32 @@ struct CallRingerTests {
         line.answer()
         line.connect()
         pushes.push("a")
-        #expect(screen.ends == [.unanswered] && isClean && line.phase.call?.id == "link")
+        #expect(pushes.handled == 1 && screen.log == ["ring", "end"] && isClean && line.phase.call?.id == "link")
+        line.end(.callerLeft)
+        line.ring(from: "0501234567", source: .line, id: "a")
+        #expect(screen.shown.count == 1, "it was the real one, and the computer says so now")
+    }
+
+    /// `CallCaptions` turns Ozen's call away then, whether it rang already
+    /// or a push brings it. Apple wants the push shown all the same.
+    @Test(arguments: [true, false]) func aCallInAnotherAppEndsTheRingAndLeavesItMissed(rangFirst: Bool) async {
+        if rangFirst { pushes.push("a") }
+        switches.isAnotherCallOn = true
+        let next = line.onPhaseChange
+        line.onPhaseChange = { [line] phase in
+            next?(phase)
+            if case .ringing = phase { line.decline() }
+        }
+        if rangFirst { line.decline() } else { pushes.push("a") }
+        await settle()
+        #expect(pushes.handled == 1 && screen.log == ["ring", "end"] && screen.ends == [.unanswered])
+        #expect(screen.asked.isEmpty && isClean)
+        switches.isAnotherCallOn = false
+        line.onPhaseChange = next
+        pushes.push("b")
+        #expect(screen.shown.count == 1, "the next one rings again")
+        screen.endCall()
+        #expect(isClean)
     }
 
     // MARK: - The system says no
@@ -436,6 +486,7 @@ struct CallRingerTests {
         ("972501234567", "+972501234567"), ("97231234567", "+97231234567"), ("00972501234567", "+972501234567"),
         ("+1 (212) 555-0100", "+12125550100"), ("100", "100"), ("*2700", "2700"),
         ("", nil), ("anonymous", nil), ("Unavailable", nil), ("000000", nil), ("+", nil), (nil, nil),
+        ("+0000000000", nil), ("00000000000000", nil), ("+972000000000", nil), ("0000000000", nil),
     ] as [(String?, String?)]) func aNumberIsWrittenTheWayContactsAre(from: String?, expected: String?) {
         #expect(CallerNumber.forContacts(from) == expected)
     }
