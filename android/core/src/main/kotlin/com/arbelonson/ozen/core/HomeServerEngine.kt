@@ -3,6 +3,7 @@ package com.arbelonson.ozen.core
 import java.net.URI
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -90,6 +91,11 @@ class HomeServerEngine(
     private var lastSpeechSent = 0
     private var answeredThrough: Int? = null
     private val owesAnswer: Boolean get() = answeredThrough?.let { lastSpeechSent > it + 8 } ?: (speechSinceReply > 0)
+
+    // Another one for each stream: what a connection that is still closing
+    // says must not count for the sound of the next. Zero is none.
+    @Volatile private var wordless = AtomicInteger()
+    override val wordlessThrough: Int? get() = wordless.get().takeIf { it > 0 }
     private var stalled = false
     private var pingSentAt: TimeMark? = null
     private var pongLost = false
@@ -159,8 +165,11 @@ class HomeServerEngine(
         }
     }
 
-    override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> =
-        tokenFlow { tokens -> run(languageCode, audio, tokens) }
+    override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> {
+        val wordless = AtomicInteger()
+        this.wordless = wordless
+        return tokenFlow { tokens -> run(languageCode, audio, tokens, wordless) }
+    }
 
     /**
      * Sends a diagnostics report to the server, which keeps it in its
@@ -211,7 +220,7 @@ class HomeServerEngine(
 
     // MARK: - Streaming
 
-    private suspend fun run(languageCode: String, audio: Flow<FloatArray>, tokens: SendChannel<TranscriptToken>) {
+    private suspend fun run(languageCode: String, audio: Flow<FloatArray>, tokens: SendChannel<TranscriptToken>, wordless: AtomicInteger) {
         val target = destination()
         val helloVocabulary = currentVocabulary()
         val socket = try {
@@ -304,7 +313,7 @@ class HomeServerEngine(
         // doesn't notice cancellation: without the close the connection
         // (and the receive loop) would stay open for as long as the server did.
         val stopping = AtomicBoolean(false)
-        val receiver = workers.async { receive(socket, run, tokens, stopping, filter.forSpeech(languageCode)) }
+        val receiver = workers.async { receive(socket, run, tokens, stopping, filter.forSpeech(languageCode), wordless) }
         try {
             receiver.await()
         } catch (error: CancellationException) {
@@ -317,7 +326,14 @@ class HomeServerEngine(
         }
     }
 
-    private suspend fun receive(socket: HomeServerSocket, run: UUID, tokens: SendChannel<TranscriptToken>, stopping: AtomicBoolean, speechFilter: WhisperResultFilter) {
+    private suspend fun receive(
+        socket: HomeServerSocket,
+        run: UUID,
+        tokens: SendChannel<TranscriptToken>,
+        stopping: AtomicBoolean,
+        speechFilter: WhisperResultFilter,
+        wordless: AtomicInteger,
+    ) {
         val ids = HashMap<Long, UUID>()
         val shown = HashMap<Long, String>()
         val spans = HashMap<Long, Pair<Int, Int>>()
@@ -439,7 +455,10 @@ class HomeServerEngine(
             } else {
                 shown[number] = words
             }
-            if (words.isEmpty()) continue
+            if (words.isEmpty()) {
+                if (message.isFinal) message.endSample?.let { wordless.set(it.toInt().coerceAtMost(sent)) }
+                continue
+            }
             tokens.trySend(
                 TranscriptToken(
                     utteranceID = id,

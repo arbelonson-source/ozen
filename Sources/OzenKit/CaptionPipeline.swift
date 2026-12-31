@@ -1729,12 +1729,12 @@ public final class CaptionPipeline {
     /// sound has an end, so each recognizer closes the sentence in its own
     /// way, as it would at a silence, and then its stream ends.
     ///
-    /// `writtenBefore` is `stats.tokensReceived` as the caller left,
+    /// `answeredBefore` is what `answers` was as the caller left,
     /// `isStarting` says whether captions for this call are still being
     /// started, `isWanted` whether anybody still wants them, and
     /// `isNextWaiting` whether another caller is connected already.
     func waitForLastWords(
-        of sound: CallSound, writtenBefore: Int, isStarting: () -> Bool, isWanted: () -> Bool, isNextWaiting: () -> Bool
+        of sound: CallSound, answeredBefore: Answers, isStarting: () -> Bool, isWanted: () -> Bool, isNextWaiting: () -> Bool
     ) async {
         awaitsLastWords = true
         defer { awaitsLastWords = false }
@@ -1744,11 +1744,18 @@ public final class CaptionPipeline {
         // same model.
         defer { giveUpOnPreparation(after: Self.lastWordsMostSeconds - waited) }
         var tokens = stats.tokensReceived, run = runID
+        // A line without words is an answer too, to the sound it reaches.
+        var wordless = answeredBefore.wordless, wasWordless = false
         while isWanted(), lastWordsMayCome(of: sound, isStarting: isStarting()),
               waited < Self.lastWordsMostSeconds, nextWaited < Self.lastWordsMostSeconds {
-            let settled = tokens > writtenBefore && phase.isListening && !stabilizer.hasOpenLine
+            if answers.wordless > wordless {
+                wordless = answers.wordless
+                wasWordless = true
+                quiet = 0
+            }
+            let settled = (tokens > answeredBefore.tokens || wasWordless) && phase.isListening && !stabilizer.hasOpenLine
             guard quiet < Self.lastWordsSeconds else { return }
-            if settled, quiet >= Self.lastWordsSettledSeconds, !callerSaidMoreThanWasWritten { return }
+            if settled, quiet >= Self.lastWordsSettledSeconds, !callerSaidMore(after: wordless) { return }
             await switchBackSleep(step)
             if isNextWaiting() { nextWaited += step }
             // While the phone says a phrase the recognizer isn't allowed to
@@ -1813,14 +1820,39 @@ public final class CaptionPipeline {
     /// pause that ended it.
     private var callerSaidMoreThanWasWritten: Bool {
         guard let last = lastFinalHeard else { return true }
-        let (tail, end) = recentAudio.tailAndEnd(since: last.speechEnd ?? last.position, maxSamples: Int(Self.replayMaxSeconds * Self.sampleRate))
+        let (speech, begin) = speechHeard(since: last.speechEnd ?? last.position)
+        // The last word can sound on for a moment after the end that was told.
+        guard last.speechEnd == nil else { return speech.dropFirst(2).contains(true) }
+        let written = max(last.endedAt - begin, 0) / Int(Self.sampleRate / 10)
+        return speech.dropFirst(min(written, Self.firstPause(speech[...]) ?? written)).contains(true)
+    }
+
+    /// The same, when the recognizer has found no words up to `wordless`.
+    private func callerSaidMore(after wordless: Int) -> Bool {
+        guard wordless > lastFinalHeard.map({ $0.speechEnd ?? $0.position }) ?? 0 else { return callerSaidMoreThanWasWritten }
+        return speechHeard(since: wordless).speech.dropFirst(2).contains(true)
+    }
+
+    /// Whether there was speech, for each tenth of a second, and where the
+    /// first begins.
+    private func speechHeard(since position: Int) -> (speech: [Bool], begin: Int) {
+        let (tail, end) = recentAudio.tailAndEnd(since: position, maxSamples: Int(Self.replayMaxSeconds * Self.sampleRate))
         let step = Int(Self.sampleRate / 10)
         var detector = EnergyVoiceDetector()
         let speech = stride(from: 0, to: tail.count, by: step).map { detector.isSpeech(Array(tail[$0..<min($0 + step, tail.count)])) }
-        // The last word can sound on for a moment after the end that was told.
-        guard last.speechEnd == nil else { return speech.dropFirst(2).contains(true) }
-        let written = max(last.endedAt - (end - tail.count), 0) / step
-        return speech.dropFirst(min(written, Self.firstPause(speech[...]) ?? written)).contains(true)
+        return (speech, end - tail.count)
+    }
+
+    /// How many times the recognizer has written something, and where in
+    /// `recentAudio` its last line without words ends.
+    struct Answers {
+        var tokens = 0
+        var wordless = 0
+    }
+
+    var answers: Answers {
+        let wordless = phase.isListening ? currentEngine?.wordlessThrough.map { sessionAudioStart + $0 - replayedSamples } : nil
+        return Answers(tokens: stats.tokensReceived, wordless: wordless ?? 0)
     }
 
     private func callersLastPiecePassedOn() async {

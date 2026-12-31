@@ -58,8 +58,10 @@ private class SpokenLine {
 internal object Words {
     private val all = listOf("", "see", "you", "tomorrow", "good", "evening", "hello", "savta")
 
-    /** Anything louder is the room, which says nothing. */
-    fun at(level: Float): String = all.getOrElse((level * 64).roundToInt()) { "noise" }
+    const val COUGH = "noise"
+
+    /** Anything louder is the room, which says nothing, or a cough. */
+    fun at(level: Float): String = all.getOrElse((level * 64).roundToInt()) { COUGH }
 
     fun sound(words: String): List<FloatArray> = words.split(" ").map { word -> FloatArray(1_600) { all.indexOf(word) / 64f } }
 }
@@ -148,6 +150,7 @@ internal class ListeningComputer(
     private val atTheEnd: AtTheEnd = AtTheEnd.Answers,
     /** Whether its answers say how far in the sound they reach, as those of every computer since 0.2.31 do. */
     private val tellsHowFar: Boolean = true,
+    private val lastPass: PrepareGate? = null,
 ) : HomeServerConnecting {
     /** What becomes of the connection once it is told `end`. */
     enum class AtTheEnd {
@@ -160,6 +163,15 @@ internal class ListeningComputer(
 
         /** It has answered everything, and then the connection breaks. */
         AnswersAndBreaks,
+
+        /** It answers and doesn't close. */
+        StaysConnected,
+
+        /** The same, but it has said nothing by then, and its last answer waits for `lastPass`. */
+        StaysConnectedAndIsSlow,
+        ;
+
+        val isSlow: Boolean get() = this == AnswersOnce || this == StaysConnectedAndIsSlow
     }
 
     private val opened = mutableListOf<Socket>()
@@ -169,7 +181,7 @@ internal class ListeningComputer(
     override suspend fun open(url: URI): HomeServerSocket {
         if (isGone) throw IOException("nobody there")
         val how = if (hasBeenGone) AtTheEnd.Answers else atTheEnd
-        return Socket(how, tellsHowFar) {
+        return Socket(how, tellsHowFar, lastPass) {
             isGone = true
             hasBeenGone = true
         }.also(opened::add)
@@ -185,7 +197,12 @@ internal class ListeningComputer(
         opened.forEach { it.close() }
     }
 
-    private class Socket(private val atTheEnd: AtTheEnd, private val tellsHowFar: Boolean, private val gone: () -> Unit) : HomeServerSocket {
+    private class Socket(
+        private val atTheEnd: AtTheEnd,
+        private val tellsHowFar: Boolean,
+        private val lastPass: PrepareGate?,
+        private val gone: () -> Unit,
+    ) : HomeServerSocket {
         private val line = SpokenLine()
         private var number = 0
         private val late = mutableListOf<String>()
@@ -198,6 +215,14 @@ internal class ListeningComputer(
             if (""""type":"hello"""" in text) frames.trySend("""{"type":"ready","model":"ivrit","version":1}""")
             if (text == HomeServer.END) {
                 when (atTheEnd) {
+                    AtTheEnd.StaysConnected -> return write(line.end())
+                    AtTheEnd.StaysConnectedAndIsSlow -> {
+                        write(line.end())
+                        late.dropLast(1).forEach(frames::trySend)
+                        lastPass?.wait()
+                        late.lastOrNull()?.let(frames::trySend)
+                        return
+                    }
                     AtTheEnd.Answers -> {
                         write(line.end())
                         closing = SocketClosed(1_000, "")
@@ -226,10 +251,12 @@ internal class ListeningComputer(
             write(line.hear(CallPCM.samples(data) ?: FloatArray(0)))
         }
 
+        /** It finds no words in a cough, and says so. */
         private fun write(news: List<SpokenLine.News>) = news.forEach {
+            val text = if (it.text == Words.COUGH) "" else it.text
             val reach = if (tellsHowFar) ""","end_s":${it.end / 16_000.0}""" else ""
-            val frame = """{"type":"text","utterance":$number,"text":"${it.text}","final":${it.isFinal},"confidence":0.9$reach}"""
-            if (atTheEnd != AtTheEnd.AnswersOnce) frames.trySend(frame) else if (it.isFinal) late += frame
+            val frame = """{"type":"text","utterance":$number,"text":"$text","final":${it.isFinal},"confidence":0.9$reach}"""
+            if (!atTheEnd.isSlow) frames.trySend(frame) else if (it.isFinal) late += frame
             if (it.isFinal) number += 1
         }
 

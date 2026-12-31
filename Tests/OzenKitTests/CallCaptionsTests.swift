@@ -126,6 +126,8 @@ private final class World {
     /// Long enough to end a line.
     func callerIsSilent() { for _ in 0..<8 { line.sound?.hear([Float](repeating: 0, count: 1_600)) } }
 
+    func callerCoughs() { line.sound?.hear([Float](repeating: 0.5, count: 1_600)) }
+
     /// The lines, each with whose it is.
     var written: [String] { pipeline.segments.map { "\(pipeline.displayName(for: $0).prefix(4)): \($0.text)\($0.isCommitted ? "" : " (open)")" } }
 
@@ -1435,6 +1437,56 @@ struct LastWordsTests {
         world.line.end(.callerLeft)
         await soon("the first alone") { world.written == ["Dana: see you"] && engine.toldTheEnd == 1 }
         // More than 1.5 seconds, less than 8.
+        steps.pass(upTo: steps.taken + 100)
+        await soon("5 seconds") { steps.isHeld }
+        #expect(world.conversations.asked.count == 1)
+        await lastPass.open()
+        await soon("both") { world.written == ["Dana: see you", "Dana: good"] }
+        steps.pass(upTo: .max)
+        await soon("closed") { world.conversations.asked.count == 2 }
+    }
+
+    /// After the last sentence comes a cough, or the click of the hang-up. The
+    /// computer finds no words in it, says so, and stays connected.
+    @Test(arguments: [ListeningComputer.AtTheEnd.staysConnected, .staysConnectedAndIsSlow])
+    func aCoughAfterTheLastSentenceHoldsUpNobody(how: ListeningComputer.AtTheEnd) async throws {
+        let computer = ListeningComputer(atTheEnd: how)
+        let world = World(recognizer: HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: computer, handshakeSeconds: 120))
+        defer { world.close() }
+        let steps = Steps()
+        defer { steps.pass(upTo: .max) }
+        world.pipeline.switchBackSleep = { await steps.sleep($0) }
+        try await world.call()
+        world.callerSays("see you")
+        world.callerIsSilent()
+        if !how.isSlow { await soon("the sentence") { world.written == ["Dana: see you"] } }
+        world.callerCoughs()
+        world.line.end(.callerLeft)
+        await soon("both answers") { world.written == ["Dana: see you"] && computer.isReadOut }
+        // More than 1.5 seconds, less than 8.
+        steps.pass(upTo: steps.taken + 60)
+        await soon("closed after 3 seconds") { world.conversations.asked.count == 2 }
+        #expect(world.written == ["Dana: see you"])
+    }
+
+    /// That there were no words in a cough says nothing about the sentence
+    /// after it.
+    @Test func aCoughIsNoAnswerToTheSentenceAfterIt() async throws {
+        let lastPass = PrepareGate()
+        let computer = ListeningComputer(atTheEnd: .staysConnectedAndIsSlow, lastPass: lastPass)
+        let world = World(recognizer: HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: computer, handshakeSeconds: 120))
+        defer { world.close() }
+        let steps = Steps()
+        defer { steps.pass(upTo: .max) }
+        world.pipeline.switchBackSleep = { await steps.sleep($0) }
+        try await world.call()
+        world.callerSays("see you")
+        world.callerIsSilent()
+        world.callerCoughs()
+        world.callerIsSilent()
+        world.callerSays("good")
+        world.line.end(.callerLeft)
+        await soon("the first two answers") { world.written == ["Dana: see you"] && computer.isReadOut }
         steps.pass(upTo: steps.taken + 100)
         await soon("5 seconds") { steps.isHeld }
         #expect(world.conversations.asked.count == 1)

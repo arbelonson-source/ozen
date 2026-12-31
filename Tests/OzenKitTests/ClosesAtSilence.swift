@@ -43,8 +43,9 @@ private struct Line {
 
 enum Words {
     private static let all = ["", "see", "you", "tomorrow", "good", "evening", "hello", "savta"]
-    /// Anything louder is the room, which says nothing.
-    static func at(_ level: Float) -> String { all.dropFirst(Int((level * 64).rounded())).first ?? "noise" }
+    static let cough = "noise"
+    /// Anything louder is the room, which says nothing, or a cough.
+    static func at(_ level: Float) -> String { all.dropFirst(Int((level * 64).rounded())).first ?? cough }
     static func sound(_ words: String) -> [[Float]] {
         words.split(separator: " ").map { [Float](repeating: Float(all.firstIndex(of: String($0))!) / 64, count: 1_600) }
     }
@@ -161,6 +162,10 @@ final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
         case answersOnce
         /// It has answered everything, and then the connection breaks.
         case answersAndBreaks
+        /// It answers and doesn't close. When it is slow, it has said nothing
+        /// by then, and the last answer waits for `lastPass`.
+        case staysConnected, staysConnectedAndIsSlow
+        var isSlow: Bool { self == .answersOnce || self == .staysConnectedAndIsSlow }
     }
 
     private let atTheEnd: AtTheEnd
@@ -168,18 +173,28 @@ final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
     private var opened: [Socket] = []
     private var isGone = false
     private var hasBeenGone = false
+    private var hasBeenReadOut = false
 
     /// Whether its answers say how far in the sound they reach, as those of
     /// every computer since 0.2.31 do.
     private let tellsHowFar: Bool
+    private let lastPass: PrepareGate?
 
-    init(atTheEnd: AtTheEnd = .answers, tellsHowFar: Bool = true) {
+    init(atTheEnd: AtTheEnd = .answers, tellsHowFar: Bool = true, lastPass: PrepareGate? = nil) {
         self.atTheEnd = atTheEnd
         self.tellsHowFar = tellsHowFar
+        self.lastPass = lastPass
     }
 
+    /// The phone has read all it was answered after `end`, and waits for more.
+    var isReadOut: Bool { lock.withLock { hasBeenReadOut } }
+
     func open(_ url: URL) async throws -> any HomeServerSocket {
-        let socket = Socket(atTheEnd: lock.withLock { hasBeenGone } ? .answers : atTheEnd, tellsHowFar: tellsHowFar) { [weak self] in self?.isGoneNow() }
+        let socket = Socket(atTheEnd: lock.withLock { hasBeenGone } ? .answers : atTheEnd, tellsHowFar: tellsHowFar, lastPass: lastPass) { [weak self] in
+            self?.isGoneNow()
+        } readOut: { [weak self] in
+            self?.lock.withLock { self?.hasBeenReadOut = true }
+        }
         let isGone = lock.withLock {
             opened.append(socket)
             return self.isGone
@@ -217,19 +232,35 @@ final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
         private var closing: any Error = Closed()
         private let atTheEnd: AtTheEnd
         private let tellsHowFar: Bool
+        private let lastPass: PrepareGate?
         private let gone: @Sendable () -> Void
+        private let readOut: @Sendable () -> Void
+        private var hasEnded = false
 
-        init(atTheEnd: AtTheEnd, tellsHowFar: Bool, gone: @escaping @Sendable () -> Void) {
+        init(
+            atTheEnd: AtTheEnd, tellsHowFar: Bool, lastPass: PrepareGate?,
+            gone: @escaping @Sendable () -> Void, readOut: @escaping @Sendable () -> Void
+        ) {
             self.atTheEnd = atTheEnd
             self.tellsHowFar = tellsHowFar
+            self.lastPass = lastPass
             self.gone = gone
+            self.readOut = readOut
         }
 
         func send(text: String) async throws {
             if isClosed { throw Closed() }
             if text.contains(#""type":"hello""#) { say(#"{"type":"ready","model":"ivrit","version":1}"#) }
             if text == HomeServer.end {
+                hasEnded = true
                 switch atTheEnd {
+                case .staysConnected: return write(line.end())
+                case .staysConnectedAndIsSlow:
+                    write(line.end())
+                    late.dropLast().forEach(say)
+                    await lastPass?.wait()
+                    if let last = late.last { say(last) }
+                    return
                 case .answers:
                     write(line.end())
                     closing = SocketClosed(code: 1_000, reason: "")
@@ -256,15 +287,16 @@ final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
 
         private func reach(_ end: Int) -> String { tellsHowFar ? #","end_s":\#(Double(end) / 16_000)"# : "" }
 
+        /// It finds no words in a cough, and says so.
         private func write(_ news: [Line.News]) {
             for one in news {
                 switch one {
                 case .guess(let text, let end):
-                    guard atTheEnd != .answersOnce else { continue }
+                    guard !atTheEnd.isSlow else { continue }
                     say(#"{"type":"text","utterance":\#(number),"text":"\#(text)","final":false,"confidence":0.9\#(reach(end))}"#)
                 case .finished(let text, let end):
-                    let answer = #"{"type":"text","utterance":\#(number),"text":"\#(text)","final":true,"confidence":0.9\#(reach(end))}"#
-                    if atTheEnd == .answersOnce { late.append(answer) } else { say(answer) }
+                    let answer = #"{"type":"text","utterance":\#(number),"text":"\#(text == Words.cough ? "" : text)","final":true,"confidence":0.9\#(reach(end))}"#
+                    if atTheEnd.isSlow { late.append(answer) } else { say(answer) }
                     number += 1
                 }
             }
@@ -279,6 +311,7 @@ final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
         func receive() async throws -> String {
             if !queue.isEmpty { return queue.removeFirst() }
             if isClosed { throw closing }
+            if hasEnded { readOut() }
             return try await withCheckedThrowingContinuation { reader = $0 }
         }
 

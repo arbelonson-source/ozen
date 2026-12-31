@@ -121,9 +121,9 @@ class CallCaptions(
         val over = CompletableDeferred<Unit>()
         var isStarting = false
 
-        // How much the recognizer had written as the caller left, or as it
+        // What the recognizer had answered as the caller left, or as it
         // began on a caller who had left already.
-        var writtenBefore = 0
+        var answeredBefore = CaptionPipeline.Answers()
 
         // The person stopped or paused captions since: that is their newest wish.
         var isUnwanted = false
@@ -186,7 +186,7 @@ class CallCaptions(
             watching?.cancel()
             watching = null
             turns.lastOrNull()?.let {
-                it.writtenBefore = pipeline.stats.tokensReceived
+                it.answeredBefore = pipeline.answers()
                 it.over.complete(Unit)
             }
         }
@@ -224,7 +224,7 @@ class CallCaptions(
             turn.over.await()
             pipeline.waitForLastWords(
                 turn.sound,
-                turn.writtenBefore,
+                turn.answeredBefore,
                 isStarting = { turn.isStarting },
                 isWanted = { !turn.isUnwanted },
                 isNextWaiting = { turns.size > 1 },
@@ -248,7 +248,7 @@ class CallCaptions(
         newConversation(turn.call)
         pipeline.callBegan(if (turn.call.source == CallSource.Link && turn.call.name.isNotEmpty()) speaker(turn.call) else "")
         if (!turn.over.isCompleted) follow(turn.call)
-        turn.writtenBefore = pipeline.stats.tokensReceived
+        turn.answeredBefore = pipeline.answers()
         turn.isStarting = true
         scope.launch { start(turn) }
     }

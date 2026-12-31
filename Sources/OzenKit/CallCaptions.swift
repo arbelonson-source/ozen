@@ -85,9 +85,9 @@ public final class CallCaptions {
         private let over: AsyncStream<Void>.Continuation
         private(set) var isOver = false
         var isStarting = false
-        /// How much the recognizer had written as the caller left, or as it
+        /// What the recognizer had answered as the caller left, or as it
         /// began on a caller who had left already.
-        var writtenBefore = 0
+        var answeredBefore = CaptionPipeline.Answers()
         /// The person stopped or paused captions since: that is their newest
         /// wish.
         var isUnwanted = false
@@ -186,7 +186,7 @@ public final class CallCaptions {
             audio.callerLeft()
             watching?.cancel()
             watching = nil
-            turns.last?.writtenBefore = pipeline.stats.tokensReceived
+            turns.last?.answeredBefore = pipeline.answers
             turns.last?.end()
         default: break
         }
@@ -221,7 +221,7 @@ public final class CallCaptions {
         while let turn = turns.first {
             begin(turn)
             for await _ in turn.whileItGoesOn {}
-            await pipeline.waitForLastWords(of: turn.sound, writtenBefore: turn.writtenBefore) { turn.isStarting } isWanted: { !turn.isUnwanted } isNextWaiting: { turns.count > 1 }
+            await pipeline.waitForLastWords(of: turn.sound, answeredBefore: turn.answeredBefore) { turn.isStarting } isWanted: { !turn.isUnwanted } isNextWaiting: { turns.count > 1 }
             turns.removeFirst()
             if turn.isUnwanted {
                 before = nil
@@ -241,7 +241,7 @@ public final class CallCaptions {
         newConversation(turn.call)
         pipeline.callBegan(label: turn.call.source == .link && !turn.call.name.isEmpty ? speaker(turn.call) : "")
         if !turn.isOver { follow(turn.call) }
-        turn.writtenBefore = pipeline.stats.tokensReceived
+        turn.answeredBefore = pipeline.answers
         turn.isStarting = true
         Task { await start(turn) }
     }

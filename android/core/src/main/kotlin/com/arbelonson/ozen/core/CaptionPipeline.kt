@@ -1902,21 +1902,21 @@ class CaptionPipeline(
      * sound has an end, so each recognizer closes the sentence in its own
      * way, as it would at a silence, and then its stream ends.
      *
-     * [writtenBefore] is the number of tokens received as the caller left,
+     * [answeredBefore] is what [answers] gave as the caller left,
      * [isStarting] says whether captions for this call are still being
      * started, [isWanted] whether anybody still wants them, and
      * [isNextWaiting] whether another caller is connected already.
      */
     internal suspend fun waitForLastWords(
         sound: CallSound,
-        writtenBefore: Int,
+        answeredBefore: Answers,
         isStarting: () -> Boolean,
         isWanted: () -> Boolean,
         isNextWaiting: () -> Boolean,
     ) {
         awaitsLastWords = true
         try {
-            val waited = waitWhileTheyMayCome(sound, writtenBefore, isStarting, isWanted, isNextWaiting)
+            val waited = waitWhileTheyMayCome(sound, answeredBefore, isStarting, isWanted, isNextWaiting)
             // Also when nothing was waited for: whoever comes next waits for
             // the same model.
             giveUpOnPreparation(LAST_WORDS_MOST_MILLIS - waited)
@@ -1927,7 +1927,7 @@ class CaptionPipeline(
 
     private suspend fun waitWhileTheyMayCome(
         sound: CallSound,
-        writtenBefore: Int,
+        answeredBefore: Answers,
         isStarting: () -> Boolean,
         isWanted: () -> Boolean,
         isNextWaiting: () -> Boolean,
@@ -1939,10 +1939,19 @@ class CaptionPipeline(
         var nextWaited = 0
         var tokens = statsData.tokensReceived
         var run = runID
+        // A line without words is an answer too, to the sound it reaches.
+        var wordless = answeredBefore.wordless
+        var wasWordless = false
         while (isWanted() && lastWordsMayCome(sound, isStarting()) && waited < LAST_WORDS_MOST_MILLIS && nextWaited < LAST_WORDS_MOST_MILLIS) {
-            val settled = tokens > writtenBefore && phase.isListening && !stabilizer.hasOpenLine
+            val end = answers().wordless
+            if (end > wordless) {
+                wordless = end
+                wasWordless = true
+                quiet = 0
+            }
+            val settled = (tokens > answeredBefore.tokens || wasWordless) && phase.isListening && !stabilizer.hasOpenLine
             if (quiet >= LAST_WORDS_MILLIS) return waited
-            if (settled && quiet >= LAST_WORDS_SETTLED_MILLIS && !callerSaidMoreThanWasWritten()) return waited
+            if (settled && quiet >= LAST_WORDS_SETTLED_MILLIS && !callerSaidMore(wordless)) return waited
             delay(step.milliseconds)
             if (isNextWaiting()) nextWaited += step
             // While the phone says a phrase the recognizer isn't allowed to
@@ -2007,14 +2016,38 @@ class CaptionPipeline(
     // that ended it.
     private fun callerSaidMoreThanWasWritten(): Boolean {
         val last = lastFinalHeard ?: return true
-        val tail = recentAudio.tail(last.timedEnd ?: last.position, (REPLAY_MAX_SECONDS * SAMPLE_RATE).toInt())
+        val (speech, begin) = speechHeard(last.timedEnd ?: last.position)
+        // The last word can sound on for a moment after the end that was told.
+        if (last.timedEnd != null) return speech.drop(2).any { it }
+        val written = (maxOf(last.endedAt - begin, 0L) / (SAMPLE_RATE / 10).toInt()).toInt()
+        return speech.drop(minOf(written, firstPause(speech) ?: written)).any { it }
+    }
+
+    // The same, when the recognizer has found no words up to [wordless].
+    private fun callerSaidMore(wordless: Long): Boolean {
+        val written = lastFinalHeard?.let { it.timedEnd ?: it.position } ?: 0L
+        return if (wordless > written) speechHeard(wordless).first.drop(2).any { it } else callerSaidMoreThanWasWritten()
+    }
+
+    // Whether there was speech, for each tenth of a second, and where the
+    // first begins.
+    private fun speechHeard(since: Long): Pair<List<Boolean>, Long> {
+        val tail = recentAudio.tail(since, (REPLAY_MAX_SECONDS * SAMPLE_RATE).toInt())
         val step = (SAMPLE_RATE / 10).toInt()
         val detector = EnergyVoiceDetector()
         val speech = (tail.indices step step).map { detector.isSpeech(tail.copyOfRange(it, minOf(it + step, tail.size))) }
-        // The last word can sound on for a moment after the end that was told.
-        if (last.timedEnd != null) return speech.drop(2).any { it }
-        val written = (maxOf(last.endedAt - (recentAudio.totalAppended - tail.size), 0L) / step).toInt()
-        return speech.drop(minOf(written, firstPause(speech) ?: written)).any { it }
+        return speech to recentAudio.totalAppended - tail.size
+    }
+
+    /**
+     * How many times the recognizer has written something, and where in
+     * [recentAudio] its last line without words ends.
+     */
+    internal class Answers(val tokens: Int = 0, val wordless: Long = 0)
+
+    internal fun answers(): Answers {
+        val wordless = currentEngine?.wordlessThrough?.takeIf { phase.isListening }?.let { sessionAudioStart + it - replayedSamples }
+        return Answers(statsData.tokensReceived, wordless ?: 0)
     }
 
     private fun lastWordsMayCome(sound: CallSound, isStarting: Boolean): Boolean {

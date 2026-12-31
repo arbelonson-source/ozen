@@ -94,6 +94,8 @@ private class World(
     /** Long enough to end a line. */
     fun callerIsSilent() = repeat(8) { caller(0f) }
 
+    fun callerCoughs() = caller(0.5f)
+
     /** The lines, each with whose it is. */
     val written: List<String> get() = pipeline.segments.map { "${pipeline.displayName(it).take(4)}: ${it.text}${if (it.isCommitted) "" else " (open)"}" }
 
@@ -1382,6 +1384,48 @@ class LastWordsTest {
         world.line.end(CallEndReason.CallerLeft)
         world.soon("the first alone") { world.written == listOf("Dana: see you") }
         // More than 1.5 seconds, less than 8.
+        world.pass(5.0)
+        assertEquals(1, world.conversations.size)
+        lastPass.open()
+        world.soon("closed") { world.conversations.size == 2 }
+        assertEquals(listOf("Dana: see you", "Dana: good"), world.written)
+    }
+
+    /**
+     * After the last sentence comes a cough, or the click of the hang-up. The
+     * computer finds no words in it, says so, and stays connected.
+     */
+    @Test
+    fun `a cough after the last sentence holds up nobody`() = runTest {
+        for (how in listOf(ListeningComputer.AtTheEnd.StaysConnected, ListeningComputer.AtTheEnd.StaysConnectedAndIsSlow)) {
+            val world = World(this, recognizer = HomeServerEngine("10.0.0.5", { "1234" }, ListeningComputer(how)))
+            world.call()
+            world.callerSays("see you")
+            world.callerIsSilent()
+            world.callerCoughs()
+            world.line.end(CallEndReason.CallerLeft)
+            world.soon("the sentence") { world.written == listOf("Dana: see you") }
+            // More than 1.5 seconds, less than 8.
+            world.pass(3.0)
+            assertEquals(2, world.conversations.size, "$how")
+            assertEquals(listOf("Dana: see you"), world.written)
+        }
+    }
+
+    /** That there were no words in a cough says nothing about the sentence after it. */
+    @Test
+    fun `a cough is no answer to the sentence after it`() = runTest {
+        val lastPass = PrepareGate()
+        val computer = ListeningComputer(ListeningComputer.AtTheEnd.StaysConnectedAndIsSlow, lastPass = lastPass)
+        val world = World(this, recognizer = HomeServerEngine("10.0.0.5", { "1234" }, computer))
+        world.call()
+        world.callerSays("see you")
+        world.callerIsSilent()
+        world.callerCoughs()
+        world.callerIsSilent()
+        world.callerSays("good")
+        world.line.end(CallEndReason.CallerLeft)
+        world.soon("the first alone") { world.written == listOf("Dana: see you") }
         world.pass(5.0)
         assertEquals(1, world.conversations.size)
         lastPass.open()

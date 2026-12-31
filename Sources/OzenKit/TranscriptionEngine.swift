@@ -345,6 +345,12 @@ public protocol TranscriptionEngine: Sendable {
     /// many, or the restart drops the last line.
     var finalsYielded: Int { get }
 
+    /// How far in the current stream's sound the last finished line reaches
+    /// in which there were no words (a cough, a click), counted from its first
+    /// sample. No token tells of such a line. Nil before there was one, and
+    /// from engines that don't say.
+    var wordlessThrough: Int? { get }
+
     /// Whether this engine says when its stream is connected (`setConnectionReport`).
     var reportsConnection: Bool { get }
 
@@ -380,6 +386,7 @@ public extension TranscriptionEngine {
     var hasUndecodedSpeech: Bool { false }
     var intakeSamples: Int? { nil }
     var finalsYielded: Int { 0 }
+    var wordlessThrough: Int? { nil }
 
     func forgetApproval() async {}
 

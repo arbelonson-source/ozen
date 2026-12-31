@@ -37,6 +37,8 @@ public actor HomeServerEngine: TranscriptionEngine {
     private var lastSpeechSent = 0
     private var answeredThrough: Int?
     private var owesAnswer: Bool { answeredThrough.map { lastSpeechSent > $0 + 8 } ?? (speechSinceReply > 0) }
+    private nonisolated let wordless = WordlessEnd()
+    public nonisolated var wordlessThrough: Int? { wordless.end }
     private var stalled = false
     private var pingSentAt: ContinuousClock.Instant?
     private var pongLost = false
@@ -153,8 +155,9 @@ public actor HomeServerEngine: TranscriptionEngine {
         languageCode: String,
         audio: AsyncStream<[Float]>
     ) -> AsyncThrowingStream<TranscriptToken, Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task { await self.run(languageCode: languageCode, audio: audio, continuation: continuation) }
+        let stream = wordless.begin()
+        return AsyncThrowingStream { continuation in
+            let task = Task { await self.run(stream, languageCode: languageCode, audio: audio, continuation: continuation) }
             continuation.onTermination = { _ in task.cancel() }
         }
     }
@@ -180,6 +183,7 @@ public actor HomeServerEngine: TranscriptionEngine {
     // MARK: - Streaming
 
     private func run(
+        _ stream: UUID,
         languageCode: String,
         audio: AsyncStream<[Float]>,
         continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
@@ -288,7 +292,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         // doesn't notice cancellation: without the close the connection
         // (and this loop) would stay open for as long as the server did.
         await withTaskCancellationHandler {
-            await receive(from: socket, run: run, filter: filter.forSpeech(in: languageCode), continuation: continuation)
+            await receive(from: socket, run: run, stream: stream, filter: filter.forSpeech(in: languageCode), continuation: continuation)
         } onCancel: {
             Task { await socket.close() }
         }
@@ -318,6 +322,7 @@ public actor HomeServerEngine: TranscriptionEngine {
     private func receive(
         from socket: any HomeServerSocket,
         run: UUID,
+        stream: UUID,
         filter: WhisperResultFilter,
         continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
     ) async {
@@ -424,7 +429,10 @@ public actor HomeServerEngine: TranscriptionEngine {
             } else {
                 shown[number] = (words, span)
             }
-            guard !words.isEmpty else { continue }
+            guard !words.isEmpty else {
+                if isFinal, let end { wordless.reaches(min(end, samplesSent), in: stream) }
+                continue
+            }
             continuation.yield(TranscriptToken(
                 utteranceID: id,
                 text: words,
@@ -576,5 +584,27 @@ public actor HomeServerEngine: TranscriptionEngine {
             }
             return first
         }
+    }
+}
+
+/// Kept for one stream at a time: what a connection that is still closing
+/// says must not count for the sound of the next.
+private final class WordlessEnd: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stream = UUID()
+    private var reached: Int?
+
+    var end: Int? { lock.withLock { reached } }
+
+    func begin() -> UUID {
+        lock.withLock {
+            stream = UUID()
+            reached = nil
+            return stream
+        }
+    }
+
+    func reaches(_ end: Int, in stream: UUID) {
+        lock.withLock { if stream == self.stream { reached = end } }
     }
 }

@@ -386,6 +386,14 @@ interface TranscriptionEngine {
      */
     val finalsYielded: Int get() = 0
 
+    /**
+     * How far in the current stream's sound the last finished line reaches in
+     * which there were no words (a cough, a click), counted from its first
+     * sample. No token tells of such a line. Null before there was one, and
+     * from engines that don't say.
+     */
+    val wordlessThrough: Int? get() = null
+
     /** Whether this engine says when its stream is connected ([setConnectionReport]). */
     val reportsConnection: Boolean get() = false
 
