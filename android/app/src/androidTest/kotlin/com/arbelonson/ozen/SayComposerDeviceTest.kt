@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -64,7 +66,7 @@ class SayComposerDeviceTest {
         Localization.language = previousLanguage
     }
 
-    private fun show(draft: String = "") {
+    private fun show(text: String = "", draft: MutableState<String> = mutableStateOf(text)) {
         compose.runOnUiThread {
             Localization.language = UILanguage.English
             compose.activity.setContent {
@@ -76,7 +78,7 @@ class SayComposerDeviceTest {
                                 .consumeWindowInsets(WindowInsets.safeDrawing),
                         ) {
                             SayScreen(
-                                draft = draft, onDraft = {}, speaking = speaking.value, phrases = listOf("Hello"),
+                                draft = draft.value, onDraft = { draft.value = it }, speaking = speaking.value, phrases = listOf("Hello"),
                                 canSay = { true }, onSpeak = { speaking.value = true; spoken.add(it) }, onStop = { speaking.value = false },
                                 onAddPhrase = { additions.add(it) }, onRemovePhrase = {},
                                 onRestorePhrase = { _, _ -> }, onMovePhrase = { _, _ -> }, onRestorePhrases = {},
@@ -106,6 +108,22 @@ class SayComposerDeviceTest {
         assertTrue("Save $save lost halfway down the reply $replay", save.top <= replay.top + 8.dp)
         assertEquals(before, fullScreen.getUnclippedBoundsInRoot())
         compose.runOnIdle { assertEquals(listOf(draft), spoken) }
+    }
+
+    @Test
+    fun sendSpeaksTheWordTheKeyboardCorrectedInTheSameMoment() {
+        val draft = mutableStateOf("See you tomorow")
+        show(draft = draft)
+        val field = compose.onNode(hasImeAction(ImeAction.Send)).fetchSemanticsNode().config
+        // Both reach the field before the screen is drawn again, as from the keyboard.
+        compose.runOnUiThread {
+            field[SemanticsActions.SetText].action!!(AnnotatedString("See you tomorrow"))
+            field[SemanticsActions.OnImeAction].action!!()
+        }
+        compose.runOnIdle {
+            assertEquals(listOf("See you tomorrow"), spoken)
+            assertEquals("See you tomorrow", draft.value)
+        }
     }
 
     @Test
