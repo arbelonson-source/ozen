@@ -54,13 +54,25 @@ public final class AVAudioInputManager: AudioCapturing {
     private var interruptionRecovery: Task<Void, Never>?
     private var resetRecovery: Task<Void, Never>?
     private let activateBeforeRecording: @Sendable () throws -> Void
+    private let deactivate: @Sendable (_ othersMayPlay: Bool) -> Void
     private let retry: AudioReactivationRetry
     private let wait: @Sendable (Double) async -> Void
     /// How many times the engine was built again after the audio system
     /// started over; read by the tests.
     private(set) var rebuildsAfterReset = 0
     private var recoveriesRunning = 0
-    public var isRecoveringSession: Bool { recoveriesRunning > 0 }
+    public var isRecoveringSession: Bool { recoveriesRunning > 0 || callTurn.isSettling }
+    /// Whose turn it is with the session while a call is on the iPhone's
+    /// own call screen (see `CallSessionTurn`). Without one, nothing here
+    /// changes.
+    @ObservationIgnored public private(set) lazy var callTurn = CallSessionTurn(self)
+    /// Another call, not one of Ozen's, is going on.
+    @ObservationIgnored public var isAnotherCallOn: @MainActor () -> Bool = { false }
+    /// A capture opened before the call's session came. Its stream is with
+    /// the reader already and gets sound when the session does.
+    private var waitingCapture: CaptureSink?
+    /// Whether `onInterruption` last said that one began.
+    private var saidInterrupted = false
 
     public convenience init() {
         self.init(retry: .standard, wait: { _ = try? await Task.sleep(for: .seconds($0)) }, activate: Self.activateForRecording)
@@ -69,15 +81,24 @@ public final class AVAudioInputManager: AudioCapturing {
     init(
         retry: AudioReactivationRetry,
         wait: @escaping @Sendable (Double) async -> Void,
-        activate: @escaping @Sendable () throws -> Void
+        activate: @escaping @Sendable () throws -> Void,
+        deactivate: @escaping @Sendable (_ othersMayPlay: Bool) -> Void = {
+            _ = try? AVAudioSession.sharedInstance().setActive(false, options: $0 ? .notifyOthersOnDeactivation : [])
+        }
     ) {
         self.retry = retry
         self.wait = wait
         self.activateBeforeRecording = activate
+        self.deactivate = deactivate
     }
 
     /// The category the whole app records with, then the session itself.
     nonisolated private static func activateForRecording() throws {
+        try setUpForRecording()
+        try AVAudioSession.sharedInstance().setActive(true)
+    }
+
+    nonisolated private static func setUpForRecording() throws {
         let session = AVAudioSession.sharedInstance()
         // `.playAndRecord` rather than `.record` so the type-to-speak
         // feature can play synthesized speech without tearing the session
@@ -94,13 +115,13 @@ public final class AVAudioInputManager: AudioCapturing {
         // a doorbell, her name, or someone starting to talk never comes.
         // Not fatal if refused; the banners and flashes still show.
         try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
-        try session.setActive(true)
     }
 
     // MARK: - AudioCapturing
 
     public func requestPermission() async -> AudioPermission {
-        await AVAudioApplication.requestRecordPermission() ? .granted : .denied
+        guard standIn == nil else { return .granted }
+        return await AVAudioApplication.requestRecordPermission() ? .granted : .denied
     }
 
     public func prepareSession(preferredInputUID: String?) async throws {
@@ -108,6 +129,8 @@ public final class AVAudioInputManager: AudioCapturing {
         // chosen hearing aid still connecting refuses to be picked), the
         // aid arriving later is what tells captions to try again.
         observeNotificationsIfNeeded()
+        await callTurn.waitWhileHandingBack()
+        guard callTurn.isOzens else { return prepareForTheCall(preferredInputUID: preferredInputUID) }
         // A session handed back a moment ago is still being deactivated off
         // the main thread. Activating before that is done would let the late
         // deactivation switch the microphone off again right after this start.
@@ -125,6 +148,10 @@ public final class AVAudioInputManager: AudioCapturing {
         // when a blocked main thread gets the app killed by the watchdog.
         let activate = activateBeforeRecording
         try await Task.detached(priority: .userInitiated) { try activate() }.value
+        if !callTurn.isOzens {
+            await callTurn.activatedLate()
+            return prepareForTheCall(preferredInputUID: preferredInputUID)
+        }
         // Set after the wait, not before: another caller (a voice recording
         // started from Settings) can prepare the session meanwhile, and the
         // input chosen below must be this caller's own.
@@ -138,6 +165,16 @@ public final class AVAudioInputManager: AudioCapturing {
     public func startCapture() throws -> AsyncStream<[Float]> {
         guard sessionPrepared else { throw CaptureError.sessionNotPrepared }
         stopCapture()
+        guard callTurn.engineMayRun else {
+            let (stream, continuation) = AsyncStream<[Float]>.makeStream()
+            waitingCapture = CaptureSink(continuation: continuation, onLevel: levelReport)
+            return stream
+        }
+
+        if let standIn {
+            defer { standIn.run(true) }
+            return try openCaptureWithoutEngine()
+        }
 
         // A fresh engine per capture: after a route change the old
         // engine's input node can report a stale format, and rebuilding is
@@ -147,9 +184,7 @@ public final class AVAudioInputManager: AudioCapturing {
         let tap = try TapState(
             inputFormat: engine.inputNode.outputFormat(forBus: 0),
             continuation: continuation,
-            onLevel: { [weak self] level in
-                Task { @MainActor [weak self] in self?.inputLevel = level }
-            }
+            onLevel: levelReport
         )
         activeTap = tap
         installTap(tap)
@@ -165,16 +200,32 @@ public final class AVAudioInputManager: AudioCapturing {
         return stream
     }
 
+    private var levelReport: @Sendable (Float) -> Void {
+        { [weak self] level in
+            Task { @MainActor [weak self] in self?.inputLevel = level }
+        }
+    }
+
+    /// In place of a real engine and real microphones, for the tests of
+    /// calls (see `openCaptureWithoutEngine`).
+    struct StandIn {
+        var run: @MainActor (_ on: Bool) -> Void
+        var inputs: [AudioInputDescriptor] = []
+    }
+    @ObservationIgnored var standIn: StandIn?
+
     /// Marks a capture as open without starting the engine, for tests of
     /// the recovery paths: a real engine needs a working microphone, and on
     /// a loaded runner its teardown can block the main thread on the audio
     /// server until the test app is aborted.
-    func openCaptureWithoutEngine() throws {
+    @discardableResult
+    func openCaptureWithoutEngine() throws -> AsyncStream<[Float]> {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1) else {
             throw CaptureError.invalidInputFormat
         }
-        let (_, continuation) = AsyncStream<[Float]>.makeStream()
+        let (stream, continuation) = AsyncStream<[Float]>.makeStream()
         activeTap = try TapState(inputFormat: format, continuation: continuation, onLevel: { _ in })
+        return stream
     }
 
     public func stopCapture() {
@@ -187,6 +238,8 @@ public final class AVAudioInputManager: AudioCapturing {
         }
         activeTap?.finish()
         activeTap = nil
+        waitingCapture?.continuation.finish()
+        waitingCapture = nil
         inputLevel = 0
     }
 
@@ -200,10 +253,17 @@ public final class AVAudioInputManager: AudioCapturing {
         sessionPrepared = false
         released = true
         resetRecovery?.cancel()
-        let earlier = deactivation
+        // During a call the session is the call's. It goes back to silence
+        // once that is over.
+        guard callTurn.isOzens else { return }
+        deactivateOffMain(othersMayPlay: true)
+    }
+
+    private func deactivateOffMain(othersMayPlay: Bool) {
+        let (earlier, deactivate) = (deactivation, deactivate)
         deactivation = Task.detached(priority: .userInitiated) {
             await earlier?.value
-            _ = try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            deactivate(othersMayPlay)
         }
     }
 
@@ -262,12 +322,16 @@ public final class AVAudioInputManager: AudioCapturing {
     /// pipeline, which restarts capture from scratch (its audio watchdog
     /// would, too, but only after seconds of "Listening" to nothing).
     private func recoverFromConfigurationChange(attempt: Int = 0) {
-        guard let current = activeTap else { return }
+        guard let current = activeTap.map({ CaptureSink(continuation: $0.continuation, onLevel: $0.onLevel) }) ?? waitingCapture,
+              callTurn.engineMayRun
+        else { return }
+        if let standIn { return standIn.run(true) }
         engine.inputNode.removeTap(onBus: 0)
         let newFormat = engine.inputNode.outputFormat(forBus: 0)
         if newFormat.sampleRate > 0, newFormat.channelCount > 0,
            let tap = try? TapState(inputFormat: newFormat, continuation: current.continuation, onLevel: current.onLevel) {
             activeTap = tap
+            waitingCapture = nil
             installTap(tap)
             engine.prepare()
             if (try? engine.start()) != nil { return }
@@ -283,7 +347,7 @@ public final class AVAudioInputManager: AudioCapturing {
             // (the end of a call, a second route change) already got the
             // engine running: nothing to repair, and rebuilding the tap
             // now would drop the audio that just came back.
-            guard let self, self.activeTap != nil, ObjectIdentifier(self.engine) == engineID, !self.engine.isRunning else { return }
+            guard let self, self.isCaptureOpen, ObjectIdentifier(self.engine) == engineID, !self.engine.isRunning else { return }
             self.recoverFromConfigurationChange(attempt: attempt + 1)
         }
     }
@@ -357,6 +421,7 @@ public final class AVAudioInputManager: AudioCapturing {
         // A session handed back stays that way: taking it again here would
         // silence the music that just carried on.
         guard !released, shouldResume || activeTap != nil else {
+            saidInterrupted = false
             onInterruption?(false)
             return
         }
@@ -370,6 +435,7 @@ public final class AVAudioInputManager: AudioCapturing {
             }
             guard !Task.isCancelled else { return }
             if back, !self.released { self.resumeCaptureAfterInterruption() }
+            self.saidInterrupted = false
             self.onInterruption?(false)
             if !back, !self.released { self.onCaptureLost?() }
         }
@@ -382,11 +448,23 @@ public final class AVAudioInputManager: AudioCapturing {
     /// means the interruption is over. Returns whether it is.
     public func reclaimSessionAfterInterruption() async -> Bool {
         guard sessionPrepared else { return true }
+        switch callTurn.holder {
+        case .ozen: break
+        // The ringtone has it, and somebody else's call may still go on.
+        case .ringing: return false
+        case .call:
+            saidInterrupted = false
+            return true
+        case .handingBack:
+            await callTurn.waitWhileHandingBack()
+            return !saidInterrupted
+        }
         do {
             try await activateSession()
         } catch {
             return false
         }
+        saidInterrupted = false
         if released { return true }
         resumeCaptureAfterInterruption()
         return true
@@ -421,7 +499,7 @@ public final class AVAudioInputManager: AudioCapturing {
     /// The call can also leave recording on another microphone than the
     /// one she chose, so the choice is asked for again first.
     private func resumeCaptureAfterInterruption() {
-        guard activeTap != nil, !engine.isRunning else { return }
+        guard isCaptureOpen, !engine.isRunning else { return }
         if (try? applySelection()) == nil {
             reapplySelectionSoon()
         }
@@ -491,6 +569,10 @@ public final class AVAudioInputManager: AudioCapturing {
     }
 
     private func refreshAvailableInputs() {
+        if let standIn {
+            availableInputs = standIn.inputs
+            return
+        }
         availableInputs = (session.availableInputs ?? []).map { port in
             AudioInputDescriptor(
                 uid: port.uid,
@@ -598,9 +680,12 @@ public final class AVAudioInputManager: AudioCapturing {
                 guard let self else { return }
                 switch AVAudioSession.InterruptionType(rawValue: typeValue) {
                 case .began:
+                    guard !self.callTurn.interruptionBegan() else { return }
                     self.interruptionRecovery?.cancel()
+                    self.saidInterrupted = true
                     self.onInterruption?(true)
                 case .ended:
+                    guard !self.callTurn.interruptionEnded() else { return }
                     let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
                     self.interruptionEnded(shouldResume: options.contains(.shouldResume))
                 default:
@@ -647,6 +732,97 @@ public final class AVAudioInputManager: AudioCapturing {
         }
         return AudioPortType.of(connection: connection, name: port.portName)
     }
+}
+
+// MARK: - A call on the iPhone's own call screen
+
+extension AVAudioInputManager: CallSessionHardware {
+    private var isCaptureOpen: Bool { activeTap != nil || waitingCapture != nil }
+
+    public var holdsSession: Bool { sessionPrepared && !released && !saidInterrupted }
+    public var microphoneIsWanted: Bool { isCaptureOpen || (sessionPrepared && !released) }
+    public var sessionIsTaken: Bool { isAnotherCallOn() }
+
+    public func configureSession() {
+        observeNotificationsIfNeeded()
+        try? Self.setUpForRecording()
+    }
+
+    /// Captions asked for the microphone during a call: the session is
+    /// active or about to be, so nothing is activated and nothing waits.
+    private func prepareForTheCall(preferredInputUID: String?) {
+        released = false
+        self.preferredInputUID = preferredInputUID
+        sessionPrepared = true
+        if callTurn.engineMayRun { chooseInput() } else { refreshAvailableInputs() }
+        // iOS may list no microphone until the call's session is active, and
+        // captions give up without one. In a call they read the caller, not
+        // the room: the phone's own microphone stands in until iOS says.
+        if availableInputs.isEmpty {
+            availableInputs = [AudioInputDescriptor(uid: "", portName: "", portType: .builtInMic)]
+        }
+    }
+
+    private func chooseInput() {
+        refreshAvailableInputs()
+        if (try? applySelection()) == nil { reapplySelectionSoon() }
+    }
+
+    public func acquireSession() async -> Bool {
+        await retry.run(sleep: wait) { [activateBeforeRecording] in
+            (try? await Task.detached(priority: .userInitiated) { try activateBeforeRecording() }.value) != nil
+        }
+    }
+
+    public func releaseSession(othersMayPlay: Bool) async {
+        deactivateOffMain(othersMayPlay: othersMayPlay)
+        await deactivation?.value
+    }
+
+    public func stopEngine() {
+        resetRecovery?.cancel()
+        interruptionRecovery?.cancel()
+        inputLevel = 0
+        guard let tap = activeTap else { return }
+        waitingCapture = CaptureSink(continuation: tap.continuation, onLevel: tap.onLevel)
+        activeTap = nil
+        if let standIn { return standIn.run(false) }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+    }
+
+    /// A new engine, as after the audio system started over: the call's
+    /// session can record at another rate and from another microphone.
+    public func startEngine() {
+        guard isCaptureOpen, !engine.isRunning else { return }
+        chooseInput()
+        onInputsChanged?()
+        engine = AVAudioEngine()
+        recoverFromConfigurationChange()
+    }
+
+    public func interruptionIsOver() {
+        guard saidInterrupted else { return }
+        saidInterrupted = false
+        onInterruption?(false)
+    }
+
+    public func interruptionWentOn() {
+        guard !saidInterrupted else { return }
+        saidInterrupted = true
+        onInterruption?(true)
+    }
+
+    public func microphoneIsLost() {
+        interruptionIsOver()
+        onCaptureLost?()
+    }
+}
+
+/// Where a capture's sound goes, apart from the engine it comes from.
+private struct CaptureSink {
+    let continuation: AsyncStream<[Float]>.Continuation
+    let onLevel: @Sendable (Float) -> Void
 }
 
 /// Holds `NotificationCenter` observer tokens and removes them when it goes
