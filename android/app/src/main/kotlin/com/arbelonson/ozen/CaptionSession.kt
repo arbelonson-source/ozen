@@ -27,6 +27,14 @@ import com.arbelonson.ozen.core.AlertSuggestions
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
 import com.arbelonson.ozen.core.AwaySounds
+import com.arbelonson.ozen.core.CallAudioSwitch
+import com.arbelonson.ozen.core.CallCaptions
+import com.arbelonson.ozen.core.CallComputer
+import com.arbelonson.ozen.core.CallSettings
+import com.arbelonson.ozen.core.HomeCallLine
+import com.arbelonson.ozen.core.IncomingCall
+import com.arbelonson.ozen.core.CallLine
+import com.arbelonson.ozen.core.SoundEventCatalog
 import com.arbelonson.ozen.core.CaptionAnnouncer
 import com.arbelonson.ozen.core.CaptionConfidence
 import com.arbelonson.ozen.core.CaptionPipeline
@@ -155,6 +163,7 @@ class CaptionSession(
     private val soundsOnlyChoice: SoundsOnlyStore = PreferencesSoundsOnlyStore(context),
     private val awaySoundStore: AwaySoundStore = PreferencesAwaySoundStore(context),
     handPauseStore: HandPauseStore = PreferencesHandPauseStore(context),
+    callLine: CallLine? = null,
 ) : DiagnosticsSource, SpeakerBook, PhoneBackup {
     private val handPause = HandPause(handPauseStore) { note(it) }
     private val memoryReading = MemoryReading().also { it.refresh() }
@@ -224,9 +233,14 @@ class CaptionSession(
     /** A partial wake lock is held for a retry that is due; for device tests. */
     internal val retryKeptAwake: Boolean get() = retryAwake.held
 
+    // In a call the captions hear the caller, the sound alerts go on hearing
+    // the room, and the caller's voice also plays for a person who hears some.
+    private val callAudio = CallAudioSwitch(audio)
+    private val callVoice = CallVoicePlayer(context)
+
     val pipeline = CaptionPipeline(
         scope = scope,
-        audio = audio,
+        audio = CallerVoiceTap(callAudio, callVoice::play),
         engineFactory = ::engine,
         embedder = CamPlusPlusEmbedder(context, note = { note(it) }),
         soundDetector = YamnetSoundDetector(context),
@@ -688,6 +702,10 @@ class CaptionSession(
             listeningNoticeCoveredNow.value = active && screenHasFocus
             if (active && microphoneGoneAtRestart) showMicrophoneGone()
             checkCaptionsStillRunning()
+            if (changed) {
+                calls.frontChanged()
+                callsMayHaveChanged()
+            }
             if (changed) handPause.saveAgain()
             if (changed && active) {
                 light.stop()
@@ -884,6 +902,115 @@ class CaptionSession(
         override fun isCurrent(id: UUID) = conversations.isCurrent(id)
     }
 
+    /** Calls through the home computer: by the link the person hands out, or forwarded to it. */
+    val callLine: CallLine = callLine ?: HomeCallLine(scope, connector, client = "Ozen ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}") { callComputer() }
+
+    private val callCaptions = CallCaptions(
+        scope,
+        this.callLine,
+        callAudio,
+        pipeline,
+        settings = ::callSettings,
+        newConversation = { call -> conversations.startNew(call?.let(CallTexts::history)) },
+    )
+
+    /** What the caller hears of this phone's microphone right now. */
+    val callMicrophoneOn: StateFlow<Boolean> get() = callCaptions.microphoneIsOn
+
+    internal val calls: PhoneCalls = PhoneCalls(
+        this.callLine,
+        scope,
+        object : PhoneCalls.Host {
+            override val inFront get() = appIsActive
+            override val quietHours: Boolean
+                get() {
+                    val now = System.currentTimeMillis()
+                    return settings.current.value.quietHours.isQuiet(now / 1_000.0, utcOffsetAt(now / 1_000.0))
+                }
+            override val phoneCallHere get() = interruptedBySystem
+
+            // Played as an alarm's: the phone on silent in a deaf person's hand still has to buzz.
+            override fun buzz(vibration: AlertVibration, rank: SoundEvent.Importance) =
+                alertBuzzGuard.play(rank, vibration) { this@CaptionSession.buzz(it, SoundEvent.Importance.Critical) }
+
+            override fun announce(text: String) {
+                if (appIsActive && ScreenReader.isOn(context)) this@CaptionSession.announce(text)
+            }
+
+            override fun postRing(call: IncomingCall) {
+                ringsAway = callNotifications.ring(call)
+            }
+
+            override fun postMissed(call: IncomingCall, at: Double) = callNotifications.missed(call, at)
+
+            override fun withdraw() {
+                ringsAway = false
+                callNotifications.withdraw()
+            }
+
+            override fun blinkLight() {
+                if (!settings.current.value.flashCameraLight) return
+                TorchFlash.pattern(SoundEvent.Importance.Critical, ReducedMotion.isOn())?.let { lightIsForCall = light.run(it, SoundEvent.Importance.High) }
+            }
+
+            override fun stopLight() {
+                if (lightIsForCall) light.stop()
+                lightIsForCall = false
+            }
+
+            override fun keepAlive() = ListeningService.startForCall(context).also { if (!it) note("The phone refused the service a call needs") }
+
+            override fun playVoice(on: Boolean) {
+                if (on) callVoice.start() else callVoice.stop()
+                if (!on) (audio as? AndroidAudioCapture)?.cancelsEcho = false
+            }
+
+            override fun playAloud(on: Boolean) {
+                callVoice.aloud = on
+                (audio as? AndroidAudioCapture)?.cancelsEcho = on
+            }
+
+            override fun lineWanted() = callCaptions.settingsChanged()
+
+            override fun nobodySpoke(seconds: Double, since: Double) = pipeline.nobodySpoke(seconds, since)
+
+            override val simple get() = settings.current.value.calls.usesSimpleScreen
+
+            override fun newestLine() = CaptionState.screen.value.lines.lastOrNull()?.id
+        },
+    )
+
+    private val callNotifications by lazy { CallNotifications(context) }
+
+    /** The camera light blinks for a call, and not for a sound that has taken it over since. */
+    private var lightIsForCall = false
+
+    /** The phone itself is ringing for a call, as loud as any telephone. */
+    private var ringsAway = false
+
+    private fun callSettings(): AppSettings = settings.current.value.let { saved ->
+        if (!saved.calls.takesCalls || calls.wanted) saved else saved.copy().apply { calls = calls.copy(takesCalls = false) }
+    }
+
+    private suspend fun callComputer(): CallComputer? {
+        val current = settings.current.value
+        if (current.homeServerAddress.isBlank()) return null
+        val code = withContext(Dispatchers.IO) { homeServerCode.readFor(current) } ?: return null
+        return CallComputer(current.homeServerAddress, current.homeServerCertificatePin, code, current.calls.nameShownToCallers)
+    }
+
+    /** The listening service is up for a call that connected. The core turns the captions to it. */
+    internal fun captionTheCall() = Unit
+
+    /** Calls follow the settings, the screen and the listening service: with them off this does nothing at all. */
+    internal fun callsMayHaveChanged() {
+        val takes = settings.current.value.calls.takesCalls
+        if (!takes && !calls.wanted) return
+        calls.update(takes, canRing = appIsActive || ListeningService.running)
+    }
+
+    fun changeCalls(edit: (CallSettings) -> CallSettings) = settings.change { it.calls = edit(it.calls) }
+
     private fun forgetSharedCopy() {
         File(context.cacheDir, SHARED_FOLDER).deleteRecursively()
     }
@@ -940,7 +1067,10 @@ class CaptionSession(
         pipeline.onLineSplit = conversations::lineSplit
         pipeline.onPrivateLine = conversations::excludeFromHistory
         pipeline.onInputsChanged = ::publishInputs
-        pipeline.onNetworkChanged = ::publish
+        pipeline.onNetworkChanged = {
+            publish()
+            callsMayHaveChanged()
+        }
         pipeline.onKeywordHits = ::wordsHeard
         pipeline.onSoundAlert = ::soundHeard
         replies.onSpeaking = CaptionState::speaking
@@ -951,6 +1081,9 @@ class CaptionSession(
         note("APP STARTED: ${appVersion()} Android ${Build.VERSION.RELEASE} engine ${started.engine.rawValue} model ${started.modelDescription(started.engine) ?: "-"} ${deviceState()}")
         scope.launch { combine(settings.current, settings.saveFailed, settings.settingsUnreadable, settings.savesThatWorked, settings.settingsWereReset) { _, _, _, _, _ -> }.collect { refreshSavingTrouble() } }
         scope.launch { settings.takenUp.collect(::settingsTakenUp) }
+        scope.launch {
+            settings.current.map { listOf(it.calls, it.homeServerAddress, it.homeServerCertificatePin, it.homeServerCodeId) }.distinctUntilChanged().collect { callsMayHaveChanged() }
+        }
         scope.launch {
             settings.current.map { it.flashCameraLight }.distinctUntilChanged().collect { on ->
                 CameraLight.watch(context.applicationContext, on) { light.stop() }
@@ -1212,16 +1345,17 @@ class CaptionSession(
 
     val isSpeaking: Boolean get() = replies.isSpeaking
 
-    fun canAskToRepeat() = replies.canSay(SpokenReplies.REPEAT_REQUEST)
+    fun canAskToRepeat() = calls.typedGoesToCaller || replies.canSay(SpokenReplies.REPEAT_REQUEST)
 
-    fun askToRepeat(): Boolean = replies.askToRepeat(settings.current.value.speechRate)
+    fun askToRepeat(): Boolean = if (calls.typedGoesToCaller) calls.say(SpokenReplies.REPEAT_REQUEST) else replies.askToRepeat(settings.current.value.speechRate)
 
-    fun canSay(text: String) = replies.canSay(text)
+    fun canSay(text: String) = if (calls.typedGoesToCaller) text.trim().length in 1..CallTexts.LONGEST_MESSAGE else replies.canSay(text)
 
     /** Back from the phone's settings a voice may have been added or removed, as the iPhone looks again. */
     fun refreshVoice() = voice.refreshVoice()
 
-    fun speak(text: String) = replies.speak(text, settings.current.value.speechRate)
+    /** In a call what is typed goes to the caller, and the phone stays quiet. */
+    fun speak(text: String): Boolean = if (calls.typedGoesToCaller) calls.say(text) else replies.speak(text, settings.current.value.speechRate)
 
     fun stopSpeaking() = replies.stop()
 
@@ -1268,6 +1402,8 @@ class CaptionSession(
                 power.removeThermalStatusListener(it)
             }
         }
+        callLine.close()
+        callVoice.stop()
         pipeline.close()
         // Captions stopping hand their conversation to the writer without
         // waiting: a session closed has it written.
@@ -2336,6 +2472,8 @@ class CaptionSession(
     }
 
     private fun soundHeard(alert: SoundAlert) {
+        // This phone's own ringing is not a phone ringing in the house.
+        if (ringsAway && alert.event.identifier in SoundEventCatalog.vibrationLookalikes) return
         if (!appIsActive) {
             updateAwaySounds { sounds ->
                 sounds.heard(alert)
@@ -2363,7 +2501,7 @@ class CaptionSession(
         val current = settings.current.value
         val importance = alert.event.importance
         if (TorchFlash.shouldFlash(current.flashCameraLight, importance, appIsActive, current.quietHours, now, utcOffsetSeconds)) {
-            TorchFlash.pattern(importance, ReducedMotion.isOn())?.let { light.run(it, importance) }
+            TorchFlash.pattern(importance, ReducedMotion.isOn())?.let { if (light.run(it, importance)) lightIsForCall = false }
         }
     }
 

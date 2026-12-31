@@ -16,7 +16,7 @@ internal object NotificationChannelNames {
         refresh(
             listOf(
                 AlertNotifier.alertsChannel(), AlertNotifier.soundsChannel(AlertNotifier.IMPORTANT_SOUNDS_CHANNEL_ID), AlertNotifier.soundsChannel(AlertNotifier.OTHER_SOUNDS_CHANNEL_ID), AlertNotifier.alarmChannel(),
-                ListeningService.listeningChannel(), ModelDownloadService.downloadChannel(), TranscribeKeepAliveService.channel(),
+                ListeningService.listeningChannel(), ModelDownloadService.downloadChannel(), TranscribeKeepAliveService.channel(), CallNotifications.channel(),
             ),
             { it.id },
             { manager.getNotificationChannel(it) != null },

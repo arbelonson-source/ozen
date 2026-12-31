@@ -118,6 +118,9 @@ class ConversationSaver(
     private var autosave: Job? = null
     private var lastRetentionCheck = 0.0
 
+    /** The name of the call being captioned, for its conversation in History; null when there is none. */
+    private var callTitle: String? = null
+
     /** How many times the screen was cleared: a clear still waiting for its save does nothing once another cleared the screen first. */
     private var clears = 0
 
@@ -237,6 +240,7 @@ class ConversationSaver(
             languageCode = spokenLanguage?.invoke() ?: using.languageCode,
             utcOffsetSeconds = utcOffsetAt(startedAt),
             timeZoneId = java.time.ZoneId.systemDefault().id,
+            title = callTitle,
         )
     }
 
@@ -254,8 +258,12 @@ class ConversationSaver(
         val languageCode: String?,
         val utcOffsetSeconds: Int?,
         val timeZoneId: String?,
+        val title: String?,
     ) {
-        fun make(): TranscriptSessionRecord = TranscriptSessionRecord.make(
+        // Marked as given by the app: a name the person gave it in History stays.
+        fun make(): TranscriptSessionRecord = untitled().let { if (title == null) it else it.copy(title = title, titleIsAutomatic = true) }
+
+        private fun untitled(): TranscriptSessionRecord = TranscriptSessionRecord.make(
             from = shown,
             speakerName = names,
             id = id,
@@ -273,7 +281,7 @@ class ConversationSaver(
         fun sameAs(saved: Recording): Boolean =
             id == saved.id && startedAt == saved.startedAt && endedAt == saved.endedAt && engine == saved.engine &&
                 modelVariant == saved.modelVariant && inputName == saved.inputName && stars == saved.stars &&
-                languageCode == saved.languageCode && utcOffsetSeconds == saved.utcOffsetSeconds && timeZoneId == saved.timeZoneId &&
+                languageCode == saved.languageCode && utcOffsetSeconds == saved.utcOffsetSeconds && timeZoneId == saved.timeZoneId && title == saved.title &&
                 (shown === saved.shown || shown == saved.shown) &&
                 (names === saved.names || shown.all { names(it) == saved.names(it) })
     }
@@ -330,6 +338,17 @@ class ConversationSaver(
         closeInTurn(endedAt = lastCaptionAt)?.let { whenWritten(it) }
         startNewConversation()
         return true
+    }
+
+    /**
+     * A call begins a conversation of its own, saved under [title], and what
+     * is said in the room after it ([title] null) is another. The lines stay
+     * on screen, as after a long quiet.
+     */
+    fun startNew(title: String?) {
+        if (currentLines.isEmpty()) forgetCurrent() else closeInTurn(endedAt = currentLines.maxOf { it.lastUpdateTimestamp })?.let { whenWritten(it) }
+        callTitle = title
+        startNewConversation()
     }
 
     /**

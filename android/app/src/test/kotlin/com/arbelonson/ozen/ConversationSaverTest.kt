@@ -109,6 +109,37 @@ class ConversationSaverTest {
     }
 
     @Test
+    fun `a call is a conversation of its own under its caller's name, and the room's talk before and after it is not`() {
+        start()
+        say("Is the kettle on")
+        clock += 5
+        saver.startNew("Call with Dana")
+        say("Hi, it is me")
+        saver.save(ended = false)
+        val call = saved().single { it.title == "Call with Dana" }
+        clock += 5
+        saver.startNew(null)
+        say("That was Dana")
+        stop()
+        val all = saved()
+        assertEquals(listOf(null, "Call with Dana", null), all.sortedBy { it.startedAt }.map { it.title })
+        assertEquals(listOf("Hi, it is me"), store.load(call.id)?.segments?.map { it.text })
+        assertTrue(store.load(call.id)?.endedAt != null)
+    }
+
+    @Test
+    fun `a name given to a call in History stays through the call's later saves`() {
+        start()
+        saver.startNew("Call with Dana")
+        say("Hi, it is me")
+        saver.save(ended = false)
+        saver.rename(saved().single().id, "My sister")
+        say("Can you hear me")
+        saver.startNew(null)
+        assertEquals("My sister", saved().single().title)
+    }
+
+    @Test
     fun `a saved conversation keeps the zone the phone was in when it started`() {
         var offset = 7_200
         val abroad = ConversationSaver(

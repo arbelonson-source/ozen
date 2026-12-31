@@ -12,6 +12,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import com.arbelonson.ozen.core.CallText
 import com.arbelonson.ozen.core.LockScreenCaptionContent
 import com.arbelonson.ozen.core.LockScreenCaptionLine
 import com.arbelonson.ozen.core.LockScreenCaptions
@@ -79,6 +80,7 @@ class ListeningService : Service() {
         val content = content()
         val public = onLockScreen()
         val sharing = intent?.action == ACTION_PHONE_SOUND
+        val forCall = intent?.action == ACTION_CALL
         val soundsOnly = intent?.action == ACTION_SOUNDS_ONLY
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -96,7 +98,8 @@ class ListeningService : Service() {
         }
         if (sharing) takePhoneSound(intent)
         drawn(content, public)
-        if (soundsOnly) captions.listenForSoundsOnly() else captions.listen(afterRestart = restart)
+        if (forCall) captions.captionTheCall() else if (soundsOnly) captions.listenForSoundsOnly() else captions.listen(afterRestart = restart)
+        captions.callsMayHaveChanged()
         watcher.start()
         return START_STICKY
     }
@@ -138,6 +141,7 @@ class ListeningService : Service() {
 
     override fun onDestroy() {
         running = false
+        captions.callsMayHaveChanged()
         captions.endPhoneSound()
         captions.stopCameraLight()
         showingOnLockScreen = false
@@ -176,7 +180,7 @@ class ListeningService : Service() {
             manager.createNotificationChannel(listeningChannel())
             channelLanguage = content.language
         }
-        return notification(this, content, public, taps)
+        return notification(this, content, public, taps, captions.calls.screen.value as? CallScreen.Talking)
     }
 
     private fun drawn(content: LockScreenCaptionContent, public: Boolean) {
@@ -206,6 +210,9 @@ class ListeningService : Service() {
                 delay(ListeningRecorder.KEEP_ALIVE_MILLISECONDS)
                 captions.keepListeningRecordAlive()
             }
+        }
+        launch {
+            captions.calls.screen.collect { drawCall(it) }
         }
         combine(CaptionState.screen, settings.current, captions.listeningNoticeCovered) { _, _, _ -> }.collect { refresh() }
     }
@@ -251,6 +258,16 @@ class ListeningService : Service() {
         }
     }
 
+    private var callDrawn: CallScreen.Talking? = null
+
+    /** With the screen off this notification is where a call can be hung up, so it changes with the call at once. */
+    private fun drawCall(screen: CallScreen) {
+        val talking = screen as? CallScreen.Talking
+        if (talking == callDrawn || finished) return
+        callDrawn = talking
+        putBack()
+    }
+
     /** Android 14 lets her swipe the notification away; the service is still listening, so it goes back up. */
     private fun putBack() {
         val public = onLockScreen()
@@ -282,6 +299,7 @@ class ListeningService : Service() {
         internal const val ACTION_PHONE_SOUND = "com.arbelonson.ozen.PHONE_SOUND"
         internal const val ACTION_SOUNDS_ONLY = "com.arbelonson.ozen.SOUNDS_ONLY"
         internal const val ACTION_RESUME = "com.arbelonson.ozen.RESUME"
+        internal const val ACTION_CALL = "com.arbelonson.ozen.CALL"
         private const val EXTRA_RESULT_CODE = "resultCode"
         private const val EXTRA_CONSENT = "consent"
         private const val MICROPHONE_AND_SHARING = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
@@ -301,6 +319,20 @@ class ListeningService : Service() {
 
         /** Captions off for the night: the service stays up for the microphone, listening for sounds alone. */
         fun startSoundsOnly(context: Context) = context.startForegroundService(Intent(context, ListeningService::class.java).setAction(ACTION_SOUNDS_ONLY))
+
+        /**
+         * A call connected. The microphone type this service already has
+         * covers it: the call's sound comes over the network, and its only
+         * use of the phone is the microphone. False when Android refuses it,
+         * as it does for an app that is out of sight.
+         */
+        fun startForCall(context: Context): Boolean = try {
+            context.startForegroundService(Intent(context, ListeningService::class.java).setAction(ACTION_CALL)) != null
+        } catch (_: IllegalStateException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
 
         /** She agreed in the system's sharing dialog: [consent] is its answer, used once to hear the phone's own sound. */
         fun startPhoneSound(context: Context, resultCode: Int, consent: Intent) = context.startForegroundService(
@@ -338,17 +370,24 @@ class ListeningService : Service() {
             )
         }
 
-        /** The listening notification showing [content], its lines only when [public] (captions on the lock screen). */
-        internal fun notification(context: Context, content: LockScreenCaptionContent, public: Boolean, taps: Taps = Taps(context)): Notification {
+        /**
+         * The listening notification showing [content], its lines only when [public] (captions on the lock screen).
+         * In a [call] it says so, counts its time, and Hang up takes the place of Stop.
+         */
+        internal fun notification(context: Context, content: LockScreenCaptionContent, public: Boolean, taps: Taps = Taps(context), call: CallScreen.Talking? = null): Notification {
             val builder = Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_listening)
-                .setContentTitle(content.status)
+                .setContentTitle(if (call == null) content.status else CallTexts.title(call.call))
                 .setContentIntent(taps.open)
                 .setDeleteIntent(taps.dismissed)
-                .addAction(Notification.Action.Builder(null, tr("עצירה", "Stop"), taps.stop).build())
+                .addAction(
+                    if (call == null) Notification.Action.Builder(null, tr("עצירה", "Stop"), taps.stop).build()
+                    else Notification.Action.Builder(null, CallText.hangUp, CallNotifications.hangUp(context, call.call.id)).build(),
+                )
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
+            if (call != null) builder.setWhen((call.since * 1_000).toLong()).setShowWhen(true).setUsesChronometer(true).setCategory(Notification.CATEGORY_CALL)
             // The lines are in it only while she wants captions on the lock
             // screen, as on the iPhone, where they show nowhere outside the
             // app otherwise; then the locked phone shows what Ozen is doing.
