@@ -1408,6 +1408,12 @@ public final class CaptionPipeline {
             // still flowing. That's a failure the user should see and be
             // able to retry, not a silent stop.
             guard self.runID == run, self.phase.isListening || self.connectionPendingRun == run else { return }
+            // Unless it had heard everything: a caller who is gone says no
+            // more, and the recognizer has written all there was.
+            if stopReason == nil, fan.hearsRoomApart, fan.sourceEnded {
+                self.callerWrittenOut = run
+                return
+            }
             // A mid-stream failure the engine already named (a rejected
             // key, no credit, the home server gone) -- reporting it
             // generically would show the wrong message, let
@@ -1677,8 +1683,22 @@ public final class CaptionPipeline {
 
     @ObservationIgnored var onCallEvent: (@MainActor (CallEvent) -> Void)?
     var isInPhoneCall: Bool { systemInterrupted }
-    /// How long the end of a call waits for its last words.
-    static let lastWordsSeconds = 4.0
+    /// How long the end of a call waits for its last words while the
+    /// recognizer gives no sign of working on them. One that doesn't answer
+    /// for so long wouldn't have captioned the room either.
+    static let lastWordsSeconds = 8.0
+    /// The same once a line was finished and none is open, for a service
+    /// that never says it is done.
+    static let lastWordsSettledSeconds = 1.5
+    /// However much is still to be recognized, or a model to be loaded for
+    /// it. What the next caller says is kept for longer (`CallSound`).
+    static let lastWordsMostSeconds = 45.0
+    /// The run whose recognizer has written all a caller said to its end.
+    @ObservationIgnored private var callerWrittenOut: UUID?
+    /// Captions of a caller that just stopped, until what they had taken is
+    /// in `recentAudio`.
+    @ObservationIgnored private var stoppingFan: AudioFanOut?
+    @ObservationIgnored private var awaitsLastWords = false
 
     /// Pauses in whatever state captions are, because they are about to hear
     /// someone else: a call began, or ended. The line being written is
@@ -1696,14 +1716,42 @@ public final class CaptionPipeline {
         if releasingAudio { releaseAudioSession() }
     }
 
-    /// The caller is gone, and their last sentence may still be on its way
-    /// through the recognizer.
-    func waitForLastWords() async {
-        let run = runID
-        for _ in 0..<Int(Self.lastWordsSeconds * 20) {
-            guard runID == run, phase.isListening, !systemInterrupted,
-                  !canSwitchBack(answeredChecks: switchBackAfterAnsweredChecks) else { return }
-            await switchBackSleep(0.05)
+    /// The caller of `sound` is gone, and their last sentence may still be on
+    /// its way through the recognizer, or wait for its model to load. Their
+    /// sound has an end, so each recognizer closes the sentence in its own
+    /// way, as it would at a silence, and then its stream ends.
+    ///
+    /// `writtenBefore` is `stats.tokensReceived` as the caller left,
+    /// `isStarting` says whether captions for this call are still being
+    /// started, and `isWanted` whether anybody still wants them.
+    func waitForLastWords(of sound: CallSound, writtenBefore: Int, isStarting: () -> Bool, isWanted: () -> Bool) async {
+        awaitsLastWords = true
+        defer { awaitsLastWords = false }
+        let step = 0.05
+        var waited = 0.0, quiet = 0.0
+        var tokens = stats.tokensReceived, run = runID
+        while isWanted(), lastWordsMayCome(of: sound, isStarting: isStarting()), waited < Self.lastWordsMostSeconds {
+            let settled = tokens > writtenBefore && phase.isListening && !stabilizer.hasOpenLine
+            guard quiet < (settled ? Self.lastWordsSettledSeconds : Self.lastWordsSeconds) else { return }
+            await switchBackSleep(step)
+            waited += step
+            quiet += step
+            if tokens != stats.tokensReceived || run != runID || phase.isTransitioning || currentEngine?.hasUndecodedSpeech == true { quiet = 0 }
+            tokens = stats.tokensReceived
+            run = runID
+        }
+    }
+
+    private func lastWordsMayCome(of sound: CallSound, isStarting: Bool) -> Bool {
+        guard callerWrittenOut != runID else { return false }
+        let isUnheard = sound.hasUnheard || !recentAudio.isEmpty
+        return switch phase {
+        case .listening: true
+        // While the phone says a phrase, or on the way to a start.
+        case .paused: isUnheard
+        case .idle: isUnheard && isStarting
+        case .failed: isUnheard && isRecoveringByItself
+        case .requestingMicrophonePermission, .preparingEngine, .startingAudio: isUnheard
         }
     }
 
@@ -3494,7 +3542,9 @@ public final class CaptionPipeline {
         // Give a slow pass one extra interval without moving a hidden voice's deadline.
         let awaitingDecode = stabilizer.hasOpenLine && voiceChecks.isEmpty && phase.isListening &&
             currentEngine.map { $0.hasUndecodedSpeech || $0.finalsYielded > finalsHandled } == true
-        let committed = stabilizer.commitStale(now: override ?? now(), awaitingDecode: awaitingDecode)
+        // A caller's last guess is settled by its last words or, without
+        // them, as the cut-off line it is; see `waitForLastWords`.
+        let committed = awaitsLastWords ? [] : stabilizer.commitStale(now: override ?? now(), awaitingDecode: awaitingDecode)
         for segment in committed {
             let previously = segments.last { $0.id == segment.id }
             upsert(segment)
@@ -4798,6 +4848,13 @@ public final class CaptionPipeline {
                 listenForSoundsMeanwhile(after: failure)
             }
             return
+        }
+        // A caller's word that was on its way as the recognizer went is
+        // recognized again with the rest, so it has to be there by now.
+        if let last = stoppingFan {
+            stoppingFan = nil
+            await last.passedOn()
+            guard case .failed(let still) = phase, still == failure else { return }
         }
         // A voice sample that began during the check holds the microphone:
         // `start` refused to run, the cover's flags stayed set for the next
@@ -6583,6 +6640,7 @@ public final class CaptionPipeline {
         staleCommitTask = nil
         staleCommitNap = nil
         fanOut?.cancel()
+        if fanOut?.hearsRoomApart == true { stoppingFan = fanOut }
         fanOut = nil
         audio.stopCapture()
         finishOpenLines()

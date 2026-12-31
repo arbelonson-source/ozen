@@ -214,6 +214,7 @@ private final class RecognitionSession: @unchecked Sendable {
     /// merely because `endAudio()` cut the request short.
     private static let minimumSpeechChunksForEmptyFinalFallback = 3
     private var consecutiveFailures = 0
+    private var requests = OpenRecognitionRequests()
 
     // When to end a request and what an error means are decided by
     // `RecognitionRequestPolicy` (OzenKit, tested).
@@ -241,10 +242,28 @@ private final class RecognitionSession: @unchecked Sendable {
                 if Task.isCancelled { break }
                 self.ingest(chunk)
             }
-            // Audio ended (pipeline stopped): let the last utterance
-            // finalize rather than cutting it off.
-            self.lock.withLock { self.request?.endAudio() }
+            // Audio ended (pipeline stopped, or the caller hung up): let the
+            // last utterance finalize rather than cutting it off.
+            self.lock.withLock {
+                self.request?.endAudio()
+                let isSilent = !self.requestHasSpeech && self.lastTextByUtterance[self.utteranceID] == nil
+                self.requests.audioEnded(silent: isSilent ? self.utteranceID : nil)
+            }
+            self.finishIfDone()
         }
+    }
+
+    /// After the audio's end the stream ends too, once every request has had
+    /// its last word.
+    private func finishIfDone() {
+        let isDone = lock.withLock {
+            guard requests.isDone, !stopped else { return false }
+            stopped = true
+            request = nil
+            task = nil
+            return true
+        }
+        if isDone { continuation.finish() }
     }
 
     func stop() {
@@ -303,6 +322,7 @@ private final class RecognitionSession: @unchecked Sendable {
         }
 
         let id = UUID()
+        requests.began(id)
         speechChunksAtRollover[utteranceID] = speechChunksInRequest
         utteranceID = id
         samplesInRequest = 0
@@ -340,6 +360,13 @@ private final class RecognitionSession: @unchecked Sendable {
             lastTextByUtterance[id] = nil
             speechChunksAtLastText[id] = nil
             speechChunksAtRollover[id] = nil
+            requests.ended(id)
+            // No next request: there is no audio left for it.
+            if requests.audioEnded {
+                lock.unlock()
+                finishIfDone()
+                return
+            }
             let response = RecognitionRequestPolicy.respond(
                 isCurrentRequest: isCurrent && id == utteranceID,
                 requestHadSpeech: requestHasSpeech,
@@ -393,6 +420,12 @@ private final class RecognitionSession: @unchecked Sendable {
             lastTextByUtterance[id] = text
             speechChunksAtLastText[id] = id == utteranceID ? speechChunksInRequest : speechChunksAtRollover[id] ?? 0
             return text
+        }
+        defer {
+            if result.isFinal {
+                lock.withLock { requests.ended(id) }
+                finishIfDone()
+            }
         }
         if displayText.isEmpty { return }
 
