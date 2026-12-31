@@ -171,8 +171,8 @@ class FakeAudioCapturer : AudioCapturing {
     val isCapturing: Boolean get() = channel != null
 
     /** Like the real recorder: a chunk is tagged with its source as it is pushed, not as it is read. */
-    fun push(samples: FloatArray) {
-        channel?.trySend(CapturedChunk(samples, capturingPlayback, System.nanoTime()))
+    fun push(samples: FloatArray, began: Long? = System.nanoTime()) {
+        channel?.trySend(CapturedChunk(samples, capturingPlayback, began))
     }
 
     fun simulateRouteChange(inputs: List<AudioInputDescriptor>) {

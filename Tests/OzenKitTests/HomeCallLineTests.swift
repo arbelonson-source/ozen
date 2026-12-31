@@ -347,6 +347,26 @@ struct HomeCallLineTests {
         #expect(setup.line.phase == .idle)
     }
 
+    @Test func whatTheComputerSaysAboutOrdinaryCallsIsKnownWhileItIsThereAndNoFrameDisturbsACall() async throws {
+        let first = CallSocket(), second = CallSocket()
+        let setup = Setup(CallConnector(first, second))
+        await setup.connected(to: first)
+        #expect(setup.line.reach == nil)
+        first.deliver(.text(#"{"type":"call_status","line":true,"push":false,"message":"x","phones":2,"checked":null}"#))
+        await soon("known") { setup.line.reach == CallReach(line: true, push: false) }
+        for broken in ["", "{", "[]", "null", #"{"type":7}"#, #"{"type":"call_status"}"#, #"{"type":"call_status","line":1,"push":true}"#, #"{"type":"call","id":"a"}"#, #"{"type":"call","id":"a","state":"dancing"}"#, #"{"type":"weather","line":false}"#] {
+            first.deliver(.text(broken))
+        }
+        first.deliver(.data(Data([1])))
+        first.deliver(.data(Data()))
+        first.call("a", "ending")
+        await soon("all read") { setup.line.endsSoon }
+        #expect(setup.line.phase.isConnected && setup.line.state == .ready && !first.isClosed)
+        #expect(setup.line.reach == CallReach(line: true, push: false))
+        first.drop()
+        await soon("not known") { setup.line.reach == nil && setup.line.state == .unreachable }
+    }
+
     @Test func anAnswerWhoseLineDropsGoesOutAgainByItselfAndTheCallConnects() async {
         let first = CallSocket(), second = CallSocket()
         let setup = Setup(CallConnector(first, second))

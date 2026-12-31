@@ -81,7 +81,7 @@ internal class CallLineMachine {
     fun received(message: CallMessage, mayRing: Boolean, at: Double): List<String> {
         val now = phase
         when (message) {
-            is CallMessage.Ready, is CallMessage.Refused, is CallMessage.Link -> Unit
+            is CallMessage.Ready, is CallMessage.Refused, is CallMessage.Link, is CallMessage.Reach -> Unit
             CallMessage.Alive -> if (now.isBusy) secondsWithoutLife = 0
             is CallMessage.Ringing -> return rings(message.call, mayRing)
             is CallMessage.Connected ->

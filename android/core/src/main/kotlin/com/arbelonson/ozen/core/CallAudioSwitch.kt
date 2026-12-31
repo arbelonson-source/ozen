@@ -54,14 +54,17 @@ class CallSound(
      * [System.nanoTime]. Goes out only if [sendsRoom] was on when it was
      * recorded and still is: a piece can wait on its way here, and what was
      * said while muted must not go out once the mute is over. With null
-     * nobody can say when it was recorded, so it stays here.
+     * nobody can say when it was recorded, so it stays here. True when it
+     * went out.
      */
-    fun sendRoom(samples: FloatArray, beganNanos: Long?) {
+    fun sendRoom(samples: FloatArray, beganNanos: Long?): Boolean {
         // Under the lock: once the line has closed the microphone, not even
         // a chunk that was already on its way goes out.
         synchronized(lock) {
-            val since = openSince ?: return
-            if (!finished && samples.isNotEmpty() && beganNanos != null && beganNanos - since > 0) toCaller(samples)
+            val since = openSince ?: return false
+            if (finished || samples.isEmpty() || beganNanos == null || beganNanos - since <= 0) return false
+            toCaller(samples)
+            return true
         }
     }
 
@@ -152,6 +155,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     private var call: CallSound? = null
     private var scope: CoroutineScope? = null
     private val capturing = MutableStateFlow(false)
+    private val reaching = MutableStateFlow(false)
     private var room: Channel<FloatArray>? = null
 
     // Open for the caller alone.
@@ -184,6 +188,9 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
 
     /** The microphone is running, in a call or not. */
     val isCapturing: StateFlow<Boolean> get() = capturing
+
+    /** The newest piece of the room went out to the caller. */
+    val reachesCaller: StateFlow<Boolean> get() = reaching
     val isInCall: Boolean get() = call != null
 
     // The microphone remembers what was here when a recording began, and a
@@ -199,6 +206,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     /** [scope] is the pipeline's: the microphone is read there. */
     fun enter(call: CallSound, scope: CoroutineScope) {
         this.call = call
+        reaching.value = false
         this.scope = scope
         forgetSilence()
         microphone.microphoneOnly = true
@@ -273,6 +281,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
         val mine = Any()
         start = mine
         capturing.value = false
+        reaching.value = false
         microphone.onCaptureLost = { if (start === mine) startOver(lost = true) }
         return microphone.startTaggedCapture().also { capturing.value = true }
     }
@@ -378,7 +387,7 @@ class CallAudioSwitch(private val microphone: AudioCapturing, silenceSeconds: Do
     // nothing the person says to the caller.
     private fun carry(chunk: CapturedChunk, call: CallSound) {
         if (chunk.playback) return
-        call.sendRoom(chunk.samples, chunk.beganNanos)
+        reaching.value = call.sendRoom(chunk.samples, chunk.beganNanos)
         checkForSilence(chunk.samples)
     }
 

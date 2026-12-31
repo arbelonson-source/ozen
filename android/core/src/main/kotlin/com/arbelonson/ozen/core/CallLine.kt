@@ -71,6 +71,14 @@ sealed interface CallLineState {
     data class NeedsAttention(val problem: CallLineProblem) : CallLineState
 }
 
+/**
+ * What the home computer last said about calls from an ordinary phone.
+ *
+ * [line]: it is signed in to the phone company, so a forwarded call gets to
+ * it. [push]: it can wake a phone for a call while Ozen is closed there.
+ */
+data class CallReach(val line: Boolean, val push: Boolean)
+
 sealed interface CallPhase {
     data object Idle : CallPhase
 
@@ -119,6 +127,12 @@ interface CallLine {
      * still ring here.
      */
     val needsAwayAddress: StateFlow<Boolean>
+
+    /**
+     * Null when it isn't known: no connection right now, or a computer from
+     * before it said so.
+     */
+    val reach: StateFlow<CallReach?>
     val phase: StateFlow<CallPhase>
 
     /** The microphone is kept from the caller. Off again for each new call. */
@@ -221,6 +235,7 @@ class FakeCallLine(
     override val state = MutableStateFlow(state)
     override val link = MutableStateFlow(link)
     override val needsAwayAddress = MutableStateFlow(false)
+    override val reach = MutableStateFlow<CallReach?>(null)
     override val phase = MutableStateFlow(phase)
     override val isMuted = MutableStateFlow(false)
     override val isQuiet = MutableStateFlow(false)
@@ -309,7 +324,6 @@ class FakeCallLine(
 
     fun connect(at: Double = System.currentTimeMillis() / 1000.0) {
         val call = (phase.value as? CallPhase.Connecting)?.call ?: return
-        isMuted.value = false
         startSound()
         move(CallPhase.Connected(call, at))
         sound?.sendsRoom = sendsMicrophone
@@ -323,6 +337,7 @@ class FakeCallLine(
         sound = null
         isQuiet.value = false
         endsSoon.value = false
+        isMuted.value = false
         move(CallPhase.Ended(call, reason))
     }
 
