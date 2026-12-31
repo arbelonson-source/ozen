@@ -76,6 +76,12 @@ public final class CallsModel {
     /// A call rings on this iPhone even with Ozen closed. Only this phone's
     /// part of it: the home computer has parts of its own.
     public var canBeWoken: Bool { wakes() }
+    /// The caller's voice, for a person who hears some of it. Nil where it
+    /// can't be played.
+    @ObservationIgnored var voice: CallVoice?
+    /// On the loudspeaker. Off again for the next call.
+    public var isAloud: Bool { voice?.isAloud ?? false }
+    public func setAloud(_ aloud: Bool) { voice?.setAloud(aloud) }
     /// The last call that rang here.
     @ObservationIgnored private var rangHere: String?
 

@@ -43,6 +43,7 @@ public final class CallSound: @unchecked Sendable {
     private var kept: [[Float]] = []
     private var keptCount = 0
     private var finished = false
+    private var ear: (@Sendable ([Float]) -> Void)?
     /// Since when the caller may hear the room; nil while they may not.
     private var openSince: TimeInterval?
     private let now: @Sendable () -> TimeInterval
@@ -75,9 +76,17 @@ public final class CallSound: @unchecked Sendable {
         }
     }
 
+    /// The caller's voice for the ear, a piece at a time as it arrives and
+    /// never what was kept (see `CallVoice`). Called on the network's thread.
+    public var voice: (@Sendable ([Float]) -> Void)? {
+        get { lock.withLock { ear } }
+        set { lock.withLock { ear = newValue } }
+    }
+
     /// What the caller says, as it arrives.
     public func hear(_ samples: [Float]) {
         guard !samples.isEmpty else { return }
+        voice?(samples)
         lock.withLock {
             guard !finished else { return }
             if let listener {

@@ -18,6 +18,7 @@ final class PhoneRinging {
     }
 
     let ringer: CallRinger
+    let voice: CallVoice?
     private let outside: CallWordsOutside
     private let staysAwake: any BackgroundWorkHolding
     private let callRings: @MainActor () -> Void
@@ -33,6 +34,7 @@ final class PhoneRinging {
         around: Surroundings,
         staysAwake: any BackgroundWorkHolding = DeviceBackgroundWork(name: "Ozen incoming call"),
         farewell: CallFarewell? = nil,
+        voice: CallVoice? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         ringer = CallRinger(
@@ -50,9 +52,12 @@ final class PhoneRinging {
         callRings = around.callRings
         computer = around.computer
         self.farewell = farewell
+        self.voice = voice
         (line as? HomeCallLine)?.onComputerKnows = { [farewell] in farewell?.computerKnows($0, pushToken: $1, sandbox: $2) }
         let next = line.onPhaseChange
-        line.onPhaseChange = { [weak self] phase in
+        line.onPhaseChange = { [weak self, weak line] phase in
+            // Before the captions open the microphone: the voice needs the same engine.
+            if phase.isConnected, let sound = line?.sound { self?.voice?.begin(sound) }
             next?(phase)
             self?.changed(to: phase)
         }
@@ -66,8 +71,11 @@ final class PhoneRinging {
         self.init(
             line: line, turn: audio.callTurn,
             screen: PhoneCallScreen(icon: Self.icon), pushes: PhoneCallPushes(), around: around,
-            farewell: CallFarewell(connector: URLSessionHomeServerConnector(), client: LiveCaptionViewModel.homeServerClient, load: CallFarewellStore.load, save: CallFarewellStore.save)
+            farewell: CallFarewell(connector: URLSessionHomeServerConnector(), client: LiveCaptionViewModel.homeServerClient, load: CallFarewellStore.load, save: CallFarewellStore.save),
+            voice: audio.callVoice
         )
+        // Held to the ear, the screen would take the cheek for a finger, and one tap hangs up.
+        audio.callVoice.onEar = { UIDevice.current.isProximityMonitoringEnabled = $0 }
         phoneCalls?.ownCalls = { [weak ringer] in ringer?.screenCalls ?? [] }
         phoneCalls?.onAnswered = { [weak audio, weak ringer] in
             audio?.anotherCallWasAnswered()
@@ -107,6 +115,7 @@ final class PhoneRinging {
             if ringer.ringsOnThePhone { outside.callConnected() }
         case .idle, .ended:
             staysAwake.end()
+            voice?.end()
             outside.callOver()
         }
     }

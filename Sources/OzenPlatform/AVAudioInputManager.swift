@@ -2,6 +2,8 @@ import Foundation
 import AVFoundation
 import Observation
 import OzenKit
+import UIKit
+import os
 
 /// Owns the real `AVAudioSession`/`AVAudioEngine` plumbing: permission,
 /// enumerating inputs, reacting to route changes and interruptions, and
@@ -73,6 +75,15 @@ public final class AVAudioInputManager: AudioCapturing {
     private var waitingCapture: TapSink?
     /// Whether `onInterruption` last said that one began.
     private var saidInterrupted = false
+    /// The caller's voice (see `CallVoice`), through the engine that records:
+    /// only there can iOS take it out of what the microphone hears.
+    @ObservationIgnored public private(set) lazy var callVoice: CallVoice = {
+        let voice = CallVoice()
+        voice.hardware = self
+        return voice
+    }()
+    private var voiceQueue: CallVoiceQueue?
+    private var cancelsEcho = false
 
     public convenience init() {
         self.init(retry: .standard, wait: { _ = try? await Task.sleep(for: .seconds($0)) }, activate: Self.activateForRecording)
@@ -98,6 +109,14 @@ public final class AVAudioInputManager: AudioCapturing {
         try AVAudioSession.sharedInstance().setActive(true)
     }
 
+    /// The caller's voice belongs in the ear, and so does an ordinary call
+    /// from the start: during one nothing goes to the loudspeaker by itself.
+    nonisolated private static let isAtTheEar = OSAllocatedUnfairLock(initialState: false)
+    nonisolated static var categoryOptions: AVAudioSession.CategoryOptions {
+        let everywhere: AVAudioSession.CategoryOptions = [.bluetoothHandsFree, .allowBluetoothA2DP]
+        return isAtTheEar.withLock { $0 } ? everywhere : everywhere.union(.defaultToSpeaker)
+    }
+
     nonisolated private static func setUpForRecording() throws {
         let session = AVAudioSession.sharedInstance()
         // `.playAndRecord` rather than `.record` so the type-to-speak
@@ -108,7 +127,7 @@ public final class AVAudioInputManager: AudioCapturing {
         try session.setCategory(
             .playAndRecord,
             mode: .measurement,
-            options: [.bluetoothHandsFree, .allowBluetoothA2DP, .defaultToSpeaker]
+            options: categoryOptions
         )
         // iOS silences vibration while an app records, and captions are
         // recording whenever an alert can happen: without this the buzz for
@@ -142,6 +161,7 @@ public final class AVAudioInputManager: AudioCapturing {
             if deactivation == pending { break }
         }
         released = false
+        chooseEarOrLoudspeaker()
         // Off the main thread: activating the session waits on the audio
         // server, which can take seconds while AirPods reconnect or another
         // app lets go of the microphone, and captions start right at launch,
@@ -194,7 +214,7 @@ public final class AVAudioInputManager: AudioCapturing {
         // A fresh engine per capture: after a route change the old
         // engine's input node can report a stale format, and rebuilding is
         // cheaper than reasoning about which of its states survived.
-        engine = AVAudioEngine()
+        makeEngine()
         let tap = try TapState(
             inputFormat: engine.inputNode.outputFormat(forBus: 0),
             sink: sink,
@@ -224,6 +244,9 @@ public final class AVAudioInputManager: AudioCapturing {
     struct StandIn {
         var run: @MainActor (_ on: Bool) -> Void
         var inputs: [AudioInputDescriptor] = []
+        var hasEarpiece = true
+        var outputs: @MainActor () -> [SpeakingOutput.Kind] = { [.earpiece] }
+        var useLoudspeaker: @MainActor (_ on: Bool) -> Void = { _ in }
     }
     @ObservationIgnored var standIn: StandIn?
 
@@ -402,7 +425,7 @@ public final class AVAudioInputManager: AudioCapturing {
             self.rebuildsAfterReset += 1
             guard self.activeTap != nil else { return }
             self.engine.stop()
-            self.engine = AVAudioEngine()
+            self.makeEngine()
             self.recoverFromConfigurationChange()
         }
     }
@@ -552,13 +575,14 @@ public final class AVAudioInputManager: AudioCapturing {
 
     public func refreshInputs() {
         if !sessionPrepared {
+            chooseEarOrLoudspeaker()
             // The input list is only meaningful for a recording category.
             // Setting the category without activating the session changes
             // nothing audible and records nothing.
             try? session.setCategory(
                 .playAndRecord,
                 mode: .measurement,
-                options: [.bluetoothHandsFree, .allowBluetoothA2DP, .defaultToSpeaker]
+                options: Self.categoryOptions
             )
         }
         refreshAvailableInputs()
@@ -675,7 +699,9 @@ public final class AVAudioInputManager: AudioCapturing {
                 if !self.released {
                     // The speaker can temporarily put input on the phone.
                     // Avoid asking the system to keep that microphone.
-                    if !SpeakingOutputRoute.isOverridingSpeaker {
+                    // In a call the person chooses on the call screen, and
+                    // asking for a microphone could move the voice away again.
+                    if !SpeakingOutputRoute.isOverridingSpeaker, !self.isInCall {
                         if (try? self.applySelection()) == nil {
                             self.reapplySelectionSoon()
                         }
@@ -684,6 +710,7 @@ public final class AVAudioInputManager: AudioCapturing {
                         self.showInputInUse()
                     }
                 }
+                self.callVoice.routeChanged(byPerson: reason == AVAudioSession.RouteChangeReason.override.rawValue)
                 self.onInputsChanged?()
                 for uid in removed where !self.availableInputs.contains(where: { $0.uid == uid }) {
                     self.onInputRemoved?(uid)
@@ -733,7 +760,15 @@ public final class AVAudioInputManager: AudioCapturing {
             let changedEngine = (notification.object as AnyObject?).map(ObjectIdentifier.init)
             Task { @MainActor [weak self] in
                 guard let self, changedEngine == ObjectIdentifier(self.engine) else { return }
-                self.recoverFromConfigurationChange()
+                // With the caller's voice in it the engine is built again: its
+                // outputs changed too. iOS has stopped it before it says so
+                // (AVAudioEngineConfigurationChange); one that runs was built
+                // since, and building it was the change.
+                if self.voiceQueue == nil {
+                    self.recoverFromConfigurationChange()
+                } else if !self.engine.isRunning {
+                    self.rebuildEngine()
+                }
             }
         })
     }
@@ -766,6 +801,7 @@ extension AVAudioInputManager: CallSessionHardware {
 
     public func configureSession() {
         observeNotificationsIfNeeded()
+        chooseEarOrLoudspeaker()
         try? Self.setUpForRecording()
     }
 
@@ -790,7 +826,8 @@ extension AVAudioInputManager: CallSessionHardware {
     }
 
     public func acquireSession() async -> Bool {
-        await retry.run(sleep: wait) { [activateBeforeRecording] in
+        chooseEarOrLoudspeaker()
+        return await retry.run(sleep: wait) { [activateBeforeRecording] in
             (try? await Task.detached(priority: .userInitiated) { try activateBeforeRecording() }.value) != nil
         }
     }
@@ -818,7 +855,9 @@ extension AVAudioInputManager: CallSessionHardware {
         guard isCaptureOpen, !engine.isRunning else { return }
         chooseInput()
         onInputsChanged?()
-        engine = AVAudioEngine()
+        if voiceQueue != nil { callVoice.routeChanged(byPerson: false) }
+        guard !engine.isRunning else { return }
+        makeEngine()
         recoverFromConfigurationChange()
     }
 
@@ -865,6 +904,69 @@ private final class NotificationObserverBag: @unchecked Sendable {
         for token in tokens {
             NotificationCenter.default.removeObserver(token)
         }
+    }
+}
+
+// MARK: - The caller's voice
+
+extension AVAudioInputManager: CallVoiceHardware {
+    private var isInCall: Bool { voiceQueue != nil || callTurn.holder == .call }
+
+    public var hasEarpiece: Bool { standIn?.hasEarpiece ?? (UIDevice.current.userInterfaceIdiom == .phone) }
+
+    public var voiceOutputs: [SpeakingOutput.Kind] {
+        if let standIn { return standIn.outputs() }
+        return session.currentRoute.outputs.map { port -> SpeakingOutput.Kind in
+            port.portType == .usbAudio ? .wired : SpeakingOutputRoute.kind(of: port)
+        }
+    }
+
+    public func useLoudspeaker(_ on: Bool) {
+        if let standIn { return standIn.useLoudspeaker(on) }
+        try? session.overrideOutputAudioPort(on ? .speaker : .none)
+    }
+
+    public func playVoice(from queue: CallVoiceQueue?, cancellingEcho: Bool) {
+        let begins = queue != nil && voiceQueue == nil, ends = queue == nil && voiceQueue != nil
+        (voiceQueue, cancelsEcho) = (queue, cancellingEcho)
+        if begins || ends {
+            chooseEarOrLoudspeaker()
+            SpeakingOutputRoute.onSpeaking = nil
+            if begins { SpeakingOutputRoute.onSpeaking = { [weak self] speaks in self?.callVoice.phoneSpeaks(speaks) } }
+            // A call on Ozen's own card uses the session captions have.
+            if standIn == nil, callTurn.isOzens, sessionPrepared, !released { try? Self.setUpForRecording() }
+        }
+        rebuildEngine()
+    }
+
+    private func chooseEarOrLoudspeaker() {
+        let isInCall = isInCall
+        Self.isAtTheEar.withLock { $0 = isInCall }
+    }
+
+    private func makeEngine() {
+        engine = AVAudioEngine()
+        if let voiceQueue { CallVoiceNode.join(engine, voiceQueue, cancellingEcho: cancelsEcho) }
+    }
+
+    /// The stream its reader has stays the same.
+    private func rebuildEngine() {
+        guard isCaptureOpen, callTurn.engineMayRun else { return }
+        if standIn == nil {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            hearTheRoomAsItIs()
+            makeEngine()
+        }
+        recoverFromConfigurationChange()
+    }
+
+    /// Echo cancelling puts the session into a mode for voices by itself, and
+    /// nothing puts it back. While the loudspeaker is still on, for a typed
+    /// reply, the mode stays: setting it could move the reply to the ear.
+    private func hearTheRoomAsItIs() {
+        guard voiceQueue != nil, !cancelsEcho, session.mode != .measurement, !voiceOutputs.contains(.phoneSpeaker) else { return }
+        try? session.setMode(.measurement)
     }
 }
 

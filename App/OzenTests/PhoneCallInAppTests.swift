@@ -89,6 +89,7 @@ struct PhoneCallInAppTests {
                 around.isAnotherCallOn = microphone.isAnotherCallOn
                 return PhoneRinging(line: line, turn: microphone.callTurn, screen: screen, pushes: pushes, around: around, staysAwake: NoBackgroundWork(),
                     farewell: CallFarewell(connector: oldComputer, load: { kept.data }, save: { kept.data = $0 }, sleep: { try await clock.sleep($0) }),
+                    voice: microphone.callVoice,
                     sleep: { try await clock.sleep($0) })
             }
         }
@@ -134,6 +135,7 @@ struct PhoneCallInAppTests {
         app.sound(0.25)
         await soon("the call screen counts the time") { answer.result == .connected }
         #expect(app.heard.samples.isEmpty, "the speech model is still loading")
+        #expect(app.microphone.callVoice.isAtTheEar, "who hears some of it hears it before the captions are ready")
         app.screen.listener?.systemAudio(isActive: true)
         await app.loading.open()
         await soon("the first words reach the captions") { app.heard.samples.count >= 3_200 }
@@ -144,6 +146,7 @@ struct PhoneCallInAppTests {
 
         app.socket.call("a", "ended", #","reason":"caller_left""#)
         await soon("the call screen closes") { app.screen.ends == [.callerLeft] && app.screen.shown.isEmpty }
+        #expect(!app.microphone.callVoice.isAtTheEar && !app.model.calls.isAloud)
         app.screen.listener?.systemAudio(isActive: false)
         await soon("everything is as it was") {
             app.pipeline.phase == .idle && app.microphone.callTurn.isOzens && !app.microphone.microphoneIsWanted

@@ -63,7 +63,12 @@ public enum SpeakingOutputRoute {
         )
     }
 
+    static var onSpeaking: (@MainActor (Bool) -> Void)?
+    private static var speakingGeneration: Int?
+
     static func prepareToSpeak(generation: Int) {
+        speakingGeneration = generation
+        onSpeaking?(true)
         checkRoute(devicesChanged: false)
         setPlayingCategory(AVAudioSession.sharedInstance())
         speaker.begin(generation: generation)
@@ -71,9 +76,12 @@ public enum SpeakingOutputRoute {
 
     public static func finishSpeaking(generation: Int) {
         speaker.end(generation: generation)
+        guard speakingGeneration == generation else { return }
+        speakingGeneration = nil
+        onSpeaking?(false)
     }
 
-    private static func kind(of port: AVAudioSessionPortDescription) -> SpeakingOutput.Kind {
+    static func kind(of port: AVAudioSessionPortDescription) -> SpeakingOutput.Kind {
         switch port.portType {
         case .builtInSpeaker: return .phoneSpeaker
         case .builtInReceiver: return .earpiece
