@@ -37,9 +37,10 @@ final class FakeAudioCapturer: AudioCapturing {
     /// and the session would then stay active: such calls are counted.
     private(set) var endSessionWhileCapturing = 0
     private var continuation: AsyncStream<[Float]>.Continuation?
+    private var timedContinuation: AsyncStream<RecordedChunk>.Continuation?
 
     /// Whether capture runs: what `push` hands to nothing while it does not.
-    var isCapturing: Bool { continuation != nil }
+    var isCapturing: Bool { continuation != nil || timedContinuation != nil }
 
     func requestPermission() async -> AudioPermission {
         calls.append("requestPermission")
@@ -83,16 +84,26 @@ final class FakeAudioCapturer: AudioCapturing {
         return stream
     }
 
+    func startTimedCapture() throws -> AsyncStream<RecordedChunk> {
+        _ = try startCapture()
+        continuation = nil
+        let (stream, continuation) = AsyncStream<RecordedChunk>.makeStream()
+        timedContinuation = continuation
+        return stream
+    }
+
     func stopCapture() {
         calls.append("stopCapture")
         continuation?.finish()
         continuation = nil
+        timedContinuation?.finish()
+        timedContinuation = nil
     }
 
     func endSession() {
         if endSessionCalls == 0 { firstSessionEnd = .now }
         endSessionCalls += 1
-        if continuation != nil { endSessionWhileCapturing += 1 }
+        if isCapturing { endSessionWhileCapturing += 1 }
         isPrepared = false
     }
 
@@ -119,9 +130,10 @@ final class FakeAudioCapturer: AudioCapturing {
     private(set) var chunksPushed = 0
 
     func push(_ samples: [Float]) {
-        guard let continuation else { return }
+        guard isCapturing else { return }
         chunksPushed += 1
-        continuation.yield(samples)
+        continuation?.yield(samples)
+        timedContinuation?.yield(RecordedChunk(samples: samples, began: ProcessInfo.processInfo.systemUptime))
     }
 
     func simulateRouteChange(inputs: [AudioInputDescriptor]) {

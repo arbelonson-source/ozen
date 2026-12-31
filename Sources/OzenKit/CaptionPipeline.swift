@@ -265,7 +265,10 @@ public final class CaptionPipeline {
     /// "mark a problem" can keep what was actually heard. Cleared when
     /// captions stop.
     private let recentAudio = SharedRecentAudio(seconds: 30, sampleRate: 16_000)
-    public var recentAudioSamples: [Float] { recentAudio.samples() }
+    /// For a marked problem's clip: never a call's sound, which is somebody
+    /// else's voice in their own home.
+    public var recentAudioSamples: [Float] { recentAudioIsOfCall ? [] : recentAudio.samples() }
+    private var recentAudioIsOfCall = false
     private var sessionAudioStart = 0
     private var replayFloor = 0
     @ObservationIgnored private var matchedReaderAudio = IndexSet()
@@ -1344,6 +1347,10 @@ public final class CaptionPipeline {
         // A caller who says nothing is not a microphone that went silent.
         let embedderAudio = fan.hearsRoomApart ? fan.outputs[1] : watchingForSilence(fan.outputs[1], run: run)
         let soundObservations = soundDetector.map { $0.readings(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
+        if soundDetector == nil, fan.hearsRoomApart {
+            let unheard = fan.outputs[2]
+            Task { for await _ in unheard {} }
+        }
 
         if !awaitsConnection { publishListening() }
 
@@ -1459,18 +1466,18 @@ public final class CaptionPipeline {
 
     private func audioFanOut(_ source: AsyncStream<[Float]>, run: UUID) -> AudioFanOut {
         // In a call `source` is the caller. The sound detector stays on the
-        // room, and so does the check that the microphone still delivers.
-        let room = soundDetector == nil ? nil : audio.roomSound
-        return AudioFanOut(source: source, count: soundDetector == nil ? 2 : 3, room: room) { [weak self] in
+        // room.
+        let room = audio.roomSound
+        if room == nil, recentAudioIsOfCall { recentAudio.clear() }
+        recentAudioIsOfCall = room != nil
+        return AudioFanOut(source: source, count: soundDetector == nil && room == nil ? 2 : 3, room: room) { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.runID == run else { return }
                 self.stats.glitchedAudioChunks += 1
             }
-        } onChunk: { [counter = chunksArrivedCounter, recentAudio, writer = recentAudio.newWriter(), inCall = room != nil] chunk in
-            if !inCall { counter.increment() }
-            recentAudio.append(chunk, writer: writer)
-        } onRoomChunk: { [counter = chunksArrivedCounter] in
+        } onChunk: { [counter = chunksArrivedCounter, recentAudio, writer = recentAudio.newWriter()] chunk in
             counter.increment()
+            recentAudio.append(chunk, writer: writer)
         }
     }
 
@@ -1600,6 +1607,47 @@ public final class CaptionPipeline {
         case captionsEnded
         /// A real phone call took the microphone, or gave it back.
         case phoneCall(Bool)
+    }
+
+    /// Lines of calls that are over, with what stands over them or "" when
+    /// their caller gave no name.
+    private var callLines: [UUID: String] = [:]
+    /// The call going on: every line that wasn't there before it is its own.
+    private var callNow: (label: String, earlier: Set<UUID>)?
+
+    func callBegan(label: String) {
+        callIsOver()
+        let earlier = Set(segments.map(\.id))
+        callLines = callLines.filter { earlier.contains($0.key) }
+        callNow = (label, earlier)
+    }
+
+    /// After the call's last line. Its sound is forgotten however it ended.
+    func callIsOver() {
+        guard let call = callNow else { return }
+        for line in segments where !call.earlier.contains(line.id) { callLines[line.id] = call.label }
+        callNow = nil
+        if recentAudioIsOfCall { recentAudio.clear() }
+        recentAudioIsOfCall = false
+    }
+
+    private nonisolated static func caller(of id: UUID, in lines: [UUID: String], now call: (label: String, earlier: Set<UUID>)?) -> String? {
+        lines[id] ?? call.flatMap { $0.earlier.contains(id) ? nil : $0.label }
+    }
+
+    /// Said in a call, by the caller: it stays out of whatever is sent or
+    /// kept beside the conversation itself.
+    public func isOfCall(_ segment: TranscriptSegment) -> Bool {
+        Self.caller(of: segment.id, in: callLines, now: callNow) != nil
+    }
+
+    public var segmentsOutsideCalls: [TranscriptSegment] { segments.filter { !isOfCall($0) } }
+
+    /// The microphone is dead while captions hear a caller and go on; see
+    /// `CallAudioSwitch`.
+    func roomWentSilent() {
+        stats.audioStalls += 1
+        logEvent(.microphoneStalled)
     }
 
     @ObservationIgnored var onCallEvent: (@MainActor (CallEvent) -> Void)?
@@ -2815,18 +2863,20 @@ public final class CaptionPipeline {
     }
 
     public func displayName(for segment: TranscriptSegment) -> String {
-        callerLines[segment.id] ?? clusterer.displayName(forClusterID: segment.speakerClusterID)
+        // What the caller typed is all that is known of them: the voices
+        // saved on this phone don't name a caller.
+        let caller = Self.caller(of: segment.id, in: callLines, now: callNow) ?? ""
+        return caller.isEmpty ? clusterer.displayName(forClusterID: segment.speakerClusterID) : caller
     }
-
-    /// Lines of a call and the name its caller typed, which is all that is
-    /// known of them: the voices saved on this phone don't name a caller.
-    var callerLines: [UUID: String] = [:]
 
     /// `displayName(for:)` as the voices are named now, for a save made on
     /// another thread (see `EmbeddingClusterer.displayNames()`).
     public func speakerNames() -> @Sendable (TranscriptSegment) -> String {
         let names = clusterer.displayNames()
-        return { [callerLines] in callerLines[$0.id] ?? names($0.speakerClusterID) }
+        return { [callLines, callNow] in
+            let caller = Self.caller(of: $0.id, in: callLines, now: callNow) ?? ""
+            return caller.isEmpty ? names($0.speakerClusterID) : caller
+        }
     }
 
     /// A conversation ended: the next one's unnamed voices are numbered
@@ -4566,6 +4616,9 @@ public final class CaptionPipeline {
     /// audio engine: the same thing a manual stop and start would do.
     private func checkAudioIsArriving(elapsedTicks ticks: Int = 1) {
         guard phase.isListening || (connectionPendingRun != nil && connectionPendingRun == runID) else { return }
+        // In a call these are the caller's chunks. The microphone is
+        // `CallAudioSwitch`'s to watch then, and no reason to stop captions.
+        guard fanOut?.hearsRoomApart != true else { return }
         let interrupted = systemInterrupted || audio.isRecoveringSession
         let stalled = audioWatchdog.tick(chunksReceived: chunksArrived, systemInterrupted: interrupted, elapsedTicks: ticks)
         guard stalled || (!interrupted && microphoneIsSilent) else { return }
@@ -6023,6 +6076,9 @@ public final class CaptionPipeline {
             activeSettings = settings
             soundPolicy.preferences = settings.soundAlerts
         }
+        // Captions end here as much as with a pause, and a call must not go
+        // on without them, with the microphone still open to the caller.
+        if !broughtBack, !isRecordingVoice, soundDetector != nil, soundPolicy.preferences.isEnabled { onCallEvent?(.captionsEnded) }
         await openSoundsOnly(answering: !broughtBack && !forRecording, retrying: broughtBack)
     }
 

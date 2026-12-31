@@ -11,7 +11,9 @@ import Foundation
 ///
 /// A call a push announced is `expected` until the computer itself says it
 /// rings. Until then an answer is kept, not sent, and a connection that
-/// fails doesn't end the call.
+/// fails doesn't end the call. So is an answered call whose connection
+/// dropped before the computer confirmed it: the person has said yes, and
+/// need not say it again.
 struct CallLineMachine: Sendable, Equatable {
     /// The computer stops a ring by itself after 45 s and answers an answer
     /// at once; these are for a computer that no longer says so.
@@ -20,6 +22,8 @@ struct CallLineMachine: Sendable, Equatable {
     /// The computer speaks of a ringing call right after `ready`.
     static let longestSilenceAboutCall = 3
     static let quietAfter = 5
+    /// The computer says every 5 s that it is there.
+    static let longestWithoutLife = 15
 
     private(set) var phase: CallPhase = .idle {
         didSet {
@@ -27,6 +31,7 @@ struct CallLineMachine: Sendable, Equatable {
             seconds = 0
             silentSeconds = 0
             endsSoon = false
+            if !phase.isBusy || phase.call?.id != oldValue.call?.id { secondsWithoutLife = nil }
             changes.append(phase)
         }
     }
@@ -39,6 +44,11 @@ struct CallLineMachine: Sendable, Equatable {
     private var silentSeconds = 0
     /// Since the line came up for an expected call; nil while it is down.
     private var secondsWithoutWord: Int?
+    /// Since the computer's last sign of life in this call: its word, or the
+    /// caller's sound. Nil until it has said so once, because an older
+    /// computer never does.
+    private var secondsWithoutLife: Int?
+    private var lineDied = false
     /// Calls that are over here, the latest few. A phone that connects
     /// again while the others still ring is told of the call again, and
     /// must not ring for what was already declined on it.
@@ -51,10 +61,13 @@ struct CallLineMachine: Sendable, Equatable {
 
     var isQuiet: Bool { phase.isConnected && silentSeconds >= Self.quietAfter }
 
-    mutating func announced(_ call: IncomingCall) {
+    mutating func announced(_ call: IncomingCall, mayRing: Bool) {
         guard !phase.isBusy, phase.call?.id != call.id else { return }
         if let before = over.last(where: { $0.id == call.id }) {
             phase = .ended(call, before.reason)
+        } else if !mayRing {
+            // The computer hears of it when it says that this call rings.
+            end(call, .declined)
         } else {
             phase = .ringing(call)
             expected = true
@@ -72,6 +85,7 @@ struct CallLineMachine: Sendable, Equatable {
     mutating func received(_ message: CallMessage, mayRing: Bool, at now: TimeInterval) -> [String] {
         switch message {
         case .ready, .refused, .link: return []
+        case .alive: if phase.isBusy { secondsWithoutLife = 0 }
         case .ringing(let call):
             if phase.isBusy, phase.call?.id == call.id {
                 guard expected else { return [] }
@@ -122,28 +136,48 @@ struct CallLineMachine: Sendable, Equatable {
     /// The connection to the computer is gone, or never came. `forGood`
     /// when nothing will try again.
     mutating func lineLost(forGood: Bool = false) {
+        secondsWithoutLife = nil
         guard phase.isBusy, let call = phase.call else { return }
+        if phase.isConnected {
+            end(call, .lineLost)
+            return
+        }
+        if case .connecting = phase, !forGood { expected = true }
         if expected, !forGood {
             secondsWithoutWord = nil
-        } else if case .ringing = phase {
-            // It may ring again once the line is back, so it isn't over.
-            expected = false
-            phase = .ended(call, .lineLost)
         } else {
-            end(call, .lineLost)
+            unconfirmed(call)
         }
+    }
+
+    /// Never connected, and nobody here turned it away: it isn't over, and
+    /// rings again if the computer says so once the line is back.
+    private mutating func unconfirmed(_ call: IncomingCall) {
+        expected = false
+        phase = .ended(call, .lineLost)
     }
 
     mutating func clearEnded() {
         if case .ended = phase { phase = .idle }
     }
 
-    mutating func soundArrived() { silentSeconds = 0 }
+    mutating func soundArrived() {
+        silentSeconds = 0
+        if secondsWithoutLife != nil { secondsWithoutLife = 0 }
+    }
 
     mutating func secondPassed() -> [String] {
         guard phase.isBusy, let call = phase.call else { return [] }
         seconds += 1
         silentSeconds += 1
+        if let waited = secondsWithoutLife {
+            secondsWithoutLife = waited + 1
+            if waited + 1 >= Self.longestWithoutLife {
+                lineDied = true
+                lineLost()
+                return []
+            }
+        }
         if expected, let waited = secondsWithoutWord {
             secondsWithoutWord = waited + 1
             if waited + 1 >= Self.longestSilenceAboutCall {
@@ -155,11 +189,17 @@ struct CallLineMachine: Sendable, Equatable {
         case .ringing where seconds >= Self.longestRing:
             end(call, .noAnswer)
         case .connecting where seconds >= Self.longestAnswer:
-            end(call, .lineLost)
+            unconfirmed(call)
             return [CallMessage.hangUp(call.id)]
         default: break
         }
         return []
+    }
+
+    /// The computer went silent, once: its connection is of no use any more.
+    mutating func takeLineDied() -> Bool {
+        defer { lineDied = false }
+        return lineDied
     }
 
     mutating func takeChanges() -> [CallPhase] {

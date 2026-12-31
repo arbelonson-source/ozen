@@ -1,6 +1,5 @@
 package com.arbelonson.ozen.core
 
-import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -31,7 +30,7 @@ import kotlinx.serialization.json.put
  *     val audio = CallAudioSwitch(the real microphone)
  *     val pipeline = CaptionPipeline(scope, audio, ...)
  *     val line = HomeCallLine(scope, WebSocketConnector(...)) { computer from the settings, or null }
- *     val calls = CallCaptions(scope, line, audio, pipeline, { settings }) { call -> start a conversation }
+ *     val calls = CallCaptions(scope, line, audio, pipeline, { settings }, { "its name (in the call)" }) { call -> start a conversation }
  *     calls.settingsChanged()
  *
  * The line works before any of the rest exists. What the caller says until
@@ -46,8 +45,8 @@ import kotlinx.serialization.json.put
  * What it sees to, whatever the screens do:
  * - The microphone reaches the caller only once the computer says the call
  *   is connected, never at the tap of Answer.
- * - A call by link never rings during a sounds-only night. An ordinary
- *   call always rings.
+ * - A call by link never rings during a sounds-only night, and nothing
+ *   rings during a real phone call. An ordinary call rings at night too.
  * - The caller is shown only this call's own lines, never what the room
  *   said, an earlier line, or anyone marked not to be captioned.
  * - Sound alerts go on listening to the room.
@@ -55,6 +54,10 @@ import kotlinx.serialization.json.put
  * [scope] is the pipeline's. [audio] is the one the pipeline was made with.
  * [settings] gives the settings as they are now. A call that is already
  * connected is taken up at once. Everything runs on the main thread.
+ *
+ * [speaker] is what stands over the lines of a caller who typed a name. Say
+ * there that it is someone in the call ("Dana (in the call)"): the name is
+ * only what was typed, and a saved voice may have it too.
  *
  * [newConversation] is asked to close the conversation on screen and start
  * another, because only the app knows History: with the call, as it
@@ -69,6 +72,7 @@ class CallCaptions(
     private val audio: CallAudioSwitch,
     private val pipeline: CaptionPipeline,
     private val settings: () -> AppSettings,
+    private val speaker: (IncomingCall) -> String,
     private val newConversation: (IncomingCall?) -> Unit,
 ) {
     private sealed interface Before {
@@ -87,8 +91,16 @@ class CallCaptions(
      * microphone itself is starting over.
      */
     val microphoneIsOn: StateFlow<Boolean> =
-        combine(line.phase, line.isMuted, audio.isCapturing) { _, _, capturing -> capturing && line.sendsMicrophone }
-            .stateIn(scope, SharingStarted.Eagerly, false)
+        combine(line.phase, line.isMuted, audio.isCapturing, audio.roomIsSilent) { _, _, capturing, silent ->
+            capturing && !silent && line.sendsMicrophone
+        }.stateIn(scope, SharingStarted.Eagerly, false)
+
+    /**
+     * In this call the microphone delivers nothing, though it should be on:
+     * the caller hears nothing, and no sound in the room can alert. It is
+     * started over again and again meanwhile. Captions of the caller go on.
+     */
+    val roomIsSilent: StateFlow<Boolean> get() = audio.roomIsSilent
 
     // What captions were when the call began; null outside a call.
     private var before: Before? = null
@@ -100,10 +112,12 @@ class CallCaptions(
     private var resumesAfterPhoneCall = false
     private var turn = Any()
     private var following: Job? = null
+    private var watching: Job? = null
 
     init {
         line.onPhaseChange = ::changed
-        line.mayRing = { it.source == CallSource.Line || !pipeline.soundsOnlyChosen }
+        line.mayRing = { !pipeline.isInPhoneCall && (it.source == CallSource.Line || !pipeline.soundsOnlyChosen) }
+        audio.onRoomSilent = pipeline::roomWentSilent
         pipeline.onCallEvent = ::captionsSaid
         if (line.phase.value.isConnected) changed(line.phase.value)
     }
@@ -122,10 +136,13 @@ class CallCaptions(
         val sound = line.sound
         if (phase is CallPhase.Connected && sound != null) {
             audio.enter(sound, scope)
+            watchTheRoom()
             val mine = Any().also { turn = it }
             scope.launch { begin(phase.call, mine) }
         } else if (phase is CallPhase.Ended && audio.isInCall) {
             audio.leave()
+            watching?.cancel()
+            watching = null
             val mine = Any().also { turn = it }
             scope.launch { finish(mine) }
         }
@@ -140,6 +157,7 @@ class CallCaptions(
                 line.hangUp()
             }
             is CaptionPipeline.CallEvent.PhoneCall -> if (event.began) {
+                line.decline()
                 line.hangUp()
             } else if (resumesAfterPhoneCall) {
                 resumesAfterPhoneCall = false
@@ -182,10 +200,12 @@ class CallCaptions(
         following?.cancel()
         following = null
         if (personDecided) {
+            pipeline.callIsOver()
             newConversation(null)
             return
         }
         pipeline.pauseForCall()
+        pipeline.callIsOver()
         newConversation(null)
         when (was) {
             Before.Running -> if (pipeline.isInPhoneCall) resumesAfterPhoneCall = true else pipeline.resume(settings())
@@ -198,6 +218,16 @@ class CallCaptions(
         }
     }
 
+    private fun watchTheRoom() {
+        watching?.cancel()
+        watching = scope.launch {
+            while (isActive) {
+                delay(1.seconds)
+                audio.secondPassed()
+            }
+        }
+    }
+
     private fun whatCaptionsAre(): Before = when {
         pipeline.soundsOnlyChosen -> Before.SoundsOnly(paused = pipeline.phase == PipelinePhase.Paused)
         pipeline.phase == PipelinePhase.Idle -> Before.Off
@@ -205,25 +235,23 @@ class CallCaptions(
         else -> Before.Running
     }
 
-    // Names the call's lines after the caller and, when the setting is on,
-    // shows them to the caller as they come. Only what is on this phone's
-    // screen: a line held back for a hidden voice never gets here.
+    // Shows the caller their newest lines as they come, when the setting is
+    // on. Only what is on this phone's screen: a line held back for a hidden
+    // voice never gets here.
     private fun follow(call: IncomingCall) {
-        val earlier: Set<UUID> = pipeline.segments.mapTo(HashSet()) { it.id }
-        pipeline.callerLines = pipeline.callerLines.filterKeys { it in earlier }
+        pipeline.callBegan(if (call.name.isEmpty()) "" else speaker(call))
         following?.cancel()
+        following = null
+        if (call.source != CallSource.Link) return
         following = scope.launch {
             var told = ""
             while (isActive) {
-                val lines = pipeline.segments.filter { it.id !in earlier }
-                if (call.name.isNotEmpty()) {
-                    val fresh = lines.filter { it.id !in pipeline.callerLines }
-                    if (fresh.isNotEmpty()) pipeline.callerLines += fresh.associate { it.id to call.name }
-                }
-                val heard = lines.takeLast(HEARD_LINES).joinToString(" ") { it.text }
-                if (call.source == CallSource.Link && heard != told && settings().calls.showsCallerWhatWasHeard) {
-                    told = heard
-                    line.heard(heard)
+                if (settings().calls.showsCallerWhatWasHeard) {
+                    val heard = pipeline.segments.takeLast(HEARD_LINES).filter(pipeline::isOfCall).joinToString(" ") { it.text }
+                    if (heard != told) {
+                        told = heard
+                        line.heard(heard)
+                    }
                 }
                 delay(HEARD_SECONDS.seconds)
             }

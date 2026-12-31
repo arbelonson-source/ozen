@@ -23,12 +23,15 @@ struct HomeCallLineTests {
             line.onPhaseChange = { [weak self] in self?.phases.append($0) }
         }
 
-        /// Seconds the line counts one by one.
-        func seconds(_ count: Int) async {
+        /// Seconds the line counts one by one. While it also waits a second
+        /// to connect again, time must not pass before both have begun. A
+        /// line just replaced can wait a second too, to say goodbye.
+        func seconds(_ count: Int, whileReconnecting: Bool = false) async {
+            let waiting = { [clock] in clock.waits.filter { $0 == 1 }.count >= (whileReconnecting ? 2 : 1) }
             for _ in 0..<count {
-                await soon("the line's clock") { clock.waits.contains(1) }
+                await soon("the line's clock") { waiting() }
                 clock.pass(1)
-                await soon("the next second") { clock.waits.contains(1) || !line.phase.isBusy }
+                await soon("the next second") { waiting() || !line.phase.isBusy }
             }
         }
 
@@ -321,6 +324,58 @@ struct HomeCallLineTests {
         #expect(setup.line.phase == .idle)
     }
 
+    @Test func anAnswerWhoseLineDropsGoesOutAgainByItselfAndTheCallConnects() async {
+        let first = CallSocket(), second = CallSocket()
+        let setup = Setup(CallConnector(first, second))
+        setup.line.open()
+        await soon("ready") { setup.line.state == .ready }
+        first.call("a", "ringing", #","name":"Dana""#)
+        await soon("the ring") { setup.line.phase.isBusy }
+        setup.line.answer()
+        await soon("the answer") { first.said == ["answer a"] }
+        first.drop()
+        await soon("the wait") { setup.line.state == .unreachable && setup.clock.waits == [1, 1] }
+        #expect(setup.line.phase == .connecting(IncomingCall(id: "a", name: "Dana")))
+        setup.clock.pass(1)
+        await soon("ready again") { setup.line.state == .ready }
+        second.call("a", "ringing", #","name":"Dana""#)
+        await soon("the answer again") { second.said == ["answer a"] }
+        second.call("a", "connected")
+        await soon("connected") { setup.line.phase.isConnected }
+        #expect(setup.phases.count == 3)
+    }
+
+    @Test func aComputerThatStopsSayingItIsThereEndsTheCallAndIsConnectedToAgain() async throws {
+        let first = CallSocket(), second = CallSocket()
+        let setup = Setup(CallConnector(first, second))
+        await setup.connected(to: first)
+        first.deliver(.text(#"{"type":"alive"}"#))
+        first.call("a", "ending")
+        await soon("read") { setup.line.endsSoon }
+        await setup.seconds(14)
+        var heard = try #require(setup.line.sound).listen().makeAsyncIterator()
+        first.deliver(.data(Self.pcm(0.5, 320)))
+        #expect(await heard.next()?.count == 320)
+        await setup.seconds(14)
+        #expect(setup.line.phase.isConnected && !first.isClosed)
+        await setup.seconds(1)
+        #expect(setup.line.phase == .ended(IncomingCall(id: "a", name: "Dana"), .lineLost) && setup.line.sound == nil)
+        await soon("closed, and the wait") { first.isClosed && setup.line.state == .unreachable && setup.clock.waits.contains(1) }
+        setup.clock.pass(1)
+        await soon("ready again") { setup.line.state == .ready && !second.sentTexts.isEmpty }
+    }
+
+    @Test func theComputerHearsWhichPhoneThisIsBeforeAnythingElseAndAKeptAnswerAfterItsRing() async {
+        let socket = CallSocket()
+        let setup = Setup(CallConnector(socket))
+        setup.line.registerDevice(pushToken: "abc", sandbox: false)
+        setup.line.open(for: IncomingCall(id: "p", source: .line))
+        setup.line.answer()
+        await soon("told") { socket.said.count == 1 && setup.line.state == .ready }
+        socket.call("p", "ringing", #","source":"line""#)
+        await soon("answered") { socket.said == ["device", "answer p"] }
+    }
+
     @Test func aCallThatMayNotRingIsTurnedAwayAndTextGoesOnlyInACall() async {
         let socket = CallSocket()
         let setup = Setup(CallConnector(socket))
@@ -367,9 +422,9 @@ struct HomeCallLineTests {
         let call = IncomingCall(id: "p", source: .line)
         setup.line.open(for: call)
         setup.line.answer()
-        await setup.seconds(9)
+        await setup.seconds(9, whileReconnecting: true)
         #expect(setup.line.phase == .connecting(call))
-        await setup.seconds(1)
+        await setup.seconds(1, whileReconnecting: true)
         #expect(setup.line.phase == .ended(call, .lineLost))
     }
 

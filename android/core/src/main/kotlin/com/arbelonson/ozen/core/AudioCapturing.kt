@@ -8,7 +8,7 @@ enum class AudioPermission {
     Denied,
 }
 
-class CapturedChunk(val samples: FloatArray, val playback: Boolean)
+class CapturedChunk(val samples: FloatArray, val playback: Boolean, val beganNanos: Long? = null)
 
 interface AudioCapturing {
     val availableInputs: List<AudioInputDescriptor>
@@ -17,6 +17,11 @@ interface AudioCapturing {
     val inputInUse: AudioInputDescriptor? get() = null
 
     val capturingPlayback: Boolean get() = false
+
+    var microphoneOnly: Boolean
+        get() = false
+        set(_) = Unit
+
     val inputLevel: Float
 
     var onInputsChanged: (() -> Unit)?
