@@ -11,19 +11,35 @@ import Foundation
 /// A pass that rewrites much of it, drops words or adds them is a real
 /// change of mind and is shown as it is, and so is a word two passes in a
 /// row read the new way. The final pass always wins.
+///
+/// On a hot or slow phone passes come seconds apart, and nothing flickers
+/// at that pace: holding a word until a second pass agrees would leave one
+/// that was misheard on screen for up to twice as long. A pass that comes
+/// `slowPassSeconds` or more after the one before is shown as it is.
 public struct LiveAgreement: Sendable, Equatable {
     public static let maximumHeldChanges = 2
+    /// Between the usual spacing (0.6 to 1.5 s) and a hot phone's 4 s.
+    public static let slowPassSeconds: TimeInterval = 2.5
 
     private var lastWords: [String] = []
     private var held: [String] = []
+    private var lastPassAt: TimeInterval?
 
     public init() {}
 
-    /// The text to show for a live pass that read `text`.
-    public mutating func settle(_ text: String) -> String {
+    /// The text to show for a live pass that read `text` at `now`.
+    public mutating func settle(_ text: String, at now: TimeInterval) -> String {
         let words = Self.words(of: text, reusing: lastWords)
-        defer { lastWords = words }
+        let isSlow = lastPassAt.map { now - $0 >= Self.slowPassSeconds } ?? false
+        defer {
+            lastWords = words
+            lastPassAt = now
+        }
         guard !words.isEmpty else { return text }
+        if isSlow {
+            held = Array(words[..<Self.agreeing(lastWords, words)])
+            return text
+        }
 
         var shown: [String]?
         if words.count >= held.count {

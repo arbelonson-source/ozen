@@ -90,3 +90,41 @@ venv/bin/python compare.py base.long a1-2000.long
 These scores precede [conversion for iPhone and iPad](../scripts/model-release/).
 The [Android](../docs/android-wer-fleurs.md) and [iPhone](../docs/iphone-wer-fleurs.md)
 caption checks use different audio and scoring.
+
+## The home computer's model
+
+The home computer writes finished lines with ivrit.ai's large-v3, about
+twice the size of Turbo, which these scripts have not trained yet. Two
+ways to, both ending in the same exam:
+
+- **On a home card (11 to 24 GB):** `--lora 32` leaves the model's own
+  weights alone at half size and trains a small add-on beside each of the
+  encoder's layers, which is folded in when it saves. A small batch is
+  made up for with `--accumulate`.
+- **On a rented card (80 GB or more):** the command above with the
+  large-v3 base and nothing else changed trains the encoder itself.
+
+```bash
+venv/bin/hf download ivrit-ai/whisper-large-v3 --cache-dir hf
+home=(hf/models--ivrit-ai--whisper-large-v3/snapshots/*)
+venv/bin/python -u train_encoder.py \
+    --data "hf/datasets--ivrit-ai--crowd-recital-whisper-training/snapshots/*/data/train-*.parquet@3" \
+           "hf/datasets--ivrit-ai--whisper-training/snapshots/*/data/train-*.parquet" \
+           "hf/datasets--ivrit-ai--crowd-transcribe-v5/snapshots/*/data/train-*.parquet" \
+    --base "${home[0]}" \
+    --rirs "$OZEN_RIRS" --out runs/home1 --lora 32 --lr 1e-4 \
+    --batch 4 --accumulate 8 --steps 8000 --save-every 2000 --checkpointing
+EXAM_BEAM=5 ./score.sh runs/home1/step-2000 home1-2000    # the way the server writes finished lines
+```
+
+The batch, the rate and the steps are a first guess: nobody has run this on
+a card yet. If memory runs out, halve `--batch` and double `--accumulate`.
+Stop the home server first, since it keeps about 6.5 GB of the card. Score
+`ivrit-ai/whisper-large-v3-ct2` with the same `EXAM_BEAM=5` for the numbers to beat. A step is
+worth keeping only if it hears better across the room and no worse close
+up. The folder `models/home1-2000-ct2` that `score.sh` leaves is what the home
+server takes as `--final-model`.
+
+`training/venv/bin/python -m unittest training/test_train_encoder.py`,
+from the repo's root, trains a toy model for three steps on the processor, both ways,
+and checks what was saved.

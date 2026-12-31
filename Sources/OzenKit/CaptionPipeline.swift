@@ -4197,7 +4197,9 @@ public final class CaptionPipeline {
             // has none or the one from before, and put that one back.
             var segment = segment
             segment.speakerClusterID = utteranceClusterAssignments[segment.id] ?? segments[index].speakerClusterID ?? segment.speakerClusterID
-            segments[index] = segment
+            // Every write redraws the whole caption list, and a line being
+            // written is read again several times a second (see `give`).
+            if !segments[index].readsTheSame(as: segment) { segments[index] = segment }
         } else {
             segments.append(segment)
         }

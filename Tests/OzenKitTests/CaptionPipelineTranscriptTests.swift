@@ -36,6 +36,50 @@ struct CaptionPipelineTokenTests {
         #expect(woken.raised)
     }
 
+    @Test("a pass that reads the same words again doesn't wake what draws the captions; a new word and the finished line do")
+    func unchangedPassDrawsNothing() async {
+        let engine = FakeEngine()
+        let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        let line = UUID()
+        func pass(_ text: String, final: Bool = false, at time: TimeInterval, confidence: Float) {
+            engine.emit(TranscriptToken(utteranceID: line, text: text, isFinal: final, timestamp: time, confidence: confidence))
+        }
+        pass("two pills", at: 1_000, confidence: 0.8)
+        #expect(await eventually { pipeline.segments.count == 1 })
+
+        let woken = Flag()
+        withObservationTracking { _ = pipeline.segments } onChange: { woken.raised = true }
+        var passes = 0
+        pipeline.onCaptionsChanged = { passes += 1 }
+        pass("two pills", at: 1_000.6, confidence: 0.7)
+        #expect(await eventually { passes == 1 })
+        #expect(!woken.raised)
+
+        pass("two pills now", at: 1_001.2, confidence: 0.7)
+        #expect(await eventually { pipeline.segments.first?.text == "two pills now" })
+        #expect(woken.raised)
+
+        pass("two pills now", final: true, at: 1_001.4, confidence: 0.6)
+        #expect(await eventually { pipeline.segments.first?.isCommitted == true })
+        #expect(pipeline.segments.first?.confidence == 0.6)
+        #expect(pipeline.segments.first?.lastUpdateTimestamp == 1_001.4)
+    }
+
+    @Test("a line that keeps reading the same still moves its time, so listening isn't taken for a quiet room")
+    func unchangedPassesKeepTheTime() async {
+        let engine = FakeEngine()
+        let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        let line = UUID()
+        for time in stride(from: 1_000.0, through: 1_005, by: 0.5) {
+            engine.emit(token(line, "two pills", at: time))
+        }
+        #expect(await eventually { (pipeline.segments.first?.lastUpdateTimestamp ?? 0) >= 1_004 })
+    }
+
     @Test("a finished line can be rewritten by hand, a line still being heard cannot")
     func replaceTextOnlyOnFinishedLines() async {
         let engine = FakeEngine()

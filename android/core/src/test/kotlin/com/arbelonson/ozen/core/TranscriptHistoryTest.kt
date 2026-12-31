@@ -783,6 +783,15 @@ class TranscriptHistoryTest {
     }
 
     @Test
+    fun deleteAllWithAFileInTheParentsPlace() {
+        withHistoryDirectory("ozen-history") { parent ->
+            parent.writeText("blocked")
+            TranscriptHistoryStore(File(parent, "history")).deleteAll()
+            assertEquals("blocked", parent.readText())
+        }
+    }
+
+    @Test
     fun `delete all also removes the copy a save cut short left beside the conversations`() {
         withHistoryDirectory("ozen-history") { dir ->
             val store = TranscriptHistoryStore(dir)
