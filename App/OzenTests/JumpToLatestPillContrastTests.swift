@@ -1,12 +1,10 @@
 import Testing
 @testable import OzenKit
 
-/// `jumpToLatestPill` (App/Ozen/Views/LiveCaptionView.swift) sits over the
-/// scrolling transcript on translucent glass with no floor of its own: it
-/// depends on a themed tint drawn behind that glass to stay readable no
-/// matter what's passing underneath. Can't build the SwiftUI itself here
-/// (no macOS/Xcode), so its colours are mirrored as plain sRGB components,
-/// the same as CaptionThemeContrastTests.
+/// The floor for a button over the scrolling captions, should its surface
+/// ever let them shine through again: `jumpToLatestPill` stood on glass
+/// with a tint this strong. Today it is opaque, and what is really drawn
+/// is measured in `CaptionToolSurfaceContrastTests`.
 @Suite("Jump-to-latest pill contrast")
 @MainActor
 struct JumpToLatestPillContrastTests {

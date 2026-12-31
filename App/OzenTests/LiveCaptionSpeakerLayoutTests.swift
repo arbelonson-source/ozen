@@ -67,6 +67,23 @@ struct LiveCaptionSpeakerLayoutTests {
         }
     }
 
+    @Test("Without increased contrast a line in the margin only ever means important, also while the words are still coming")
+    func marginLineMeansImportant() throws {
+        func ink(marked: Bool, committed: Bool) throws -> Int {
+            let line = TranscriptSegment(id: UUID(), text: "Hello", isCommitted: committed, speakerClusterID: nil, startTimestamp: 0, lastUpdateTimestamp: 1)
+            let sides = try marginInk(CaptionRow(
+                segment: line, speakerName: nil, showsSpeakerLabel: false, display: DisplayPreferences(fontSize: 30, theme: .dark),
+                theme: CaptionTheme(.dark), isKeywordHit: marked, isStarred: false, isUncertain: false, languageCode: "en"
+            ))
+            #expect(sides.right == 0)
+            return sides.left
+        }
+        #expect(try ink(marked: false, committed: false) == 0)
+        #expect(try ink(marked: false, committed: true) == 0)
+        #expect(try ink(marked: true, committed: false) > 36)
+        #expect(try ink(marked: true, committed: true) > 36)
+    }
+
     private func marginInk(_ row: CaptionRow) throws -> (left: Int, right: Int) {
         let view = row.frame(width: column).padding(.horizontal, 20).background(Color.black)
         let renderer = ImageRenderer(content: view)

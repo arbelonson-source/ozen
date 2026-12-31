@@ -86,7 +86,7 @@ final class KeyboardWalkUITests: XCTestCase {
         awaitBar(app)
         let seen = tabs(app, up: 14)
         record(seen, "caption-bar")
-        let wanted = ["micPickerButton", "typeToSpeakButton", "clearButton", "settingsButton"]
+        let wanted = ["settingsButton", "typeToSpeakButton", "historyButton", "micPickerButton"]
         let ids: [String] = seen.map { $0.identifier }
         let texts: [String] = seen.map { $0.text }
         var positions: [Int] = []
@@ -98,6 +98,7 @@ final class KeyboardWalkUITests: XCTestCase {
             positions.append(position)
         }
         XCTAssertEqual(positions, positions.sorted(), "the bar's buttons are reached out of order: \(texts)")
+        XCTAssertTrue(ids.contains("clearButton"), "Tab never reached clearButton: \(texts)")
         XCTAssertGreaterThan(Set(texts).count, 4, "Tab is stuck on a few controls: \(texts)")
     }
 

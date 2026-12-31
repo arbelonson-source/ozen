@@ -1627,20 +1627,27 @@ final class OzenScreenshotUITests: XCTestCase {
                                "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
         app.launch()
         let replyID = "typeToSpeakButton"
-        let controls = ["micPickerButton", replyID, "clearButton", "settingsButton"]
+        let controls = ["settingsButton", replyID, "historyButton", "micPickerButton", "clearButton"]
             .map { app.descendants(matching: .any)[$0] }
         let say = controls[1]
         XCTAssertTrue(say.waitForExistence(timeout: 15))
         let before = controls.map(\.frame)
-        let row = before.sorted { $0.minX < $1.minX }
-        if app.windows.firstMatch.frame.width < 600 {
-            for (left, right) in zip(row, row.dropFirst()) {
-                XCTAssertEqual(left.width, right.width, accuracy: 1)
-                XCTAssertEqual(right.minX - left.maxX, 8, accuracy: 1)
-            }
+        let row = before.prefix(4).sorted { $0.minX < $1.minX }
+        let round = app.buttons["Continue captions"].firstMatch.frame
+        XCTAssertEqual(round.midX, app.windows.firstMatch.frame.midX, accuracy: 1)
+        for (left, right) in zip(row, row.dropFirst()) {
+            XCTAssertEqual(left.width, right.width, accuracy: 1)
+            XCTAssertEqual(left.midY, right.midY, accuracy: 1)
         }
-        for frame in row {
-            XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 44)
+        XCTAssertLessThanOrEqual(row[0].maxX, row[1].minX + 1)
+        XCTAssertLessThanOrEqual(row[1].maxX, round.minX + 1)
+        XCTAssertLessThanOrEqual(round.maxX, row[2].minX + 1)
+        XCTAssertLessThanOrEqual(row[2].maxX, row[3].minX + 1)
+        for frame in before + [round] {
+            XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 59.5)
+        }
+        for frame in row + [round] {
+            XCTAssertFalse(frame.insetBy(dx: 1, dy: 1).intersects(before[4]), "Clear reaches into another button")
         }
         capture(app, name: "reply-controls-before")
 
@@ -1663,6 +1670,34 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
         XCTAssertEqual(say.label, "Say something out loud")
         XCTAssertEqual(controls.map(\.frame), before)
+    }
+
+    /// History opens from the bar, and Clear is there only while there is
+    /// something to clear: neither its coming nor its going moves a button.
+    func testHistoryAndClearFromTheBar() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "english", "-uiTestPaused",
+                               "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        app.launch()
+        let history = app.descendants(matching: .any)["historyButton"]
+        XCTAssertTrue(history.waitForExistence(timeout: 15))
+        history.tap()
+        let screen = app.descendants(matching: .any)["historyScreen"]
+        XCTAssertTrue(screen.waitForExistence(timeout: 10), "History did not open from the bar")
+        barControl(app, named: "Close").tap()
+        XCTAssertTrue(screen.waitForNonExistence(timeout: 10), "History did not close")
+
+        let buttons = ["settingsButton", "typeToSpeakButton", "historyButton", "micPickerButton"].map { app.descendants(matching: .any)[$0] }
+        let before = buttons.map(\.frame)
+        let clear = app.buttons["clearButton"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        clear.tap()
+        let delete = app.buttons["Delete"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), "Clear did not ask first")
+        delete.tap()
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 5), "Clear is offered with nothing to clear")
+        XCTAssertEqual(buttons.map(\.frame), before)
+        capture(app, name: "captions-cleared")
     }
 
     /// Stop used to appear where Play had been the moment the phone began

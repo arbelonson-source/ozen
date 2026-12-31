@@ -1,7 +1,7 @@
 import SwiftUI
 import OzenKit
 
-/// Turns the pipeline's structured state into what the status control
+/// Turns the pipeline's structured state into what the caption bar
 /// shows: a short Hebrew title, an optional second line saying what to do
 /// about it, an icon, a colour, and a progress value when one exists. The
 /// pipeline itself never produces user-facing text — every string lives
@@ -28,11 +28,9 @@ struct PhasePresentation {
     let title: String
     let detail: String?
 
-    /// About what two lines of the status button hold on an ordinary
-    /// iPhone: the button gets roughly 100 pt between the four side
-    /// buttons, 17-18 Hebrew letters a line. A longer detail was cut off
-    /// with "…", losing exactly its last part ("ask whoever set up the
-    /// phone"), so it goes on its own full-width line under the buttons.
+    /// About what two lines beside the round button hold at large text. A
+    /// longer detail was cut off with "…", losing exactly its last part
+    /// ("ask whoever set up the phone"), so it takes the bar's full width.
     static let statusDetailCapacity = 36
 
     var detailFitsInStatus: Bool {
@@ -44,12 +42,10 @@ struct PhasePresentation {
     let isBusy: Bool
     let action: Action
 
-    /// The status button's words when a tap starts, pauses or continues the
-    /// captions: the button says what it does, and the state ("Listening",
-    /// "Paused") goes on the line under it. The state as the big words,
-    /// with "Tap to pause" in small type that dropped off at large text,
-    /// didn't read as a button. Nil where a tap retries or opens a setting;
-    /// the title then stays on the button.
+    /// The round button's name for VoiceOver when a tap starts, pauses or
+    /// continues the captions: the button says what it does, and the state
+    /// ("Listening", "Paused") is its value. Nil where a tap retries or
+    /// opens a setting; the title is then its name.
     var actionLabel: String? {
         switch action {
         case .pause: tr("השהיית כתוביות", "Pause captions")
@@ -71,8 +67,71 @@ struct PhasePresentation {
         }
     }
 
-    /// The detail for the line under the button, without the tap hint the
-    /// button's own words now give.
+    /// What the round button in the bar shows. Its words stand in the line
+    /// above it, so each state has a sign of its own: the sound level while
+    /// captions listen, a spinner while something starts, and what a tap
+    /// does or what is wrong everywhere else.
+    enum RoundSign: Equatable {
+        case level
+        case spinner
+        case symbol(String)
+    }
+
+    var roundSign: RoundSign {
+        if action == .none {
+            if isBusy { return progress == nil ? .spinner : .symbol("arrow.down") }
+            return systemImage == "waveform" ? .level : .symbol("pause.fill")
+        }
+        switch action {
+        case .pause: return .level
+        case .retrySounds: return .symbol("arrow.clockwise")
+        default: return .symbol(actionImage)
+        }
+    }
+
+    enum RoundTone: CaseIterable {
+        case accent, plain, quiet, warning, fault
+    }
+
+    var roundTone: RoundTone {
+        switch action {
+        case .none: .quiet
+        case .pause: .accent
+        case .start, .resume, .stopSpeaking: .plain
+        default: tint == .red ? .fault : .warning
+        }
+    }
+
+    /// What stands before the state's words: a dot for listening, paused and
+    /// off; the reason's own symbol where the round button can't show it (a
+    /// call, the phone talking, sounds only); a spinner while Ozen tries
+    /// again by itself.
+    enum LineMark: Equatable {
+        case none
+        case dot
+        case spinner
+        case symbol(String)
+    }
+
+    var lineMark: LineMark {
+        if isBusy { return action == .none ? .none : .spinner }
+        if ["waveform", "pause.circle.fill", "play.circle.fill"].contains(systemImage) { return .dot }
+        return roundSign == .symbol(systemImage) ? .none : .symbol(systemImage)
+    }
+
+    /// The line under the state's words. The round button has no words of
+    /// its own, so what a tap does is said here, except while listening:
+    /// "Listening" stands there for hours.
+    var lineDetail: String? {
+        switch action {
+        case .pause: return stateDetail
+        case .retrySounds: return [detail, tr("הקישו כדי לנסות שוב", "Tap to try again")].compactMap { $0 }.joined(separator: " · ")
+        default: return detail
+        }
+    }
+
+    /// The detail without the tap hint, for VoiceOver: the button's own
+    /// label says what a tap does.
     var stateDetail: String? {
         guard let detail, actionLabel != nil else { return detail }
         if action == .stopSpeaking, let separator = detail.range(of: " · ") {

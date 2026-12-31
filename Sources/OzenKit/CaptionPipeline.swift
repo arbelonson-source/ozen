@@ -2861,6 +2861,10 @@ public final class CaptionPipeline {
         phase = .paused
     }
 
+    public func showForScreenshots(_ state: PipelinePhase) {
+        phase = state
+    }
+
     public func failSecureLinkForScreenshots() {
         let detail = CloudSpeechError.secureLinkFailedDetail
         activeEngineKind = .cloud
@@ -2891,6 +2895,18 @@ public final class CaptionPipeline {
             startTimestamp: now, lastUpdateTimestamp: now, confidence: 0.9
         ))
         committedLineCount = segments.count
+    }
+
+    /// The seeded line still being heard grows by a word at a time, then a
+    /// new one starts: how words arrive, without a microphone.
+    public func talkForScreenshots(_ text: String, every pause: Duration) async {
+        let words = text.split(separator: " ")
+        for count in words.indices where !Task.isCancelled {
+            guard let last = segments.indices.last else { return }
+            segments[last].text = words[...count].joined(separator: " ")
+            segments[last].lastUpdateTimestamp = Date().timeIntervalSince1970
+            try? await Task.sleep(for: pause)
+        }
     }
 
     public func hearSoundForScreenshots(_ identifier: String) {

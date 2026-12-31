@@ -3,9 +3,9 @@ import XCTest
 
 extension OzenScreenshotUITests {
     private static let remainingScreenLanguages = [
-        ("english", ["Microphone", "Say", "Clear", "Settings"]),
-        ("german", ["Mikrofon", "Sagen", "Löschen", "Einstellungen"]),
-        ("hebrew", ["מיקרופון", "להגיד", "ניקוי", "הגדרות"]),
+        ("english", ["Settings", "Say", "History", "Microphone", "Clear"]),
+        ("german", ["Einstellungen", "Sagen", "Verlauf", "Mikrofon", "Löschen"]),
+        ("hebrew", ["הגדרות", "להגיד", "היסטוריה", "מיקרופון", "ניקוי"]),
     ]
 
     func testRemainingScreensAtLargestText() throws {
@@ -54,7 +54,7 @@ extension OzenScreenshotUITests {
         XCTAssertTrue(button.waitForExistence(timeout: 15), "\(language): no settings button")
         Thread.sleep(forTimeInterval: 1)
         keepPicture(app, "\(language)-largest-text-bar")
-        let identifiers = ["micPickerButton", "typeToSpeakButton", "clearButton", "settingsButton"]
+        let identifiers = ["settingsButton", "typeToSpeakButton", "historyButton", "micPickerButton", "clearButton"]
         for (index, identifier) in identifiers.enumerated() {
             assertInsideScreen(app, app.buttons[identifier], "\(language): \(identifier)")
             let needed = textSize(words[index], style: .caption1).width

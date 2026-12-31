@@ -182,18 +182,21 @@ to jump to the first line you missed.
 
 **Controls near the bottom**
 
-- **Microphone** (mikrofon). Shows which microphone is in use, such as
-  the phone's own, AirPods or a wired one. Tap it to choose another.
 - **Pause captions** stops live captions. Tap **Continue captions** to
-  resume or **Start captions** if they are off. Check the status nearby
-  if the button offers help with a problem instead.
+  resume or **Start captions** if they are off. On iPhone this is the
+  large round button in the middle: it shows the sound level while Ozen
+  listens and a play symbol while captions are paused. The words above it
+  give the status, and say what a tap does if there is a problem.
+- **Settings** (hagdarot).
 - **Say** (lehagid) opens [the reply screen](#typing-a-reply). If Ozen
   is speaking, the same control stops the voice.
-- **Clear** (nikuy) starts a fresh screen. It is unavailable when the
-  screen is empty. If saving is on, Ozen tries to keep the lines in
-  History first. Read any warning about unsaved lines before clearing.
-- **History** on Android opens [saved conversations](#history).
-- **Settings** (hagdarot).
+- **History** (historia) opens [saved conversations](#history).
+- **Microphone** (mikrofon). Shows which microphone is in use, such as
+  the phone's own, AirPods or a wired one. Tap it to choose another.
+- **Clear** (nikuy) starts a fresh screen. On iPhone it stands beside the
+  status while there are captions to clear. If saving is on, Ozen tries to
+  keep the lines in History first. Read any warning about unsaved lines
+  before clearing.
 
 When you follow the newest line, the controls can slide away after a
 few seconds. Touch the screen or tap the up arrow (**Show the buttons**)
@@ -509,12 +512,15 @@ and **Paper**.
   on iPhone or the bar at the bottom on Android. Choose **Display** to
   jump to text size and colors. Under **Colors**, a check mark shows
   your choice. At large text sizes the choices stack.
-- A light moves across the listening symbol until the first caption
-  appears. **Yellow on black** stops the moving light. So do **Increase
-  Contrast** or **Reduce Transparency** on iPhone and higher system
-  contrast on Android 14 or later. To stop the transitions too, turn on
-  **Reduce Motion** on iPhone or turn off animations on Android.
-- A thin bar beside an unfinished line shows which words can still change.
+- Until the first caption appears, the bars on an iPhone move with the
+  sound around you. On Android a light moves across the listening symbol;
+  **Yellow on black** and higher system contrast on Android 14 or later
+  stop it. To stop the transitions too, turn on **Reduce Motion** on
+  iPhone or turn off animations on Android.
+- An unfinished line, whose words can still change, stands in softer
+  letters. Android puts a thin bar beside it, and so does an iPhone with
+  **Increase Contrast** on. Otherwise a yellow bar beside a line on iPhone
+  marks an important one: starred, or with a word from your list.
 - On iPhone, **Hide keyboard** in **Say** keeps the draft reply and any
   new quick phrase you are editing.
 

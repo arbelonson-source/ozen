@@ -14,7 +14,8 @@ struct CaptionTheme {
     let boxesNumbers: Bool
     let keyword: (field: Color, edge: Color)?
     let chrome: Color
-    private let choice: DisplayPreferences.Theme
+    /// The bar under the captions and what floats over them.
+    let bar: CaptionBarColors
     let colorScheme: ColorScheme
     /// What the screen asks the system for. Nil for "match the phone": the
     /// look is worked out from the phone's own scheme, and forcing that
@@ -40,35 +41,9 @@ struct CaptionTheme {
         numberText = Color(rgb: look.numberText)
         keyword = look.keyword.map { (Color(rgb: $0.field), Color(rgb: $0.edge)) }
         chrome = Color(rgb: look.chrome)
-        choice = resolved
+        bar = CaptionBarColors(resolved)
         colorScheme = look.isLight ? .light : .dark
         preferredScheme = theme == .matchPhone ? nil : colorScheme
-    }
-
-    struct ControlColors {
-        let accent: Color
-        let fill: Color
-        let label: Color
-        let badgeTop: Color
-        let badgeBottom: Color
-    }
-
-    var controlSheen: LinearGradient {
-        guard choice == .ocean || choice == .paper else { return OzenPalette.sheen }
-        return LinearGradient(colors: [numberText, chrome], startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-
-    func controlColors(for mode: CaptionWelcome, solid: Bool) -> ControlColors? {
-        guard !solid, mode == .idle || mode == .listening || mode == .paused else { return nil }
-        switch choice {
-        case .ocean:
-            return ControlColors(accent: numberText, fill: mode == .listening ? OzenPalette.oceanSky : numberText,
-                                 label: background, badgeTop: OzenPalette.tealFill, badgeBottom: background)
-        case .paper:
-            return ControlColors(accent: numberText, fill: mode == .listening ? chrome : numberText,
-                                 label: .white, badgeTop: numberText, badgeBottom: chrome)
-        default: return nil
-        }
     }
 
     static func name(for theme: DisplayPreferences.Theme) -> String {

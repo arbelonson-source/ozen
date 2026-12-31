@@ -39,48 +39,48 @@ struct OzenGlassAppearanceTests {
         }
     }
 
-    @Test("Small status text stays readable over a black caption passing behind the light bar")
-    func statusTextOverDarkCaption() {
-        let floor = OzenPalette.barOpacity
-        let darkestBar = (red: floor, green: floor, blue: floor)
-        for hue in BannerPalette.Hue.allCases {
-            let foreground = rgb(Color.systemTint(hue).readable(on: .light), in: .light)
-            #expect(ContrastRatio.between(foreground, darkestBar) >= 4.5, "\(hue)")
+    @Test("The bar's words, marks and round button stay readable on it in every caption look")
+    func barKeepsContrast() {
+        for choice in DisplayPreferences.Theme.allCases {
+            let look = CaptionColors.look(for: choice)
+            let bar = CaptionBarColors(choice)
+            for surface in [bar.surface, bar.raised] {
+                #expect(ContrastRatio.between(look.chrome, surface) >= 7, "\(choice)")
+                #expect(ContrastRatio.ratio(foreground: look.pendingText, alpha: look.pendingAlpha, overBackground: surface) >= 4.5, "\(choice)")
+            }
+            for mark in [bar.accent, bar.warning, bar.fault] {
+                #expect(ContrastRatio.between(mark, bar.surface) >= 4.5, "\(choice)")
+            }
+            for tone in PhasePresentation.RoundTone.allCases {
+                let disc = bar.disc(tone)
+                #expect(ContrastRatio.between(disc.sign, disc.fill) >= 4.5, "\(choice) \(tone)")
+                if tone != .quiet { #expect(ContrastRatio.between(disc.fill, bar.surface) >= 4.5, "\(choice) \(tone)") }
+            }
         }
     }
 
-    @Test("Ordinary caption controls match Ocean and Paper while alerts and solid controls keep their own colors")
-    func themedControls() throws {
+    @Test("The bar takes its colors from the caption look, and pausing changes the round button's color as well as its sign")
+    func barFollowsTheLook() {
         for choice in DisplayPreferences.Theme.allCases {
-            let theme = CaptionTheme(choice)
-            for mode in [CaptionWelcome.listening, .paused, .idle, .preparing, .other] {
-                #expect(theme.controlColors(for: mode, solid: true) == nil)
-                let palette = theme.controlColors(for: mode, solid: false)
-                guard choice == .ocean || choice == .paper, mode != .preparing, mode != .other else {
-                    #expect(palette == nil)
-                    continue
-                }
-                let colors = try #require(palette)
-                #expect(colors.accent == theme.numberText)
-                let pause = choice == .paper ? theme.chrome : OzenPalette.oceanSky
-                #expect(colors.fill == (mode == .listening ? pause : theme.numberText))
-                #expect(colors.label == (choice == .paper ? Color.white : theme.background))
-                let fill = rgb(colors.fill, in: theme.colorScheme)
-                #expect(ContrastRatio.between(rgb(colors.label, in: theme.colorScheme), fill) >= 7)
-                for color in [colors.badgeTop, colors.badgeBottom] {
-                    #expect(ContrastRatio.between(rgb(color, in: theme.colorScheme), BannerPalette.white) >= 5)
-                }
-                let background = CaptionColors.look(for: choice).background
-                let accent = rgb(colors.accent, in: theme.colorScheme)
-                for behind in [CaptionColors.black, CaptionColors.white] {
-                    let a = OzenPalette.barOpacity
-                    let bar = (background.red * a + behind.red * (1 - a),
-                               background.green * a + behind.green * (1 - a),
-                               background.blue * a + behind.blue * (1 - a))
-                    #expect(ContrastRatio.between(accent, bar) >= 4.5)
-                    #expect(ContrastRatio.between(fill, bar) >= 3)
-                }
+            let look = CaptionColors.look(for: choice)
+            let bar = CaptionTheme(choice, system: .dark).bar
+            let listening = bar.disc(.accent), paused = bar.disc(.plain)
+            #expect(listening.fill != paused.fill, "\(choice)")
+            if choice == .ocean || choice == .paper {
+                #expect(listening.fill == look.numberText)
+                #expect(paused.fill == look.text)
             }
+            if choice == .highContrast { #expect(listening.fill == look.text && bar.surface == look.background) }
+        }
+        #expect(CaptionTheme(.matchPhone, system: .light).bar.surface == CaptionBarColors(.light).surface)
+        #expect(CaptionTheme(.matchPhone, system: .dark).bar.surface == CaptionBarColors(.dark).surface)
+    }
+
+    @Test("The line and the marks of an important caption stand out from every background, as symbols must")
+    func importantLineIsSeen() {
+        for choice in DisplayPreferences.Theme.allCases {
+            let look = CaptionColors.look(for: choice)
+            #expect(ContrastRatio.between(CaptionBarColors(choice).important, look.background) >= 3, "\(choice)")
         }
     }
 

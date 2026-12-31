@@ -407,6 +407,48 @@ struct PhasePresentationTests {
         #expect(setUp.actionImage == setUp.systemImage && setUp.stateDetail == setUp.detail)
     }
 
+    @Test("in every state the round button has a sign, and the line above it says the state, the reason and what a tap does")
+    func everyStateIsUnderstandable() {
+        typealias Sign = PhasePresentation.RoundSign
+        func shown(_ phase: PipelinePhase, call: Bool = false, speaking: Bool = false, retry: Bool = false, recording: Bool = false, sounds: Bool = false, soundsWanted: Bool = false) -> PhasePresentation {
+            PhasePresentation(phase: phase, engine: .whisperKit, interruptedBySystem: call, scheduledRetry: retry ? ScheduledRetry(at: 0, attempt: 1) : nil,
+                              pausedForSpeech: speaking, soundsOnly: sounds, soundsOnlyRequested: soundsWanted, pausedForRecording: recording)
+        }
+        func failed(_ kind: PipelineFailure.Kind) -> PipelinePhase { .failed(PipelineFailure(kind: kind, detail: "")) }
+        func preparing(_ stage: EnginePreparationProgress.Stage, _ fraction: Double? = nil) -> PipelinePhase { .preparingEngine(EnginePreparationProgress(stage: stage, fraction: fraction, detail: "small")) }
+        let states: [(name: String, state: PhasePresentation, sign: Sign, tone: PhasePresentation.RoundTone, mark: PhasePresentation.LineMark)] = [
+            ("listening", shown(.listening), .level, .accent, .dot),
+            ("paused", shown(.paused), .symbol("play.fill"), .plain, .dot),
+            ("off", shown(.idle), .symbol("play.fill"), .plain, .dot),
+            ("a call", shown(.listening, call: true), .symbol("play.fill"), .plain, .symbol("phone.fill")),
+            ("the phone talking", shown(.paused, speaking: true), .symbol("stop.fill"), .plain, .symbol("speaker.wave.2.fill")),
+            ("a recording", shown(.paused, recording: true), .symbol("pause.fill"), .quiet, .dot),
+            ("sounds only", shown(.idle, sounds: true), .symbol("play.fill"), .plain, .symbol("ear.badge.waveform")),
+            ("sounds and a call", shown(.idle, call: true, soundsWanted: true), .symbol("arrow.clockwise"), .warning, .symbol("phone.fill")),
+            ("asking for the microphone", shown(.requestingMicrophonePermission), .spinner, .quiet, .none),
+            ("starting", shown(.startingAudio), .spinner, .quiet, .none),
+            ("loading", shown(preparing(.loadingModel)), .spinner, .quiet, .none),
+            ("downloading", shown(preparing(.downloadingModel, 0.4)), .symbol("arrow.down"), .quiet, .none),
+            ("no microphone allowed", shown(failed(.microphonePermissionDenied)), .symbol("mic.slash"), .fault, .none),
+            ("no microphone", shown(failed(.noAudioInputs)), .symbol("mic.slash"), .fault, .none),
+            ("trying again by itself", shown(failed(.audioSessionFailed), retry: true), .symbol("arrow.clockwise"), .warning, .spinner),
+            ("no internet", shown(failure(EngineUnavailability(kind: .noInternet, detail: ""))), .symbol("wifi.slash"), .warning, .none),
+            ("model missing", shown(failure(EngineUnavailability(kind: .modelDownloadFailed, detail: ""))), .symbol("wifi.exclamationmark"), .fault, .none),
+        ]
+        for (name, state, sign, tone, mark) in states {
+            #expect(state.roundSign == sign, "\(name)")
+            #expect(state.roundTone == tone, "\(name)")
+            #expect(state.lineMark == mark, "\(name)")
+            #expect(!state.title.isEmpty, "\(name)")
+            if state.action == .pause {
+                #expect(state.lineDetail == nil, "\(name)")
+            } else if state.action != .none {
+                #expect(state.lineDetail?.contains("הקישו") == true, "\(name) does not say what a tap does")
+            }
+            if let detail = state.stateDetail { #expect(state.lineDetail?.contains(detail) == true, "\(name) lost its reason") }
+        }
+    }
+
     @Test("after the last byte the screen says the file is being checked, with no bar")
     func checkingTheFile() {
         let checking = PhasePresentation(

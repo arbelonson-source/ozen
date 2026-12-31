@@ -1,9 +1,10 @@
 import SwiftUI
 import OzenKit
 
-/// Pending speech keeps a stroke in the reading margin even when Increase
-/// Contrast gives it the same colour as finished speech. The words keep
-/// their weight and width when the stroke goes away.
+/// Pending speech is grey, and keeps a stroke in the reading margin where
+/// Increase Contrast gives it the same colour as finished speech. The words
+/// keep their weight and width when the stroke goes away, or when the line
+/// becomes an important one.
 struct CaptionRow: View {
     let segment: TranscriptSegment
     let speakerName: String?
@@ -20,23 +21,28 @@ struct CaptionRow: View {
     /// Tapping the question mark; nil where the phone can't say it aloud.
     var onAskToRepeat: (() -> Void)?
     @Environment(\.openURL) private var openURL
-    @ScaledMetric(relativeTo: .subheadline) private var nameSize: Double = 16
+    @ScaledMetric(relativeTo: .subheadline) private var nameSize: Double = 15
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var starPulse = false
 
-    // The scroll view gives each side 20 points. Keep the speaker dot
-    // and pending stroke on the same axis inside the leading margin.
+    /// What the scroll view leaves free on each side of the captions. The
+    /// line beside an important caption hangs in it, so the words stay where
+    /// they are when it comes or goes.
+    static let gutter: CGFloat = 22
     private static let margin: CGFloat = 16
-    private static let dot: CGFloat = 10
+    private static let markRoom: CGFloat = 6
     /// The question mark is 14 to 24 points; a finger gets 44.
     private static let markReach: CGFloat = 15
 
     private var heading: String? { showsSpeakerLabel ? speakerName : nil }
 
     private var headingSize: Double {
-        let preferred = max(16, nameSize, display.fontSize * 0.5)
+        let preferred = max(15, nameSize, display.fontSize * 0.46)
         return min(preferred, display.fontSize * 0.8, 32)
     }
+
+    private var isImportant: Bool { isKeywordHit || isStarred }
+    private var importantColor: Color { Color(rgb: theme.bar.important) }
 
     private var markCount: Int {
         (isStarred ? 1 : 0) + (isKeywordHit ? 1 : 0) + (isUncertain ? 1 : 0)
@@ -46,12 +52,12 @@ struct CaptionRow: View {
     private var marks: some View {
         if isStarred {
             Image(systemName: "star.fill")
-                .foregroundStyle(Color.yellow.readable(on: theme.colorScheme))
+                .foregroundStyle(importantColor)
                 .symbolEffect(.bounce, value: starPulse)
         }
         if isKeywordHit {
             Image(systemName: "bell.fill")
-                .foregroundStyle(theme.text)
+                .foregroundStyle(importantColor)
         }
         if isUncertain {
             // One tap where the doubt is: the hold menu has the same request,
@@ -75,24 +81,26 @@ struct CaptionRow: View {
             .foregroundStyle(theme.pendingText)
     }
 
+    /// The marks stand right after the name; a long name wraps before them.
     private func speakerHeading(_ name: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Self.margin - Self.dot) {
-            Circle()
-                .frame(width: Self.dot, height: Self.dot)
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
             Text(name)
                 .font(.system(size: headingSize, weight: .semibold))
                 .multilineTextAlignment(.leading)
                 .lineSpacing(headingSize * 0.1)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
             if markCount > 0 {
                 HStack(spacing: 6) { marks }
-                    .font(.system(size: min(22, headingSize)))
+                    .font(.system(size: max(13, min(20, headingSize * 0.76)), weight: .semibold))
                     .fixedSize()
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(SpeakerColor.color(forClusterID: segment.speakerClusterID, speakerName: name, slots: speakerSlots, on: theme.colorScheme))
     }
+
+    /// Words just heard fade in; those already read stay as they are.
+    private var fadesNewWords: Bool { !segment.isSettled && !reduceMotion }
 
     private var words: some View {
         Text(
@@ -105,27 +113,38 @@ struct CaptionRow: View {
             linkingPhoneNumbers: segment.isSettled,
             boxingNumbers: theme.boxesNumbers
         )
-        .font(.system(size: display.fontSize, weight: display.boldText ? .bold : .medium))
-        .contentTransition(.identity)
+        .font(.system(size: display.fontSize, weight: display.boldText ? .bold : .semibold))
+        .contentTransition(fadesNewWords ? .interpolate : .identity)
+        .animation(fadesNewWords ? .easeOut(duration: 0.25) : nil, value: segment.text)
         .foregroundStyle(segment.isCommitted ? theme.text : theme.pendingText)
         .tint(theme.numberText)
         .boxingNumbers(theme.boxesNumbers, color: theme.numberText, fontSize: display.fontSize)
         .multilineTextAlignment(.leading)
         .lineSpacing(display.fontSize * 0.15)
         .fixedSize(horizontal: false, vertical: true)
-        .background {
-            if isKeywordHit {
-                let field = RoundedRectangle(cornerRadius: 8, style: .continuous)
-                field
-                    .fill(theme.keyword?.field ?? Color(rgb: CaptionColors.highlightField(onDark: theme.colorScheme == .dark)))
-                    .overlay {
-                        if let keyword = theme.keyword {
-                            field.strokeBorder(keyword.edge, lineWidth: 1.5)
-                        }
-                    }
-                    .padding(.horizontal, -6)
-                    .padding(.vertical, -3)
-            }
+    }
+
+    /// A line in the margin means important. Only with Increase Contrast,
+    /// which draws words still being heard as strongly as finished ones, does
+    /// a thinner one stand beside those: nothing else tells them apart there.
+    private var marksPending: Bool { !segment.isSettled && theme.pendingText == theme.text }
+
+    @ViewBuilder
+    private var gutterLine: some View {
+        if marksPending {
+            Capsule()
+                .fill(display.theme == .highContrast ? Color.white : Color(rgb: theme.bar.accent))
+                .frame(width: 3)
+                .frame(width: Self.markRoom)
+                .padding(.vertical, 2)
+                .transition(.identity)
+        } else if isImportant {
+            Capsule()
+                .fill(importantColor)
+                .frame(width: 4)
+                .frame(width: Self.markRoom)
+                .padding(.vertical, 2)
+                .transition(reduceMotion ? .identity : .opacity)
         }
     }
 
@@ -143,19 +162,12 @@ struct CaptionRow: View {
                 }
                 words
             }
-            .padding(.leading, Self.margin)
-            .background(alignment: .leading) {
-                if !segment.isSettled {
-                    Capsule()
-                        .fill(display.theme == .highContrast ? Color.white : Color.green.readable(on: theme.colorScheme))
-                        .frame(width: 3)
-                        .frame(width: Self.dot)
-                        .padding(.vertical, 2)
-                        .transition(.identity)
-                }
-            }
         }
+        .padding(.leading, Self.margin)
+        .background(alignment: .leading) { gutterLine }
         .padding(.leading, -Self.margin)
+        // A little more air where someone else begins to speak.
+        .padding(.top, heading == nil ? 0 : display.fontSize * 0.16)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
         .onChange(of: isStarred) { _, starred in
@@ -378,7 +390,7 @@ private struct CaptionAlertBackground: View {
     let tint: Color
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         shape.fill(Color(uiColor: .systemBackground))
             .overlay(shape.fill(tint))
     }
@@ -448,7 +460,6 @@ struct SoundAlertBanner: View {
             // the deeper shade keeps the words readable at a glance.
             .background(CaptionAlertBackground(tint: SoundAlertsView.tint(alert.event.importance).deepShade.opacity(BannerPalette.fillAlpha)))
             .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(heardWhileAway.map { "\(alert.event.name). \($0)" } ?? Self.spoken(alert))

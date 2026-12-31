@@ -2,6 +2,7 @@
 import Foundation
 import OzenKit
 import OzenPlatform
+import UIKit
 
 enum LargestTextFixtures {
     @MainActor
@@ -32,6 +33,26 @@ enum LargestTextFixtures {
                 return !firstWrite
             }
         }
+        if arguments.contains("-uiTestNoLines") {
+            viewModel.clearTranscript()
+        }
+        if arguments.contains("-uiTestTalking") {
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                let line = tr("די טוב, תודה. יש לי תור לרופא ב־10:30, ואני צריכה לקחת שני כדורים לפני כן.", "Pretty good, thanks. I have a doctor’s appointment at 10:30 and I need to take two pills before.")
+                await viewModel.pipeline.talkForScreenshots(line, every: .milliseconds(600))
+            }
+        }
+        if let name = value(after: "-uiTestPhase", in: arguments) {
+            showPhase(name, on: viewModel)
+        }
+        if arguments.contains("-uiTestSideways") {
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+                scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+            }
+        }
         if arguments.contains("-uiTestPaused") {
             viewModel.pipeline.pauseForScreenshots()
             _ = viewModel.takeFirstAppearance()
@@ -52,6 +73,24 @@ enum LargestTextFixtures {
             viewModel.openURL(link)
         }
         return viewModel
+    }
+
+    @MainActor
+    private static func showPhase(_ name: String, on viewModel: LiveCaptionViewModel) {
+        _ = viewModel.takeFirstAppearance()
+        if name == "call" { return viewModel.systemInterruptionChanged(began: true) }
+        let phases: [String: PipelinePhase] = [
+            "off": .idle,
+            "starting": .startingAudio,
+            "loading": .preparingEngine(EnginePreparationProgress(stage: .loadingModel, isFirstTime: true)),
+            "downloading": .preparingEngine(EnginePreparationProgress(stage: .downloadingModel, fraction: 0.42, detail: "small")),
+            "noMicrophone": .failed(PipelineFailure(kind: .microphonePermissionDenied, detail: "")),
+        ]
+        guard let phase = phases[name] else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            viewModel.pipeline.showForScreenshots(phase)
+        }
     }
 
     @MainActor

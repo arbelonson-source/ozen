@@ -67,9 +67,10 @@ The first row shows two themes on Android. On iPhone, iPad and
 Android, open **Settings → Display → Colors**. Choose
 **Ocean** for pale text on deep blue or **Paper** for dark text on warm cream.
 
-A glint moves across the listening symbol until the first caption appears.
-The symbol stays still with **Reduce Motion** on iPhone or animations
-turned off on Android.
+Until the first caption appears, a glint moves across the listening symbol
+on Android, and on iPhone the bars follow the sound around you. With
+**Reduce Motion** on iPhone they change only once a second, and with
+animations turned off on Android the symbol stays still.
 
 <table>
   <tr>

@@ -37,7 +37,10 @@ and settings.
   up. As people keep talking, that button shows a count like **3 new
   lines**. Ozen normally keeps the newest 300 lines on screen. For older
   lines, open [History](getting-started.md#history) if saving is on.
-- A thin bar marks the unfinished line while its words can still change.
+- The unfinished line stands in softer letters while its words can still
+  change. Android also marks it with a thin bar, and iPhone does so with
+  **Increase Contrast**. On iPhone a yellow bar beside a line means it is
+  starred or holds a word from your list.
 - Turn on **Show speaker names** to see who starts each turn.
 - Turn on **Screen doesn’t turn off while listening** to keep the screen
   awake. On battery the phone locks as usual after a quarter hour with

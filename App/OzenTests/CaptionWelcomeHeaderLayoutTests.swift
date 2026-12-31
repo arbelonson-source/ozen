@@ -10,7 +10,7 @@ struct CaptionWelcomeHeaderLayoutTests {
     private func measure(_ mode: CaptionWelcome, width: CGFloat, vertical: UserInterfaceSizeClass,
                          type: DynamicTypeSize = .large, captionSize: Double = DisplayPreferences.usualFontSize,
                          direction: LayoutDirection) -> CGSize {
-        let header = CaptionWelcomeHeader(mode: mode, statusSymbol: "mic", theme: CaptionTheme(.highContrast), captionSize: captionSize)
+        let header = CaptionWelcomeHeader(mode: mode, theme: CaptionTheme(.highContrast), captionSize: captionSize)
             .environment(\.layoutDirection, direction)
             .environment(\.verticalSizeClass, vertical)
             .environment(\.dynamicTypeSize, type)
