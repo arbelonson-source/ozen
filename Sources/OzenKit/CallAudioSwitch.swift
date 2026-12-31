@@ -368,7 +368,9 @@ public final class CallAudioSwitch: AudioCapturing {
         guard call != nil else { return }
         soundArrived = true
         silence.heard(samples, systemInterrupted: microphone.isRecoveringSession)
-        guard silence.countingSilence else {
+        // Only real sound ends a silent room. The count starting over, as
+        // it does while the system brings the microphone back, is none.
+        guard !samples.contains(where: { $0 != 0 }) else {
             forgetSilence()
             return
         }

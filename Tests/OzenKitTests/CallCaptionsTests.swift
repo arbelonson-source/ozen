@@ -50,6 +50,8 @@ private final class World {
     let conversations = Conversations()
     private(set) var calls: CallCaptions!
     var settings = AppSettings.default
+    /// Whose words over their lines were asked for.
+    private(set) var asked: [String] = []
 
     init(engines: [TranscriptionEngineKind: FakeEngine] = [.whisperKit: FakeEngine()], audioWatchdog: AudioStallWatchdog = .disabled) {
         microphone.requiresPreparedSession = true
@@ -69,7 +71,11 @@ private final class World {
         pipeline.switchBackSleep = { _ in try? await Task.sleep(for: .milliseconds(2)) }
         settings.calls.takesCalls = true
         calls = CallCaptions(
-            line: line, audio: audio, pipeline: pipeline, settings: { [unowned self] in settings }, speaker: { "\($0.name) (in the call)" },
+            line: line, audio: audio, pipeline: pipeline, settings: { [unowned self] in settings },
+            speaker: { [unowned self] in
+                asked.append($0.name)
+                return "\($0.name) (in the call)"
+            },
             sleep: { [clock] in try await clock.sleep($0) }
         ) { [conversations, pipeline] call in
             let lines = pipeline.segments.filter(\.isCommitted).map(\.text).joined(separator: "/")
@@ -437,6 +443,22 @@ struct CallCaptionsTests {
         #expect(!world.calls.roomIsSilent)
     }
 
+    @Test func onlyRealSoundEndsASilentRoomAlsoWhileTheSystemBringsTheMicrophoneBack() async throws {
+        let world = World()
+        defer { world.close() }
+        try await world.call()
+        try await world.listening()
+        for _ in 0..<82 { world.room(0) }
+        await soon("said") { world.calls.roomIsSilent }
+        world.microphone.isRecoveringSession = true
+        let heard = world.detector.samplesHeard
+        world.room(0)
+        await soon("the zeros are through") { world.detector.samplesHeard > heard }
+        #expect(world.calls.roomIsSilent && !world.calls.microphoneIsOn)
+        world.room(0.75)
+        await soon("heard") { !world.calls.roomIsSilent }
+    }
+
     @Test func nothingRingsDuringARealPhoneCallAndWhatRangIsDeclined() async throws {
         let world = World()
         defer { world.close() }
@@ -731,6 +753,38 @@ struct CallCaptionsTests {
         await soon("the final") { world.pipeline.stats.tokensReceived == 2 }
         await world.look()
         #expect(world.pipeline.segments.isEmpty && world.line.heardTexts.isEmpty)
+    }
+
+    @Test func aCallerNeverSeesWhatTheCallerBeforeThemSaid() async throws {
+        let world = World()
+        defer { world.close() }
+        try await world.call(from: "Dana")
+        try await world.listening()
+        world.engine.emit(token(UUID(), "hello", final: true))
+        await soon("a line") { world.pipeline.committedLineCount == 1 }
+        await world.look()
+        #expect(world.line.heardTexts.last == "hello")
+        world.line.end(.callerLeft)
+        await soon("off") { world.pipeline.phase == .idle }
+        let before = world.line.heardTexts.count
+        try await world.call(from: "Noa")
+        await soon("captions again") { world.pipeline.phase == .listening && world.engine.streamsStarted == 2 }
+        await world.look()
+        world.engine.emit(token(UUID(), "good evening", final: true))
+        await soon("a second line") { world.pipeline.committedLineCount == 2 }
+        await world.look()
+        #expect(Array(world.line.heardTexts.dropFirst(before)) == ["good evening"])
+        #expect(world.pipeline.segments.map(\.text) == ["hello", "good evening"])
+    }
+
+    @Test func theWordsForACallerAreAskedOnlyForALinks() async throws {
+        let world = World()
+        defer { world.close() }
+        try await world.call(from: "The bank", source: .line)
+        try await world.listening()
+        world.engine.emit(token(UUID(), "hello", final: true))
+        await soon("a line") { world.pipeline.committedLineCount == 1 }
+        #expect(world.asked.isEmpty && !world.pipeline.displayName(for: world.pipeline.segments[0]).contains("in the call"))
     }
 
     @Test func anOrdinaryCallIsShownNothingAndALinesCallerNamesItsLines() async throws {

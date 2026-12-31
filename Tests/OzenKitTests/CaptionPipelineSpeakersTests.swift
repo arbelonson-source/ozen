@@ -519,7 +519,7 @@ struct CaptionPipelineEnrollmentTests {
         await pipeline.restart(settings: settings)
         recording.cancel()
         if duringPrepare {
-            #expect(await eventually(within: .seconds(5)) { engine.heldPrepares == 1 })
+            #expect(await eventually { engine.heldPrepares == 1 })
         }
         pipeline.stop()
         await gate.open()

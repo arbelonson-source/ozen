@@ -1641,6 +1641,13 @@ public final class CaptionPipeline {
         Self.caller(of: segment.id, in: callLines, now: callNow) != nil
     }
 
+    /// Those among the last `count` lines that were said in the call going
+    /// on. Nothing of an earlier caller.
+    func newestLinesOfThisCall(_ count: Int) -> [TranscriptSegment] {
+        guard let call = callNow else { return [] }
+        return segments.suffix(count).filter { !call.earlier.contains($0.id) }
+    }
+
     public var segmentsOutsideCalls: [TranscriptSegment] { segments.filter { !isOfCall($0) } }
 
     /// The microphone is dead while captions hear a caller and go on; see
