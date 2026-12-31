@@ -480,10 +480,11 @@ final class VoiceOverWalkUITests: XCTestCase {
         choice.tap()
         Thread.sleep(forTimeInterval: 0.7)
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'modelChoiceRow-'"))
-        for _ in 0..<3 where !(rows.firstMatch.exists && rows.firstMatch.isHittable) {
-            next.tap()
-            Thread.sleep(forTimeInterval: 1)
-        }
+        next.tap()
+        let picker = app.buttons["onboardingModelChoice"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 10))
+        for _ in 0..<5 where !picker.isHittable { app.swipeUp() }
+        picker.tap()
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 20), "\(name): the model page never came")
         Thread.sleep(forTimeInterval: 2)
         let found = walk(app, name)

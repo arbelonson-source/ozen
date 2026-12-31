@@ -7,6 +7,9 @@ final class ModelChoiceUITests: XCTestCase {
         app.launchArguments = ["-uiTestScreenshots", "onboardingEnglish"]
         app.launch()
         defer { app.terminate() }
+        let start = app.buttons["onboardingNextButton"]
+        XCTAssertTrue(start.waitForExistence(timeout: 15))
+        start.tap()
         let size = app.sliders["onboardingTextSize"]
         XCTAssertTrue(size.waitForExistence(timeout: 15))
         for _ in 0..<3 where !size.isHittable { app.swipeUp() }
@@ -18,7 +21,7 @@ final class ModelChoiceUITests: XCTestCase {
         let next = app.descendants(matching: .any)["onboardingNextButton"]
         XCTAssertTrue(next.isHittable)
         next.tap()
-        XCTAssertTrue(app.staticTexts["How it works"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["English"].waitForExistence(timeout: 5))
     }
 
     func testEnglishSpeechExplainsAndDisablesHebrewOnlyModels() {
@@ -36,7 +39,10 @@ final class ModelChoiceUITests: XCTestCase {
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: english)
         XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 10), .completed)
         next.tap()
-        next.tap()
+        let choice = app.buttons["onboardingModelChoice"]
+        XCTAssertTrue(choice.waitForExistence(timeout: 10))
+        if !choice.isHittable { app.swipeUp() }
+        choice.tap()
 
         let general = app.buttons["modelChoiceRow-small"]
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'modelChoiceRow-'"))

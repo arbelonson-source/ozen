@@ -3,19 +3,28 @@ import XCTest
 
 @MainActor
 final class OnboardingReadingUITests: XCTestCase {
-    func testCaptionSizeControlIsVisibleAtLargerTextOnLaunch() {
+    func testCaptionSizeControlIsVisibleAtLargerTextAfterWelcome() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshots", "onboardingEnglish",
                                "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.extraExtraExtraLarge.rawValue]
         app.launch()
         defer { app.terminate() }
 
+        let help = app.buttons["How it works"]
+        XCTAssertTrue(help.waitForExistence(timeout: 15))
+        help.tap()
+        XCTAssertTrue(app.staticTexts["How it works"].waitForExistence(timeout: 5))
+        app.buttons["onboardingDetailDone"].tap()
+        let next = app.buttons["onboardingNextButton"]
+        XCTAssertTrue(next.waitForExistence(timeout: 15))
+        next.tap()
         let slider = app.sliders["onboardingTextSize"]
-        let dots = app.pageIndicators.firstMatch
+        let progress = app.descendants(matching: .any)["onboardingProgress"]
         XCTAssertTrue(slider.waitForExistence(timeout: 15))
-        XCTAssertTrue(dots.exists)
+        XCTAssertTrue(progress.exists)
         XCTAssertTrue(slider.isHittable)
-        XCTAssertLessThanOrEqual(slider.frame.maxY, dots.frame.minY, "The page control covers the text size slider")
+        XCTAssertLessThanOrEqual(progress.frame.maxY, slider.frame.minY)
+        XCTAssertLessThanOrEqual(slider.frame.maxY, next.frame.minY)
     }
 
     func testLanguageWarningAppearsBesideSelectionBeforeContinuing() {
@@ -28,7 +37,7 @@ final class OnboardingReadingUITests: XCTestCase {
         let next = app.descendants(matching: .any)["onboardingNextButton"]
         XCTAssertTrue(next.waitForExistence(timeout: 15))
         next.tap()
-        XCTAssertTrue(app.staticTexts["How it works"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.sliders["onboardingTextSize"].waitForExistence(timeout: 5))
         next.tap()
 
         XCTAssertTrue(app.buttons["English"].waitForExistence(timeout: 5))
@@ -50,9 +59,10 @@ final class OnboardingReadingUITests: XCTestCase {
         let gap = warning.frame.minY - language.frame.maxY
         XCTAssertGreaterThanOrEqual(gap, 0)
         XCTAssertLessThan(gap, language.frame.height / 2, "Another language separates the warning from its selection")
-        let dots = app.pageIndicators.firstMatch
-        XCTAssertTrue(dots.exists)
-        XCTAssertLessThanOrEqual(warning.frame.maxY, dots.frame.minY, "The page control covers the warning")
+        let progress = app.descendants(matching: .any)["onboardingProgress"]
+        XCTAssertTrue(progress.exists)
+        XCTAssertLessThanOrEqual(progress.frame.maxY, language.frame.minY)
+        XCTAssertLessThanOrEqual(warning.frame.maxY, next.frame.minY, "Next covers the warning")
         XCTAssertTrue(next.isHittable)
     }
 

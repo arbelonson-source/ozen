@@ -1006,7 +1006,7 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let next = app.descendants(matching: .any)["onboardingNextButton"]
         XCTAssertTrue(next.waitForExistence(timeout: 10), "onboarding: no Next button")
-        for _ in 0..<5 {
+        for _ in 0..<4 {
             next.tap()
             Thread.sleep(forTimeInterval: 0.5)
         }
@@ -1029,12 +1029,12 @@ final class OzenScreenshotUITests: XCTestCase {
         let next = app.descendants(matching: .any)["onboardingNextButton"]
         let skip = app.descendants(matching: .any)["onboardingSkipButton"]
         XCTAssertTrue(next.waitForExistence(timeout: 10), "permissions: no Next button")
-        for _ in 0..<5 {
+        for _ in 0..<4 {
             next.tap()
             Thread.sleep(forTimeInterval: 0.5)
         }
         let explanation = app.staticTexts["To caption the conversation, Ozen needs to listen through the microphone."]
-        XCTAssertTrue(explanation.waitForExistence(timeout: 10), "permissions: five Nexts did not reach the microphone page")
+        XCTAssertTrue(explanation.waitForExistence(timeout: 10), "permissions: four Nexts did not reach the microphone page")
         XCTAssertFalse(skip.exists, "permissions: Skip offered a way past the microphone question")
         XCTAssertFalse(app.buttons["Approve the microphone"].exists, "permissions: the microphone page still has its own Approve button")
         capture(app, name: "onboarding-microphone-before-asking")
@@ -1051,7 +1051,7 @@ final class OzenScreenshotUITests: XCTestCase {
         capture(app, name: "onboarding-microphone-answered")
 
         next.tap()
-        let nameTitle = app.staticTexts["When you’re called"].firstMatch
+        let nameTitle = app.buttons["onboardingName"]
         for _ in 0..<20 where !(nameTitle.exists && nameTitle.isHittable) {
             Thread.sleep(forTimeInterval: 0.25)
         }
@@ -1061,6 +1061,20 @@ final class OzenScreenshotUITests: XCTestCase {
 
     /// Next on the microphone page asks for the microphone, then for
     /// notifications, and only then moves on; screenshot runs answer both.
+    private func walkthroughAction(_ app: XCUIApplication, page: Int, next: XCUIElement) -> XCUIElement {
+        if page == 6 {
+            let done = app.buttons["onboardingDetailDone"]
+            XCTAssertTrue(done.waitForExistence(timeout: 5))
+            done.tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        }
+        guard page == 5 || page == 8 else { return next }
+        let button = app.buttons[page == 5 ? "onboardingModelChoice" : "onboardingName"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        scrollUntilHittable(button, in: app)
+        return button
+    }
+
     private func answerPermissionQuestions(_ app: XCUIApplication, next: XCUIElement) {
         next.tap()
         XCTAssertTrue(app.descendants(matching: .any)["onboardingMicrophoneApproved"].waitForExistence(timeout: 10), "onboarding: Next on the microphone page did not ask for the microphone")
@@ -1078,10 +1092,14 @@ final class OzenScreenshotUITests: XCTestCase {
 
         let next = app.descendants(matching: .any)["onboardingNextButton"]
         XCTAssertTrue(next.waitForExistence(timeout: 10), "model choice: no Next button")
-        for _ in 0..<4 {
+        for _ in 0..<3 {
             next.tap()
             Thread.sleep(forTimeInterval: 0.5)
         }
+        let choice = app.buttons["onboardingModelChoice"]
+        XCTAssertTrue(choice.waitForExistence(timeout: 10))
+        scrollUntilHittable(choice, in: app)
+        choice.tap()
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'modelChoiceRow-'"))
         let recommended = rows.matching(NSPredicate(format: "label CONTAINS 'Recommended for this phone'")).firstMatch
         XCTAssertTrue(recommended.waitForExistence(timeout: 20), "model choice: no model is marked 'Recommended for this phone'")
@@ -1102,7 +1120,7 @@ final class OzenScreenshotUITests: XCTestCase {
         keep.tap()
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertFalse(rows.firstMatch.isHittable, "model choice: 'Keep the recommended model' did not move on")
-        app.swipeRight()
+        choice.tap()
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertTrue(recommended.waitForExistence(timeout: 10), "model choice: the model page did not come back")
         XCTAssertTrue(recommended.isSelected, "model choice: keeping the recommended model did not select it")
@@ -1126,15 +1144,15 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(screen.waitForExistence(timeout: 10), "onboarding: the first page never appeared")
         capture(app, name: "onboarding-accessibility-text-page1-welcome")
 
-        // Hebrew's two short words still fit side by side at this size.
         let next = app.descendants(matching: .any)["onboardingNextButton"]
         let skip = app.descendants(matching: .any)["onboardingSkipButton"]
         XCTAssertTrue(skip.exists && next.exists, "onboarding: no Skip or Next on page 1")
-        XCTAssertLessThan(abs(skip.frame.midY - next.frame.midY), next.frame.height / 2, "onboarding: Skip left Next's row though both fit beside it (Skip \(skip.frame), Next \(next.frame))")
+        XCTAssertLessThanOrEqual(skip.frame.maxY, next.frame.minY, "onboarding: Skip overlaps Next (Skip \(skip.frame), Next \(next.frame))")
 
-        for (index, name) in ["page2-how-it-works", "page3-language", "page4-engine", "page5-model", "page6-microphone", "page7-name", "page8-ready"].enumerated() {
-            XCTAssertTrue(next.waitForExistence(timeout: 10), "onboarding: no Next button on page \(index + 1)")
-            if name == "page7-name" {
+        for (index, name) in ["page2-size", "page3-language", "page4-engine", "page5-model", "page6-microphone", "page7-ready", "page8-name"].enumerated() {
+            let action = walkthroughAction(app, page: index + 2, next: next)
+            XCTAssertTrue(action.waitForExistence(timeout: 10), "onboarding: no action on page \(index + 1)")
+            if name == "page7-ready" {
                 answerPermissionQuestions(app, next: next)
                 // The page scrolls to each answer as it arrives: at this
                 // size both used to land below the screen's edge.
@@ -1143,7 +1161,7 @@ final class OzenScreenshotUITests: XCTestCase {
                 XCTAssertTrue(app.windows.firstMatch.frame.contains(answer.frame), "onboarding: the notification answer is off screen at this text size (\(answer.frame))")
                 capture(app, name: "onboarding-accessibility-text-page6-microphone-answered")
             }
-            next.tap()
+            action.tap()
             // The footer's own content (Skip/Next vs. the last page's lone
             // Start button) animates along with the page change; without
             // this, a capture taken mid-crossfade can look like a layout
@@ -1158,13 +1176,13 @@ final class OzenScreenshotUITests: XCTestCase {
                 capture(app, name: "onboarding-accessibility-text-page6-microphone-button-scrolled")
             }
 
-            if name == "page7-name" {
+            if name == "page8-name" {
                 // NameAlertForm's TextField and "Add" button sit below the
                 // fold at this text size -- scroll to actually see whether
                 // that fixed-direction HStack holds up at the widest word
                 // shapes get, rather than assuming it does.
                 app.swipeUp()
-                capture(app, name: "onboarding-accessibility-text-page7-name-form-scrolled")
+                capture(app, name: "onboarding-accessibility-text-page8-name-form-scrolled")
             }
         }
     }
@@ -1212,33 +1230,25 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(screen.waitForExistence(timeout: 10), "onboarding: the first page never appeared")
         capture(app, name: "onboarding-german-accessibility-text-page1-welcome")
 
-        // Side by side at this size on a phone, "Weiter" broke inside the
-        // word ("Weit", "er") and "Überspringen" took three lines. Next
-        // across the screen with Skip under it keeps both words whole. An
-        // iPad has room for both whole in one row, and keeps the row.
         let next = app.descendants(matching: .any)["onboardingNextButton"]
         let skip = app.descendants(matching: .any)["onboardingSkipButton"]
         XCTAssertTrue(skip.exists && next.exists, "onboarding: no Skip or Next on page 1")
         let window = app.windows.firstMatch.frame
-        let sideBySide = skip.frame.minY < next.frame.maxY && next.frame.minY < skip.frame.maxY
-        if window.width < 600 {
-            XCTAssertGreaterThanOrEqual(skip.frame.minY, next.frame.maxY, "onboarding: Skip beside Next breaks their German words at this size (Skip \(skip.frame), Next \(next.frame))")
-        } else if sideBySide {
-            XCTAssertLessThanOrEqual(skip.frame.maxX, next.frame.minX, "onboarding: Skip and Next run into each other (Skip \(skip.frame), Next \(next.frame))")
-            XCTAssertTrue(window.contains(skip.frame) && window.contains(next.frame), "onboarding: Skip or Next runs off the screen (Skip \(skip.frame), Next \(next.frame))")
-        }
+        XCTAssertLessThanOrEqual(skip.frame.maxY, next.frame.minY)
+        XCTAssertTrue(window.contains(skip.frame) && window.contains(next.frame))
 
-        for (index, name) in ["page2-how-it-works", "page3-language", "page4-engine", "page5-model", "page6-microphone", "page7-name"].enumerated() {
-            XCTAssertTrue(next.waitForExistence(timeout: 10), "onboarding: no Next button on page \(index + 1)")
-            if name == "page7-name" {
+        for (index, name) in ["page2-size", "page3-language", "page4-engine", "page5-model", "page6-microphone", "page7-ready", "page8-name"].enumerated() {
+            let action = walkthroughAction(app, page: index + 2, next: next)
+            XCTAssertTrue(action.waitForExistence(timeout: 10), "onboarding: no action on page \(index + 1)")
+            if name == "page7-ready" {
                 answerPermissionQuestions(app, next: next)
             }
-            next.tap()
+            action.tap()
             Thread.sleep(forTimeInterval: 0.5)
             capture(app, name: "onboarding-german-accessibility-text-\(name)")
         }
         app.swipeUp()
-        capture(app, name: "onboarding-german-accessibility-text-page7-name-form-scrolled")
+        capture(app, name: "onboarding-german-accessibility-text-page8-name-form-scrolled")
     }
 
     /// This simulator's own language is English and the fixture sets Ozen
@@ -1414,11 +1424,12 @@ final class OzenScreenshotUITests: XCTestCase {
         capture(walkthrough, name: "english-walkthrough-page1")
         let next = walkthrough.descendants(matching: .any)["onboardingNextButton"]
         for page in 2...8 {
-            XCTAssertTrue(next.waitForExistence(timeout: 10), "english: no Next button on page \(page - 1)")
+            let action = walkthroughAction(walkthrough, page: page, next: next)
+            XCTAssertTrue(action.waitForExistence(timeout: 10), "english: no action on page \(page - 1)")
             if page == 7 {
                 answerPermissionQuestions(walkthrough, next: next)
             }
-            next.tap()
+            action.tap()
             Thread.sleep(forTimeInterval: 0.5)
             capture(walkthrough, name: "english-walkthrough-page\(page)")
         }
@@ -1452,11 +1463,12 @@ final class OzenScreenshotUITests: XCTestCase {
         capture(walkthrough, name: "hebrew-walkthrough-page1")
         let next = walkthrough.descendants(matching: .any)["onboardingNextButton"]
         for page in 2...8 {
-            XCTAssertTrue(next.waitForExistence(timeout: 10), "hebrew default: no Next button on page \(page - 1)")
+            let action = walkthroughAction(walkthrough, page: page, next: next)
+            XCTAssertTrue(action.waitForExistence(timeout: 10), "hebrew default: no action on page \(page - 1)")
             if page == 7 {
                 answerPermissionQuestions(walkthrough, next: next)
             }
-            next.tap()
+            action.tap()
             Thread.sleep(forTimeInterval: 0.5)
             capture(walkthrough, name: "hebrew-walkthrough-page\(page)")
         }

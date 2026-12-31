@@ -21,7 +21,8 @@ final class RightToLeftUITests: XCTestCase {
     }
 
     private func pageValue(_ app: XCUIApplication) -> String {
-        (app.pageIndicators.firstMatch.value as? String) ?? ""
+        let progress = app.descendants(matching: .any)["onboardingProgress"]
+        return progress.exists ? progress.label : app.buttons["onboardingNextButton"].label
     }
 
     private func openSettings(_ app: XCUIApplication, _ name: String) {
@@ -43,15 +44,19 @@ final class RightToLeftUITests: XCTestCase {
         let skip = app.descendants(matching: .any)["onboardingSkipButton"]
         let next = app.descendants(matching: .any)["onboardingNextButton"]
         XCTAssertTrue(skip.exists && next.exists, "onboarding: no Skip or Next")
-        XCTAssertGreaterThan(skip.frame.midX, next.frame.midX, "onboarding: Skip sits left of Next in Hebrew (Skip \(skip.frame), Next \(next.frame))")
+        XCTAssertLessThan(skip.frame.midX, next.frame.midX, "onboarding: Skip should be on the trailing side in Hebrew (Skip \(skip.frame), Next \(next.frame))")
 
         let first = pageValue(app)
-        XCTAssertFalse(first.isEmpty, "onboarding: the page dots say nothing")
+        XCTAssertFalse(first.isEmpty, "onboarding: the current page has no label")
         app.windows.firstMatch.swipeLeft()
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(pageValue(app), first, "onboarding: a swipe to the left went on to the next page in Hebrew")
         app.windows.firstMatch.swipeRight()
         Thread.sleep(forTimeInterval: 1)
+        let back = app.buttons["onboardingBack"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(back.frame.midX, skip.frame.midX)
+        XCTAssertFalse(app.descendants(matching: .any)["onboardingProgress"].label.isEmpty)
         XCTAssertNotEqual(pageValue(app), first, "onboarding: a swipe to the right did not go on to the next page in Hebrew")
     }
 

@@ -45,31 +45,37 @@ Connect to Wi-Fi before you start. Swipe between pages or tap **Next**
 language choice first if your menus and spoken language differ. On iPhone,
 answer the permission questions on the microphone page before skipping.
 
-On iPhone and iPad, the number of pages depends on how you get captions.
-There are eight when you use a downloaded speech model and seven when
-you choose another method. In the shorter walkthrough, page 5 is left out.
+On iPhone and iPad, there are six main pages. Two more screens let you
+pick a speech model and set up name alerts. Counting these optional
+screens, there are eight when you use a downloaded speech model and
+seven when you choose another method. In that case page 5 is left out.
 
-1. **Ozen** introduces live captions.
-2. **How it works** explains speaker names, alerts and replies.
+1. **Ozen** shows a sample conversation. Tap **How it works** for tips
+   about speaker names, alerts and replies. Tap **Start** to continue.
+2. **Text size** shows a sample caption as you move the slider.
 3. **Which language do people around you speak?** Select the language of
    the conversation. Hebrew is selected initially. To change it later,
    open **Settings → Spoken language**.
 4. **One-time setup** lets you choose how to write captions.
    If someone already paired a [home computer](home-computer.md), you can
    leave it selected.
-5. **Choose the speech model** lets you check the suggested download
-   and [choose a model](#the-speech-model) that fits your phone.
+5. **Choose the speech model** opens from the previous page. You can
+   check the suggested download and [choose a model](#the-speech-model)
+   that fits your phone. Tap **Done** to return to setup.
 6. **The microphone** asks for permission to listen and explains
    notifications.
-7. **When you’re called** lets you [add your name](#your-name) for alerts.
-8. **Ready**. Tap **Start** (hatchala). Once Ozen is listening, ask
-   someone nearby to say a short sentence. If words are missing, try
-   moving the microphone closer.
+7. **Ready** shows your choices. Tap **Start** (hatchala) to finish or
+   open the name alert screen first. Once Ozen is listening, ask someone
+   nearby to say a short sentence. If words are missing, try moving the
+   microphone closer.
+8. **When you’re called** opens from the summary. You can
+   [add your name](#your-name) for alerts, then tap **Done** to return.
 
-On Android, the seven pages follow the same order except that **The
-speech model** comes directly after the language choice. There is no
-**One-time setup** page. The microphone page has separate **Approve the
-microphone** and **Approve notifications** buttons when permission is needed.
+On Android, the seven pages begin with **Ozen** and **How it works**.
+**The speech model** comes directly after the language choice. There is
+no **One-time setup** page. The microphone page has separate **Approve
+the microphone** and **Approve notifications** buttons when permission
+is needed. Name alerts come before the summary.
 
 To repeat these steps, choose **Show the initial walkthrough again**
 (lehatzig shuv et ha-hesber ha-rishoni) near the bottom of Settings.
@@ -148,7 +154,7 @@ le-zihuy dibur) on the caption screen to open iOS Settings.
 
 ### Your name
 
-The page called "When you're called" has a box, **Your name** (ha-shem
+The screen called "When you're called" has a box, **Your name** (ha-shem
 shelachem), and a button, **Add** (hosafa). Type the name as people say it,
 in the letters the captions use. When the captions are in Hebrew, use Hebrew
 letters. Tap **Add**. Ozen can mark the line and vibrate when it hears
