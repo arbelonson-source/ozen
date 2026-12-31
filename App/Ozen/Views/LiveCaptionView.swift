@@ -2437,7 +2437,8 @@ struct LiveCaptionView: View {
         guard !viewModel.calls.showsSimpleScreen else { return }
         outsideRequest = UUID()
         KeptTyping.shared.closingForCall()
-        KeptTyping.shared.left(bigText, in: Self.bigLettersForm)
+        // What stood on a pad that was closed by hand stays private.
+        if bigTextIsUp { KeptTyping.shared.left(bigText, in: Self.bigLettersForm) }
         close(CaptionCover.closingForCall(openCovers, recordingKeepsItsScreen: RecordingOnScreen.shared.keepsItsScreen))
     }
 

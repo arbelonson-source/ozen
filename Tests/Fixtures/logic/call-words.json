@@ -1,0 +1,131 @@
+{
+  "about": "The words on the simple call screen flow like captions on TV. `sizes`: one size for the whole call, the largest that leaves enough whole lines; a line is 1.3 times the size here. `shown`: how many whole lines have room, counted from the newest up; `paragraphs` are their numbers of lines, the oldest first. `rows`: what the engine gives, with the times its first and latest words came, and the paragraphs it becomes. Every row is looked at once when it comes, and what was decided then stays.",
+  "wholeLines": 7,
+  "wholeLinesSideways": 3,
+  "smallest": 30,
+  "paragraphGap": 0.5,
+  "pauseSeconds": 1.5,
+  "spokenWordsPerSecond": 2.5,
+  "returnsAfterSeconds": 5,
+  "sizes": [
+    {"largest": 57, "room": 540, "sideways": false, "size": 57.0},
+    {"largest": 57, "room": 420, "sideways": false, "size": 46.0},
+    {"largest": 64, "room": 540, "sideways": false, "size": 59.0},
+    {"largest": 53, "room": 280, "sideways": false, "size": 30.0},
+    {"largest": 53, "room": 200, "sideways": false, "size": 30.0},
+    {"largest": 57, "room": 290, "sideways": true, "size": 57.0},
+    {"largest": 57, "room": 200, "sideways": true, "size": 51.0},
+    {"largest": 96, "room": 900, "sideways": false, "size": 96.0},
+    {"largest": 24, "room": 100, "sideways": false, "size": 24.0}
+  ],
+  "shown": [
+    {
+      "name": "one paragraph fills the room",
+      "room": 420,
+      "lineHeight": 60,
+      "paragraphs": [20],
+      "shown": 7
+    },
+    {
+      "name": "never a part of a line",
+      "room": 419,
+      "lineHeight": 60,
+      "paragraphs": [20],
+      "shown": 6
+    },
+    {
+      "name": "the space between paragraphs takes its room",
+      "room": 420,
+      "lineHeight": 60,
+      "paragraphs": [5, 3],
+      "shown": 6
+    },
+    {
+      "name": "three short ones",
+      "room": 420,
+      "lineHeight": 60,
+      "paragraphs": [1, 1, 1],
+      "shown": 3
+    },
+    {
+      "name": "less than there is room for",
+      "room": 420,
+      "lineHeight": 60,
+      "paragraphs": [2],
+      "shown": 2
+    },
+    {
+      "name": "nothing said yet",
+      "room": 420,
+      "lineHeight": 60,
+      "paragraphs": [],
+      "shown": 0
+    }
+  ],
+  "rows": [
+    {
+      "name": "the engine cuts a long speech into rows: one paragraph",
+      "rows": [
+        ["a", "follow the signs and", 10, 14],
+        ["b", "listen well", 14.6, 16],
+        ["c", "to the warnings.", 16.2, 17]
+      ],
+      "paragraphs": ["follow the signs and listen well to the warnings."]
+    },
+    {
+      "name": "after a pause a new one begins",
+      "rows": [
+        ["a", "Hello, this is Ruth.", 10, 12],
+        ["b", "Can you hear me?", 16, 17]
+      ],
+      "paragraphs": ["Hello, this is Ruth.", "Can you hear me?"]
+    },
+    {
+      "name": "a breath is no pause",
+      "rows": [
+        ["a", "Hello, this is Ruth.", 10, 12],
+        ["b", "Can you hear me?", 14, 15]
+      ],
+      "paragraphs": ["Hello, this is Ruth. Can you hear me?"]
+    },
+    {
+      "name": "an engine that gives whole sentences: the time it took to say one is no silence",
+      "rows": [
+        ["a", "one two three four five", 10, 10],
+        ["b", "one two three four five six seven eight nine ten", 15, 15],
+        ["c", "yes", 20, 20]
+      ],
+      "paragraphs": ["one two three four five one two three four five six seven eight nine ten", "yes"]
+    },
+    {
+      "name": "nothing in a row is no paragraph",
+      "rows": [
+        ["a", "Yes.", 10, 11],
+        ["b", "  ", 12, 12],
+        ["c", "Good.", 12, 13]
+      ],
+      "paragraphs": ["Yes. Good."]
+    },
+    {
+      "name": "Chinese goes on without a space, and with one next to other letters",
+      "rows": [
+        ["a", "今天下午。", 10, 12],
+        ["b", "三点来", 12.5, 13],
+        ["c", "OK", 13.2, 14]
+      ],
+      "paragraphs": ["今天下午。三点来 OK"]
+    },
+    {
+      "name": "what was decided stays when the times are corrected",
+      "rows": [
+        ["a", "Hello, this is Ruth.", 10, 12],
+        ["b", "Can you", 16, 16.5]
+      ],
+      "then": [
+        ["a", "Hello, this is Ruth.", 10, 15.8],
+        ["b", "Can you hear me?", 16, 17]
+      ],
+      "paragraphs": ["Hello, this is Ruth.", "Can you hear me?"]
+    }
+  ]
+}

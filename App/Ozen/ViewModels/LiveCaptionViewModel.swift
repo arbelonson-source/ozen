@@ -591,6 +591,7 @@ public final class LiveCaptionViewModel {
                 return pipeline.nobodySpoke(for: CallsModel.silentAfter, since: $0)
                     && Date().timeIntervalSince1970 - lastWord >= CallsModel.silentAfter
             },
+            callerHears: { owner.viewModel?.callHearsMicrophone ?? true },
             note: { owner.viewModel?.note($0) }
         ))
         owner.viewModel = self
@@ -3922,6 +3923,9 @@ public final class LiveCaptionViewModel {
     /// go on, but an alarm in the room would not be noticed.
     public var callRoomIsUnheard: Bool { calls.isConnected && callCaptions?.roomIsSilent == true }
 
+    /// Not at once: a microphone that is only starting is no fault.
+    public var callerCannotHear: Bool { calls.isConnected && !callHearsMicrophone && (calls.callerUnheard || callRoomIsUnheard) }
+
     /// What the caller said in this call, for the simple screen: nothing the
     /// room said before it, and nobody marked not to be captioned.
     public var callLines: [TranscriptSegment] {
@@ -4028,6 +4032,7 @@ public final class LiveCaptionViewModel {
         if held != settings { takeUp(held) }
         refreshSavingTrouble()
         callsChanged()
+        calls.settingsWereRead()
     }
 
     /// What fits a notice, for a phone that stayed locked. Nil when the

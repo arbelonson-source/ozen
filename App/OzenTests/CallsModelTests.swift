@@ -46,6 +46,7 @@ struct CallsModelTests {
         var quietHour = false
         var silent = false
         var silentSince: [TimeInterval] = []
+        var callerHears = true
         var screenReader = false
         var posted: [AlertNotificationContent] = []
         var withdrawn: [String] = []
@@ -67,6 +68,7 @@ struct CallsModelTests {
                     self.silentSince.append($0)
                     return self.silent
                 },
+                callerHears: { [unowned self] in self.callerHears },
                 now: { [unowned self] in self.now },
                 sleep: { try await clock.sleep($0) },
                 note: { [unowned self] in self.notes.append($0) }
@@ -466,6 +468,56 @@ struct CallsModelTests {
         world.model.decline()
         #expect(world.notes == ["call began", "call ended after 65 s"])
     }
+
+    @Test("a microphone that doesn't reach the caller is said after two seconds, not while it starts, and is gone at once when it does")
+    func callerUnheard() async {
+        let world = World()
+        world.callerHears = false
+        world.talk(for: 0)
+        func check(_ expected: Bool) async -> Bool {
+            await eventually {
+                world.clock.pass(CallsModel.silenceCheckSeconds)
+                return world.model.callerUnheard == expected
+            }
+        }
+        #expect(await eventually { !world.clock.asked.isEmpty }, "it has looked once")
+        world.now += 1.5
+        try? await Task.sleep(for: .milliseconds(50))
+        world.clock.pass(CallsModel.silenceCheckSeconds)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(!world.model.callerUnheard)
+        world.now += 1
+        #expect(await check(true))
+        world.callerHears = true
+        #expect(await check(false))
+        world.callerHears = false
+        for _ in 0..<3 {
+            world.clock.pass(CallsModel.silenceCheckSeconds)
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!world.model.callerUnheard, "it may only be starting again")
+        world.now += 5
+        #expect(await check(true))
+        world.line.end(.callerLeft)
+        #expect(!world.model.callerUnheard)
+    }
+
+    @Test("a call answered before the first unlock takes up the person's screen once the settings can be read; the switch alone changes only the next call")
+    func afterTheFirstUnlock() {
+        let world = World()
+        world.settings = CallSettings()
+        world.talk()
+        #expect(!world.model.showsSimpleScreen)
+        world.settings = CallSettings(takesCalls: true, usesSimpleScreen: true)
+        #expect(!world.model.showsSimpleScreen)
+        world.model.settingsWereRead()
+        #expect(world.model.showsSimpleScreen)
+        world.line.end(.callerLeft)
+        #expect(world.model.showsSimpleScreen, "and it says there that the call is over")
+        world.model.closeEnded()
+        world.model.settingsWereRead()
+        #expect(!world.model.showsSimpleScreen)
+    }
 }
 
 @Suite("Words and sizes on the call screens")
@@ -510,19 +562,20 @@ struct CallScreenWordsTests {
         #expect(moment(failure: failed, ended: ended).line == ended.ending.title)
     }
 
-    @Test("a phone that can't hear the room says so in every moment of a call, before a caller's silence and next to missing words, and not outside a call")
-    func roomUnheard() {
-        func details(_ moment: SimpleCallScreen.Moment, silent: Bool = true, room: Bool = true) -> [String] {
-            SimpleCallScreen.details(moment, nobodySpeaks: silent, roomUnheard: room)
+    @Test("a caller who can't hear is said in every moment of a call, before the last minute and a silence and next to missing words, and not outside a call")
+    func callerUnheardLine() {
+        func details(_ moment: SimpleCallScreen.Moment, silent: Bool = true, unheard: Bool = true, soon: Bool = true) -> [String] {
+            SimpleCallScreen.details(moment, nobodySpeaks: silent, callerUnheard: unheard, endsSoon: soon)
         }
         Localization.$override.withValue(.english) {
-            let room = "Ozen can’t hear the room right now."
-            #expect(details(.reading) == [room])
-            #expect(details(.waitingForWords) == [room])
-            #expect(details(.gettingReady) == [room])
-            #expect(details(.noWords(why: "why")) == ["why", room])
-            #expect(details(.reading, room: false) == ["Nobody is speaking right now."])
-            #expect(details(.reading, silent: false, room: false).isEmpty)
+            let unheard = "The caller can’t hear you right now."
+            #expect(details(.reading) == [unheard])
+            #expect(details(.waitingForWords) == [unheard])
+            #expect(details(.gettingReady) == [unheard])
+            #expect(details(.noWords(why: "why")) == ["why", unheard])
+            #expect(details(.reading, unheard: false) == ["The call ends in a minute, after four hours."])
+            #expect(details(.reading, unheard: false, soon: false) == ["Nobody is speaking right now."])
+            #expect(details(.reading, silent: false, unheard: false, soon: false).isEmpty)
             #expect(details(.connecting).isEmpty)
             #expect(details(.ended(title: "Call ended", detail: "why")) == ["why"])
         }
@@ -533,7 +586,7 @@ struct CallScreenWordsTests {
         let engines: [EngineUnavailability.Kind?] = [nil, .noInternet, .homeServerUnreachable]
         for language in UILanguage.allCases {
             Localization.$override.withValue(language) {
-                var said = [CallText.connecting, CallText.wordsOnTheirWay, CallText.wordsWillAppear, CallText.noWords, CallText.nobodySpeaks, CallText.roomUnheard, CallText.connectionLost, CallText.hangUp, CallText.noWordsMicrophone]
+                var said = [CallText.connecting, CallText.wordsOnTheirWay, CallText.wordsWillAppear, CallText.noWords, CallText.nobodySpeaks, CallText.callerUnheard, CallText.endsSoon, CallText.connectionLost, CallText.hangUp, CallText.noWordsMicrophone]
                 said += engines.map { SimpleCallScreen.Moment.why(PipelineFailure(kind: .engineUnavailable, detail: "", engineUnavailability: $0.map { EngineUnavailability(kind: $0, detail: "") })) }
                 for ending in CallEnding.allCases where ending != .missed {
                     let ended = CallsModel.Ended(call: IncomingCall(id: "a"), ending: ending, at: 0, seconds: 3, wasAnswered: true)
