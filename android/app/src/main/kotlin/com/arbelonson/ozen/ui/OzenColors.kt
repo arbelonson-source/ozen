@@ -20,6 +20,15 @@ object OzenColors {
         else -> Light
     }
 
+    /**
+     * To hang up or decline: the red with white letters of every telephone, the
+     * same in light and dark. The scheme's own error colour is pale pink in the
+     * dark, and nobody looks for that to end a call.
+     */
+    fun hangUp(highContrast: Boolean): Color = if (highContrast) Color(0xFFB00000) else Color(0xFFC80000)
+
+    val onHangUp: Color = Color(0xFFFFFFFF)
+
     /** Green for "listening / ready" dots in StatusPill. Passes 3:1 on every surface. */
     fun statusGood(dark: Boolean): Color = if (dark) Color(0xFF6DD58C) else Color(0xFF1B7F3C)
 

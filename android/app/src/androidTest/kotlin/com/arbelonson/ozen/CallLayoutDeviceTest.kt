@@ -14,6 +14,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -24,6 +26,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -53,6 +56,7 @@ import com.arbelonson.ozen.core.IncomingCall
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.PipelineFailure
 import com.arbelonson.ozen.core.UILanguage
+import com.arbelonson.ozen.ui.OzenColors
 import com.arbelonson.ozen.ui.OzenTheme
 import java.io.File
 import java.util.UUID
@@ -253,6 +257,42 @@ class CallLayoutDeviceTest {
         assertTrue(compose.onAllNodesWithTag(NOBODY_SPEAKS).fetchSemanticsNodes().isEmpty())
     }
 
+    @Test
+    fun hangingUpAndDecliningAreTheRedOfEveryTelephoneInLightAndDark() {
+        fun assertRed(tag: String, where: String) {
+            val pixels = compose.onNodeWithTag(tag).captureToImage().toPixelMap()
+            // Between the rounded edge and the picture of the receiver.
+            assertEquals(where, OzenColors.hangUp(false), pixels[pixels.width / 7, pixels.height / 2])
+            val drawn = buildSet { for (x in 0 until pixels.width step 2) for (y in 0 until pixels.height step 2) add(pixels[x, y]) }
+            assertTrue("$where: no white on it", Color.White in drawn)
+        }
+        for (dark in listOf(true, false)) {
+            val where = if (dark) "in the dark" else "in the light"
+            shown(UILanguage.English, dark, 1f, "red-ringing", card = true) { RingingCard(dana, onAnswer = {}, onDecline = {}) }
+            assertRed(DECLINE_CALL, "the card $where")
+            for (low in listOf(false, true)) {
+                shown(UILanguage.English, dark, 1f, "red-bar") { CallBar(dana, 0.0, muted = false, microphoneOn = true, callerUnheard = false, roomIsSilent = false, nobodySpeaks = false, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}, low = low, now = { 151.0 }) }
+                assertRed(HANG_UP, "the bar $where, low $low")
+            }
+            for (screen in listOf(CallScreen.Ringing(dana), CallScreen.Talking(dana, 0.0))) {
+                shown(UILanguage.English, dark, 1f, "red-simple", whole = true) { look ->
+                    SimpleCallScreen(screen, emptyList(), captionsRun = true, failure = null, callerUnheard = false, nobodySpeaks = false, endsSoon = false, look = look, chosenSize = 30.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
+                }
+                assertRed(if (screen is CallScreen.Ringing) DECLINE_CALL else HANG_UP, "the simple screen $where")
+            }
+        }
+    }
+
+    @Test
+    fun theSimpleScreenSaysWhoTheCallIsWithAndBeforeItThatTheNameWasTyped() {
+        for ((screen, title) in listOf(CallScreen.Ringing(dana) to CallTexts::who, CallScreen.Connecting(dana) to CallTexts::title, CallScreen.Talking(dana, 0.0) to CallTexts::title)) {
+            shown(UILanguage.Hebrew, dark = true, 1f, "simple-title", whole = true) { look ->
+                SimpleCallScreen(screen, emptyList(), captionsRun = true, failure = null, callerUnheard = false, nobodySpeaks = false, endsSoon = false, look = look, chosenSize = 30.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
+            }
+            compose.onNodeWithText(title(dana), substring = true).assertIsDisplayed()
+        }
+    }
+
     private val heard = mutableStateOf(emptyList<CaptionLine>())
     private val call = mutableStateOf<CallScreen>(CallScreen.None)
     private var putAway = 0
@@ -303,8 +343,10 @@ class CallLayoutDeviceTest {
             assertEquals("${part.size.height} px is not whole lines of $line", Math.round(lines).toFloat(), lines, 0.05f)
         }
         val above = parts.minOf { it.boundsInRoot.top } - room.top
-        assertTrue("$above px stand empty over the words", above < line * (1 + CallWords.PARAGRAPH_GAP) || parts.sumOf { it.size.height } < room.height - 2 * line)
-        return Shown(parts.flatMap { it.config[SemanticsProperties.Text].single().text.split(" ").map { word -> word.trim { it in "\u200E\u200F\u2068\u2069" } }.filter(String::isNotBlank) }, parts.sumOf { Math.round(it.size.height / line) })
+        val words = parts.flatMap { it.config[SemanticsProperties.Text].single().text.split(" ", "\u00A0").map { word -> word.trim { it in "\u200E\u200F\u2068\u2069" } }.filter(String::isNotBlank) }
+        val said = heard.value.sumOf { it.spoken.split(" ").size }
+        assertTrue("$above px stand empty over the words, with more above", words.size >= said || above < line * (1 + CallWords.PARAGRAPH_GAP))
+        return Shown(words, parts.sumOf { Math.round(it.size.height / line) })
     }
 
     private val numbered = List(90) { "word$it" }

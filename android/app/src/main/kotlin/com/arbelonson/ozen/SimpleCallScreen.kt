@@ -59,12 +59,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ScrollAxisRange
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -89,9 +89,12 @@ import androidx.compose.ui.unit.sp
 import com.arbelonson.ozen.core.CallText
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.PipelineFailure
+import com.arbelonson.ozen.ui.LocalOzenHighContrast
+import com.arbelonson.ozen.ui.OzenColors
 import com.arbelonson.ozen.ui.OzenSpacing
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -152,7 +155,8 @@ internal fun SimpleCallScreen(
     val who = @Composable {
         Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
             if (screen is CallScreen.Ringing) WholeWordsText(CallText.ringing, label.copy(fontWeight = FontWeight.Medium), look.pendingText, textAlign = TextAlign.Center)
-            WholeWordsText(CallTexts.who(call), label, look.pendingText, textAlign = TextAlign.Center)
+            // Before answering it matters that the name is only what somebody typed. After that the quotation marks say it.
+            WholeWordsText(if (screen is CallScreen.Ringing) CallTexts.who(call) else CallTexts.title(call), label, look.pendingText, textAlign = TextAlign.Center)
         }
     }
     val over = screen is CallScreen.Over
@@ -185,7 +189,7 @@ internal fun SimpleCallScreen(
             when (screen) {
                 is CallScreen.Ringing -> {
                     BigButton(CallText.answer, Icons.Rounded.Call, colors.primary, colors.onPrimary, label, Modifier.testTag(ANSWER_CALL)) { onAnswer(call.id) }
-                    BigButton(CallText.decline, Icons.Rounded.CallEnd, colors.error, colors.onError, label, Modifier.testTag(DECLINE_CALL)) { onDecline(call.id) }
+                    BigButton(CallText.decline, Icons.Rounded.CallEnd, OzenColors.hangUp(LocalOzenHighContrast.current), OzenColors.onHangUp, label, Modifier.testTag(DECLINE_CALL)) { onDecline(call.id) }
                 }
                 is CallScreen.Connecting, is CallScreen.Talking, is CallScreen.Over -> HangUp(label, over) { onHangUp(call.id) }
                 CallScreen.None -> Unit
@@ -367,11 +371,12 @@ private fun FlowingWords(paragraphs: List<CallParagraphs.Paragraph>, language: S
         val lines = broken.of(paragraphs, language, Triple(width, style, LocalDensity.current)) { measurer.measure(it, style, softWrap = false, skipCache = true).size.width <= width }
         // Every line is as high as the next, whatever its letters: a Hebrew one
         // comes from another font, and Android makes room for that font's height.
-        val step = with(LocalDensity.current) { style.fontSize.toPx() } * style.lineHeight.value
+        // In whole pixels, or the last line would lose one.
+        val step = floor(with(LocalDensity.current) { style.fontSize.toPx() } * style.lineHeight.value)
         val rows = buildList {
             var top = 0f
             paragraphs.forEachIndexed { at, paragraph ->
-                if (at > 0) top += step * CallWords.PARAGRAPH_GAP.toFloat()
+                if (at > 0) top += floor(step * CallWords.PARAGRAPH_GAP.toFloat())
                 for (line in lines[at]) {
                     add(WordsRow(paragraph, line, top, top + step))
                     top += step
@@ -468,11 +473,13 @@ private fun FlowingWords(paragraphs: List<CallParagraphs.Paragraph>, language: S
 @Composable
 private fun HangUp(style: TextStyle, gone: Boolean, onHangUp: () -> Unit) {
     val start = remember { FirstTouches() }
-    val colors = MaterialTheme.colorScheme
-    val shown = if (gone) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier
+    val shown = Modifier.layout { button, room ->
+        val measured = button.measure(room)
+        layout(measured.width, measured.height) { if (!gone) measured.place(0, 0) }
+    }
     Box(shown.fillMaxWidth().padding(horizontal = 32.dp).padding(bottom = 32.dp), contentAlignment = Alignment.Center) {
         BigButton(
-            CallText.hangUp, Icons.Rounded.CallEnd, colors.error, colors.onError, style,
+            CallText.hangUp, Icons.Rounded.CallEnd, OzenColors.hangUp(LocalOzenHighContrast.current), OzenColors.onHangUp, style,
             Modifier.widthIn(max = 420.dp).heightIn(min = 104.dp).testTag(HANG_UP),
         ) { if (!gone && start.counts()) onHangUp() }
     }

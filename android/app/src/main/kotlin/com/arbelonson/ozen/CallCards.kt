@@ -80,6 +80,7 @@ import com.arbelonson.ozen.core.CallText
 import com.arbelonson.ozen.core.IncomingCall
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.IconBadge
+import com.arbelonson.ozen.ui.LocalOzenHighContrast
 import com.arbelonson.ozen.ui.OzenColors
 import com.arbelonson.ozen.ui.OzenSpacing
 
@@ -113,7 +114,7 @@ internal fun RingingCard(call: IncomingCall, onAnswer: () -> Unit, onDecline: ()
             actions = {
                 EvenButtons(Modifier.widthIn(max = 480.dp)) {
                     CallButton(CallText.answer, Icons.Rounded.Call, colors.primary, colors.onPrimary, Modifier.testTag(ANSWER_CALL), onAnswer)
-                    CallButton(CallText.decline, Icons.Rounded.CallEnd, colors.error, colors.onError, Modifier.testTag(DECLINE_CALL), onDecline)
+                    CallButton(CallText.decline, Icons.Rounded.CallEnd, OzenColors.hangUp(LocalOzenHighContrast.current), OzenColors.onHangUp, Modifier.testTag(DECLINE_CALL), onDecline)
                 }
             },
         )
@@ -234,7 +235,7 @@ internal fun CallBar(
                         FilledIconButton(
                             onHangUp,
                             Modifier.size(width = 64.dp, height = OzenSpacing.MinTouch).testTag(HANG_UP).semantics { contentDescription = CallText.hangUp },
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.error, contentColor = colors.onError),
+                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = OzenColors.hangUp(LocalOzenHighContrast.current), contentColor = OzenColors.onHangUp),
                         ) { Icon(Icons.Rounded.CallEnd, contentDescription = null) }
                     }
                 },
@@ -265,7 +266,7 @@ private fun LowCallBar(call: IncomingCall, since: Double?, note: String?, warns:
             FilledIconButton(
                 onHangUp,
                 Modifier.size(width = 64.dp, height = OzenSpacing.MinTouch).testTag(HANG_UP).semantics { contentDescription = CallText.hangUp },
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.error, contentColor = colors.onError),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = OzenColors.hangUp(LocalOzenHighContrast.current), contentColor = OzenColors.onHangUp),
             ) { Icon(Icons.Rounded.CallEnd, contentDescription = null) }
         }
     }

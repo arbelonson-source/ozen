@@ -76,6 +76,14 @@ class OzenColorsTest {
     }
 
     @Test
+    fun whiteOnTheRedThatEndsACallPassesAAAndInHighContrastSevenToOne() {
+        for ((highContrast, least) in listOf(false to 4.5, true to 7.0)) {
+            val ratio = contrast(OzenColors.onHangUp, OzenColors.hangUp(highContrast))
+            assertTrue(ratio >= least, "high contrast $highContrast is only %.2f:1".format(ratio))
+        }
+    }
+
+    @Test
     fun warningNoticeTextPassesAAInLightAndDark() {
         for (dark in listOf(false, true)) {
             val ratio = contrast(OzenColors.onWarningContainer(dark), OzenColors.warningContainer(dark))
