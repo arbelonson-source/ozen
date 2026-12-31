@@ -37,6 +37,7 @@ struct TypeToSpeakView: View {
     @FocusState private var focus: ReplyField?
     @State private var focusOnAppearance: ReplyField? = .draft
     @State private var keyboardVisible = false
+    @State private var sendKeyPresses = 0
     /// Sideways with the keyboard up and a call above: the field and the
     /// button that sends keep the little height there is.
     private var isTight: Bool { keyboardVisible && focus == .draft && verticalSizeClass == .compact && viewModel.calls.takesRoom }
@@ -259,7 +260,7 @@ struct TypeToSpeakView: View {
         .buttonStyle(.borderedProminent)
         .buttonBorderShape(.roundedRectangle(radius: Self.actionRadius))
         // Pressed, it puts the keyboard away, and there is room to say why.
-        .disabled(!canPlay && !viewModel.draftIsForEndedCall)
+        .disabled(!viewModel.draftCanGo && !viewModel.draftIsForEndedCall)
         .accessibilityIdentifier("tightSend")
         .accessibilityShowsLargeContentViewer()
         Button { focus = nil } label: {
@@ -271,10 +272,6 @@ struct TypeToSpeakView: View {
         .buttonBorderShape(.roundedRectangle(radius: Self.actionRadius))
         .accessibilityIdentifier("hideReplyKeyboard")
         .accessibilityShowsLargeContentViewer()
-    }
-
-    private var canPlay: Bool {
-        !viewModel.calls.repliesWait && !viewModel.draftIsForEndedCall && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (sendsToCaller ? !isTooLong : viewModel.canSay(text))
     }
 
     @ViewBuilder
@@ -332,13 +329,22 @@ struct TypeToSpeakView: View {
         let lines = isTight && dynamicTypeSize >= .accessibility4 ? 1 : shortOnSpace && keyboardVisible ? 2 : 4
         let destination = viewModel.replyDestination
         let prompt = destination != .aloud ? CallText.sayPrompt : tr("הקלידו מה להגיד…", "Type what to say…")
-        return TextField(prompt, text: $viewModel.typeToSpeakDraft, axis: .vertical)
+        // Told of every edit by itself: iOS may correct a word and press
+        // Send within one frame, and compared only as drawn that is neither.
+        let typed = Binding { viewModel.typeToSpeakDraft } set: { if viewModel.typed($0) { sendKeyPresses += 1 } }
+        return TextField(prompt, text: typed, axis: .vertical)
             .accessibilityLabel(prompt)
             .font(.title2)
             .lineLimit(1...lines)
             .focused($focus, equals: .draft)
             .submitLabel(.send)
             .onSubmit { speakTyped(to: destination) }
+            // A field that grows over several lines gets the Send key as a
+            // new line, and onSubmit never hears of it.
+            .onChange(of: sendKeyPresses) {
+                viewModel.takeBackSendKey()
+                speakTyped(to: destination)
+            }
             .textFieldStyle(.plain)
             .frame(minHeight: 44)
             .padding(.horizontal, 14)
@@ -359,16 +365,16 @@ struct TypeToSpeakView: View {
     private var replyActions: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                playbackButtons(canPlay: canPlay, stacked: false)
+                playbackButtons(canPlay: viewModel.draftCanGo, stacked: false)
                 bigTextButton(inline: true)
             }
             VStack(spacing: 8) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
-                        playbackButtons(canPlay: canPlay, stacked: false)
+                        playbackButtons(canPlay: viewModel.draftCanGo, stacked: false)
                     }
                     VStack(spacing: 8) {
-                        playbackButtons(canPlay: canPlay, stacked: true)
+                        playbackButtons(canPlay: viewModel.draftCanGo, stacked: true)
                     }
                 }
                 bigTextButton(inline: false)
@@ -502,20 +508,20 @@ struct TypeToSpeakView: View {
         .onAppear { replayShown = true }
     }
 
+    /// The button and the keyboard's Send key. Said aloud, the words are left
+    /// in the field, editable: a typo caught right after speaking otherwise
+    /// meant retyping the whole sentence. The big-letters pad never clears
+    /// itself either.
     private func speakTyped(to destination: LiveCaptionViewModel.ReplyDestination) {
-        let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !viewModel.draftIsForEndedCall else {
+        switch viewModel.giveDraft(to: destination) {
+        case .gave(let words):
+            last.gave(words, to: destination)
+            if destination != .aloud { Announcement.post(CallText.sent(words)) }
+        case .callHasEnded:
             focus = nil
-            return Announcement.post(CallText.writtenInEndedCall)
+            Announcement.post(CallText.writtenInEndedCall)
+        case .nothing: break
         }
-        guard !phrase.isEmpty, reply(phrase, to: destination) else { return }
-        // Sent is sent: the field empties for the next words, and what went
-        // out stays under it.
-        if destination != .aloud { viewModel.typeToSpeakDraft = "" }
-        // Said aloud, it is left in the field, editable, rather than cleared: a typo caught
-        // right after speaking otherwise meant retyping the whole
-        // sentence. Matches the full-screen big-text pad, which never
-        // clears itself either (see `BigTextView`).
     }
 }
 

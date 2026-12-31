@@ -121,11 +121,16 @@ jobs:
           # A 6 GB card: the fast model only.
           $env:OZEN_STUB_NAME = 'NVIDIA GeForce RTX 2060'; $env:OZEN_STUB_MIB = '6144'; $env:OZEN_STUB_CAP = '7.5'
           $small = 'C:\ozen-ci-small'
+          New-Item -ItemType Directory -Force $small | Out-Null
+          [IO.File]::WriteAllText("$small\run.cmd", '"C:\ozen-ci-small\venv\Scripts\python.exe" "C:\ozen-ci-small\ozen_server.py" --host 127.0.0.1 --log-file "C:\ozen-ci-small\server.log" >> "C:\ozen-ci-small\server.err" 2>&1')
           $r = Run 'RTX 2060, 6 GB' $small
           Expect ($r.Code -eq 0) 'small card: setup exits 0'
           Expect ($r.Out -match 'Step 4 of 8:.*\b1\.6 GB\b') 'small card: download estimate includes only the fast model'
           $run = Get-Content -Raw (Join-Path $small 'run.cmd')
           Expect ($run -notmatch 'final-model') 'small card: run.cmd has no accurate model'
+
+          Expect ($run.Contains('@options.txt')) 'updated launcher loads saved options'
+          Expect ((Get-Content -Raw "$small\options.txt").Trim() -eq '--host 127.0.0.1') 'update keeps local access only'
 
           # Computers that must be turned away before anything is installed.
           $env:OZEN_STUB_NAME = 'NVIDIA GeForce GTX 1060'; $env:OZEN_STUB_MIB = '6144'; $env:OZEN_STUB_CAP = '6.1'

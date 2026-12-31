@@ -436,43 +436,50 @@ struct CallLayoutTests {
         }
     }
 
-    @Test("with the real keyboard up, the words being typed, muting and hanging up are above it", arguments: sizes)
+    /// Measured in pictures of an iPhone 18 Pro, with the row of suggestions.
+    private static let keyboardUpright: CGFloat = 327
+    private static let keyboardSideways: CGFloat = 180
+
+    /// Somebody types: the field has the keyboard, and here it is.
+    private func bring(_ keyboard: CGFloat, on screen: DrawnScreen) async throws {
+        try #require(await screen.waitFor { $0.textViews.contains { $0.isFirstResponder } }, "nobody types: \(screen.parts)")
+        screen.keyboard(keyboard)
+    }
+
+    @Test("upright with the keyboard up, the words being typed, sending, muting and hanging up are above it", arguments: sizes)
     func aboveTheKeyboard(_ text: UIContentSizeCategory) async throws {
         let app = try await App(simple: false)
         try await app.talk(saying: Self.words)
-        let shown = NotificationCenter.default.notifications(named: UIResponder.keyboardDidShowNotification)
-            .compactMap { ($0.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue }
-        let size = UIScreen.main.bounds.size
-        let screen = try DrawnScreen(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), size: size, text: text)
+        let room = try #require(Room.all.first { $0.name == "iPhone" })
+        let free = CGRect(x: 0, y: 0, width: room.size.width, height: room.size.height - Self.keyboardUpright)
+        let screen = try draw(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), room, text)
         defer { screen.close() }
-        let found = Task { for await frame in shown where frame.height > 150 { return frame as CGRect? }; return nil }
-        let limit = Task { try? await Task.sleep(for: .seconds(20)); found.cancel() }
-        let keyboard = try #require(await found.value, "no keyboard came up")
-        limit.cancel()
-        try await Task.sleep(for: .milliseconds(500))
-        let seen: Comment = "\(text.rawValue) keyboard \(keyboard) \(screen.parts)"
-        let free = CGRect(x: 0, y: 0, width: size.width, height: keyboard.minY).insetBy(dx: -1, dy: -1)
-        #expect(free.contains(try #require(screen.part("callHangUp"), seen).frame), seen)
-        #expect(free.contains(try #require(screen.part("callMicrophone"), seen).frame), seen)
-        let field = try #require(screen.textViews.first { $0.isFirstResponder }, seen)
+        try await bring(Self.keyboardUpright, on: screen)
+        #expect(await screen.waitFor { $0.part("hideReplyKeyboard") != nil && $0.part("callHangUp") != nil }, "\(screen.parts)")
+        let field = try #require(screen.textViews.first { $0.isFirstResponder })
+        field.insertText("כן, אני מגיעה בעוד רבע שעה")
+        try await Task.sleep(for: .milliseconds(700))
+        let seen: Comment = "\(text.rawValue) \(screen.parts)"
+        let hangUp = try check(screen.part("callHangUp"), "Hang up", in: room, seen), mute = try check(screen.part("callMicrophone"), "Mute", in: room, seen)
         let caret = field.convert(field.caretRect(for: field.endOfDocument), to: nil)
-        #expect(free.intersects(caret) && caret.maxY <= free.maxY, "caret \(caret) \(seen)")
-        let bar = try #require(screen.part("callHangUp"), seen).frame
-        #expect(!bar.intersects(caret), seen)
+        #expect(free.contains(caret) && caret.minY >= hangUp.maxY, "the end of what is typed is \(caret). \(seen)")
+        // In the system's own top row, which sees to its size.
         let hide = try #require(screen.part("hideReplyKeyboard"), seen).frame
-        #expect(free.contains(hide) && hide.minY >= bar.maxY - 1, "the button that hides the keyboard is \(hide). \(seen)")
+        #expect(hide.minY >= hangUp.maxY - 1, seen)
+        let send = try check(screen.parts.first { $0.isButton && $0.label == CallText.send && $0.identifier != "tightSend" }, "Send", in: room, seen)
+        for button in [hangUp, mute, hide, send] { #expect(free.contains(button), "\(button) is behind the keyboard. \(seen)") }
+        #expect(!send.intersects(caret) && !send.intersects(hide), seen)
     }
 
     @Test("sideways with the keyboard up, what is typed in a call and the button that sends it stay above the keyboard, and everything is back when it goes", arguments: ["sideways", "small sideways"], sizes)
     func typingSideways(_ name: String, _ text: UIContentSizeCategory) async throws {
         let room = try #require(Room.all.first { $0.name == name })
-        // Measured on an iPhone turned sideways: 180 points with the row of
-        // suggestions. The simulator's own keyboard comes up upright.
-        let free = CGRect(x: 0, y: 0, width: room.size.width, height: room.size.height - 180)
+        let free = CGRect(x: 0, y: 0, width: room.size.width, height: room.size.height - Self.keyboardSideways)
         let app = try await App(simple: false)
         try await app.talk(saying: Self.words)
         let screen = try draw(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), room, text)
         defer { screen.close() }
+        try await bring(Self.keyboardSideways, on: screen)
         #expect(await screen.waitFor { $0.part("tightSend") != nil && $0.part("callHangUp") != nil }, "\(screen.parts)")
         app.model.typeToSpeakDraft = "כן, אני מגיעה בעוד רבע שעה ואביא איתי את כל מה שביקשת, גם את הלחם"
         app.model.addKeywordAlert(phrase: "תרופה")
@@ -502,9 +509,12 @@ struct CallLayoutTests {
         try await check(false)
 
         #expect(screen.press("hideReplyKeyboard"))
+        #expect(await screen.waitFor { !$0.textViews.contains { $0.isFirstResponder } }, "the field gives the keyboard back")
+        screen.keyboard(nil)
         #expect(await screen.waitFor { $0.part("sayInCallNote") != nil && $0.part("tightSend") == nil && !isSlim($0) }, "\(screen.parts)")
         #expect(app.model.typeToSpeakDraft.hasPrefix("כן, אני מגיעה"), "nothing typed is lost")
         #expect(screen.textViews.first?.becomeFirstResponder() == true)
+        try await bring(Self.keyboardSideways, on: screen)
         #expect(await screen.waitFor { $0.part("tightSend") != nil }, "\(screen.parts)")
 
         app.line.end(.callerLeft)
@@ -517,14 +527,15 @@ struct CallLayoutTests {
     func bigLettersSideways(_ name: String, _ text: UIContentSizeCategory) async throws {
         let turned = try #require(Room.all.first { $0.name == name })
         // The keyboard's place is taken away from below, as the phone does it.
-        let room = Room(name: name, size: turned.size, safe: UIEdgeInsets(top: 0, left: turned.safe.left, bottom: 180, right: turned.safe.right))
+        let room = Room(name: name, size: turned.size, safe: UIEdgeInsets(top: 0, left: turned.safe.left, bottom: Self.keyboardSideways, right: turned.safe.right))
         let app = try await App(simple: false)
         try await app.talk(saying: Self.words)
         if text != .large { app.model.display.fontSize = 64 }
         let view = BigTextView(text: .constant("כן, אני מגיעה בעוד רבע שעה"), display: app.model.display, canSpeak: true, onSpeak: { _ in }, sendsToCaller: true)
         let screen = try draw(view.alertOverlay(for: app.model), room, text)
         defer { screen.close() }
-        #expect(await screen.waitFor { $0.part("callHangUp") != nil && $0.textViews.contains { $0.isFirstResponder } && ($0.part("callHangUp")?.frame.height ?? 100) < 50 }, "\(screen.parts)")
+        try await bring(Self.keyboardSideways, on: screen)
+        #expect(await screen.waitFor { $0.part("callHangUp") != nil && ($0.part("callHangUp")?.frame.height ?? 100) < 50 }, "\(screen.parts)")
         try await Task.sleep(for: .milliseconds(500))
         let seen: Comment = "\(name) \(text.rawValue) \(screen.parts)"
         let field = try #require(screen.textViews.first, seen), words = field.convert(field.bounds, to: nil)
@@ -547,11 +558,12 @@ struct CallLayoutTests {
         let app = try await App(simple: false)
         let screen = try draw(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), room, text)
         defer { screen.close() }
-        #expect(await screen.waitFor { $0.textViews.contains { $0.isFirstResponder } && $0.part("hideReplyKeyboard") != nil }, "\(screen.parts)")
+        try await bring(Self.keyboardSideways, on: screen)
+        #expect(await screen.waitFor { $0.part("hideReplyKeyboard") != nil }, "\(screen.parts)")
         try await Task.sleep(for: .milliseconds(500))
         let field = try #require(screen.textViews.first { $0.isFirstResponder })
         let caret = field.convert(field.caretRect(for: field.endOfDocument), to: nil)
-        #expect(caret.maxY <= room.size.height - 180, "\(caret) \(name) \(text.rawValue) \(screen.parts)")
+        #expect(caret.maxY <= room.size.height - Self.keyboardSideways, "\(caret) \(name) \(text.rawValue) \(screen.parts)")
         #expect(screen.part("tightSend") == nil)
     }
 

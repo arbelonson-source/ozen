@@ -1,5 +1,7 @@
 package com.arbelonson.ozen
 
+import java.util.Locale
+import android.os.LocaleList
 import android.Manifest
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -567,6 +569,26 @@ class OnboardingDeviceTest {
         assertEquals(false, app.settings.current.value.hasCompletedOnboarding)
         compose.onNodeWithText("Skip").performClick()
         compose.waitUntil(5_000) { app.settings.current.value.hasCompletedOnboarding }
+    }
+
+    @Test
+    fun onAPhoneInNoneOfTheAppsLanguagesTheFirstSkipShowsHebrewStillSelected() {
+        val phone = LocaleList.getDefault()
+        try {
+            compose.runOnUiThread {
+                LocaleList.setDefault(LocaleList(Locale.ITALY))
+                app.settings.change { it.phoneSpeed = null }
+            }
+            compose.waitForIdle()
+            compose.onNodeWithText("Skip").performClick()
+            compose.onNodeWithText("Which language do people around you speak?").assertExists()
+            compose.onNodeWithText(UILanguage.Hebrew.spokenName).performScrollTo().assertIsSelected()
+            compose.onNodeWithText("English").performScrollTo().assertIsNotSelected()
+            assertEquals("he", app.settings.current.value.languageCode)
+            assertEquals(false, app.settings.current.value.hasCompletedOnboarding)
+        } finally {
+            compose.runOnUiThread { LocaleList.setDefault(phone) }
+        }
     }
 
     @Test

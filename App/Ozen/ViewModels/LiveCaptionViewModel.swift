@@ -3105,19 +3105,79 @@ public final class LiveCaptionViewModel {
     /// while the app runs so closing the sheet doesn't lose it.
     public var typeToSpeakDraft = "" {
         didSet {
-            guard typeToSpeakDraft != oldValue else { return }
-            draftCall = typeToSpeakDraft.allSatisfy(\.isWhitespace) ? nil : calls.currentCall?.id ?? draftCall
+            let words = typeToSpeakDraft.filter { !$0.isWhitespace }
+            guard words != oldValue.filter({ !$0.isWhitespace }) else { return }
+            beforeLastChange = (draftCall, ProcessInfo.processInfo.systemUptime)
+            draftCall = words.isEmpty ? nil : calls.currentCall?.id ?? draftCall
         }
     }
     /// The call these words were last changed in. A next one has to be
-    /// answered by hand, so a change after that is meant for it. The same on
+    /// answered by hand, so a change after that is meant for it. A space or a
+    /// new line is none: the keyboard's Send key makes one, and pressed for
+    /// the last caller it would hand the words to the next. The same on
     /// Android.
     @ObservationIgnored private var draftCall: String?
+    @ObservationIgnored private var beforeLastChange: (call: String?, at: TimeInterval) = (nil, 0)
+    @ObservationIgnored private var draftBeforeSendKey: String?
     /// Another call is on by now. Its caller must not get them, neither on
     /// the page nor said aloud into the microphone.
     public var draftIsForEndedCall: Bool {
         guard !typeToSpeakDraft.isEmpty, let call = calls.currentCall, let draftCall else { return false }
         return draftCall != call.id
+    }
+
+    public enum GivenDraft: Equatable, Sendable {
+        /// The caller has it, or it is being said aloud.
+        case gave(String)
+        /// Another call is on than the one it was typed in.
+        case callHasEnded
+        /// There is nothing to give, or no way to right now.
+        case nothing
+    }
+
+    public var draftCanGo: Bool {
+        guard !calls.repliesWait, !draftIsForEndedCall, !typeToSpeakDraft.allSatisfy(\.isWhitespace) else { return false }
+        return replyDestination == .aloud ? canSay(typeToSpeakDraft) : CallsModel.fits(typeToSpeakDraft)
+    }
+
+    /// The button under the field and the keyboard's Send key both end here,
+    /// so neither does what the other doesn't. `destination` is the one the
+    /// screen was drawn with: if a call began or ended since, nothing goes
+    /// out. Sent is sent, and the field empties for the next words.
+    public func giveDraft(to destination: ReplyDestination) -> GivenDraft {
+        guard !draftIsForEndedCall else { return .callHasEnded }
+        let words = typeToSpeakDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard destination == replyDestination, draftCanGo, reply(words, to: destination) else { return .nothing }
+        if destination != .aloud { typeToSpeakDraft = "" }
+        return .gave(words)
+    }
+
+    /// Every single edit in the field above the keyboard. True for the Send
+    /// key: `takeBackSendKey()` then removes the line it made.
+    public func typed(_ text: String) -> Bool {
+        let before = typeToSpeakDraft
+        typeToSpeakDraft = text
+        guard Self.isSendKey(from: before, to: text) else { return false }
+        draftBeforeSendKey = before
+        // iOS corrects the last word as Send is pressed. Nobody typed that,
+        // so it doesn't make the words of an ended call words for this one.
+        if ProcessInfo.processInfo.systemUptime - beforeLastChange.at < Self.correctionSeconds, let call = beforeLastChange.call { draftCall = call }
+        return true
+    }
+
+    public func takeBackSendKey() {
+        guard let before = draftBeforeSendKey else { return }
+        draftBeforeSendKey = nil
+        typeToSpeakDraft = before
+    }
+
+    /// Faster than anybody types a letter and then Send.
+    private static let correctionSeconds = 0.1
+
+    /// One new line and nothing else: in a field of several lines iOS makes
+    /// that of the Send key. A pasted text has more in it.
+    public static func isSendKey(from before: String, to after: String) -> Bool {
+        after.indices.contains { after[$0] == "\n" && after[..<$0] + after[after.index(after: $0)...] == before[...] }
     }
 
     public var quickPhrases: [String] {

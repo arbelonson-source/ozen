@@ -72,7 +72,9 @@ import logging.handlers
 import math
 import os
 import re
+import shlex
 import signal
+import sys
 import threading
 import time
 import traceback
@@ -1587,7 +1589,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
             log.info("session from %s ended: %s", peer, session.summary())
 
 
-async def main():
+def parse_args(argv):
     p = argparse.ArgumentParser()
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--port", type=int, default=8765)
@@ -1620,7 +1622,22 @@ async def main():
     p.add_argument("--log-file", default="",
                    help="write the log to this file, rolled over at 5 MB with 2 older files kept; "
                         "empty logs to the console (the systemd service's journal)")
-    args = p.parse_args()
+    if "@options.txt" in argv:
+        i = argv.index("@options.txt")
+        try:
+            with open("options.txt", encoding="utf-8-sig") as options:
+                lexer = shlex.shlex(options, posix=True)
+                lexer.whitespace_split = True
+                lexer.commenters = ""
+                lexer.escape = ""
+                argv = argv[:i] + list(lexer) + argv[i + 1:]
+        except (OSError, ValueError) as error:
+            p.error(f"options.txt: {error}")
+    return p.parse_args(argv)
+
+
+async def main():
+    args = parse_args(sys.argv[1:])
     token = pairing_code(os.environ.get("OZEN_TOKEN", ""))
     if not token:
         raise SystemExit("set OZEN_TOKEN to the pairing code the phone will send")

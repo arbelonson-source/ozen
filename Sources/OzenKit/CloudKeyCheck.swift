@@ -7,8 +7,10 @@ public enum CloudKeyCheck: Sendable, Equatable {
     case unreachable
 
     public static func cleanedKey(_ text: String) -> String? {
-        let printable = text.unicodeScalars.filter { $0.properties.generalCategory != .format }
-        let key = String(printable).trimmingCharacters(in: .whitespacesAndNewlines)
+        let visible = text.unicodeScalars.filter {
+            !$0.properties.isWhitespace && $0.properties.generalCategory != .control && $0.properties.generalCategory != .format
+        }
+        let key = String(visible)
         return key.isEmpty ? nil : key
     }
 

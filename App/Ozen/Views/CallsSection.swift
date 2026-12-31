@@ -16,6 +16,7 @@ struct CallsSection<Header: View>: View {
     @State private var explainsMicrophone = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var on: Bool { viewModel.callSettings.takesCalls }
 
@@ -79,14 +80,8 @@ struct CallsSection<Header: View>: View {
                     Label(CallText.callLink, systemImage: "link")
                 }
                 .accessibilityIdentifier("callLinkRow")
-                Picker(selection: $viewModel.callSettings.callerVoice) {
-                    Text(CallText.callerVoiceEar).tag(CallerVoice.ear)
-                    Text(CallText.callerVoiceLoud).tag(CallerVoice.aloud)
-                    Text(CallText.callerVoiceNone).tag(CallerVoice.off)
-                } label: {
-                    Label(CallText.callerVoice, systemImage: "speaker.wave.2")
-                }
-                .accessibilityIdentifier("callerVoicePicker")
+                callerVoicePicker
+                    .accessibilityIdentifier("callerVoicePicker")
             }
         } header: {
             header
@@ -105,6 +100,24 @@ struct CallsSection<Header: View>: View {
 }
 
 extension CallsSection {
+    /// In a menu only the first and last letters of the choice fit at the
+    /// largest text. There each has a row of its own, as for sound alerts.
+    @ViewBuilder
+    private var callerVoicePicker: some View {
+        let picker = Picker(selection: $viewModel.callSettings.callerVoice) {
+            Text(CallText.callerVoiceEar).tag(CallerVoice.ear)
+            Text(CallText.callerVoiceLoud).tag(CallerVoice.aloud)
+            Text(CallText.callerVoiceNone).tag(CallerVoice.off)
+        } label: {
+            Label(CallText.callerVoice, systemImage: "speaker.wave.2")
+        }
+        if dynamicTypeSize.isAccessibilitySize {
+            picker.pickerStyle(.inline)
+        } else {
+            picker
+        }
+    }
+
     private var microphoneNote: some View {
         let refused = viewModel.microphoneAccess == .refused
         let text = refused ? CallText.microphoneRefused : CallText.microphoneForCalls

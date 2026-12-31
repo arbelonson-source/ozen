@@ -19,10 +19,10 @@ enum class CloudKeyCheck {
         }
 
     companion object {
-        private val formatMarks = Regex("\\p{Cf}")
+        private val invisible = Regex("[\\p{Z}\\p{Cc}\\p{Cf}]")
 
         fun cleanedKey(text: String): String? =
-            text.replace(formatMarks, "").trim().takeIf { it.isNotEmpty() }
+            text.replace(invisible, "").takeIf { it.isNotEmpty() }
 
         suspend fun result(provider: CloudProvider, key: String, http: CloudHTTP): CloudKeyCheck {
             val cleaned = cleanedKey(key) ?: return Rejected

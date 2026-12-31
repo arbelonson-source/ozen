@@ -1,0 +1,18 @@
+{
+ "about": "A pasted cloud key as it is saved and checked, read by both OzenKitTests (CloudKeyCleaningSharedCasesTests, Swift) and core CloudKeyCleaningSharedCasesTest (Kotlin): spaces of any kind, control characters and format marks are removed wherever they are. A null key means nothing is left. Invisible characters are written as \\u escapes. These are made-up strings, not keys.",
+ "cases": [
+  {"note": "an ordinary key is left as it is", "pasted": "Demo-Ab9._+/=", "key": "Demo-Ab9._+/="},
+  {"note": "spaces and line ends around it", "pasted": "  Demo-Ab9 \u000d\u000a", "key": "Demo-Ab9"},
+  {"note": "a non-breaking space inside", "pasted": "Demo-\u00a0Ab9", "key": "Demo-Ab9"},
+  {"note": "a narrow non-breaking space and a figure space inside", "pasted": "De\u202fmo\u2007-Ab9", "key": "Demo-Ab9"},
+  {"note": "an ordinary space inside", "pasted": "Demo- Ab9", "key": "Demo-Ab9"},
+  {"note": "a line break inside", "pasted": "Demo-\u000aAb9", "key": "Demo-Ab9"},
+  {"note": "a tab inside", "pasted": "Demo-\u0009Ab9", "key": "Demo-Ab9"},
+  {"note": "control characters inside", "pasted": "D\u0000e\u0001m\u001bo\u007f-\u0085Ab\u009f9", "key": "Demo-Ab9"},
+  {"note": "line and paragraph separators inside", "pasted": "Demo\u2028-\u2029Ab9", "key": "Demo-Ab9"},
+  {"note": "direction marks and a zero width space inside", "pasted": "\u200fDe\u200bmo\u2060-A\ufeffb9\u200e", "key": "Demo-Ab9"},
+  {"note": "a format character outside the first plane", "pasted": "Demo-\udb40\udc01Ab9", "key": "Demo-Ab9"},
+  {"note": "nothing but invisible characters", "pasted": " \u00a0\u200f\u0007\u000a", "key": null},
+  {"note": "an empty field", "pasted": "", "key": null}
+ ]
+}

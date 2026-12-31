@@ -241,9 +241,82 @@ struct CallsInAppTests {
         #expect(app.line.said.isEmpty && app.synthesizer.requests.isEmpty)
         #expect(app.model.typeToSpeakDraft == "the code of the door")
 
+        app.model.typeToSpeakDraft += "\n"
+        #expect(app.model.draftIsForEndedCall, "the keyboard's Send key makes a new line, and that changes no word")
+        _ = screen.press(send.label)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(app.line.said.isEmpty && app.synthesizer.requests.isEmpty)
+
         app.model.typeToSpeakDraft = "hello Noa"
         #expect(await screen.waitFor { $0.part("sayEndedCallNote") == nil && $0.part("sayInCallNote") != nil }, "\(screen.parts)")
         #expect(await screen.waitFor { _ in screen.press(send.label) && (source == .link ? app.line.said == ["hello Noa"] : app.synthesizer.requests.count == 1) }, "\(app.line.said) \(screen.parts)")
+    }
+
+    @Test("the keyboard's Send key does what the button does: it sends in a call by link, speaks in an ordinary one and without a call, makes no line break, and gives the next caller nothing", arguments: [CallSource.link, .line])
+    func sendKey(_ source: CallSource) async throws {
+        let app = try App()
+        await app.model.start()
+        func ring(_ id: String) { app.line.ring(name: source == .link ? "Dana" : "", from: source == .line ? "0501234567" : nil, source: source, id: id) }
+        let screen = try DrawnScreen(TypeToSpeakView(viewModel: app.model).alertOverlay(for: app.model), size: CGSize(width: 402, height: 874))
+        defer { screen.close() }
+        func type(_ text: String) async throws {
+            let field = try #require(screen.textViews.first)
+            _ = field.becomeFirstResponder()
+            field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+            field.insertText(text)
+            #expect(await eventually { app.model.typeToSpeakDraft == text }, "\(app.model.typeToSpeakDraft)")
+        }
+        func pressSendKey() async throws {
+            let field = try #require(screen.textViews.first)
+            #expect(field.returnKeyType == .send)
+            _ = field.becomeFirstResponder()
+            field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
+            field.insertText("\n")
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(!app.model.typeToSpeakDraft.contains("\n") && !field.text.contains("\n"), "no line break")
+        }
+        #expect(await screen.waitFor { !$0.textViews.isEmpty })
+        try await type("good morning")
+        try await pressSendKey()
+        #expect(app.synthesizer.requests.count == 1 && app.line.said.isEmpty, "without a call it speaks")
+
+        ring("a")
+        try #require(await app.answer())
+        #expect(await screen.waitFor { $0.part("sayInCallNote") != nil })
+        try await type("the code is 4711")
+        try await pressSendKey()
+        #expect(app.line.said == (source == .link ? ["the code is 4711"] : []) && app.synthesizer.requests.count == (source == .link ? 1 : 2), "to the caller, once: \(app.line.said)")
+        #expect(app.model.typeToSpeakDraft == (source == .link ? "" : "the code is 4711"))
+
+        try await type("and the door is open")
+        let before = (said: app.line.said.count, spoken: app.synthesizer.requests.count)
+        app.line.end(.callerLeft)
+        try await pressSendKey()
+        #expect(app.line.said.count == before.said && (source == .line || app.synthesizer.requests.count == before.spoken), "right after a call by link nothing is said in the room")
+        let spoken = app.synthesizer.requests.count
+        ring("b")
+        try #require(await app.answer())
+        #expect(await screen.waitFor { $0.part("sayEndedCallNote") != nil }, "\(screen.parts)")
+        #expect(await eventually(within: .seconds(4)) { !app.model.calls.repliesWait })
+        for _ in 0..<2 {
+            try await pressSendKey()
+            #expect(app.line.said.count == before.said && app.synthesizer.requests.count == spoken, "nothing for the next caller")
+            #expect(app.model.draftIsForEndedCall && app.model.typeToSpeakDraft == "and the door is open", "the key changes no words")
+            #expect(screen.part("sayEndedCallNote")?.label == CallText.writtenInEndedCall)
+        }
+        // iOS corrects the last word in the moment Send is pressed.
+        let field = try #require(screen.textViews.first)
+        field.selectedTextRange = field.position(from: field.endOfDocument, offset: -4).flatMap { field.textRange(from: $0, to: field.endOfDocument) }
+        field.insertText("open!")
+        field.insertText("\n")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(app.line.said.count == before.said && app.synthesizer.requests.count == spoken, "nor corrected by the phone itself")
+        #expect(app.model.draftIsForEndedCall && app.model.typeToSpeakDraft == "and the door is open!")
+        try await type("hello, who is this?")
+        // As long as anybody needs from the last letter to Send, at least.
+        try await Task.sleep(for: .milliseconds(200))
+        try await pressSendKey()
+        #expect(source == .link ? app.line.said.last == "hello, who is this?" : app.synthesizer.requests.count == spoken + 1)
     }
 
     @Test("the last answer can be given again with one tap in the same call, and never in the next one", arguments: [CallSource.link, .line])
@@ -395,6 +468,10 @@ struct CallsInAppTests {
         #expect(await screen.waitFor { $0.parts.contains { $0.label.contains(CallText.callerVoice) } }, "\(screen.parts)")
         app.model.callSettings.callerVoice = .off
         #expect(await screen.waitFor { $0.parts.contains { $0.label.contains(CallText.callerVoiceNone) || $0.value.contains(CallText.callerVoiceNone) } }, "\(screen.parts)")
+        let large = try DrawnScreen(Form { CallsSection(viewModel: app.model) { Text(CallText.section) } }, size: CGSize(width: 402, height: 2_400), text: .accessibilityExtraExtraExtraLarge)
+        defer { large.close() }
+        let choices = [CallText.callerVoiceEar, CallText.callerVoiceLoud, CallText.callerVoiceNone]
+        #expect(await large.waitFor { large in choices.allSatisfy { choice in large.parts.contains { $0.label == choice } } }, "each choice in full: \(large.parts)")
         app.model.callSettings.takesCalls = false
         #expect(await screen.waitFor { !$0.parts.contains { $0.label.contains(CallText.callerVoice) } }, "no calls, no voice: \(screen.parts)")
     }
@@ -465,7 +542,19 @@ struct CallsInAppTests {
         #expect(await screen.waitFor { $0.part("bigTextButton") != nil })
         #expect(screen.press("bigTextButton"))
         try #require(await eventually(within: .seconds(5)) { screen.covered != nil && screen.part("bigTextClear") != nil })
-        let send = try #require(screen.parts.first { $0.label == CallText.send && $0.identifier != "" || $0.label == CallText.send }).frame
+        // The last one is on top. The sheet under it has a button of the same
+        // name, which no finger reaches now.
+        // Without the keyboard, which only some simulators show, and which
+        // lifts the buttons as it comes.
+        screen.window.endEditing(true)
+        var send = CGRect.null, still = 0
+        for _ in 0..<50 where still < 5 {
+            try await Task.sleep(for: .milliseconds(200))
+            let now = try #require(screen.parts.last { $0.label == CallText.send }).frame
+            still = now == send ? still + 1 : 0
+            send = now
+        }
+        #expect(still == 5, "the buttons never stand still: \(send)")
         app.line.end(.callerLeft)
         let aloud = tr("השמעה", "Speak")
         for _ in 0..<12 {
@@ -476,7 +565,7 @@ struct CallsInAppTests {
         #expect(app.synthesizer.requests.isEmpty && app.line.said.isEmpty)
         #expect(app.model.typeToSpeakDraft == "half a sentence")
         #expect(await screen.waitFor { $0.part("callEndedText")?.label.contains(CallText.callerLeft) == true }, "\(screen.parts)")
-        let same = try #require(screen.parts.first { $0.label == aloud }, "\(screen.parts)").frame
+        let same = try #require(screen.parts.last { $0.label == aloud }, "\(screen.parts)").frame
         #expect(same.intersects(send), "nothing else takes its place under the finger: \(send) \(same)")
         #expect(await eventually(within: .seconds(4)) {
             _ = screen.press(aloud)

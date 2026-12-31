@@ -1,5 +1,5 @@
 {
- "about": "Cases for the app's own phrases in every language, read by both OzenKitTests (LocalizationPhrasesSharedCasesTests, Swift) and core LocalizationPhrasesSharedCasesTest (Kotlin). languages: the twelve app languages by raw value. plurals: the plural category (zero, one, two, few, many, other) of a count in each language; the answers follow the CLDR rule for whole numbers, with Hebrew and English as one or other, as the app keeps them. ago: HebrewTime.minutesAgo(minutes) with the app in each language. resolve: AppLanguage.resolved(preferredLanguages) for the chosen language (app) and the phone's preferred language tags: the leading part of each tag picks the language, an unsupported one is skipped, Hebrew is the fallback. tr: the text a phrase gives in each language, for a Hebrew and English pair with the values (args) put into its %1, %2... when there are some; a language other than Hebrew and English looks the English up in the translation table and keeps the English when it is not there; a direction mark is put in front of a line whose first letter runs against the language, and a web address inside Hebrew or Arabic is kept left to right. Invisible direction marks are written as \\u escapes. A row's apple value is what Apple's Foundation answers where Linux differs. The expected answers for ago and tr were written from the Swift side and checked by the Kotlin one.",
+ "about": "Cases for the app's own phrases in every language, read by both OzenKitTests (LocalizationPhrasesSharedCasesTests, Swift) and core LocalizationPhrasesSharedCasesTest (Kotlin). languages: the twelve app languages by raw value. plurals: the plural category (zero, one, two, few, many, other) of a count in each language; the answers follow the CLDR rule for whole numbers, with Hebrew and English as one or other, as the app keeps them. ago: HebrewTime.minutesAgo(minutes) with the app in each language. resolve: AppLanguage.resolved(preferredLanguages) for the chosen language (app) and the phone's preferred language tags: the leading part of each tag picks the language, an unsupported one is skipped; when the phone names languages and none is supported the app is in English, and with no languages at all it is in Hebrew. tr: the text a phrase gives in each language, for a Hebrew and English pair with the values (args) put into its %1, %2... when there are some; a language other than Hebrew and English looks the English up in the translation table and keeps the English when it is not there; a direction mark is put in front of a line whose first letter runs against the language, and a web address inside Hebrew or Arabic is kept left to right. Invisible direction marks are written as \\u escapes. A row's apple value is what Apple's Foundation answers where Linux differs. The expected answers for ago and tr were written from the Swift side and checked by the Kotlin one.",
  "languages": [
   "hebrew",
   "english",
@@ -1210,6 +1210,32 @@
  ],
  "resolve": [
   {
+   "note": "an Italian phone",
+   "app": "system",
+   "preferred": [
+    "it-IT"
+   ],
+   "expected": "english"
+  },
+  {
+   "note": "a Polish phone with a second unsupported language",
+   "app": "system",
+   "preferred": [
+    "pl-PL",
+    "ja-JP"
+   ],
+   "expected": "english"
+  },
+  {
+   "note": "an unsupported language ahead of Hebrew",
+   "app": "system",
+   "preferred": [
+    "it-IT",
+    "he-IL"
+   ],
+   "expected": "hebrew"
+  },
+  {
    "note": "the first supported language wins",
    "app": "system",
    "preferred": [
@@ -1252,12 +1278,12 @@
    "expected": "german"
   },
   {
-   "note": "nothing supported falls back to Hebrew",
+   "note": "nothing supported falls back to English",
    "app": "system",
    "preferred": [
     "da-DK"
    ],
-   "expected": "hebrew"
+   "expected": "english"
   },
   {
    "note": "no preference falls back to Hebrew",
@@ -1371,7 +1397,7 @@
     "no",
     "sv"
    ],
-   "expected": "hebrew"
+   "expected": "english"
   },
   {
    "note": "an underscore is not a separator",
@@ -1379,7 +1405,7 @@
    "preferred": [
     "en_US"
    ],
-   "expected": "hebrew"
+   "expected": "english"
   },
   {
    "note": "an empty tag",
@@ -1387,7 +1413,7 @@
    "preferred": [
     ""
    ],
-   "expected": "hebrew"
+   "expected": "english"
   },
   {
    "note": "an empty tag is skipped",
@@ -1413,7 +1439,7 @@
    "preferred": [
     "-en"
    ],
-   "expected": "hebrew"
+   "expected": "english"
   },
   {
    "note": "a tag ending with a hyphen",
@@ -1439,7 +1465,7 @@
    "preferred": [
     "hebrew"
    ],
-   "expected": "hebrew"
+   "expected": "english"
   },
   {
    "note": "a chosen language ignores the phone",
