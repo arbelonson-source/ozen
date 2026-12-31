@@ -29,6 +29,8 @@ interface AudioCapturing {
 
     fun silenceIsCall(): Boolean = false
 
+    val isAllowed: Boolean get() = true
+
     suspend fun requestPermission(): AudioPermission
 
     suspend fun prepareSession(preferredInputUID: String?)

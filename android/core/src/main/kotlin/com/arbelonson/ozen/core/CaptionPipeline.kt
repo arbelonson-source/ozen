@@ -1254,7 +1254,9 @@ class CaptionPipeline(
         if (runID != run) return
         audio.onCaptureLost = { captureLost(run) }
         syncInputs()
-        if (availableInputs.isEmpty()) {
+        // In a call captions hear the caller, whatever became of the
+        // microphone; see [CallAudioSwitch].
+        if (availableInputs.isEmpty() && callNow == null) {
             fail(PipelineFailure.Kind.NoAudioInputs, "AVAudioSession reported no available inputs")
             return
         }

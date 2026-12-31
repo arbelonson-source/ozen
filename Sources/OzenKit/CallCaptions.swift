@@ -53,6 +53,10 @@ public final class CallCaptions {
     /// the caller hears nothing, and no sound in the room can alert. It is
     /// started over again and again meanwhile. Captions of the caller go on.
     public var roomIsSilent: Bool { audio.roomIsSilent }
+    /// Why `roomIsSilent`: the person hasn't allowed Ozen to hear the
+    /// microphone, or hasn't been asked yet. False when the microphone is
+    /// allowed and just doesn't work, which nobody can do much about.
+    public var microphoneIsNotAllowed: Bool { audio.isNotAllowed }
 
     @ObservationIgnored private let line: any CallLine
     @ObservationIgnored private let audio: CallAudioSwitch

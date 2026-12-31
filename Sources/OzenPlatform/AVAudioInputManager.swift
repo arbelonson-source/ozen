@@ -99,6 +99,8 @@ public final class AVAudioInputManager: AudioCapturing {
 
     // MARK: - AudioCapturing
 
+    public var isAllowed: Bool { AVAudioApplication.shared.recordPermission == .granted }
+
     public func requestPermission() async -> AudioPermission {
         await AVAudioApplication.requestRecordPermission() ? .granted : .denied
     }
@@ -143,8 +145,10 @@ public final class AVAudioInputManager: AudioCapturing {
 
     public func startTimedCapture() throws -> AsyncStream<RecordedChunk> {
         let (stream, continuation) = AsyncStream<RecordedChunk>.makeStream()
+        // Not every microphone and headset says when it recorded.
+        let clock = RoomClock()
         try startCapture(into: TapSink(
-            yield: { samples, began in continuation.yield(RecordedChunk(samples: samples, began: began)) },
+            yield: { samples, began in continuation.yield(RecordedChunk(samples: samples, began: clock.began(samples.count, told: began))) },
             finish: { continuation.finish() }
         ))
         return stream

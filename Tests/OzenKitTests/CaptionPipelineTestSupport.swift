@@ -22,6 +22,9 @@ final class FakeAudioCapturer: AudioCapturing {
     var isRecoveringSession = false
 
     var permissionAnswer: AudioPermission = .granted
+    /// The system's question stays open, as behind a lock screen.
+    var permissionIsPending = false
+    var isAllowed: Bool { permissionAnswer == .granted && !permissionIsPending }
     var prepareError: Error?
     var inputSelectionError: Error?
     var startError: Error?
@@ -44,6 +47,7 @@ final class FakeAudioCapturer: AudioCapturing {
 
     func requestPermission() async -> AudioPermission {
         calls.append("requestPermission")
+        while permissionIsPending { try? await Task.sleep(for: .milliseconds(5)) }
         return permissionAnswer
     }
 

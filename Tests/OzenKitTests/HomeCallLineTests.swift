@@ -262,7 +262,7 @@ struct HomeCallLineTests {
         socket.call("a", "connected")
         await soon("connected") { setup.line.phase.isConnected }
         let sound = try #require(setup.line.sound)
-        #expect(setup.line.isMuted && !sound.sendsRoom, "she muted it, and the iPhone shows mute")
+        #expect(setup.line.isMuted && !sound.sendsRoom, "the person muted it, and the iPhone shows mute")
         setup.line.isMuted = false
         #expect(sound.sendsRoom)
         setup.line.isMuted = true
