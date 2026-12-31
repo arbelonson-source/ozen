@@ -197,11 +197,12 @@ nonisolated final class AlertNotifier: Sendable {
         // account doesn't get; urgent alerts use the loudest level that
         // works without it. A quiet update of a notice already up carries
         // no sound and the passive level, so the same identifier changes
-        // its words in place without lighting the screen. One that comes up
-        // is active without a sound: iOS shows it again in its new words.
+        // its words in place without lighting the screen.
         body.sound = content.isQuiet ? nil : .default
-        body.interruptionLevel = content.isQuiet && !content.comesUp ? .passive : .active
+        body.interruptionLevel = content.isQuiet ? .passive : .active
         body.relevanceScore = content.isUrgent ? 1 : 0.5
+        // Also without a sound: iOS shows it again in its new words.
+        if content.comesUp { body.interruptionLevel = .active }
         return body
     }
 

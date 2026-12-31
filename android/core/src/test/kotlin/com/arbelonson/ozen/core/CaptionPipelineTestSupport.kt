@@ -84,6 +84,7 @@ class FakeAudioCapturer : AudioCapturing {
     }
 
     var permissionAnswer: AudioPermission = AudioPermission.Granted
+    override val isAllowed: Boolean get() = permissionAnswer == AudioPermission.Granted
     var prepareError: Throwable? = null
     var startError: Throwable? = null
 

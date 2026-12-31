@@ -111,7 +111,7 @@ struct CallWordsOutsideTests {
     @Test func aPhoneThatStaysAsideMakesOneSound() async {
         outside.callAnswered()
         await pass(12)
-        #expect(phone.posted.map(\.isQuiet) == [true, false])
+        #expect(phone.posted.map(\.isQuiet) == [true, false] && phone.posted.allSatisfy(\.comesUp))
         outside.callOver()
         phone.posted = []
         outside.callAnswered()

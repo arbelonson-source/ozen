@@ -32,6 +32,10 @@ private final class BeatDetector: SoundEventDetecting, @unchecked Sendable {
     }
 }
 
+enum BrokenMicrophone: CaseIterable, Sendable {
+    case start, session, sessionBeforeAnyInputWasFound
+}
+
 private final class Conversations {
     var asked: [String] = []
 }
@@ -118,6 +122,22 @@ private final class World {
             clock.pass(1)
             await soon("the next second") { clock.waits.contains(1) }
         }
+    }
+
+    func breakMicrophone(_ how: BrokenMicrophone) {
+        switch how {
+        case .start: microphone.startError = NSError(domain: "FakeAudio", code: 3)
+        case .session: microphone.prepareError = NSError(domain: "FakeAudio", code: 4)
+        case .sessionBeforeAnyInputWasFound:
+            microphone.prepareError = NSError(domain: "FakeAudio", code: 4)
+            microphone.availableInputs = []
+        }
+    }
+
+    func repairMicrophone() {
+        microphone.startError = nil
+        microphone.prepareError = nil
+        microphone.availableInputs = FakeAudioCapturer().availableInputs
     }
 
     var opened: Int { microphone.calls.filter { $0 == "startCapture" }.count }
@@ -404,7 +424,7 @@ struct CallCaptionsTests {
         defer { world.close() }
         world.microphone.prepareError = NSError(domain: "FakeAudio", code: 4)
         try await world.call()
-        await soon("captions fail") { world.pipeline.phase.failure != nil }
+        await soon("captions all the same") { world.pipeline.phase == .listening }
         await world.seconds(2)
         #expect(!world.calls.roomIsSilent && !world.calls.microphoneIsOn)
         await world.seconds(1)
@@ -415,6 +435,97 @@ struct CallCaptionsTests {
         world.room(0.75)
         await soon("the person at the caller's") { world.line.toCaller.samples.contains(0.75) }
         #expect(!world.calls.roomIsSilent && world.calls.microphoneIsOn)
+    }
+
+    @Test(arguments: BrokenMicrophone.allCases)
+    func aMicrophoneThatCannotOpenAtTheStartCostsNoneOfTheCallersWords(broken: BrokenMicrophone) async throws {
+        let world = World()
+        defer { world.close() }
+        world.breakMicrophone(broken)
+        try await world.call()
+        try await world.listening()
+        world.line.sound?.hear([Float](repeating: 0.5, count: 1_600))
+        await soon("the caller in the captions") { world.engine.samplesSeen.contains(0.5) }
+        world.engine.emit(token(UUID(), "hello", final: true))
+        await soon("their words") { world.pipeline.committedLineCount == 1 }
+        #expect(!world.calls.microphoneIsOn && !world.audio.isCapturing && world.line.phase.isConnected)
+        await world.seconds(3)
+        #expect(world.calls.roomIsSilent && !world.calls.microphoneIsOn && world.pipeline.phase == .listening)
+        #expect(!world.calls.microphoneIsNotAllowed)
+        await soon("the silence that finishes a line") {
+            world.engine.samplesSeen.count >= 32_000 && world.engine.samplesSeen.suffix(16_000).allSatisfy { $0 == 0 }
+        }
+        world.repairMicrophone()
+        await world.seconds(3)
+        await soon("the microphone") { world.audio.isCapturing }
+        world.room(0.75)
+        await soon("the room, everywhere") {
+            world.calls.microphoneIsOn && world.detector.loudest == 0.75 && world.line.toCaller.samples.contains(0.75)
+        }
+        #expect(!world.calls.roomIsSilent && world.engine.streamsStarted == 1 && world.pipeline.phase == .listening)
+    }
+
+    @Test(arguments: BrokenMicrophone.allCases)
+    func aMicrophoneStillBrokenAfterTheCallIsTheUsualFailure(broken: BrokenMicrophone) async throws {
+        let world = World()
+        defer { world.close() }
+        await world.pipeline.start(settings: world.settings)
+        #expect(world.pipeline.phase == .listening)
+        world.breakMicrophone(broken)
+        try await world.call()
+        await soon("captions for the call") { world.pipeline.phase == .listening && world.engine.streamsStarted == 2 }
+        world.line.end(.callerLeft)
+        await soon("the usual failure") { world.pipeline.phase.failure?.kind == .audioSessionFailed }
+        #expect(!world.audio.isCapturing && !world.calls.roomIsSilent)
+    }
+
+    @Test(arguments: [false, true])
+    func aCallerIsCaptionedAlsoWithoutLeaveToHearTheRoom(isAskedMeanwhile: Bool) async throws {
+        let world = World()
+        defer {
+            world.microphone.permissionIsPending = false
+            world.close()
+        }
+        if isAskedMeanwhile { world.microphone.permissionIsPending = true } else { world.microphone.permissionAnswer = .denied }
+        world.microphone.startError = NSError(domain: "FakeAudio", code: 5)
+        try await world.call()
+        #expect(world.calls.roomIsSilent && world.calls.microphoneIsNotAllowed)
+        try await world.listening()
+        world.line.sound?.hear([Float](repeating: 0.5, count: 1_600))
+        await soon("the caller in the captions") { world.engine.samplesSeen.contains(0.5) }
+        await soon("asked") { world.microphone.calls.contains("requestPermission") }
+        await world.seconds(4)
+        #expect(world.calls.roomIsSilent && world.calls.microphoneIsNotAllowed && !world.calls.microphoneIsOn)
+        let opened = world.opened, prepared = world.microphone.preparedFor.count
+        await world.seconds(60)
+        #expect(world.opened == opened && world.microphone.preparedFor.count == prepared, "nothing is tried while it is forbidden")
+        world.microphone.startError = nil
+        world.microphone.permissionAnswer = .granted
+        world.microphone.permissionIsPending = false
+        await world.seconds(1)
+        #expect(!world.calls.microphoneIsNotAllowed)
+        await soon("the microphone") { world.audio.isCapturing }
+        world.room(0.75)
+        await soon("the person at the caller's") { world.calls.microphoneIsOn && world.line.toCaller.samples.contains(0.75) }
+        #expect(!world.calls.roomIsSilent && world.engine.streamsStarted == 1)
+        world.line.end(.callerLeft)
+        await soon("off") { world.pipeline.phase == .idle }
+        world.microphone.permissionAnswer = .denied
+        await world.pipeline.start(settings: world.settings)
+        #expect(world.pipeline.phase.failure?.kind == .microphonePermissionDenied && !world.calls.microphoneIsNotAllowed)
+    }
+
+    @Test func withNoCallWhatTheMicrophoneCannotDoIsSaidAsBefore() async throws {
+        let microphone = FakeAudioCapturer()
+        let audio = CallAudioSwitch(microphone)
+        microphone.prepareError = NSError(domain: "FakeAudio", code: 4)
+        await #expect(throws: NSError.self) { try await audio.prepareSession(preferredInputUID: nil) }
+        microphone.startError = NSError(domain: "FakeAudio", code: 3)
+        #expect(throws: NSError.self) { _ = try audio.startCapture() }
+        #expect(throws: NSError.self) { _ = try audio.startRoomCapture() }
+        #expect(!audio.isCapturing)
+        audio.enter(CallSound())
+        #expect(throws: NSError.self) { _ = try audio.startRoomCapture() }
     }
 
     @Test func theMicrophoneShowsOnOnlyOnceSoundReallyGoesOut() async throws {
