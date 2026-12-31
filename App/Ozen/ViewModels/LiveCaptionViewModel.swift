@@ -410,8 +410,13 @@ public final class LiveCaptionViewModel {
         let loadingMarker = WhisperModelStore().loadingMarker
         backgroundState.whenEnteringBackground { loadingMarker.setAside() }
         let audio = AVAudioInputManager()
+        var microphone: any AudioCapturing = audio
+        #if DEBUG
+        if let streamed = StreamedMicrophone.asked() { microphone = streamed }
+        let synthesizer = synthesizer ?? SilentVoice.asked()
+        #endif
         // Passes the microphone through untouched until a call connects.
-        let callAudio = CallAudioSwitch(audio)
+        let callAudio = CallAudioSwitch(microphone)
         let previewDemand = PreviewDemandBox()
         let (releases, heardRelease) = AsyncStream.makeStream(of: (String, String?).self)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
