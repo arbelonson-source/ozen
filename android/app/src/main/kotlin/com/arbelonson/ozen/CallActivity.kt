@@ -20,7 +20,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.arbelonson.ozen.core.CallSource
 import com.arbelonson.ozen.core.DisplayPreferences
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.PipelinePhase
@@ -146,7 +145,6 @@ internal fun SimpleCall(captions: CaptionSession, screen: CallScreen, look: Capt
     val nobodySpeaks by calls.nobodySpeaks.collectAsStateWithLifecycle()
     val endsSoon by calls.endsSoon.collectAsStateWithLifecycle()
     val callerUnheard by calls.callerUnheard.collectAsStateWithLifecycle()
-    val aloud by calls.aloud.collectAsStateWithLifecycle()
     val microphoneOn by captions.callMicrophoneOn.collectAsStateWithLifecycle()
     val roomIsSilent by captions.roomIsSilent.collectAsStateWithLifecycle()
     val kept by captions.lastCallWords.collectAsStateWithLifecycle()
@@ -171,8 +169,6 @@ internal fun SimpleCall(captions: CaptionSession, screen: CallScreen, look: Capt
         onDecline = calls::decline,
         onHangUp = calls::hangUp,
         onDone = onDone,
-        aloud = aloud.takeIf { ((screen as? CallScreen.Talking)?.call ?: (screen as? CallScreen.Over)?.call)?.source == CallSource.Link },
-        onAloud = calls::setAloud,
         paragraphs = calls.paragraphs,
         times = remember(words) { captions.wordTimes() },
         alert = { if (sound != null) SoundAlertBanner(sound) { captions.dismissSoundAlert(sound.id) } },

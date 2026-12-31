@@ -28,6 +28,8 @@ class CallWordsTest {
     @Test
     fun `both phones use the same numbers`() {
         assertEquals(table.number("wholeLines"), CallWords.WHOLE_LINES.toDouble())
+        assertEquals(table.number("wholeLinesLarge"), CallWords.WHOLE_LINES_LARGE.toDouble())
+        assertEquals(table.number("largeCaptions"), CallWords.LARGE_CAPTIONS)
         assertEquals(table.number("wholeLinesSideways"), CallWords.WHOLE_LINES_SIDEWAYS.toDouble())
         assertEquals(table.number("smallest"), CallWords.SMALLEST)
         assertEquals(table.number("paragraphGap"), CallWords.PARAGRAPH_GAP)
@@ -39,7 +41,7 @@ class CallWordsTest {
     @Test
     fun `the size leaves enough whole lines, and only whole lines are counted`() {
         for (case in list("sizes", least = 8)) {
-            assertEquals(case.number("size"), CallWords.size(case.number("largest"), case.number("room"), case.getValue("sideways").jsonPrimitive.boolean) { it * 1.3 }, "$case")
+            assertEquals(case.number("size"), CallWords.size(case.number("largest"), case.number("room"), case.getValue("sideways").jsonPrimitive.boolean, case.getValue("large").jsonPrimitive.boolean) { it * 1.3 }, "$case")
         }
         for (case in list("shown", least = 6)) {
             assertEquals(case.getValue("shown").jsonPrimitive.int, CallWords.linesShown(case.number("room"), case.number("lineHeight"), case.getValue("paragraphs").jsonArray.map { it.jsonPrimitive.int }), "$case")
@@ -79,17 +81,54 @@ class CallWordsTest {
     }
 
     @Test
-    fun `a screen reader hears the words as they were recognized`() {
-        val joined = CallParagraphs().join(listOf(CallParagraphs.Row(UUID.randomUUID(), "\u200Fone", 0.0, 1.0, spoken = "one"), CallParagraphs.Row(UUID.randomUUID(), "\u200Ftwo", 1.2, 2.0, spoken = "two")))
-        assertEquals("one two", joined.single().spoken)
-        assertEquals("\u200Fone \u200Ftwo", joined.single().text)
+    fun `rows too old to be given any more still stand above the others`() {
+        val paragraphs = CallParagraphs(many = 3)
+        val rows = List(5) { CallParagraphs.Row(UUID.randomUUID(), "w$it", it * 2.0, it * 2.0 + 1.5) }
+        val whole = paragraphs.join(rows.take(4)).single()
+        assertEquals("w0 w1 w2 w3", whole.text)
+        assertEquals(whole.copy(text = "w0 w1 w2 w3 w4"), paragraphs.join(rows.drop(2)).single())
+        assertEquals("w1", CallParagraphs().run { join(rows.take(2)); join(rows.subList(1, 2)) }.single().text, "in a short call the engine took a row back")
     }
 
     @Test
-    fun `a line that a correction takes away leaves its place empty, and more than that moves the words down`() {
-        assertEquals(0f, CallWords.emptyBelow(height = 500f, tallest = 400f, lineHeight = 100f))
-        assertEquals(100f, CallWords.emptyBelow(height = 400f, tallest = 500f, lineHeight = 100f))
-        assertEquals(150f, CallWords.emptyBelow(height = 350f, tallest = 500f, lineHeight = 100f))
-        assertEquals(0f, CallWords.emptyBelow(height = 200f, tallest = 500f, lineHeight = 100f))
+    fun `a line that has moved up stays as it is, and the lines never get fewer while the words are corrected`() {
+        for (case in list("lines", least = 8)) {
+            val lines = CallLines()
+            for (step in case.getValue("steps").jsonArray.map { it.jsonObject }) {
+                lines.update(step.text("text")) { it.length <= case.number("room") }
+                if (step["finish"]?.jsonPrimitive?.boolean == true) lines.finish()
+                assertEquals(step.getValue("lines").jsonArray.map { it.jsonPrimitive.content }, lines.lines, "${case.text("name")}: ${step.text("text")}")
+            }
+        }
+    }
+
+    @Test
+    fun `while a long speech comes in word by word, no line above the last ever changes, and no letter is lost`() {
+        val lines = CallLines()
+        var before = emptyList<String>()
+        val words = List(200) { "abcdefgh".repeat(2).take(2 + it * 7 % 13) + if (it % 9 == 8) "." else "" }
+        for (count in 1..words.size) {
+            val text = words.take(count).joinToString(" ")
+            lines.update(text) { it.length <= 18 }
+            assertTrue(lines.lines.size >= before.size)
+            assertEquals(before.dropLast(1), lines.lines.take(maxOf(0, before.size - 1)))
+            assertEquals(text, lines.lines.joinToString(" "))
+            before = lines.lines
+        }
+        assertTrue(before.size > 80, "${before.size}")
+    }
+
+    @Test
+    fun `corrections change words in their place, and no line moves down`() {
+        val random = java.util.Random(7)
+        val lines = CallLines()
+        var many = 0
+        for (count in 1..300) {
+            val text = List(count) { if (it > count - 6 && random.nextInt(4) == 0) "x$it" else "w$it" }.joinToString(" ")
+            lines.update(text) { it.length <= 24 }
+            assertTrue(lines.lines.size >= many, "after $count")
+            assertEquals(text, lines.lines.filter(String::isNotEmpty).joinToString(" "))
+            many = lines.lines.size
+        }
     }
 }

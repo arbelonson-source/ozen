@@ -7,7 +7,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
@@ -32,15 +31,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -55,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -69,7 +63,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -80,23 +73,22 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.verticalScrollAxisRange
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.arbelonson.ozen.core.CallText
+import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.PipelineFailure
-import com.arbelonson.ozen.core.SpeakingRoute
 import com.arbelonson.ozen.ui.OzenSpacing
 import java.util.UUID
 import kotlin.math.abs
@@ -127,9 +119,6 @@ internal fun SimpleCallScreen(
     onDecline: (String) -> Unit,
     onHangUp: (String) -> Unit,
     onDone: () -> Unit,
-    /** Whether the caller's voice is on the loudspeaker; null where there is no such choice. */
-    aloud: Boolean? = null,
-    onAloud: (Boolean) -> Unit = {},
     paragraphs: CallParagraphs = remember { CallParagraphs() },
     /** When each line's first and latest words came. */
     times: Map<UUID, Pair<Double, Double>> = emptyMap(),
@@ -156,6 +145,7 @@ internal fun SimpleCallScreen(
     val narrow = with(density) { minOf(window.width, window.height).toDp() }
     val size = maxOf(narrow * 0.142f, 50.dp).coerceAtMost(96.dp).let { with(density) { maxOf(it, chosenSize.sp.toDp()).toSp() } }
     val sideways = window.width > window.height && narrow < SIDEWAYS
+    val large = with(density) { chosenSize.sp.toDp() }.value > CallWords.LARGE_CAPTIONS
     val words = TextStyle(fontSize = size, lineHeight = 1.25.em, fontWeight = FontWeight.Bold)
     val label = with(density) { TextStyle(fontSize = (narrow * 0.07f).coerceIn(24.dp, 40.dp).toSp(), lineHeight = 1.25.em, fontWeight = FontWeight.SemiBold) }
 
@@ -165,26 +155,30 @@ internal fun SimpleCallScreen(
             WholeWordsText(CallTexts.who(call), label, look.pendingText, textAlign = TextAlign.Center)
         }
     }
-    val calm = CallTexts.calmLine(callerUnheard, nobodySpeaks, endsSoon)
-    val unheard = CallTexts.calmLine(callerUnheard, nobodySpeaks = false, endsSoon)
+    val over = screen is CallScreen.Over
+    val calm = if (over) null else CallTexts.calmLine(callerUnheard, nobodySpeaks, endsSoon)
+    val unheard = if (over) null else CallTexts.calmLine(callerUnheard, nobodySpeaks = false, endsSoon)
     val saying = when (screen) {
         is CallScreen.Connecting -> Saying(CallText.connecting, waiting = true)
         is CallScreen.Over -> Saying(CallTexts.over(screen.how), if (screen.how == CallOver.LineLost) CallText.connectionLost else CallTexts.overDetail(screen, clockTime(screen.at)))
         is CallScreen.Talking -> when {
             failure != null -> Saying(CallText.noWords, listOfNotNull(CallTexts.noWords(failure), unheard).joinToString(" "))
-            lines.isNotEmpty() -> calm?.let { Saying(null, it) }
             captionsRun -> Saying(CallText.wordsWillAppear, calm, waiting = calm == null)
             else -> Saying(CallText.wordsOnTheirWay, unheard, waiting = true)
         }
         is CallScreen.Ringing, CallScreen.None -> null
     }
+    // While captions can't go on, that is what has to be read.
+    val showsWords = lines.isNotEmpty() && (over || failure == null)
+    val broken = remember(call.id) { BrokenWords() }
     val middle = @Composable { modifier: Modifier ->
         when {
             screen is CallScreen.Ringing -> Box(modifier, contentAlignment = Alignment.Center) { RingingPicture(narrow * 0.42f) }
-            lines.isNotEmpty() -> CallCaptionLines(lines, paragraphs, times, saying, words, look, sideways, modifier)
+            showsWords -> CallCaptionLines(lines, paragraphs, times, broken, words, look, sideways, large, modifier)
             saying != null -> Box(modifier.verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) { SayingView(saying, words, look) }
         }
     }
+    val note = @Composable { modifier: Modifier -> Box(modifier) { if (calm != null) FittingSaying(Saying(null, calm), words, look) } }
     val buttons = @Composable {
         val colors = MaterialTheme.colorScheme
         Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Page)) {
@@ -193,11 +187,7 @@ internal fun SimpleCallScreen(
                     BigButton(CallText.answer, Icons.Rounded.Call, colors.primary, colors.onPrimary, label, Modifier.testTag(ANSWER_CALL)) { onAnswer(call.id) }
                     BigButton(CallText.decline, Icons.Rounded.CallEnd, colors.error, colors.onError, label, Modifier.testTag(DECLINE_CALL)) { onDecline(call.id) }
                 }
-                is CallScreen.Connecting, is CallScreen.Talking, is CallScreen.Over -> {
-                    val gone = screen is CallScreen.Over
-                    if (aloud != null && screen !is CallScreen.Connecting) AloudButton(aloud, label, look, gone, onAloud)
-                    HangUp(label, gone) { onHangUp(call.id) }
-                }
+                is CallScreen.Connecting, is CallScreen.Talking, is CallScreen.Over -> HangUp(label, over) { onHangUp(call.id) }
                 CallScreen.None -> Unit
             }
         }
@@ -210,15 +200,29 @@ internal fun SimpleCallScreen(
         if (sideways) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Page)) {
                 middle(Modifier.weight(0.64f).fillMaxHeight())
-                Column(Modifier.weight(0.36f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(0.36f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     who()
-                    buttons()
+                    if (showsWords && over && saying != null) {
+                        FittingSaying(saying, words, look, Modifier.weight(1f))
+                    } else {
+                        if (showsWords) note(Modifier.weight(1f).fillMaxWidth()) else Spacer(Modifier.weight(1f))
+                        buttons()
+                    }
                 }
             }
         } else {
             who()
             middle(Modifier.weight(1f).fillMaxWidth())
-            buttons()
+            // The line under the words has its room also while it is empty, and
+            // that the call is over stands where the button was: what is being
+            // read doesn't move for either.
+            Box {
+                Column {
+                    if (showsWords) note(Modifier.fillMaxWidth().height(with(density) { size.toDp() } * (NOTE_SIZE * 1.25f * 2)).padding(bottom = OzenSpacing.Unit))
+                    buttons()
+                }
+                if (showsWords && over && saying != null) FittingSaying(saying, words, look, Modifier.matchParentSize())
+            }
         }
     }
 }
@@ -233,9 +237,29 @@ private fun SayingView(saying: Saying, style: TextStyle, look: CaptionTheme, mod
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(OzenSpacing.Page),
     ) {
-        if (saying.line != null) WholeWordsText(saying.line, style.copy(fontSize = style.fontSize * 0.72f), look.text, textAlign = TextAlign.Center)
-        if (!saying.detail.isNullOrEmpty()) WholeWordsText(saying.detail, style.copy(fontSize = style.fontSize * 0.55f, fontWeight = FontWeight.Medium), look.pendingText, textAlign = TextAlign.Center)
+        if (saying.line != null) WholeWordsText(saying.line, style.copy(fontSize = style.fontSize * LINE_SIZE), look.text, textAlign = TextAlign.Center)
+        if (!saying.detail.isNullOrEmpty()) WholeWordsText(saying.detail, style.copy(fontSize = style.fontSize * NOTE_SIZE, fontWeight = FontWeight.Medium), look.pendingText, textAlign = TextAlign.Center)
         if (saying.waiting) WaitingDots(with(LocalDensity.current) { style.fontSize.toDp() } * 0.24f, look.pendingText)
+    }
+}
+
+/** [SayingView] in a room that it can't make larger: smaller letters then, until all of it is there. */
+@Composable
+private fun FittingSaying(saying: Saying, style: TextStyle, look: CaptionTheme, modifier: Modifier = Modifier) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val between = with(LocalDensity.current) { OzenSpacing.Page.roundToPx() }
+        val fitting = remember(saying, style, constraints) {
+            fun fits(size: TextUnit): Boolean {
+                val laid = listOfNotNull(
+                    saying.line?.let { it to style.copy(fontSize = size * LINE_SIZE) },
+                    saying.detail?.takeIf(String::isNotEmpty)?.let { it to style.copy(fontSize = size * NOTE_SIZE, fontWeight = FontWeight.Medium) },
+                ).map { (text, its) -> measurer.measure(text, its, constraints = Constraints(maxWidth = constraints.maxWidth)) }
+                return laid.none { it.breaksAWord() } && laid.sumOf { it.size.height } + between * (laid.size - 1) <= constraints.maxHeight
+            }
+            generateSequence(style.fontSize) { it * 0.94f }.take(16).run { firstOrNull(::fits) ?: last() }
+        }
+        SayingView(saying, style.copy(fontSize = fitting), look)
     }
 }
 
@@ -261,84 +285,109 @@ private fun WaitingDots(size: Dp, color: Color) {
 /**
  * Only what the caller said in this call, flowing like captions on television
  * (see [CallWords]): in one size and one colour, the newest at the bottom, and
- * once the room is full all of it moves up by whole lines.
+ * each new line moves the ones before it up by one. Nothing else moves: words
+ * that change do it in their place.
  *
  * A finger pulls earlier words back, line by line. A few seconds after it lets
  * go the newest are there again, so a stray touch can't leave the person on old
  * words.
  */
 @Composable
-private fun CallCaptionLines(lines: List<CaptionLine>, paragraphs: CallParagraphs, times: Map<UUID, Pair<Double, Double>>, saying: Saying?, style: TextStyle, look: CaptionTheme, sideways: Boolean, modifier: Modifier) {
+private fun CallCaptionLines(
+    lines: List<CaptionLine>, paragraphs: CallParagraphs, times: Map<UUID, Pair<Double, Double>>, broken: BrokenWords,
+    style: TextStyle, look: CaptionTheme, sideways: Boolean, large: Boolean, modifier: Modifier,
+) {
     val density = LocalDensity.current
     BoxWithConstraints(modifier.padding(bottom = OzenSpacing.Unit)) {
         // An alarm over the words takes some of the room and must not change
         // their size, so the most there ever was counts.
         val most = remember(constraints.maxWidth, density, style.fontSize) { floatArrayOf(0f) }
         most[0] = maxOf(most[0], maxHeight.value)
-        val size = with(density) { CallWords.size(style.fontSize.toDp().value.toDouble(), most[0].toDouble(), sideways) { it * style.lineHeight.value }.dp.toSp() }
+        val size = with(density) { CallWords.size(style.fontSize.toDp().value.toDouble(), most[0].toDouble(), sideways, large) { it * style.lineHeight.value }.dp.toSp() }
         val said = paragraphs.join(
             lines.map { line ->
                 val (first, last) = times[line.id] ?: (0.0 to 0.0)
-                CallParagraphs.Row(line.id, line.text, first, last, line.spoken, line.rightToLeft)
+                CallParagraphs.Row(line.id, line.spoken, first, last, line.rightToLeft)
             },
         )
-        Column(Modifier.fillMaxSize()) {
-            FlowingWords(said, style.copy(fontSize = size), look.text, Modifier.weight(1f).fillMaxWidth())
-            if (saying != null) SayingView(
-                saying, style, look,
-                Modifier.heightIn(max = this@BoxWithConstraints.maxHeight * 0.6f).verticalScroll(rememberScrollState()).padding(vertical = OzenSpacing.Page),
-            )
+        val language = lines.last().let { it.languageCode ?: if (it.rightToLeft) "he" else "en" }
+        FlowingWords(said, language, broken, style.copy(fontSize = size), look.text, Modifier.fillMaxSize())
+    }
+}
+
+/**
+ * The lines of a call's words, which stay as they are while the words come in
+ * (see [CallLines]). Not observed: they follow from the words, the size and
+ * the width.
+ */
+private class BrokenWords {
+    private var brokenFor: Any? = null
+    private var newest: UUID? = null
+    private val lines = HashMap<UUID, CallLines>()
+    private val fitting = HashMap<String, Boolean>()
+
+    /** The lowest place that any words had, in pixels from the first ones. */
+    var lowest = 0f
+
+    fun of(paragraphs: List<CallParagraphs.Paragraph>, language: String, room: Any, fits: (String) -> Boolean): List<List<String>> {
+        if (room != brokenFor) {
+            brokenFor = room
+            lines.clear()
+            fitting.clear()
+            lowest = 0f
         }
+        val last = paragraphs.lastOrNull()?.id
+        if (newest != last) newest?.let { lines[it]?.finish() }
+        newest = last
+        if (fitting.size > MEASURED) fitting.clear()
+        return paragraphs.map { paragraph ->
+            // Without the breaks that a long caption gets elsewhere after a sentence.
+            lines.getOrPut(paragraph.id, ::CallLines).apply { update(CaptionLayout.flowingText(paragraph.text, language)) { fitting.getOrPut(it) { fits(it) } } }.lines
+        }
+    }
+
+    companion object {
+        const val MEASURED = 5_000
     }
 }
 
 /** One whole line: its place among the words of the call, in pixels from their beginning. */
-private class WordsRow(val paragraph: Int, val line: Int, val top: Float, val bottom: Float)
+private class WordsRow(val paragraph: CallParagraphs.Paragraph, val text: String, val top: Float, val bottom: Float)
+
+private fun TextStyle.reading(rightToLeft: Boolean) =
+    copy(textDirection = if (rightToLeft) TextDirection.Rtl else TextDirection.Ltr, textAlign = if (rightToLeft) TextAlign.Right else TextAlign.Left)
 
 @Composable
-private fun FlowingWords(paragraphs: List<CallParagraphs.Paragraph>, style: TextStyle, color: Color, modifier: Modifier) {
-    val measurer = rememberTextMeasurer(cacheSize = 0)
+private fun FlowingWords(paragraphs: List<CallParagraphs.Paragraph>, language: String, broken: BrokenWords, style: TextStyle, color: Color, modifier: Modifier) {
+    val measurer = rememberTextMeasurer(cacheSize = 32)
     BoxWithConstraints(modifier.testTag(SIMPLE_CAPTIONS)) {
         if (paragraphs.isEmpty()) return@BoxWithConstraints
         val width = constraints.maxWidth
         val room = constraints.maxHeight.toFloat()
-        // Only a paragraph that changed is laid out again.
-        val known = remember(width, style) { HashMap<UUID, Pair<String, TextLayoutResult>>() }
-        val laid = paragraphs.map { paragraph ->
-            known[paragraph.id]?.takeIf { it.first == paragraph.text }?.second ?: measurer.measure(
-                paragraph.text,
-                style.copy(
-                    textDirection = if (paragraph.rightToLeft) TextDirection.Rtl else TextDirection.Ltr,
-                    textAlign = if (paragraph.rightToLeft) TextAlign.Right else TextAlign.Left,
-                    hyphens = Hyphens.Auto,
-                ),
-                constraints = Constraints(minWidth = width, maxWidth = width),
-            ).also { known[paragraph.id] = paragraph.text to it }
-        }
+        val lines = broken.of(paragraphs, language, Triple(width, style, LocalDensity.current)) { measurer.measure(it, style, softWrap = false, skipCache = true).size.width <= width }
         // Every line is as high as the next, whatever its letters: a Hebrew one
         // comes from another font, and Android makes room for that font's height.
         val step = with(LocalDensity.current) { style.fontSize.toPx() } * style.lineHeight.value
         val rows = buildList {
             var top = 0f
-            laid.forEachIndexed { paragraph, layout ->
-                if (paragraph > 0) top += step * CallWords.PARAGRAPH_GAP.toFloat()
-                for (line in 0 until layout.lineCount) {
+            paragraphs.forEachIndexed { at, paragraph ->
+                if (at > 0) top += step * CallWords.PARAGRAPH_GAP.toFloat()
+                for (line in lines[at]) {
                     add(WordsRow(paragraph, line, top, top + step))
                     top += step
                 }
             }
         }
 
-        val height = rows.last().bottom
-        val tallest = remember(width, style) { floatArrayOf(0f) }
-        val empty = CallWords.emptyBelow(height, tallest[0], step)
-        tallest[0] = height + empty
-        val newest = (rows.size - CallWords.linesShown((room - empty).toDouble(), step.toDouble(), laid.map { it.lineCount })).coerceIn(0, rows.lastIndex)
+        // Lines only move up. Words that are taken back leave their place empty for the next ones.
+        broken.lowest = maxOf(broken.lowest, rows.last().bottom)
+        val empty = broken.lowest - rows.last().bottom
+        val newest = (rows.size - CallWords.linesShown((room - empty).toDouble(), step.toDouble(), lines.map { it.size })).coerceIn(0, rows.lastIndex)
 
         // The row at the top while a finger holds earlier words; null at the newest.
-        var pulled by remember(width, style) { mutableStateOf<Int?>(null) }
+        var pulled by remember(width, style, broken) { mutableStateOf<Int?>(null) }
         val newestNow by rememberUpdatedState(newest)
-        val pull = remember(width, style) {
+        val pull = remember(width, style, broken) {
             var way = 0f
             { delta: Float ->
                 way += delta
@@ -363,16 +412,18 @@ private fun FlowingWords(paragraphs: List<CallParagraphs.Paragraph>, style: Text
 
         // Where in the words the room begins, on its way to where it should.
         val back = pulled?.takeIf { it < newest }
-        val target = if (back != null) rows[back].top else height + empty - room
-        val at = remember(width, style) { Animatable(target) }
+        val target = if (back != null) rows[back].top else broken.lowest - room
+        // An alarm at the top takes the room of the oldest lines, and the others stay where they are.
+        val at = remember(width, style, room, broken) { Animatable(target) }
         val still = ReducedMotion.isOn()
         LaunchedEffect(target, still, back != null) {
             if (still || back != null || abs(target - at.value) > room) at.snapTo(target) else at.animateTo(target, tween(MOVE_MILLIS))
         }
-        // At rest only whole lines stand; on the way the ones that leave are still seen.
+        // At rest only whole lines stand. On the way the ones that leave are still
+        // seen, and a new one appears in its place once the others have made room.
         val moves = abs(at.value - target) > 0.5f
         val shown = when {
-            moves -> rows.filter { it.bottom > at.value && it.top < at.value + room }
+            moves -> rows.filter { it.bottom > at.value && it.bottom <= at.value + room + 0.5f }
             back != null -> rows.drop(back).takeWhile { it.bottom - target <= room + 0.5f }
             else -> rows.drop(newest)
         }
@@ -385,43 +436,24 @@ private fun FlowingWords(paragraphs: List<CallParagraphs.Paragraph>, style: Text
                     scrollBy { _, y -> pull(-y); true }
                 },
         ) {
-            for ((paragraph, part) in shown.groupBy { it.paragraph }) {
-                val layout = laid[paragraph]
-                val words = layout.layoutInput.text.text.substring(layout.getLineStart(part.first().line), layout.getLineEnd(part.last().line, visibleEnd = true))
+            for (part in shown.groupBy { it.paragraph.id }.values) {
+                val paragraph = part.first().paragraph
+                val words = part.joinToString(" ") { it.text }.trim()
                 Box(
                     Modifier.offset { IntOffset(0, (part.first().top - at.value).roundToInt()) }
                         .fillMaxWidth().height(with(LocalDensity.current) { (step * part.size).toDp() })
                         .drawBehind {
                             part.forEachIndexed { at, row ->
-                                clipRect(top = step * at, bottom = step * (at + 1)) { drawText(layout, color, Offset(0f, step * (at + BASELINE) - layout.getLineBaseline(row.line))) }
+                                val laid = measurer.measure(row.text, style.reading(paragraph.rightToLeft), softWrap = false, constraints = Constraints(minWidth = width, maxWidth = width))
+                                clipRect(top = step * at, bottom = step * (at + 1)) { drawText(laid, color, Offset(0f, step * (at + BASELINE) - laid.firstBaseline)) }
                             }
                         }
                         .semantics {
                             text = AnnotatedString(words)
-                            contentDescription = paragraphs[paragraph].spoken
+                            contentDescription = paragraph.text
                         },
                 )
             }
-        }
-    }
-}
-
-/** In words, quiet in colour and well apart from the red one. Its room stays once the call is over. */
-@Composable
-private fun AloudButton(on: Boolean, style: TextStyle, look: CaptionTheme, gone: Boolean, onChange: (Boolean) -> Unit) {
-    val shape = RoundedCornerShape(24.dp)
-    val shown = if (gone) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier
-    Box(shown.fillMaxWidth().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
-        Row(
-            Modifier.widthIn(max = 420.dp).fillMaxWidth().heightIn(min = 64.dp).clip(shape)
-                .background(if (on) look.chrome else look.chrome.copy(alpha = 0.12f)).border(1.dp, look.chrome.copy(alpha = 0.6f), shape)
-                .toggleable(on, enabled = !gone, role = Role.Switch, onValueChange = onChange)
-                .padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit).testTag(CALL_ALOUD),
-            Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
-        ) {
-            val color = if (on) look.background else look.chrome
-            Icon(if (on) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
-            WholeWordsText(SpeakingRoute.speakerButton(), style.copy(fontSize = style.fontSize * 0.75f), color, textAlign = TextAlign.Center)
         }
     }
 }
@@ -481,5 +513,9 @@ internal const val SIMPLE_CAPTIONS = "simpleCaptions"
 internal const val SIMPLE_SAYING = "simpleSaying"
 /** Where the letters stand in the height of their line. */
 private const val BASELINE = 0.775f
+
+/** What Ozen says and the calm line below it, against the words of the call. */
+private const val LINE_SIZE = 0.72f
+private const val NOTE_SIZE = 0.5f
 private const val MOVE_MILLIS = 300
 private val SIDEWAYS = 500.dp

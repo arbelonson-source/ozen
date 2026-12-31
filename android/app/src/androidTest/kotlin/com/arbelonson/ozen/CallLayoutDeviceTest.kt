@@ -32,6 +32,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.Density
@@ -43,6 +44,8 @@ import com.arbelonson.ozen.core.CallLineState
 import com.arbelonson.ozen.core.CallSettings
 import com.arbelonson.ozen.core.CallSource
 import com.arbelonson.ozen.core.CallText
+import com.arbelonson.ozen.core.CallerVoice
+import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.DisplayPreferences
 import com.arbelonson.ozen.core.EngineUnavailability
 import com.arbelonson.ozen.core.FakeCallLine
@@ -168,9 +171,11 @@ class CallLayoutDeviceTest {
 
     private val times = HashMap<UUID, Pair<Double, Double>>()
 
-    private fun said(text: String, id: UUID = UUID.randomUUID(), isFinal: Boolean = true, at: Double = 0.0): CaptionLine {
-        times[id] = at to at + 1
-        return CaptionLine(id, text, isFinal, rightToLeft = text.first() in '\u05D0'..'\u05EA')
+    private fun said(text: String, id: UUID = UUID.randomUUID(), isFinal: Boolean = true, at: Double = 0.0, until: Double = at + 1): CaptionLine {
+        times[id] = at to until
+        val rightToLeft = text.first() in '\u05D0'..'\u05EA'
+        // Everywhere else a long line gets a break after a sentence.
+        return CaptionLine(id, CaptionLayout.displayText(text, if (rightToLeft) "he" else "en"), isFinal, spoken = text, rightToLeft = rightToLeft)
     }
 
     private fun lines(vararg text: String) = text.mapIndexed { at, words -> said(words, at = at * 10.0) }
@@ -179,9 +184,9 @@ class CallLayoutDeviceTest {
     fun theSimpleScreenShowsTheCallerTheirWordsAndOneButtonWhole() {
         val hebrew = lines("שלום אמא, מה שלומך?", "אני מגיעה מחר בצהריים, בסביבות שתיים וחצי")
         val english = lines("Hi Mum, how are you?", "I am coming tomorrow at noon, around half past two")
-        fun simple(name: String, call: CallScreen, words: Boolean = false, failure: PipelineFailure? = null, nobodySpeaks: Boolean = false, roomIsSilent: Boolean = false, endsSoon: Boolean = false, aloud: Boolean? = false) = everyWay(name, whole = true) { look ->
+        fun simple(name: String, call: CallScreen, words: Boolean = false, failure: PipelineFailure? = null, nobodySpeaks: Boolean = false, roomIsSilent: Boolean = false, endsSoon: Boolean = false) = everyWay(name, whole = true) { look ->
             val said = if (!words) emptyList() else if (Localization.language == UILanguage.Hebrew) hebrew else english
-            SimpleCallScreen(call, said, captionsRun = true, failure = failure, callerUnheard = roomIsSilent, nobodySpeaks = nobodySpeaks, endsSoon = endsSoon, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {}, aloud = aloud, times = times)
+            SimpleCallScreen(call, said, captionsRun = true, failure = failure, callerUnheard = roomIsSilent, nobodySpeaks = nobodySpeaks, endsSoon = endsSoon, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {}, times = times)
         }
         screen("1080x2400", 420)
         simple("simple-ringing", CallScreen.Ringing(dana))
@@ -193,7 +198,6 @@ class CallLayoutDeviceTest {
         simple("simple-nobody-speaks", CallScreen.Talking(dana, 0.0), words = true, nobodySpeaks = true)
         simple("simple-room-not-heard", CallScreen.Talking(dana, 0.0), words = true, nobodySpeaks = true, roomIsSilent = true)
         simple("simple-room-not-heard-no-words", CallScreen.Talking(dana, 0.0), roomIsSilent = true)
-        simple("simple-aloud", CallScreen.Talking(dana, 0.0), words = true, aloud = true)
         simple("simple-ends-soon", CallScreen.Talking(dana, 0.0), words = true, endsSoon = true)
         simple("simple-lost", CallScreen.Over(dana, CallOver.LineLost, 1_798_700_000.0), words = true)
         simple("simple-over", CallScreen.Over(dana, CallOver.CallerLeft, 1_798_700_000.0))
@@ -252,15 +256,23 @@ class CallLayoutDeviceTest {
     private val heard = mutableStateOf(emptyList<CaptionLine>())
     private val call = mutableStateOf<CallScreen>(CallScreen.None)
     private var putAway = 0
+    private val quiet = mutableStateOf(false)
 
-    private fun reading(lines: List<CaptionLine>) {
+    private fun reading(lines: List<CaptionLine>, captionSize: Double = 34.0, font: Float = 1f) {
+        compose.runOnUiThread { compose.activity.setContent {} }
+        compose.waitForIdle()
         heard.value = lines
         call.value = CallScreen.Talking(dana, 0.0)
         compose.runOnUiThread {
             compose.activity.setContent {
                 val look = CaptionTheme.of(DisplayPreferences.Theme.Dark, true, false)
-                OzenTheme(dark = true) {
-                    SimpleCallScreen(call.value, heard.value, captionsRun = true, failure = null, callerUnheard = false, nobodySpeaks = false, endsSoon = false, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = { putAway++ }, times = times)
+                CompositionLocalProvider(
+                    LocalDensity provides Density(LocalDensity.current.density, font),
+                    LocalLayoutDirection provides if (Localization.language.isRightToLeft) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                ) {
+                    OzenTheme(dark = true) {
+                        SimpleCallScreen(call.value, heard.value, captionsRun = true, failure = null, callerUnheard = false, nobodySpeaks = quiet.value, endsSoon = false, look = look, chosenSize = captionSize, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = { putAway++ }, times = times)
+                    }
                 }
             }
         }
@@ -292,7 +304,7 @@ class CallLayoutDeviceTest {
         }
         val above = parts.minOf { it.boundsInRoot.top } - room.top
         assertTrue("$above px stand empty over the words", above < line * (1 + CallWords.PARAGRAPH_GAP) || parts.sumOf { it.size.height } < room.height - 2 * line)
-        return Shown(parts.flatMap { it.config[SemanticsProperties.Text].single().text.split(" ").filter(String::isNotBlank) }, parts.sumOf { Math.round(it.size.height / line) })
+        return Shown(parts.flatMap { it.config[SemanticsProperties.Text].single().text.split(" ").map { word -> word.trim { it in "\u200E\u200F\u2068\u2069" } }.filter(String::isNotBlank) }, parts.sumOf { Math.round(it.size.height / line) })
     }
 
     private val numbered = List(90) { "word$it" }
@@ -322,6 +334,87 @@ class CallLayoutDeviceTest {
     }
 
     @Test
+    fun halfAMinuteWithoutAPauseStaysOneSizeAndOnlyMovesUp() {
+        screen("1080x2400", 420)
+        Localization.language = UILanguage.Hebrew
+        val speech = ("היי אמא מה שלומך אני רק רוצה לספר לך על היום כי היה פה בלגן שלם מהבוקר קודם כול האוטובוס לא הגיע אז הלכתי ברגל עד " +
+            "התחנה הבאה ושם פגשתי את רותי מהבניין הישן והיא מוסרת לך דרישת שלום ואומרת שהיא תבוא לבקר אותך ביום שלישי בערב אחרי העבודה " +
+            "אחר כך הייתי בבית המרקחת ולקחתי את התרופות שביקשת וגם את המשחה לידיים והרוקחת אמרה לקחת כדור אחד בבוקר ואחד בערב תמיד אחרי האוכל " +
+            "אז אני מגיעה אלייך מחר בסביבות שתיים וחצי ונשב לאכול ביחד").split(" ")
+        for ((name, captions, font) in listOf(Triple("usual", DisplayPreferences().fontSize, 1f), Triple("largest", DisplayPreferences.maximumFontSize.toDouble(), 2f))) {
+            reading(listOf(said("היי")), captions, font)
+            val line = compose.onNodeWithContentDescription("היי").fetchSemanticsNode().size.height.toFloat()
+            val ids = List(20) { UUID.randomUUID() }
+            var first = 0
+            var most = 0
+            for (count in 1..75) {
+                // The engine cuts long speech into rows about every four seconds.
+                // A full stop comes into the first line long after it was read.
+                hear(speech.take(count).mapIndexed { at, word -> if (at == 1 && count > 40) "$word." else word }.chunked(10).mapIndexed { row, words -> said(words.joinToString(" "), ids[row], isFinal = count > (row + 1) * 10, at = row * 4.0, until = row * 4.0 + (words.size - 1) * 0.4) })
+                val now = shown(line)
+                assertEquals("$name: the newest word is not there after $count", speech[count - 1], now.words.last())
+                val top = count - now.words.size
+                assertEquals("$name: a word is missing in the middle after $count", speech.subList(top, count), now.words)
+                assertTrue("$name: it moved back down after $count", top >= first)
+                first = top
+                most = maxOf(most, now.lines)
+                if (count == 1 || count % 15 == 0) picture("half-minute-$name-${count * 2 / 5}s")
+            }
+            assertTrue("$name: it never became full", first > 0)
+            assertTrue("$name: only $most lines", most >= if (name == "usual") 9 else 7)
+        }
+    }
+
+    /** Where every line stands, and how large it is. */
+    private fun places() = compose.onNodeWithTag(SIMPLE_CAPTIONS).fetchSemanticsNode().let { box ->
+        checks.everyNode(inDialog = false).filter { node -> generateSequence(node.parent) { it.parent }.any { it.id == box.id } && node.config.getOrNull(SemanticsProperties.Text) != null }
+    }.map { it.config[SemanticsProperties.Text].single().text to it.boundsInRoot }
+
+    @Test
+    fun theEndOfTheCallStandsInThePlaceOfTheButtonAndNoWordMoves() {
+        for ((size, name) in listOf("1080x2400" to "ended", "720x1280" to "small-ended", "2400x1080" to "sideways-ended")) {
+            screen(size, if (size == "720x1280") 320 else 420)
+            for (language in listOf(UILanguage.English, UILanguage.Hebrew)) for (many in listOf(1, 40)) {
+                Localization.language = language
+                quiet.value = false
+                reading(listOf(said(if (language == UILanguage.Hebrew) List(many) { "מילה" }.joinToString(" ") else numbered.take(many).joinToString(" "))))
+                val before = places()
+                val button = compose.onNodeWithTag(HANG_UP).fetchSemanticsNode().boundsInRoot
+                compose.runOnUiThread { quiet.value = true }
+                compose.waitForIdle()
+                compose.onNodeWithText(CallText.nobodySpeaks).assertIsDisplayed()
+                assertEquals("$name: a note moved the words", before, places())
+                assertEquals("$name: a note moved the button", button, compose.onNodeWithTag(HANG_UP).fetchSemanticsNode().boundsInRoot)
+                for (how in listOf(CallOver.LineLost, CallOver.HungUp)) {
+                    compose.runOnUiThread { call.value = CallScreen.Over(dana, how, 1_798_700_000.0) }
+                    compose.waitForIdle()
+                    assertEquals("$name: the end moved the words", before, places())
+                    val said = compose.onNodeWithTag(SIMPLE_SAYING).assertIsDisplayed().fetchSemanticsNode()
+                    assertTrue("$name: cut", checks.wholly(said))
+                    assertTrue("$name: not where the button was", said.boundsInRoot.overlaps(button))
+                    assertTrue(compose.onAllNodesWithTag(HANG_UP).fetchSemanticsNodes().isEmpty())
+                }
+                if (many == 40) picture("simple-$name-${language.name.lowercase()}")
+                compose.runOnUiThread { quiet.value = false }
+            }
+        }
+    }
+
+    @Test
+    fun aCallRightAfterAnotherBeginsAtTheBottomAgain() {
+        screen("720x1280", 320)
+        reading(listOf(said("Hello")))
+        val first = places().single().second
+        hear(listOf(said(numbered.joinToString(" "))))
+        compose.runOnUiThread {
+            heard.value = listOf(said("Hello"))
+            call.value = CallScreen.Talking(IncomingCall("b", "Noa"), 60.0)
+        }
+        compose.waitForIdle()
+        assertEquals(first, places().single().second)
+    }
+
+    @Test
     fun aPauseBeginsAParagraphAndWordsWithoutOneRunOn() {
         screen("720x1280", 320)
         val line = oneLine()
@@ -335,12 +428,12 @@ class CallLayoutDeviceTest {
     }
 
     @Test
-    fun threeLinesFitSidewaysAndEveryLineIsWhole() {
+    fun fiveLinesFitSidewaysAndEveryLineIsWhole() {
         screen("1280x720", 320)
         val line = oneLine()
         hear(listOf(said(numbered.joinToString(" "))))
         val now = shown(line)
-        assertTrue("only ${now.lines} lines", now.lines >= 3)
+        assertTrue("only ${now.lines} lines", now.lines >= 5)
         assertEquals("word89", now.words.last())
         picture("sideways-flowing")
     }
@@ -396,6 +489,20 @@ class CallLayoutDeviceTest {
         compose.mainClock.advanceTimeBy(2_000)
         assertEquals(1, putAway)
         compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun theFamilyChoosesHowTheCallersVoicePlays() {
+        val calls = mutableStateOf(CallSettings(takesCalls = true))
+        val line = FakeCallLine(CallLineState.Ready)
+        shown(UILanguage.English, dark = false, font = 1f, "settings-voice") {
+            CallsSection(calls.value, CallsAccess(line, LinkChange(line, kotlinx.coroutines.MainScope())) { change -> calls.value = change(calls.value) }, quietHours = false, onLink = {})
+        }
+        for ((name, way) in listOf(CallText.callerVoiceLoud to CallerVoice.Aloud, CallText.callerVoiceNone to CallerVoice.Off, CallText.callerVoiceEar to CallerVoice.Ear)) {
+            compose.onNodeWithText(name).performScrollTo().performClick()
+            compose.waitForIdle()
+            assertEquals(way, calls.value.callerVoice)
+        }
     }
 
     @Test

@@ -102,6 +102,12 @@ object CaptionLayout {
         directed(joiningNumbers(readableText(text), languageCode), languageCode)
 
     /**
+     * The same for words that run on without a break of their own: only the
+     * room ends a line.
+     */
+    fun flowingText(text: String, languageCode: String): String = directed(joiningNumbers(text, languageCode), languageCode)
+
+    /**
      * Spaces inside a phone number, a dose, or between an amount and what
      * it counts ("3 pills") become no-break spaces so a caption line never
      * wraps in the middle of one, and a phone number's hyphens become

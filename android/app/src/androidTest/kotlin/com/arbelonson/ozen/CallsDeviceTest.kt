@@ -176,9 +176,7 @@ class CallsDeviceTest {
             assertFalse(exists(RINGING_CARD))
             compose.onNodeWithTag(ANSWER_CALL).performClick()
             waitFor("call") { s.line.phase.value.isConnected && exists(HANG_UP) }
-            assertFalse("a button that is too much", exists(MUTE_CALL) || exists(DECLINE_CALL))
-            compose.onNodeWithTag(CALL_ALOUD).performClick()
-            waitFor("the voice on the loudspeaker") { s.calls.aloud.value }
+            assertFalse("more than one button", exists(MUTE_CALL) || exists(CALL_ALOUD) || exists(DECLINE_CALL))
             compose.onNodeWithTag(HANG_UP).performClick()
             compose.waitForIdle()
             assertTrue("the second tap of a double tap on Answer ended the call", s.line.phase.value.isConnected)

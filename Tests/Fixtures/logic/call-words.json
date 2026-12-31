@@ -1,131 +1,149 @@
 {
-  "about": "The words on the simple call screen flow like captions on TV. `sizes`: one size for the whole call, the largest that leaves enough whole lines; a line is 1.3 times the size here. `shown`: how many whole lines have room, counted from the newest up; `paragraphs` are their numbers of lines, the oldest first. `rows`: what the engine gives, with the times its first and latest words came, and the paragraphs it becomes. Every row is looked at once when it comes, and what was decided then stays.",
-  "wholeLines": 7,
-  "wholeLinesSideways": 3,
+  "about": "The words on the simple call screen flow like captions on TV. `sizes`: one size for the whole call, the largest that leaves enough whole lines; a line is 1.3 times the size here. `shown`: how many whole lines have room, counted from the newest up; `paragraphs` are their numbers of lines, the oldest first. `rows`: what the engine gives, with the times its first and latest words came, and the paragraphs it becomes. Every row is looked at once when it comes, and what was decided then stays. `lines`: one paragraph while its words come in and are corrected; `room` is how many characters one line holds. A line that has moved up stays as it is where it can, and lines that a correction left over stay free; `finish` means that another paragraph has begun.",
+  "wholeLines": 9,
+  "wholeLinesLarge": 7,
+  "largeCaptions": 45,
+  "wholeLinesSideways": 5,
   "smallest": 30,
   "paragraphGap": 0.5,
   "pauseSeconds": 1.5,
   "spokenWordsPerSecond": 2.5,
   "returnsAfterSeconds": 5,
   "sizes": [
-    {"largest": 57, "room": 540, "sideways": false, "size": 57.0},
-    {"largest": 57, "room": 420, "sideways": false, "size": 46.0},
-    {"largest": 64, "room": 540, "sideways": false, "size": 59.0},
-    {"largest": 53, "room": 280, "sideways": false, "size": 30.0},
-    {"largest": 53, "room": 200, "sideways": false, "size": 30.0},
-    {"largest": 57, "room": 290, "sideways": true, "size": 57.0},
-    {"largest": 57, "room": 200, "sideways": true, "size": 51.0},
-    {"largest": 96, "room": 900, "sideways": false, "size": 96.0},
-    {"largest": 24, "room": 100, "sideways": false, "size": 24.0}
+    {"largest": 57, "room": 540, "sideways": false, "size": 46.0, "large": false},
+    {"largest": 57, "room": 540, "sideways": false, "size": 57.0, "large": true},
+    {"largest": 57, "room": 420, "sideways": false, "size": 35.0, "large": false},
+    {"largest": 57, "room": 420, "sideways": false, "size": 46.0, "large": true},
+    {"largest": 64, "room": 540, "sideways": false, "size": 46.0, "large": false},
+    {"largest": 64, "room": 540, "sideways": false, "size": 59.0, "large": true},
+    {"largest": 53, "room": 280, "sideways": false, "size": 30.0, "large": false},
+    {"largest": 53, "room": 280, "sideways": false, "size": 30.0, "large": true},
+    {"largest": 53, "room": 200, "sideways": false, "size": 30.0, "large": false},
+    {"largest": 53, "room": 200, "sideways": false, "size": 30.0, "large": true},
+    {"largest": 57, "room": 290, "sideways": true, "size": 44.0, "large": false},
+    {"largest": 57, "room": 200, "sideways": true, "size": 30.0, "large": false},
+    {"largest": 96, "room": 900, "sideways": false, "size": 76.0, "large": false},
+    {"largest": 96, "room": 900, "sideways": false, "size": 96.0, "large": true},
+    {"largest": 24, "room": 100, "sideways": false, "size": 24.0, "large": false},
+    {"largest": 24, "room": 100, "sideways": false, "size": 24.0, "large": true}
   ],
   "shown": [
-    {
-      "name": "one paragraph fills the room",
-      "room": 420,
-      "lineHeight": 60,
-      "paragraphs": [20],
-      "shown": 7
-    },
-    {
-      "name": "never a part of a line",
-      "room": 419,
-      "lineHeight": 60,
-      "paragraphs": [20],
-      "shown": 6
-    },
-    {
-      "name": "the space between paragraphs takes its room",
-      "room": 420,
-      "lineHeight": 60,
-      "paragraphs": [5, 3],
-      "shown": 6
-    },
-    {
-      "name": "three short ones",
-      "room": 420,
-      "lineHeight": 60,
-      "paragraphs": [1, 1, 1],
-      "shown": 3
-    },
-    {
-      "name": "less than there is room for",
-      "room": 420,
-      "lineHeight": 60,
-      "paragraphs": [2],
-      "shown": 2
-    },
-    {
-      "name": "nothing said yet",
-      "room": 420,
-      "lineHeight": 60,
-      "paragraphs": [],
-      "shown": 0
-    }
+    {"name": "one paragraph fills the room", "room": 420, "lineHeight": 60, "paragraphs": [20], "shown": 7},
+    {"name": "never a part of a line", "room": 419, "lineHeight": 60, "paragraphs": [20], "shown": 6},
+    {"name": "the space between paragraphs takes its room", "room": 420, "lineHeight": 60, "paragraphs": [5, 3], "shown": 6},
+    {"name": "three short ones", "room": 420, "lineHeight": 60, "paragraphs": [1, 1, 1], "shown": 3},
+    {"name": "less than there is room for", "room": 420, "lineHeight": 60, "paragraphs": [2], "shown": 2},
+    {"name": "nothing said yet", "room": 420, "lineHeight": 60, "paragraphs": [], "shown": 0}
   ],
   "rows": [
     {
       "name": "the engine cuts a long speech into rows: one paragraph",
-      "rows": [
-        ["a", "follow the signs and", 10, 14],
-        ["b", "listen well", 14.6, 16],
-        ["c", "to the warnings.", 16.2, 17]
-      ],
+      "rows": [["a", "follow the signs and", 10, 14], ["b", "listen well", 14.6, 16], ["c", "to the warnings.", 16.2, 17]],
       "paragraphs": ["follow the signs and listen well to the warnings."]
     },
     {
       "name": "after a pause a new one begins",
-      "rows": [
-        ["a", "Hello, this is Ruth.", 10, 12],
-        ["b", "Can you hear me?", 16, 17]
-      ],
+      "rows": [["a", "Hello, this is Ruth.", 10, 12], ["b", "Can you hear me?", 16, 17]],
       "paragraphs": ["Hello, this is Ruth.", "Can you hear me?"]
     },
     {
       "name": "a breath is no pause",
-      "rows": [
-        ["a", "Hello, this is Ruth.", 10, 12],
-        ["b", "Can you hear me?", 14, 15]
-      ],
+      "rows": [["a", "Hello, this is Ruth.", 10, 12], ["b", "Can you hear me?", 14, 15]],
       "paragraphs": ["Hello, this is Ruth. Can you hear me?"]
     },
     {
       "name": "an engine that gives whole sentences: the time it took to say one is no silence",
-      "rows": [
-        ["a", "one two three four five", 10, 10],
-        ["b", "one two three four five six seven eight nine ten", 15, 15],
-        ["c", "yes", 20, 20]
-      ],
+      "rows": [["a", "one two three four five", 10, 10], ["b", "one two three four five six seven eight nine ten", 15, 15], ["c", "yes", 20, 20]],
       "paragraphs": ["one two three four five one two three four five six seven eight nine ten", "yes"]
     },
     {
       "name": "nothing in a row is no paragraph",
-      "rows": [
-        ["a", "Yes.", 10, 11],
-        ["b", "  ", 12, 12],
-        ["c", "Good.", 12, 13]
-      ],
+      "rows": [["a", "Yes.", 10, 11], ["b", "  ", 12, 12], ["c", "Good.", 12, 13]],
       "paragraphs": ["Yes. Good."]
     },
     {
       "name": "Chinese goes on without a space, and with one next to other letters",
-      "rows": [
-        ["a", "今天下午。", 10, 12],
-        ["b", "三点来", 12.5, 13],
-        ["c", "OK", 13.2, 14]
-      ],
+      "rows": [["a", "今天下午。", 10, 12], ["b", "三点来", 12.5, 13], ["c", "OK", 13.2, 14]],
       "paragraphs": ["今天下午。三点来 OK"]
     },
     {
       "name": "what was decided stays when the times are corrected",
-      "rows": [
-        ["a", "Hello, this is Ruth.", 10, 12],
-        ["b", "Can you", 16, 16.5]
-      ],
-      "then": [
-        ["a", "Hello, this is Ruth.", 10, 15.8],
-        ["b", "Can you hear me?", 16, 17]
-      ],
+      "rows": [["a", "Hello, this is Ruth.", 10, 12], ["b", "Can you", 16, 16.5]],
+      "then": [["a", "Hello, this is Ruth.", 10, 15.8], ["b", "Can you hear me?", 16, 17]],
       "paragraphs": ["Hello, this is Ruth.", "Can you hear me?"]
+    }
+  ],
+  "lines": [
+    {
+      "name": "new words go into the last line",
+      "room": 11,
+      "steps": [
+        {"text": "one two", "lines": ["one two"]},
+        {"text": "one two six", "lines": ["one two six"]},
+        {"text": "one two six ten", "lines": ["one two six", "ten"]},
+        {"text": "one two six ten red", "lines": ["one two six", "ten red"]}
+      ]
+    },
+    {
+      "name": "a full stop that comes or goes changes nothing but itself",
+      "room": 12,
+      "steps": [
+        {"text": "one two six ten red", "lines": ["one two six", "ten red"]},
+        {"text": "one two. Six ten red", "lines": ["one two. Six", "ten red"]},
+        {"text": "one two six ten red.", "lines": ["one two six", "ten red."]}
+      ]
+    },
+    {
+      "name": "a line that has moved up stays, also when a word is taken out of it",
+      "room": 12,
+      "steps": [
+        {"text": "one two six ten red", "lines": ["one two six", "ten red"]},
+        {"text": "one six ten red big", "lines": ["one six", "ten red big"]}
+      ]
+    },
+    {
+      "name": "a word that has no room any more wraps the lines from there on",
+      "room": 12,
+      "steps": [
+        {"text": "one two six ten red", "lines": ["one two six", "ten red"]},
+        {"text": "one twothousand six ten red", "lines": ["one", "twothousand", "six ten red"]}
+      ]
+    },
+    {
+      "name": "a guess that gets shorter leaves its lines free for the next words",
+      "room": 11,
+      "steps": [
+        {"text": "one two six ten red big old", "lines": ["one two six", "ten red big", "old"]},
+        {"text": "one two", "lines": ["one two", "", ""]},
+        {"text": "one two red big", "lines": ["one two red", "big", ""]},
+        {"text": "one two red big new ten six", "lines": ["one two red", "big new ten", "six"]}
+      ]
+    },
+    {
+      "name": "the next paragraph takes one of the free lines",
+      "room": 11,
+      "steps": [
+        {"text": "one two six ten", "lines": ["one two six", "ten"]},
+        {"text": "one two", "lines": ["one two", ""]},
+        {"text": "one two", "lines": ["one two"], "finish": true}
+      ]
+    },
+    {
+      "name": "a word that no line holds is cut",
+      "room": 6,
+      "steps": [
+        {"text": "abcdefghij kl", "lines": ["abcdef", "ghij", "kl"]},
+        {"text": "abcdefghijklm", "lines": ["abcdef", "ghijkl", "m"]}
+      ]
+    },
+    {
+      "name": "Chinese can wrap at every character, but no line begins with a comma",
+      "room": 5,
+      "steps": [
+        {"text": "今天下午三点来，好", "lines": ["今天下午三", "点来，好"]},
+        {"text": "今天下午三点来，好的", "lines": ["今天下午三", "点来，好的"]},
+        {"text": "今天下午点来，好的", "lines": ["今天下午", "点来，好的"]}
+      ]
     }
   ]
 }

@@ -4,6 +4,8 @@ import android.os.ParcelFileDescriptor
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -185,7 +187,7 @@ class SayInCallDeviceTest {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, font)) {
                     OzenTheme(dark = true) {
                         val low = callRoomIsLow(with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } - keyboard)
-                        Box(Modifier.padding(bottom = keyboard)) {
+                        Box(Modifier.padding(bottom = keyboard).consumeWindowInsets(PaddingValues(bottom = keyboard))) {
                             CallLayout(shownCall.value, Color.Black, 0, card = { shown ->
                                 CallCardText(low) {
                                     when (shown) {
