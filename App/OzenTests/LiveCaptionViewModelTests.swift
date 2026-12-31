@@ -3398,10 +3398,11 @@ struct LiveCaptionViewModelStartupTests {
 @Suite("LiveCaptionViewModel deleting conversations")
 @MainActor
 struct LiveCaptionViewModelDeleteConversationTests {
-    private func makeViewModel() -> (LiveCaptionViewModel, FakeEngine, TranscriptHistoryStore) {
+    private func makeViewModel(
+        in directory: URL = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-delete-\(UUID())", isDirectory: true)
+    ) -> (LiveCaptionViewModel, FakeEngine, TranscriptHistoryStore) {
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder())
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-delete-\(UUID())", isDirectory: true)
         let history = TranscriptHistoryStore(directoryURL: directory.appendingPathComponent("history", isDirectory: true))
         let viewModel = LiveCaptionViewModel(
             settingsStore: SettingsStore(fileURL: directory.appendingPathComponent("settings.json")),
@@ -3419,6 +3420,7 @@ struct LiveCaptionViewModelDeleteConversationTests {
     @Test("orderly termination saves the lines heard after the app went into the background")
     func terminationSavesSinceBackground() async throws {
         let (viewModel, engine, history) = makeViewModel()
+        viewModel.closingSaveWait = 30
         await viewModel.start()
         let now = Date().timeIntervalSince1970
         await say("First line", at: now - 10, into: engine, until: viewModel, count: 1)
@@ -3436,6 +3438,45 @@ struct LiveCaptionViewModelDeleteConversationTests {
         #expect(saved.segments.map(\.text) == ["First line", "Last line"])
         #expect(saved.endedAt != nil)
         #expect(history.listSummaries().count == 1)
+    }
+
+    @Test("closing the app waits for a save that takes more than a second", .timeLimit(.minutes(1)))
+    func terminationWaitsForSlowSave() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-closing-\(UUID())", isDirectory: true)
+        let (viewModel, engine, history) = makeViewModel(in: directory)
+        #expect((2...4).contains(viewModel.closingSaveWait))
+        viewModel.closingSaveWait = 30
+        let other = UUID()
+        try history.save(TranscriptSessionRecord(
+            id: other, startedAt: 1, endedAt: 2, engine: .whisperKit, modelVariant: nil, inputName: nil,
+            segments: [SavedSegment(id: UUID(), text: "Before", speakerName: nil, speakerClusterID: nil, startTimestamp: 1, isCommitted: true)]
+        ))
+        await viewModel.start()
+        await say("Last line", at: Date().timeIntervalSince1970, into: engine, until: viewModel, count: 1)
+        // An edit of another conversation holds the store past the first
+        // second of closing, as a slow phone would.
+        let editing = OSAllocatedUnfairLock(initialState: false)
+        let closing = DispatchSemaphore(value: 0)
+        defer { closing.signal() }
+        var slow = history
+        slow.betweenPatchReadAndWrite = {
+            editing.withLock { $0 = true }
+            closing.wait()
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        let edit = slow
+        Thread.detachNewThread { try? edit.rename(id: other, title: "Visit") }
+        try #require(await eventually { editing.withLock { $0 } })
+
+        closing.signal()
+        viewModel.appWillTerminate()
+
+        // Read from the disk at once: asking the store would wait for the save.
+        let saved = try FileManager.default.contentsOfDirectory(at: directory.appendingPathComponent("history"), includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" && $0.deletingPathExtension().lastPathComponent != other.uuidString }
+            .map { try JSONDecoder().decode(TranscriptSessionRecord.self, from: Data(contentsOf: $0)) }
+        #expect(saved.map { $0.segments.map(\.text) } == [["Last line"]])
+        #expect(saved.first?.endedAt != nil)
     }
 
     @Test("termination leaves deleted and private lines on screen only")

@@ -1045,6 +1045,11 @@ public final class LiveCaptionViewModel {
         listeningCut = nil
     }
 
+    /// The longest a closing app waits for its last lines to be saved, in
+    /// seconds. iOS gives it about five. A busy phone can need more than
+    /// one, and what isn't saved by then is lost.
+    var closingSaveWait: TimeInterval = 3
+
     /// The app is being ended on purpose, not cut off.
     public func appWillTerminate() {
         listeningKeepAliveTask?.cancel()
@@ -1053,7 +1058,7 @@ public final class LiveCaptionViewModel {
         autosaveTask = nil
         // Listening can continue after the background save. Queue the last
         // lines behind any autosave while the lock screen is being cleared.
-        let deadline = DispatchTime.now() + .seconds(1)
+        let deadline = DispatchTime.now() + closingSaveWait
         let saved = DispatchGroup()
         if pipeline.phase.isListening, let record = historyRecord(ended: true) {
             saved.enter()
