@@ -14,6 +14,10 @@ import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.AudioRouting
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.Handler
@@ -101,6 +105,23 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     @Volatile
     private var silencedByMode = false
 
+    /**
+     * The caller's voice is on the loudspeaker, so the phone's own echo
+     * canceller has to take it out of what the microphone sends back. It
+     * works only on the microphone as Android hands it to calls, whose noise
+     * filter would also take a smoke alarm's beep for noise: that filter is
+     * turned off again, and the rest of the time the microphone stays as it
+     * was.
+     */
+    var cancelsEcho = false
+        set(on) {
+            if (on == field) return
+            field = on
+            sourceVersion++
+        }
+
+    private val effects = java.util.concurrent.ConcurrentHashMap<AudioRecord, List<AudioEffect>>()
+
     /** The Android version the silence is judged on; a seam for tests. */
     internal var sdk: Int = Build.VERSION.SDK_INT
 
@@ -166,6 +187,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     }
 
     private fun retire(finished: AudioRecord) {
+        effects.remove(finished)?.forEach { runCatching { it.release() } }
         runCatching { finished.removeOnRoutingChangedListener(routingListener) }
         runCatching { finished.stop() }
         finished.release()
@@ -405,8 +427,25 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     }
 
     @SuppressLint("MissingPermission")
-    private fun microphoneRecord(size: Int) =
-        AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
+    private fun microphoneRecord(size: Int): AudioRecord {
+        val echo = cancelsEcho
+        val source = if (echo) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
+        val made = AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
+        if (echo && made.state == AudioRecord.STATE_INITIALIZED) effects[made] = echoEffects(made.audioSessionId)
+        return made
+    }
+
+    private fun echoEffects(session: Int): List<AudioEffect> = listOfNotNull(
+        effect { AcousticEchoCanceler.create(session)?.also { it.enabled = true } },
+        effect { NoiseSuppressor.create(session)?.also { it.enabled = false } },
+        effect { AutomaticGainControl.create(session)?.also { it.enabled = false } },
+    )
+
+    private fun effect(make: () -> AudioEffect?): AudioEffect? = try {
+        make()
+    } catch (_: RuntimeException) {
+        null
+    }
 
     @SuppressLint("MissingPermission")
     private fun phoneRecord(shared: MediaProjection, size: Int): AudioRecord? {
