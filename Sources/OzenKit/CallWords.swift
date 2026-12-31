@@ -5,9 +5,13 @@ import Foundation
 /// only the engine began a new row. The numbers and cases are shared with
 /// Android (Tests/Fixtures/logic/call-words.json).
 public enum CallWords {
-    /// At least so many lines have room, and so many with the phone sideways.
-    public static let wholeLines = 7
+    /// At least so many lines have room, so that a word stays long enough to
+    /// be read. Fewer and larger ones for a person whose captions are drawn
+    /// larger than `largeCaptions`, and with the phone sideways.
+    public static let wholeLines = 9
+    public static let wholeLinesLarge = 7
     public static let wholeLinesSideways = 5
+    public static let largeCaptions = 45.0
     /// Smaller than this it isn't a screen of very large words any more, and
     /// on the smallest screens fewer lines have to do.
     public static let smallest = 30.0
@@ -21,8 +25,8 @@ public enum CallWords {
     /// The one size of a call: the screen's largest, or smaller so that
     /// enough whole lines fit. It follows only from the room and from the
     /// person's own setting, never from the words.
-    public static func size(largest: Double, room: Double, sideways: Bool, lineHeight: (Double) -> Double) -> Double {
-        let lines = Double(sideways ? wholeLinesSideways : wholeLines)
+    public static func size(largest: Double, room: Double, sideways: Bool, large: Bool, lineHeight: (Double) -> Double) -> Double {
+        let lines = Double(sideways ? wholeLinesSideways : large ? wholeLinesLarge : wholeLines)
         var size = largest
         while size > smallest, lineHeight(size) * lines > room { size = max(smallest, size - 1) }
         return size

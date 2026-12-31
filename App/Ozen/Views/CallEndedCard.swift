@@ -7,6 +7,8 @@ struct CallEndedCard: View {
     let link: URL?
     let onNewLink: () -> Void
     let onClose: () -> Void
+    /// One line, where somebody is typing and there is no height for more.
+    var isSlim = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 24
 
@@ -30,8 +32,47 @@ struct CallEndedCard: View {
     }
 
     var body: some View {
+        Group { if isSlim { slim } else { card } }
+            .onAppear {
+                // Also over another screen, under which the captions show it too.
+                guard Self.announced != ended.id else { return }
+                Self.announced = ended.id
+                Announcement.post("\(title). \(detail)")
+            }
+    }
+
+    private var slim: some View {
+        HStack(spacing: 10) {
+            Text("\(ended.ending.title). \(detail)")
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("callEndedText")
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.headline)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(tr("סגירה", "Close"))
+            .accessibilityIdentifier("callEndedClose")
+        }
+        .padding(.leading, 16)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .foregroundStyle(.white)
+        .background(tint, in: Capsule())
+        .padding(.horizontal, 10)
+        .padding(.top, 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("callEndedCard")
+    }
+
+    private var card: some View {
         let layout = BannerIconLayout.layout(at: dynamicTypeSize)
-        VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             BannerFrame {
                 layout {
                     Image(systemName: missed ? "phone.arrow.down.left" : "phone.down.fill")
@@ -78,12 +119,6 @@ struct CallEndedCard: View {
         .padding(.top, 6)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("callEndedCard")
-        .onAppear {
-            // Also over another screen, under which the captions show it too.
-            guard Self.announced != ended.id else { return }
-            Self.announced = ended.id
-            Announcement.post("\(title). \(detail)")
-        }
     }
 
     @ViewBuilder

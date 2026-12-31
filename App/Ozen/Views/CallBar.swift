@@ -20,6 +20,9 @@ struct CallBar: View {
     let theme: CaptionTheme
     /// Over another screen, which needs the room.
     var isCompact = false
+    /// Sideways with the keyboard up: what somebody types comes first, and
+    /// the call keeps one line with who it is, the microphone and the way out.
+    var isSlim = false
     var loudspeaker: CallsModel.Loudspeaker?
     /// The iPhone doesn't let Ozen use the microphone, and only its own
     /// settings can change that.
@@ -50,7 +53,29 @@ struct CallBar: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         VStack(alignment: .leading, spacing: 6) {
-            if large {
+            if isSlim {
+                HStack(spacing: 10) {
+                    Text(CallPresentation.title(call))
+                        .font(.headline)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("callBarStatus")
+                    // An icon takes no height, and muting stays in reach.
+                    microphoneButton
+                    Button(action: onHangUp) {
+                        Label(CallText.hangUp, systemImage: "phone.down.fill")
+                            .font(.headline)
+                            .padding(.horizontal, 14)
+                            .frame(minWidth: 64, minHeight: 44)
+                            .foregroundStyle(.white)
+                            .background(Color.red.deepShade, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("callHangUp")
+                }
+            } else if large {
                 VStack(alignment: .leading, spacing: 10) {
                     words
                     HStack(spacing: 10) {
@@ -67,7 +92,7 @@ struct CallBar: View {
                     hangUpButton
                 }
             }
-            if !microphoneNote.isEmpty {
+            if !microphoneNote.isEmpty, !isSlim {
                 // Up to three sentences: at the largest sizes they would
                 // push the captions off a small phone.
                 Text(microphoneNote)
@@ -98,15 +123,15 @@ struct CallBar: View {
         .fixedSize(horizontal: false, vertical: true)
         .dynamicTypeSize(...(isLow ? DynamicTypeSize.xxLarge : .accessibility3))
         .padding(.leading, 16)
-        .padding(.trailing, large ? 16 : 8)
-        .padding(.vertical, 8)
+        .padding(.trailing, large ? 16 : isSlim ? 2 : 8)
+        .padding(.vertical, isSlim ? 2 : 8)
         .frame(maxWidth: 720)
         .foregroundStyle(theme.chrome)
         .background(theme.background, in: shape)
         .background(theme.chrome.opacity(theme.cardFill), in: shape)
         .overlay(shape.strokeBorder(since == nil ? theme.pendingText : live, lineWidth: 1.5).allowsHitTesting(false))
         .padding(.horizontal, 10)
-        .padding(.top, 6)
+        .padding(.top, isSlim ? 2 : 6)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: isQuiet)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: nobodySpeaks)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: microphoneNote)
@@ -210,7 +235,7 @@ struct CallBar: View {
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 .font(.title3.weight(.semibold))
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                .frame(minWidth: 52, maxWidth: large ? .infinity : nil, minHeight: 52)
+                .frame(minWidth: 52, maxWidth: large ? .infinity : nil, minHeight: isSlim ? 44 : 52)
                 .foregroundStyle(isMuted ? .white : isDead ? warning : theme.chrome)
                 .background(isMuted ? Color.orange.deepShade : theme.chrome.opacity(0.14), in: Capsule())
                 .contentShape(Capsule())
@@ -246,13 +271,13 @@ struct CallBar: View {
 }
 
 extension CallBar {
-    init(viewModel: LiveCaptionViewModel, call: IncomingCall, theme: CaptionTheme, isCompact: Bool = false) {
+    init(viewModel: LiveCaptionViewModel, call: IncomingCall, theme: CaptionTheme, isCompact: Bool = false, isSlim: Bool = false) {
         let calls = viewModel.calls
         self.init(
             call: call, since: calls.connectedSince, microphoneIsOn: viewModel.callHearsMicrophone,
             isMuted: calls.line.isMuted, isQuiet: calls.line.isQuiet, nobodySpeaks: calls.nobodySpeaks,
             roomUnheard: viewModel.callRoomIsUnheard, callerUnheard: viewModel.callerCannotHear, endsSoon: calls.line.endsSoon,
-            theme: theme, isCompact: isCompact, loudspeaker: calls.loudspeaker, opensSettings: viewModel.microphoneAccess == .refused, onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
+            theme: theme, isCompact: isCompact, isSlim: isSlim, loudspeaker: calls.loudspeaker, opensSettings: viewModel.microphoneAccess == .refused, onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
         )
     }
 }
