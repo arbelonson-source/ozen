@@ -25,7 +25,7 @@ class LocalizationTest {
     }
 
     @Test
-    fun `the phone's preferred languages resolve to the first one that's supported, with Hebrew the fallback`() {
+    fun `the phone's preferred languages resolve to the first one that's supported, with English when none is and Hebrew when there are none`() {
         val cases = listOf(
             listOf("he-IL", "en-US") to UILanguage.Hebrew,
             listOf("iw") to UILanguage.Hebrew,
@@ -41,7 +41,10 @@ class LocalizationTest {
             listOf("pt-BR", "en-US") to UILanguage.Portuguese,
             listOf("hi-IN", "en-US") to UILanguage.Hindi,
             listOf("da-DK", "de-DE") to UILanguage.German,
-            listOf("da-DK") to UILanguage.Hebrew,
+            listOf("da-DK") to UILanguage.English,
+            listOf("it-IT") to UILanguage.English,
+            listOf("pl-PL", "ja-JP") to UILanguage.English,
+            listOf("it-IT", "he-IL") to UILanguage.Hebrew,
             emptyList<String>() to UILanguage.Hebrew,
         )
         for ((preferred, expected) in cases) {
