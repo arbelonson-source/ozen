@@ -49,13 +49,14 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.arbelonson.ozen.core.CallText
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.ui.LocalOzenHighContrast
 import com.arbelonson.ozen.ui.OzenColors
 import com.arbelonson.ozen.ui.OzenSpacing
 
 @Composable
-internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boolean, onTap: () -> Unit) {
+internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boolean, inCall: Boolean = false, onTap: () -> Unit) {
     onScreenPartComposed?.invoke("status line")
     val colors = MaterialTheme.colorScheme
     // As on the iPhone: paused, off or stopped shows its own icon and colour.
@@ -71,7 +72,9 @@ internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boo
     // The state on its own line, what a tap does on a real button beside it:
     // a green "Listening" with "Tap to pause" in small print didn't look
     // like a button, and the hint went away with large text.
-    val button = statusAction(status.action)
+    // In a call Hang up is in the call's bar, and a Pause here would end it too.
+    val button = statusAction(status.action).takeUnless { inCall && status.action == PhasePresentation.Action.Pause }
+    val title = if (inCall && live) CallText.listeningToCall else status.title
     val detail = status.stateDetail
     val largeText = LocalDensity.current.fontScale > 1.3f
     val titleStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, lineBreak = LineBreak.Heading)
@@ -103,7 +106,7 @@ internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boo
                     Icon(status.icon, contentDescription = null, tint = tone, modifier = Modifier.size(stateIconSize).testTag(STATUS_ICON))
                 }
                 WholeWordsText(
-                    text = status.title,
+                    text = title,
                     color = if (quiet) tone else colors.onSurface,
                     style = titleStyle,
                     textAlign = TextAlign.Center,

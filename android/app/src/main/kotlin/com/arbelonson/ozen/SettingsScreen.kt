@@ -229,7 +229,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     engineSettings: EngineSettings,
     settings: SettingsHolder,
     onClose: () -> Unit,
@@ -257,6 +257,8 @@ fun SettingsScreen(
     scrollToBackup: Boolean = false,
     onScrolledToBackup: () -> Unit = {},
     phoneModels: PhoneModels? = null,
+    calls: CallsAccess? = null,
+    soundsOnly: Boolean = false,
 ) {
     val current = settings.current.collectAsStateWithLifecycle().value
     val cloudKeyDraft = rememberSaveable(current.cloudProvider) { mutableStateOf("") }
@@ -376,6 +378,7 @@ fun SettingsScreen(
     var showingImportantWords by rememberSaveable { mutableStateOf(false) }
     var showingEnrollment by rememberSaveable { mutableStateOf(false) }
     var showingNight by rememberSaveable { mutableStateOf(false) }
+    var showingCallLink by rememberSaveable { mutableStateOf(false) }
     val page = when {
         showingWords -> SettingsPage.Words
         showingDiagnostics -> SettingsPage.Diagnostics
@@ -385,6 +388,7 @@ fun SettingsScreen(
         showingImportantWords -> SettingsPage.ImportantWords
         showingEnrollment -> SettingsPage.Enrollment
         showingNight -> SettingsPage.Night
+        showingCallLink && calls != null && current.calls.takesCalls -> SettingsPage.CallLink
         else -> SettingsPage.Main
     }
     // Kept out here, so back from a page of its own Settings is where it was
@@ -424,6 +428,7 @@ fun SettingsScreen(
             SettingsPage.ImportantWords -> ImportantWordsScreen(current.keywordAlerts, current.vocabulary, current.languageCode, current.spokenLanguage, heard, onImportantWords, onClose = { showingImportantWords = false }, heardBy = heardBy)
             SettingsPage.Enrollment -> SpeakerEnrollmentScreen(speakers, onClose = { showingEnrollment = false })
             SettingsPage.Night -> NightAlertsScreen(current.soundAlerts.isEnabled, onSounds = { showingSounds = true }, onClose = { showingNight = false })
+            SettingsPage.CallLink -> if (calls != null) CallLinkPage(current.calls, calls, soundsOnly, onClose = { showingCallLink = false })
             SettingsPage.Main -> {
                 BackHandler(onBack = close)
                 MainSettingsFrame(scroll, close) {
@@ -440,6 +445,7 @@ fun SettingsScreen(
                         quietHours = current.quietHours,
                         onQuietHours = { hours -> settings.change { it.quietHours = hours } },
                     )
+                    if (calls != null) CallsSection(current.calls, calls, current.quietHours.isEnabled, onLink = { showingCallLink = true })
                     SpeechSection(current.speechRate, onRate = { rate -> settings.change { it.speechRate = rate } }, canSay, onSpeak, voiceNotice)
                     SpokenLanguageSection(current.spokenLanguage, engineSettings::chooseSpokenLanguage)
                     LanguageSection(current.appLanguage, onAppLanguage)
@@ -482,7 +488,7 @@ fun SettingsScreen(
 }
 
 /** The pages Settings opens over itself. */
-private enum class SettingsPage { Main, Words, Diagnostics, Guide, Support, Sounds, ImportantWords, Enrollment, Night }
+private enum class SettingsPage { Main, Words, Diagnostics, Guide, Support, Sounds, ImportantWords, Enrollment, Night, CallLink }
 
 // Index the headings actually on the page. The engine, language and text size
 // can all change the destination order or positions while Settings is open.

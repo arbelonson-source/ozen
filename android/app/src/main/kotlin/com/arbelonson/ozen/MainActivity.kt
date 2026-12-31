@@ -221,6 +221,21 @@ class MainActivity : ComponentActivity() {
         microphoneAnswered(granted, soundsOnly = true)
     }
 
+    private var callAsked: String? = null
+    private val askForMicrophoneForCall = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        callAsked?.takeIf { granted }?.let((application as OzenApplication).captions.calls::answer)
+        callAsked = null
+    }
+
+    private fun answerCall(id: String) {
+        if (hasMicrophone()) {
+            (application as OzenApplication).captions.calls.answer(id)
+        } else {
+            callAsked = id
+            askForMicrophoneForCall.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     private fun requestMicrophone(soundsOnly: Boolean) {
         if (soundsOnly in microphoneRequests.pending) return
         microphoneRequests.pending[soundsOnly] = (application as OzenApplication).captions.choices
@@ -255,7 +270,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { app.settings.takenUp.collect { before -> if (before.appLanguage != app.settings.current.value.appLanguage) showAppLanguage() } }
         StartCaptionsRequest.publishShortcut(this)
         enableEdgeToEdge()
-        setContent { OzenApp(app, showingSettings, settingsAtBackup, confirmingCellular, captionsAsked, onboarding(), onStatusTap = ::statusTapped, onLaunch = ::startListening, onSoundsOnly = ::startSoundsOnly, onAppLanguage = ::chooseAppLanguage, onLightScreen = ::systemBarsFor) }
+        setContent { OzenApp(app, showingSettings, settingsAtBackup, confirmingCellular, captionsAsked, onboarding(), onStatusTap = ::statusTapped, onLaunch = ::startListening, onSoundsOnly = ::startSoundsOnly, onAppLanguage = ::chooseAppLanguage, onLightScreen = ::systemBarsFor, onAnswerCall = ::answerCall) }
         // Once per link: a rebuilt screen (a turn, a new language, the app
         // back after Android ended it) and an opening from recent apps carry
         // the link the app was first opened with, and asking about it again
@@ -523,6 +538,7 @@ private fun OzenApp(
     onSoundsOnly: () -> Unit,
     onAppLanguage: (AppLanguage) -> Unit,
     onLightScreen: (Boolean) -> Unit,
+    onAnswerCall: (String) -> Unit,
 ) {
     onScreenPartComposed?.invoke("app")
     val direction = if (Localization.language.isRightToLeft) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -609,12 +625,14 @@ private fun OzenApp(
     val backup by app.captions.backupStatus.collectAsStateWithLifecycle()
     val recordingVoice by SpeakerRecordings.progress.collectAsStateWithLifecycle()
     val keepAwake = current.display.keepScreenAwake
+    val call by app.captions.calls.screen.collectAsStateWithLifecycle()
     val captionsKeepScreenOn by remember(screenState, keepAwake) { derivedStateOf { screenState.value.keepsScreenOn(keepAwake, awakeClock) } }
     KeepScreenOn(
         !current.hasCompletedOnboarding ||
             backup is BackupModelStatus.Downloading ||
             recordingVoice != null ||
             recording is FileTranscription.Working ||
+            call is CallScreen.Ringing || call.inCall ||
             captionsKeepScreenOn,
     )
     val moreContrast = phoneAsksForMoreContrast()
@@ -638,7 +656,7 @@ private fun OzenApp(
             // same way, Material's shared axis: the one leaving fades before
             // the one arriving shows, so their words never cross.
             val shift = with(LocalDensity.current) { 30.dp.roundToPx() } * if (direction == LayoutDirection.Rtl) -1 else 1
-            AnimatedContent(
+            CallFrame(app.captions, look, if (front.kind == Front.Captions) look.background else MaterialTheme.colorScheme.surface, current.calls.usesSimpleScreen, current.display.fontSize, onAnswerCall) { AnimatedContent(
                 targetState = front,
                 transitionSpec = {
                     val way = targetState.kind.depth.compareTo(initialState.kind.depth)
@@ -676,7 +694,7 @@ private fun OzenApp(
                                 app.captions.showWalkthroughAgain()
                                 showingSettings.value = false
                                 settingsAtBackup.value = false
-                            }, onClearCaptions = { keepingHistory -> app.captions.clearCaptions(keepingHistory, this::askAgain); true }, historySaveFailing = { app.captions.savedConversations.lastSaveFailure != null }, voiceNotice = VoiceNotice.forSettings(Localization.language, voices), onSoundAlerts = app.captions::setSoundAlerts, onSoundsOnly = { showingSettings.value = false; settingsAtBackup.value = false; onSoundsOnly() }, soundNearMiss = app.captions::soundNearMiss, onFeel = app.captions::buzz, onTryLight = app.captions::tryCameraLight, speakers = app.captions, onCellularDownloads = app.captions::allowCellularModelDownload, backup = app.captions, scrollToBackup = settingsAtBackup.value, onScrolledToBackup = { settingsAtBackup.value = false }, phoneModels = app.captions.phoneModels)
+                            }, onClearCaptions = { keepingHistory -> app.captions.clearCaptions(keepingHistory, this::askAgain); true }, historySaveFailing = { app.captions.savedConversations.lastSaveFailure != null }, voiceNotice = VoiceNotice.forSettings(Localization.language, voices), onSoundAlerts = app.captions::setSoundAlerts, onSoundsOnly = { showingSettings.value = false; settingsAtBackup.value = false; onSoundsOnly() }, soundNearMiss = app.captions::soundNearMiss, onFeel = app.captions::buzz, onTryLight = app.captions::tryCameraLight, speakers = app.captions, onCellularDownloads = app.captions::allowCellularModelDownload, backup = app.captions, scrollToBackup = settingsAtBackup.value, onScrolledToBackup = { settingsAtBackup.value = false }, phoneModels = app.captions.phoneModels, calls = CallsAccess(app.captions.callLine, app.captions::changeCalls), soundsOnly = state.soundsOnly)
                         }
                         Front.Transcribe -> TranscribeScreen(app.transcriber, recording, onClose = app.transcriber::close)
                         Front.Conversation -> ConversationScreen(
@@ -738,6 +756,7 @@ private fun OzenApp(
                                 voiceNotices = VoiceNotice.forSay(Localization.language, voices),
                                 notSpoken = replyNotSpoken,
                                 onTryAgain = { app.captions.speakReplyAgain() },
+                                call = (call as? CallScreen.Talking)?.call,
                             )
                         }
                         Front.History -> HistoryScreen(
@@ -855,11 +874,12 @@ private fun OzenApp(
                                 soundAlertsOn = current.soundAlerts.isEnabled,
                                 homeComputer = current.homeServerAddress.takeIf { current.engine == TranscriptionEngineKind.HomeServer },
                                 helperPhone = current.helperPhone,
+                                inCall = call is CallScreen.Talking,
                             )
                         }
                     }
                 }
-            }
+            } }
             val asksForCellular = state.status.action == PhasePresentation.Action.ConfirmCellularDownload ||
                 state.status.action == PhasePresentation.Action.CaptionsWhileWaiting
             LaunchedEffect(asksForCellular) { if (!asksForCellular) confirmingCellular.value = false }
@@ -1138,6 +1158,7 @@ private fun CaptionScreen(
     soundAlertsOn: Boolean,
     homeComputer: String? = null,
     helperPhone: String = "",
+    inCall: Boolean = false,
 ) {
     onScreenPartComposed?.invoke("screen")
     // A new word composes the lines, not the screen around them: that reads
@@ -1380,7 +1401,7 @@ private fun CaptionScreen(
     }
     val (flashColour, flashStrength) = alertFlash(state.heardSound)
     val offer = modelOffer?.takeIf { state.allowsModelOffer }
-    val windowHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val windowHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() } - LocalCallRoom.current
     // System bars can leave Continue below the fold after a call even
     // when the full window is just taller than the compact threshold.
     val insets = WindowInsets.safeDrawing
@@ -1656,7 +1677,7 @@ private fun CaptionScreen(
                 ) {
                     CompositionLocalProvider(LocalDensity provides if (shortWindow) Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE)) else density) {
                         Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll, fadeHeight = 8.dp).verticalScroll(barScroll) else Modifier) {
-                            StatusLine(state.status, look, live = state.captionsRunning, onTap = onStatusTap)
+                            StatusLine(state.status, look, live = state.captionsRunning, inCall = inCall, onTap = onStatusTap)
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = OzenSpacing.Page),
                                 color = MaterialTheme.colorScheme.outlineVariant,
@@ -1666,6 +1687,7 @@ private fun CaptionScreen(
                                 CaptionToolbar(
                                     input = state.selectedInput,
                                     speaking = state.speaking,
+                                    inCall = inCall,
                                     hasLines = hasLines,
                                     onHistory = onHistory,
                                     onMicrophone = onMicrophone,

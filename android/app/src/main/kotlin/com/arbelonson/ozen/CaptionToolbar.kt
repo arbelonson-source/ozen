@@ -26,6 +26,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.arbelonson.ozen.core.AudioInputDescriptor
+import com.arbelonson.ozen.core.CallText
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.ToolbarButton
@@ -52,10 +53,11 @@ internal fun CaptionToolbar(
     onSay: () -> Unit,
     onClear: () -> Unit,
     onSettings: () -> Unit,
+    inCall: Boolean = false,
 ) {
     val microphone = input?.let(::inputShortName)?.takeIf { it.length <= 12 } ?: tr("מיקרופון", "Microphone")
     val choose = tr("בחירת מיקרופון", "Choose microphone")
-    val say = if (speaking) tr("עצירת הדיבור", "Stop speaking") else tr("להגיד משהו בקול", "Say something out loud")
+    val say = if (speaking) tr("עצירת הדיבור", "Stop speaking") else if (inCall) CallText.sayTitle else tr("להגיד משהו בקול", "Say something out loud")
     val sayLabel = tr("להגיד", "Say")
     val stopLabel = tr("עצירה", "Stop")
     val tools = listOf(

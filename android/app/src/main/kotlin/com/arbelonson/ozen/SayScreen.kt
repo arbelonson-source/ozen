@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Edit
@@ -95,6 +96,9 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import com.arbelonson.ozen.core.CallSource
+import com.arbelonson.ozen.core.CallText
+import com.arbelonson.ozen.core.IncomingCall
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.QuickPhraseUndo
 import com.arbelonson.ozen.core.UILanguage
@@ -133,7 +137,10 @@ internal fun SayScreen(
     voiceNotices: List<String> = emptyList(),
     notSpoken: Boolean = false,
     onTryAgain: () -> Unit = {},
+    call: IncomingCall? = null,
 ) {
+    // By link, what is typed goes to the caller's page and this phone stays quiet.
+    val toCaller = call?.takeIf { it.source == CallSource.Link }
     BackHandler(onBack = onClose)
     var lastTyped by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -160,7 +167,14 @@ internal fun SayScreen(
     // What the pad says becomes "Play again" here, as on the iPhone.
     val speakTyped = {
         val phrase = draft.trim()
-        if (phrase.isNotEmpty() && onSpeak(phrase)) lastTyped = phrase
+        if (phrase.isNotEmpty() && onSpeak(phrase)) {
+            lastTyped = phrase
+            // A message sent is shown as sent, and the field waits for the next one.
+            if (toCaller != null) {
+                onDraft("")
+                ScreenReader.said(context, CallText.sent(phrase))
+            }
+        }
     }
     // Only as the screen opens: back from the pad, as on the iPhone, the
     // keyboard would otherwise cover what she came back to tap. Nor over
@@ -175,7 +189,8 @@ internal fun SayScreen(
         BigTextScreen(draft, onDraft, look, captionSize, canSpeak = canSay(draft), onSpeak = speakTyped, onClose = { bigLetters = false }, notSpoken = notSpoken, onTryAgain = onTryAgain)
         return
     }
-    val play = tr("השמעה", "Play")
+    val play = if (toCaller == null) tr("השמעה", "Play") else CallText.send
+    val sayIcon = if (toCaller == null) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.Send
     val deletePhrase = { phrase: String ->
         val at = phrases.indexOf(phrase)
         onRemovePhrase(phrase)
@@ -193,11 +208,12 @@ internal fun SayScreen(
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             ReplyPage(Modifier.weight(1f)) { draftLines ->
-                OzenTopBar(tr("להגיד משהו", "Say something"), onClose = onClose, closeLabel = tr("סגירה", "Close"), insets = false)
+                OzenTopBar(if (call == null) tr("להגיד משהו", "Say something") else CallText.sayTitle, onClose = onClose, closeLabel = tr("סגירה", "Close"), insets = false)
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (call != null) Text(if (toCaller != null) CallText.sayNote else CallText.sayNoteLine, style = MaterialTheme.typography.bodyLarge)
                     val focus = remember { FocusRequester() }
                     LaunchedEffect(Unit) {
                         if (focusOnOpen) {
@@ -211,7 +227,7 @@ internal fun SayScreen(
                             typing = it
                             if (it.text != draft) onDraft(it.text)
                         },
-                        placeholder = { Text(tr("הקלידו מה להגיד…", "Type what to say…")) },
+                        placeholder = { Text(if (toCaller == null) tr("הקלידו מה להגיד…", "Type what to say…") else CallText.sayPrompt) },
                         textStyle = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Content),
                         maxLines = draftLines,
                         shape = MaterialTheme.shapes.large,
@@ -219,7 +235,10 @@ internal fun SayScreen(
                         keyboardActions = KeyboardActions(onSend = { speakTyped() }),
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     )
-                    ReplyButtons {
+                    if (toCaller != null) {
+                        PrimaryButton(play, onClick = speakTyped, Modifier.fillMaxWidth(), sayIcon, enabled = draft.isNotBlank() && canSay(draft))
+                        if (draft.trim().length > CallTexts.LONGEST_MESSAGE) Text(CallText.tooLong("${CallTexts.LONGEST_MESSAGE}"), color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    } else ReplyButtons {
                         // Stop is always there, dimmed until the phone talks: it used to appear
                         // where Play had been, so a second tap on Play, by someone who can't hear
                         // that the sentence had started, cut it off.
@@ -234,7 +253,7 @@ internal fun SayScreen(
                     // Keep this target in place when the last reply appears. A second tap
                     // in the same spot should never unexpectedly play the reply again.
                     val bigLettersFor = tr("כדי שמישהו יוכל לכתוב לכם, או כדי להראות למי שמולכם מה כתבתם", "Let someone write to you, or show the person you’re talking with what you wrote")
-                    TextButton(
+                    if (toCaller == null) TextButton(
                         onClick = { bigLetters = true },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { onClick(label = bigLettersFor) { bigLetters = true; true } },
                     ) {
@@ -242,8 +261,8 @@ internal fun SayScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(tr("מסך מלא באותיות גדולות", "Full screen, big letters"), textAlign = TextAlign.Center)
                     }
-                    if (UILanguage.isUnreadable(draft, Localization.language)) Text(VoiceNotice.unreadableText(), color = cautionOrange())
-                    if (notSpoken) NotSpokenNotice(cautionOrange(), onTryAgain)
+                    if (toCaller == null && UILanguage.isUnreadable(draft, Localization.language)) Text(VoiceNotice.unreadableText(), color = cautionOrange())
+                    if (notSpoken && toCaller == null) NotSpokenNotice(cautionOrange(), onTryAgain)
                     lastTyped?.let { phrase ->
                         // At large text the whole reply can span several screens.
                         // Keep the replay and save icons beside the first line.
@@ -253,7 +272,7 @@ internal fun SayScreen(
                                 enabled = canSay(phrase),
                                 shape = MaterialTheme.shapes.large,
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = tr("השמעה חוזרת: %1", "Play again: %1", listOf(phrase)) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = if (toCaller == null) tr("השמעה חוזרת: %1", "Play again: %1", listOf(phrase)) else CallText.sendAgain(phrase) },
                             ) {
                                 ReplayIcon(phrase, Modifier.align(Alignment.Top))
                                 Spacer(Modifier.width(8.dp))
@@ -275,9 +294,11 @@ internal fun SayScreen(
                             }
                         }
                     }
-                    VoiceNotices(voiceNotices)
-                    MediaVolumeNotice()
-                    SpeakingRouteNotice()
+                    if (toCaller == null) {
+                        VoiceNotices(voiceNotices)
+                        MediaVolumeNotice()
+                        SpeakingRouteNotice()
+                    }
                     LabelAndValue(
                         modifier = Modifier.padding(top = 8.dp, start = 16.dp),
                         label = {
@@ -358,9 +379,14 @@ internal fun SayScreen(
                                 item {
                                     PhraseRow(
                                         phrase = phrase,
-                                        icon = if (sayable) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                                        icon = if (sayable) sayIcon else Icons.Rounded.VolumeOff,
                                         enabled = sayable,
-                                        modifier = Modifier.clickable(enabled = sayable, onClickLabel = play, role = Role.Button) { onSpeak(phrase) },
+                                        modifier = Modifier.clickable(enabled = sayable, onClickLabel = play, role = Role.Button) {
+                                            if (onSpeak(phrase) && toCaller != null) {
+                                                lastTyped = phrase
+                                                ScreenReader.said(context, CallText.sent(phrase))
+                                            }
+                                        },
                                     )
                                 }
                             }
