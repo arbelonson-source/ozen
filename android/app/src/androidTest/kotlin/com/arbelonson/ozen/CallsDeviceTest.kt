@@ -247,7 +247,7 @@ class CallsDeviceTest {
             waitFor("the next call") { captionsInFront() && s.line.phase.value.call?.id == "b" && s.line.phase.value.isConnected }
             type()
             compose.onNode(hasSetTextAction()).assert(hasText("The door code is 4471"))
-            waitFor("word that it belongs to the call before") { shown(CallTexts.typedInEarlierCall) }
+            waitFor("word that it belongs to the call before") { shown(CallText.writtenInEndedCall) }
             compose.onNode(hasSetTextAction()).performImeAction()
             SystemClock.sleep(2_500)
             compose.onNode(hasSetTextAction()).performImeAction()

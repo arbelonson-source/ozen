@@ -116,4 +116,6 @@ object CallText {
     val callerVoiceLoud: String get() = tr("ברמקול", "On the loudspeaker")
     val callerVoiceNone: String get() = tr("בלי קול", "No voice")
     val callerVoiceNote: String get() = tr("הכתוביות מופיעות בכל מקרה. ״ליד האוזן״ הוא גם באוזניות ובמכשירי שמיעה. ברמקול שומעים גם מי שנמצאים מסביב.", "Captions appear either way. At the ear includes headphones and hearing aids. On the loudspeaker, people nearby hear it too.")
+    val writtenInEndedCall: String get() = tr("הטקסט הזה נכתב בשיחה שהסתיימה. כדי לשלוח אותו בשיחה הזאת, שנו בו משהו.", "This was typed in a call that has ended. To send it in this call, change something in it.")
+    val microphoneAfterCall: String get() = tr("אפשר לאשר את המיקרופון אחרי השיחה.", "You can allow the microphone after the call.")
 }

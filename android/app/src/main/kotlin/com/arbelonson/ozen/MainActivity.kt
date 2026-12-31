@@ -753,8 +753,8 @@ private fun OzenApp(
                             SayScreen(
                                 draft = sayDraft,
                                 onDraft = {
+                                    sayDraftIn = TypedDraft.call(sayDraft, it, sayDraftIn, now = talking?.id)
                                     sayDraft = it
-                                    sayDraftIn = if (it.isBlank()) null else talking?.id
                                     app.captions.dismissReplyNotSpoken()
                                 },
                                 speaking = state.speaking,

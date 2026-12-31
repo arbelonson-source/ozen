@@ -74,6 +74,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
@@ -183,10 +189,12 @@ internal fun SayScreen(
             newPhrase = ""
         }
     }
+    // For the button and the keyboard's key alike.
+    val canSpeakTyped = settled && !typedBefore && draft.isNotBlank() && canSay(draft)
     // What the pad says becomes "Play again" here, as on the iPhone.
     val speakTyped = {
         val phrase = draft.trim()
-        if (settled && !typedBefore && phrase.isNotEmpty() && onSpeak(phrase)) {
+        if (canSpeakTyped && onSpeak(phrase)) {
             lastTyped = phrase
             // A message sent is shown as sent, and the field waits for the next one.
             if (toCaller != null) {
@@ -206,7 +214,7 @@ internal fun SayScreen(
     SideEffect { typing = typed }
     if (bigLetters) {
         BigTextScreen(
-            draft, onDraft, look, captionSize, canSpeak = canSay(draft), onSpeak = speakTyped, onClose = { bigLetters = false }, settled = settled && !typedBefore, note = CallTexts.typedInEarlierCall.takeIf { typedBefore },
+            draft, onDraft, look, captionSize, canSpeak = canSay(draft), onSpeak = speakTyped, onClose = { bigLetters = false }, settled = settled && !typedBefore, note = CallText.writtenInEndedCall.takeIf { typedBefore },
             notSpoken = notSpoken && toCaller == null, onTryAgain = onTryAgain, toCaller = toCaller != null,
         )
         return
@@ -256,8 +264,13 @@ internal fun SayScreen(
                         OutlinedTextField(
                             value = typed,
                             onValueChange = {
-                                typing = it
-                                if (it.text != draft) onDraft(it.text)
+                                // Some keyboards give their Send key as a new line. It is no part of the text.
+                                if (TypedDraft.isReturn(draft, it.text)) {
+                                    speakTyped()
+                                } else {
+                                    typing = it
+                                    if (it.text != draft) onDraft(it.text)
+                                }
                             },
                             placeholder = { Text(if (toCaller == null) tr("הקלידו מה להגיד…", "Type what to say…") else CallText.sayPrompt) },
                             textStyle = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Content),
@@ -265,12 +278,16 @@ internal fun SayScreen(
                             shape = MaterialTheme.shapes.large,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(onSend = { speakTyped() }),
-                            modifier = Modifier.weight(1f).focusRequester(focus),
+                            modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent { key ->
+                                val enter = (key.key == Key.Enter || key.key == Key.NumPadEnter) && !key.isShiftPressed
+                                if (enter && key.type == KeyEventType.KeyDown && key.nativeKeyEvent.repeatCount == 0) speakTyped()
+                                enter
+                            },
                         )
-                        if (low) FilledIconButton(speakTyped, Modifier.size(OzenSpacing.MinTouch), enabled = settled && !typedBefore && draft.isNotBlank() && canSay(draft)) { Icon(sayIcon, contentDescription = play) }
+                        if (low) FilledIconButton(speakTyped, Modifier.size(OzenSpacing.MinTouch), enabled = canSpeakTyped) { Icon(sayIcon, contentDescription = play) }
                     }
                     if (toCaller != null) {
-                        if (!low) PrimaryButton(play, onClick = speakTyped, Modifier.fillMaxWidth(), sayIcon, enabled = settled && !typedBefore && draft.isNotBlank() && canSay(draft))
+                        if (!low) PrimaryButton(play, onClick = speakTyped, Modifier.fillMaxWidth(), sayIcon, enabled = canSpeakTyped)
                         if (draft.trim().length > CallTexts.LONGEST_MESSAGE) Text(CallText.tooLong("${CallTexts.LONGEST_MESSAGE}"), color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     } else ReplyButtons {
                         // Stop is always there, dimmed until the phone talks: it used to appear
@@ -280,11 +297,11 @@ internal fun SayScreen(
                             play,
                             onClick = speakTyped,
                             icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                            enabled = settled && !typedBefore && draft.isNotBlank() && canSay(draft),
+                            enabled = canSpeakTyped,
                         )
                         StopReplyButton(speaking, onStop)
                     }
-                    if (typedBefore) Text(CallTexts.typedInEarlierCall, color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    if (typedBefore) Text(CallText.writtenInEndedCall, color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     // Keep this target in place when the last reply appears. A second tap
                     // in the same spot should never unexpectedly play the reply again.
                     val bigLettersFor = tr("כדי שמישהו יוכל לכתוב לכם, או כדי להראות למי שמולכם מה כתבתם", "Let someone write to you, or show the person you’re talking with what you wrote")

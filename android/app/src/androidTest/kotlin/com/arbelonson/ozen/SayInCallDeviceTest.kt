@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -28,8 +29,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -72,7 +75,7 @@ class SayInCallDeviceTest {
             compose.activity.setContent {
                 OzenTheme(dark = true) {
                     SayScreen(
-                        draft.value, { draft.value = it; typedIn.value = going.value?.id?.takeIf { _ -> it.isNotBlank() } }, speaking = false, phrases = listOf("One moment"),
+                        draft.value, { typedIn.value = TypedDraft.call(draft.value, it, typedIn.value, now = going.value?.id); draft.value = it }, speaking = false, phrases = listOf("One moment"),
                         canSay = { it.isNotBlank() && it.length <= CallTexts.LONGEST_MESSAGE }, onSpeak = { given += it; true }, onStop = {},
                         onAddPhrase = {}, onRemovePhrase = {}, onRestorePhrase = { _, _ -> }, onMovePhrase = { _, _ -> }, onRestorePhrases = {}, phrasesAreDefault = true,
                         look = CaptionTheme.of(DisplayPreferences.Theme.Dark, true, false), captionSize = 30.0, onClose = {}, call = going.value, callerHears = callerHears, typedIn = typedIn.value,
@@ -145,7 +148,7 @@ class SayInCallDeviceTest {
         compose.onNode(hasSetTextAction()).performTextInput("The code is 4471")
         compose.waitUntil { typedIn.value == "a" }
         compose.runOnUiThread { going.value = IncomingCall("b", "Noa") }
-        compose.waitUntil(6_000) { shown(CallTexts.typedInEarlierCall) }
+        compose.waitUntil(6_000) { shown(CallText.writtenInEndedCall) }
         compose.mainClock.advanceTimeBy(3_000)
         compose.onNodeWithText(CallText.send).performScrollTo().assertIsNotEnabled()
         compose.onNode(hasSetTextAction()).performImeAction()
@@ -153,7 +156,7 @@ class SayInCallDeviceTest {
         assertTrue("it went to Noa: $given", given.isEmpty())
         assertEquals("The code is 4471", draft.value)
         compose.onNode(hasSetTextAction()).performTextInput(", Noa")
-        compose.waitUntil { !shown(CallTexts.typedInEarlierCall) }
+        compose.waitUntil { !shown(CallText.writtenInEndedCall) }
         compose.onNodeWithText(CallText.send).performScrollTo().performClick()
         compose.waitUntil { given.isNotEmpty() }
         assertTrue("4471" in given.single() && "Noa" in given.single())
@@ -166,13 +169,63 @@ class SayInCallDeviceTest {
         compose.onNodeWithText("Play").performScrollTo().performClick()
         compose.waitUntil { described("Play again: The code is 4471") }
         compose.runOnUiThread { going.value = IncomingCall("b", source = CallSource.Line, from = "050-7654321") }
-        compose.waitUntil(6_000) { shown(CallTexts.typedInEarlierCall) }
+        compose.waitUntil(6_000) { shown(CallText.writtenInEndedCall) }
         compose.onNodeWithText("Play").performScrollTo().assertIsNotEnabled()
         assertFalse("one tap would say it to the next caller", described("Play again: The code is 4471"))
         compose.runOnUiThread { going.value = null }
-        compose.waitUntil(6_000) { !shown(CallTexts.typedInEarlierCall) }
+        compose.waitUntil(6_000) { !shown(CallText.writtenInEndedCall) }
         compose.onNodeWithText("Play").performScrollTo().assertIsEnabled()
         assertEquals(1, given.size)
+    }
+
+    /** The key as most keyboards send it, as a few do, and a real keyboard's. */
+    private val keys = mapOf<String, () -> Unit>(
+        "the keyboard's Send" to { compose.onNode(hasSetTextAction()).performImeAction() },
+        "a new line for it" to { compose.onNode(hasSetTextAction()).performTextInput("\n") },
+        "Enter on a real keyboard" to { compose.onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) } },
+    )
+
+    @Test
+    fun theKeyboardsKeyDoesWhatTheButtonDoesAndNeverMakesANewLine() {
+        val dana = IncomingCall("a", "Dana")
+        for ((what, press) in keys) for (call in listOf(null, dana, IncomingCall("l", source = CallSource.Line, from = "050-1234567"))) {
+            val where = "$what, ${call?.source ?: "no call"}"
+            given.clear()
+            draft.value = ""
+            typedIn.value = null
+            show(call)
+            compose.mainClock.advanceTimeBy(3_000)
+            compose.onNode(hasSetTextAction()).performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("On my way")
+            press()
+            compose.waitForIdle()
+            assertEquals(where, listOf("On my way"), given)
+            assertEquals(where, if (call == dana) "" else "On my way", draft.value)
+        }
+    }
+
+    @Test
+    fun whereTheButtonIsBlockedTheKeyboardsKeyIsBlockedToo() {
+        for ((what, press) in keys) for (source in listOf(CallSource.Link, CallSource.Line)) {
+            val where = "$what, $source"
+            given.clear()
+            draft.value = ""
+            show(IncomingCall("a", source = source, from = "050-1234567"))
+            compose.mainClock.advanceTimeBy(3_000)
+            compose.onNode(hasSetTextAction()).performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("The code is 4471")
+            compose.runOnUiThread { going.value = IncomingCall("b", source = source, from = "050-7654321") }
+            compose.waitUntil(6_000) { shown(CallText.writtenInEndedCall) }
+            compose.mainClock.advanceTimeBy(3_000)
+            repeat(2) { press() }
+            compose.onNode(hasSetTextAction()).performTextInput(" ")
+            press()
+            compose.waitForIdle()
+            assertTrue("$where: the next caller got $given", given.isEmpty())
+            assertEquals(where, "The code is 4471", draft.value.trim())
+            assertFalse("$where: a new line", '\n' in draft.value)
+            assertTrue("$where: no word about why", shown(CallText.writtenInEndedCall))
+        }
     }
 
     @Test
@@ -183,6 +236,8 @@ class SayInCallDeviceTest {
         compose.runOnUiThread { going.value = null }
         compose.mainClock.advanceTimeBy(500)
         compose.onNodeWithText("Play").performScrollTo().assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performImeAction()
+        assertTrue("the key said it in the room: $given", given.isEmpty())
         compose.mainClock.advanceTimeBy(2_500)
         compose.onNodeWithText("Play").assertIsEnabled()
         compose.mainClock.autoAdvance = true
