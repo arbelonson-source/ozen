@@ -102,6 +102,9 @@ struct OzenApp: App {
                     OnboardingView(viewModel: viewModel)
                 }
             }
+            .environment(\.ozenDisplay, viewModel.display)
+            .buttonStyle(OzenButtonStyle())
+            .labelStyle(.titleOnly)
             .animation(reduceMotion ? nil : .default, value: viewModel.hasCompletedOnboarding)
             // A home computer's pairing QR code, scanned with the Camera; or
             // a recording another app shares with Ozen, which is a file.

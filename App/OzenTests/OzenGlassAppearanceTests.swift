@@ -84,6 +84,22 @@ struct OzenGlassAppearanceTests {
         }
     }
 
+    @Test func plainButtonsAcrossThemes() {
+        for scheme in [ColorScheme.light, .dark] {
+            let ink = rgb(OzenPalette.ink, in: scheme)
+            let paper = rgb(OzenPalette.paper, in: scheme)
+            #expect(ContrastRatio.between(ink, paper) >= 7)
+            #expect(ContrastRatio.between(ink, rgb(OzenPalette.grey, in: scheme)) >= 4.5)
+            for choice in DisplayPreferences.Theme.allCases {
+                let theme = CaptionTheme(choice, system: scheme)
+                let background = rgb(theme.background, in: theme.colorScheme)
+                let edge = rgb(OzenPalette.ink, in: theme.colorScheme)
+                #expect(ContrastRatio.between(edge, background) >= 7)
+                #expect(ContrastRatio.between(rgb(OzenPalette.secondary, in: theme.colorScheme), background) >= 4.5)
+            }
+        }
+    }
+
     @Test("Even a single small symbol keeps a full tap target")
     func secondaryButtonTapTarget() {
         let button = Button {} label: {

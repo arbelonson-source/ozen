@@ -80,6 +80,7 @@ struct SettingsView: View {
     @AccessibilityFocusState private var sectionFocus: SettingsSection?
 
     private enum EntryField { case address, code, cloudKey }
+    @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1189,6 +1190,14 @@ struct SettingsView: View {
         Section {
             CaptionSizeControl(viewModel: viewModel, identifier: "settingsTextSize")
             SettingsThemePicker(selection: $viewModel.display.theme)
+            Toggle(isOn: systemContrast == .increased ? .constant(true) : $viewModel.display.highContrastButtons) {
+                Text(tr("כפתורים בניגודיות גבוהה", "High-contrast buttons"))
+                if systemContrast == .increased {
+                    Text(tr("מופעל בהגדרות הניגודיות של הטלפון", "Enabled by the phone’s contrast setting"))
+                }
+            }
+            .disabled(systemContrast == .increased)
+            .accessibilityIdentifier("highContrastButtons")
             Toggle(tr("טקסט מודגש", "Bold text"), isOn: $viewModel.display.boldText)
             Toggle(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), isOn: $viewModel.display.emphasizeNumbers)
         } header: {
@@ -1200,6 +1209,7 @@ struct SettingsView: View {
     private var displayOptionsSection: some View {
         Section {
             Toggle(tr("הצגת שמות הדוברים", "Show speaker names"), isOn: $viewModel.display.showSpeakerNames)
+            Toggle(tr("צבע לכל דובר", "A color for each speaker"), isOn: $viewModel.display.colorEachSpeaker)
             Toggle(tr("המסך לא נכבה בזמן ההאזנה", "Screen doesn’t turn off while listening"), isOn: $viewModel.display.keepScreenAwake)
             // The Hebrew says "while listening", as the row above does: in
             // "while captions are running", "while the captions" is one

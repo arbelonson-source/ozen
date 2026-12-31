@@ -110,6 +110,13 @@ public struct DisplayPreferences: Codable, Sendable, Equatable {
     /// the body text on every other screen.
     public var fontSizeChosen: Bool
     public var theme: Theme
+    public var highContrastButtons = false
+    public var colorEachSpeaker = false
+
+    public func usesHighContrastButtons(system: Bool) -> Bool {
+        highContrastButtons || system
+    }
+
     public var boldText: Bool
     public var showSpeakerNames: Bool
     public var keepScreenAwake: Bool
@@ -223,7 +230,7 @@ public struct DisplayPreferences: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case fontSize, fontSizeChosen, theme, boldText, showSpeakerNames, keepScreenAwake, markUncertainLines, announceNewLines, emphasizeNumbers
-        case lockScreenCaptions, autoHideControls
+        case lockScreenCaptions, autoHideControls, highContrastButtons, colorEachSpeaker
     }
 
     public init(from decoder: any Decoder) throws {
@@ -231,6 +238,8 @@ public struct DisplayPreferences: Codable, Sendable, Equatable {
         let defaults = DisplayPreferences.default
         fontSize = container.lenient(Double.self, forKey: .fontSize) ?? defaults.fontSize
         theme = container.lenient(Theme.self, forKey: .theme) ?? defaults.theme
+        highContrastButtons = container.lenient(Bool.self, forKey: .highContrastButtons) ?? defaults.highContrastButtons
+        colorEachSpeaker = container.lenient(Bool.self, forKey: .colorEachSpeaker) ?? defaults.colorEachSpeaker
         boldText = container.lenient(Bool.self, forKey: .boldText) ?? defaults.boldText
         showSpeakerNames = container.lenient(Bool.self, forKey: .showSpeakerNames) ?? defaults.showSpeakerNames
         keepScreenAwake = container.lenient(Bool.self, forKey: .keepScreenAwake) ?? defaults.keepScreenAwake
@@ -256,6 +265,8 @@ public struct DisplayPreferences: Codable, Sendable, Equatable {
             try container.encode(fontSizeChosen, forKey: .fontSizeChosen)
         }
         try container.encode(theme, forKey: .theme)
+        if highContrastButtons { try container.encode(true, forKey: .highContrastButtons) }
+        if colorEachSpeaker { try container.encode(true, forKey: .colorEachSpeaker) }
         try container.encode(boldText, forKey: .boldText)
         try container.encode(showSpeakerNames, forKey: .showSpeakerNames)
         try container.encode(keepScreenAwake, forKey: .keepScreenAwake)
