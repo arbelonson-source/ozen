@@ -76,10 +76,13 @@ final class DrawnScreen {
     /// What is drawn in a part of the screen, on a dark background.
     func ink(in rect: CGRect) -> Ink {
         let size = window.bounds.size, format = UIGraphicsImageRendererFormat()
-        format.scale = 1
+        // At one pixel to a point no stroke of a small letter fills a whole
+        // pixel, and white letters measure gray.
+        let scale: CGFloat = 2
+        format.scale = scale
         let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
         let area = rect.intersection(window.bounds).integral
-        guard area.width >= 1, area.height >= 1, let cut = image.cgImage?.cropping(to: area) else { return Ink(isThere: false, strongest: 0) }
+        guard area.width >= 1, area.height >= 1, let cut = image.cgImage?.cropping(to: area.applying(CGAffineTransform(scaleX: scale, y: scale))) else { return Ink(isThere: false, strongest: 0) }
         var gray = [UInt8](repeating: 0, count: cut.width * cut.height)
         let context = CGContext(data: &gray, width: cut.width, height: cut.height, bitsPerComponent: 8, bytesPerRow: cut.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
         context?.draw(cut, in: CGRect(x: 0, y: 0, width: cut.width, height: cut.height))

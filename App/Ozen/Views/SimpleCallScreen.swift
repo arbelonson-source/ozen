@@ -209,7 +209,7 @@ struct SimpleCallScreen: View {
     @ViewBuilder
     private func middle(size: Double, isSideways: Bool = false) -> some View {
         if showsWords {
-            SimpleCallWords(lines: lines, largest: size, isSideways: isSideways, theme: theme, languageCode: languageCode, layout: layout)
+            SimpleCallWords(lines: lines, largest: size, isSideways: isSideways, needsLarge: display.fontSize > CallWords.largeCaptions, theme: theme, languageCode: languageCode, layout: layout)
                 .transition(.opacity)
         } else {
             saying(size: size)
@@ -306,16 +306,20 @@ private struct SimpleCallWords: View {
     let lines: [TranscriptSegment]
     let largest: Double
     let isSideways: Bool
+    let needsLarge: Bool
     let theme: CaptionTheme
     let languageCode: String
     let layout: CallWordsLayout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var heldAt = 0
     @State private var isHeld = false
     /// How far down the words had come when they last stood still. The lines
     /// since then are still rising into their place, and that is the only
     /// thing that ever moves: a word that comes or changes does so in place.
     @State private var settled: Settled?
+    /// How many lines the last rise was.
+    @State private var risen = 0.0
     private let end = "simpleCallEnd"
 
     private struct Settled: Equatable {
@@ -326,7 +330,7 @@ private struct SimpleCallWords: View {
 
     var body: some View {
         GeometryReader { space in
-            let size = layout.size(largest: largest, room: space.size, isSideways: isSideways)
+            let size = layout.size(largest: largest, room: space.size, isSideways: isSideways, needsLarge: needsLarge || dynamicTypeSize >= .accessibility3)
             let height = CallWordsLayout.lineHeight(size)
             let paragraphs = layout.paragraphs(of: lines, size: size, width: space.size.width, languageCode: languageCode, isHeld: isHeld)
             let shown = CallWords.shown(in: space.size.height, lineHeight: height, paragraphs: paragraphs.map(\.lines.count))
@@ -367,7 +371,7 @@ private struct SimpleCallWords: View {
                 }
                 .upsideDown()
                 .scrollIndicators(.hidden)
-                .modifier(Rising(by: rise(to: now, shown: shown.lines) * height))
+                .modifier(Rising(by: rise(to: now, shown: shown.lines) * height, of: risen * height))
                 .clipped()
                 .mask(alignment: .bottom) { window(shown.height, fading: height) }
                 .onUserScroll { scrolling in
@@ -383,8 +387,9 @@ private struct SimpleCallWords: View {
                 }
             }
             .onChange(of: now, initial: true) { _, now in
-                let rises = rise(to: now, shown: shown.lines) > 0
-                withAnimation(rises ? .easeOut(duration: 0.3) : nil) { settled = now }
+                let rise = rise(to: now, shown: shown.lines)
+                risen = rise
+                withAnimation(rise > 0 ? .easeOut(duration: 0.3) : nil) { settled = now }
             }
         }
         .accessibilityElement(children: .contain)
@@ -414,16 +419,27 @@ private struct SimpleCallWords: View {
     }
 }
 
-/// Draws the words lower by what they still have to rise. Only where they
-/// are drawn: VoiceOver and a finger find them in their place at once.
-private struct Rising: ViewModifier, Animatable {
+/// Draws the words lower by what they still have to rise, and a new line
+/// not before the others have made room for it: it would come in with its
+/// lower half cut. Only where they are drawn: VoiceOver and a finger find
+/// all of them in their place at once.
+struct Rising: ViewModifier, Animatable {
     var by: Double
+    /// The whole way of this rise.
+    let of: Double
     var animatableData: Double {
         get { by }
         set { by = newValue }
     }
 
-    func body(content: Content) -> some View { content.offset(y: by) }
+    /// The room at the bottom where the new line isn't shown yet.
+    static func waiting(by: Double, of whole: Double) -> Double { by < 0.5 ? 0 : max(0, whole - by) }
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: by)
+            .mask(alignment: .top) { Color.black.padding(.bottom, Self.waiting(by: by, of: of)) }
+    }
 }
 
 private extension View {
@@ -456,6 +472,7 @@ final class CallWordsLayout {
         let width: CGFloat
         let largest: Double
         let isSideways: Bool
+        let needsLarge: Bool
     }
 
     /// Farther up than anybody pulls the words back in a call.
@@ -476,10 +493,10 @@ final class CallWordsLayout {
 
     /// Chosen once and kept until the phone is turned or the person changes
     /// the text size, also when the room changes as the call ends.
-    func size(largest: Double, room: CGSize, isSideways: Bool) -> Double {
-        let now = Room(width: room.width, largest: largest, isSideways: isSideways)
+    func size(largest: Double, room: CGSize, isSideways: Bool, needsLarge: Bool) -> Double {
+        let now = Room(width: room.width, largest: largest, isSideways: isSideways, needsLarge: needsLarge)
         if let chosen, chosen.for == now { return chosen.size }
-        let size = CallWords.size(largest: largest, room: room.height, sideways: isSideways, lineHeight: Self.lineHeight)
+        let size = CallWords.size(largest: largest, room: room.height, sideways: isSideways, large: needsLarge, lineHeight: Self.lineHeight)
         chosen = (now, size)
         return size
     }

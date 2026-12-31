@@ -168,6 +168,11 @@ public final class CallsModel {
         return ended.call.source == .line && !ended.wasAnswered ? nil : ended
     }
 
+    /// Something about a call stands above every other screen now.
+    public var takesRoom: Bool {
+        !showsSimpleScreen && (ringingCall != nil || currentCall != nil || endedCard?.wasAnswered == true)
+    }
+
     // MARK: - What a person does
 
     public func answer() { line.answer() }
