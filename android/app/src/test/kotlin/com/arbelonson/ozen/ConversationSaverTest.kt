@@ -128,6 +128,24 @@ class ConversationSaverTest {
     }
 
     @Test
+    fun `a call stays one conversation through twenty quiet minutes, and a room does not`() {
+        var inCall = true
+        val calling = ConversationSaver(
+            writer = writer, lines = { lines.toList() }, isListening = { listening }, settings = { settings }, transcribing = { settings },
+            speakerName = { null }, inputName = { null }, startNewConversation = { newConversations += 1 }, inCall = { inCall }, scope = scope,
+            now = { clock }, io = EmptyCoroutineContext,
+        )
+        listening = true
+        calling.listeningChanged()
+        say("Wait a moment, I am looking for it")
+        clock += 25 * 60
+        assertFalse(calling.checkForConversationBreak())
+        assertEquals(0, newConversations)
+        inCall = false
+        assertTrue(calling.checkForConversationBreak())
+    }
+
+    @Test
     fun `a name given to a call in History stays through the call's later saves`() {
         start()
         saver.startNew("Call with Dana")

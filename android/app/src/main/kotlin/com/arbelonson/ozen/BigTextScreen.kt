@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Close
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.arbelonson.ozen.core.CallText
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.OzenSpacing
 
@@ -85,6 +87,8 @@ internal fun BigTextScreen(
     onClose: () -> Unit,
     notSpoken: Boolean = false,
     onTryAgain: () -> Unit = {},
+    /** The words go to the caller's page and this phone stays quiet, so the button says so. */
+    toCaller: Boolean = false,
 ) {
     BackHandler(onBack = onClose)
     var flipped by rememberSaveable { mutableStateOf(false) }
@@ -202,7 +206,11 @@ internal fun BigTextScreen(
                     primary = true,
                 ),
             )
-            if (showSpeak) add(BigAction(Icons.AutoMirrored.Rounded.VolumeUp, tr("השמעה", "Speak"), null, onSpeak.takeUnless { empty }))
+            if (showSpeak && toCaller) {
+                add(BigAction(Icons.AutoMirrored.Rounded.Send, CallText.send, CallText.sayNote, onSpeak.takeUnless { empty }))
+            } else if (showSpeak) {
+                add(BigAction(Icons.AutoMirrored.Rounded.VolumeUp, tr("השמעה", "Speak"), null, onSpeak.takeUnless { empty }))
+            }
             add(BigAction(Icons.Rounded.Close, tr("סגירה", "Close"), null, onClose))
         }
         if (notSpoken || showSpeak) {
@@ -214,7 +222,7 @@ internal fun BigTextScreen(
                         .padding(horizontal = OzenSpacing.Page),
                 ) {
                     if (notSpoken) NotSpokenNotice(look.text, onTryAgain)
-                    if (showSpeak) MediaVolumeNotice()
+                    if (showSpeak && !toCaller) MediaVolumeNotice()
                 }
             }
         }

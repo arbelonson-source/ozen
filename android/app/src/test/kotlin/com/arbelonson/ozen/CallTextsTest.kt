@@ -81,7 +81,7 @@ class CallTextsTest {
     fun `a number is written the way it is at home, and one from abroad as it comes`() {
         val written = mapOf(
             "+972501234567" to "050-123-4567", "00972501234567" to "050-123-4567", "0501234567" to "050-123-4567", "972-3-1234567" to "03-123-4567",
-            "+12025550123" to "+12025550123", "*2700" to "2700", "12" to null, "anonymous" to null, "" to null, null to null,
+            "+12025550123" to "+12025550123", "*2700" to "2700", "12" to null, "000" to null, "+000000" to null, "00000000000" to null, "anonymous" to null, "" to null, null to null,
         )
         for ((from, shown) in written) assertEquals(shown, CallTexts.number(from), "$from")
     }
@@ -93,5 +93,21 @@ class CallTextsTest {
         assertEquals(40, CallTexts.cleaned("x".repeat(90)).length)
         assertEquals("\uD83D\uDC69\u200D\uD83D\uDC67", CallTexts.cleaned("\uD83D\uDC69\u200D\uD83D\uDC67"))
         assertEquals("No name was typed", CallTexts.who(IncomingCall("1", "\u202E\u200B")))
+    }
+
+    @Test
+    fun `a room that isn't heard is said before a caller who is silent`() {
+        assertEquals("Ozen can’t hear the room right now.", CallTexts.calmLine(roomIsSilent = true, nobodySpeaks = true))
+        assertEquals("Ozen can’t hear the room right now.", CallTexts.calmLine(roomIsSilent = true, nobodySpeaks = false))
+        assertEquals("Nobody is speaking right now.", CallTexts.calmLine(roomIsSilent = false, nobodySpeaks = true))
+        assertEquals(null, CallTexts.calmLine(roomIsSilent = false, nobodySpeaks = false))
+    }
+
+    @Test
+    fun `a number of only zeros is unknown wherever a caller is named`() {
+        for (zeros in listOf("0000", "+00000000", "000-000-0000")) {
+            val call = IncomingCall("1", source = CallSource.Line, from = zeros)
+            assertEquals(listOf("Unknown number", "Call from an unknown number", "Call from an unknown number"), listOf(CallTexts.who(call), CallTexts.title(call), CallTexts.history(call)), zeros)
+        }
     }
 }

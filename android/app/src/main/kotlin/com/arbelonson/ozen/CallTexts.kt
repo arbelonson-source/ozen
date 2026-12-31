@@ -19,6 +19,16 @@ internal object CallTexts {
     val off: String get() = tr("כבוי", "Off")
     val lockedPhone: String get() = tr("כשהטלפון נעול, שיחה מופיעה כהתראה ולא על כל המסך. עונים משם, ונפתחת רק השיחה.", "On a locked phone, a call shows as a notification and not over the whole screen. Answering there opens only the call.")
 
+    val newLinkUnconfirmed: String get() = tr("עוד אין אישור שהקישור הוחלף. בדקו שהמחשב בבית פועל.", "There’s no confirmation yet that the link was changed. Check that the home computer is on.")
+
+    val callerDoesNotHear: String get() = tr("המיקרופון כבוי. הטלפון אומר את זה בקול, אבל מי שמתקשר לא שומע.", "The microphone is off. The phone says it out loud, but the caller doesn’t hear it.")
+
+    fun calmLine(roomIsSilent: Boolean, nobodySpeaks: Boolean): String? = when {
+        roomIsSilent -> CallText.roomUnheard
+        nobodySpeaks -> CallText.nobodySpeaks
+        else -> null
+    }
+
     fun who(call: IncomingCall): String {
         if (call.source == CallSource.Line) return number(call.from)?.let(::leftToRight) ?: CallText.unknownNumber
         val name = cleaned(call.name)
@@ -39,7 +49,7 @@ internal object CallTexts {
 
     fun number(from: String?): String? {
         val digits = from.orEmpty().filter { it in '0'..'9' }
-        if (digits.length < 3) return null
+        if (digits.length < 3 || digits.all { it == '0' }) return null
         val international = '+' in from.orEmpty() || digits.startsWith("00")
         var local = digits.removePrefix("00")
         if (local.startsWith("972") && local.length >= 11) {

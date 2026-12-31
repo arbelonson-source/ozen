@@ -98,7 +98,12 @@ class ListeningService : Service() {
         }
         if (sharing) takePhoneSound(intent)
         drawn(content, public)
-        if (forCall) captions.captionTheCall() else if (soundsOnly) captions.listenForSoundsOnly() else captions.listen(afterRestart = restart)
+        when {
+            // For a call the captions start by themselves; see CallCaptions.
+            forCall -> Unit
+            soundsOnly -> captions.listenForSoundsOnly()
+            else -> captions.listen(afterRestart = restart)
+        }
         captions.callsMayHaveChanged()
         watcher.start()
         return START_STICKY
@@ -214,7 +219,7 @@ class ListeningService : Service() {
         launch {
             captions.calls.screen.collect { drawCall(it) }
         }
-        combine(CaptionState.screen, settings.current, captions.listeningNoticeCovered) { _, _, _ -> }.collect { refresh() }
+        combine(CaptionState.screen, settings.current, captions.listeningNoticeCovered, captions.calls.keepsService) { _, _, _, _ -> }.collect { refresh() }
     }
 
     /**
@@ -226,7 +231,7 @@ class ListeningService : Service() {
     private fun refresh() {
         val screen = CaptionState.screen.value
         val startsAgain = screen.startsAgainAfterRecording || captions.pipeline.startsAfterVoiceSample
-        if (ServiceKeepAlive.ends(screen.phase, screen.pausedForSpeech, screen.soundsOnly, screen.pausedForRecording, startsAgain)) {
+        if (ServiceKeepAlive.ends(screen.phase, screen.pausedForSpeech, screen.soundsOnly, screen.pausedForRecording, startsAgain, captions.calls.keepsService.value)) {
             finish()
             return
         }

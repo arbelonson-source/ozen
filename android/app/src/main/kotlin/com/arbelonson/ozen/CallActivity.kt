@@ -19,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -143,9 +142,9 @@ internal fun SimpleCall(captions: CaptionSession, screen: CallScreen, look: Capt
     val calls = captions.calls
     val state by CaptionState.screen.collectAsStateWithLifecycle()
     val nobodySpeaks by calls.nobodySpeaks.collectAsStateWithLifecycle()
-    val kept = remember { arrayOf(emptyList<CaptionLine>()) }
-    val words = wordsOf(screen, state.lines, calls.lineBefore, last = kept[0])
-    kept[0] = words
+    val roomIsSilent by captions.roomIsSilent.collectAsStateWithLifecycle()
+    val kept by captions.lastCallWords.collectAsStateWithLifecycle()
+    val words = wordsOf(screen, state.lines, calls.lineBefore, kept, calls.talkedIn)
     val sound = state.sound?.takeIf { it.event.importance >= SoundEvent.Importance.High }
     LaunchedEffect(sound?.id) {
         if (sound == null) return@LaunchedEffect
@@ -157,6 +156,7 @@ internal fun SimpleCall(captions: CaptionSession, screen: CallScreen, look: Capt
         words,
         captionsRun = state.captionsRunning,
         failure = (state.phase as? PipelinePhase.Failed)?.reason,
+        roomIsSilent = roomIsSilent,
         nobodySpeaks = nobodySpeaks,
         look = look,
         chosenSize = captionSize,

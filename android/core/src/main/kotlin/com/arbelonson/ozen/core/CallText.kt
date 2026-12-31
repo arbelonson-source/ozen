@@ -102,4 +102,6 @@ object CallText {
     val noWordsOther: String get() = tr("הכתוביות לא פועלות.", "Captions aren’t working.")
     val nobodySpeaks: String get() = tr("אף אחד לא מדבר כרגע.", "Nobody is speaking right now.")
     val connectionLost: String get() = tr("החיבור נותק.", "The connection was lost.")
+    val roomUnheard: String get() = tr("אוזן לא שומעת את החדר כרגע.", "Ozen can’t hear the room right now.")
+    val roomUnheardAlerts: String get() = tr("ההתראות על צלילים כבויות עד שהיא תשמע שוב.", "Sound alerts are off until it can.")
 }

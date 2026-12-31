@@ -86,6 +86,8 @@ internal fun SimpleCallScreen(
     captionsRun: Boolean,
     /** The call goes on, but captions can't, and why. */
     failure: PipelineFailure?,
+    /** An alarm in the room would go unnoticed now, though the caller's words still come. */
+    roomIsSilent: Boolean,
     /** The person can't hear that. Said where the next words will appear, and gone with them. */
     nobodySpeaks: Boolean,
     look: CaptionTheme,
@@ -124,15 +126,16 @@ internal fun SimpleCallScreen(
             WholeWordsText(CallTexts.who(call), label, look.pendingText, textAlign = TextAlign.Center)
         }
     }
-    val calm = CallText.nobodySpeaks.takeIf { nobodySpeaks }
+    val calm = CallTexts.calmLine(roomIsSilent, nobodySpeaks)
+    val room = CallText.roomUnheard.takeIf { roomIsSilent }
     val saying = when (screen) {
         is CallScreen.Connecting -> Saying(CallText.connecting, waiting = true)
         is CallScreen.Over -> Saying(CallTexts.over(screen.how), if (screen.how == CallOver.LineLost) CallText.connectionLost else CallTexts.overDetail(screen, clockTime(screen.at)))
         is CallScreen.Talking -> when {
-            failure != null -> Saying(CallText.noWords, CallTexts.noWords(failure))
+            failure != null -> Saying(CallText.noWords, listOfNotNull(CallTexts.noWords(failure), room).joinToString(" "))
             lines.isNotEmpty() -> calm?.let { Saying(null, it) }
             captionsRun -> Saying(CallText.wordsWillAppear, calm, waiting = calm == null)
-            else -> Saying(CallText.wordsOnTheirWay, waiting = true)
+            else -> Saying(CallText.wordsOnTheirWay, room, waiting = true)
         }
         is CallScreen.Ringing, CallScreen.None -> null
     }
@@ -290,12 +293,13 @@ internal fun callLines(lines: List<CaptionLine>, before: UUID?): List<CaptionLin
     if (before == null) lines else lines.drop(lines.indexOfFirst { it.id == before } + 1)
 
 /**
- * This call's own words: none before it connects, and once it is over the
- * [last] ones, since captions may already be hearing the room again.
+ * This call's own words: none before it connects, and once captions hear
+ * the room again, the ones [kept] from its end. A call that never
+ * connected ([talkedIn] is the last that did) has none.
  */
-internal fun wordsOf(screen: CallScreen, lines: List<CaptionLine>, before: UUID?, last: List<CaptionLine>): List<CaptionLine> = when (screen) {
+internal fun wordsOf(screen: CallScreen, lines: List<CaptionLine>, before: UUID?, kept: List<CaptionLine>?, talkedIn: String?): List<CaptionLine> = when (screen) {
     is CallScreen.Talking -> callLines(lines, before)
-    is CallScreen.Over -> last
+    is CallScreen.Over -> if (screen.call.id == talkedIn) kept ?: callLines(lines, before) else emptyList()
     CallScreen.None, is CallScreen.Ringing, is CallScreen.Connecting -> emptyList()
 }
 

@@ -81,9 +81,11 @@ internal fun CallFrame(captions: CaptionSession, look: CaptionTheme, background:
     val pulses by calls.pulses.collectAsStateWithLifecycle()
     val muted by calls.muted.collectAsStateWithLifecycle()
     val nobodySpeaks by calls.nobodySpeaks.collectAsStateWithLifecycle()
+    val roomIsSilent by captions.roomIsSilent.collectAsStateWithLifecycle()
     val aloud by calls.aloud.collectAsStateWithLifecycle()
     val endsSoon by calls.endsSoon.collectAsStateWithLifecycle()
     val microphoneOn by captions.callMicrophoneOn.collectAsStateWithLifecycle()
+    val linkChange by captions.linkChange.step.collectAsStateWithLifecycle()
     var askingNewLink by rememberSaveable { mutableStateOf(false) }
     val whole = simple && screen != CallScreen.None
     CallVolumeKeys(screen.inCall)
@@ -91,17 +93,21 @@ internal fun CallFrame(captions: CaptionSession, look: CaptionTheme, background:
         when (shown) {
             is CallScreen.Ringing -> RingingCard(shown.call, onAnswer = { onAnswer(shown.call.id) }, onDecline = { calls.decline(shown.call.id) })
             is CallScreen.Connecting -> CallBar(
-                shown.call, since = null, muted = false, microphoneOn = false, nobodySpeaks = false, endsSoon = false, aloud = false,
+                shown.call, since = null, muted = false, microphoneOn = false, roomIsSilent = false, nobodySpeaks = false, endsSoon = false, aloud = false,
                 onMute = {}, onAloud = {}, onHangUp = { calls.hangUp(shown.call.id) },
             )
             is CallScreen.Talking -> CallBar(
-                shown.call, shown.since, muted, microphoneOn, nobodySpeaks, endsSoon, aloud,
+                shown.call, shown.since, muted, microphoneOn, roomIsSilent, nobodySpeaks, endsSoon, aloud,
                 calls::setMuted, calls::setAloud, onHangUp = { calls.hangUp(shown.call.id) },
             )
             is CallScreen.Over -> CallOverCard(
                 shown,
                 onNewLink = { askingNewLink = true }.takeIf { shown.how == CallOver.Declined && shown.call.source == CallSource.Link },
-                onClose = calls::putAway,
+                onClose = {
+                    captions.linkChange.forget()
+                    calls.putAway()
+                },
+                linkNote = LinkChange.words(linkChange).takeIf { shown.how == CallOver.Declined },
             )
             CallScreen.None -> Unit
         }
@@ -117,8 +123,7 @@ internal fun CallFrame(captions: CaptionSession, look: CaptionTheme, background:
     if (askingNewLink) NewLinkDialog(
         onMake = {
             askingNewLink = false
-            captions.callLine.makeNewLink()
-            calls.putAway()
+            captions.linkChange.make()
         },
         onDismiss = { askingNewLink = false },
     )

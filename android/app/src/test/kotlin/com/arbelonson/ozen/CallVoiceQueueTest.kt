@@ -72,7 +72,7 @@ class CallVoiceQueueTest {
         val capture = CallAudioSwitch(Microphone(room))
         val call = CallSound()
         repeat(5) { call.hear(FloatArray(1_600) { 0.25f }) }
-        capture.enter(call)
+        capture.enter(call, backgroundScope)
         val played = mutableListOf<Float>()
         CallerVoiceTap(capture) { played += it.toList() }.startCapture().toList()
         assertEquals(8_000, played.count { it == 0.25f })

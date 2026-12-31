@@ -171,6 +171,7 @@ internal fun CallBar(
     since: Double?,
     muted: Boolean,
     microphoneOn: Boolean,
+    roomIsSilent: Boolean,
     nobodySpeaks: Boolean,
     endsSoon: Boolean,
     aloud: Boolean,
@@ -216,7 +217,8 @@ internal fun CallBar(
                     }
                 },
             )
-            CallNote(CallText.nobodySpeaks, nobodySpeaks && since != null, NOBODY_SPEAKS, colors.onSurfaceVariant)
+            CallNote(CallText.roomUnheard + " " + CallText.roomUnheardAlerts, roomIsSilent && since != null, ROOM_NOT_HEARD, colors.onSurface)
+            CallNote(CallText.nobodySpeaks, nobodySpeaks && !roomIsSilent && since != null, NOBODY_SPEAKS, colors.onSurfaceVariant)
             CallNote(CallText.endsSoon, endsSoon && since != null, CALL_ENDS_SOON, OzenColors.statusWarn(dark), Icons.Rounded.Info)
         }
     }
@@ -254,7 +256,7 @@ private fun CallTime(since: Double, microphoneOn: Boolean, color: Color, now: ()
     Text("${CallTexts.time(at - since)} · $microphone", style = MaterialTheme.typography.bodyMedium, color = color)
 }
 
-/** What the person has no way to hear: that nobody is speaking, said calmly, or that the longest call is about to end. */
+/** What the person has no way to hear: that an alarm in the room would go unnoticed now, that nobody is speaking, both said calmly, or that the longest call is about to end. */
 @Composable
 private fun CallNote(text: String, shown: Boolean, tag: String, color: Color, icon: ImageVector? = null) {
     val still = ReducedMotion.isOn()
@@ -276,13 +278,13 @@ private fun CallNote(text: String, shown: Boolean, tag: String, color: Color, ic
 
 /** Why a call is over. After a decline it offers a new link, the way to stop somebody the old one reached. */
 @Composable
-internal fun CallOverCard(over: CallScreen.Over, onNewLink: (() -> Unit)?, onClose: () -> Unit, modifier: Modifier = Modifier) {
+internal fun CallOverCard(over: CallScreen.Over, onNewLink: (() -> Unit)?, onClose: () -> Unit, modifier: Modifier = Modifier, linkNote: String? = null) {
     val colors = MaterialTheme.colorScheme
     val title = CallTexts.over(over.how)
     val detail = CallTexts.overDetail(over, clockTime(over.at))
     // A screen reader still has to find it and read it.
     val seconds = over.how.seconds(simple = false).takeUnless { screenReaderOn() && over.how != CallOver.HungUp }
-    LaunchedEffect(over, seconds) {
+    LaunchedEffect(over, seconds, linkNote) {
         if (seconds != null) {
             kotlinx.coroutines.delay((seconds * 1_000).toLong())
             onClose()
@@ -311,7 +313,9 @@ internal fun CallOverCard(over: CallScreen.Over, onNewLink: (() -> Unit)?, onClo
                 }
                 IconButton(onClose, Modifier.size(OzenSpacing.MinTouch).semantics { contentDescription = tr("סגירה", "Close") }) { Icon(Icons.Rounded.Close, contentDescription = null) }
             }
-            if (onNewLink != null) {
+            if (linkNote != null) {
+                Text(linkNote, Modifier.padding(OzenSpacing.Page).politeAfterAlerts(linkNote), style = MaterialTheme.typography.bodyMedium)
+            } else if (onNewLink != null) {
                 Text(CallText.newLinkOffer, Modifier.padding(horizontal = OzenSpacing.Page).padding(top = OzenSpacing.Unit), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 TextButton(onNewLink, Modifier.align(Alignment.End).padding(end = OzenSpacing.Unit, bottom = 4.dp).heightIn(min = OzenSpacing.MinTouch).testTag(NEW_LINK_AFTER_DECLINE)) { Text(CallText.newLink) }
             }
@@ -398,6 +402,7 @@ internal const val CALL_BAR = "callBar"
 internal const val MUTE_CALL = "muteCall"
 internal const val CALL_ALOUD = "callAloud"
 internal const val HANG_UP = "hangUp"
+internal const val ROOM_NOT_HEARD = "roomNotHeard"
 internal const val NOBODY_SPEAKS = "nobodySpeaks"
 internal const val CALL_ENDS_SOON = "callEndsSoon"
 internal const val CALL_OVER = "callOver"

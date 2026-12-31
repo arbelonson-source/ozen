@@ -745,6 +745,7 @@ class CaptionSession(
         speakerName = pipeline::displayName,
         inputName = { audio.availableInputs.firstOrNull { it.uid == audio.selectedInputUID }?.portName },
         startNewConversation = pipeline::startNewConversation,
+        inCall = { calls.screen.value.inCall },
         saveHistoryInTurn = { on ->
             if (on) pipeline.historySavingResumed()
             settings.changeInTurn { it.saveHistory = on }.let { write -> { write() } }
@@ -905,17 +906,32 @@ class CaptionSession(
     /** Calls through the home computer: by the link the person hands out, or forwarded to it. */
     val callLine: CallLine = callLine ?: HomeCallLine(scope, connector, client = "Ozen ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}") { callComputer() }
 
+    /**
+     * The room's next words begin a moment after a call is over, and the
+     * screen that says so still shows the call's last ones. Null until then:
+     * the caller's last sentence may still be on its way.
+     */
+    internal val lastCallWords = MutableStateFlow<List<CaptionLine>?>(null)
+
     private val callCaptions = CallCaptions(
         scope,
         this.callLine,
         callAudio,
         pipeline,
         settings = ::callSettings,
-        newConversation = { call -> conversations.startNew(call?.let(CallTexts::history)) },
+        newConversation = { call ->
+            lastCallWords.value = if (call == null) callLines(CaptionState.screen.value.lines, calls.lineBefore) else null
+            conversations.startNew(call?.let(CallTexts::history))
+        },
     )
 
     /** What the caller hears of this phone's microphone right now. */
     val callMicrophoneOn: StateFlow<Boolean> get() = callCaptions.microphoneIsOn
+
+    /** During a call the microphone sends only silence, so an alarm in the room would go unnoticed. */
+    internal val roomIsSilent: StateFlow<Boolean> = MutableStateFlow(false)
+
+    internal val linkChange = LinkChange(this.callLine, scope)
 
     internal val calls: PhoneCalls = PhoneCalls(
         this.callLine,
@@ -972,7 +988,11 @@ class CaptionSession(
 
             override fun lineWanted() = callCaptions.settingsChanged()
 
-            override fun nobodySpoke(seconds: Double, since: Double) = pipeline.nobodySpoke(seconds, since)
+            override fun callerHears() = callMicrophoneOn.value
+
+            // Words still coming are someone speaking, however faintly.
+            override fun nobodySpoke(seconds: Double, since: Double) = pipeline.nobodySpoke(seconds, since) &&
+                secondsNow() - (pipeline.segments.lastOrNull()?.lastUpdateTimestamp ?: 0.0) >= seconds
 
             override val simple get() = settings.current.value.calls.usesSimpleScreen
 
@@ -998,9 +1018,6 @@ class CaptionSession(
         val code = withContext(Dispatchers.IO) { homeServerCode.readFor(current) } ?: return null
         return CallComputer(current.homeServerAddress, current.homeServerCertificatePin, code, current.calls.nameShownToCallers)
     }
-
-    /** The listening service is up for a call that connected. The core turns the captions to it. */
-    internal fun captionTheCall() = Unit
 
     /** Calls follow the settings, the screen and the listening service: with them off this does nothing at all. */
     internal fun callsMayHaveChanged() {
@@ -1347,15 +1364,24 @@ class CaptionSession(
 
     fun canAskToRepeat() = calls.typedGoesToCaller || replies.canSay(SpokenReplies.REPEAT_REQUEST)
 
-    fun askToRepeat(): Boolean = if (calls.typedGoesToCaller) calls.say(SpokenReplies.REPEAT_REQUEST) else replies.askToRepeat(settings.current.value.speechRate)
+    fun askToRepeat(): Boolean = if (calls.typedGoesToCaller) calls.say(SpokenReplies.REPEAT_REQUEST, calls.screen.value.callId) else replies.askToRepeat(settings.current.value.speechRate)
 
     fun canSay(text: String) = if (calls.typedGoesToCaller) text.trim().length in 1..CallTexts.LONGEST_MESSAGE else replies.canSay(text)
 
     /** Back from the phone's settings a voice may have been added or removed, as the iPhone looks again. */
     fun refreshVoice() = voice.refreshVoice()
 
-    /** In a call what is typed goes to the caller, and the phone stays quiet. */
-    fun speak(text: String): Boolean = if (calls.typedGoesToCaller) calls.say(text) else replies.speak(text, settings.current.value.speechRate)
+    /**
+     * [toCall] is the call by link whose caller the tapped button was for,
+     * null for one that speaks here. A call that began or ended since the
+     * button was drawn makes it do nothing: what was meant for the caller is
+     * not said in the room, nor the other way round.
+     */
+    fun speak(text: String, toCall: String? = null): Boolean = when {
+        toCall != null -> calls.say(text, toCall)
+        calls.typedGoesToCaller -> false
+        else -> replies.speak(text, settings.current.value.speechRate)
+    }
 
     fun stopSpeaking() = replies.stop()
 

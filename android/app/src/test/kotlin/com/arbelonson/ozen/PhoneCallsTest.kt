@@ -5,6 +5,7 @@ import com.arbelonson.ozen.core.CallEndReason
 import com.arbelonson.ozen.core.CallLineState
 import com.arbelonson.ozen.core.CallPhase
 import com.arbelonson.ozen.core.CallSource
+import com.arbelonson.ozen.core.CallText
 import com.arbelonson.ozen.core.FakeCallLine
 import com.arbelonson.ozen.core.IncomingCall
 import com.arbelonson.ozen.core.SoundEvent
@@ -54,6 +55,8 @@ class PhoneCallsTest {
         override fun playAloud(on: Boolean) { did += "aloud $on" }
         override fun lineWanted() = wanted()
         override fun newestLine() = line
+        var microphoneReaches = true
+        override fun callerHears() = microphoneReaches
         var heardNobody = false
         override fun nobodySpoke(seconds: Double, since: Double): Boolean {
             assertEquals(5.0, seconds)
@@ -209,16 +212,16 @@ class PhoneCallsTest {
 
     @Test
     fun `typed words go to the caller only in a call and only within the limit`() = calls { calls ->
-        assertFalse(calls.say("Hello"))
+        assertFalse(calls.say("Hello", "a"))
         line.ring("Dana", id = "a")
-        assertFalse(calls.say("Hello"))
+        assertFalse(calls.say("Hello", "a"))
         calls.answer("a")
-        assertTrue(calls.say("  Hello "))
-        assertFalse(calls.say("   "))
-        assertFalse(calls.say("x".repeat(501)))
+        assertTrue(calls.say("  Hello ", "a"))
+        assertFalse(calls.say("   ", "a"))
+        assertFalse(calls.say("x".repeat(501), "a"))
         assertEquals(listOf("Hello"), line.said)
         line.end(CallEndReason.CallerLeft)
-        assertFalse(calls.say("Are you there"))
+        assertFalse(calls.say("Are you there", "a"))
     }
 
     @Test
@@ -286,7 +289,7 @@ class PhoneCallsTest {
     fun `in an ordinary phone call the phone itself says what is typed`() = calls { calls ->
         line.ring(from = "050-1234567", source = CallSource.Line, id = "a")
         calls.answer("a")
-        assertFalse(calls.typedGoesToCaller || calls.say("Hello"))
+        assertFalse(calls.typedGoesToCaller || calls.say("Hello", "a"))
         assertTrue(line.said.isEmpty())
     }
 
@@ -318,14 +321,75 @@ class PhoneCallsTest {
     }
 
     @Test
-    fun `the simple screen shows only the call's own words, also after the room is heard again`() {
+    fun `the simple screen shows only the call's own words, its last ones too, and not the room's after it`() {
         val call = IncomingCall("a", "Dana")
-        val (room, said, after) = List(3) { CaptionLine(UUID.randomUUID(), "$it", isFinal = true) }
+        val (room, said, bye, after) = List(4) { CaptionLine(UUID.randomUUID(), "$it", isFinal = true) }
         val over = CallScreen.Over(call, CallOver.CallerLeft, 0.0)
-        assertTrue(wordsOf(CallScreen.Ringing(call), listOf(room), null, last = emptyList()).isEmpty())
-        assertTrue(wordsOf(CallScreen.Connecting(call), listOf(room), null, last = emptyList()).isEmpty())
-        assertEquals(listOf(said), wordsOf(CallScreen.Talking(call, 0.0), listOf(room, said), room.id, last = emptyList()))
-        assertEquals(listOf(said), wordsOf(over, listOf(room, said, after), room.id, last = listOf(said)))
-        assertTrue(wordsOf(over.copy(how = CallOver.Declined), listOf(room), null, last = emptyList()).isEmpty())
+        fun words(screen: CallScreen, vararg lines: CaptionLine, kept: List<CaptionLine>? = null, talkedIn: String? = "a") = wordsOf(screen, lines.toList(), room.id, kept, talkedIn)
+        assertTrue(words(CallScreen.Ringing(call), room).isEmpty())
+        assertTrue(words(CallScreen.Connecting(call), room).isEmpty())
+        assertEquals(listOf(said), words(CallScreen.Talking(call, 0.0), room, said))
+        assertEquals(listOf(said, bye), words(over, room, said, bye), "a sentence still on its way when the caller hung up")
+        assertEquals(listOf(said, bye), words(over, room, said, bye, after, kept = listOf(said, bye)))
+        assertTrue(words(over.copy(how = CallOver.Declined), room, said, talkedIn = "an earlier call").isEmpty())
+    }
+
+    @Test
+    fun `a call that rings and is declined after another keeps none of its words`() = calls { calls ->
+        line.ring("Dana", id = "a"); calls.answer("a"); calls.hangUp("a")
+        assertEquals("a", calls.talkedIn)
+        line.ring("Noa", id = "b"); calls.decline("b")
+        assertEquals("a", calls.talkedIn)
+        line.ring("Noa", id = "c"); calls.answer("c")
+        assertEquals("c", calls.talkedIn)
+    }
+
+    @Test
+    fun `the service is kept from Answer until captions are back from the call, and not for a ring alone`() = calls { calls ->
+        line.connectsAtOnce = false
+        line.ring("Dana", id = "a")
+        line.end(CallEndReason.CallerLeft)
+        assertFalse(calls.keepsService.value)
+        line.ring("Dana", id = "b"); calls.answer("b")
+        assertTrue(calls.keepsService.value)
+        line.connect()
+        advanceTimeBy(60_000)
+        assertTrue(calls.keepsService.value)
+        calls.hangUp("b")
+        advanceTimeBy(PhoneCalls.WAY_BACK_MILLIS - 1)
+        assertTrue(calls.keepsService.value)
+        line.ring("Noa", id = "c"); calls.answer("c")
+        advanceTimeBy(PhoneCalls.WAY_BACK_MILLIS * 2)
+        assertTrue(calls.keepsService.value, "the last call's way back must not end the next call's service")
+        calls.hangUp("c")
+        advanceTimeBy(PhoneCalls.WAY_BACK_MILLIS + 1)
+        assertFalse(calls.keepsService.value)
+    }
+
+    @Test
+    fun `words written for one caller never go to the next`() = calls { calls ->
+        line.ring("Dana", id = "a"); calls.answer("a"); calls.hangUp("a")
+        line.ring("Noa", id = "b"); calls.answer("b")
+        assertFalse(calls.say("For Dana", "a"))
+        assertTrue(calls.say("For Noa", "b"))
+        assertEquals(listOf("For Noa"), line.said)
+    }
+
+    @Test
+    fun `that the caller hears is announced only once the microphone reaches them`() = calls { calls ->
+        host.microphoneReaches = false
+        line.ring("Dana", id = "a"); calls.answer("a")
+        assertFalse("say ${CallText.connected}" in host.did)
+        advanceTimeBy(1_000)
+        host.microphoneReaches = true
+        advanceTimeBy(PhoneCalls.MICROPHONE_CHECK_MILLIS + 1)
+        assertEquals(1, host.did.count { it == "say ${CallText.connected}" })
+        calls.hangUp("a")
+        host.did.clear()
+        host.microphoneReaches = false
+        line.ring("Dana", id = "b"); calls.answer("b")
+        advanceTimeBy(60_000)
+        assertFalse("say ${CallText.connected}" in host.did)
+        assertTrue(host.did.any { it.startsWith("say ") && it.endsWith(CallText.microphoneOff) }, "${host.did}")
     }
 }

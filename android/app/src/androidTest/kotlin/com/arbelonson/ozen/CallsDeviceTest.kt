@@ -3,11 +3,19 @@ package com.arbelonson.ozen
 import android.app.Notification
 import android.app.NotificationManager
 import android.os.SystemClock
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -15,6 +23,9 @@ import com.arbelonson.ozen.core.CallEndReason
 import com.arbelonson.ozen.core.CallLineState
 import com.arbelonson.ozen.core.CallPhase
 import com.arbelonson.ozen.core.CallText
+import com.arbelonson.ozen.core.SoundAlert
+import com.arbelonson.ozen.core.SoundEventCatalog
+import com.arbelonson.ozen.core.tr
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -185,4 +196,68 @@ class CallsDeviceTest {
             assertFalse(exists(RINGING_CARD) || exists(CALL_BAR) || exists(CALL_OVER))
         }
     }
+
+    private val settingsButton = hasClickAction() and (hasContentDescription(tr("הגדרות", "Settings")) or hasText(tr("הגדרות", "Settings")))
+
+    private fun captionsInFront() = compose.onAllNodes(settingsButton).fetchSemanticsNodes().isNotEmpty()
+
+    private fun answerInTheCard(s: CallTestSession) {
+        s.ring()
+        compose.onNodeWithTag(ANSWER_CALL).performClick()
+        waitFor("bar") { exists(CALL_BAR) && exists(MUTE_CALL) && exists(HANG_UP) }
+    }
+
+    @Test
+    fun answeredOverSettingsTheCallComesToTheFrontAndWhatIsOpenedDuringItStaysOpen() {
+        val s = begin()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            waitFor("captions") { captionsInFront() }
+            compose.onAllNodes(settingsButton).onFirst().performClick()
+            waitFor("settings") { !captionsInFront() }
+            answerInTheCard(s)
+            waitFor("captions in front of the call") { captionsInFront() }
+            compose.onAllNodes(settingsButton).onFirst().performClick()
+            waitFor("settings again") { !captionsInFront() }
+            scenario.recreate()
+            compose.waitForIdle()
+            assertFalse("the same call threw the settings away again", captionsInFront())
+        }
+    }
+
+    @Test
+    fun answeredWhileTypingTheCallComesToTheFrontAndTheDraftIsKept() {
+        val s = begin()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitFor("captions") { captionsInFront() }
+            compose.onAllNodes(hasClickAction() and hasContentDescription(tr("להגיד משהו בקול", "Say something out loud"))).onFirst().performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("Two sugars please")
+            answerInTheCard(s)
+            waitFor("captions in front of the call") { captionsInFront() }
+            compose.onAllNodes(hasClickAction() and hasContentDescription(CallText.sayTitle)).onFirst().performClick()
+            compose.onNode(hasSetTextAction()).assert(hasText("Two sugars please"))
+            assertTrue("the draft went out by itself", s.line.said.isEmpty())
+        }
+    }
+
+    private fun aSmokeAlarmStaysWhenAnswered(simple: Boolean) {
+        val s = begin(simple)
+        val alarm = SoundAlert(event = SoundEventCatalog.event("smoke_detector")!!, confidence = 1.0, timestamp = System.currentTimeMillis() / 1_000.0)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitForIdle()
+            s.onMain { CaptionState.sound(alarm) }
+            compose.onNodeWithText(alarm.event.name).assertIsDisplayed()
+            s.ring()
+            waitFor("ring") { exists(ANSWER_CALL) }
+            compose.onNodeWithTag(ANSWER_CALL).performClick()
+            waitFor("call") { exists(HANG_UP) && s.line.phase.value.isConnected }
+            compose.onNodeWithText(alarm.event.name).assertIsDisplayed()
+            compose.onNodeWithTag(HANG_UP).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun aSmokeAlarmStaysOnScreenWhenACallIsAnswered() = aSmokeAlarmStaysWhenAnswered(simple = false)
+
+    @Test
+    fun aSmokeAlarmStaysOnTheSimpleScreenWhenACallIsAnswered() = aSmokeAlarmStaysWhenAnswered(simple = true)
 }

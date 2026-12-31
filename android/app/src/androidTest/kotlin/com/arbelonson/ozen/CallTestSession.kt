@@ -1,13 +1,8 @@
 package com.arbelonson.ozen
 
 import androidx.test.platform.app.InstrumentationRegistry
-import com.arbelonson.ozen.core.AudioCapturing
-import com.arbelonson.ozen.core.AudioInputDescriptor
-import com.arbelonson.ozen.core.AudioPermission
 import com.arbelonson.ozen.core.CallSettings
 import com.arbelonson.ozen.core.FakeCallLine
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 
 internal class CallTestSession(simple: Boolean = false) : AutoCloseable {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -16,31 +11,18 @@ internal class CallTestSession(simple: Boolean = false) : AutoCloseable {
     val calls get() = app.captions.calls
     private val before = app.settings.current.value.copy()
 
-    private class NoSound : AudioCapturing {
-        override val availableInputs = emptyList<AudioInputDescriptor>()
-        override val selectedInputUID: String? = null
-        override val inputLevel = 0f
-        override var onInputsChanged: (() -> Unit)? = null
-        override var onCaptureLost: (() -> Unit)? = null
-        override suspend fun requestPermission() = AudioPermission.Granted
-        override suspend fun prepareSession(preferredInputUID: String?) = Unit
-        override fun startCapture(): Flow<FloatArray> = emptyFlow()
-        override fun stopCapture() = Unit
-        override fun selectInput(uid: String) = Unit
-        override fun refreshInputs() = Unit
-    }
-
     init {
         app.settings.change {
             it.calls = CallSettings(takesCalls = true, usesSimpleScreen = simple)
             it.hasCompletedOnboarding = true
         }
-        replace(CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys, NoSound(), callLine = line))
+        replace { CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys, ClipAudio(FloatArray(1_600)), callLine = line) }
     }
 
-    private fun replace(next: CaptionSession) = onMain {
+    private fun replace(build: () -> CaptionSession) = onMain {
         app.captions.close()
         CaptionState.clear()
+        val next = build()
         next.launchHandled = true
         app.replaceCaptions(next)
     }
@@ -57,7 +39,7 @@ internal class CallTestSession(simple: Boolean = false) : AutoCloseable {
             it.appLanguage = before.appLanguage
             it.display = before.display
         }
-        replace(CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys))
+        replace { CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys) }
     }
 
     private fun PhoneCalls.callId() = screen.value.callId

@@ -49,6 +49,8 @@ class ConversationSaver(
     private val speakerName: (TranscriptSegment) -> String?,
     private val inputName: () -> String?,
     private val startNewConversation: () -> Unit,
+    /** A call is one conversation however long nobody speaks in it. */
+    private val inCall: () -> Boolean = { false },
     private val setSaveHistory: (Boolean) -> Unit = {},
     private val scope: CoroutineScope,
     private val now: () -> Double = { System.currentTimeMillis() / 1_000.0 },
@@ -333,6 +335,7 @@ class ConversationSaver(
      * waited for, a phone slow to write froze the captions while it was in.
      */
     fun checkForConversationBreak(now: Double = this.now()): Boolean {
+        if (inCall()) return false
         val lastCaptionAt = currentLines.maxOfOrNull { it.lastUpdateTimestamp }
         if (!ConversationBreak.shouldStartNew(lastCaptionAt, now)) return false
         closeInTurn(endedAt = lastCaptionAt)?.let { whenWritten(it) }

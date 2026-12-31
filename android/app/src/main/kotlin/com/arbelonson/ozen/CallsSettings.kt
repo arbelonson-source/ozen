@@ -31,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,7 +62,7 @@ import com.arbelonson.ozen.ui.SettingSwitchRow
 import com.arbelonson.ozen.ui.SettingsGroup
 
 /** What Settings needs to know of calls. */
-internal class CallsAccess(val link: CallLine, val onChange: ((CallSettings) -> CallSettings) -> Unit)
+internal class CallsAccess(val link: CallLine, val change: LinkChange, val onChange: ((CallSettings) -> CallSettings) -> Unit)
 
 /** One switch; everything else about calls appears once it is on. */
 @Composable
@@ -123,18 +122,8 @@ internal fun CallLinkPage(calls: CallSettings, access: CallsAccess, soundsOnly: 
     val link by access.link.link.collectAsStateWithLifecycle()
     val needsAway by access.link.needsAwayAddress.collectAsStateWithLifecycle()
     var asking by rememberSaveable { mutableStateOf(false) }
-    var making by rememberSaveable { mutableStateOf<String?>(null) }
-    var made by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(making, link) {
-        val old = making ?: return@LaunchedEffect
-        if (link != null && link != old) {
-            made = CallText.newLinkReady
-        } else {
-            kotlinx.coroutines.delay(NEW_LINK_MILLIS)
-            made = CallText.newLinkFailed
-        }
-        making = null
-    }
+    val change by access.change.step.collectAsStateWithLifecycle()
+    val making = change == LinkChange.Step.Making
     var name by rememberSaveable(calls.nameShownToCallers) { mutableStateOf(calls.nameShownToCallers) }
     val typed by rememberUpdatedState(name)
     val saved by rememberUpdatedState(calls.nameShownToCallers)
@@ -143,14 +132,19 @@ internal fun CallLinkPage(calls: CallSettings, access: CallsAccess, soundsOnly: 
         val now = typed.trim()
         if (now != saved) access.onChange { it.copy(nameShownToCallers = now) }
     }
-    DisposableEffect(Unit) { onDispose { saveName() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            saveName()
+            access.change.forget()
+        }
+    }
     OzenScreen(CallText.callLink, onBack = onClose) {
         Text(CallText.linkIntro, style = MaterialTheme.typography.bodyLarge)
         LinkStatus(if (soundsOnly) CallText.soundsOnlyNow else CallTexts.long(state, needsAway), ready = state == CallLineState.Ready && !needsAway && !soundsOnly)
-        PrimaryButton(CallText.shareLink, onClick = { link?.let { share(context, it) } }, Modifier.fillMaxWidth().testTag(SHARE_CALL_LINK), Icons.Rounded.Share, enabled = link != null && making == null)
-        (if (making != null) CallText.makingNewLink else made)?.let { Text(it, Modifier.padding(horizontal = OzenSpacing.Page).politeAfterAlerts(it), style = MaterialTheme.typography.bodyMedium) }
+        PrimaryButton(CallText.shareLink, onClick = { link?.let { share(context, it) } }, Modifier.fillMaxWidth().testTag(SHARE_CALL_LINK), Icons.Rounded.Share, enabled = link != null && !making)
+        LinkChange.words(change)?.let { Text(it, Modifier.padding(horizontal = OzenSpacing.Page).politeAfterAlerts(it), style = MaterialTheme.typography.bodyMedium) }
         SettingsGroup(dividerInset = 56.dp) {
-            item { SettingRow(CallText.newLink, Modifier.testTag(MAKE_NEW_LINK), icon = Icons.Rounded.Autorenew, onClick = { asking = true }, enabled = link != null && making == null, trailing = { Chevron() }) }
+            item { SettingRow(CallText.newLink, Modifier.testTag(MAKE_NEW_LINK), icon = Icons.Rounded.Autorenew, onClick = { asking = true }, enabled = link != null && !making, trailing = { Chevron() }) }
         }
         SettingsGroup(dividerInset = 56.dp) {
             item {
@@ -180,9 +174,7 @@ internal fun CallLinkPage(calls: CallSettings, access: CallsAccess, soundsOnly: 
     if (asking) NewLinkDialog(
         onMake = {
             asking = false
-            made = null
-            making = link
-            access.link.makeNewLink()
+            access.change.make()
         },
         onDismiss = { asking = false },
     )
@@ -206,7 +198,6 @@ private fun share(context: Context, link: String) {
     context.startActivity(Intent.createChooser(send, null))
 }
 
-private const val NEW_LINK_MILLIS = 10_000L
 internal const val TAKE_CALLS = "takeCalls"
 internal const val OPEN_CALL_LINK = "openCallLink"
 internal const val SHARE_CALL_LINK = "shareCallLink"

@@ -15,9 +15,18 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -26,6 +35,7 @@ import com.arbelonson.ozen.core.CallLineProblem
 import com.arbelonson.ozen.core.CallLineState
 import com.arbelonson.ozen.core.CallSettings
 import com.arbelonson.ozen.core.CallSource
+import com.arbelonson.ozen.core.CallText
 import com.arbelonson.ozen.core.DisplayPreferences
 import com.arbelonson.ozen.core.EngineUnavailability
 import com.arbelonson.ozen.core.FakeCallLine
@@ -132,9 +142,10 @@ class CallLayoutDeviceTest {
     @Test
     fun theBarInACallFitsWholeInEveryLanguageAndSize() {
         screen("1080x2400", 420)
-        everyWay("talking") { CallBar(dana, since = 0.0, muted = false, microphoneOn = true, nobodySpeaks = false, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}, now = { 151.0 }) }
-        everyWay("talking-quiet-muted") { CallBar(aunt, since = 0.0, muted = true, microphoneOn = false, nobodySpeaks = true, endsSoon = true, aloud = true, onMute = {}, onAloud = {}, onHangUp = {}, now = { 14_350.0 }) }
-        everyWay("connecting") { CallBar(unknown, since = null, muted = false, microphoneOn = false, nobodySpeaks = false, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}) }
+        everyWay("talking") { CallBar(dana, since = 0.0, muted = false, microphoneOn = true, roomIsSilent = false, nobodySpeaks = false, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}, now = { 151.0 }) }
+        everyWay("talking-quiet-muted") { CallBar(aunt, since = 0.0, muted = true, microphoneOn = false, roomIsSilent = false, nobodySpeaks = true, endsSoon = true, aloud = true, onMute = {}, onAloud = {}, onHangUp = {}, now = { 14_350.0 }) }
+        everyWay("talking-room-not-heard") { CallBar(dana, since = 0.0, muted = false, microphoneOn = false, roomIsSilent = true, nobodySpeaks = true, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}, now = { 151.0 }) }
+        everyWay("connecting") { CallBar(unknown, since = null, muted = false, microphoneOn = false, roomIsSilent = false, nobodySpeaks = false, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}) }
     }
 
     @Test
@@ -151,8 +162,8 @@ class CallLayoutDeviceTest {
     fun theSimpleScreenShowsTheCallerTheirWordsAndOneButtonWhole() {
         val hebrew = lines("שלום אמא, מה שלומך?", "אני מגיעה מחר בצהריים, בסביבות שתיים וחצי")
         val english = lines("Hi Mum, how are you?", "I am coming tomorrow at noon, around half past two")
-        fun simple(name: String, call: CallScreen, words: Boolean = false, failure: PipelineFailure? = null, nobodySpeaks: Boolean = false) = everyWay(name, simple = true) { look ->
-            SimpleCallScreen(call, if (!words) emptyList() else if (Localization.language == UILanguage.Hebrew) hebrew else english, captionsRun = true, failure = failure, nobodySpeaks = nobodySpeaks, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
+        fun simple(name: String, call: CallScreen, words: Boolean = false, failure: PipelineFailure? = null, nobodySpeaks: Boolean = false, roomIsSilent: Boolean = false) = everyWay(name, simple = true) { look ->
+            SimpleCallScreen(call, if (!words) emptyList() else if (Localization.language == UILanguage.Hebrew) hebrew else english, captionsRun = true, failure = failure, roomIsSilent = roomIsSilent, nobodySpeaks = nobodySpeaks, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
         }
         screen("1080x2400", 420)
         simple("simple-ringing", CallScreen.Ringing(dana))
@@ -162,6 +173,8 @@ class CallLayoutDeviceTest {
         val away = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, "")
         simple("simple-no-words", CallScreen.Talking(number, 0.0), words = true, failure = PipelineFailure(PipelineFailure.Kind.EngineUnavailable, "", away))
         simple("simple-nobody-speaks", CallScreen.Talking(dana, 0.0), words = true, nobodySpeaks = true)
+        simple("simple-room-not-heard", CallScreen.Talking(dana, 0.0), words = true, nobodySpeaks = true, roomIsSilent = true)
+        simple("simple-room-not-heard-no-words", CallScreen.Talking(dana, 0.0), roomIsSilent = true)
         simple("simple-lost", CallScreen.Over(dana, CallOver.LineLost, 1_798_700_000.0), words = true)
         simple("simple-over", CallScreen.Over(dana, CallOver.CallerLeft, 1_798_700_000.0))
         screen("1600x2560", 320)
@@ -173,10 +186,10 @@ class CallLayoutDeviceTest {
         screen("2400x1080", 420)
         val words = lines("Hi Mum, how are you?", "I am coming tomorrow at noon")
         everyWay("sideways-simple", simple = true) { look ->
-            SimpleCallScreen(CallScreen.Talking(dana, 0.0), words, captionsRun = true, failure = null, nobodySpeaks = false, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
+            SimpleCallScreen(CallScreen.Talking(dana, 0.0), words, captionsRun = true, failure = null, roomIsSilent = false, nobodySpeaks = false, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
         }
         everyWay("sideways-simple-ringing", simple = true) { look ->
-            SimpleCallScreen(CallScreen.Ringing(number), emptyList(), captionsRun = false, failure = null, nobodySpeaks = false, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
+            SimpleCallScreen(CallScreen.Ringing(number), emptyList(), captionsRun = false, failure = null, roomIsSilent = false, nobodySpeaks = false, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
         }
         everyWay("sideways-ringing") { RingingCard(dana, onAnswer = {}, onDecline = {}) }
     }
@@ -185,10 +198,29 @@ class CallLayoutDeviceTest {
     fun theSettingsAndTheLinkPageFitInEveryLanguageAndSize() {
         screen("1080x2400", 420)
         val on = CallSettings(takesCalls = true, nameShownToCallers = "Rivka")
-        fun access(state: CallLineState = CallLineState.Ready) = CallsAccess(FakeCallLine(state)) {}
+        fun access(state: CallLineState = CallLineState.Ready) = FakeCallLine(state).let { CallsAccess(it, LinkChange(it, kotlinx.coroutines.MainScope())) {} }
         everyWay("settings") { CallsSection(on, access(), quietHours = true, onLink = {}) }
         everyWay("settings-off") { CallsSection(CallSettings(), access(), quietHours = false, onLink = {}) }
         everyWay("link", simple = true) { CallLinkPage(on, access(), soundsOnly = false, onClose = {}) }
         everyWay("link-not-set-up", simple = true) { CallLinkPage(on, access(CallLineState.NeedsAttention(CallLineProblem.NotSetUp)), soundsOnly = false, onClose = {}) }
+    }
+
+    @Test
+    fun aRoomThatIsNotHeardIsSaidFirstAnnouncedAndLeavesTheWordsAndHangUpWhole() {
+        screen("720x1280", 320)
+        val words = lines("I am coming tomorrow at noon")
+        shown(UILanguage.English, dark = true, font = 2f, "room-not-heard-first", simple = true) { look ->
+            SimpleCallScreen(CallScreen.Talking(dana, 0.0), words, captionsRun = true, failure = null, roomIsSilent = true, nobodySpeaks = true, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
+        }
+        val note = compose.onNodeWithText(CallText.roomUnheard).assertIsDisplayed()
+        note.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        note.assertHasNoClickAction()
+        compose.onNodeWithTag(HANG_UP).assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText(CallText.nobodySpeaks, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        shown(UILanguage.English, dark = true, font = 2f, "room-not-heard-bar") {
+            CallBar(dana, since = 0.0, muted = false, microphoneOn = false, roomIsSilent = true, nobodySpeaks = true, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}, now = { 151.0 })
+        }
+        compose.onNodeWithTag(ROOM_NOT_HEARD).assertIsDisplayed().assertHasNoClickAction()
+        assertTrue(compose.onAllNodesWithTag(NOBODY_SPEAKS).fetchSemanticsNodes().isEmpty())
     }
 }

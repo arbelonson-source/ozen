@@ -139,6 +139,7 @@ import com.arbelonson.ozen.core.AwayAlertsNotice
 import com.arbelonson.ozen.core.BackgroundAlertPolicy
 import com.arbelonson.ozen.core.BackupModel
 import com.arbelonson.ozen.core.BackupModelStatus
+import com.arbelonson.ozen.core.CallSource
 import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.DamagedModelNotice
 import com.arbelonson.ozen.core.DisplayPreferences
@@ -626,6 +627,27 @@ private fun OzenApp(
     val recordingVoice by SpeakerRecordings.progress.collectAsStateWithLifecycle()
     val keepAwake = current.display.keepScreenAwake
     val call by app.captions.calls.screen.collectAsStateWithLifecycle()
+    // Answered over another screen, the call comes to the front: its
+    // captions would otherwise run behind it. Once a call, so that what is
+    // opened during it stays open. What was typed to say is kept.
+    val callId = call.callId.takeIf { call.inCall }
+    var broughtForward by rememberSaveable { mutableStateOf<String?>(null) }
+    var recordingBehind by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(callId) {
+        if (callId == null) {
+            recordingBehind = false
+        } else if (callId != broughtForward) {
+            broughtForward = callId
+            showingSettings.value = false
+            showingHistory = false
+            reading = null
+            saying = false
+            choosingMicrophone = false
+            namingAlert = false
+            // A recording being turned into text goes on, and is back after the call.
+            recordingBehind = recording !is FileTranscription.Idle
+        }
+    }
     val captionsKeepScreenOn by remember(screenState, keepAwake) { derivedStateOf { screenState.value.keepsScreenOn(keepAwake, awakeClock) } }
     KeepScreenOn(
         !current.hasCompletedOnboarding ||
@@ -643,7 +665,7 @@ private fun OzenApp(
             val front = when {
                 !current.hasCompletedOnboarding -> FrontScreen(Front.Walkthrough)
                 showingSettings.value -> FrontScreen(Front.Settings)
-                recording !is FileTranscription.Idle -> FrontScreen(Front.Transcribe)
+                recording !is FileTranscription.Idle && !recordingBehind -> FrontScreen(Front.Transcribe)
                 reading != null -> FrontScreen(Front.Conversation, reading)
                 namingAlert -> FrontScreen(Front.NameAlert)
                 choosingMicrophone -> FrontScreen(Front.Microphones)
@@ -694,7 +716,7 @@ private fun OzenApp(
                                 app.captions.showWalkthroughAgain()
                                 showingSettings.value = false
                                 settingsAtBackup.value = false
-                            }, onClearCaptions = { keepingHistory -> app.captions.clearCaptions(keepingHistory, this::askAgain); true }, historySaveFailing = { app.captions.savedConversations.lastSaveFailure != null }, voiceNotice = VoiceNotice.forSettings(Localization.language, voices), onSoundAlerts = app.captions::setSoundAlerts, onSoundsOnly = { showingSettings.value = false; settingsAtBackup.value = false; onSoundsOnly() }, soundNearMiss = app.captions::soundNearMiss, onFeel = app.captions::buzz, onTryLight = app.captions::tryCameraLight, speakers = app.captions, onCellularDownloads = app.captions::allowCellularModelDownload, backup = app.captions, scrollToBackup = settingsAtBackup.value, onScrolledToBackup = { settingsAtBackup.value = false }, phoneModels = app.captions.phoneModels, calls = CallsAccess(app.captions.callLine, app.captions::changeCalls), soundsOnly = state.soundsOnly)
+                            }, onClearCaptions = { keepingHistory -> app.captions.clearCaptions(keepingHistory, this::askAgain); true }, historySaveFailing = { app.captions.savedConversations.lastSaveFailure != null }, voiceNotice = VoiceNotice.forSettings(Localization.language, voices), onSoundAlerts = app.captions::setSoundAlerts, onSoundsOnly = { showingSettings.value = false; settingsAtBackup.value = false; onSoundsOnly() }, soundNearMiss = app.captions::soundNearMiss, onFeel = app.captions::buzz, onTryLight = app.captions::tryCameraLight, speakers = app.captions, onCellularDownloads = app.captions::allowCellularModelDownload, backup = app.captions, scrollToBackup = settingsAtBackup.value, onScrolledToBackup = { settingsAtBackup.value = false }, phoneModels = app.captions.phoneModels, calls = CallsAccess(app.captions.callLine, app.captions.linkChange, app.captions::changeCalls), soundsOnly = state.soundsOnly)
                         }
                         Front.Transcribe -> TranscribeScreen(app.transcriber, recording, onClose = app.transcriber::close)
                         Front.Conversation -> ConversationScreen(
@@ -733,6 +755,8 @@ private fun OzenApp(
                         )
                         Front.Say -> {
                             HoldPhoneVoice(app.captions.voice)
+                            val talking = (call as? CallScreen.Talking)?.call
+                            val callerHears by app.captions.callMicrophoneOn.collectAsStateWithLifecycle()
                             SayScreen(
                                 draft = sayDraft,
                                 onDraft = {
@@ -742,7 +766,7 @@ private fun OzenApp(
                                 speaking = state.speaking,
                                 phrases = QuickPhrases.shown(current.quickPhrases, Localization.language),
                                 canSay = app.captions::canSay,
-                                onSpeak = app.captions::speak,
+                                onSpeak = { app.captions.speak(it, toCall = talking?.takeIf { by -> by.source == CallSource.Link }?.id) },
                                 onStop = app.captions::stopSpeaking,
                                 onAddPhrase = app.captions::addQuickPhrase,
                                 onRemovePhrase = app.captions::removeQuickPhrase,
@@ -756,7 +780,8 @@ private fun OzenApp(
                                 voiceNotices = VoiceNotice.forSay(Localization.language, voices),
                                 notSpoken = replyNotSpoken,
                                 onTryAgain = { app.captions.speakReplyAgain() },
-                                call = (call as? CallScreen.Talking)?.call,
+                                call = talking,
+                                callerHears = callerHears,
                             )
                         }
                         Front.History -> HistoryScreen(

@@ -107,6 +107,7 @@ import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.OzenTopBar
 import com.arbelonson.ozen.ui.PrimaryButton
 import com.arbelonson.ozen.ui.SettingsGroup
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -138,11 +139,23 @@ internal fun SayScreen(
     notSpoken: Boolean = false,
     onTryAgain: () -> Unit = {},
     call: IncomingCall? = null,
+    /** This phone's microphone reaches the caller right now. */
+    callerHears: Boolean = true,
 ) {
     // By link, what is typed goes to the caller's page and this phone stays quiet.
     val toCaller = call?.takeIf { it.source == CallSource.Link }
     BackHandler(onBack = onClose)
-    var lastTyped by rememberSaveable { mutableStateOf<String?>(null) }
+    // Forgotten as a call by link begins and ends: what was meant for the
+    // caller is not to be said in the room afterwards, nor sent to the next.
+    var lastTyped by rememberSaveable(toCaller?.id) { mutableStateOf<String?>(null) }
+    // A finger already on its way to Send must not land on Play, nor the
+    // other way round: for a moment after the change neither does anything.
+    var goesTo by remember { mutableStateOf(toCaller?.id) }
+    LaunchedEffect(toCaller?.id) {
+        if (goesTo != toCaller?.id) delay(CHANGED_MILLIS)
+        goesTo = toCaller?.id
+    }
+    val settled = goesTo == toCaller?.id
     var editing by rememberSaveable { mutableStateOf(false) }
     var newPhrase by rememberSaveable { mutableStateOf("") }
     var confirmingRestore by rememberSaveable { mutableStateOf(false) }
@@ -167,7 +180,7 @@ internal fun SayScreen(
     // What the pad says becomes "Play again" here, as on the iPhone.
     val speakTyped = {
         val phrase = draft.trim()
-        if (phrase.isNotEmpty() && onSpeak(phrase)) {
+        if (settled && phrase.isNotEmpty() && onSpeak(phrase)) {
             lastTyped = phrase
             // A message sent is shown as sent, and the field waits for the next one.
             if (toCaller != null) {
@@ -186,7 +199,10 @@ internal fun SayScreen(
     val typed = typingValue(draft, typing)
     SideEffect { typing = typed }
     if (bigLetters) {
-        BigTextScreen(draft, onDraft, look, captionSize, canSpeak = canSay(draft), onSpeak = speakTyped, onClose = { bigLetters = false }, notSpoken = notSpoken, onTryAgain = onTryAgain)
+        BigTextScreen(
+            draft, onDraft, look, captionSize, canSpeak = settled && canSay(draft), onSpeak = speakTyped, onClose = { bigLetters = false },
+            notSpoken = notSpoken && toCaller == null, onTryAgain = onTryAgain, toCaller = toCaller != null,
+        )
         return
     }
     val play = if (toCaller == null) tr("השמעה", "Play") else CallText.send
@@ -213,7 +229,14 @@ internal fun SayScreen(
                     modifier = Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (call != null) Text(if (toCaller != null) CallText.sayNote else CallText.sayNoteLine, style = MaterialTheme.typography.bodyLarge)
+                    if (call != null) Text(
+                        when {
+                            toCaller != null -> CallText.sayNote
+                            callerHears -> CallText.sayNoteLine
+                            else -> CallTexts.callerDoesNotHear
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
                     val focus = remember { FocusRequester() }
                     LaunchedEffect(Unit) {
                         if (focusOnOpen) {
@@ -236,7 +259,7 @@ internal fun SayScreen(
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     )
                     if (toCaller != null) {
-                        PrimaryButton(play, onClick = speakTyped, Modifier.fillMaxWidth(), sayIcon, enabled = draft.isNotBlank() && canSay(draft))
+                        PrimaryButton(play, onClick = speakTyped, Modifier.fillMaxWidth(), sayIcon, enabled = settled && draft.isNotBlank() && canSay(draft))
                         if (draft.trim().length > CallTexts.LONGEST_MESSAGE) Text(CallText.tooLong("${CallTexts.LONGEST_MESSAGE}"), color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     } else ReplyButtons {
                         // Stop is always there, dimmed until the phone talks: it used to appear
@@ -246,7 +269,7 @@ internal fun SayScreen(
                             play,
                             onClick = speakTyped,
                             icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                            enabled = draft.isNotBlank() && canSay(draft),
+                            enabled = settled && draft.isNotBlank() && canSay(draft),
                         )
                         StopReplyButton(speaking, onStop)
                     }
@@ -269,7 +292,7 @@ internal fun SayScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { onSpeak(phrase) },
-                                enabled = canSay(phrase),
+                                enabled = settled && canSay(phrase),
                                 shape = MaterialTheme.shapes.large,
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = if (toCaller == null) tr("השמעה חוזרת: %1", "Play again: %1", listOf(phrase)) else CallText.sendAgain(phrase) },
@@ -373,7 +396,7 @@ internal fun SayScreen(
                             Text(tr("שחזור ברירת המחדל", "Restore defaults"), color = if (phrasesAreDefault) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
                         }
                     } else {
-                        val sayableNow = phrases.map { it to canSay(it) }
+                        val sayableNow = phrases.map { it to (settled && canSay(it)) }
                         SettingsGroup {
                             for ((phrase, sayable) in sayableNow) {
                                 item {
@@ -569,3 +592,5 @@ private fun EditablePhraseRow(phrase: String, onMoveUp: (() -> Unit)?, onMoveDow
         }
     }
 }
+
+private const val CHANGED_MILLIS = 2_000L

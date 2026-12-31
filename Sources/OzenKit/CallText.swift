@@ -102,4 +102,6 @@ public enum CallText {
     public static var noWordsOther: String { tr("הכתוביות לא פועלות.", "Captions aren’t working.") }
     public static var nobodySpeaks: String { tr("אף אחד לא מדבר כרגע.", "Nobody is speaking right now.") }
     public static var connectionLost: String { tr("החיבור נותק.", "The connection was lost.") }
+    public static var roomUnheard: String { tr("אוזן לא שומעת את החדר כרגע.", "Ozen can’t hear the room right now.") }
+    public static var roomUnheardAlerts: String { tr("ההתראות על צלילים כבויות עד שהיא תשמע שוב.", "Sound alerts are off until it can.") }
 }
