@@ -409,6 +409,9 @@ public struct AppSettings: Codable, Sendable, Equatable, CustomStringConvertible
     /// The phone of whoever set this phone up, as they typed it, for the
     /// button that writes to them (see `HelperContact`). Empty for none.
     public var helperPhone = ""
+    /// Calls by link through the home computer (see `CallLine`). Off until
+    /// the person turns them on.
+    public var calls = CallSettings()
 
     public static let betterModelOfferSnoozeDays = [3, 14, 60]
 
@@ -675,7 +678,7 @@ public struct AppSettings: Codable, Sendable, Equatable, CustomStringConvertible
         case quickPhrases, speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage
         case notifyWhenInBackground, allowCellularModelDownload, storedHistoryRetention = "historyRetention"
         case quietHours
-        case nameAlertOfferDismissed, betterModelOfferDeclines, betterModelOfferSnoozedUntil, deviceModelCheck, modelFitOfferDismissed, helperPhone
+        case nameAlertOfferDismissed, betterModelOfferDeclines, betterModelOfferSnoozedUntil, deviceModelCheck, modelFitOfferDismissed, helperPhone, calls
     }
 
     public init(from decoder: any Decoder) throws {
@@ -733,6 +736,7 @@ public struct AppSettings: Codable, Sendable, Equatable, CustomStringConvertible
         deviceModelCheck = container.lenient(DeviceModelCheck.self, forKey: .deviceModelCheck)
         modelFitOfferDismissed = container.lenient([ModelFitDismissal].self, forKey: .modelFitOfferDismissed) ?? []
         helperPhone = container.lenient(String.self, forKey: .helperPhone) ?? ""
+        calls = container.lenient(CallSettings.self, forKey: .calls) ?? CallSettings()
     }
 
     /// The model behind the engine in use, for saved conversations and

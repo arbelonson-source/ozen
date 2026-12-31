@@ -46,6 +46,11 @@ public protocol AudioCapturing: AnyObject {
     /// Begins delivering 16 kHz mono Float32 chunks. Requires
     /// `prepareSession` first.
     func startCapture() throws -> AsyncStream<[Float]>
+    /// The room's microphone, while `startCapture` gave something else: in
+    /// a call it gives the caller's sound, and the sound detector must keep
+    /// hearing the room (see `CallAudioSwitch`). Nil when the capture is
+    /// the microphone itself. Read it after `startCapture`; one reader.
+    var roomSound: AsyncStream<[Float]>? { get }
     func stopCapture()
     func endSession()
     func selectInput(uid: String) throws
@@ -58,6 +63,7 @@ public protocol AudioCapturing: AnyObject {
 extension AudioCapturing {
     public func endSession() {}
     public var inputInUse: String? { nil }
+    public var roomSound: AsyncStream<[Float]>? { nil }
 }
 
 public extension AudioCapturing {
