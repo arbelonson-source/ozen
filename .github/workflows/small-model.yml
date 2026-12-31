@@ -2,7 +2,8 @@ name: Small Hebrew model test
 
 # Scores a small Hebrew model beside the Whisper sizes a weak phone runs today,
 # on the same clips, before anyone spends a day converting it for the phones
-# (#274). Started by hand: it downloads several models.
+# (#274). Started by hand, or by a pull request that changes it: it downloads
+# several models.
 on:
   workflow_dispatch:
     inputs:
@@ -10,6 +11,11 @@ on:
         description: "Hugging Face name of the model to try"
         required: true
         default: "itayinbar/Ozen-v1"
+  # A change to the test itself runs it once, before it can be merged.
+  pull_request:
+    paths:
+      - .github/workflows/small-model.yml
+      - scripts/model-release/small-model-wer.py
 
 permissions:
   contents: read
@@ -35,7 +41,7 @@ jobs:
 
       - name: Transcribe and score
         env:
-          CANDIDATE: ${{ inputs.model }}
+          CANDIDATE: ${{ inputs.model || 'itayinbar/Ozen-v1' }}
         run: |
           set -euo pipefail
           for model in "$CANDIDATE" openai/whisper-base openai/whisper-small; do
@@ -49,7 +55,8 @@ jobs:
               cat "$out/speed"
               grep -E '^total' "$out/wer"
               echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            cat "$out/wer"
           done
 
       - uses: actions/upload-artifact@v7
