@@ -26,6 +26,19 @@ struct OzenGlassAppearanceTests {
         }
     }
 
+    @Test("SwiftUI can work out Ozen's colors on its own drawing thread", arguments: [ColorScheme.light, .dark])
+    func colorsAwayFromTheMainThread(scheme: ColorScheme) async {
+        let palette = [OzenPalette.teal, OzenPalette.sky, OzenPalette.amber, OzenPalette.tealFill]
+        let drawn = await Task.detached {
+            var values = EnvironmentValues()
+            values.colorScheme = scheme
+            return palette.map { $0.resolve(in: values) }
+        }.value
+        for (color, resolved) in zip(palette, drawn) {
+            #expect(rgb(color, in: scheme) == (Double(resolved.red), Double(resolved.green), Double(resolved.blue)))
+        }
+    }
+
     @Test("Small status text stays readable over a black caption passing behind the light bar")
     func statusTextOverDarkCaption() {
         let floor = OzenPalette.barOpacity
