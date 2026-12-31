@@ -74,6 +74,7 @@ both options to keep those details off the lock screen.
 | Saved conversations | Ozen's storage, including copies for search and previews | Until you delete them or automatic deletion runs |
 | Settings, saved speakers' voice prints, names and alert words, word fixes | The current settings file in Ozen's storage | Until you change or delete them |
 | Copy of damaged settings, which may contain names and voice prints | A separate file in Ozen's storage | Until you delete it or a later damaged file replaces it |
+| **In development.** The phone number of whoever set up the phone, if you add one | A separate file in Ozen's storage, outside backups | Until you clear it, or delete the app |
 | Cloud keys and the home computer's pairing code | Apple Keychain or encrypted Android storage outside backups | Until you delete them |
 | Up to three sounds heard while you were away | Sound type, time and an internal number in Ozen's storage | Up to 12 hours or until you return to the app |
 | Sound from a marked problem | Short clips in Ozen's storage | The newest 5, subject to automatic deletion |
@@ -207,6 +208,12 @@ on a new device.
 The settings file can hold the home computer's address and certificate
 fingerprint. The pairing code is stored separately.
 
+**In development.** Whoever sets up the phone can add their own phone
+number. If captions stop for something only they can fix, a button opens
+the messages app with that number and a short text about the problem.
+Nothing is sent until you send it. Ozen leaves the number out of
+diagnostics reports and problem marks.
+
 ## How to delete each thing
 
 | To delete | Where |
@@ -217,6 +224,7 @@ fingerprint. The pairing code is stored separately.
 | One saved speaker's voice prints | **Settings** (hagdarot) → **Saved speakers** (dovrim shmurim). On iPhone or iPad, swipe the name to reveal **Delete**. On Android, look beside or below the name. Tap **Delete**, then confirm with **Delete** |
 | One marked-problem clip | **Settings** → **Diagnostics** (avchun). Swipe the clip on iPhone or iPad or press and hold on Android, then choose **Delete** |
 | Caption lines in the journal | **Diagnostics** → **Delete the caption lines kept here** (mechikat shurot ha-ktuviyot she-nishmeru kan). It shows only when there are some |
+| **In development.** The phone number of whoever set up the phone | **Settings** → **Your phone number** (mispar telefon le-kabalat hoda'ot). Clear the field |
 | A cloud key | **Settings** → **Cloud transcription** (timlul ba-anan) → **Delete key** (mechikat ha-mafteach) |
 | The home computer's pairing code | **Settings** → **Home computer** (ha-machshev ba-bayit) → **Delete code** (mechikat ha-kod) |
 | A speech model | Stop captions. On iPhone or iPad, open **Settings** → **Model**, swipe the model and choose **Delete**. On Android, use **Delete** under **Speech model on the phone** in Settings |
