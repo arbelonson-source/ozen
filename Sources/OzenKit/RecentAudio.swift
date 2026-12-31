@@ -91,6 +91,8 @@ public final class SharedRecentAudio: @unchecked Sendable {
 
     public var totalAppended: Int { lock.withLock { audio.totalAppended } }
 
+    var isEmpty: Bool { lock.withLock { audio.count == 0 } }
+
     public func append(_ samples: [Float], writer: Int) {
         lock.withLock {
             guard writer == writers else { return }

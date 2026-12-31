@@ -99,21 +99,28 @@ public final class CallSound: @unchecked Sendable {
 
     private let lock = NSLock()
     private let send: @Sendable ([Float]) -> Void
-    private var listener: (id: UUID, sink: AsyncStream<[Float]>.Continuation)?
+    private let goesOut: @Sendable () -> Bool
+    private var listener: (id: UUID, hear: @Sendable ([Float]) -> Void, finish: @Sendable () -> Void)?
     private var kept: [[Float]] = []
     private var keptCount = 0
     private var finished = false
     private var ear: (@Sendable ([Float]) -> Void)?
     /// Since when the caller may hear the room; nil while they may not.
     private var openSince: TimeInterval?
+    private var changes = 0
     private let now: @Sendable () -> TimeInterval
 
+    /// `goesOut` says whether anything given to `send` since the microphone
+    /// was last opened has really left the phone, for a `send` that only
+    /// puts it in line.
     public init(
         toCaller send: @escaping @Sendable ([Float]) -> Void = { _ in },
+        goesOut: @escaping @Sendable () -> Bool = { true },
         now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.now = now
         self.send = send
+        self.goesOut = goesOut
     }
 
     /// Whether `sendRoom` reaches the caller. The line opens it once the
@@ -121,13 +128,25 @@ public final class CallSound: @unchecked Sendable {
     /// first.
     public var sendsRoom: Bool {
         get { lock.withLock { openSince != nil && !finished } }
-        set { lock.withLock { openSince = newValue ? openSince ?? now() : nil } }
+        set {
+            lock.withLock {
+                if (openSince != nil) != newValue { changes += 1 }
+                openSince = newValue ? openSince ?? now() : nil
+            }
+        }
     }
+
+    /// Another one after every mute and unmute: what is known about one
+    /// opening of the microphone says nothing about the next.
+    var opening: Int { lock.withLock { changes } }
+
+    /// Some of what the caller said waits for a listener.
+    var hasUnheard: Bool { lock.withLock { !kept.isEmpty } }
 
     /// What the microphone heard. Goes out only if `sendsRoom` was on when
     /// it was recorded and still is: a piece can wait on its way here, and
     /// what was said while muted must not go out once the mute is over.
-    /// True when it went out.
+    /// True when it was let through and the caller is really being reached.
     @discardableResult
     public func sendRoom(_ chunk: RecordedChunk) -> Bool {
         // Under the lock: once the line has closed the microphone, not even
@@ -135,7 +154,7 @@ public final class CallSound: @unchecked Sendable {
         lock.withLock {
             guard !finished, !chunk.samples.isEmpty, let openSince, let began = chunk.began, began > openSince else { return false }
             send(chunk.samples)
-            return true
+            return goesOut()
         }
     }
 
@@ -153,13 +172,17 @@ public final class CallSound: @unchecked Sendable {
         lock.withLock {
             guard !finished else { return }
             if let listener {
-                listener.sink.yield(samples)
+                listener.hear(samples)
                 return
             }
             kept.append(samples)
             keptCount += samples.count
-            while keptCount > Self.keptSamples, kept.count > 1 { keptCount -= kept.removeFirst().count }
+            forgetTheOldest()
         }
+    }
+
+    private func forgetTheOldest() {
+        while keptCount > Self.keptSamples, kept.count > 1 { keptCount -= kept.removeFirst().count }
     }
 
     /// The caller's sound from here on, after whatever was kept. A new
@@ -168,17 +191,33 @@ public final class CallSound: @unchecked Sendable {
         let (stream, sink) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(AudioFanOut.defaultBufferLimit))
         let id = UUID()
         sink.onTermination = { [weak self] _ in self?.forget(id) }
+        listen(id, hear: { sink.yield($0) }, finish: { sink.finish() })
+        return stream
+    }
+
+    /// The same for a listener that takes each piece at once, on the thread
+    /// it arrives on.
+    func listen(_ id: UUID = UUID(), hear: @escaping @Sendable ([Float]) -> Void, finish: @escaping @Sendable () -> Void) {
         let (earlier, ended) = lock.withLock {
-            let earlier = listener?.sink
-            for chunk in kept { sink.yield(chunk) }
+            let earlier = listener?.finish
+            kept.forEach(hear)
             kept = []
             keptCount = 0
-            listener = finished ? nil : (id, sink)
+            listener = finished ? nil : (id, hear, finish)
             return (earlier, finished)
         }
-        earlier?.finish()
-        if ended { sink.finish() }
-        return stream
+        earlier?()
+        if ended { finish() }
+    }
+
+    /// The listener stopped before it had passed these on. They come first
+    /// for the next one.
+    func keepAgain(_ unheard: [[Float]]) {
+        lock.withLock {
+            kept = unheard + kept
+            keptCount += unheard.reduce(0) { $0 + $1.count }
+            forgetTheOldest()
+        }
     }
 
     /// The listener stopped. Said at once rather than when its task gets
@@ -186,9 +225,9 @@ public final class CallSound: @unchecked Sendable {
     public func stopListening() {
         let last = lock.withLock {
             defer { listener = nil }
-            return listener?.sink
+            return listener?.finish
         }
-        last?.finish()
+        last?()
     }
 
     /// The call is over: the listener's stream ends once it is read.
@@ -196,9 +235,9 @@ public final class CallSound: @unchecked Sendable {
         let last = lock.withLock {
             finished = true
             defer { listener = nil }
-            return listener?.sink
+            return listener?.finish
         }
-        last?.finish()
+        last?()
     }
 
     private func forget(_ id: UUID) {
@@ -224,13 +263,21 @@ public final class CallSound: @unchecked Sendable {
 /// come from the caller and are fine, so they go on, while `roomIsSilent`
 /// says it and the microphone is started over.
 ///
-/// `enter` and `leave` are for `CallCaptions`. What `startCapture` gives
-/// changes at the next `startCapture`.
+/// Who hears the room and whose words are captioned are two things. Once
+/// the caller is gone captions still get what they said last, to its end,
+/// and by then the next caller may already hear the room.
+///
+/// `enter`, `callerLeft`, `captionsTurn` and `leave` are for `CallCaptions`.
+/// What `startCapture` gives changes at the next `startCapture`.
 @MainActor
 @Observable
 public final class CallAudioSwitch: AudioCapturing {
     @ObservationIgnored private let microphone: any AudioCapturing
+    /// Who hears the room.
     @ObservationIgnored private var call: CallSound?
+    /// Whose words are captioned: this call's, or those of the one before
+    /// it that isn't finished yet.
+    @ObservationIgnored private var captioned: CallSound?
     /// Where the room goes while captions capture in a call. The microphone
     /// can start over under it.
     @ObservationIgnored private var feed: Feed?
@@ -256,8 +303,12 @@ public final class CallAudioSwitch: AudioCapturing {
 
     /// The microphone is running, in a call or not.
     public private(set) var isCapturing = false
-    /// The newest piece of the room went out to the caller.
-    public private(set) var reachesCaller = false
+    /// The opening of the microphone in which the newest piece of the room
+    /// went out to the caller.
+    private var openingHeard: Int?
+    /// The caller hears the room right now. Starts from nothing at every
+    /// mute, unmute, call and start of the microphone.
+    public var reachesCaller: Bool { openingHeard != nil && openingHeard == call?.opening }
     /// In a call the microphone has been delivering nothing, or nothing but
     /// zeros, for seconds: neither the sound alerts nor the caller hear the
     /// room. Over with the first real sound.
@@ -271,12 +322,14 @@ public final class CallAudioSwitch: AudioCapturing {
     /// reach the newer captions. In a call it isn't told: the switch starts
     /// the microphone over itself.
     @ObservationIgnored public var onCaptureLost: (@MainActor () -> Void)? {
-        didSet { if call == nil { microphone.onCaptureLost = onCaptureLost } }
+        didSet { if !isForACall { microphone.onCaptureLost = onCaptureLost } }
     }
 
     private struct Feed {
         let heard: AsyncStream<[Float]>.Continuation
         let pace: CallPace?
+        /// Whose sound goes through `pace`.
+        let caller: CallSound?
     }
 
     public init(_ microphone: any AudioCapturing, silenceSeconds: Double = 8) {
@@ -286,10 +339,12 @@ public final class CallAudioSwitch: AudioCapturing {
     }
 
     public var isInCall: Bool { call != nil }
+    private var isForACall: Bool { call != nil || captioned != nil }
 
     public func enter(_ call: CallSound) {
         self.call = call
-        reachesCaller = false
+        if captioned == nil { captioned = call }
+        openingHeard = nil
         forgetSilence()
         isNotAllowed = !microphone.isAllowed
         if isNotAllowed {
@@ -299,12 +354,25 @@ public final class CallAudioSwitch: AudioCapturing {
         if !isCapturing { try? startMicrophone() }
     }
 
+    /// The call and its captions are over.
     public func leave() {
+        captioned = nil
+        callerLeft()
+        microphone.onCaptureLost = onCaptureLost
+    }
+
+    /// The captions of the call before are done.
+    func captionsTurn(to next: CallSound) { captioned = next }
+
+    /// The caller neither hears the room any more nor says anything.
+    /// Captions still get the last they said, until `leave` or the next
+    /// turn, and the microphone they have goes on for the sound alerts.
+    func callerLeft() {
         call = nil
         isNotAllowed = false
+        openingHeard = nil
         forgetSilence()
         startingOver?.cancel()
-        microphone.onCaptureLost = onCaptureLost
         guard holding else { return }
         letGo()
         if sessionEndsAfterCall { endSession() }
@@ -330,7 +398,7 @@ public final class CallAudioSwitch: AudioCapturing {
     /// answered on the lock screen can't even show the question. It is asked
     /// as the call begins, and what comes of it is noticed within a second.
     public func requestPermission() async -> AudioPermission {
-        call == nil ? await microphone.requestPermission() : .granted
+        isForACall ? .granted : await microphone.requestPermission()
     }
 
     public func selectInput(uid: String) throws { try microphone.selectInput(uid: uid) }
@@ -343,7 +411,7 @@ public final class CallAudioSwitch: AudioCapturing {
         do {
             try await microphone.prepareSession(preferredInputUID: preferredInputUID)
         } catch {
-            guard call != nil else { throw error }
+            guard isForACall else { throw error }
             return
         }
         sessionEndsAfterCall = false
@@ -357,19 +425,20 @@ public final class CallAudioSwitch: AudioCapturing {
     }
 
     public func startCapture() throws -> AsyncStream<[Float]> {
-        guard let call else { return try startOutsideCall() }
-        let (caller, sink) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(AudioFanOut.defaultBufferLimit))
-        let pace = CallPace(sink: sink)
-        roomSound = try startFeed(pace: pace)
-        let listening = call.listen()
-        tasks.append(Task { for await chunk in listening { pace.callerSaid(chunk) } })
-        return caller
+        guard let captioned else { return try startOutsideCall() }
+        let pace = CallPace()
+        roomSound = try startFeed(pace: pace, caller: captioned)
+        // At the end of the call nothing more comes, and the recognizer has
+        // to hear that: it closes a sentence at the silence after it, or at
+        // the end of its sound.
+        captioned.listen(hear: pace.callerSaid, finish: pace.finish)
+        return pace.sound
     }
 
     /// For whoever wants the room and nothing else, call or no call: sound
     /// alerts on their own, and a voice being enrolled.
     public func startRoomCapture() throws -> AsyncStream<[Float]> {
-        call == nil ? try startOutsideCall() : try startFeed(pace: nil)
+        call == nil ? try startOutsideCall() : try startFeed(pace: nil, caller: nil)
     }
 
     public func stopCapture() {
@@ -387,10 +456,10 @@ public final class CallAudioSwitch: AudioCapturing {
     /// The room for the sound detector, while it also goes to the caller.
     /// With a `pace` it is for captions of the caller, which go on without
     /// a microphone: it is tried again as if it had been lost.
-    private func startFeed(pace: CallPace?) throws -> AsyncStream<[Float]> {
+    private func startFeed(pace: CallPace?, caller: CallSound?) throws -> AsyncStream<[Float]> {
         if holding { letGo() } else { endTasks() }
         let (heard, sink) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(AudioFanOut.defaultBufferLimit))
-        feed = Feed(heard: sink, pace: pace)
+        feed = Feed(heard: sink, pace: pace, caller: caller)
         do {
             try startMicrophone()
         } catch {
@@ -405,12 +474,12 @@ public final class CallAudioSwitch: AudioCapturing {
 
     /// The microphone in a call, for the captions' feed or the caller alone.
     private func startMicrophone() throws {
-        guard let call else { return }
+        guard call != nil else { return }
         let mine = UUID()
         start = mine
         holding = feed == nil
         isCapturing = false
-        reachesCaller = false
+        openingHeard = nil
         microphone.onCaptureLost = { [weak self] in
             if let self, start == mine { startOver(lost: true) }
         }
@@ -419,10 +488,15 @@ public final class CallAudioSwitch: AudioCapturing {
         tasks.append(Task { [weak self, feed] in
             for await chunk in room {
                 feed?.heard.yield(chunk.samples)
-                let wentOut = call.sendRoom(chunk)
+                // To whoever is in the call by now: the microphone can go
+                // on from one call into the next.
+                let call = self?.call
+                let opening = call?.opening
+                let wentOut = call?.sendRoom(chunk) == true
                 feed?.pace?.timePassed(chunk.samples.count)
                 guard let self else { continue }
-                if reachesCaller != wentOut { reachesCaller = wentOut }
+                let heard = wentOut ? opening : nil
+                if openingHeard != heard { openingHeard = heard }
                 checkForSilence(chunk.samples)
             }
         })
@@ -451,16 +525,16 @@ public final class CallAudioSwitch: AudioCapturing {
         microphone.stopCapture()
         holding = false
         isCapturing = false
-        reachesCaller = false
+        openingHeard = nil
         endTasks()
     }
 
     private func endTasks() {
-        call?.stopListening()
+        feed?.caller?.stopListening()
         tasks.forEach { $0.cancel() }
         tasks = []
         feed?.heard.finish()
-        feed?.pace?.finish()
+        if let pace = feed?.pace { feed?.caller?.keepAgain(pace.takeBack()) }
         feed = nil
         roomSound = nil
     }
@@ -526,35 +600,64 @@ public final class CallAudioSwitch: AudioCapturing {
     }
 }
 
-/// Keeps the caller's sound running at the pace of the microphone. A page
-/// sends nothing while its connection stutters or once the call is over;
-/// the speech engines finish a line at the silence after it, so without
-/// this the caller's last words would never become a finished line.
+/// The caller's sound on its way to the captions, kept running at the pace of
+/// the microphone. A page sends nothing while its connection stutters; the
+/// speech engines finish a line at the silence after it, so without this what
+/// the caller said before would stay a guess until they go on.
+///
+/// Captions take it piece by piece, and whatever they haven't taken when they
+/// stop can be had back. They start over in the middle of a call when a
+/// recognizer is lost, and a word that was on its way then must not be lost
+/// with it.
 private final class CallPace: @unchecked Sendable {
     /// How late the caller's sound may be before silence takes its place.
     static let grace = 4_800
 
     private let lock = NSLock()
-    private let sink: AsyncStream<[Float]>.Continuation
+    private var waiting: [(samples: [Float], isCallers: Bool)] = []
+    private var taken = 0
+    private var reader: CheckedContinuation<[Float]?, Never>?
+    private var ended = false
     private var quiet = 0
     private var hasSaidMore = false
 
-    init(sink: AsyncStream<[Float]>.Continuation) { self.sink = sink }
+    /// For one reader.
+    var sound: AsyncStream<[Float]> { AsyncStream { await self.next() } }
 
-    func callerSaid(_ samples: [Float]) {
+    @Sendable func callerSaid(_ samples: [Float]) {
         lock.withLock {
             quiet = 0
             hasSaidMore = true
-            _ = sink.yield(samples)
+            put(samples, isCallers: true)
         }
     }
 
-    func finish() { sink.finish() }
+    /// Nothing more comes after what is waiting.
+    @Sendable func finish() {
+        let reader = lock.withLock {
+            ended = true
+            defer { self.reader = nil }
+            return self.reader
+        }
+        reader?.resume(returning: nil)
+    }
+
+    /// Ends it, and gives back what the caller said that nobody took.
+    func takeBack() -> [[Float]] {
+        finish()
+        return lock.withLock {
+            defer {
+                waiting = []
+                taken = 0
+            }
+            return waiting[taken...].filter(\.isCallers).map(\.samples)
+        }
+    }
 
     func timePassed(_ samples: Int) {
         lock.withLock {
             quiet += samples
-            if quiet > Self.grace { _ = sink.yield([Float](repeating: 0, count: samples)) }
+            if quiet > Self.grace { put([Float](repeating: 0, count: samples), isCallers: false) }
         }
     }
 
@@ -562,8 +665,48 @@ private final class CallPace: @unchecked Sendable {
     /// delivers nothing. A second in which the caller spoke is no silence.
     func secondWithoutMicrophone() {
         lock.withLock {
-            if !hasSaidMore { _ = sink.yield([Float](repeating: 0, count: 16_000)) }
+            if !hasSaidMore { put([Float](repeating: 0, count: 16_000), isCallers: false) }
             hasSaidMore = false
+        }
+    }
+
+    private func put(_ samples: [Float], isCallers: Bool) {
+        guard !ended else { return }
+        if let reader {
+            self.reader = nil
+            reader.resume(returning: samples)
+            return
+        }
+        waiting.append((samples, isCallers))
+        if waiting.count - taken > AudioFanOut.defaultBufferLimit { taken += 1 }
+    }
+
+    private func next() async -> [Float]? {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { reader in
+                let answer: [Float]?? = lock.withLock {
+                    if taken < waiting.count {
+                        defer {
+                            taken += 1
+                            if taken == waiting.count || taken > 1_000 {
+                                waiting.removeFirst(taken)
+                                taken = 0
+                            }
+                        }
+                        return waiting[taken].samples
+                    }
+                    if ended || Task.isCancelled { return .some(nil) }
+                    self.reader = reader
+                    return nil
+                }
+                if let answer { reader.resume(returning: answer) }
+            }
+        } onCancel: {
+            let reader = lock.withLock {
+                defer { self.reader = nil }
+                return self.reader
+            }
+            reader?.resume(returning: nil)
         }
     }
 }

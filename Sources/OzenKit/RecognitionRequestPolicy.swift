@@ -80,3 +80,26 @@ public enum RecognitionRequestPolicy {
         Int(seconds * Double(sampleRate))
     }
 }
+
+/// The requests of a session that still owe their last word: each gives a
+/// final result or an error, some of them long after the next one began.
+/// The session is done once its audio has ended and none owes any. Whoever
+/// waits for the last words of a caller who hung up is waiting for that.
+public struct OpenRecognitionRequests: Sendable {
+    private var open: Set<UUID> = []
+    public private(set) var audioEnded = false
+
+    public init() {}
+
+    public var isDone: Bool { audioEnded && open.isEmpty }
+
+    public mutating func began(_ id: UUID) { open.insert(id) }
+    public mutating func ended(_ id: UUID) { open.remove(id) }
+
+    /// `silent` is the newest request, if nothing at all was said in it:
+    /// there is no word to wait for.
+    public mutating func audioEnded(silent: UUID?) {
+        audioEnded = true
+        if let silent { open.remove(silent) }
+    }
+}
