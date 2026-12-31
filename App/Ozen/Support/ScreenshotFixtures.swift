@@ -2,6 +2,7 @@
 import Foundation
 import Observation
 import OzenKit
+import OzenPlatform
 
 /// Builds a view model seeded with a canned conversation, for the UI test
 /// target to screenshot. Reuses the real production `CaptionPipeline` (real
@@ -90,6 +91,23 @@ enum ScreenshotFixtures {
         }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("ozen-screenshot-\(UUID().uuidString).json")
+        if VoiceOverWalkFixtures.steps.contains("unreadableHistory") {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-unreadable-\(UUID())", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? Data("{}".utf8).write(to: folder.appendingPathComponent("\(UUID()).json"))
+            let model = LiveCaptionViewModel(
+                settingsStore: SettingsStore(fileURL: url),
+                pipeline: CaptionPipeline(
+                    audio: AVAudioInputManager(),
+                    engineFactory: { _ in AppleSpeechEngine() },
+                    embedder: MFCCSpeakerEmbedder()
+                ),
+                historyStore: TranscriptHistoryStore(directoryURL: folder)
+            )
+            model.setAppLanguage(.english)
+            model.completeOnboarding()
+            return model
+        }
         let homeServerVariants: [Variant] = [.homeServer, .homeServerOutOfDate, .homeServerOutOfDateGerman]
         if homeServerVariants.contains(variant) || variant == .cloud || variant == .cloudEnglish || variant == .cloudLanguageFallbackEnglish {
             var seeded = AppSettings.default

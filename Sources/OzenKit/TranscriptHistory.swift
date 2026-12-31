@@ -1955,6 +1955,13 @@ public struct TranscriptHistoryStore: Sendable {
         }
     }
 
+    /// Also when a file is in the place of a folder above it: nothing can be
+    /// saved there, so nothing is left to delete.
+    private var historyFolderIsMissing: Bool {
+        var info = stat()
+        return lstat(directoryURL.path, &info) != 0 && (errno == ENOENT || errno == ENOTDIR)
+    }
+
     public func deleteAll() throws {
         lock.lock()
         defer { lock.unlock() }
@@ -1967,7 +1974,7 @@ public struct TranscriptHistoryStore: Sendable {
             let attributes = try FileManager.default.attributesOfItem(atPath: directoryURL.path)
             guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw CocoaError(.fileReadUnknown) }
             records = try listedRecordFiles()
-        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+        } catch where historyFolderIsMissing {
             records = []
         }
         removeLeftoverPatches()

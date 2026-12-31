@@ -4079,7 +4079,10 @@ class CaptionPipeline(
             // line only; the stabilizer's copy, committed after a pause,
             // has none or the one from before, and put that one back.
             val speaker = utteranceClusterAssignments[segment.id] ?: segments[index].speakerClusterID ?: segment.speakerClusterID
-            setSegment(index, if (speaker == segment.speakerClusterID) segment else segment.copy(speakerClusterID = speaker))
+            val merged = if (speaker == segment.speakerClusterID) segment else segment.copy(speakerClusterID = speaker)
+            // Every write draws the caption list again, and a line being
+            // written is read again several times a second.
+            if (!segments[index].readsTheSame(merged)) setSegment(index, merged)
         } else {
             shownLines = shownLines.adding(segment)
         }

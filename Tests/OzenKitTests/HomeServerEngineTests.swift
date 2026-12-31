@@ -144,7 +144,7 @@ private final class Answer {
 }
 
 private let ready = #"{"type":"ready","model":"ivrit","version":1}"#
-private let answeredSeconds: Double = 30
+private let answeredSeconds: Double = 120
 private let unansweredSeconds: Double = 1
 
 private struct HeardRelease: Equatable {
@@ -170,7 +170,8 @@ private func text(_ utterance: Int, _ words: String, final: Bool, endSeconds: Do
 
 /// A server that answers is never waited out, so a long handshake limit
 /// costs nothing; with every test starting at once, one second ran out
-/// before the scripted answer (CI, one core, two cores). A test of a server
+/// before the scripted answer (CI, one core, two cores), and on 2026-12-28
+/// thirty did: the machine stood still for most of 43. A test of a server
 /// that never answers passes `unansweredSeconds`, so it isn't kept waiting.
 private func engine(_ socket: ScriptedSocket?, address: String = "10.0.0.5", token: String? = "1234", beam: Int? = nil, handshakeSeconds: Double = answeredSeconds) -> HomeServerEngine {
     HomeServerEngine(address: address, token: { token }, connector: Connector(socket: socket), handshakeSeconds: handshakeSeconds, client: "Ozen 36, iOS 18.2", beam: beam)
