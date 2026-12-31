@@ -21,10 +21,13 @@ import time
 from pathlib import Path
 
 
-def fill_in_language(model, vocabulary):
-    """Some fine-tunes were saved without the table of languages, and the
-    library stops on the empty table. The vocabulary still has the tokens."""
+def complete_settings(model, vocabulary):
+    """Some fine-tunes were saved with holes in their settings. The library then
+    stops on an empty table of languages, writes 20 tokens at most, and starts
+    every line with whatever word sits where the no-timestamps mark should be."""
     settings = model.generation_config
+    if getattr(settings, "max_length", None) is None:
+        settings.max_length = model.config.max_target_positions
     if getattr(settings, "lang_to_id", None):
         return
     hebrew, transcribe, plain = (vocabulary.get(token) for token in ("<|he|>", "<|transcribe|>", "<|notimestamps|>"))
@@ -33,8 +36,11 @@ def fill_in_language(model, vocabulary):
         settings.lang_to_id = {"<|he|>": hebrew}
         settings.task_to_id = {"transcribe": transcribe}
         settings.no_timestamps_token_id = plain
-    elif hasattr(settings, "lang_to_id"):
+        return
+    if hasattr(settings, "lang_to_id"):
         del settings.lang_to_id
+    if plain is None and hasattr(settings, "no_timestamps_token_id"):
+        del settings.no_timestamps_token_id
 
 
 def transcribe(model, processor, samples, torch):
@@ -69,7 +75,10 @@ def main():
     processor = WhisperProcessor.from_pretrained(args.model)
     model = WhisperForConditionalGeneration.from_pretrained(args.model, use_safetensors=True, dtype=torch.float32).eval()
     print(f"as saved: {model.generation_config.to_json_string()[:3000]}", file=sys.stderr)
-    fill_in_language(model, processor.tokenizer.get_vocab())
+    vocabulary = processor.tokenizer.get_vocab()
+    placed = sorted(vocabulary, key=vocabulary.get)
+    print(f"{len(placed)} tokens, from {placed[:8]} to {placed[-8:]}", file=sys.stderr)
+    complete_settings(model, vocabulary)
 
     heard = spent = 0.0
     for ref in refs:
