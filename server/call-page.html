@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Call by link</title>
+<meta property="og:title" content="Call by link">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="format-detection" content="telephone=no">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<style nonce="{{nonce}}">
+:root {
+  --page: #f4f8f8; --card: #ffffff; --ink: #0b2530; --soft: #44606b; --line: #6b868f;
+  --go: #006d69; --go-ink: #ffffff; --stop: #a8201a; --stop-ink: #ffffff;
+  --warn: #fff3dc; --warn-ink: #5a3200;
+  --screen: #0a2135; --screen-ink: #fff8eb; --screen-soft: #a9d6ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #071822; --card: #0f2734; --ink: #eef7f7; --soft: #b0c7cf; --line: #6f8d98;
+    --go: #5eead4; --go-ink: #04231f; --stop: #ffb0a8; --stop-ink: #3c0703;
+    --warn: #3a2703; --warn-ink: #ffd596;
+    --screen: #020c14; --screen-ink: #fff8eb; --screen-soft: #73c7ff;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 1.125rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Hebrew", sans-serif;
+}
+main {
+  display: flex; flex-direction: column; gap: 1.25rem;
+  min-height: 100vh; min-height: 100dvh; max-width: 36rem; margin: 0 auto; outline: none;
+  padding: max(1.5rem, env(safe-area-inset-top)) 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+}
+h1 { margin: 0; font-size: 2rem; line-height: 1.2; font-weight: 750; text-wrap: balance; overflow-wrap: anywhere; }
+h2 { margin: 0 0 .4rem; font-size: 1rem; font-weight: 650; }
+p { margin: 0; }
+#detail { margin-top: .4rem; font-size: 1.2rem; }
+form { display: flex; flex-direction: column; gap: 1.25rem; }
+label { font-weight: 650; }
+input[type=text] {
+  display: block; width: 100%; min-height: 3.5rem; margin: .4rem 0; padding: .6rem 1rem;
+  font: inherit; font-size: 1.25rem; color: var(--ink); background: var(--card);
+  border: 2px solid var(--line); border-radius: .75rem;
+}
+.hint, footer { color: var(--soft); font-size: 1rem; }
+button {
+  min-height: 4rem; padding: .75rem; font: inherit; font-size: 1.35rem; font-weight: 700;
+  border: 2px solid transparent; border-radius: 1rem; cursor: pointer; touch-action: manipulation;
+}
+.go { background: var(--go); color: var(--go-ink); }
+.stop { background: var(--stop); color: var(--stop-ink); }
+.plain { background: var(--card); color: var(--ink); border-color: var(--line); }
+.plain.off { background: var(--warn); color: var(--warn-ink); border-color: currentColor; }
+:focus-visible { outline: 4px solid var(--go); outline-offset: 3px; }
+main:focus-visible { outline: none; }
+#notice { position: sticky; top: .5rem; z-index: 1; padding: .9rem 1.1rem; background: var(--warn); color: var(--warn-ink); border-radius: .75rem; font-weight: 600; }
+#heard-part { background: var(--screen); color: var(--screen-ink); border-radius: 1rem; padding: 1rem 1.1rem; }
+#heard-part h2, #heard-part .hint { color: var(--screen-soft); }
+#heard { min-height: 3em; max-height: 7.5em; overflow-y: auto; font-size: 1.35rem; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
+#replies { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .75rem; }
+#replies li {
+  padding: .8rem 1.1rem; background: var(--card); border: 2px solid var(--line); border-radius: 1rem;
+  font-size: 1.35rem; line-height: 1.35; overflow-wrap: anywhere;
+  scroll-margin: 1rem 0 8rem;
+}
+#replies li:last-child { font-size: 2rem; font-weight: 650; border-color: var(--go); }
+.choice { display: flex; align-items: center; gap: .75rem; min-height: 3rem; }
+.choice input { width: 1.75rem; height: 1.75rem; flex: none; accent-color: var(--go); }
+.controls {
+  position: sticky; bottom: 0; margin-top: auto; padding: .75rem 0 max(.75rem, env(safe-area-inset-bottom));
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: .75rem; background: var(--page);
+}
+#ring { width: 5rem; height: 5rem; margin: 1rem auto; border-radius: 50%; border: .5rem solid var(--go); }
+footer { display: flex; flex-direction: column; gap: .75rem; }
+footer strong { color: var(--ink); }
+@media (prefers-reduced-motion: no-preference) {
+  #ring { animation: ring 1.6s ease-in-out infinite; }
+  @keyframes ring { 50% { transform: scale(.7); opacity: .45; } }
+}
+@media (forced-colors: active) { button, #heard-part, #notice { border: 2px solid; } }
+</style>
+</head>
+<body>
+<main id="main" tabindex="-1">
+  <header aria-live="assertive" aria-atomic="true">
+    <h1 id="title">Call by link</h1>
+    <p id="detail"></p>
+  </header>
+  <noscript><p>This page needs JavaScript to make a call.</p></noscript>
+  <p id="notice" role="alert" hidden></p>
+  <form id="start" hidden>
+    <div>
+      <label for="name" id="name-label"></label>
+      <input type="text" id="name" name="name" maxlength="40" autocomplete="name" dir="auto" enterkeyhint="go" aria-describedby="name-hint">
+      <p class="hint" id="name-hint"></p>
+    </div>
+    <button class="go" id="dial" type="submit"></button>
+  </form>
+  <div id="ring" aria-hidden="true" hidden></div>
+  <section id="heard-part" aria-labelledby="heard-label" hidden>
+    <h2 id="heard-label"></h2>
+    <p id="heard" dir="auto"></p>
+    <p class="hint" id="heard-hint"></p>
+  </section>
+  <section id="replies-part" aria-labelledby="replies-label" hidden>
+    <h2 id="replies-label"></h2>
+    <p class="hint" id="no-replies"></p>
+    <ol id="replies"></ol>
+  </section>
+  <label class="choice" id="aloud-choice" hidden><input type="checkbox" id="aloud" checked><span id="aloud-label"></span></label>
+  <p class="hint" id="no-voice" hidden></p>
+  <div class="controls" id="controls" hidden>
+    <button class="plain" id="mute" type="button" hidden></button>
+    <button class="stop" id="hang" type="button"></button>
+  </div>
+  <footer id="promises" hidden>
+    <p id="promise"></p>
+    <p><strong id="emergency"></strong></p>
+  </footer>
+</main>
+
+<script type="text/plain" id="sound-code">
+const RATE = 16000;
+
+// Changes the sample rate with a low-pass filter that removes everything
+// the lower of the two rates can't hold. Without it the hiss above 8 kHz
+// folds down into speech, and captions get worse.
+class Resampler {
+  constructor(from, to) {
+    let a = Math.round(from), b = Math.round(to);
+    while (b) [a, b] = [b, a % b];
+    this.up = Math.round(to) / a;
+    this.down = Math.round(from) / a;
+    const edge = Math.min(from, to) / 2, pass = edge * 0.85;
+    const cutoff = (edge + pass) / 2 / from;
+    this.taps = 2 * Math.ceil(62 / (2.285 * 2 * Math.PI * (edge - pass) / from) / 2);
+    this.table = new Float32Array(this.up * this.taps);
+    const half = this.taps / 2;
+    const bessel = (x) => {
+      let sum = 1, term = 1;
+      for (let k = 1; k < 30; k++) sum += (term *= (x / 2 / k) ** 2);
+      return sum;
+    };
+    for (let phase = 0; phase < this.up; phase++) {
+      let total = 0;
+      const row = phase * this.taps;
+      for (let k = 0; k < this.taps; k++) {
+        const t = k + phase / this.up - half, x = 2 * Math.PI * cutoff * t;
+        const wave = x === 0 ? 1 : Math.sin(x) / x;
+        const window = bessel(6.76 * Math.sqrt(Math.max(0, 1 - (t / half) ** 2)));
+        total += this.table[row + k] = wave * window;
+      }
+      for (let k = 0; k < this.taps; k++) this.table[row + k] /= total;
+    }
+    this.kept = new Float32Array(this.taps - 1);
+    this.at = this.taps - 1;
+    this.phase = 0;
+  }
+
+  push(input) {
+    const all = new Float32Array(this.kept.length + input.length);
+    all.set(this.kept);
+    all.set(input, this.kept.length);
+    const out = new Float32Array(Math.ceil(input.length * this.up / this.down) + 1);
+    let n = 0;
+    while (this.at < all.length) {
+      const row = this.phase * this.taps;
+      let sum = 0;
+      for (let k = 0; k < this.taps; k++) sum += all[this.at - k] * this.table[row + k];
+      out[n++] = sum;
+      this.phase += this.down;
+      this.at += Math.floor(this.phase / this.up);
+      this.phase %= this.up;
+    }
+    const start = Math.min(all.length, this.at - (this.taps - 1));
+    this.kept = all.slice(start);
+    this.at -= start;
+    return out.subarray(0, n);
+  }
+}
+
+// Cuts the microphone's sound into frames of 40 ms.
+class Framer {
+  constructor(rate, send) {
+    this.resampler = new Resampler(rate, RATE);
+    this.send = send;
+    this.frame = new Int16Array(RATE / 25);
+    this.filled = 0;
+  }
+
+  push(channels) {
+    let mono = channels[0];
+    if (channels.length > 1) mono = mono.map((_, i) => channels.reduce((sum, c) => sum + c[i], 0) / channels.length);
+    for (const sample of this.resampler.push(mono)) {
+      this.frame[this.filled++] = Math.round(Math.max(-1, Math.min(1, sample)) * 32767);
+      if (this.filled === this.frame.length) {
+        const full = this.frame;
+        this.frame = new Int16Array(full.length);
+        this.filled = 0;
+        this.send(full);
+      }
+    }
+  }
+}
+
+// Holds a little sound back so that frames that arrive unevenly play
+// evenly. It holds more after a gap, and skips ahead when a late burst
+// would leave the two people talking seconds apart.
+class JitterBuffer {
+  constructor(rate) {
+    this.rate = rate;
+    this.resampler = new Resampler(RATE, rate);
+    this.frames = [];
+    this.level = 0;
+    this.offset = 0;
+    this.target = 0.1 * rate;
+    this.playing = false;
+    this.fade = 0;
+    this.sinceGap = Infinity;
+    this.steady = 0;
+  }
+
+  push(samples) {
+    if (!this.playing && this.sinceGap < this.rate) this.target = Math.min(this.target * 1.5, 0.4 * this.rate);
+    this.sinceGap = Infinity;
+    const input = Float32Array.from(samples, (sample) => sample / 32768);
+    const sound = this.resampler.push(input).slice();
+    this.frames.push(sound);
+    this.level += sound.length;
+    if (this.level > this.target + 0.4 * this.rate) {
+      while (this.level > this.target) this.next();
+      this.fade = 0;
+    }
+  }
+
+  next() {
+    const sample = this.frames[0][this.offset++];
+    this.level--;
+    if (this.offset >= this.frames[0].length) {
+      this.frames.shift();
+      this.offset = 0;
+    }
+    return sample;
+  }
+
+  pull(out) {
+    out.fill(0);
+    if (!this.playing && this.level >= this.target) {
+      this.playing = true;
+      this.fade = 0;
+      this.steady = 0;
+    }
+    if (!this.playing) {
+      this.sinceGap += out.length;
+      return;
+    }
+    const ramp = this.rate / 200, last = this.level <= out.length;
+    for (let i = 0; i < out.length && this.level > 0; i++) {
+      this.fade = Math.min(1, this.fade + 1 / ramp);
+      out[i] = this.next() * this.fade * (last ? 1 - i / out.length : 1);
+    }
+    this.steady += out.length;
+    if (this.steady > 10 * this.rate) {
+      this.steady = 0;
+      this.target = Math.max(0.1 * this.rate, this.target * 0.8);
+    }
+    if (last) {
+      this.playing = false;
+      this.sinceGap = 0;
+    }
+  }
+}
+
+if (typeof registerProcessor === "function") {
+  registerProcessor("microphone", class extends AudioWorkletProcessor {
+    constructor() {
+      super();
+      this.framer = new Framer(sampleRate, (frame) => this.port.postMessage(frame.buffer, [frame.buffer]));
+      this.port.onmessage = () => { this.stopped = true; };
+    }
+    process(inputs) {
+      if (inputs[0].length && inputs[0][0].length) this.framer.push(inputs[0]);
+      return !this.stopped;
+    }
+  });
+  registerProcessor("speaker", class extends AudioWorkletProcessor {
+    constructor() {
+      super();
+      this.buffer = new JitterBuffer(sampleRate);
+      this.port.onmessage = (event) => {
+        if (event.data) this.buffer.push(new Int16Array(event.data));
+        else this.stopped = true;
+      };
+    }
+    process(inputs, outputs) {
+      this.buffer.pull(outputs[0][0]);
+      for (const other of outputs[0].slice(1)) other.set(outputs[0][0]);
+      return !this.stopped;
+    }
+  });
+}
+</script>
+
+<script nonce="{{nonce}}">
+"use strict";
+// Other languages: MORE.fr = {"Call": "Appeler", ...}, with the English text
+// as the key. What is missing there shows in English.
+const MORE = {};
+const RIGHT_TO_LEFT = ["he", "ar"];
+const VOICES = { he: "he-IL", ar: "ar-SA", ru: "ru-RU", am: "am-ET", hi: "hi-IN", zh: "zh-CN" };
+const SILENT_AFTER = 5000;
+
+function pickLanguage(wanted) {
+  for (const tag of wanted) {
+    const code = tag.toLowerCase().split(/[-_]/)[0].replace("iw", "he");
+    if (code === "he" || code === "en" || MORE[code]) return code;
+  }
+  return "en";
+}
+const language = pickLanguage(navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || "en"]);
+const tr = (hebrew, english) => language === "he" ? hebrew : (MORE[language] || {})[english] || english;
+
+const $ = (id) => document.getElementById(id);
+document.documentElement.lang = language;
+document.documentElement.dir = RIGHT_TO_LEFT.includes(language) ? "rtl" : "ltr";
+
+const TEXT = {
+  title: tr("שיחה עם כתוביות", "Call with captions"),
+  detail: tr("מדברים כאן, והמילים מופיעות ככתב בטלפון של הצד השני. התשובה מגיעה בקול או בכתב.",
+             "Talk here, and your words appear as text on the other person's phone. They answer by voice or in writing."),
+  opening: tr("מתחברים", "Connecting"),
+  allow: tr("אם הדפדפן מבקש גישה למיקרופון, יש לאשר.", "If the browser asks for the microphone, allow it."),
+  ringing: tr("מצלצל", "Ringing"),
+  ringingDetail: tr("הטלפון בצד השני מצלצל. עדיין לא שומעים אותך.", "The other phone is ringing. They can't hear you yet."),
+  connected: tr("השיחה התחילה", "Connected"),
+  talk: tr("השיחה התחילה, אפשר לדבר. המיקרופון שלך פועל.", "You're connected and can talk now. Your microphone is on."),
+  mute: tr("השתקה", "Mute"),
+  unmute: tr("ביטול השתקה", "Unmute"),
+  muted: tr("המיקרופון שלך כבוי. לא שומעים אותך.", "Your microphone is off. They can't hear you."),
+  ended: tr("השיחה הסתיימה", "The call ended"),
+  nobody: tr("אי אפשר לענות עכשיו", "Nobody can answer now"),
+  nobodyDetail: tr("כדאי לשלוח הודעה או לנסות שוב מאוחר יותר.", "Send a message instead, or try again later."),
+  busy: tr("הקו תפוס", "The line is busy"),
+  busyDetail: tr("יש כרגע שיחה אחרת. אפשר לנסות שוב בעוד כמה דקות.", "There is another call right now. Try again in a few minutes."),
+  lost: tr("החיבור נותק", "The connection was lost"),
+  lostDetail: tr("אפשר להתקשר שוב.", "You can call again."),
+  unreachable: tr("לא הצלחנו להתחבר", "Couldn't connect"),
+  unreachableDetail: tr("ייתכן שהקישור הוחלף או שהמחשב שמעביר את השיחות כבוי. אפשר לבקש קישור חדש או לשלוח הודעה.",
+                        "The link may have been replaced, or the computer that carries calls may be off. Ask for a new link or send a message."),
+  noMicrophone: tr("אין גישה למיקרופון", "No microphone"),
+  notAllowed: tr("יש לאשר את המיקרופון לדף הזה בהגדרות הדפדפן ולנסות שוב.",
+                 "Allow the microphone for this page in the browser's settings, then try again."),
+  notFound: tr("לא נמצא מיקרופון, או שאפליקציה אחרת משתמשת בו.", "No microphone was found, or another app is using it."),
+  cannot: tr("אי אפשר להתקשר מכאן", "Can't call from here"),
+  notSecure: tr("דפדפנים נותנים גישה למיקרופון רק בדף מאובטח. יש לבקש את הקישור שמתחיל ב-https.",
+                "Browsers give the microphone only to secure pages. Ask for the link that starts with https."),
+  oldBrowser: tr("הדפדפן הזה לא מתאים לשיחות. אפשר לפתוח את הקישור בדפדפן הרגיל של הטלפון.",
+                 "This browser can't make calls. Open the link in your phone's usual browser."),
+  silent: tr("לא מגיע קול מהמיקרופון שלך. אם מדברים עכשיו, כדאי לבדוק שהוא לא מכוסה ושאפליקציה אחרת לא משתמשת בו.",
+             "No sound is coming from your microphone. If you're talking, check that it isn't covered or used by another app."),
+  wasAway: tr("הדף היה ברקע, וייתכן שחלק מהמילים שלך לא הגיעו. כדאי לחזור עליהן.",
+              "This page was in the background, so some of your words may not have arrived. Say them again."),
+  ending: tr("השיחה תסתיים בעוד דקה. אפשר להתקשר שוב אחר כך.", "The call will end in one minute. You can call again after that."),
+};
+for (const [id, text] of Object.entries({
+  "name-label": tr("השם שלך", "Your name"),
+  "name-hint": tr("השם יופיע בטלפון של הצד השני. הוא נשמר רק בדפדפן הזה.", "It shows on the other person's phone. It's saved only in this browser."),
+  "dial": tr("להתקשר", "Call"),
+  "heard-label": tr("מה שהטלפון בצד השני הבין", "What the other phone understood"),
+  "heard-hint": tr("אם מילה חשובה לא נכונה, כדאי לומר אותה שוב.", "If an important word is wrong, say it again."),
+  "replies-label": tr("תשובות בכתב", "Written replies"),
+  "no-replies": tr("מה שייכתב בצד השני יופיע כאן.", "What the other person types appears here."),
+  "aloud-label": tr("להקריא את התשובות", "Read replies aloud"),
+  "no-voice": tr("אין בדפדפן הזה קול שמקריא את השפה הזאת, אז התשובות מופיעות רק בכתב.",
+                 "This browser has no voice for this language, so replies appear only in writing."),
+  "hang": tr("ניתוק", "Hang up"),
+  "promise": tr("המילים שלך מופיעות ככתב בטלפון של הצד השני, ואפשר לשמור שם את הכתוב. אם נבחר שם שירות זיהוי דיבור מקוון, הקול שלך נשלח אליו. המחשב שמעביר את השיחה לא מקליט אותה.",
+                "Your words appear as text on the other person's phone, and the text can be saved there. If they chose an online speech service, your voice is sent to it. The computer that carries the call doesn't record it."),
+  "emergency": tr("לא למצבי חירום. במצב חירום יש להתקשר בטלפון למספר החירום.",
+                  "Not for emergencies. In an emergency, phone the emergency number."),
+})) $(id).textContent = text;
+
+let call = null;
+const hide = (...ids) => ids.forEach((id) => { $(id).hidden = true; });
+
+function show(title, detail) {
+  $("title").textContent = title;
+  $("detail").textContent = detail;
+}
+
+function showMuted(muted) {
+  $("mute").textContent = muted ? TEXT.unmute : TEXT.mute;
+  $("mute").classList.toggle("off", muted);
+}
+
+let noticeShown = "";
+function notice(text) {
+  if (text === noticeShown) return;
+  noticeShown = text;
+  $("notice").textContent = text;
+  $("notice").hidden = !text;
+}
+
+function showStart(title, detail) {
+  show(title, detail);
+  notice("");
+  hide("ring", "heard-part", "aloud-choice", "no-voice", "controls");
+  // What was written stays: it may be an address or a time.
+  $("replies-part").hidden = !$("replies").children.length;
+  $("start").hidden = $("promises").hidden = false;
+}
+
+function remembered(name) {
+  try {
+    if (name === undefined) return localStorage.getItem("name") || "";
+    localStorage.setItem("name", name);
+  } catch { return ""; }
+}
+
+const voiceCode = (tag) => tag.toLowerCase().split(/[-_]/)[0].replace("iw", "he");
+function languageOf(text) {
+  if (/[\u0590-\u05ff\ufb1d-\ufb4f]/.test(text)) return "he";
+  if (/[\u0600-\u06ff\u0750-\u077f]/.test(text)) return "ar";
+  if (/[\u1200-\u139f]/.test(text)) return "am";
+  if (/[\u0900-\u097f]/.test(text)) return "hi";
+  if (/[\u3400-\u9fff]/.test(text)) return "zh";
+  if (/[\u0400-\u04ff]/.test(text)) return "ru";
+  if (/[a-z]/i.test(text)) return RIGHT_TO_LEFT.concat("ru", "am", "hi", "zh").includes(language) ? "en" : language;
+  return language;
+}
+const canSpeak = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+const spoken = new Set();
+function readAloud(text) {
+  const code = languageOf(text), voices = canSpeak ? speechSynthesis.getVoices() : [];
+  const voice = voices.find((each) => voiceCode(each.lang) === code);
+  const possible = canSpeak && (voice || !voices.length);
+  $("no-voice").hidden = possible;
+  if (!possible || !$("aloud").checked) return false;
+  const words = new SpeechSynthesisUtterance(text);
+  words.lang = voice ? voice.lang : VOICES[code] || code;
+  if (voice) words.voice = voice;
+  spoken.add(words);
+  words.onend = words.onerror = () => spoken.delete(words);
+  speechSynthesis.speak(words);
+  return true;
+}
+
+function showReply(text) {
+  const reply = document.createElement("li");
+  reply.dir = "auto";
+  reply.textContent = text;
+  // A screen reader would otherwise talk over the page's own voice.
+  $("replies").setAttribute("aria-live", readAloud(text) ? "off" : "polite");
+  $("no-replies").hidden = true;
+  $("replies").append(reply);
+  while ($("replies").children.length > 30) $("replies").firstChild.remove();
+  reply.scrollIntoView({ block: "nearest" });
+}
+
+class PageCall {
+  constructor(name) {
+    this.name = name;
+    this.connected = this.muted = this.over = false;
+    this.lastFrame = this.lastSound = 0;
+    // The browser allows sound and the microphone only when the tap itself
+    // asks for them, so all of these come before the first wait.
+    this.context = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
+    this.context.resume().catch(() => {});
+    if (navigator.audioSession) try { navigator.audioSession.type = "play-and-record"; } catch {}
+    if (canSpeak) {
+      const nothing = new SpeechSynthesisUtterance(" ");
+      nothing.volume = 0;
+      speechSynthesis.speak(nothing);
+    }
+    this.opening = this.openMicrophone();
+  }
+
+  async openMicrophone() {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    });
+    if (this.over) return stream.getTracks().forEach((track) => track.stop());
+    if (this.stream) this.stream.getTracks().forEach((track) => track.stop());
+    this.stream = stream;
+  }
+
+  async start() {
+    try {
+      await this.opening;
+    } catch (error) {
+      const refused = error && (error.name === "NotAllowedError" || error.name === "SecurityError");
+      return this.finish(TEXT.noMicrophone, refused ? TEXT.notAllowed : TEXT.notFound);
+    }
+    if (this.over) return;
+    const code = URL.createObjectURL(new Blob([$("sound-code").textContent], { type: "text/javascript" }));
+    try {
+      await this.context.audioWorklet.addModule(code);
+      this.microphone = new AudioWorkletNode(this.context, "microphone", { numberOfInputs: 1, numberOfOutputs: 1 });
+      this.speaker = new AudioWorkletNode(this.context, "speaker", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
+    } catch {
+      return this.finish(TEXT.cannot, TEXT.oldBrowser);
+    } finally {
+      URL.revokeObjectURL(code);
+    }
+    this.microphone.port.onmessage = (event) => this.heardMicrophone(event.data);
+    this.microphone.connect(this.context.destination);
+    this.speaker.connect(this.context.destination);
+    this.useStream();
+    if (!this.over) this.dial();
+  }
+
+  useStream() {
+    if (this.source) this.source.disconnect();
+    this.source = this.context.createMediaStreamSource(this.stream);
+    this.source.connect(this.microphone);
+    this.stream.getAudioTracks().forEach((track) => { track.enabled = !this.muted; });
+  }
+
+  dial() {
+    const address = location.origin.replace(/^http/, "ws") + location.pathname + "/talk";
+    this.socket = new WebSocket(address);
+    this.socket.binaryType = "arraybuffer";
+    this.socket.onopen = () => {
+      this.opened = true;
+      this.send({ type: "hello", name: this.name, language });
+    };
+    this.socket.onmessage = (event) => {
+      if (this.over) return;
+      if (typeof event.data === "string") this.told(JSON.parse(event.data));
+      else if (this.connected) this.speaker.port.postMessage(event.data, [event.data]);
+    };
+    this.socket.onclose = () => this.opened ? this.finish(TEXT.lost, TEXT.lostDetail)
+      : this.finish(TEXT.unreachable, TEXT.unreachableDetail);
+  }
+
+  send(frame) {
+    if (this.socket && this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(frame));
+  }
+
+  told(frame) {
+    if (frame.type === "ringing") {
+      $("ring").hidden = false;
+      show(TEXT.ringing, TEXT.ringingDetail);
+    } else if (frame.type === "connected") {
+      this.connect(frame.name);
+    } else if (frame.type === "say") {
+      showReply(frame.text);
+      if (navigator.vibrate) navigator.vibrate(60);
+    } else if (frame.type === "heard") {
+      $("heard-part").hidden = !frame.text;
+      $("heard").textContent = frame.text;
+      $("heard").scrollTop = $("heard").scrollHeight;
+    } else if (frame.type === "ending") {
+      this.said = TEXT.ending;
+      notice(TEXT.ending);
+    } else if (frame.type === "busy") {
+      this.finish(TEXT.busy, TEXT.busyDetail);
+    } else if (frame.type === "unavailable" || (frame.type === "ended" && frame.reason === "no_answer")) {
+      this.finish(TEXT.nobody, TEXT.nobodyDetail);
+    } else if (frame.type === "ended") {
+      if (frame.reason === "line_lost") this.finish(TEXT.lost, TEXT.lostDetail);
+      else this.finish(TEXT.ended, TEXT.lostDetail);
+    }
+  }
+
+  connect(name) {
+    this.connected = true;
+    this.lastFrame = this.lastSound = performance.now();
+    show(name || TEXT.connected, TEXT.talk);
+    $("ring").hidden = true;
+    $("replies-part").hidden = $("mute").hidden = false;
+    $("aloud-choice").hidden = !canSpeak;
+    if (navigator.vibrate) navigator.vibrate([120, 80, 120]);
+    this.keepAwake();
+    this.watch = setInterval(() => this.checkMicrophone(), 1000);
+  }
+
+  async keepAwake() {
+    try {
+      const lock = await navigator.wakeLock.request("screen");
+      if (this.over) lock.release();
+      else this.lock = lock;
+    } catch {}
+  }
+
+  heardMicrophone(buffer) {
+    const now = performance.now();
+    if (this.hidden && now - this.lastFrame > 2000) this.missed = true;
+    this.lastFrame = now;
+    if (new Int16Array(buffer).some((sample) => sample > 2 || sample < -2)) this.lastSound = now;
+    if (!this.connected || this.muted) return;
+    // A microphone that gives nothing sends nothing: the other phone then
+    // says that the line is quiet, which the person there can't hear.
+    if (now - this.lastSound > 2000 || this.socket.readyState !== WebSocket.OPEN) return;
+    // On a slow connection old sound is worth less than new.
+    if (this.socket.bufferedAmount < 32000) this.socket.send(buffer);
+  }
+
+  checkMicrophone() {
+    const silent = !this.muted && performance.now() - this.lastSound > SILENT_AFTER;
+    if (silent) notice(TEXT.silent);
+    else if (noticeShown === TEXT.silent) notice(this.said || "");
+  }
+
+  async comeBack() {
+    this.hidden = false;
+    if (this.connected) this.keepAwake();
+    this.context.resume().catch(() => {});
+    const missed = this.missed || performance.now() - this.lastFrame > 2000;
+    this.missed = false;
+    if (this.connected && !this.muted && missed) {
+      notice(TEXT.wasAway);
+      setTimeout(() => { if (noticeShown === TEXT.wasAway) notice(this.said || ""); }, 15000);
+    }
+    if (this.stream && this.microphone && this.stream.getAudioTracks().some((track) => track.readyState === "ended")) {
+      try {
+        await this.openMicrophone();
+        if (!this.over) this.useStream();
+      } catch {}
+    }
+  }
+
+  setMuted(muted) {
+    this.muted = muted;
+    this.stream.getAudioTracks().forEach((track) => { track.enabled = !muted; });
+    this.lastSound = performance.now();
+    showMuted(muted);
+    $("detail").textContent = muted ? TEXT.muted : TEXT.talk;
+    if (noticeShown === TEXT.silent) notice(this.said || "");
+  }
+
+  hangUp() {
+    this.send({ type: "hang_up" });
+    this.finish(TEXT.ended, TEXT.lostDetail);
+  }
+
+  finish(title, detail) {
+    if (this.over) return;
+    this.over = true;
+    this.connected = false;
+    clearInterval(this.watch);
+    if (this.socket) this.socket.close();
+    if (this.stream) this.stream.getTracks().forEach((track) => track.stop());
+    for (const node of [this.microphone, this.speaker]) if (node) node.port.postMessage(null);
+    this.context.close().catch(() => {});
+    if (this.lock) this.lock.release().catch(() => {});
+    if (navigator.audioSession) try { navigator.audioSession.type = "auto"; } catch {}
+    call = null;
+    showStart(title, detail);
+    $("main").focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+}
+
+$("start").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (call) return;
+  const name = $("name").value.trim();
+  remembered(name);
+  hide("start", "promises", "replies-part", "mute");
+  $("replies").replaceChildren();
+  $("heard").textContent = "";
+  $("no-replies").hidden = $("controls").hidden = false;
+  showMuted(false);
+  show(TEXT.opening, TEXT.allow);
+  notice("");
+  $("main").focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+  call = new PageCall(name);
+  call.start();
+});
+$("hang").addEventListener("click", () => { if (call) call.hangUp(); });
+$("mute").addEventListener("click", () => { if (call) call.setMuted(!call.muted); });
+$("aloud").addEventListener("change", () => { if (!$("aloud").checked && canSpeak) speechSynthesis.cancel(); });
+document.addEventListener("click", () => { if (call && call.context.state !== "running") call.context.resume().catch(() => {}); });
+document.addEventListener("visibilitychange", () => {
+  if (!call) return;
+  if (document.hidden) call.hidden = true;
+  else call.comeBack();
+});
+window.addEventListener("pagehide", () => { if (call) call.hangUp(); });
+
+$("name").value = remembered();
+if (!window.isSecureContext) show(TEXT.cannot, TEXT.notSecure);
+else if (!navigator.mediaDevices || !window.WebSocket || !window.AudioWorkletNode) show(TEXT.cannot, TEXT.oldBrowser);
+else showStart(TEXT.title, TEXT.detail);
+$("promises").hidden = false;
+</script>
+</body>
+</html>

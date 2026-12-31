@@ -212,6 +212,16 @@ wordings the computer weighs per finished sentence. The default is 5 of 7.
 A lower setting can finish lines sooner but may introduce more errors.
 **Back to the usual setting** (chazara la-hagdara ha-ragila) undoes a change.
 
+## Calls from family
+
+**In development.** The home computer can carry a call from a private web
+page to the phone, so that a relative with any browser can talk and the
+words appear as captions. The Ozen apps can't take these calls yet, so there
+is nothing to turn on. It will need the computer's
+[away-from-home address](#how-the-phone-finds-the-computer), and it is not
+for emergencies. The [server guide](../server/README.md#calls) has the
+details and the switch that turns it off.
+
 ## When the computer is off, asleep or out of reach
 
 A sleeping computer answers nothing, just like an off one. What happens
