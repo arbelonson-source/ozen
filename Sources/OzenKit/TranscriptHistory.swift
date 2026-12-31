@@ -1045,8 +1045,23 @@ public struct TranscriptHistoryStore: Sendable {
     /// is damaged for good and comes back nil.
     private static func decodeRecord(from data: Data) -> TranscriptSessionRecord? {
         if let record = try? JSONDecoder().decode(TranscriptSessionRecord.self, from: data) { return record }
-        guard let repaired = TornConversationFile.recovered(from: data) else { return nil }
+        guard let repaired = repairedRecord(from: data) else { return nil }
         return try? JSONDecoder().decode(TranscriptSessionRecord.self, from: repaired)
+    }
+
+    /// Older sorted files put the start after the lines. If the cut lost it,
+    /// fall back to the first readable caption's time, including when editing.
+    private static func repairedRecord(from data: Data) -> Data? {
+        guard let repaired = TornConversationFile.recovered(from: data) else { return nil }
+        guard var object = try? JSONSerialization.jsonObject(with: repaired) as? [String: Any],
+              object["startedAt"] == nil, let rows = object["segments"] as? [Any] else { return repaired }
+        for case let row as [String: Any] in rows {
+            guard let bytes = try? JSONSerialization.data(withJSONObject: row),
+                  let line = try? JSONDecoder().decode(SavedSegment.self, from: bytes) else { continue }
+            object["startedAt"] = line.startTimestamp
+            return try? TranscriptEncodedLines.encodeEdited(object)
+        }
+        return nil
     }
 
     private static func modificationDate(of url: URL) -> Date? {
@@ -1319,7 +1334,9 @@ public struct TranscriptHistoryStore: Sendable {
             var stems: [String] = []
             for prefix in Self.attachedPrefixes where word.hasPrefix(prefix) {
                 let stem = String(word.dropFirst(prefix.count))
-                if stem.count >= 3 { stems.append(stem) }
+                // Keep shin in short names: dropping it turns Shlomo into "why".
+                let minimum = prefix == "\u{05E9}" ? 4 : 3
+                if stem.count >= minimum { stems.append(stem) }
             }
             shortened = Self.expanded(stems)
             // When the stem can itself take a prefix, a second prefix
@@ -1662,7 +1679,7 @@ public struct TranscriptHistoryStore: Sendable {
             read = try? Data(contentsOf: url)
         }
         guard let data = read,
-              var object = ((try? JSONSerialization.jsonObject(with: data)) ?? TornConversationFile.recovered(from: data).flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
+              var object = ((try? JSONSerialization.jsonObject(with: data)) ?? Self.repairedRecord(from: data).flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
               patch(&object)
         else { return false }
         let patched = try TranscriptEncodedLines.encodeEdited(object)
@@ -1910,7 +1927,7 @@ public struct TranscriptHistoryStore: Sendable {
         var deleted = 0
         var deletedIDs: Set<UUID> = []
         let files = retentionFiles(protecting: protected, cutoff: cutoff, log: log)
-        let expired = files.filter { file in
+        var expired = files.filter { file in
             if let id = file.id, protected.contains(id) { return false }
             return file.expires(before: cutoff, onlyDamaged: onlyDamaged)
         }
@@ -1938,10 +1955,13 @@ public struct TranscriptHistoryStore: Sendable {
             } catch {
                 // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
-                guard PendingCaptionRemovals.clean(Array(targets.values), in: journal, checkOnly: true) else {
+                if !PendingCaptionRemovals.clean(Array(targets.values), in: journal, checkOnlyBefore: cutoff) {
                     log("journal cleanup blocked expiry")
-                    if !onlyDamaged { expiryStatus.failed = !expired.isEmpty }
-                    return (0, [])
+                    leftInJournal = true
+                    expired.removeAll { file in
+                        guard let target = targets[file.url] else { return false }
+                        return !PendingCaptionRemovals.clean([target], in: journal, checkOnlyBefore: cutoff)
+                    }
                 }
             }
         }

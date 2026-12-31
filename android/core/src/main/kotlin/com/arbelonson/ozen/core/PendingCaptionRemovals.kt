@@ -84,9 +84,13 @@ internal class PendingCaptionRemovals(
     }
 
     companion object {
-        fun clean(targets: Collection<Target>, journal: SessionJournal, checkOnly: Boolean = false): Boolean {
+        fun clean(targets: Collection<Target>, journal: SessionJournal, checkOnlyBefore: Double? = null): Boolean {
             val ids = targets.mapTo(mutableSetOf()) { UUID.fromString(it.stem) }
-            return journal.removeCaptionLines(ids, targets.mapNotNull { it.window }, checkOnly)
+            val windows = targets.mapNotNullTo(mutableListOf()) { it.window }
+            if (checkOnlyBefore != null && windows.size < targets.size) {
+                windows += TranscriptSessionSummary.JournalWindow(Double.NEGATIVE_INFINITY, checkOnlyBefore)
+            }
+            return journal.removeCaptionLines(ids, windows, checkOnly = checkOnlyBefore != null)
         }
     }
 
