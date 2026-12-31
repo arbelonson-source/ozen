@@ -20,6 +20,12 @@ import Observation
 /// a push makes the line first and answers through it; what the caller says
 /// until captions are ready is kept, and captioned then.
 ///
+/// Captions that are paused, off or were never started are started for the
+/// call, with no screen needed, and afterwards are again what they were. If
+/// they can't start, the call goes on without them and the pipeline's
+/// `phase` has the reason. A person who pauses or stops them ends the call,
+/// and they stay as the person left them.
+///
 /// What it sees to, whatever the screens do:
 /// - The microphone reaches the caller only once the computer says the call
 ///   is connected, never at the tap of Answer.
@@ -31,6 +37,11 @@ import Observation
 @MainActor
 @Observable
 public final class CallCaptions {
+    /// How often the caller's page is told what was understood.
+    static let heardSeconds = 0.5
+    /// The caller checks what they said last, so older lines aren't sent.
+    static let heardLines = 12
+
     /// For the bar over the captions: the caller hears this phone's
     /// microphone right now. False while muted, and also for the moment the
     /// microphone itself is starting over.
@@ -41,6 +52,21 @@ public final class CallCaptions {
     @ObservationIgnored private let pipeline: CaptionPipeline
     @ObservationIgnored private let settings: @MainActor () -> AppSettings
     @ObservationIgnored private let newConversation: @MainActor (IncomingCall?) -> Void
+    @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+
+    private enum Before: Equatable {
+        case running, paused, off
+        case soundsOnly(paused: Bool)
+    }
+
+    /// What captions were when the call began; nil outside a call.
+    @ObservationIgnored private var before: Before?
+    /// The person stopped or paused them since: that is their newest wish.
+    @ObservationIgnored private var personDecided = false
+    /// Captions wait for a real phone call to give the microphone back.
+    @ObservationIgnored private var resumesAfterPhoneCall = false
+    @ObservationIgnored private var turn = UUID()
+    @ObservationIgnored private var following: Task<Void, Never>?
 
     /// `audio` is the one the pipeline was made with. `settings` gives the
     /// settings as they are now. A call that is already connected is taken
@@ -50,21 +76,25 @@ public final class CallCaptions {
     /// start another, because only the app knows History: with the call, as
     /// it connects and before its first line, for one titled "Call with
     /// Dana" (the name may be empty); with nil after its last line, for an
-    /// ordinary one.
+    /// ordinary one. It runs just before captions start for the call, so it
+    /// is also the place for what the system wants before that.
     public init(
         line: any CallLine,
         audio: CallAudioSwitch,
         pipeline: CaptionPipeline,
         settings: @escaping @MainActor () -> AppSettings,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         newConversation: @escaping @MainActor (IncomingCall?) -> Void
     ) {
         self.line = line
         self.audio = audio
         self.pipeline = pipeline
         self.settings = settings
+        self.sleep = sleep
         self.newConversation = newConversation
         line.onPhaseChange = { [weak self] in self?.changed(to: $0) }
         line.mayRing = { [weak pipeline] in $0.source == .line || pipeline?.soundsOnlyChosen != true }
+        pipeline.onCallEvent = { [weak self] in self?.captionsSaid($0) }
         if line.phase.isConnected { changed(to: line.phase) }
     }
 
@@ -77,7 +107,115 @@ public final class CallCaptions {
     }
 
     private func changed(to phase: CallPhase) {
-        if case .connected = phase, let sound = line.sound { audio.enter(sound) } else { audio.leave() }
+        switch phase {
+        case .connected(let call, _):
+            guard let sound = line.sound else { return }
+            audio.enter(sound)
+            let turn = UUID()
+            self.turn = turn
+            Task { await begin(call, turn: turn) }
+        case .ended where audio.isInCall:
+            audio.leave()
+            let turn = UUID()
+            self.turn = turn
+            Task { await finish(turn: turn) }
+        default: break
+        }
+    }
+
+    private func captionsSaid(_ event: CaptionPipeline.CallEvent) {
+        switch event {
+        case .captionsEnded:
+            guard before != nil || audio.isInCall else { return }
+            personDecided = true
+            resumesAfterPhoneCall = false
+            line.hangUp()
+        case .phoneCall(true): line.hangUp()
+        case .phoneCall(false):
+            guard resumesAfterPhoneCall else { return }
+            resumesAfterPhoneCall = false
+            guard pipeline.phase == .paused, before == nil else { return }
+            Task { await pipeline.resume(settings: settings()) }
+        }
+    }
+
+    private func begin(_ call: IncomingCall, turn: UUID) async {
+        guard self.turn == turn else { return }
+        if before == nil {
+            before = whatCaptionsAre
+            personDecided = false
+        }
+        resumesAfterPhoneCall = false
+        if pipeline.phase != .idle || pipeline.soundsOnlyChosen { pipeline.pauseForCall() }
+        newConversation(call)
+        follow(call)
+        await pipeline.resume(settings: settings())
+        if pipeline.phase == .idle { await pipeline.start(settings: settings()) }
+        // Captions that never got as far as the microphone (another file is
+        // being transcribed, say) must not leave the caller with silence.
+        guard self.turn == turn, audio.isInCall, !audio.isCapturing, await audio.requestPermission() == .granted,
+              self.turn == turn, audio.isInCall, !audio.isCapturing
+        else { return }
+        try? await audio.prepareSession(preferredInputUID: settings().preferredInputUID)
+    }
+
+    private func finish(turn: UUID) async {
+        guard self.turn == turn, before != nil else { return }
+        await pipeline.waitForLastWords()
+        guard self.turn == turn, let before else { return }
+        self.before = nil
+        following?.cancel()
+        following = nil
+        if personDecided {
+            newConversation(nil)
+            return
+        }
+        pipeline.pauseForCall(releasingAudio: before == .paused)
+        newConversation(nil)
+        switch before {
+        case .running where pipeline.isInPhoneCall: resumesAfterPhoneCall = true
+        case .running: await pipeline.resume(settings: settings())
+        case .paused: break
+        case .off: pipeline.stop()
+        case .soundsOnly(let paused):
+            if !paused { pipeline.stop() }
+            await pipeline.listenForSoundsOnly(settings: settings(), broughtBack: true)
+        }
+    }
+
+    private var whatCaptionsAre: Before {
+        if pipeline.soundsOnlyChosen { return .soundsOnly(paused: pipeline.phase == .paused) }
+        return switch pipeline.phase {
+        case .idle: .off
+        case .paused: .paused
+        default: .running
+        }
+    }
+
+    /// Names the call's lines after the caller, always as someone in the
+    /// call and never as a saved voice, and, when the setting is on,
+    /// shows them to the caller as they come. Only what is on this phone's
+    /// screen: a line held back for a hidden voice never gets here.
+    private func follow(_ call: IncomingCall) {
+        let earlier = Set(pipeline.segments.map(\.id))
+        pipeline.callerLines = pipeline.callerLines.filter { earlier.contains($0.key) }
+        following?.cancel()
+        following = Task { [weak self, sleep] in
+            var told = ""
+            while !Task.isCancelled {
+                guard let self else { return }
+                let lines = pipeline.segments.filter { !earlier.contains($0.id) }
+                if !call.name.isEmpty {
+                    for line in lines where pipeline.callerLines[line.id] == nil { pipeline.callerLines[line.id] = CallPresentation.speaker(call) }
+                }
+                let heard = lines.suffix(Self.heardLines).map(\.text).joined(separator: " ")
+                if call.source == .link, heard != told, settings().calls.showsCallerWhatWasHeard {
+                    told = heard
+                    line.heard(heard)
+                }
+                guard (try? await sleep(.seconds(Self.heardSeconds))) != nil else { return }
+            }
+        }
     }
 }
 

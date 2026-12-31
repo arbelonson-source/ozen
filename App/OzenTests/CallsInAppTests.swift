@@ -33,6 +33,14 @@ struct CallsInAppTests {
             )
         }
 
+        /// Captions start over for a call: what is said before the new
+        /// stream is open would go to the old one.
+        func answer() async -> Bool {
+            let streams = engine.streamsStarted
+            model.calls.answer()
+            return await eventually { engine.streamsStarted > streams && model.phase.isListening }
+        }
+
         func say(_ text: String, at time: TimeInterval) async {
             let before = model.segments.count
             engine.emit(TranscriptToken(utteranceID: UUID(), text: text, isFinal: true, timestamp: time))
@@ -121,6 +129,47 @@ struct CallsInAppTests {
         #expect(app.synthesizer.requests == [LiveCaptionViewModel.repeatRequest])
         #expect(app.model.phase.isListening, "a pause would end the call")
         #expect(app.model.calls.isConnected)
+    }
+
+    @Test("the simple screen shows this call's words and nothing the room said before it, and History keeps the call as a conversation of its own")
+    func wordsOfTheCall() async throws {
+        let app = try App(calls: CallSettings(takesCalls: true, usesSimpleScreen: true))
+        await app.model.start()
+        await app.say("בחדר לפני השיחה", at: 1)
+        app.line.ring(from: "+972501234567", source: .line, id: "a")
+        try #require(await app.answer())
+        #expect(app.model.callLines.isEmpty)
+        await app.say("שלום, זאת המרפאה", at: 2)
+        #expect(await eventually { app.model.callLines.map(\.text) == ["שלום, זאת המרפאה"] })
+        app.line.end(.callerLeft)
+        #expect(app.model.callLines.map(\.text) == ["שלום, זאת המרפאה"], "the last words stay until the screen closes")
+        app.model.calls.closeEnded()
+        #expect(app.model.callLines.isEmpty)
+        #expect(await eventually { app.history.listSummaries().count >= 2 })
+        let call = try #require(app.history.listSummaries().first { $0.preview == "שלום, זאת המרפאה" })
+        #expect(call.title == CallPresentation.historyTitle(IncomingCall(id: "a", source: .line, from: "+972501234567")))
+    }
+
+    @Test("a link caller's lines carry the typed name with a note, so it can't be taken for a saved voice of that name")
+    func callersLabel() async throws {
+        let app = try App()
+        await app.model.start()
+        app.line.ring(name: "Dana", id: "a")
+        try #require(await app.answer())
+        await app.say("שלום", at: 1)
+        #expect(await eventually {
+            app.model.segments.last.map(app.model.displayName) == CallPresentation.speaker(IncomingCall(id: "a", name: "Dana"))
+        })
+    }
+
+    @Test("an ordinary phone call cutting in ends the call and says that it did")
+    func phoneCallCutsIn() async throws {
+        let app = try App()
+        await app.model.start()
+        app.line.ring(name: "Dana", id: "a")
+        try #require(await app.answer())
+        app.model.systemInterruptionChanged(began: true)
+        #expect(await eventually { app.model.calls.endedCard?.ending == .phoneCall })
     }
 
     @Test("a smoke alarm shows over the simple screen's window, and that window leaves with the call")

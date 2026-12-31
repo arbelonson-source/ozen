@@ -1,0 +1,393 @@
+{
+ "note": "Calls: what both phones must make of the home computer's messages and of everything that can happen to a call. A step lists the phases it passes through and what the phone sends back; quiet and ends_soon where they matter.",
+ "messages": [
+  {"note": "a computer that takes calls", "frame": "{\"type\": \"ready\", \"version\": 1, \"server\": \"0.4.2\", \"model\": \"\", \"calls\": {\"protocol\": 1, \"path\": \"/call/AbCdEfGhIjKlMnOpQrStUv\"}}", "expect": "ready /call/AbCdEfGhIjKlMnOpQrStUv"},
+  {"note": "a computer from before calls", "frame": "{\"type\": \"ready\", \"version\": 1, \"model\": \"large\"}", "expect": "ready"},
+  {"note": "calls of the wrong type", "frame": "{\"type\": \"ready\", \"calls\": \"yes\"}", "expect": "ready"},
+  {"note": "a path that isn't a call's", "frame": "{\"type\": \"ready\", \"calls\": {\"path\": \"/pair/AbCdEfGhIjKlMnOpQrStUv\"}}", "expect": "ready"},
+  {"note": "a path that leads elsewhere", "frame": "{\"type\": \"ready\", \"calls\": {\"path\": \"/call/../../AbCdEfGhIjKlMnOpQrStUv\"}}", "expect": "ready"},
+  {"note": "a path with a line break at its end", "frame": "{\"type\": \"ready\", \"calls\": {\"path\": \"/call/AbCdEfGhIjKlMnOpQrStUv\\n\"}}", "expect": "ready"},
+  {"note": "a path with a key too short to be secret", "frame": "{\"type\": \"ready\", \"calls\": {\"path\": \"/call/abc\"}}", "expect": "ready"},
+  {"note": "a wrong pairing code", "frame": "{\"type\": \"error\", \"code\": \"unauthorized\", \"detail\": \"\"}", "expect": "error unauthorized"},
+  {"note": "an error without a code", "frame": "{\"type\": \"error\"}", "expect": "error "},
+  {"note": "a new link", "frame": "{\"type\": \"link\", \"path\": \"/call/AbCdEfGhIjKlMnOpQrStUv\"}", "expect": "link /call/AbCdEfGhIjKlMnOpQrStUv"},
+  {"note": "a new link with no path", "frame": "{\"type\": \"link\"}", "expect": null},
+  {"note": "a ring", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ringing\", \"name\": \"Dana\", \"source\": \"link\"}", "expect": "ringing a link name=Dana"},
+  {"note": "a ring with no source is a link's", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ringing\", \"name\": \"Dana\"}", "expect": "ringing a link name=Dana"},
+  {"note": "a ring with a source from a newer computer", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ringing\", \"source\": \"carrier_pigeon\"}", "expect": "ringing a link name="},
+  {"note": "an ordinary phone call", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ringing\", \"source\": \"line\", \"from\": \"+972501234567\"}", "expect": "ringing a line name= from=+972501234567"},
+  {"note": "an ordinary phone call that hides its number", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ringing\", \"source\": \"line\", \"from\": \"\"}", "expect": "ringing a line name="},
+  {"note": "a number that is a word", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ringing\", \"source\": \"line\", \"from\": \"anonymous\"}", "expect": "ringing a line name="},
+  {"note": "a name that isn't text", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ringing\", \"name\": 7}", "expect": "ringing a link name="},
+  {"note": "connected", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"connected\", \"name\": \"Dana\"}", "expect": "connected a"},
+  {"note": "nearly over", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ending\", \"seconds\": 60}", "expect": "ending a"},
+  {"note": "ended: caller_left", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ended\", \"reason\": \"caller_left\"}", "expect": "ended a caller_left"},
+  {"note": "ended: hung_up", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ended\", \"reason\": \"hung_up\"}", "expect": "ended a hung_up"},
+  {"note": "ended: no_answer", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ended\", \"reason\": \"no_answer\"}", "expect": "ended a no_answer"},
+  {"note": "ended: declined", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ended\", \"reason\": \"declined\"}", "expect": "ended a declined"},
+  {"note": "ended: line_lost", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ended\", \"reason\": \"line_lost\"}", "expect": "ended a line_lost"},
+  {"note": "ended: answered_elsewhere", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ended\", \"reason\": \"answered_elsewhere\"}", "expect": "ended a answered_elsewhere"},
+  {"note": "ended with no reason", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"ended\"}", "expect": "ended a line_lost"},
+  {"note": "a state from a newer computer", "frame": "{\"type\": \"call\", \"id\": \"a\", \"state\": \"on_hold\"}", "expect": null},
+  {"note": "a call with no id", "frame": "{\"type\": \"call\", \"state\": \"connected\"}", "expect": null},
+  {"note": "a call with an empty id", "frame": "{\"type\": \"call\", \"id\": \"\", \"state\": \"connected\"}", "expect": null},
+  {"note": "a call whose id is a number", "frame": "{\"type\": \"call\", \"id\": 7, \"state\": \"connected\"}", "expect": null},
+  {"note": "a type from a newer computer", "frame": "{\"type\": \"weather\"}", "expect": null},
+  {"note": "captions, which don't belong here", "frame": "{\"type\": \"text\", \"utterance\": 1, \"text\": \"hello\", \"final\": true}", "expect": null},
+  {"note": "no type", "frame": "{\"id\": \"a\"}", "expect": null},
+  {"note": "not an object", "frame": "[1,2]", "expect": null},
+  {"note": "not JSON", "frame": "{oops", "expect": null},
+  {"note": "nothing", "frame": "", "expect": null}
+ ],
+ "names": [
+  ["Dana", "Dana"],
+  ["  Dana   Levi ", "Dana Levi"],
+  ["Dana\nLevi\t!", "Dana Levi !"],
+  ["", ""],
+  ["   ", ""],
+  ["\u202eDana\u202c", "Dana"],
+  ["Da\u0000na\u0007", "Dana"],
+  ["\u2067דנה\u2069", "דנה"],
+  ["סבתא רבתא", "סבתא רבתא"],
+  ["\u200b\u200b", ""],
+  ["\u3164\u3164", ""],
+  ["\u200d", ""],
+  ["👩\u200d👧", "👩\u200d👧"],
+  ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+  ["אאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאא ב", "אאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאא"],
+  ["\u0301", ""],
+  ["7", "7"],
+  ["\ue000Dana", "Dana"]
+ ],
+ "numbers": [
+  ["+972501234567", "+972501234567"],
+  ["050-123 4567", "0501234567"],
+  ["(03) 123.4567", "031234567"],
+  ["*2700", "*2700"],
+  ["", null],
+  ["anonymous", null],
+  ["+", null],
+  ["5", null],
+  ["111111111111111111111", null],
+  ["050+1234", null],
+  ["٠٥٠١٢٣٤", null]
+ ],
+ "path": "/call/AbCdEfGhIjKlMnOpQrStUv",
+ "links": [
+  {"address": "wss://home.tail0example.ts.net", "link": "https://home.tail0example.ts.net/call/AbCdEfGhIjKlMnOpQrStUv"},
+  {"address": "https://home.tail0example.ts.net", "link": "https://home.tail0example.ts.net/call/AbCdEfGhIjKlMnOpQrStUv"},
+  {"address": "wss://HOME.tail0example.ts.net:443", "link": "https://home.tail0example.ts.net/call/AbCdEfGhIjKlMnOpQrStUv"},
+  {"address": "wss://home.tail0example.ts.net:8443", "link": "https://home.tail0example.ts.net:8443/call/AbCdEfGhIjKlMnOpQrStUv"},
+  {"address": "wss://ozen.example.org", "link": "https://ozen.example.org/call/AbCdEfGhIjKlMnOpQrStUv"},
+  {"address": "wss://192.168.1.20:8765", "pin": "sha256", "link": null},
+  {"address": "wss://192.168.1.20:8765", "link": null},
+  {"address": "192.168.1.20", "link": null},
+  {"address": "ws://home.tail0example.ts.net", "link": null},
+  {"address": "wss://ozen.example.org", "pin": "sha256", "link": null},
+  {"address": "wss://home.local", "link": null},
+  {"address": "", "link": null}
+ ],
+ "say": [
+  {"text": "hello", "parts": ["hello"]},
+  {"text": "  hello \n", "parts": ["hello"]},
+  {"text": " \n", "parts": []},
+  {"text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word", "parts": ["word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word", "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"]},
+  {"text": "אאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאא", "parts": ["אאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאא", "אאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאא", "אאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאא"]}
+ ],
+ "heard": [
+  {"text": "hello", "sent": "hello"},
+  {"text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy", "sent": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"}
+ ],
+ "sound": [
+  {"hex": "0000ff7f00800100ffff", "samples": [0, 32767, -32768, 1, -1]},
+  {"hex": "", "samples": null},
+  {"hex": "00", "samples": null},
+  {"hex": "000000", "samples": null}
+ ],
+ "frames": [
+  {"chunks": [319], "frames": []},
+  {"chunks": [319, 1], "frames": [320]},
+  {"chunks": [1600, 1600], "frames": [1600, 1600]},
+  {"chunks": [8000], "frames": [3200, 3200, 1600]},
+  {"chunks": [3300], "frames": [3200]},
+  {"chunks": [3300, 220], "frames": [3200, 320]}
+ ],
+ "calls": [
+  {"name": "a call rings, is answered, connects and is hung up", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": ["connected a"], "send": []},
+   {"do": "hang_up", "phases": ["ended a hung_up"], "send": ["hang_up a"]},
+   {"do": "clear", "phases": ["idle"], "send": []}
+  ]},
+  {"name": "the caller hangs up a call that rings", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "ended", "reason": "caller_left"}, "phases": ["ended a caller_left"], "send": []},
+   {"do": "answer", "phases": [], "send": []}
+  ]},
+  {"name": "answered while the caller hangs up: the late word that it connected changes nothing", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"computer": {"type": "call", "id": "a", "state": "ended", "reason": "caller_left"}, "phases": ["ended a caller_left"], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": [], "send": []}
+  ]},
+  {"name": "two phones answer and this one loses", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"computer": {"type": "call", "id": "a", "state": "ended", "reason": "answered_elsewhere"}, "phases": ["ended a answered_elsewhere"], "send": []}
+  ]},
+  {"name": "another phone answers while this one rings", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "ended", "reason": "answered_elsewhere"}, "phases": ["ended a answered_elsewhere"], "send": []}
+  ]},
+  {"name": "connected without an answer here is no call: nothing answers by itself", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": [], "send": []},
+   {"seconds": 5, "phases": [], "send": []}
+  ]},
+  {"name": "declined, and the computer's own word for it comes after", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "decline", "phases": ["ended a declined"], "send": ["decline a"]},
+   {"computer": {"type": "call", "id": "a", "state": "ended", "reason": "declined"}, "phases": [], "send": []}
+  ]},
+  {"name": "a method that doesn't fit the moment does nothing", "steps": [
+   {"do": "answer", "phases": [], "send": []},
+   {"do": "decline", "phases": [], "send": []},
+   {"do": "hang_up", "phases": [], "send": []},
+   {"do": "clear", "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "hang_up", "phases": [], "send": []},
+   {"do": "clear", "phases": [], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"do": "answer", "phases": [], "send": []},
+   {"do": "decline", "phases": [], "send": []}
+  ]},
+  {"name": "a second call during the first is turned away on this phone and the first goes on", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": ["connected a"], "send": []},
+   {"computer": {"type": "call", "id": "b", "state": "ringing", "source": "link", "name": "Noa"}, "phases": [], "send": ["decline b"]},
+   {"computer": {"type": "call", "id": "b", "state": "ended", "reason": "declined"}, "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "b", "state": "connected"}, "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "ended", "reason": "caller_left"}, "phases": ["ended a caller_left"], "send": []}
+  ]},
+  {"name": "a second call while an answer is on its way is turned away", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"computer": {"type": "call", "id": "b", "state": "ringing", "source": "link"}, "phases": [], "send": ["decline b"]},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": ["connected a"], "send": []}
+  ]},
+  {"name": "a new ring while one rings means the first is over, and both are told in order", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link"}, "phases": ["ringing a"], "send": []},
+   {"computer": {"type": "call", "id": "b", "state": "ringing", "source": "link"}, "phases": ["ended a caller_left", "ringing b"], "send": []}
+  ]},
+  {"name": "the same ring twice is one ring", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link"}, "phases": ["ringing a"], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link"}, "phases": [], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link"}, "phases": [], "send": []}
+  ]},
+  {"name": "late words about an old call don't touch the new one", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": ["connected a"], "send": []},
+   {"do": "hang_up", "phases": ["ended a hung_up"], "send": ["hang_up a"]},
+   {"computer": {"type": "call", "id": "b", "state": "ringing", "source": "link"}, "phases": ["ringing b"], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "ended", "reason": "hung_up"}, "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": [], "send": []},
+   {"do": "answer", "phases": ["connecting b"], "send": ["answer b"]},
+   {"computer": {"type": "call", "id": "a", "state": "ended", "reason": "line_lost"}, "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "b", "state": "connected"}, "phases": ["connected b"], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "ending", "seconds": 60}, "phases": [], "send": [], "ends_soon": false}
+  ]},
+  {"name": "a call that is over never rings again", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": ["connected a"], "send": []},
+   {"do": "hang_up", "phases": ["ended a hung_up"], "send": ["hang_up a"]},
+   {"do": "clear", "phases": ["idle"], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link"}, "phases": [], "send": ["decline a"]}
+  ]},
+  {"name": "declined here, still ringing on the others, and this phone connects again", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link"}, "phases": ["ringing a"], "send": []},
+   {"do": "decline", "phases": ["ended a declined"], "send": ["decline a"]},
+   {"do": "line_lost", "phases": [], "send": []},
+   {"do": "line_up", "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link"}, "phases": [], "send": ["decline a"]}
+  ]},
+  {"name": "the line drops while it rings, comes back, and it rings again", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link"}, "phases": ["ringing a"], "send": []},
+   {"do": "line_lost", "phases": ["ended a line_lost"], "send": []},
+   {"do": "line_up", "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]}
+  ]},
+  {"name": "the line drops during a call", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": ["connected a"], "send": []},
+   {"do": "line_lost", "phases": ["ended a line_lost"], "send": []},
+   {"do": "line_up", "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "ended", "reason": "line_lost"}, "phases": [], "send": []}
+  ]},
+  {"name": "the line drops while an answer is on its way", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"do": "line_lost", "phases": ["ended a line_lost"], "send": []}
+  ]},
+  {"name": "the line drops with no call", "steps": [
+   {"do": "line_lost", "phases": [], "send": []},
+   {"do": "line_lost_for_good", "phases": [], "send": []}
+  ]},
+  {"name": "a computer that never stops ringing", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link"}, "phases": ["ringing a"], "send": []},
+   {"seconds": 59, "phases": [], "send": []},
+   {"seconds": 1, "phases": ["ended a no_answer"], "send": []}
+  ]},
+  {"name": "a computer that never connects an answer", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"seconds": 9, "phases": [], "send": []},
+   {"seconds": 1, "phases": ["ended a line_lost"], "send": ["hang_up a"]},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": [], "send": []}
+  ]},
+  {"name": "five seconds without sound is a quiet line, and one frame ends it", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": ["connected a"], "send": []},
+   {"seconds": 4, "phases": [], "send": [], "quiet": false},
+   {"seconds": 1, "phases": [], "send": [], "quiet": true},
+   {"do": "sound", "phases": [], "send": [], "quiet": false},
+   {"seconds": 4, "phases": [], "send": [], "quiet": false},
+   {"do": "sound", "phases": [], "send": [], "quiet": false},
+   {"seconds": 5, "phases": [], "send": [], "quiet": true},
+   {"do": "hang_up", "phases": ["ended a hung_up"], "send": ["hang_up a"], "quiet": false}
+  ]},
+  {"name": "a line that only rings is not quiet", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link"}, "phases": ["ringing a"], "send": []},
+   {"seconds": 10, "phases": [], "send": [], "quiet": false}
+  ]},
+  {"name": "a minute before the longest call is over", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": ["connected a"], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "ending", "seconds": 60}, "phases": [], "send": [], "ends_soon": true},
+   {"computer": {"type": "call", "id": "a", "state": "ended", "reason": "hung_up"}, "phases": ["ended a hung_up"], "send": [], "ends_soon": false}
+  ]},
+  {"name": "a call by link at night doesn't ring here and rings on elsewhere", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link"}, "may_ring": false, "phases": [], "send": ["decline a"]},
+   {"computer": {"type": "call", "id": "a", "state": "ended", "reason": "declined"}, "phases": [], "send": []}
+  ]},
+  {"name": "an end with a reason from a newer computer is still an end", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": ["connected a"], "send": []},
+   {"computer": {"type": "call", "id": "a", "state": "ended", "reason": "moon_phase"}, "phases": ["ended a line_lost"], "send": []}
+  ]},
+  {"name": "a push rings at once, and the computer's own ring changes nothing", "steps": [
+   {"announced": {"id": "p", "from": "0501234567"}, "phases": ["ringing p"], "send": []},
+   {"do": "line_up", "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "p", "state": "ringing", "source": "line"}, "phases": [], "send": []},
+   {"seconds": 3, "phases": [], "send": []},
+   {"do": "answer", "phases": ["connecting p"], "send": ["answer p"]},
+   {"computer": {"type": "call", "id": "p", "state": "connected"}, "phases": ["connected p"], "send": []}
+  ]},
+  {"name": "answered before the line is up: kept, and sent when the computer says it rings", "steps": [
+   {"announced": {"id": "p"}, "phases": ["ringing p"], "send": []},
+   {"do": "answer", "phases": ["connecting p"], "send": []},
+   {"do": "line_lost", "phases": [], "send": []},
+   {"seconds": 4, "phases": [], "send": []},
+   {"do": "line_up", "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "p", "state": "ringing", "source": "line"}, "phases": [], "send": ["answer p"]},
+   {"computer": {"type": "call", "id": "p", "state": "ringing", "source": "line"}, "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "p", "state": "connected"}, "phases": ["connected p"], "send": []}
+  ]},
+  {"name": "answered, and no line within ten seconds", "steps": [
+   {"announced": {"id": "p"}, "phases": ["ringing p"], "send": []},
+   {"do": "answer", "phases": ["connecting p"], "send": []},
+   {"seconds": 9, "phases": [], "send": []},
+   {"do": "line_lost", "phases": [], "send": []},
+   {"seconds": 1, "phases": ["ended p line_lost"], "send": ["hang_up p"]},
+   {"do": "line_up", "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "p", "state": "ringing", "source": "line"}, "phases": [], "send": ["decline p"]}
+  ]},
+  {"name": "the caller gave up before the line was up", "steps": [
+   {"announced": {"id": "p"}, "phases": ["ringing p"], "send": []},
+   {"seconds": 2, "phases": [], "send": []},
+   {"do": "line_up", "phases": [], "send": []},
+   {"seconds": 2, "phases": [], "send": []},
+   {"seconds": 1, "phases": ["ended p caller_left"], "send": []}
+  ]},
+  {"name": "the caller gave up before the line was up, and it was already answered", "steps": [
+   {"announced": {"id": "p"}, "phases": ["ringing p"], "send": []},
+   {"do": "answer", "phases": ["connecting p"], "send": []},
+   {"do": "line_up", "phases": [], "send": []},
+   {"seconds": 2, "phases": [], "send": []},
+   {"seconds": 1, "phases": ["ended p caller_left"], "send": []},
+   {"computer": {"type": "call", "id": "p", "state": "connected"}, "phases": [], "send": []}
+  ]},
+  {"name": "declined before the line is up: the computer hears of it when it asks", "steps": [
+   {"announced": {"id": "p"}, "phases": ["ringing p"], "send": []},
+   {"do": "decline", "phases": ["ended p declined"], "send": ["decline p"]},
+   {"do": "line_up", "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "p", "state": "ringing", "source": "line"}, "phases": [], "send": ["decline p"]}
+  ]},
+  {"name": "hung up while the answer waits for the line", "steps": [
+   {"announced": {"id": "p"}, "phases": ["ringing p"], "send": []},
+   {"do": "answer", "phases": ["connecting p"], "send": []},
+   {"do": "hang_up", "phases": ["ended p hung_up"], "send": ["hang_up p"]},
+   {"do": "line_up", "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "p", "state": "ringing", "source": "line"}, "phases": [], "send": ["decline p"]}
+  ]},
+  {"name": "the line comes up and drops again before the computer said anything", "steps": [
+   {"announced": {"id": "p"}, "phases": ["ringing p"], "send": []},
+   {"do": "line_up", "phases": [], "send": []},
+   {"seconds": 2, "phases": [], "send": []},
+   {"do": "line_lost", "phases": [], "send": []},
+   {"seconds": 5, "phases": [], "send": []},
+   {"do": "line_up", "phases": [], "send": []},
+   {"seconds": 2, "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "p", "state": "ringing", "source": "line"}, "phases": [], "send": []},
+   {"seconds": 5, "phases": [], "send": []}
+  ]},
+  {"name": "a push for a phone the computer won't talk to", "steps": [
+   {"announced": {"id": "p"}, "phases": ["ringing p"], "send": []},
+   {"do": "line_lost_for_good", "phases": ["ended p line_lost"], "send": []}
+  ]},
+  {"name": "a push after the call already rang and ended here", "steps": [
+   {"computer": {"type": "call", "id": "p", "state": "ringing", "source": "line"}, "phases": ["ringing p"], "send": []},
+   {"do": "decline", "phases": ["ended p declined"], "send": ["decline p"]},
+   {"do": "clear", "phases": ["idle"], "send": []},
+   {"announced": {"id": "p"}, "phases": ["ended p declined"], "send": []}
+  ]},
+  {"name": "a push for the call that is ringing, answered or shown as ended", "steps": [
+   {"computer": {"type": "call", "id": "p", "state": "ringing", "source": "line"}, "phases": ["ringing p"], "send": []},
+   {"announced": {"id": "p"}, "phases": [], "send": []},
+   {"do": "answer", "phases": ["connecting p"], "send": ["answer p"]},
+   {"announced": {"id": "p"}, "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "p", "state": "connected"}, "phases": ["connected p"], "send": []},
+   {"announced": {"id": "p"}, "phases": [], "send": []},
+   {"do": "hang_up", "phases": ["ended p hung_up"], "send": ["hang_up p"]},
+   {"announced": {"id": "p"}, "phases": [], "send": []}
+  ]},
+  {"name": "a push during another call can't ring", "steps": [
+   {"computer": {"type": "call", "id": "a", "state": "ringing", "source": "link", "name": "Dana"}, "phases": ["ringing a"], "send": []},
+   {"do": "answer", "phases": ["connecting a"], "send": ["answer a"]},
+   {"computer": {"type": "call", "id": "a", "state": "connected"}, "phases": ["connected a"], "send": []},
+   {"announced": {"id": "p"}, "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "p", "state": "ringing", "source": "line"}, "phases": [], "send": ["decline p"]}
+  ]},
+  {"name": "a push for a call that is gone, and the next call rings on the line", "steps": [
+   {"announced": {"id": "p"}, "phases": ["ringing p"], "send": []},
+   {"do": "answer", "phases": ["connecting p"], "send": []},
+   {"do": "line_up", "phases": [], "send": []},
+   {"computer": {"type": "call", "id": "q", "state": "ringing", "source": "line"}, "phases": ["ended p caller_left", "ringing q"], "send": []}
+  ]},
+  {"name": "a push that never gets a line stops ringing", "steps": [
+   {"announced": {"id": "p"}, "phases": ["ringing p"], "send": []},
+   {"seconds": 59, "phases": [], "send": []},
+   {"seconds": 1, "phases": ["ended p no_answer"], "send": []}
+  ]}
+ ]
+}

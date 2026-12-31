@@ -153,7 +153,12 @@ private class WebSocketConnection(
 ) : HomeServerSocket {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connection = CompletableDeferred<Streams>()
-    private val incoming = Channel<String>(Channel.UNLIMITED)
+    private val incoming = Channel<SocketFrame>(Channel.UNLIMITED)
+
+    // Binary frames are kept only for a reader that asks for them: nobody
+    // else would ever take them off the queue.
+    @Volatile
+    private var takesData = false
     private val waiting = java.util.concurrent.atomic.AtomicInteger()
     private val taken = java.util.concurrent.atomic.AtomicBoolean()
     private val random = SecureRandom()
@@ -187,9 +192,10 @@ private class WebSocketConnection(
         }
     }
 
-    private fun enqueue(frame: String) {
+    private fun enqueue(payload: ByteArray, isText: Boolean) {
+        if (!isText && !takesData) return
         waiting.incrementAndGet()
-        incoming.trySend(frame)
+        incoming.trySend(if (isText) SocketFrame.Text(payload.toString(Charsets.UTF_8)) else SocketFrame.Data(payload))
     }
 
     override suspend fun send(text: String) = write(OPCODE_TEXT, text.toByteArray(Charsets.UTF_8))
@@ -204,6 +210,15 @@ private class WebSocketConnection(
     }
 
     override suspend fun receive(): String {
+        while (true) (next() as? SocketFrame.Text)?.let { return it.text }
+    }
+
+    override suspend fun receiveFrame(): SocketFrame {
+        takesData = true
+        return next()
+    }
+
+    private suspend fun next(): SocketFrame {
         if (taken.getAndSet(false)) waiting.decrementAndGet()
         return incoming.receive().also { taken.set(true) }
     }
@@ -344,14 +359,14 @@ private class WebSocketConnection(
                     open.write(payload)
                     if (open.size() > WebSocketConnector.MAXIMUM_MESSAGE_BYTES) throw IOException("a message larger than 1 MB")
                     if (isFinal) {
-                        if (messageIsText) enqueue(open.toByteArray().toString(Charsets.UTF_8))
+                        enqueue(open.toByteArray(), messageIsText)
                         message = null
                     }
                 }
                 OPCODE_TEXT, OPCODE_BINARY -> {
                     if (message != null) throw IOException("a new message inside another")
                     if (isFinal) {
-                        if (opcode == OPCODE_TEXT) enqueue(payload.toString(Charsets.UTF_8))
+                        enqueue(payload, opcode == OPCODE_TEXT)
                     } else {
                         message = ByteArrayOutputStream().also { it.write(payload) }
                         messageIsText = opcode == OPCODE_TEXT

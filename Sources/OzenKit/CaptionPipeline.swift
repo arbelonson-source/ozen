@@ -1341,7 +1341,8 @@ public final class CaptionPipeline {
         forgetHeardVoices()
         let engineAudio = prepared ?? fan.outputs[0]
         let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
-        let embedderAudio = watchingForSilence(fan.outputs[1], run: run)
+        // A caller who says nothing is not a microphone that went silent.
+        let embedderAudio = fan.hearsRoomApart ? fan.outputs[1] : watchingForSilence(fan.outputs[1], run: run)
         let soundObservations = soundDetector.map { $0.readings(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
 
         if !awaitsConnection { publishListening() }
@@ -1457,14 +1458,19 @@ public final class CaptionPipeline {
     }
 
     private func audioFanOut(_ source: AsyncStream<[Float]>, run: UUID) -> AudioFanOut {
-        AudioFanOut(source: source, count: soundDetector == nil ? 2 : 3) { [weak self] in
+        // In a call `source` is the caller. The sound detector stays on the
+        // room, and so does the check that the microphone still delivers.
+        let room = soundDetector == nil ? nil : audio.roomSound
+        return AudioFanOut(source: source, count: soundDetector == nil ? 2 : 3, room: room) { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.runID == run else { return }
                 self.stats.glitchedAudioChunks += 1
             }
-        } onChunk: { [counter = chunksArrivedCounter, recentAudio, writer = recentAudio.newWriter()] chunk in
-            counter.increment()
+        } onChunk: { [counter = chunksArrivedCounter, recentAudio, writer = recentAudio.newWriter(), inCall = room != nil] chunk in
+            if !inCall { counter.increment() }
             recentAudio.append(chunk, writer: writer)
+        } onRoomChunk: { [counter = chunksArrivedCounter] in
+            counter.increment()
         }
     }
 
@@ -1497,6 +1503,7 @@ public final class CaptionPipeline {
     }
 
     public func stop() {
+        onCallEvent?(.captionsEnded)
         approvedCellularVariant = nil
         stopCount += 1
         soundsOnlyRequestPending = false
@@ -1577,11 +1584,54 @@ public final class CaptionPipeline {
     /// take the speaker.
     public func pause(releasingAudio: Bool = false) {
         guard phase.isListening else { return }
+        if releasingAudio { onCallEvent?(.captionsEnded) }
         pauseCount += 1
         listeningSince = nil
         tearDownSession()
         phase = .paused
         if releasingAudio { releaseAudioSession() }
+    }
+
+    // MARK: - Calls
+
+    /// What a call has to know of the captions; see `CallCaptions`.
+    enum CallEvent: Equatable {
+        /// The person stopped or paused them, or chose sounds only.
+        case captionsEnded
+        /// A real phone call took the microphone, or gave it back.
+        case phoneCall(Bool)
+    }
+
+    @ObservationIgnored var onCallEvent: (@MainActor (CallEvent) -> Void)?
+    var isInPhoneCall: Bool { systemInterrupted }
+    /// How long the end of a call waits for its last words.
+    static let lastWordsSeconds = 4.0
+
+    /// Pauses in whatever state captions are, because they are about to hear
+    /// someone else: a call began, or ended. The line being written is
+    /// finished, and nothing heard so far is kept to be captioned again
+    /// later: a word from the room must not turn up in the call, nor the
+    /// caller's in the room.
+    func pauseForCall(releasingAudio: Bool = false) {
+        pauseCount += 1
+        listeningSince = nil
+        cancelScheduledRetry()
+        tearDownSession()
+        recentAudio.clear()
+        discardReplay()
+        phase = .paused
+        if releasingAudio { releaseAudioSession() }
+    }
+
+    /// The caller is gone, and their last sentence may still be on its way
+    /// through the recognizer.
+    func waitForLastWords() async {
+        let run = runID
+        for _ in 0..<Int(Self.lastWordsSeconds * 20) {
+            guard runID == run, phase.isListening, !systemInterrupted,
+                  !canSwitchBack(answeredChecks: switchBackAfterAnsweredChecks) else { return }
+            await switchBackSleep(0.05)
+        }
     }
 
     /// `settings` defaults to the snapshot from the last `start(settings:)`,
@@ -2675,14 +2725,14 @@ public final class CaptionPipeline {
     /// session to capture from: set one up first, instead of recording
     /// nothing and blaming a quiet room.
     private func enrollmentCapture() async -> AsyncStream<[Float]>? {
-        if let stream = try? audio.startCapture() { return stream }
+        if let stream = try? audio.startRoomCapture() { return stream }
         guard await audio.requestPermission() == .granted else { return nil }
         let preferredInput = activeSettings?.preferredInputUID ?? audio.selectedInputUID
         // Enrollment is setting up its own session. Input selection can
         // throw after activation, so request the hand-back before setup.
         releaseAfterRecording = true
         guard (try? await audio.prepareSession(preferredInputUID: preferredInput)) != nil else { return nil }
-        return try? audio.startCapture()
+        return try? audio.startRoomCapture()
     }
 
     /// Tags an inferred cluster with a real name after the fact, returning
@@ -2765,14 +2815,18 @@ public final class CaptionPipeline {
     }
 
     public func displayName(for segment: TranscriptSegment) -> String {
-        clusterer.displayName(forClusterID: segment.speakerClusterID)
+        callerLines[segment.id] ?? clusterer.displayName(forClusterID: segment.speakerClusterID)
     }
+
+    /// Lines of a call and the name its caller typed, which is all that is
+    /// known of them: the voices saved on this phone don't name a caller.
+    var callerLines: [UUID: String] = [:]
 
     /// `displayName(for:)` as the voices are named now, for a save made on
     /// another thread (see `EmbeddingClusterer.displayNames()`).
     public func speakerNames() -> @Sendable (TranscriptSegment) -> String {
         let names = clusterer.displayNames()
-        return { names($0.speakerClusterID) }
+        return { [callerLines] in callerLines[$0.id] ?? names($0.speakerClusterID) }
     }
 
     /// A conversation ended: the next one's unnamed voices are numbered
@@ -5757,7 +5811,9 @@ public final class CaptionPipeline {
             if active { audioWatchdog.reset() }
             logEvent(.phoneCall(began: active))
         }
+        let changed = active != systemInterrupted
         systemInterrupted = active
+        defer { if changed { onCallEvent?(.phoneCall(active)) } }
         if active {
             if unplugTicket != nil { unplugTicket = UUID() }
             if voiceGate.isEnabled {
@@ -5887,7 +5943,7 @@ public final class CaptionPipeline {
             soundsOnlyAttempts = 0
             soundsOnlySince = nil
         }
-        guard let source = try? audio.startCapture() else { return retrySoundsOnly() }
+        guard let source = try? audio.startRoomCapture() else { return retrySoundsOnly() }
         soundsOnlyStoppedByItself = false
         beginSoundsOnly(from: source)
     }
@@ -6035,7 +6091,7 @@ public final class CaptionPipeline {
         let run = runID
         soundsOnlyOpening.append(run)
         defer { if let at = soundsOnlyOpening.firstIndex(of: run) { soundsOnlyOpening.remove(at: at) } }
-        var source = try? audio.startCapture()
+        var source = try? audio.startRoomCapture()
         if source == nil {
             let permission = await audio.requestPermission()
             guard runID == run, soundPolicy.preferences.isEnabled, !systemInterrupted, !isRecordingVoice else { return }
@@ -6056,7 +6112,7 @@ public final class CaptionPipeline {
                 if runID == run, !soundsOnlyStoppedByItself { releaseAudioSession() }
                 return
             }
-            source = try? audio.startCapture()
+            source = try? audio.startRoomCapture()
             if source == nil {
                 soundsOnlyFailedToStart(run: run, retrying: retrying)
                 if runID == run, !soundsOnlyChosen { releaseSessionOfStoppedStart() }

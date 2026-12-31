@@ -217,6 +217,27 @@ class WebSocketConnectorTest {
     }
 
     @Test
+    fun `a reader that takes both kinds gets text and binary in order, whole or in pieces`() = runBlocking<Unit> {
+        ScriptedWebSocketServer {
+            sendText("ready")
+            readFrame()
+            send(2, byteArrayOf(1, 2))
+            sendText("between")
+            send(2, byteArrayOf(3), isFinal = false)
+            send(0, byteArrayOf(4, 5))
+        }.use { server ->
+            val socket = WebSocketConnector().open(server.url())
+            suspend fun next() = withTimeout(5_000) { socket.receiveFrame() }
+            assertEquals(SocketFrame.Text("ready"), next())
+            socket.send("go on")
+            assertContentEquals(byteArrayOf(1, 2), assertIs<SocketFrame.Data>(next()).data)
+            assertEquals(SocketFrame.Text("between"), next())
+            assertContentEquals(byteArrayOf(3, 4, 5), assertIs<SocketFrame.Data>(next()).data)
+            socket.close()
+        }
+    }
+
+    @Test
     fun `a ping returns once the server answers it`() = runBlocking<Unit> {
         ScriptedWebSocketServer {
             val ping = readFrame()

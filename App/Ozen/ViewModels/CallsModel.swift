@@ -37,8 +37,6 @@ public final class CallsModel {
         var withdrawNotification: @MainActor (String) -> Void = { _ in }
         /// Nobody has spoken for a while, since the given time.
         var isSilent: @MainActor (TimeInterval) -> Bool = { _ in false }
-        var answered: @MainActor () -> Void = {}
-        var over: @MainActor () -> Void = {}
         var now: @MainActor () -> TimeInterval = { Date().timeIntervalSince1970 }
         var sleep: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
         var note: @MainActor (String) -> Void = { _ in }
@@ -235,18 +233,15 @@ public final class CallsModel {
             stopRinging()
             around.withdrawNotification(CallPresentation.noticeIdentifier(call.id))
             usesSimpleScreen = around.settings().usesSimpleScreen
-            around.answered()
         case .connected(let call, _):
             clearLast()
             stopRinging()
             if previous.call?.id != call.id { usesSimpleScreen = around.settings().usesSimpleScreen }
-            around.answered()
             watchForSilence()
             around.note("call began")
         case .ended(let call, let reason):
             stopRinging()
             end(call, reason)
-            around.over()
         }
     }
 

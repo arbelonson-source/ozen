@@ -1,0 +1,568 @@
+package com.arbelonson.ozen.core
+
+import java.util.UUID
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+
+/** Hears a smoke alarm the way the phone does, by its beat. */
+private class BeatDetector : SoundEventDetecting {
+    val samplesSeen = mutableListOf<Float>()
+
+    override fun observations(audio: Flow<FloatArray>): Flow<SoundObservation> {
+        val beat = SmokeAlarmPattern()
+        return audio.transform { chunk ->
+            chunk.forEach(samplesSeen::add)
+            if (beat.add(chunk)) emit(SoundObservation("smoke_detector", 0.9, 1_000.0))
+        }
+    }
+}
+
+/** The captions, the microphone and a call line, put together as the app does, with no screen. */
+private class World(
+    private val test: TestScope,
+    private val engines: Map<TranscriptionEngineKind, FakeEngine> = mapOf(TranscriptionEngineKind.WhisperKit to FakeEngine()),
+    audioWatchdog: AudioStallWatchdog = AudioStallWatchdog.disabled,
+    val line: FakeCallLine = FakeCallLine(),
+) {
+    val microphone = FakeAudioCapturer().apply { requiresPreparedSession = true }
+    val audio = CallAudioSwitch(microphone)
+    val engine = engines.getValue(TranscriptionEngineKind.WhisperKit)
+    val detector = BeatDetector()
+    val pipeline = test.captionPipeline(
+        audio = audio,
+        engineFactory = { engines[it.engine] ?: FakeEngine(it.engine) },
+        soundDetector = detector,
+        recovery = AutoRecoveryPolicy.disabled(),
+        audioWatchdog = audioWatchdog,
+    )
+    val settings = AppSettings.default.apply { calls = CallSettings(takesCalls = true) }
+    val conversations = mutableListOf<String>()
+    val calls = CallCaptions(test.backgroundScope, line, audio, pipeline, { settings }) { call ->
+        val lines = pipeline.segments.filter { it.isCommitted }.joinToString("/") { it.text }
+        conversations += "${call?.name ?: "-"} after $lines"
+    }
+
+    val hears: List<Float> get() = engine.samplesSeen.toList()
+
+    fun call(name: String = "Dana", source: CallSource = CallSource.Link) {
+        line.ring(name, source = source)
+        line.answer()
+        assertTrue(line.phase.value.isConnected)
+    }
+
+    fun pass(seconds: Double) {
+        test.advanceTimeBy((seconds * 1_000).toLong())
+        test.runCurrent()
+    }
+
+    fun room(value: Float) {
+        microphone.push(FloatArray(1_600) { value })
+        test.runCurrent()
+    }
+
+    fun caller(value: Float) {
+        line.sound!!.hear(FloatArray(1_600) { value })
+        test.runCurrent()
+    }
+
+    fun say(id: UUID, text: String, final: Boolean = true, by: FakeEngine = engine) {
+        by.emit(TranscriptToken(utteranceID = id, text = text, isFinal = final, timestamp = test.virtualNow()))
+        test.runCurrent()
+    }
+
+    suspend fun soon(what: String, holds: () -> Boolean) = assertTrue(eventually(holds), "never came: $what")
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class CallCaptionsTest {
+    private val alarm: List<FloatArray> = run {
+        val beep = FloatArray(8_000) { (0.3 * sin(2 * PI * 3_100 * it / 16_000)).toFloat() }
+        val gap = FloatArray(8_000)
+        val cycle = beep + gap + beep + gap + beep + FloatArray(24_000)
+        (cycle + cycle + cycle + cycle).toList().chunked(1_600).map { it.toFloatArray() }
+    }
+
+    private fun quiet() = FloatArray(1_600) { 0.001f }
+
+    private suspend fun listening(world: World, streams: Int) =
+        world.soon("captions, stream $streams") { world.engine.streamsStarted == streams && world.pipeline.phase == PipelinePhase.Listening }
+
+    // region Who hears what
+
+    @Test
+    fun `an alarm in the room alerts during a call and one in the caller's sound does not`() = runTest {
+        val world = World(this)
+        world.pipeline.start(world.settings)
+        world.call()
+        listening(world, 2)
+        for (theirs in alarm) {
+            world.line.sound!!.hear(theirs)
+            world.microphone.push(quiet())
+            runCurrent()
+        }
+        world.soon("the caller's alarm in the captions") { world.hears.count { abs(it) > 0.2f } > 10_000 }
+        world.soon("the quiet room at the detector") { world.detector.samplesSeen.size >= alarm.size * 1_600 }
+        assertTrue(world.pipeline.soundAlerts.isEmpty())
+        assertTrue(world.detector.samplesSeen.all { abs(it) < 0.01f })
+        for (chunk in alarm) {
+            world.microphone.push(chunk)
+            runCurrent()
+        }
+        world.soon("the room's alarm") { world.pipeline.soundAlerts.isNotEmpty() }
+    }
+
+    @Test
+    fun `captions and voices take the call and the room goes to the caller`() = runTest {
+        val world = World(this)
+        world.pipeline.start(world.settings)
+        world.room(0.125f)
+        world.soon("the room before the call") { 0.125f in world.hears }
+        world.call()
+        listening(world, 2)
+        val voices = world.pipeline.stats.audioChunksReceived
+        world.caller(0.5f)
+        world.room(0.75f)
+        world.soon("the caller in the captions") { 0.5f in world.hears }
+        world.soon("the caller's voice") { world.pipeline.stats.audioChunksReceived > voices }
+        world.soon("the room at the caller's") { 0.75f in world.line.toCaller }
+        assertFalse(0.75f in world.hears)
+        assertFalse(0.125f in world.line.toCaller || 0.5f in world.line.toCaller)
+        assertTrue(world.calls.microphoneIsOn.value)
+        world.line.setMuted(true)
+        runCurrent()
+        assertFalse(world.calls.microphoneIsOn.value)
+    }
+
+    @Test
+    fun `a caller who says nothing leaves the captions running, and a dead microphone is still noticed`() = runTest {
+        val world = World(this, audioWatchdog = AudioStallWatchdog())
+        world.call()
+        listening(world, 1)
+        world.caller(0.5f)
+        repeat(1_200) {
+            world.microphone.push(quiet())
+            world.pass(0.1)
+        }
+        assertEquals(PipelinePhase.Listening, world.pipeline.phase)
+        assertTrue(world.hears.takeLast(16_000).all { it == 0f })
+        repeat(600) {
+            world.line.sound?.hear(FloatArray(1_600) { 0.5f })
+            world.pass(0.1)
+        }
+        assertEquals(PipelineFailure.Kind.AudioSessionFailed, world.pipeline.phase.failure?.kind)
+        assertTrue(world.line.phase.value.isConnected)
+    }
+
+    @Test
+    fun `what another app plays is never sent to the caller`() = runTest {
+        val microphone = FakeAudioCapturer()
+        val audio = CallAudioSwitch(microphone)
+        val sent = mutableListOf<Float>()
+        val sound = CallSound { chunk -> chunk.forEach(sent::add) }
+        sound.sendsRoom = true
+        audio.enter(sound, backgroundScope)
+        runCurrent()
+        microphone.push(floatArrayOf(0.5f))
+        runCurrent()
+        microphone.capturingPlayback = true
+        microphone.push(floatArrayOf(0.25f))
+        runCurrent()
+        assertEquals(listOf(0.5f), sent)
+    }
+
+    // endregion
+
+    // region What captions were before
+
+    @Test
+    fun `running captions return to the microphone after the call`() = runTest {
+        val world = World(this)
+        world.pipeline.start(world.settings)
+        world.say(UUID.randomUUID(), "from the room")
+        world.call()
+        listening(world, 2)
+        world.say(UUID.randomUUID(), "from Dana")
+        world.soon("the caller's line") { world.pipeline.segments.size == 2 }
+        world.line.end(CallEndReason.CallerLeft)
+        listening(world, 3)
+        world.room(0.625f)
+        world.soon("the room in the captions") { 0.625f in world.hears }
+        assertEquals(listOf("Dana after from the room", "- after from the room/from Dana"), world.conversations)
+        assertFalse(world.audio.isInCall || 0.625f in world.line.toCaller)
+    }
+
+    @Test
+    fun `captions that were off or paused start for the call and are so again`() = runTest {
+        for (paused in listOf(false, true)) {
+            val world = World(this)
+            if (paused) {
+                world.pipeline.start(world.settings)
+                world.pipeline.pause()
+            }
+            val before = world.pipeline.phase
+            assertEquals(if (paused) PipelinePhase.Paused else PipelinePhase.Idle, before)
+            world.call()
+            world.soon("captions for the call") { world.pipeline.phase == PipelinePhase.Listening }
+            world.caller(0.5f)
+            world.soon("the caller in the captions") { 0.5f in world.hears }
+            world.line.hangUp()
+            world.soon("as before") { world.conversations.size == 2 && world.pipeline.phase == before }
+            assertFalse(world.microphone.isCapturing || world.audio.isCapturing.value)
+        }
+    }
+
+    @Test
+    fun `a night of sounds only is one again after the call`() = runTest {
+        val world = World(this)
+        world.pipeline.listenForSoundsOnly(world.settings)
+        assertTrue(world.pipeline.soundsOnlyChosen)
+        world.line.ring("Dana")
+        assertEquals(CallPhase.Idle, world.line.phase.value)
+        world.call("", CallSource.Line)
+        world.soon("captions for the call") { world.pipeline.phase == PipelinePhase.Listening && !world.pipeline.soundsOnlyChosen }
+        world.line.end(CallEndReason.CallerLeft)
+        world.soon("sounds only again") { world.pipeline.soundsOnlyChosen && world.pipeline.isListeningForSoundsOnly }
+        assertEquals(PipelinePhase.Idle, world.pipeline.phase)
+        for (chunk in alarm) {
+            world.microphone.push(chunk)
+            runCurrent()
+        }
+        world.soon("the alarm") { world.pipeline.soundAlerts.isNotEmpty() }
+    }
+
+    @Test
+    fun `a person who pauses or stops ends the call and it stays so`() = runTest {
+        for (stops in listOf(false, true)) {
+            val world = World(this)
+            world.pipeline.start(world.settings)
+            world.call()
+            listening(world, 2)
+            if (stops) world.pipeline.stop() else world.pipeline.pause()
+            assertIs<CallPhase.Ended>(world.line.phase.value)
+            world.soon("the conversation is closed") { world.conversations.size == 2 }
+            world.pass(10.0)
+            assertEquals(if (stops) PipelinePhase.Idle else PipelinePhase.Paused, world.pipeline.phase)
+            assertEquals(2, world.engine.streamsStarted)
+            assertFalse(world.microphone.isCapturing)
+        }
+    }
+
+    @Test
+    fun `a pause while the phone says a phrase does not end the call`() = runTest {
+        val world = World(this)
+        world.call()
+        listening(world, 1)
+        world.pipeline.pause(forSpeech = true)
+        world.caller(0.5f)
+        world.room(0.75f)
+        assertTrue(world.line.phase.value.isConnected)
+        world.soon("the room at the caller's") { 0.75f in world.line.toCaller }
+        world.pipeline.resume(world.settings)
+        world.soon("what was said meanwhile") { 0.5f in world.hears }
+    }
+
+    // endregion
+
+    // region When captions can't, or not yet
+
+    @Test
+    fun `captions that can't start leave the call going and say why`() = runTest {
+        val why = EngineUnavailability(EngineUnavailability.Kind.ModelLoadFailed, "no model")
+        val world = World(this, mapOf(TranscriptionEngineKind.WhisperKit to FakeEngine(availability = EngineAvailability.Unavailable(why))))
+        world.call()
+        world.soon("the reason") { world.pipeline.phase.failure?.engineUnavailability?.detail == "no model" }
+        assertTrue(world.line.phase.value.isConnected)
+        world.soon("the microphone, for the caller alone") { world.calls.microphoneIsOn.value }
+        world.room(0.75f)
+        world.soon("the person at the caller's") { 0.75f in world.line.toCaller }
+        world.line.end(CallEndReason.CallerLeft)
+        world.soon("off again") { world.pipeline.phase == PipelinePhase.Idle && !world.microphone.isCapturing }
+    }
+
+    @Test
+    fun `what is said while the model loads reaches both sides`() = runTest {
+        val gate = PrepareGate()
+        val world = World(this, mapOf(TranscriptionEngineKind.WhisperKit to FakeEngine().apply { prepareGate = gate }))
+        world.call()
+        world.caller(0.5f)
+        world.soon("loading") { world.pipeline.phase is PipelinePhase.PreparingEngine }
+        world.room(0.75f)
+        world.soon("the person at the caller's") { 0.75f in world.line.toCaller }
+        assertTrue(world.hears.isEmpty())
+        gate.open()
+        listening(world, 1)
+        world.room(0.75f)
+        world.soon("the first words in the captions") { world.hears.firstOrNull() == 0.5f }
+    }
+
+    @Test
+    fun `a call that ends while the model loads leaves captions off`() = runTest {
+        val gate = PrepareGate()
+        val world = World(this, mapOf(TranscriptionEngineKind.WhisperKit to FakeEngine().apply { prepareGate = gate }))
+        world.call()
+        world.soon("loading") { world.pipeline.phase is PipelinePhase.PreparingEngine }
+        world.line.hangUp()
+        world.soon("off") { world.pipeline.phase == PipelinePhase.Idle && world.conversations.size == 2 }
+        gate.open()
+        world.pass(5.0)
+        assertEquals(PipelinePhase.Idle, world.pipeline.phase)
+        assertFalse(world.microphone.isCapturing)
+        assertEquals(0, world.engine.streamsStarted)
+    }
+
+    @Test
+    fun `alerts keep to the room while captions wait for their engine in a call`() = runTest {
+        val home = FakeEngine(TranscriptionEngineKind.HomeServer).apply {
+            availability = EngineAvailability.Unavailable(EngineUnavailability.homeServerRejected("wrong code"))
+        }
+        val world = World(this, mapOf(TranscriptionEngineKind.WhisperKit to FakeEngine(), TranscriptionEngineKind.HomeServer to home))
+        world.settings.engine = TranscriptionEngineKind.HomeServer
+        world.call()
+        world.pass(2.0)
+        for (chunk in alarm) {
+            world.line.sound!!.hear(chunk)
+            world.microphone.push(quiet())
+            runCurrent()
+        }
+        assertTrue(world.line.toCaller.isNotEmpty())
+        assertTrue(world.pipeline.soundAlerts.isEmpty())
+        assertTrue(world.detector.samplesSeen.isNotEmpty() && world.detector.samplesSeen.all { abs(it) < 0.01f })
+    }
+
+    // endregion
+
+    // region Other calls and lost computers
+
+    @Test
+    fun `a real phone call ends the call and captions come back after it`() = runTest {
+        val world = World(this)
+        world.pipeline.start(world.settings)
+        world.call()
+        listening(world, 2)
+        world.pipeline.systemInterruptionChanged(active = true)
+        assertEquals(CallEndReason.HungUp, assertIs<CallPhase.Ended>(world.line.phase.value).reason)
+        world.soon("the conversation is closed") { world.conversations.size == 2 }
+        world.pass(30.0)
+        assertEquals(2, world.engine.streamsStarted)
+        world.pipeline.systemInterruptionChanged(active = false)
+        listening(world, 3)
+        world.room(0.625f)
+        world.soon("the room in the captions") { 0.625f in world.hears }
+    }
+
+    @Test
+    fun `captions go on when the home computer vanishes in a call`() = runTest {
+        val home = FakeEngine(TranscriptionEngineKind.HomeServer)
+        val phone = FakeEngine()
+        val world = World(this, mapOf(TranscriptionEngineKind.WhisperKit to phone, TranscriptionEngineKind.HomeServer to home))
+        world.settings.engine = TranscriptionEngineKind.HomeServer
+        world.pipeline.start(world.settings)
+        world.call()
+        world.soon("the computer on the call") { home.streamsStarted == 2 && world.pipeline.phase == PipelinePhase.Listening }
+        home.availability = EngineAvailability.Unavailable(EngineUnavailability.homeServerUnreachable("gone"))
+        home.endStream(EngineUnavailability.homeServerUnreachable("gone"))
+        listening(world, 1)
+        world.line.end(CallEndReason.LineLost)
+        listening(world, 2)
+        world.room(0.625f)
+        world.soon("the room in the captions") { 0.625f in phone.samplesSeen.toList() }
+        assertTrue(world.pipeline.isCoveringForCloud)
+    }
+
+    @Test
+    fun `a second call right after the first keeps what captions were before both`() = runTest {
+        val world = World(this)
+        world.call("Dana")
+        listening(world, 1)
+        world.say(UUID.randomUUID(), "bye", final = false)
+        world.line.end(CallEndReason.CallerLeft)
+        world.pass(0.2)
+        world.call("Noa")
+        listening(world, 2)
+        world.line.end(CallEndReason.CallerLeft)
+        world.soon("off, as before both") { world.pipeline.phase == PipelinePhase.Idle }
+        assertEquals(listOf("Dana after ", "Noa after bye…", "- after bye…"), world.conversations)
+    }
+
+    @Test
+    fun `the caller's last words are waited for`() = runTest {
+        val world = World(this)
+        world.pipeline.start(world.settings)
+        world.call()
+        listening(world, 2)
+        val id = UUID.randomUUID()
+        world.say(id, "see you", final = false)
+        world.line.end(CallEndReason.CallerLeft)
+        world.pass(1.0)
+        world.say(id, "see you tomorrow")
+        listening(world, 3)
+        assertEquals("- after see you tomorrow", world.conversations.last())
+    }
+
+    // endregion
+
+    // region What the caller is shown
+
+    @Test
+    fun `the caller sees only what captions made of this call`() = runTest {
+        val world = World(this)
+        world.pipeline.start(world.settings)
+        world.say(UUID.randomUUID(), "a secret from the room")
+        world.call()
+        listening(world, 2)
+        world.say(UUID.randomUUID(), "hello savta")
+        val id = UUID.randomUUID()
+        world.say(id, "how are", final = false)
+        world.pass(1.0)
+        assertEquals("hello savta how are", world.line.heardTexts.last())
+        world.settings.calls = world.settings.calls.copy(showsCallerWhatWasHeard = false)
+        world.say(id, "how are you")
+        world.pass(1.0)
+        world.line.end(CallEndReason.CallerLeft)
+        listening(world, 3)
+        world.say(UUID.randomUUID(), "after the call")
+        world.pass(1.0)
+        assertTrue(world.line.heardTexts.none { "secret" in it || "you" in it || "after" in it })
+    }
+
+    @Test
+    fun `a hidden person is never shown to the caller`() = runTest {
+        val world = World(this)
+        world.settings.speakerProfiles = listOf(SpeakerProfile(name = "Reader", embedding = floatArrayOf(1f, 0f, 0f), hidden = true))
+        world.call()
+        listening(world, 1)
+        val id = UUID.randomUUID()
+        world.say(id, "words of the reader", final = false)
+        repeat(2) { world.line.sound!!.hear(FloatArray(24_000) { 0.5f }) }
+        world.pass(1.0)
+        world.say(id, "words of the reader")
+        world.pass(5.0)
+        assertTrue(world.pipeline.segments.isEmpty())
+        assertTrue(world.line.heardTexts.isEmpty())
+    }
+
+    @Test
+    fun `an ordinary call is shown nothing, and a link's caller names its lines`() = runTest {
+        val world = World(this)
+        world.call("", CallSource.Line)
+        listening(world, 1)
+        world.say(UUID.randomUUID(), "hello")
+        world.pass(1.0)
+        assertTrue(world.line.heardTexts.isEmpty() && world.pipeline.callerLines.isEmpty())
+        world.line.end(CallEndReason.CallerLeft)
+        world.soon("off") { world.pipeline.phase == PipelinePhase.Idle }
+        world.call("Dana")
+        listening(world, 2)
+        world.say(UUID.randomUUID(), "hi")
+        world.pass(1.0)
+        val (first, theirs) = world.pipeline.segments
+        assertEquals("Dana", world.pipeline.displayName(theirs))
+        assertEquals("Dana", world.pipeline.speakerNames()(theirs))
+        assertNotEquals("Dana", world.pipeline.displayName(first))
+    }
+
+    // endregion
+
+    // region The switch and the settings
+
+    @Test
+    fun `with no call the switch is the microphone`() = runTest {
+        val microphone = FakeAudioCapturer()
+        val audio = CallAudioSwitch(microphone)
+        var lost = 0
+        audio.onCaptureLost = { lost += 1 }
+        audio.prepareSession("builtin")
+        val sound = audio.startCapture()
+        assertNull(audio.roomSound)
+        assertTrue(audio.isCapturing.value)
+        microphone.push(floatArrayOf(0.5f))
+        assertEquals(listOf(0.5f), sound.first().toList())
+        microphone.onCaptureLost?.invoke()
+        assertEquals(1, lost)
+        audio.stopCapture()
+        assertFalse(audio.isCapturing.value || microphone.isCapturing)
+    }
+
+    @Test
+    fun `a late word that an old recording was lost does not reach the newer captions`() = runTest {
+        val microphone = FakeAudioCapturer()
+        val audio = CallAudioSwitch(microphone)
+        val told = mutableListOf<String>()
+        audio.onCaptureLost = { told += "old" }
+        val oldRecording = microphone.onCaptureLost
+        audio.onCaptureLost = { told += "new" }
+        oldRecording?.invoke()
+        assertEquals(listOf("old"), told)
+        val sound = CallSound { }
+        audio.enter(sound, backgroundScope)
+        val forTheCallerAlone = microphone.onCaptureLost
+        audio.startCapture()
+        forTheCallerAlone?.invoke()
+        assertEquals(listOf("old"), told)
+        assertTrue(audio.isCapturing.value)
+        microphone.onCaptureLost?.invoke()
+        assertEquals(listOf("old", "new"), told)
+    }
+
+    @Test
+    fun `a microphone lost while open for the caller alone is opened again`() = runTest {
+        val microphone = FakeAudioCapturer()
+        val audio = CallAudioSwitch(microphone)
+        val sent = mutableListOf<Float>()
+        val sound = CallSound { chunk -> chunk.forEach(sent::add) }
+        sound.sendsRoom = true
+        audio.enter(sound, backgroundScope)
+        runCurrent()
+        assertTrue(audio.isCapturing.value)
+        microphone.onCaptureLost?.invoke()
+        runCurrent()
+        microphone.push(floatArrayOf(0.5f))
+        runCurrent()
+        assertEquals(listOf(0.5f), sent)
+        audio.leave()
+        assertFalse(audio.isCapturing.value || microphone.isCapturing)
+    }
+
+    @Test
+    fun `the line follows the setting`() = runTest {
+        val world = World(this)
+        world.line.change(to = CallLineState.Off)
+        world.calls.settingsChanged()
+        assertEquals(CallLineState.Ready, world.line.state.value)
+        world.settings.calls = CallSettings(takesCalls = false)
+        world.calls.settingsChanged()
+        assertEquals(CallLineState.Off, world.line.state.value)
+    }
+
+    @Test
+    fun `a call answered before the rest of the app existed is taken up`() = runTest {
+        val line = FakeCallLine()
+        line.open(IncomingCall("p", source = CallSource.Line))
+        line.answer()
+        line.sound!!.hear(FloatArray(1_600) { 0.5f })
+        val world = World(this, line = line)
+        world.soon("captions") { world.pipeline.phase == PipelinePhase.Listening }
+        world.soon("the first words") { world.hears.firstOrNull() == 0.5f }
+        assertTrue(world.calls.microphoneIsOn.value)
+        line.hangUp()
+        world.soon("off") { world.pipeline.phase == PipelinePhase.Idle }
+    }
+
+    // endregion
+}

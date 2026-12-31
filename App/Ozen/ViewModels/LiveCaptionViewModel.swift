@@ -578,8 +578,6 @@ public final class LiveCaptionViewModel {
                 return pipeline.nobodySpoke(for: CallsModel.silentAfter, since: $0)
                     && Date().timeIntervalSince1970 - lastWord >= CallsModel.silentAfter
             },
-            answered: { owner.viewModel?.startCaptionsForCall() },
-            over: { owner.viewModel?.putCaptionsBackAfterCall() },
             note: { owner.viewModel?.note($0) }
         ))
         owner.viewModel = self
@@ -3914,31 +3912,6 @@ public final class LiveCaptionViewModel {
             address: settings.homeServerAddress, certificatePin: settings.homeServerCertificatePin,
             pairingCode: code, shownName: settings.calls.nameShownToCallers
         )
-    }
-
-    private enum BeforeCall { case stopped, soundsOnly }
-    @ObservationIgnored private var beforeCall: BeforeCall?
-
-    /// Someone who paused captions and then answers a call still needs its
-    /// words. The pause by hand is kept for afterwards.
-    private func startCaptionsForCall() {
-        guard beforeCall == nil, !pipeline.phase.isListening, !pipeline.phase.isTransitioning else { return }
-        beforeCall = pipeline.soundsOnlyChosen ? .soundsOnly : .stopped
-        speechPause.userTookControl()
-        Task {
-            if pipeline.phase == .paused { await pipeline.resume(settings: settings) } else { await pipeline.start(settings: settings) }
-            historySessionDidChangePhase()
-        }
-    }
-
-    private func putCaptionsBackAfterCall() {
-        guard let before = beforeCall else { return }
-        beforeCall = nil
-        Task {
-            pipeline.pause(releasingAudio: before == .stopped)
-            if before == .soundsOnly { await listenForSoundsOnly(broughtBack: true) }
-            historySessionDidChangePhase()
-        }
     }
 
     /// A call is a conversation of its own in History, "Call with Dana",
