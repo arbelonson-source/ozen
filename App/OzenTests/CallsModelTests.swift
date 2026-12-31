@@ -322,6 +322,25 @@ struct CallsModelTests {
         #expect(world.line.linksMade == 1)
     }
 
+    @Test("a new link the computer is slow to confirm is said to be unconfirmed, not unchanged, and a late answer corrects it")
+    func lateNewLink() async {
+        let world = World()
+        world.line.change(to: .ready, link: FakeCallLine.exampleLink)
+        world.line.confirmsNewLinks = false
+        world.model.makeNewLink()
+        #expect(world.model.newLink == .making)
+        #expect(await world.until {
+            world.clock.pass(0.2)
+            return world.model.newLink == .unconfirmed
+        })
+        #expect(CallLinkView.newLinkText(.unconfirmed)?.contains(CallText.newLinkUnconfirmed) == true)
+        world.line.change(to: .ready, link: URL(string: "https://example.com/call/late"))
+        #expect(await world.until {
+            world.clock.pass(1)
+            return world.model.newLink == .ready
+        })
+    }
+
     @Test("typed words go to a link's caller only, and are kept when the call ended or they are too long")
     func sending() {
         let world = World()
@@ -491,12 +510,30 @@ struct CallScreenWordsTests {
         #expect(moment(failure: failed, ended: ended).line == ended.ending.title)
     }
 
+    @Test("a phone that can't hear the room says so in every moment of a call, before a caller's silence and next to missing words, and not outside a call")
+    func roomUnheard() {
+        func details(_ moment: SimpleCallScreen.Moment, silent: Bool = true, room: Bool = true) -> [String] {
+            SimpleCallScreen.details(moment, nobodySpeaks: silent, roomUnheard: room)
+        }
+        Localization.$override.withValue(.english) {
+            let room = "Ozen can’t hear the room right now."
+            #expect(details(.reading) == [room])
+            #expect(details(.waitingForWords) == [room])
+            #expect(details(.gettingReady) == [room])
+            #expect(details(.noWords(why: "why")) == ["why", room])
+            #expect(details(.reading, room: false) == ["Nobody is speaking right now."])
+            #expect(details(.reading, silent: false, room: false).isEmpty)
+            #expect(details(.connecting).isEmpty)
+            #expect(details(.ended(title: "Call ended", detail: "why")) == ["why"])
+        }
+    }
+
     @Test("nothing the simple screen says is a question or an order, in any language")
     func onlyStatements() {
         let engines: [EngineUnavailability.Kind?] = [nil, .noInternet, .homeServerUnreachable]
         for language in UILanguage.allCases {
             Localization.$override.withValue(language) {
-                var said = [CallText.connecting, CallText.wordsOnTheirWay, CallText.wordsWillAppear, CallText.noWords, CallText.nobodySpeaks, CallText.connectionLost, CallText.hangUp, CallText.noWordsMicrophone]
+                var said = [CallText.connecting, CallText.wordsOnTheirWay, CallText.wordsWillAppear, CallText.noWords, CallText.nobodySpeaks, CallText.roomUnheard, CallText.connectionLost, CallText.hangUp, CallText.noWordsMicrophone]
                 said += engines.map { SimpleCallScreen.Moment.why(PipelineFailure(kind: .engineUnavailable, detail: "", engineUnavailability: $0.map { EngineUnavailability(kind: $0, detail: "") })) }
                 for ending in CallEnding.allCases where ending != .missed {
                     let ended = CallsModel.Ended(call: IncomingCall(id: "a"), ending: ending, at: 0, seconds: 3, wasAnswered: true)
@@ -528,14 +565,49 @@ struct CallScreenWordsTests {
         #expect(CallLineStatus.words(for: .ready).help == .none)
     }
 
-    @Test("the last reply knows whether it went to the caller or was said aloud, and starts out empty")
+    @Test("the last reply knows where it went, and starts out empty")
     func lastReply() {
         var last = LastReply()
-        #expect(last.text == nil)
-        last.sent("on my way")
+        #expect(last.text == nil && last.destination == nil && !last.wentToCaller)
+        last.gave("on my way", to: .caller(call: "a"))
         #expect(last.text == "on my way" && last.wentToCaller)
-        last.said("tea?")
+        last.gave("tea?", to: .aloud)
         #expect(last.text == "tea?" && !last.wentToCaller)
+    }
+
+    @Test("typing in an ordinary call promises that the caller hears it only while the microphone is on")
+    func typingNote() {
+        #expect(TypeToSpeakView.callNote(sendsToCaller: false, microphoneIsOn: true) == CallText.sayNoteLine)
+        #expect(TypeToSpeakView.callNote(sendsToCaller: false, microphoneIsOn: false) == CallText.sayNoteLineMuted)
+        #expect(TypeToSpeakView.callNote(sendsToCaller: true, microphoneIsOn: false) == CallText.sayNote, "the caller's page shows it")
+        Localization.$override.withValue(.english) {
+            #expect(!CallText.connected.contains("hear"))
+        }
+    }
+
+    @Test("answering closes what covers the call, written big letters too, but not a recording being written or the question after pairing")
+    func closesForACall() {
+        let open: Set<CaptionCover> = [.settings, .bigLetters, .namingSpeaker, .backupQuestion]
+        #expect(CaptionCover.closingForCall(open, recordingKeepsItsScreen: false) == [.settings, .bigLetters, .namingSpeaker])
+        #expect(CaptionCover.closingForCall([.recording], recordingKeepsItsScreen: true).isEmpty)
+    }
+
+    @Test("what was typed is kept once, only when a call closed the form, and for that form")
+    func keepsTyping() {
+        var now: TimeInterval = 100
+        let kept = KeptTyping(now: { now })
+        kept.left("Dan", in: "name")
+        #expect(kept.take(from: "name") == nil, "closed by the person")
+        kept.closingForCall()
+        now = 101
+        kept.left("Dan", in: "name")
+        kept.left("", in: "other")
+        #expect(kept.take(from: "other") == nil)
+        #expect(kept.take(from: "name") == "Dan")
+        #expect(kept.take(from: "name") == nil)
+        now = 103
+        kept.left("Dana", in: "name")
+        #expect(kept.take(from: "name") == nil)
     }
 
     @Test("during a call the big button gives way to a line that can't be pressed, since pausing would end the call")

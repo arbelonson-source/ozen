@@ -104,6 +104,8 @@ struct FixWordSheet: View {
         let keeps = always && feedback.keepNote == nil
         NavigationStack {
             correctionForm(feedback, keeps: keeps)
+                .keepsTyping($heard, in: "fixWord heard \(text)")
+                .keepsTyping($written, in: "fixWord written \(text)")
                 .navigationTitle(tr("תיקון מילה", "Fix a word"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

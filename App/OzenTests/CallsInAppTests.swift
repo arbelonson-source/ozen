@@ -172,6 +172,149 @@ struct CallsInAppTests {
         #expect(await eventually { app.model.calls.endedCard?.ending == .phoneCall })
     }
 
+    @Test("a smoke alarm that is on the screen as the call is answered is still there on the simple screen, and so is hanging up")
+    func alarmBeforeTheAnswer() async throws {
+        let app = try App(calls: CallSettings(takesCalls: true, usesSimpleScreen: true))
+        await app.model.start()
+        app.pipeline.hearSoundForScreenshots("smoke_detector")
+        let alarm = try #require(app.model.currentScreenSoundAlert)
+        app.line.ring(from: "0501234567", source: .line)
+        try #require(await app.answer())
+        let screen = try DrawnScreen(SimpleCallHost(viewModel: app.model), size: CGSize(width: 402, height: 874))
+        defer { screen.close() }
+        #expect(await screen.waitFor { $0.part("simpleCallHangUp") != nil }, "\(screen.parts)")
+        #expect(await screen.waitFor { $0.parts.contains { $0.label.contains(alarm.event.name) } }, "\(screen.parts)")
+    }
+
+    @Test("a reply button keeps to where it said it goes: after the call it was drawn in, nothing is sent and nothing is said aloud")
+    func repliesKeepTheirDestination() async throws {
+        let app = try App()
+        await app.model.start()
+        #expect(app.model.replyDestination == .aloud)
+        app.line.ring(name: "Dana", id: "a")
+        try #require(await app.answer())
+        let drawn = app.model.replyDestination
+        #expect(drawn == .caller(call: "a"))
+        #expect(app.model.reply("on my way", to: drawn))
+        app.line.end(.callerLeft)
+        #expect(!app.model.reply("on my way", to: drawn))
+        app.line.ring(name: "Noa", id: "b")
+        try #require(await app.answer())
+        #expect(!app.model.reply("on my way", to: drawn), "meant for somebody else")
+        #expect(app.line.said == ["on my way"])
+        #expect(app.synthesizer.requests.isEmpty)
+    }
+
+    @Test("History keeps a call as long as it was, not only from its first line to its last")
+    func lengthOfACall() async throws {
+        let app = try App()
+        await app.model.start()
+        app.line.connectsAtOnce = false
+        app.line.ring(name: "Dana", id: "a")
+        let streams = app.engine.streamsStarted
+        app.model.calls.answer()
+        app.line.connect(at: Date().timeIntervalSince1970 - 94)
+        try #require(await eventually { app.engine.streamsStarted > streams && app.model.phase.isListening })
+        await app.say("hello", at: 1)
+        app.line.end(.callerLeft)
+        #expect(await eventually { app.history.listSummaries().contains { $0.title != nil && $0.endedAt != nil } })
+        let call = try #require(app.history.listSummaries().first { $0.title != nil })
+        let seconds = try #require(call.endedAt) - call.startedAt
+        #expect((93...110).contains(seconds), "\(seconds)")
+    }
+
+    @Test("clearing the captions during a call leaves the call its name in History and its words on the screen")
+    func clearedDuringACall() async throws {
+        let app = try App()
+        await app.model.start()
+        app.line.ring(name: "Dana", id: "a")
+        try #require(await app.answer())
+        await app.say("one", at: 1)
+        app.model.clearTranscript()
+        await app.say("two", at: 2)
+        #expect(await eventually { app.model.callLines.map(\.text) == ["two"] })
+    }
+
+    @Test("answering over big letters brings the call to the front, and what was written is there when they open again")
+    func comesToTheFront() async throws {
+        let app = try App()
+        app.model.completeOnboarding()
+        _ = app.model.takeFirstAppearance()
+        await app.model.start()
+        let screen = try DrawnScreen(LiveCaptionView(viewModel: app.model), size: CGSize(width: 402, height: 874))
+        defer { screen.close() }
+        app.model.isShowingBigText = true
+        try #require(await screen.waitFor { $0.covered != nil })
+        app.line.ring(name: "Dana", id: "a")
+        #expect(await screen.waitFor { $0.part("callAnswer") != nil }, "over it already while it rings")
+        app.model.calls.notificationAction(.open, notice: "call-a")
+        #expect(await screen.waitFor { $0.covered == nil }, "a tap on the notification clears the way")
+        #expect(app.model.calls.ringingCall?.id == "a", "and doesn't answer")
+        #expect(app.model.calls.currentCall == nil)
+
+        try await Task.sleep(for: .milliseconds(800))
+        app.model.isShowingBigText = true
+        try #require(await screen.waitFor { $0.covered != nil })
+        try #require(await app.answer())
+        #expect(await screen.waitFor { $0.covered == nil })
+        #expect(await screen.waitFor { $0.part("callHangUp") != nil && $0.part("callMicrophone") != nil }, "\(screen.parts)")
+    }
+
+    @Test("the forwarding steps show only once this phone can be woken and the computer has its line and its push; how to turn it off always does")
+    func forwardingSteps() async throws {
+        let values: [Bool?] = [true, false, nil]
+        for phone in [true, false] {
+            for line in values {
+                for push in values {
+                    #expect(OwnNumberView.mayForward(phoneCanBeWoken: phone, computerHasLine: line, computerCanWake: push) == (phone && line == true && push == true))
+                }
+            }
+        }
+        let app = try App()
+        func page(computer: Bool? = nil) throws -> DrawnScreen {
+            try DrawnScreen(OwnNumberView(viewModel: app.model, computerHasLine: computer, computerCanWake: computer), size: CGSize(width: 402, height: 2_600))
+        }
+        app.model.calls.wakes = { true }
+        let before = try page()
+        #expect(await before.waitFor { $0.parts.contains { $0.label.contains(CallText.ownNumberNotReady) } }, "\(before.parts)")
+        #expect(!before.parts.contains { $0.label.contains(CallText.forwardingTurnOn) })
+        #expect(before.parts.contains { $0.label.contains(CallText.forwardingTurnOff) })
+        before.close()
+        let after = try page(computer: true)
+        #expect(await after.waitFor { $0.parts.contains { $0.label.contains(CallText.forwardingTurnOn) } }, "\(after.parts)")
+        #expect(!after.parts.contains { $0.label.contains(CallText.ownNumberNotReady) })
+        after.close()
+    }
+
+    @Test("the big letters' button says that it sends while the caller gets the words, and that it speaks otherwise")
+    func bigLettersButton() async throws {
+        for sends in [true, false] {
+            let screen = try DrawnScreen(
+                BigTextView(text: .constant("on my way"), display: DisplayPreferences(), canSpeak: true, onSpeak: { _ in }, sendsToCaller: sends),
+                size: CGSize(width: 402, height: 874)
+            )
+            #expect(await screen.waitFor { $0.parts.contains { $0.isButton && $0.label == CallText.send } == sends && !$0.parts.isEmpty }, "\(screen.parts)")
+            #expect(screen.parts.contains { $0.isButton && $0.label == tr("השמעה", "Speak") } == !sends, "\(screen.parts)")
+            screen.close()
+        }
+    }
+
+    @Test("twenty quiet minutes in a call don't begin another conversation: the words after them still reach the simple screen")
+    func longSilenceInACall() async throws {
+        let app = try App(calls: CallSettings(takesCalls: true, usesSimpleScreen: true))
+        await app.model.start()
+        app.line.ring(from: "0501234567", source: .line, id: "a")
+        try #require(await app.answer())
+        await app.say("רגע, אני בודקת", at: 1)
+        #expect(await eventually { app.model.callLines.count == 1 })
+        #expect(!app.model.checkForConversationBreak(now: Date().timeIntervalSince1970 + 1_300))
+        await app.say("מצאתי", at: 2)
+        #expect(await eventually { app.model.callLines.map(\.text) == ["רגע, אני בודקת", "מצאתי"] })
+        app.line.end(.callerLeft)
+        app.model.calls.closeEnded()
+        #expect(await eventually { app.history.listSummaries().filter { $0.title != nil }.count == 1 })
+    }
+
     @Test("a smoke alarm shows over the simple screen's window, and that window leaves with the call")
     func window() async throws {
         let app = try App(calls: CallSettings(takesCalls: true, usesSimpleScreen: true))
@@ -205,6 +348,18 @@ private final class CallNotificationService: NotificationRequests, @unchecked Se
     func deliveredNotifications(_ completion: @escaping @Sendable ([(identifier: String, date: Date)]) -> Void) { completion([]) }
 }
 
+/// What a test needs to make a response, which only the system can.
+private final class EmptyCoder: NSKeyedArchiver {
+    override func decodeObject(forKey key: String) -> Any? { nil }
+    override func decodeInt64(forKey key: String) -> Int64 { 0 }
+    override func decodeBool(forKey key: String) -> Bool { false }
+}
+
+private struct Asked: @unchecked Sendable {
+    let responder: CallNotificationResponder
+    let response: UNNotificationResponse
+}
+
 @Suite("The notification of a call", .timeLimit(.minutes(1)))
 @MainActor
 struct CallNotificationTests {
@@ -225,6 +380,26 @@ struct CallNotificationTests {
         await responder.respond(to: calls.actions[0].identifier, notice: "call-a")
         await responder.respond(to: calls.actions[1].identifier, notice: "call-a")
         await responder.respond(to: UNNotificationDefaultActionIdentifier, notice: "call-a")
-        #expect(heard == ["call.answer call-a", "call.decline call-a"])
+        #expect(CallNotificationAction.open.rawValue == UNNotificationDefaultActionIdentifier)
+        #expect(heard == ["call.answer call-a", "call.decline call-a", "\(UNNotificationDefaultActionIdentifier) call-a"])
+
+        // As the system does it: through the delegate's own method, on a
+        // thread of its own. It has to hear that this is done on the main
+        // thread, or it ends the app.
+        let response = try #require(UNNotificationResponse(coder: EmptyCoder()))
+        let notification = try #require(UNNotification(coder: EmptyCoder()))
+        notification.setValue(UNNotificationRequest(identifier: "call-b", content: UNNotificationContent(), trigger: nil), forKey: "request")
+        response.setValue(notification, forKey: "notification")
+        response.setValue("call.answer", forKey: "actionIdentifier")
+        let asked = Asked(responder: responder, response: response)
+        let onMain = await withCheckedContinuation { (told: CheckedContinuation<Bool, Never>) in
+            DispatchQueue.global().async {
+                let delegate: any UNUserNotificationCenterDelegate = asked.responder
+                delegate.userNotificationCenter?(.current(), didReceive: asked.response) { told.resume(returning: Thread.isMainThread) }
+            }
+        }
+        #expect(onMain)
+        #expect(heard.last == "call.answer call-b")
+        #expect(!responder.responds(to: NSSelectorFromString("userNotificationCenter:willPresentNotification:withCompletionHandler:")), "in front, the card is enough, as before")
     }
 }

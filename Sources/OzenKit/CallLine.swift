@@ -195,6 +195,9 @@ public final class FakeCallLine: CallLine {
     public private(set) var said: [String] = []
     public private(set) var heardTexts: [String] = []
     public private(set) var linksMade = 0
+    /// False for a computer that is slow to answer; `change(to:link:)` is
+    /// its late answer.
+    public var confirmsNewLinks = true
     /// Off, a test decides when an answered call connects.
     @ObservationIgnored public var connectsAtOnce = true
     @ObservationIgnored public private(set) var sound: CallSound?
@@ -253,6 +256,7 @@ public final class FakeCallLine: CallLine {
 
     public func makeNewLink() {
         linksMade += 1
+        guard confirmsNewLinks else { return }
         link = URL(string: "https://home.example/call/example-\(linksMade)")
     }
 

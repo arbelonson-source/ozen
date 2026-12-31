@@ -67,6 +67,7 @@ struct SpeakerEnrollmentView: View {
                     .focused($editingName)
                     .submitLabel(.done)
                     .onSubmit { editingName = false }
+                    .keepsTyping($name, in: "newSpeaker")
                     .frame(minHeight: 44)
                     .disabled(isRecording || askingForMicrophone)
             }

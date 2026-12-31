@@ -329,7 +329,14 @@ public final class LiveCaptionViewModel {
     /// Tries to take the audio session back after an interruption whose
     /// end was never announced; true when it worked.
     private let reclaimAudioSession: (@MainActor () async -> Bool)?
-    private var historySessionID = UUID()
+    private var historySessionID = UUID() {
+        // Cleared, or saving turned off and on, during a call: what follows
+        // is still the call.
+        didSet {
+            guard let call = callConversation, call.id == oldValue else { return }
+            callConversation = CallConversation(id: historySessionID, title: call.title, startedAt: Date().timeIntervalSince1970)
+        }
+    }
     private var historySessionStartedAt: TimeInterval?
     /// When the last stop ended the saved conversation, for the saves that
     /// come after it.
@@ -3475,7 +3482,7 @@ public final class LiveCaptionViewModel {
     }
 
     private var historyConversationStart: TimeInterval? {
-        ConversationBreak.start(listeningSince: historySessionStartedAt, firstLineAt: currentHistorySegments.first?.startTimestamp)
+        callBeingSaved?.startedAt ?? ConversationBreak.start(listeningSince: historySessionStartedAt, firstLineAt: currentHistorySegments.first?.startTimestamp)
     }
 
     public func persistHistory(ended: Bool, endedAt: TimeInterval? = nil, inBackground: Bool = false) {
@@ -3497,7 +3504,8 @@ public final class LiveCaptionViewModel {
         // After a conversation break the next conversation starts at its
         // first line, not at the moment the break was noticed.
         let first = lines[offset...].first { !excluded.contains($0.id) }
-        guard let startedAt = ConversationBreak.start(listeningSince: historySessionStartedAt, firstLineAt: first?.startTimestamp)
+        guard let startedAt = callBeingSaved?.startedAt
+            ?? ConversationBreak.start(listeningSince: historySessionStartedAt, firstLineAt: first?.startTimestamp)
         else { return nil }
         // A save after captions stopped (going to the background, a star,
         // a name, Clear, a start that failed) keeps the end the stop wrote.
@@ -3526,7 +3534,7 @@ public final class LiveCaptionViewModel {
         let language = spokenLanguageCode
         let utcOffset = HistoryDays.localOffset(at: startedAt)
         let zone = TimeZone.current.identifier
-        let callTitle = callConversation.flatMap { $0.id == id ? $0.title : nil }
+        let callTitle = callBeingSaved?.title
         let record: @Sendable () -> TranscriptSessionRecord = {
             var made = TranscriptSessionRecord.make(
                 from: Self.historyLines(lines, in: offset..<lines.count, excluding: excluded),
@@ -3775,8 +3783,12 @@ public final class LiveCaptionViewModel {
 
     /// Closes the saved conversation after a long quiet stretch, so the
     /// next words start a new one. Returns whether it did.
+    ///
+    /// Never during a call: it is one conversation however long nobody
+    /// speaks, and the call screens show the words of that one alone.
     @discardableResult
     public func checkForConversationBreak(now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        guard calls.currentCall == nil else { return false }
         let lastCaptionAt = currentHistorySegments.map(\.lastUpdateTimestamp).max()
         guard ConversationBreak.shouldStartNew(lastCaptionAt: lastCaptionAt, now: now) else { return false }
         closeHistorySession(endedAt: lastCaptionAt)
@@ -3847,7 +3859,39 @@ public final class LiveCaptionViewModel {
     public let calls: CallsModel
     @ObservationIgnored private let callCaptions: CallCaptions?
     /// The conversation a call is saved as, and its name in History.
-    @ObservationIgnored private var callConversation: (id: UUID, title: String)?
+    @ObservationIgnored private var callConversation: CallConversation?
+
+    private struct CallConversation {
+        let id: UUID
+        let title: String
+        /// When it connected. A call is as long as it was, however late the
+        /// first word came and however long nobody spoke at its end.
+        let startedAt: TimeInterval
+    }
+
+    private var callBeingSaved: CallConversation? {
+        callConversation.flatMap { $0.id == historySessionID ? $0 : nil }
+    }
+
+    /// Where a typed reply would go now. A button keeps the one it was drawn
+    /// with, so a call that ends under the finger can't turn what was meant
+    /// for the caller into something said aloud in the room.
+    public enum ReplyDestination: Equatable, Sendable {
+        case aloud
+        case caller(call: String)
+    }
+
+    public var replyDestination: ReplyDestination {
+        if calls.sendsTypedText, let call = calls.currentCall { .caller(call: call.id) } else { .aloud }
+    }
+
+    @discardableResult
+    public func reply(_ text: String, to destination: ReplyDestination) -> Bool {
+        switch destination {
+        case .aloud: speak(text)
+        case .caller(let call): calls.currentCall?.id == call && calls.send(text)
+        }
+    }
 
     public var callSettings: CallSettings {
         get { settings.calls }
@@ -3918,10 +3962,13 @@ public final class LiveCaptionViewModel {
     /// between what was said in the room before it and after it.
     private func startConversation(for call: IncomingCall?) {
         lastCallLines = calls.ended.map { ($0.call.id, callLines) }
-        let lastSaid = currentHistorySegments.map(\.lastUpdateTimestamp).max()
-        closeHistorySession(endedAt: lastSaid ?? Date().timeIntervalSince1970)
+        let now = Date().timeIntervalSince1970
+        let end = callBeingSaved == nil ? currentHistorySegments.map(\.lastUpdateTimestamp).max() : calls.ended?.at
+        closeHistorySession(endedAt: end ?? now)
         pipeline.startNewConversation()
-        callConversation = call.map { (historySessionID, CallPresentation.historyTitle($0)) }
+        callConversation = call.map {
+            CallConversation(id: historySessionID, title: CallPresentation.historyTitle($0), startedAt: calls.connectedSince ?? now)
+        }
         if pipeline.phase.isListening { historySessionStartedAt = Date().timeIntervalSince1970 }
     }
 

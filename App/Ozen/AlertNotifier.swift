@@ -252,8 +252,19 @@ nonisolated final class CallNotificationResponder: NSObject, UNUserNotificationC
         await handler(action, notice)
     }
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        await respond(to: response.actionIdentifier, notice: response.notification.request.identifier)
+    /// Not the async form of this method: that one tells the system it is
+    /// done from whatever thread it ended on, and UIKit stops an app that
+    /// does so away from the main one.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        answered(response.actionIdentifier, notice: response.notification.request.identifier, done: done)
+    }
+
+    func answered(_ action: String, notice: String, done: @escaping () -> Void) {
+        nonisolated(unsafe) let done = done
+        Task { @MainActor in
+            await respond(to: action, notice: notice)
+            done()
+        }
     }
 }
 

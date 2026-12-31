@@ -280,6 +280,7 @@ struct NameSpeakerSheet: View {
                         .focused($typing)
                         .submitLabel(.done)
                         .onSubmit { if canSave { askOrSave() } }
+                        .keepsTyping($name, in: "nameSpeaker \(segment.speakerClusterID.map { "\($0)" } ?? "")")
                 } footer: {
                     if tooOld {
                         Text(tooOldText)

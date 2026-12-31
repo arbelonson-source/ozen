@@ -24,7 +24,7 @@ public final class CallsModel {
         public var id: String { call.id }
     }
 
-    public enum NewLink: Equatable { case idle, making, ready, failed }
+    public enum NewLink: Equatable { case idle, making, ready, unconfirmed }
 
     /// What the rest of the app tells and does for the calls.
     public struct Surroundings {
@@ -45,6 +45,7 @@ public final class CallsModel {
     static let ringSeconds: TimeInterval = 3
     static let ringsPerNotification = 4
     static let newLinkSeconds: TimeInterval = 15
+    static let lateLinkSeconds: TimeInterval = 600
     static let silentAfter: TimeInterval = 5
     static let silenceCheckSeconds: TimeInterval = 0.5
 
@@ -54,6 +55,9 @@ public final class CallsModel {
     public private(set) var ringCue: UUID?
     /// Changes when a call ends by itself, for one soft buzz.
     public private(set) var endCue: UUID?
+    /// Changes when the call's notification was tapped: its card comes to
+    /// the front. A tap never answers; only Answer does.
+    public private(set) var openCue: UUID?
     public private(set) var newLink = NewLink.idle
     /// Connected, and no speech for five seconds: a caller who says nothing,
     /// or a line without sound. The line alone knows only the second.
@@ -61,6 +65,11 @@ public final class CallsModel {
     /// Set when a call starts, so turning the switch during one changes the
     /// next call and not the screen being read.
     private var usesSimpleScreen = false
+
+    @ObservationIgnored var wakes: @MainActor () -> Bool = { false }
+    /// A call rings on this iPhone even with Ozen closed. Only this phone's
+    /// part of it: the home computer has parts of its own.
+    public var canBeWoken: Bool { wakes() }
 
     @ObservationIgnored private let around: Surroundings
     @ObservationIgnored private var previous = CallPhase.idle
@@ -163,18 +172,23 @@ public final class CallsModel {
     public func makeNewLink() {
         guard newLink != .making else { return }
         hiding?.cancel()
+        linkMaking?.cancel()
         newLink = .making
         let old = line.link
         line.makeNewLink()
         linkMaking = Task { [weak self, sleep = around.sleep] in
-            for _ in 0..<Int(Self.newLinkSeconds * 5) {
-                if let link = self?.line.link, link != old {
+            // A late answer is still an answer: it goes on looking, less
+            // often, and corrects what it said.
+            for round in 0..<Int(Self.newLinkSeconds * 5 + Self.lateLinkSeconds) {
+                guard let line = self?.line else { return }
+                if let link = line.link, link != old {
                     self?.newLink = .ready
                     return
                 }
-                do { try await sleep(0.2) } catch { return }
+                let late = round >= Int(Self.newLinkSeconds * 5)
+                if late, self?.newLink == .making { self?.newLink = .unconfirmed }
+                do { try await sleep(late ? 1 : 0.2) } catch { return }
             }
-            self?.newLink = .failed
         }
     }
 
@@ -183,8 +197,14 @@ public final class CallsModel {
     /// Answer or Decline on the notification. One left over from an earlier
     /// call does nothing to the call that rings now.
     func notificationAction(_ action: CallNotificationAction, notice: String) {
+        if action == .open {
+            guard let call = ringingCall ?? currentCall, notice == CallPresentation.noticeIdentifier(call.id) else { return }
+            openCue = UUID()
+            return
+        }
         guard let call = ringingCall, notice == CallPresentation.noticeIdentifier(call.id) else { return }
         switch action {
+        case .open: break
         case .answer: answer()
         case .decline: decline()
         }
@@ -317,6 +337,8 @@ public final class CallsModel {
 }
 
 public enum CallNotificationAction: String, CaseIterable, Sendable {
+    /// A tap on the notification itself (`UNNotificationDefaultActionIdentifier`).
+    case open = "com.apple.UNNotificationDefaultActionIdentifier"
     case answer = "call.answer"
     case decline = "call.decline"
 }
