@@ -716,6 +716,26 @@ APPLE_NAMES = {
         "portuguese": "Modo de baixo consumo", "russian": "Режим энергосбережения", "spanish": "Modo de bajo consumo",
         "ukrainian": "Режим економії заряду",
     },
+    "open Settings → Apps → Phone": {
+        "hebrew": "הגדרות ← יישומים ← טלפון", "amharic": "Settings → Apps → Phone",
+        "arabic": "الإعدادات ← التطبيقات ← الهاتف", "chineseSimplified": "设置 → App → 电话",
+        "french": "Réglages → Apps → Téléphone", "german": "Einstellungen → Apps → Telefon",
+        "hindi": "सेटिंग → ऐप्स → फ़ोन", "portuguese": "Definições → Aplicações → Telefone",
+        "russian": "Настройки → Приложения → Телефон", "spanish": "Ajustes → Apps → Teléfono",
+        "ukrainian": "Параметри → Програми → Телефон",
+    },
+    "Call Forwarding": {
+        "hebrew": "הפניית שיחות", "amharic": "Call Forwarding", "arabic": "تحويل المكالمات", "chineseSimplified": "呼叫转移",
+        "french": "Renvoi d’appel", "german": "Rufweiterleitung", "hindi": "कॉल फ़ॉरवर्डिंग",
+        "portuguese": "Reencaminhamento de chamadas", "russian": "Переадресация", "spanish": "Desvío de llamadas",
+        "ukrainian": "Переадресація викликів",
+    },
+    "Tap Forward To": {
+        "hebrew": "העברה אל", "amharic": "Forward To", "arabic": "تحويل إلى", "chineseSimplified": "转移到",
+        "french": "Renvoyer vers", "german": "Weiterleiten an", "hindi": "इस पर फ़ॉरवर्ड करें",
+        "portuguese": "Reencaminhar para", "russian": "Переадресовать", "spanish": "Desviar a",
+        "ukrainian": "Переадресувати",
+    },
 }
 
 # What Android's own Settings app calls its screens in each language

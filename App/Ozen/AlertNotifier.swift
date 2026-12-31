@@ -20,6 +20,7 @@ nonisolated final class AlertNotifier: Sendable {
     private let center: any NotificationRequests
     private let lastPostError = LockedErrorText()
     private let lockScreenTest = LockedLockScreenTest()
+    let callActions = CallNotificationResponder()
     private let requests = DispatchQueue(label: "com.arbelonson.ozen.notification-requests", qos: .userInitiated)
 
     init(center: any NotificationRequests = SystemNotificationRequests()) {
@@ -33,6 +34,33 @@ nonisolated final class AlertNotifier: Sendable {
         Set(AlertNotificationContent.categories.map {
             UNNotificationCategory(identifier: $0, actions: [], intentIdentifiers: [], options: .hiddenPreviewsShowTitle)
         })
+    }
+
+    /// Calls by link are on: a notification for one gets Answer and Decline,
+    /// in the app's language. Answer opens Ozen, which on a locked phone
+    /// takes an unlock; until calls are on nothing of this is registered.
+    func registerCallActions(_ handler: @escaping @MainActor (CallNotificationAction, String) -> Void) {
+        let answer = CallText.answer, decline = CallText.decline
+        send { $0.register(Self.categories.union([Self.callCategory(answer: answer, decline: decline)])) }
+        callActions.handler = handler
+        center.take(callActions)
+    }
+
+    private static func callCategory(answer: String, decline: String) -> UNNotificationCategory {
+        UNNotificationCategory(
+            identifier: AlertNotificationContent.callCategory,
+            actions: [
+                UNNotificationAction(
+                    identifier: CallNotificationAction.answer.rawValue, title: answer,
+                    options: [.foreground, .authenticationRequired], icon: UNNotificationActionIcon(systemImageName: "phone.fill")
+                ),
+                UNNotificationAction(
+                    identifier: CallNotificationAction.decline.rawValue, title: decline,
+                    options: .destructive, icon: UNNotificationActionIcon(systemImageName: "phone.down.fill")
+                ),
+            ],
+            intentIdentifiers: [], options: .hiddenPreviewsShowTitle
+        )
     }
 
     /// Why the most recent notification couldn't be scheduled, or nil when
@@ -200,10 +228,33 @@ nonisolated protocol NotificationRequests: Sendable {
     func removeDelivered(identifiers: [String])
     func deliveredNotifications(_ completion: @escaping @Sendable ([(identifier: String, date: Date)]) -> Void)
     func register(_ categories: Set<UNNotificationCategory>)
+    func take(_ responder: CallNotificationResponder)
 }
 
 nonisolated extension NotificationRequests {
     func register(_ categories: Set<UNNotificationCategory>) {}
+    func take(_ responder: CallNotificationResponder) {}
+}
+
+/// Passes a tap on Answer or Decline on. The system calls it on a thread of
+/// its own, and only once calls are on.
+nonisolated final class CallNotificationResponder: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: (@MainActor (CallNotificationAction, String) -> Void)?
+
+    var handler: (@MainActor (CallNotificationAction, String) -> Void)? {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+
+    func respond(to action: String, notice: String) async {
+        guard let action = CallNotificationAction(rawValue: action), let handler else { return }
+        await handler(action, notice)
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        await respond(to: response.actionIdentifier, notice: response.notification.request.identifier)
+    }
 }
 
 nonisolated struct SystemNotificationRequests: NotificationRequests {
@@ -213,6 +264,10 @@ nonisolated struct SystemNotificationRequests: NotificationRequests {
 
     func register(_ categories: Set<UNNotificationCategory>) {
         UNUserNotificationCenter.current().setNotificationCategories(categories)
+    }
+
+    func take(_ responder: CallNotificationResponder) {
+        UNUserNotificationCenter.current().delegate = responder
     }
 
     func removePending(identifiers: [String]) {

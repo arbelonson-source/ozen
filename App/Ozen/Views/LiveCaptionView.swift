@@ -90,6 +90,7 @@ struct LiveCaptionView: View {
     /// it at.
     @State private var openedConversation: OpenedConversation?
     @State private var showingNameAlertForm = false
+    @State private var askingAboutNewLink = false
     @State private var stopAnnouncer = CaptionsStopAnnouncer()
     /// Live scale while a pinch is in progress; 1 otherwise.
     @GestureState private var pinchScale: Double = 1
@@ -144,7 +145,8 @@ struct LiveCaptionView: View {
         // The home computer's backup downloads outside the captions, often
         // while they are stopped or failed, and like any model download it
         // stalls once the phone locks (see `ScreenAwakePolicy`).
-        viewModel.backupModelProgress != nil || ScreenAwakePolicy.shouldKeepAwake(
+        // A call rings or goes on: the words must stay in sight.
+        viewModel.backupModelProgress != nil || viewModel.calls.currentCall != nil || viewModel.calls.ringingCall != nil || ScreenAwakePolicy.shouldKeepAwake(
             phase: viewModel.phase,
             keepAwakeWhileListening: viewModel.display.keepScreenAwake,
             lastActivityAt: viewModel.lastCaptionActivityAt,
@@ -162,6 +164,10 @@ struct LiveCaptionView: View {
     }
 
     var presentation: PhasePresentation {
+        viewModel.calls.currentCall != nil && viewModel.phase.isListening ? .duringCall : phasePresentation
+    }
+
+    private var phasePresentation: PhasePresentation {
         PhasePresentation(
             phase: viewModel.phase,
             engine: viewModel.pipeline.activeEngineKind,
@@ -227,7 +233,7 @@ struct LiveCaptionView: View {
     private func scrollFadeMask(top: Bool) -> some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: top ? (verticalSizeClass == .compact ? 16 : 90) : 0)
+                .frame(height: top ? (verticalSizeClass == .compact || showsCallStrip ? 16 : 90) : 0)
             Color.black
             if fadesUnderBar {
                 let reserved = reservedBottomSpace
@@ -284,6 +290,8 @@ struct LiveCaptionView: View {
             // line (run 46272079225). A strip shorter than its banners
             // shows its scroll bar and fades at the bottom, so the rest
             // of the warning reads as there to scroll to.
+            VStack(spacing: 0) {
+            callStrip
             GeometryReader { space in
                 let strip = bannerStripHeight(screen: space.size.height)
                 let cutOff = BannerStrip.isCutOff(banners: bannerHeight, shown: strip)
@@ -324,6 +332,7 @@ struct LiveCaptionView: View {
                         }
                 }
             }
+            }
             .padding(captionsPadding)
 
             if pinchScale != 1 {
@@ -346,10 +355,10 @@ struct LiveCaptionView: View {
                     .transition(.banner(from: .bottom, reduceMotion: reduceMotion))
             }
 
-            hidingControlBar
+            bottomPanel
                 .padding(controlsPadding)
 
-            if controlsHidden {
+            if controlsHidden, viewModel.calls.ringingCall == nil {
                 showControlsButton
                     .padding(controlsPadding)
                     .transition(.opacity)
@@ -411,7 +420,7 @@ struct LiveCaptionView: View {
             // Removed rather than fed nil while covered, so closing the
             // covering screen doesn't replay the last flash.
             if !isCoveredByAlertScreen {
-                AlertFlashOverlay(alert: viewModel.currentScreenSoundAlert, standIn: viewModel.flashInsteadOfBuzz)
+                AlertFlashOverlay(alert: viewModel.currentScreenSoundAlert, standIn: viewModel.flashInsteadOfBuzz, ring: viewModel.calls.ringCue)
             }
         }
         .preferredColorScheme(theme.preferredScheme)
@@ -1804,6 +1813,76 @@ struct LiveCaptionView: View {
         return ConversationStats.linesText(newLines, adjective: (singular: "חדשה", plural: "חדשות"), englishAdjective: "new")
     }
 
+    // MARK: - Calls
+
+    private var showsCallStrip: Bool {
+        !viewModel.calls.showsSimpleScreen && (viewModel.calls.currentCall != nil || viewModel.calls.endedCard != nil)
+    }
+
+    /// Above the banners and the captions: the call going on, or how the
+    /// last one ended.
+    private var callStrip: some View {
+        let calls = viewModel.calls
+        return ZStack(alignment: .top) {
+            if calls.showsSimpleScreen {
+                EmptyView()
+            } else if let call = calls.currentCall {
+                CallBar(
+                    call: call, since: calls.connectedSince, microphoneIsOn: viewModel.callHearsMicrophone,
+                    isMuted: calls.line.isMuted, isQuiet: calls.line.isQuiet, nobodySpeaks: calls.nobodySpeaks, endsSoon: calls.line.endsSoon, theme: theme,
+                    onMicrophone: { calls.toggleMicrophone() }, onHangUp: { calls.hangUp() }
+                )
+                .transition(.banner(from: .top, reduceMotion: reduceMotion))
+            } else if let ended = calls.endedCard {
+                CallEndedCard(
+                    ended: ended, newLink: calls.newLink, link: calls.line.link,
+                    onNewLink: { askingAboutNewLink = true }, onClose: { calls.closeEnded() }
+                )
+                .transition(.banner(from: .top, reduceMotion: reduceMotion))
+            }
+        }
+        .padding(.bottom, showsCallStrip ? 10 : 0)
+        .frame(maxWidth: .infinity)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: calls.currentCall?.id)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: calls.endedCard)
+        .asksBeforeNewCallLink($askingAboutNewLink, calls: calls)
+    }
+
+    /// The buttons, or, while a call rings, its card in their place: where a
+    /// thumb is, with the newest words still above it.
+    private var bottomPanel: some View {
+        ZStack(alignment: .bottom) {
+            if let call = viewModel.calls.ringingCall {
+                CallRingingCard(call: call, onAnswer: { viewModel.calls.answer() }, onDecline: { viewModel.calls.decline() })
+                    .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.height } action: { height in controlBarHeight = height }
+                    .transition(.banner(from: .bottom, reduceMotion: reduceMotion))
+            } else {
+                hidingControlBar
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.25), value: viewModel.calls.ringingCall?.id)
+        .modifier(CallCues(
+            calls: viewModel.calls,
+            ring: { vibrateForCall(.keyword) },
+            ended: { vibrateForCall(.speechResumed) },
+            announce: { announceAlert($0, critical: true) },
+            reveal: revealControls
+        ))
+        .onChange(of: viewModel.calls.showsSimpleScreen, initial: true) { _, _ in
+            SimpleCallWindow.shared.update(for: viewModel)
+        }
+    }
+
+    /// As for a word from the list, without its yellow flash: a ring has
+    /// its own on every phone.
+    private func vibrateForCall(_ vibration: AlertVibration) {
+        let mayLight = vibration == .keyword && viewModel.pipeline.mayLight(.low)
+        let buzzes = viewModel.pipeline.startBuzz(vibration)
+        if mayLight { viewModel.flashCameraLight(for: vibration, importance: .low) }
+        if buzzes { AlertHapticPlayer.shared.play(vibration) }
+    }
+
     private var hidingControlBar: some View {
         controlBar
             .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.height } action: { height in controlBarHeight = height }
@@ -1853,7 +1932,7 @@ struct LiveCaptionView: View {
             voiceOverRunning: UIAccessibility.isVoiceOverRunning,
             switchControlRunning: UIAccessibility.isSwitchControlRunning,
             hardwareKeyboardConnected: hardwareKeyboardConnected,
-            pausedForCall: viewModel.isInterruptedBySystem,
+            pausedForCall: viewModel.isInterruptedBySystem || viewModel.calls.ringingCall != nil,
             covered: isCoveredBySheet,
             lastTouchAt: lastTouchAt,
             now: Date().timeIntervalSince1970
@@ -2317,7 +2396,7 @@ struct LiveCaptionView: View {
     /// caption screen then leaves the banner, pill and flash to it: behind a
     /// half-height sheet both would show, twice, for one doorbell. The
     /// vibration and the VoiceOver announcement still come from here, once.
-    private var isCoveredByAlertScreen: Bool { !openCovers.subtracting([.confirmation]).isEmpty }
+    private var isCoveredByAlertScreen: Bool { !openCovers.subtracting([.confirmation]).isEmpty || viewModel.calls.showsSimpleScreen }
 
     private var openCovers: Set<CaptionCover> {
         var open: Set<CaptionCover> = []
@@ -2510,6 +2589,26 @@ struct CaptionToolSurface: ViewModifier {
                 .background(theme.background.opacity(Self.backingOpacity), in: Capsule())
                 .ozenGlass(in: Capsule(), interactive: interactive, fallback: .thinMaterial, sheen: theme.controlSheen)
         }
+    }
+}
+
+/// What a call does besides showing: the ring's buzz, one soft buzz when it
+/// ends by itself, and what VoiceOver says.
+private struct CallCues: ViewModifier {
+    let calls: CallsModel
+    let ring: () -> Void
+    let ended: () -> Void
+    let announce: (String) -> Void
+    let reveal: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: calls.ringCue) { _, _ in ring() }
+            .onChange(of: calls.endCue) { _, _ in ended() }
+            .onChange(of: calls.ringingCall?.id, initial: true) { _, id in
+                reveal()
+                if id != nil, let call = calls.ringingCall { announce(CallRingingCard.spoken(call)) }
+            }
     }
 }
 

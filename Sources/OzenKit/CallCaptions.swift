@@ -192,7 +192,8 @@ public final class CallCaptions {
         }
     }
 
-    /// Names the call's lines after the caller and, when the setting is on,
+    /// Names the call's lines after the caller, always as someone in the
+    /// call and never as a saved voice, and, when the setting is on,
     /// shows them to the caller as they come. Only what is on this phone's
     /// screen: a line held back for a hidden voice never gets here.
     private func follow(_ call: IncomingCall) {
@@ -205,7 +206,7 @@ public final class CallCaptions {
                 guard let self else { return }
                 let lines = pipeline.segments.filter { !earlier.contains($0.id) }
                 if !call.name.isEmpty {
-                    for line in lines where pipeline.callerLines[line.id] == nil { pipeline.callerLines[line.id] = call.name }
+                    for line in lines where pipeline.callerLines[line.id] == nil { pipeline.callerLines[line.id] = CallPresentation.speaker(call) }
                 }
                 let heard = lines.suffix(Self.heardLines).map(\.text).joined(separator: " ")
                 if call.source == .link, heard != told, settings().calls.showsCallerWhatWasHeard {

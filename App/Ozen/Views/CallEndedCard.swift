@@ -1,0 +1,116 @@
+import OzenKit
+import SwiftUI
+
+struct CallEndedCard: View {
+    let ended: CallsModel.Ended
+    let newLink: CallsModel.NewLink
+    let link: URL?
+    let onNewLink: () -> Void
+    let onClose: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 24
+
+    private var missed: Bool { ended.ending == .missed }
+
+    private var title: String {
+        guard let seconds = ended.seconds else { return ended.ending.title }
+        return "\(ended.ending.title) · \u{2066}\(CallPresentation.duration(seconds))\u{2069}"
+    }
+
+    private var detail: String {
+        ended.ending.detail ?? "\(CallPresentation.who(ended.call)) · \(CallsModel.clock(ended.at))"
+    }
+
+    private var tint: Color {
+        switch ended.ending {
+        case .missed, .lineLost, .phoneCall, .captionsStopped: Color.orange.deepShade
+        case .callerLeft, .hungUp, .declined, .answeredElsewhere: Color.secondary.deepShade
+        }
+    }
+
+    var body: some View {
+        let layout = BannerIconLayout.layout(at: dynamicTypeSize)
+        VStack(alignment: .leading, spacing: 0) {
+            BannerFrame {
+                layout {
+                    Image(systemName: missed ? "phone.arrow.down.left" : "phone.down.fill")
+                        .font(.system(size: min(iconSize, 40), weight: .semibold))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        BannerTitle(title)
+                        Text(detail)
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .multilineTextAlignment(.leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(title). \(detail)")
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("callEndedText")
+            } close: {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.headline)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .padding(.trailing, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tr("סגירה", "Close"))
+                .accessibilityIdentifier("callEndedClose")
+            }
+            if ended.ending == .declined, ended.call.source == .link {
+                newLinkOffer
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 14)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+        .frame(maxWidth: 720)
+        .foregroundStyle(.white)
+        .background(tint, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("callEndedCard")
+        .announcing("\(title). \(detail)", whenTurningTrue: true, alsoWhenFirstShown: true)
+    }
+
+    @ViewBuilder
+    private var newLinkOffer: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(offerText)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+                .announcingEachChange(of: newLink == .idle ? nil : offerText)
+            if newLink == .ready, let link {
+                ShareLink(item: CallText.shareMessage(link.absoluteString)) {
+                    CallButtonLabel(title: CallText.shareLink, systemImage: "square.and.arrow.up", wraps: true)
+                }
+                .buttonStyle(CallButtonStyle(fill: .white, words: tint, edge: .clear))
+                .accessibilityIdentifier("callEndedShareLink")
+            } else {
+                Button(action: onNewLink) {
+                    CallButtonLabel(title: CallText.newLink, systemImage: "arrow.triangle.2.circlepath", wraps: true)
+                }
+                .buttonStyle(CallButtonStyle(fill: .white, words: tint, edge: .clear))
+                .disabled(newLink == .making)
+                .opacity(newLink == .making ? 0.6 : 1)
+                .accessibilityIdentifier("callEndedNewLink")
+            }
+        }
+    }
+
+    private var offerText: String {
+        switch newLink {
+        case .idle: CallText.newLinkOffer
+        case .making: CallText.makingNewLink
+        case .ready: CallText.newLinkReady
+        case .failed: CallText.newLinkFailed
+        }
+    }
+}

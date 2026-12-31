@@ -508,12 +508,15 @@ struct CallCaptionsTests {
         world.engine.emit(token(UUID(), "hi", final: true))
         await soon("a second line") { world.pipeline.committedLineCount == 2 }
         let theirs = try #require(world.pipeline.segments.last)
+        // Never just "Dana": a saved voice may have that name.
+        let inTheCall = CallPresentation.speaker(IncomingCall(id: "typed", name: "Dana"))
+        #expect(inTheCall != "Dana" && inTheCall.contains("Dana"))
         await soon("the name on it") {
             world.clock.pass(0.5)
-            return world.pipeline.displayName(for: theirs) == "Dana"
+            return world.pipeline.displayName(for: theirs) == inTheCall
         }
-        #expect(world.pipeline.speakerNames()(theirs) == "Dana")
-        #expect(world.pipeline.displayName(for: world.pipeline.segments[0]) != "Dana")
+        #expect(world.pipeline.speakerNames()(theirs) == inTheCall)
+        #expect(![inTheCall, "Dana"].contains(world.pipeline.displayName(for: world.pipeline.segments[0])))
     }
 
     // MARK: - The switch and the settings

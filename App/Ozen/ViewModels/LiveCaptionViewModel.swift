@@ -390,7 +390,8 @@ public final class LiveCaptionViewModel {
     public convenience init(
         settingsStore: SettingsStore,
         openingChoiceFile: URL? = nil,
-        synthesizer: (any SpeechSynthesizing)? = nil
+        synthesizer: (any SpeechSynthesizing)? = nil,
+        callLine: (any CallLine)? = nil
     ) {
         // Made here, on the main thread, so it reads whether the app
         // started in the background (see InferencePlacementPlan).
@@ -398,12 +399,14 @@ public final class LiveCaptionViewModel {
         let loadingMarker = WhisperModelStore().loadingMarker
         backgroundState.whenEnteringBackground { loadingMarker.setAside() }
         let audio = AVAudioInputManager()
+        // Passes the microphone through untouched until a call connects.
+        let callAudio = CallAudioSwitch(audio)
         let previewDemand = PreviewDemandBox()
         let (releases, heardRelease) = AsyncStream.makeStream(of: (String, String?).self)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let journal = SessionJournal(fileURL: support.appendingPathComponent("ozen-journal.log"))
         let pipeline = CaptionPipeline(
-            audio: audio,
+            audio: callAudio,
             engineFactory: { settings in
                 switch settings.engine {
                 case .whisperKit:
@@ -466,7 +469,11 @@ public final class LiveCaptionViewModel {
             openingChoice: OpeningChoiceStore(fileURL: openingChoiceFile ?? support.appendingPathComponent("ozen-opening-choice.json")),
             previewDemand: previewDemand,
             modelStore: WhisperModelStore(),
-            modelLoadingMarker: loadingMarker
+            modelLoadingMarker: loadingMarker,
+            callAudio: callAudio,
+            makeCallLine: { computer in
+                callLine ?? HomeCallLine(connector: URLSessionHomeServerConnector(), client: LiveCaptionViewModel.homeServerClient, computer: computer)
+            }
         )
         builtInWorksOnDevice = { AppleSpeechEngine.worksOnDevice(languageCode: $0) }
         Task { @MainActor [weak self] in
@@ -501,7 +508,10 @@ public final class LiveCaptionViewModel {
         openingChoice: OpeningChoiceStore? = nil,
         previewDemand: PreviewDemandBox = PreviewDemandBox(),
         modelStore: WhisperModelStore? = nil,
-        modelLoadingMarker: ModelLoadingMarker? = nil
+        modelLoadingMarker: ModelLoadingMarker? = nil,
+        callAudio: CallAudioSwitch? = nil,
+        makeCallLine: ((@escaping @MainActor () async -> CallComputer?) -> any CallLine)? = nil,
+        callsAround: CallsModel.Surroundings? = nil
     ) {
         let modelStore = modelStore ?? WhisperModelStore(
             downloadBase: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-models-\(UUID())", isDirectory: true)
@@ -540,6 +550,37 @@ public final class LiveCaptionViewModel {
             self.reclaimAudioSession = nil
         }
         self.settings = settingsStore.load()
+        // The line's own closures reach this class through the box: it is
+        // made here, before there is a whole object to point at.
+        let owner = CallsOwner()
+        let line = makeCallLine?({ await owner.viewModel?.callComputer() }) ?? FakeCallLine(state: .off)
+        callCaptions = callAudio.map { audio in
+            CallCaptions(
+                line: line, audio: audio, pipeline: pipeline,
+                settings: { owner.viewModel?.settings ?? .default },
+                newConversation: { owner.viewModel?.startConversation(for: $0) }
+            )
+        }
+        calls = CallsModel(line: line, around: callsAround ?? CallsModel.Surroundings(
+            settings: { owner.viewModel?.settings.calls ?? CallSettings() },
+            isInterrupted: { owner.viewModel?.isInterruptedBySystem ?? false },
+            captionsRun: { [pipeline] in pipeline.phase.isListening || pipeline.phase.isTransitioning },
+            isQuietHour: {
+                let now = Date().timeIntervalSince1970
+                return owner.viewModel?.settings.quietHours.isQuiet(now: now, utcOffsetSeconds: TimeZone.current.secondsFromGMT()) ?? false
+            },
+            screenReaderRuns: { UIAccessibility.isVoiceOverRunning },
+            postNotification: { owner.viewModel?.postAwayAlert($0) },
+            withdrawNotification: { withdrawNotification?($0) },
+            isSilent: { [pipeline] in
+                // Words still coming are someone speaking, however faintly.
+                let lastWord = pipeline.segments.last?.lastUpdateTimestamp ?? 0
+                return pipeline.nobodySpoke(for: CallsModel.silentAfter, since: $0)
+                    && Date().timeIntervalSince1970 - lastWord >= CallsModel.silentAfter
+            },
+            note: { owner.viewModel?.note($0) }
+        ))
+        owner.viewModel = self
         preparePhone()
         refreshPreviewDemand()
         refreshSavingTrouble()
@@ -594,6 +635,7 @@ public final class LiveCaptionViewModel {
                 self?.holdCaptionsIfStillSpeaking()
                 self?.checkCaptionsStillRunning()
                 self?.keepOpeningChoice()
+                if self?.settings.calls.takesCalls == true { self?.callsChanged() }
                 self?.checkDownloadBackgrounded()
                 self?.refreshLockScreen()
             }
@@ -650,6 +692,7 @@ public final class LiveCaptionViewModel {
             await self?.loadRecentConversation()
         }
         awaySound.restore(awaySoundStore?.read(), now: Date().timeIntervalSince1970)
+        callsChanged()
     }
 
     // MARK: - Journal
@@ -767,6 +810,8 @@ public final class LiveCaptionViewModel {
             if !isActive { journal?.flush() }
         }
         isAppActive = isActive
+        calls.appActivityChanged(isActive: isActive)
+        callsChanged()
         openingChoice?.saveAgain()
         pipeline.watched = isActive
         refreshPreviewDemand()
@@ -1052,6 +1097,7 @@ public final class LiveCaptionViewModel {
 
     /// The app is being ended on purpose, not cut off.
     public func appWillTerminate() {
+        if calls.currentCall != nil { calls.hangUp() }
         listeningKeepAliveTask?.cancel()
         listeningKeepAliveTask = nil
         autosaveTask?.cancel()
@@ -2030,6 +2076,7 @@ public final class LiveCaptionViewModel {
             stored.codeFailed = !stored.codeSaved
         }
         if stored.codeSaved {
+            callsChanged()
             beamRestart?.cancel()
         }
         return stored
@@ -2279,6 +2326,7 @@ public final class LiveCaptionViewModel {
 
     /// The home server's pairing code was saved or removed in Settings.
     public func homeServerCodeChanged() async {
+        callsChanged()
         beamRestart?.cancel()
         if settings.engine == .homeServer {
             await restartIfRunning()
@@ -2928,7 +2976,10 @@ public final class LiveCaptionViewModel {
         guard let synthesizer else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, synthesizer.canSay(trimmed) else { return false }
-        if speechPause.willSpeak(captionsListening: pipeline.phase.isListening) {
+        // In a call captions come from the caller, not from the microphone:
+        // there is nothing to keep the phone's own voice out of, and pausing
+        // would end the call.
+        if !calls.isConnected, speechPause.willSpeak(captionsListening: pipeline.phase.isListening) {
             pipeline.pause()
         }
         synthesizer.speak(trimmed, rate: settings.speechRate, generation: speechPause.generation)
@@ -2950,6 +3001,7 @@ public final class LiveCaptionViewModel {
 
     /// Asks the room to say that again, aloud, straight from a caption line.
     public func askToRepeat() {
+        guard !calls.send(Self.repeatRequest) else { return }
         repeatNotHeard = speak(Self.repeatRequest) ? outputVolume().flatMap { SpeakingVolume.notice(outputVolume: $0) } : nil
     }
 
@@ -2971,7 +3023,7 @@ public final class LiveCaptionViewModel {
     /// starting up when she tapped a phrase) would caption the phone's own
     /// voice; they pause until it's done, like captions already running.
     private func holdCaptionsIfStillSpeaking() {
-        guard pipeline.phase.isListening, synthesizer?.isBusy == true,
+        guard !calls.isConnected, pipeline.phase.isListening, synthesizer?.isBusy == true,
               speechPause.captionsCameOnWhileSpeaking()
         else { return }
         pipeline.pause()
@@ -3474,8 +3526,9 @@ public final class LiveCaptionViewModel {
         let language = spokenLanguageCode
         let utcOffset = HistoryDays.localOffset(at: startedAt)
         let zone = TimeZone.current.identifier
+        let callTitle = callConversation.flatMap { $0.id == id ? $0.title : nil }
         let record: @Sendable () -> TranscriptSessionRecord = {
-            TranscriptSessionRecord.make(
+            var made = TranscriptSessionRecord.make(
                 from: Self.historyLines(lines, in: offset..<lines.count, excluding: excluded),
                 speakerName: { names($0) },
                 id: id,
@@ -3489,6 +3542,11 @@ public final class LiveCaptionViewModel {
                 utcOffsetSeconds: utcOffset,
                 timeZoneIdentifier: zone
             )
+            if let callTitle {
+                made.title = callTitle
+                made.titleIsAutomatic = true
+            }
+            return made
         }
         return record
     }
@@ -3783,6 +3841,90 @@ public final class LiveCaptionViewModel {
         }
     }
 
+    // MARK: - Calls
+
+    /// What the screens show of a call and what a person can do in one.
+    public let calls: CallsModel
+    @ObservationIgnored private let callCaptions: CallCaptions?
+    /// The conversation a call is saved as, and its name in History.
+    @ObservationIgnored private var callConversation: (id: UUID, title: String)?
+
+    public var callSettings: CallSettings {
+        get { settings.calls }
+        set {
+            guard newValue != settings.calls else { return }
+            settings.calls = newValue
+            persist()
+        }
+    }
+
+    /// The caller hears this phone's microphone right now.
+    public var callHearsMicrophone: Bool { callCaptions?.microphoneIsOn ?? calls.line.sendsMicrophone }
+
+    /// What the caller said in this call, for the simple screen: nothing the
+    /// room said before it, and nobody marked not to be captioned.
+    public var callLines: [TranscriptSegment] {
+        if let lines = lastCallLines, calls.ended?.id == lines.call { return lines.lines }
+        guard callConversation?.id == historySessionID, calls.currentCall != nil || calls.ended != nil else { return [] }
+        return currentHistorySegments.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    /// The next conversation begins a moment after a call is over, and the
+    /// screen that says so still shows the call's last words.
+    private var lastCallLines: (call: String, lines: [TranscriptSegment])?
+
+    #if DEBUG
+    func startCallForScreenshots(_ call: IncomingCall) { startConversation(for: call) }
+    #endif
+
+    /// Asks for notifications as calls are turned on: iOS asks once, and a
+    /// call that rings while Ozen is away shows nowhere else.
+    public func askToNotifyAboutCalls() async {
+        _ = await AlertNotifier.shared.requestAuthorization()
+        refreshNotificationsAllowed()
+    }
+
+    /// Opens or closes the line as the settings say, and connects again when
+    /// the home computer's address or code changed.
+    func callsChanged() {
+        guard let callCaptions else { return }
+        if settings.calls.takesCalls, postNotification != nil, callActionsLanguage != uiLanguage {
+            callActionsLanguage = uiLanguage
+            AlertNotifier.shared.registerCallActions { [weak self] in self?.calls.notificationAction($0, notice: $1) }
+        }
+        // Away and not listening, iOS stops the app within seconds and the
+        // line with it. Closed properly, the computer tells a caller at once
+        // that nobody can answer, rather than letting it ring for nobody.
+        guard isAppActive || pipeline.phase.isListening || calls.line.phase.isBusy else {
+            calls.line.close()
+            return
+        }
+        callCaptions.settingsChanged()
+    }
+
+    @ObservationIgnored private var callActionsLanguage: UILanguage?
+
+    private func callComputer() async -> CallComputer? {
+        let settings = settings
+        guard let code = await Task.detached(priority: .userInitiated, operation: { HomeServerCodeStore.read() }).value,
+              !settings.homeServerAddress.isEmpty else { return nil }
+        return CallComputer(
+            address: settings.homeServerAddress, certificatePin: settings.homeServerCertificatePin,
+            pairingCode: code, shownName: settings.calls.nameShownToCallers
+        )
+    }
+
+    /// A call is a conversation of its own in History, "Call with Dana",
+    /// between what was said in the room before it and after it.
+    private func startConversation(for call: IncomingCall?) {
+        lastCallLines = calls.ended.map { ($0.call.id, callLines) }
+        let lastSaid = currentHistorySegments.map(\.lastUpdateTimestamp).max()
+        closeHistorySession(endedAt: lastSaid ?? Date().timeIntervalSince1970)
+        pipeline.startNewConversation()
+        callConversation = call.map { (historySessionID, CallPresentation.historyTitle($0)) }
+        if pipeline.phase.isListening { historySessionStartedAt = Date().timeIntervalSince1970 }
+    }
+
     // MARK: - Persistence
 
     private var pendingPersistTask: Task<Void, Never>?
@@ -3802,6 +3944,7 @@ public final class LiveCaptionViewModel {
             written = false
         }
         refreshSavingTrouble()
+        callsChanged()
         return written
     }
 
@@ -3863,6 +4006,11 @@ public final class LiveCaptionViewModel {
         URLCache.shared.removeAllCachedResponses()
         persistHistory(ended: false)
     }
+}
+
+@MainActor
+private final class CallsOwner {
+    weak var viewModel: LiveCaptionViewModel?
 }
 
 /// A buzz the device couldn't give, flashed at the screen's edge instead.

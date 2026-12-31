@@ -20,6 +20,9 @@ public struct AlertNotificationContent: Sendable, Equatable {
     /// sentence, which can hold what someone said, stays hidden.
     public static let categories = ["sounds", "keywords", "status"]
     public var categoryIdentifier: String { threadIdentifier }
+    /// A call by link that rings while Ozen is away, with Answer and Decline
+    /// on it. Registered only once calls are on (see `AlertNotifier`).
+    public static let callCategory = "calls"
 
     public func quietly() -> AlertNotificationContent {
         var copy = self
@@ -28,9 +31,9 @@ public struct AlertNotificationContent: Sendable, Equatable {
     }
 
     /// Whether a delivered notification's identifier is one of the sound or
-    /// word alerts, as opposed to the app's other notices.
+    /// word alerts or a call, as opposed to the app's other notices.
     public static func isAlertIdentifier(_ identifier: String) -> Bool {
-        identifier.hasPrefix("sound-") || identifier.hasPrefix("keyword-")
+        identifier.hasPrefix("sound-") || identifier.hasPrefix("keyword-") || identifier.hasPrefix("call-")
     }
 
     /// The alerts a return-to-screen sweep may remove: those delivered no

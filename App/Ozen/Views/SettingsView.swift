@@ -145,6 +145,8 @@ struct SettingsView: View {
                 displaySection.id(SettingsSection.display)
                 displayOptionsSection
                 alertsSection.id(SettingsSection.alerts)
+                CallsSection(viewModel: viewModel) { heading(.calls) }
+                    .id(SettingsSection.calls)
                 speechSection.id(SettingsSection.speech)
                 spokenLanguageSection.id(SettingsSection.spokenLanguage)
                 languageSection.id(SettingsSection.appLanguage)
