@@ -26,6 +26,7 @@ final class DrawnScreen {
 
     let window: UIWindow
     private let host: UIHostingController<AnyView>
+    private var safe: UIEdgeInsets
 
     init(_ view: some View, size: CGSize, safe: UIEdgeInsets = .zero, text: UIContentSizeCategory = .large, wide: Bool = false) throws {
         _ = Self.elementsAreOn
@@ -37,11 +38,29 @@ final class DrawnScreen {
         host.traitOverrides.preferredContentSizeCategory = text
         host.traitOverrides.horizontalSizeClass = wide ? .regular : .compact
         host.traitOverrides.verticalSizeClass = size.height < 500 ? .compact : .regular
+        self.safe = safe
         window.rootViewController = host
         window.makeKeyAndVisible()
+        leaves(safe)
+    }
+
+    private func leaves(_ safe: UIEdgeInsets) {
         let given = window.safeAreaInsets
         host.additionalSafeAreaInsets = UIEdgeInsets(
             top: safe.top - given.top, left: safe.left - given.left, bottom: safe.bottom - given.bottom, right: safe.right - given.right
+        )
+    }
+
+    /// Brings a keyboard of this height, or takes it away: its place, and the
+    /// notice that the screens listen to. A simulator for which a real
+    /// keyboard counts as connected never shows its own.
+    func keyboard(_ height: CGFloat?) {
+        let size = window.bounds.size
+        leaves(UIEdgeInsets(top: safe.top, left: safe.left, bottom: max(height ?? 0, safe.bottom), right: safe.right))
+        let frame = CGRect(x: 0, y: size.height - (height ?? 0), width: size.width, height: height ?? 0)
+        NotificationCenter.default.post(
+            name: height == nil ? UIResponder.keyboardWillHideNotification : UIResponder.keyboardWillShowNotification, object: nil,
+            userInfo: [UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: frame), UIResponder.keyboardAnimationDurationUserInfoKey: 0.0]
         )
     }
 
@@ -51,10 +70,8 @@ final class DrawnScreen {
         host.traitOverrides.verticalSizeClass = size.height < 500 ? .compact : .regular
         host.additionalSafeAreaInsets = .zero
         window.layoutIfNeeded()
-        let given = window.safeAreaInsets
-        host.additionalSafeAreaInsets = UIEdgeInsets(
-            top: safe.top - given.top, left: safe.left - given.left, bottom: safe.bottom - given.bottom, right: safe.right - given.right
-        )
+        self.safe = safe
+        leaves(safe)
     }
 
     /// Presses a button the way VoiceOver does, by its identifier or label.

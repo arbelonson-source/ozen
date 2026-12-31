@@ -227,7 +227,7 @@ jobs:
           # The server tells the phone which release it came from.
           echo "$TAG" > server/VERSION
           cp LICENSE server/LICENSE
-          (cd server && zip -q ../ozen-home-server.zip ozen_server.py enhance.py pairing.py lan_tls.py link_status.py calls.py call-page.html try_server.py download_models.py wait_ready.py requirements.txt setup-windows.ps1 VERSION LICENSE)
+          (cd server && zip -q ../ozen-home-server.zip ozen_server.py enhance.py pairing.py lan_tls.py link_status.py calls.py call-page.html try_server.py download_models.py wait_ready.py start_options.py requirements.txt setup-windows.ps1 VERSION LICENSE)
           bash scripts/stamp-home-setup.sh server/Ozen-Home-Setup.cmd "$TAG" ozen-home-server.zip Ozen-Home-Setup.cmd
           gh release create "$TAG" Ozen.ipa ozen-home-server.zip Ozen-Home-Setup.cmd Ozen.apk \
             --target "${{ github.sha }}" \

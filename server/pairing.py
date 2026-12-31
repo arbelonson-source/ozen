@@ -4,6 +4,7 @@ import io
 import ipaddress
 import json
 import os
+import platform
 import re
 import socket
 import subprocess
@@ -221,11 +222,14 @@ def main():
     if args.funnel_check:
         sys.exit(0 if tailscale_address(args.port) else 1)
 
-    address = args.address or (lan_address() if args.lan else tailscale_address(args.port))
-    discovered_funnel = bool(address and not args.address and not args.lan)
-    if not address and not args.lan:
+    address = args.address or (None if args.lan else tailscale_address(args.port))
+    discovered_funnel = bool(address and not args.address)
+    if not address:
+        if "microsoft" in platform.release().lower():
+            sys.exit("Your phone may not reach the address inside WSL. Use the Windows installer for home Wi-Fi, "
+                     "or give --address an address the phone can reach.")
         address = lan_address()
-        if address:
+        if address and not args.lan:
             print(f"No Tailscale Funnel reaches port {args.port} (tailscale funnel --bg {args.port}); this QR code works on "
                   "the home Wi-Fi only.", file=sys.stderr)
     if not address:
