@@ -30,6 +30,13 @@ public actor HomeServerEngine: TranscriptionEngine {
     private var speechBlock: [Float] = []
     private var answeredInBlock = 0
     private var speechSinceReply = 0
+    /// Where the last speech that was sent ended, and how far the finished
+    /// lines reach: what lies between has no answer yet. Nil until a line
+    /// says how far it reaches. A computer that never does (all since
+    /// 0.2.31 do) answers all that was sent with any answer.
+    private var lastSpeechSent = 0
+    private var answeredThrough: Int?
+    private var owesAnswer: Bool { answeredThrough.map { lastSpeechSent > $0 + 8 } ?? (speechSinceReply > 0) }
     private var stalled = false
     private var pingSentAt: ContinuousClock.Instant?
     private var pongLost = false
@@ -224,6 +231,8 @@ public actor HomeServerEngine: TranscriptionEngine {
         speechBlock.removeAll(keepingCapacity: true)
         answeredInBlock = 0
         speechSinceReply = 0
+        lastSpeechSent = 0
+        answeredThrough = nil
         speechDetector = EnergyVoiceDetector.forWhisperLines()
         let sender = Task {
             for await chunk in audio {
@@ -361,7 +370,7 @@ public actor HomeServerEngine: TranscriptionEngine {
                 } else if pongLost {
                     verified = nil
                     continuation.finish(throwing: EngineUnavailability.homeServerUnreachable("no answer to a ping for \(Int(pongSeconds)) s"))
-                } else if Task.isCancelled || (endSent && ((error as? SocketClosed)?.code == 1_000 || (shown.isEmpty && speechSinceReply == 0))) {
+                } else if Task.isCancelled || (endSent && ((error as? SocketClosed)?.code == 1_000 || (shown.isEmpty && !owesAnswer))) {
                     // After the end the computer answers what is left and
                     // closes with 1000. A connection that breaks while an
                     // answer is still owed lost the last words: someone else
@@ -390,6 +399,7 @@ public actor HomeServerEngine: TranscriptionEngine {
             else { continue }
             // Even a silent or filtered final consumes its audio.
             let span = bounds.span(end: end, final: isFinal, sent: samplesSent)
+            if isFinal, let end { answeredThrough = max(answeredThrough ?? 0, end) }
             let id = ids[number] ?? UUID()
             ids[number] = id
             // The same checks the phone's own model gets: the names list
@@ -435,12 +445,16 @@ public actor HomeServerEngine: TranscriptionEngine {
     /// crosses two sends. A brief noise followed by silence must never
     /// turn into 35 seconds of unanswered speech.
     private func noteSending(_ pcm: Data) {
+        let sentBefore = samplesSent
         samplesSent += pcm.count / 2
         for offset in stride(from: 0, to: pcm.count, by: 2) {
             let value = UInt16(pcm[offset]) | (UInt16(pcm[offset + 1]) << 8)
             speechBlock.append(Float(Int16(bitPattern: value)) / 32768)
             if speechBlock.count == EnergyVoiceDetector.blockSamples {
-                if speechDetector.isSpeech(speechBlock) { speechSinceReply += speechBlock.count - answeredInBlock }
+                if speechDetector.isSpeech(speechBlock) {
+                    speechSinceReply += speechBlock.count - answeredInBlock
+                    lastSpeechSent = sentBefore + offset / 2 + 1
+                }
                 speechBlock.removeAll(keepingCapacity: true)
                 answeredInBlock = 0
             }

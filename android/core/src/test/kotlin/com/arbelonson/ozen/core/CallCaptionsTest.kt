@@ -91,6 +91,9 @@ private class World(
         test.runCurrent()
     }
 
+    /** Long enough to end a line. */
+    fun callerIsSilent() = repeat(8) { caller(0f) }
+
     /** The lines, each with whose it is. */
     val written: List<String> get() = pipeline.segments.map { "${pipeline.displayName(it).take(4)}: ${it.text}${if (it.isCommitted) "" else " (open)"}" }
 
@@ -1367,6 +1370,131 @@ class LastWordsTest {
     }
 
     /**
+     * One line finished after the hang-up says nothing about the next, which
+     * may take a slow recognizer longer.
+     */
+    @Test
+    fun `the last of two sentences has its own time`() = runTest {
+        val lastPass = PrepareGate()
+        val world = World(this, recognizer = OnTestTime(ClosesAtSilence(lastPass = lastPass, reportsSpeechPositions = true), ::virtualNow))
+        world.call()
+        world.line.sound!!.hear(Words.sound("see you").reduce(FloatArray::plus) + FloatArray(12_800) + Words.sound("good").first())
+        world.line.end(CallEndReason.CallerLeft)
+        world.soon("the first alone") { world.written == listOf("Dana: see you") }
+        // More than 1.5 seconds, less than 8.
+        world.pass(5.0)
+        assertEquals(1, world.conversations.size)
+        lastPass.open()
+        world.soon("closed") { world.conversations.size == 2 }
+        assertEquals(listOf("Dana: see you", "Dana: good"), world.written)
+    }
+
+    /**
+     * The computer is slow: when it answers the first of two sentences, the
+     * caller has hung up already, and then the connection breaks.
+     */
+    @Test
+    fun `the answer to one sentence is none to the next`() = runTest {
+        for (byThePhone in listOf(true, false)) {
+            val computer = ListeningComputer(ListeningComputer.AtTheEnd.AnswersOnce)
+            val home = HomeServerEngine("10.0.0.5", { "1234" }, computer)
+            val world = World(this, recognizer = home, cover = ClosesAtSilence(isMissing = !byThePhone), recovery = AutoRecoveryPolicy())
+            world.call()
+            world.callerSays("see you")
+            world.callerIsSilent()
+            world.callerSays("good evening")
+            world.line.end(CallEndReason.CallerLeft)
+            if (!byThePhone) {
+                world.soon("the break") { world.pipeline.phase is PipelinePhase.Failed }
+                computer.comesBack()
+            }
+            world.soon("closed") { world.conversations.size == 2 }
+            assertEquals(listOf("Dana: see you", "Dana: good evening"), world.written, "$byThePhone")
+        }
+    }
+
+    /**
+     * Everything is answered when the connection breaks, by a computer that
+     * says how far its answers reach and by one from before that.
+     */
+    @Test
+    fun `what is answered is not recognized again`() = runTest {
+        for (tellsHowFar in listOf(true, false)) {
+            for (sentences in listOf(listOf("see you"), listOf("see you", "good evening"))) {
+                val computer = ListeningComputer(ListeningComputer.AtTheEnd.AnswersAndBreaks, tellsHowFar)
+                val cover = ClosesAtSilence()
+                val world = World(this, recognizer = home(computer), cover = cover, recovery = AutoRecoveryPolicy())
+                world.call()
+                for (sentence in sentences) {
+                    world.callerSays(sentence)
+                    if (sentence != sentences.last()) world.callerIsSilent()
+                }
+                world.line.end(CallEndReason.CallerLeft)
+                world.soon("closed") { world.conversations.size == 2 }
+                assertEquals(sentences.map { "Dana: $it" }, world.written, "$tellsHowFar")
+                assertEquals(0, cover.streamsStarted)
+                assertTrue(world.pipeline.eventLog.events.none { it.kind is PipelineEvent.Kind.Failed })
+            }
+        }
+    }
+
+    /**
+     * The phone says a phrase, and another before the recognizer has read
+     * what it was given to hear again, or when it has read a part of it.
+     */
+    @Test
+    fun `a second phrase takes nothing either`() = runTest {
+        for (readsAPart in listOf(false, true)) {
+            val engine = ClosesAtSilence(readsOnly = listOf(0, if (readsAPart) 16_000 else 0), reportsSpeechPositions = true)
+            val world = World(this, recognizer = OnTestTime(engine, ::virtualNow))
+            world.call()
+            world.soon("listening") { engine.streamsStarted == 1 && world.pipeline.phase == PipelinePhase.Listening }
+            world.callerSays("see you")
+            world.callerIsSilent()
+            world.callerSays("good evening")
+            world.pipeline.pause(forSpeech = true)
+            world.pipeline.resume(world.settings)
+            world.soon("listening again") { engine.streamsStarted == 2 && world.pipeline.phase == PipelinePhase.Listening }
+            if (readsAPart) world.soon("the first") { world.written == listOf("Dana: see you") }
+            world.pipeline.pause(forSpeech = true)
+            world.pipeline.resume(world.settings)
+            world.line.end(CallEndReason.CallerLeft)
+            world.soon("closed") { world.conversations.size == 2 }
+            assertEquals(listOf("Dana: see you", "Dana: good evening"), world.written, "$readsAPart")
+        }
+    }
+
+    /** Nothing is waited for then, but whoever comes next waits for the same model. */
+    @Test
+    fun `a call without a sound during a load that never ends holds up nobody`() = runTest {
+        for (nextCall in listOf(false, true)) {
+            val fresh = ClosesAtSilence()
+            val world = World(this, recognizer = ClosesAtSilence(loading = PrepareGate()), another = fresh)
+            backgroundScope.launch { world.pipeline.start(world.settings) }
+            val loading = PipelinePhase.PreparingEngine(EnginePreparationProgress(EnginePreparationProgress.Stage.LoadingModel))
+            world.soon("the room begins to load it") { world.pipeline.phase == loading }
+            world.call("Dana")
+            world.line.end(CallEndReason.CallerLeft)
+            world.pass(1.0)
+            assertEquals(2, world.conversations.size)
+            if (nextCall) {
+                world.call("Noa")
+                world.callerSays("good evening")
+            }
+            world.pass(43.0)
+            assertEquals(0, fresh.streamsStarted)
+            world.pass(2.0)
+            if (nextCall) {
+                world.soon("a new one") { world.written == listOf("Noa : good evening") }
+            } else {
+                world.soon("a new one") { world.pipeline.phase == PipelinePhase.Listening }
+                world.room(0.625f)
+                world.soon("the room") { 0.625f in fresh.samplesSeen }
+            }
+        }
+    }
+
+    /**
      * What the recognizer hadn't read yet, or not finished, when the phone
      * began to say a phrase. A long sentence began before the last seconds,
      * which are all that is ever recognized again.
@@ -1386,7 +1514,7 @@ class LastWordsTest {
             world.callerSays("tomorrow")
             if (sentence != "unread") hears(world, "see you")
             if (sentence == "finished") {
-                repeat(8) { world.caller(0f) }
+                world.callerIsSilent()
                 world.soon("the line") { world.written == listOf("Dana: see you tomorrow") }
             }
             world.pipeline.pause(forSpeech = true)

@@ -10,12 +10,17 @@ private struct Line {
     private var words: [String] = []
     private var last: Float = 0
     private var quiet = 0
+    private(set) var heard = 0
+    private var spokenTo = 0
 
-    enum News { case guess(String), finished(String) }
+    /// With where its last word ended.
+    enum News { case guess(String, end: Int), finished(String, end: Int) }
 
     mutating func hear(_ samples: [Float]) -> [News] {
         var news: [News] = []
         for sample in samples {
+            heard += 1
+            if sample != 0 { spokenTo = heard }
             if sample == 0 {
                 last = 0
                 quiet += 1
@@ -24,7 +29,7 @@ private struct Line {
                 last = sample
                 quiet = 0
                 words.append(Words.at(sample))
-                if words.count > 1 { news.append(.guess(words.dropLast().joined(separator: " "))) }
+                if words.count > 1 { news.append(.guess(words.dropLast().joined(separator: " "), end: heard - 1)) }
             }
         }
         return news
@@ -32,7 +37,7 @@ private struct Line {
 
     mutating func end() -> [News] {
         defer { words = [] }
-        return words.isEmpty ? [] : [.finished(words.joined(separator: " "))]
+        return words.isEmpty ? [] : [.finished(words.joined(separator: " "), end: spokenTo)]
     }
 }
 
@@ -59,9 +64,14 @@ final class ClosesAtSilence: TranscriptionEngine, @unchecked Sendable {
     let reading: PrepareGate?
     /// Holds what the end of the sound brings: the last pass takes a while.
     let lastPass: PrepareGate?
+    /// How many samples its first streams read before they hang, one after
+    /// the other, and whether it says where its lines end.
+    let readsOnly: [Int]
+    let reportsSpeechPositions: Bool
     private let lock = NSLock()
     private var heard: [Float] = []
     private var ends = 0
+    private var streams = 0
     private var report: (@Sendable (EnginePreparationProgress) -> Void)?
 
     /// How far the loading is, as a download says again and again.
@@ -70,7 +80,8 @@ final class ClosesAtSilence: TranscriptionEngine, @unchecked Sendable {
     init(
         _ kind: TranscriptionEngineKind = .whisperKit, afterTheEnd: AfterTheEnd = .finishes,
         loading: PrepareGate? = nil, loadingShows: EnginePreparationProgress.Stage = .loadingModel,
-        isMissing: Bool = false, reading: PrepareGate? = nil, lastPass: PrepareGate? = nil
+        isMissing: Bool = false, reading: PrepareGate? = nil, lastPass: PrepareGate? = nil,
+        readsOnly: [Int] = [], reportsSpeechPositions: Bool = false
     ) {
         self.kind = kind
         self.afterTheEnd = afterTheEnd
@@ -79,8 +90,11 @@ final class ClosesAtSilence: TranscriptionEngine, @unchecked Sendable {
         self.isMissing = isMissing
         self.reading = reading
         self.lastPass = lastPass
+        self.readsOnly = readsOnly
+        self.reportsSpeechPositions = reportsSpeechPositions
     }
 
+    var streamsStarted: Int { lock.withLock { streams } }
     var samplesSeen: [Float] { lock.withLock { heard } }
     /// How many streams were told that no more sound comes.
     var toldTheEnd: Int { lock.withLock { ends } }
@@ -95,24 +109,33 @@ final class ClosesAtSilence: TranscriptionEngine, @unchecked Sendable {
     }
 
     func stream(languageCode: String, audio: AsyncStream<[Float]>) -> AsyncThrowingStream<TranscriptToken, Error> {
-        AsyncThrowingStream { tokens in
+        let most = lock.withLock {
+            defer { streams += 1 }
+            return streams < readsOnly.count ? readsOnly[streams] : Int.max
+        }
+        return AsyncThrowingStream { tokens in
             let task = Task {
                 var line = Line(), id = UUID()
                 func write(_ news: [Line.News]) {
                     for one in news {
                         switch one {
-                        case .guess(let text): tokens.yield(TranscriptToken(utteranceID: id, text: text, isFinal: false, timestamp: 1_000))
-                        case .finished(let text):
-                            tokens.yield(TranscriptToken(utteranceID: id, text: text, isFinal: true, timestamp: 1_000))
+                        case .guess(let text, _): tokens.yield(TranscriptToken(utteranceID: id, text: text, isFinal: false, timestamp: 1_000))
+                        case .finished(let text, let end):
+                            tokens.yield(TranscriptToken(
+                                utteranceID: id, text: text, isFinal: true, timestamp: 1_000,
+                                speechEndSample: self.reportsSpeechPositions ? end : nil
+                            ))
                             id = UUID()
                         }
                     }
                 }
                 await self.reading?.wait()
-                for await chunk in audio {
+                var sound = audio.makeAsyncIterator()
+                while line.heard < most, let chunk = await sound.next() {
                     self.lock.withLock { self.heard += chunk }
                     write(line.hear(chunk))
                 }
+                if line.heard >= most { try? await Task.sleep(for: .seconds(3_600)) }
                 if Task.isCancelled { return tokens.finish() }
                 self.lock.withLock { self.ends += 1 }
                 await self.lastPass?.wait()
@@ -131,7 +154,14 @@ final class ClosesAtSilence: TranscriptionEngine, @unchecked Sendable {
 /// nothing.
 final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
     /// What becomes of the connection once it is told `end`.
-    enum AtTheEnd: CaseIterable, Sendable { case answers, breaks, goesAway }
+    enum AtTheEnd: CaseIterable, Sendable {
+        case answers, breaks, goesAway
+        /// It is slow, has said nothing by then, and breaks after its first
+        /// answer.
+        case answersOnce
+        /// It has answered everything, and then the connection breaks.
+        case answersAndBreaks
+    }
 
     private let atTheEnd: AtTheEnd
     private let lock = NSLock()
@@ -139,10 +169,17 @@ final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
     private var isGone = false
     private var hasBeenGone = false
 
-    init(atTheEnd: AtTheEnd = .answers) { self.atTheEnd = atTheEnd }
+    /// Whether its answers say how far in the sound they reach, as those of
+    /// every computer since 0.2.31 do.
+    private let tellsHowFar: Bool
+
+    init(atTheEnd: AtTheEnd = .answers, tellsHowFar: Bool = true) {
+        self.atTheEnd = atTheEnd
+        self.tellsHowFar = tellsHowFar
+    }
 
     func open(_ url: URL) async throws -> any HomeServerSocket {
-        let socket = Socket(atTheEnd: lock.withLock { hasBeenGone } ? .answers : atTheEnd) { [weak self] in self?.isGoneNow() }
+        let socket = Socket(atTheEnd: lock.withLock { hasBeenGone } ? .answers : atTheEnd, tellsHowFar: tellsHowFar) { [weak self] in self?.isGoneNow() }
         let isGone = lock.withLock {
             opened.append(socket)
             return self.isGone
@@ -173,15 +210,18 @@ final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
         struct Closed: Error {}
         private var line = Line()
         private var number = 0
+        private var late: [String] = []
         private var queue: [String] = []
         private var reader: CheckedContinuation<String, any Error>?
         private var isClosed = false
         private var closing: any Error = Closed()
         private let atTheEnd: AtTheEnd
+        private let tellsHowFar: Bool
         private let gone: @Sendable () -> Void
 
-        init(atTheEnd: AtTheEnd, gone: @escaping @Sendable () -> Void) {
+        init(atTheEnd: AtTheEnd, tellsHowFar: Bool, gone: @escaping @Sendable () -> Void) {
             self.atTheEnd = atTheEnd
+            self.tellsHowFar = tellsHowFar
             self.gone = gone
         }
 
@@ -194,6 +234,13 @@ final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
                     write(line.end())
                     closing = SocketClosed(code: 1_000, reason: "")
                 case .breaks: gone()
+                case .answersAndBreaks:
+                    write(line.end())
+                    gone()
+                case .answersOnce:
+                    write(line.end())
+                    if let first = late.first { say(first) }
+                    gone()
                 case .goesAway:
                     gone()
                     closing = SocketClosed(code: 1_001, reason: "going away")
@@ -207,12 +254,17 @@ final class ListeningComputer: HomeServerConnecting, @unchecked Sendable {
             write(line.hear(CallPCM.samples(data) ?? []))
         }
 
+        private func reach(_ end: Int) -> String { tellsHowFar ? #","end_s":\#(Double(end) / 16_000)"# : "" }
+
         private func write(_ news: [Line.News]) {
             for one in news {
                 switch one {
-                case .guess(let text): say(#"{"type":"text","utterance":\#(number),"text":"\#(text)","final":false,"confidence":0.9}"#)
-                case .finished(let text):
-                    say(#"{"type":"text","utterance":\#(number),"text":"\#(text)","final":true,"confidence":0.9}"#)
+                case .guess(let text, let end):
+                    guard atTheEnd != .answersOnce else { continue }
+                    say(#"{"type":"text","utterance":\#(number),"text":"\#(text)","final":false,"confidence":0.9\#(reach(end))}"#)
+                case .finished(let text, let end):
+                    let answer = #"{"type":"text","utterance":\#(number),"text":"\#(text)","final":true,"confidence":0.9\#(reach(end))}"#
+                    if atTheEnd == .answersOnce { late.append(answer) } else { say(answer) }
                     number += 1
                 }
             }

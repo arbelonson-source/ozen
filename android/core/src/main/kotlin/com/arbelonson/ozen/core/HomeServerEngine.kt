@@ -82,6 +82,14 @@ class HomeServerEngine(
     private var blockFill = 0
     private var answeredInBlock = 0
     private var speechSinceReply = 0
+
+    // Where the last speech that was sent ended, and how far the finished
+    // lines reach: what lies between has no answer yet. Null until a line
+    // says how far it reaches. A computer that never does (all since 0.2.31
+    // do) answers all that was sent with any answer.
+    private var lastSpeechSent = 0
+    private var answeredThrough: Int? = null
+    private val owesAnswer: Boolean get() = answeredThrough?.let { lastSpeechSent > it + 8 } ?: (speechSinceReply > 0)
     private var stalled = false
     private var pingSentAt: TimeMark? = null
     private var pongLost = false
@@ -235,6 +243,8 @@ class HomeServerEngine(
             blockFill = 0
             answeredInBlock = 0
             speechSinceReply = 0
+            lastSpeechSent = 0
+            answeredThrough = null
             speechDetector = EnergyVoiceDetector.forWhisperLines()
         }
         // Not children of this call, as the Swift engine's tasks are not: a
@@ -363,7 +373,7 @@ class HomeServerEngine(
                     // closes with 1000. A connection that breaks while an
                     // answer is still owed lost the last words: someone else
                     // has to recognize them.
-                    val ended = endSent && ((error as? SocketClosed)?.code == 1_000 || (shown.isEmpty() && speechSinceReply == 0))
+                    val ended = endSent && ((error as? SocketClosed)?.code == 1_000 || (shown.isEmpty() && !owesAnswer))
                     val reason = when {
                         stalled -> "no reply for ${stallSeconds.toInt()} s of speech"
                         pongLost -> "no answer to a ping for ${pongSeconds.toInt()} s"
@@ -397,6 +407,7 @@ class HomeServerEngine(
             // A final can trim silence from a longer live pass. Only finals
             // advance the boundary, including ones that produced no words.
             if (message.isFinal) {
+                message.endSample?.let { synchronized(lock) { answeredThrough = maxOf(answeredThrough ?: 0, it.toInt()) } }
                 startKnown = end != null
                 if (end != null) previousEnd = end
                 spans.remove(number)
@@ -453,12 +464,16 @@ class HomeServerEngine(
      * turn into 35 seconds of unanswered speech.
      */
     private fun noteSending(pcm: ByteArray) = synchronized(lock) {
+        val sentBefore = samplesSent
         samplesSent += pcm.size / 2
         for (offset in pcm.indices step 2) {
             val value = (pcm[offset].toInt() and 0xff) or (pcm[offset + 1].toInt() shl 8)
             speechBlock[blockFill++] = value / 32768f
             if (blockFill == speechBlock.size) {
-                if (speechDetector.isSpeech(speechBlock)) speechSinceReply += blockFill - answeredInBlock
+                if (speechDetector.isSpeech(speechBlock)) {
+                    speechSinceReply += blockFill - answeredInBlock
+                    lastSpeechSent = sentBefore + offset / 2 + 1
+                }
                 blockFill = 0
                 answeredInBlock = 0
             }

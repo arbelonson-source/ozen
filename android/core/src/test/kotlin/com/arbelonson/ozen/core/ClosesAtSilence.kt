@@ -20,11 +20,17 @@ private class SpokenLine {
     private var words = emptyList<String>()
     private var last = 0f
     private var quiet = 0
+    var heard = 0
+        private set
+    private var spokenTo = 0
 
-    class News(val text: String, val isFinal: Boolean)
+    /** [end] is where its last word ended. */
+    class News(val text: String, val isFinal: Boolean, val end: Int)
 
     fun hear(samples: FloatArray): List<News> = buildList {
         for (sample in samples) {
+            heard += 1
+            if (sample != 0f) spokenTo = heard
             if (sample == 0f) {
                 last = 0f
                 quiet += 1
@@ -33,7 +39,7 @@ private class SpokenLine {
                 last = sample
                 quiet = 0
                 words = words + Words.at(sample)
-                if (words.size > 1) add(News(words.dropLast(1).joinToString(" "), isFinal = false))
+                if (words.size > 1) add(News(words.dropLast(1).joinToString(" "), isFinal = false, end = heard - 1))
             }
         }
     }
@@ -41,7 +47,7 @@ private class SpokenLine {
     fun end(): List<News> {
         val said = words
         words = emptyList()
-        return if (said.isEmpty()) emptyList() else listOf(News(said.joinToString(" "), isFinal = true))
+        return if (said.isEmpty()) emptyList() else listOf(News(said.joinToString(" "), isFinal = true, end = spokenTo))
     }
 
     private companion object {
@@ -70,10 +76,16 @@ internal class ClosesAtSilence(
     private val reading: PrepareGate? = null,
     /** Holds what the end of the sound brings: the last pass takes a while. */
     private val lastPass: PrepareGate? = null,
+    /** How many samples its first streams read before they hang, one after the other. */
+    private val readsOnly: List<Int> = emptyList(),
+    /** Whether it says where its lines end. */
+    override val reportsSpeechPositions: Boolean = false,
 ) : TranscriptionEngine {
     enum class AfterTheEnd { Finishes, StaysOpen, SaysNothing }
 
     val samplesSeen = mutableListOf<Float>()
+    var streamsStarted = 0
+        private set
 
     /** How many streams were told that no more sound comes. */
     var toldTheEnd = 0
@@ -96,16 +108,21 @@ internal class ClosesAtSilence(
     }
 
     override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> = flow {
+        val most = readsOnly.getOrElse(streamsStarted) { Int.MAX_VALUE }
+        streamsStarted += 1
         val line = SpokenLine()
         var id = UUID.randomUUID()
         suspend fun write(news: List<SpokenLine.News>) = news.forEach {
-            emit(TranscriptToken(utteranceID = id, text = it.text, isFinal = it.isFinal, timestamp = 1_000.0))
+            val end = if (it.isFinal && reportsSpeechPositions) it.end else null
+            emit(TranscriptToken(utteranceID = id, text = it.text, isFinal = it.isFinal, timestamp = 1_000.0, speechEndSample = end))
             if (it.isFinal) id = UUID.randomUUID()
         }
         reading?.wait()
+        if (most == 0) awaitCancellation()
         audio.collect { chunk ->
             chunk.forEach(samplesSeen::add)
             write(line.hear(chunk))
+            if (line.heard >= most) awaitCancellation()
         }
         toldTheEnd += 1
         lastPass?.wait()
@@ -127,9 +144,23 @@ internal class OnTestTime(private val engine: TranscriptionEngine, private val n
  * told `end`, and then closes. A connection that is just gone finishes
  * nothing.
  */
-internal class ListeningComputer(private val atTheEnd: AtTheEnd = AtTheEnd.Answers) : HomeServerConnecting {
+internal class ListeningComputer(
+    private val atTheEnd: AtTheEnd = AtTheEnd.Answers,
+    /** Whether its answers say how far in the sound they reach, as those of every computer since 0.2.31 do. */
+    private val tellsHowFar: Boolean = true,
+) : HomeServerConnecting {
     /** What becomes of the connection once it is told `end`. */
-    enum class AtTheEnd { Answers, Breaks, GoesAway }
+    enum class AtTheEnd {
+        Answers,
+        Breaks,
+        GoesAway,
+
+        /** It is slow, has said nothing by then, and breaks after its first answer. */
+        AnswersOnce,
+
+        /** It has answered everything, and then the connection breaks. */
+        AnswersAndBreaks,
+    }
 
     private val opened = mutableListOf<Socket>()
     private var isGone = false
@@ -138,7 +169,7 @@ internal class ListeningComputer(private val atTheEnd: AtTheEnd = AtTheEnd.Answe
     override suspend fun open(url: URI): HomeServerSocket {
         if (isGone) throw IOException("nobody there")
         val how = if (hasBeenGone) AtTheEnd.Answers else atTheEnd
-        return Socket(how) {
+        return Socket(how, tellsHowFar) {
             isGone = true
             hasBeenGone = true
         }.also(opened::add)
@@ -154,9 +185,10 @@ internal class ListeningComputer(private val atTheEnd: AtTheEnd = AtTheEnd.Answe
         opened.forEach { it.close() }
     }
 
-    private class Socket(private val atTheEnd: AtTheEnd, private val gone: () -> Unit) : HomeServerSocket {
+    private class Socket(private val atTheEnd: AtTheEnd, private val tellsHowFar: Boolean, private val gone: () -> Unit) : HomeServerSocket {
         private val line = SpokenLine()
         private var number = 0
+        private val late = mutableListOf<String>()
         private val frames = Channel<String>(Channel.UNLIMITED)
         private var isClosed = false
         private var closing: Exception = IOException("closed")
@@ -171,6 +203,15 @@ internal class ListeningComputer(private val atTheEnd: AtTheEnd = AtTheEnd.Answe
                         closing = SocketClosed(1_000, "")
                     }
                     AtTheEnd.Breaks -> gone()
+                    AtTheEnd.AnswersAndBreaks -> {
+                        write(line.end())
+                        gone()
+                    }
+                    AtTheEnd.AnswersOnce -> {
+                        write(line.end())
+                        late.firstOrNull()?.let(frames::trySend)
+                        gone()
+                    }
                     AtTheEnd.GoesAway -> {
                         gone()
                         closing = SocketClosed(1_001, "going away")
@@ -186,7 +227,9 @@ internal class ListeningComputer(private val atTheEnd: AtTheEnd = AtTheEnd.Answe
         }
 
         private fun write(news: List<SpokenLine.News>) = news.forEach {
-            frames.trySend("""{"type":"text","utterance":$number,"text":"${it.text}","final":${it.isFinal},"confidence":0.9}""")
+            val reach = if (tellsHowFar) ""","end_s":${it.end / 16_000.0}""" else ""
+            val frame = """{"type":"text","utterance":$number,"text":"${it.text}","final":${it.isFinal},"confidence":0.9$reach}"""
+            if (atTheEnd != AtTheEnd.AnswersOnce) frames.trySend(frame) else if (it.isFinal) late += frame
             if (it.isFinal) number += 1
         }
 

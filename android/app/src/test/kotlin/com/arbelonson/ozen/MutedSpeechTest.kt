@@ -72,7 +72,7 @@ class MutedSpeechTest {
 
     @Test
     fun aDelayNobodyCanKnowAboutLetsNothingOutEither() {
-        late = 15_200
+        late = 17_600
         run(reads = 60) {
             if (it != 20) return@run
             call.sendsRoom = true

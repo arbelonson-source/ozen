@@ -484,6 +484,9 @@ class CaptionPipeline(
     )
     private var pendingReplayFrom: ReplayFrom? = null
     private var unheardReplayFrom: ReplayFrom? = null
+
+    /** What the recognizer in use was given to hear again. */
+    private var handedReplayFrom: ReplayFrom? = null
     private var homeServerRecheck: Job? = null
     private var cloudRecheck: Job? = null
 
@@ -990,7 +993,10 @@ class CaptionPipeline(
      */
     private var isPreparingEngine = false
 
-    private class Preparing(val variant: String, val engine: TranscriptionEngine)
+    private class Preparing(val variant: String, val engine: TranscriptionEngine) {
+        /** The last it said about how far it is. */
+        var shown: EnginePreparationProgress? = null
+    }
 
     /** The model the phone is preparing, and its engine, while it does. */
     private var preparing: Preparing? = null
@@ -1352,6 +1358,7 @@ class CaptionPipeline(
             engine.setCellularDownloadAllowed(allowCellular)
             engine.prepare(settings.languageCode) { progress ->
                 scope.launch {
+                    preparing?.takeIf { it.engine === engine }?.shown = progress
                     // Abandoned, with a later start waiting for it to finish.
                     if (runID != run && showToWaitingStart(progress)) return@launch
                     val current = phase
@@ -1466,6 +1473,7 @@ class CaptionPipeline(
         // Hiding can be switched off during preparation. The decoder
         // already knows the replay length, so keep the guest's offsets.
         visibility.hiddenReplay.mute(replay, sessionAudioStart)
+        handedReplayFrom = unheardReplayFrom
         unheardReplayFrom = null
         sessionAudioStart = maxOf(sessionAudioStart, replayFloor)
         val engineAudio = if (replay.isEmpty()) {
@@ -1483,7 +1491,7 @@ class CaptionPipeline(
         lineSpans.clear()
         awaitedVoices = null
         finalsHandled = 0
-        (engine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0
+        (engine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0 || callNow != null
         val tokens = engine.stream(settings.languageCode, engineAudio)
         val embedderAudio = fan.taggedOutputs[1]
         val soundObservations = soundDetector?.readings(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
@@ -1510,7 +1518,12 @@ class CaptionPipeline(
             var knownFailure: EngineUnavailability? = null
             var stopReason: String? = null
             try {
-                tokens.takeWhile { runID == run }.collect { token ->
+                tokens.takeWhile { runID == run }.collect { told ->
+                    // In a call the end of a finished line says what is still
+                    // unanswered. Voices are told apart without the home
+                    // computer's times, as outside a call.
+                    val untimed = engine is HomeServerEngine && callNow != null && !visibility.enabled && historyResumedAt == 0L
+                    val token = if (untimed) told.copy(speechStartSample = null, speechEndSample = told.speechEndSample.takeIf { told.isFinal }) else told
                     confirmConnection(run)
                     if (crossing?.beginsAfterGrace(token.speechStartSample) == true) endReplayOverlap(run)
                     handleToken(token)
@@ -1903,7 +1916,10 @@ class CaptionPipeline(
     ) {
         awaitsLastWords = true
         try {
-            waitWhileTheyMayCome(sound, writtenBefore, isStarting, isWanted, isNextWaiting)
+            val waited = waitWhileTheyMayCome(sound, writtenBefore, isStarting, isWanted, isNextWaiting)
+            // Also when nothing was waited for: whoever comes next waits for
+            // the same model.
+            giveUpOnPreparation(LAST_WORDS_MOST_MILLIS - waited)
         } finally {
             awaitsLastWords = false
         }
@@ -1915,7 +1931,7 @@ class CaptionPipeline(
         isStarting: () -> Boolean,
         isWanted: () -> Boolean,
         isNextWaiting: () -> Boolean,
-    ) {
+    ): Int {
         val step = 50
         var waited = 0
         var quiet = 0
@@ -1925,7 +1941,8 @@ class CaptionPipeline(
         var run = runID
         while (isWanted() && lastWordsMayCome(sound, isStarting()) && waited < LAST_WORDS_MOST_MILLIS && nextWaited < LAST_WORDS_MOST_MILLIS) {
             val settled = tokens > writtenBefore && phase.isListening && !stabilizer.hasOpenLine
-            if (quiet >= (if (settled) LAST_WORDS_SETTLED_MILLIS else LAST_WORDS_MILLIS)) return
+            if (quiet >= LAST_WORDS_MILLIS) return waited
+            if (settled && quiet >= LAST_WORDS_SETTLED_MILLIS && !callerSaidMoreThanWasWritten()) return waited
             delay(step.milliseconds)
             if (isNextWaiting()) nextWaited += step
             // While the phone says a phrase the recognizer isn't allowed to
@@ -1940,7 +1957,7 @@ class CaptionPipeline(
             tokens = statsData.tokensReceived
             run = runID
         }
-        if (waited >= LAST_WORDS_MOST_MILLIS) giveUpOnPreparation()
+        return waited
     }
 
     /**
@@ -1950,14 +1967,23 @@ class CaptionPipeline(
      * download and a first set-up do take that long, and beginning them
      * anew would only take longer.
      */
-    private fun giveUpOnPreparation() {
-        val stuck = preparing?.engine ?: return
-        val shown = (phase as? PipelinePhase.PreparingEngine)?.progress ?: return
-        if (shown.isFirstTime || shown.stage == EnginePreparationProgress.Stage.DownloadingModel || shown.stage == EnginePreparationProgress.Stage.CheckingModel) return
+    private fun giveUpOnPreparation(afterMillis: Int) {
+        val stuck = preparing ?: return
+        if (waitingModelJob != null) return
+        if (afterMillis > 0) {
+            scope.launch {
+                delay(afterMillis.milliseconds)
+                if (preparing === stuck) giveUpOnPreparation(0)
+            }
+            return
+        }
+        val shown = stuck.shown
+        if (shown?.isFirstTime == true || shown?.stage == EnginePreparationProgress.Stage.DownloadingModel || shown?.stage == EnginePreparationProgress.Stage.CheckingModel) return
         // A download that hasn't said anything yet looks like a load.
-        scope.launch { stuck.cancelDownload() }
-        dropEngines()
-        finishPreparing(stuck)
+        scope.launch { stuck.engine.cancelDownload() }
+        engineCache.values.removeAll { it === stuck.engine }
+        stuck.engine.release()
+        finishPreparing(stuck.engine)
     }
 
     /**
@@ -1981,10 +2007,12 @@ class CaptionPipeline(
     // that ended it.
     private fun callerSaidMoreThanWasWritten(): Boolean {
         val last = lastFinalHeard ?: return true
-        val tail = recentAudio.tail(last.position, (REPLAY_MAX_SECONDS * SAMPLE_RATE).toInt())
+        val tail = recentAudio.tail(last.timedEnd ?: last.position, (REPLAY_MAX_SECONDS * SAMPLE_RATE).toInt())
         val step = (SAMPLE_RATE / 10).toInt()
         val detector = EnergyVoiceDetector()
         val speech = (tail.indices step step).map { detector.isSpeech(tail.copyOfRange(it, minOf(it + step, tail.size))) }
+        // The last word can sound on for a moment after the end that was told.
+        if (last.timedEnd != null) return speech.drop(2).any { it }
         val written = (maxOf(last.endedAt - (recentAudio.totalAppended - tail.size), 0L) / step).toInt()
         return speech.drop(minOf(written, firstPause(speech) ?: written)).any { it }
     }
@@ -3321,7 +3349,7 @@ class CaptionPipeline(
         } else {
             visibility.setSpeakerProfiles(profiles)
         }
-        (currentEngine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0
+        (currentEngine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0 || callNow != null
         if (!wasEnabled && visibility.enabled) {
             val samples = recentAudio.totalAppended - sessionAudioStart
             visibility.startAt(samples)
@@ -3481,8 +3509,12 @@ class CaptionPipeline(
             if (finished) utteranceFirstHeard.remove(incoming.utteranceID) else utteranceFirstHeard[incoming.utteranceID] = heardAt
             if (finished && cleaned.isNotEmpty()) {
                 val captured = recentAudio.totalAppended
-                val timedEnd = if (visibility.enabled && settingsInUse?.engine == TranscriptionEngineKind.HomeServer && end != null) {
-                    (sessionAudioStart + end - replayedSamples).takeIf { it in sessionAudioStart..captured }
+                // In a call always: a slow computer's first answer can come
+                // when all of the next sentence was said already.
+                val inCall = callNow != null
+                val timedEnd = if ((inCall || visibility.enabled && settingsInUse?.engine == TranscriptionEngineKind.HomeServer) && end != null) {
+                    val from = if (inCall) sessionAudioStart - replayedSamples else sessionAudioStart
+                    (sessionAudioStart + end - replayedSamples).takeIf { it in from..captured }
                 } else null
                 // A delayed first result can arrive after the next person
                 // has finished. Replay from the earlier audio boundary.
@@ -6471,6 +6503,7 @@ class CaptionPipeline(
         pendingReplayedLines = emptySet()
         pendingReplayFrom = null
         unheardReplayFrom = null
+        handedReplayFrom = null
         replayedLines = emptySet()
         replayDedupe = emptyList()
         replayVoiceStart = null
@@ -6480,10 +6513,24 @@ class CaptionPipeline(
     }
 
     private fun replayFromNow(): ReplayFrom {
+        // In a call recognition can be stopped again before it has finished
+        // a line of what it was given to hear again: all of that is still owed.
+        val handed = handedReplayFrom.takeIf { callNow != null && lastFinalHeard == null }
+        if (handed != null) {
+            return ReplayFrom(
+                handed.begin, handed.dedupe, handed.dedupeEndedAt, handed.dedupeID, handed.firstHeard + utteranceFirstHeard,
+                handed.heardAt, cutOffHeard ?: handed.cutOff, handed.timedEnd,
+            )
+        }
         var begin = maxOf(sessionAudioStart, replayFloor)
         var dedupe = emptyList<String>()
         lastFinalHeard?.let { heard ->
-            begin = maxOf(begin, heard.position - (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong())
+            begin = if (callNow != null && heard.timedEnd != null) {
+                // It can lie in what was heard again, before this session.
+                maxOf(sessionAudioStart - replayedSamples, replayFloor, heard.timedEnd)
+            } else {
+                maxOf(begin, heard.position - (REPLAY_MARGIN_SECONDS * SAMPLE_RATE).toLong())
+            }
             dedupe = comparableWords(heard.text)
         }
         return ReplayFrom(
@@ -6688,8 +6735,8 @@ class CaptionPipeline(
         // doesn't answer for so long wouldn't have captioned the room either.
         private const val LAST_WORDS_MILLIS = 8_000
 
-        // The same once a line was finished and none is open, for a service
-        // that never says it is done.
+        // The same once all that was said is in finished lines, for a
+        // service that never says it is done.
         private const val LAST_WORDS_SETTLED_MILLIS = 1_500
 
         // However much is still to be recognized, or a model to be loaded for

@@ -307,6 +307,8 @@ public final class CaptionPipeline {
     }
     private var pendingReplayFrom: ReplayFrom?
     private var unheardReplayFrom: ReplayFrom?
+    /// What the recognizer in use was given to hear again.
+    @ObservationIgnored private var handedReplayFrom: ReplayFrom?
     private var replayTask: Task<Void, Never>?
     static let replayMarginSeconds = 2.0
     static let replayPauseSteps = 7
@@ -687,6 +689,8 @@ public final class CaptionPipeline {
     private var isPreparingEngine = false
     /// The model the phone is preparing, and its engine, while it does.
     private var preparing: (variant: String, engine: any TranscriptionEngine, id: UUID)?
+    /// The last it said about how far it is.
+    @ObservationIgnored private var preparationShown: EnginePreparationProgress?
     /// The preparation the newest waiting start awaits: only its progress
     /// is shown on the waiting screen, not a download that an abandoned
     /// preparation's callback still hears of from another caller.
@@ -1196,6 +1200,7 @@ public final class CaptionPipeline {
         if loadsModelOnPhone {
             isPreparingEngine = true
             preparing = (settings.whisperModelVariant, engine, preparation)
+            preparationShown = nil
         }
         let slowLoad = loadsModelOnPhone ? Task { [weak self] in await self?.sayLoadIsSlow(run: run) } : nil
         // Checked above only as the download starts: without this, a
@@ -1205,6 +1210,7 @@ public final class CaptionPipeline {
         let availability = await engine.prepare(languageCode: settings.languageCode) { [weak self] progress in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if self.preparing?.id == preparation { self.preparationShown = progress }
                 // Abandoned, with a later start waiting for it to finish.
                 if self.runID != run, self.showToWaitingStart(progress, from: preparation) { return }
                 guard self.runID == run, case .preparingEngine(let shown) = self.phase else { return }
@@ -1331,6 +1337,7 @@ public final class CaptionPipeline {
         // If the phone model fails to load, the home computer can still
         // hear the same replay. Keep its voice matches until an engine starts.
         replayVoices.removeAll()
+        handedReplayFrom = unheardReplayFrom
         unheardReplayFrom = nil
         sessionAudioStart = max(sessionAudioStart, replayFloor)
         replayedSamples = prepared == nil ? 0 : selectedReplay.count
@@ -1379,9 +1386,11 @@ public final class CaptionPipeline {
                     self.confirmConnection(run: run)
                     // The home server estimates word timing for voice
                     // filtering only. Keep its usual untimed path otherwise.
+                    // In a call the end of a finished line says what is
+                    // still unanswered.
                     if self.activeSettings?.engine == .homeServer && !self.voiceGate.isEnabled {
                         token.speechStartSample = nil
-                        token.speechEndSample = nil
+                        if self.callNow == nil || !token.isFinal { token.speechEndSample = nil }
                     }
                     if let crossing, crossing.beginsAfterGrace(token.speechStartSample) { self.endReplayOverlap(run: run) }
                     self.handle(token: token)
@@ -1681,7 +1690,7 @@ public final class CaptionPipeline {
     /// recognizer gives no sign of working on them. One that doesn't answer
     /// for so long wouldn't have captioned the room either.
     static let lastWordsSeconds = 8.0
-    /// The same once a line was finished and none is open, for a service
+    /// The same once all that was said is in finished lines, for a service
     /// that never says it is done.
     static let lastWordsSettledSeconds = 1.5
     /// However much is still to be recognized, or a model to be loaded for
@@ -1731,11 +1740,15 @@ public final class CaptionPipeline {
         defer { awaitsLastWords = false }
         let step = 0.05
         var waited = 0.0, quiet = 0.0, spoken = 0.0, nextWaited = 0.0
+        // Also when nothing is waited for: whoever comes next waits for the
+        // same model.
+        defer { giveUpOnPreparation(after: Self.lastWordsMostSeconds - waited) }
         var tokens = stats.tokensReceived, run = runID
         while isWanted(), lastWordsMayCome(of: sound, isStarting: isStarting()),
               waited < Self.lastWordsMostSeconds, nextWaited < Self.lastWordsMostSeconds {
             let settled = tokens > writtenBefore && phase.isListening && !stabilizer.hasOpenLine
-            guard quiet < (settled ? Self.lastWordsSettledSeconds : Self.lastWordsSeconds) else { return }
+            guard quiet < Self.lastWordsSeconds else { return }
+            if settled, quiet >= Self.lastWordsSettledSeconds, !callerSaidMoreThanWasWritten { return }
             await switchBackSleep(step)
             if isNextWaiting() { nextWaited += step }
             // While the phone says a phrase the recognizer isn't allowed to
@@ -1750,7 +1763,6 @@ public final class CaptionPipeline {
             tokens = stats.tokensReceived
             run = runID
         }
-        if waited >= Self.lastWordsMostSeconds { giveUpOnPreparation() }
     }
 
     /// A model that didn't load in all that time may never. It is left to
@@ -1758,10 +1770,16 @@ public final class CaptionPipeline {
     /// it again, perhaps for good, with the next caller already talking. A
     /// download and a first set-up do take that long, and beginning them
     /// anew would only take longer.
-    private func giveUpOnPreparation() {
-        guard let stuck = preparing, waitingModelTask == nil, case .preparingEngine(let shown) = phase,
-              !shown.isFirstTime, shown.stage != .downloadingModel, shown.stage != .checkingModel
-        else { return }
+    private func giveUpOnPreparation(after seconds: Double) {
+        guard let stuck = preparing, waitingModelTask == nil else { return }
+        guard seconds <= 0 else {
+            Task { [weak self, switchBackSleep] in
+                await switchBackSleep(seconds)
+                if self?.preparing?.id == stuck.id { self?.giveUpOnPreparation(after: 0) }
+            }
+            return
+        }
+        if let shown = preparationShown, shown.isFirstTime || shown.stage == .downloadingModel || shown.stage == .checkingModel { return }
         // A download that hasn't said anything yet looks like a load.
         Task { await stuck.engine.cancelDownload() }
         engineCache.removeAll()
@@ -1795,10 +1813,12 @@ public final class CaptionPipeline {
     /// pause that ended it.
     private var callerSaidMoreThanWasWritten: Bool {
         guard let last = lastFinalHeard else { return true }
-        let (tail, end) = recentAudio.tailAndEnd(since: last.position, maxSamples: Int(Self.replayMaxSeconds * Self.sampleRate))
+        let (tail, end) = recentAudio.tailAndEnd(since: last.speechEnd ?? last.position, maxSamples: Int(Self.replayMaxSeconds * Self.sampleRate))
         let step = Int(Self.sampleRate / 10)
         var detector = EnergyVoiceDetector()
         let speech = stride(from: 0, to: tail.count, by: step).map { detector.isSpeech(Array(tail[$0..<min($0 + step, tail.count)])) }
+        // The last word can sound on for a moment after the end that was told.
+        guard last.speechEnd == nil else { return speech.dropFirst(2).contains(true) }
         let written = max(last.endedAt - (end - tail.count), 0) / step
         return speech.dropFirst(min(written, Self.firstPause(speech[...]) ?? written)).contains(true)
     }
@@ -3757,8 +3777,10 @@ public final class CaptionPipeline {
             if finished, !cleaned.isEmpty {
                 let received = recentAudio.totalAppended
                 var speechEnd: Int?
-                if voiceGate.isEnabled, activeSettings?.engine == .homeServer,
-                   let end = incoming.speechEndSample, end > replayedSamples,
+                // In a call always: a slow computer's first answer can come
+                // when all of the next sentence was said already.
+                if callNow != nil || (voiceGate.isEnabled && activeSettings?.engine == .homeServer),
+                   let end = incoming.speechEndSample, end > replayedSamples || callNow != nil,
                    end - replayedSamples <= received - sessionAudioStart {
                     speechEnd = sessionAudioStart + (end - replayedSamples)
                 }
@@ -5103,6 +5125,7 @@ public final class CaptionPipeline {
         pendingReplayedLines = []
         pendingReplayFrom = nil
         unheardReplayFrom = nil
+        handedReplayFrom = nil
         replayedLines = []
         replayDedupe = []
         replayPrefixEnd = nil
@@ -5128,10 +5151,25 @@ public final class CaptionPipeline {
     }
 
     private func replayFromNow() -> ReplayFrom {
+        // In a call recognition can be stopped again before it has finished
+        // a line of what it was given to hear again: all of that is still owed.
+        if callNow != nil, lastFinalHeard == nil, let handed = handedReplayFrom {
+            return ReplayFrom(
+                begin: handed.begin, dedupe: handed.dedupe, dedupeEndedAt: handed.dedupeEndedAt,
+                dedupeID: handed.dedupeID, speechEnd: handed.speechEnd,
+                firstHeard: handed.firstHeard.merging(utteranceFirstHeard) { $1 },
+                heardAt: handed.heardAt, cutOff: cutOffHeard ?? handed.cutOff
+            )
+        }
         var begin = max(sessionAudioStart, replayFloor)
         var dedupe: [String] = []
         if let heard = lastFinalHeard {
-            begin = max(begin, heard.position - Int(Self.replayMarginSeconds * Self.sampleRate))
+            if callNow != nil, let end = heard.speechEnd {
+                // It can lie in what was heard again, before this session.
+                begin = max(sessionAudioStart - replayedSamples, replayFloor, end)
+            } else {
+                begin = max(begin, heard.position - Int(Self.replayMarginSeconds * Self.sampleRate))
+            }
             dedupe = Self.comparableWords(heard.text)
         }
         return ReplayFrom(
