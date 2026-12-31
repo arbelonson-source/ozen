@@ -31,6 +31,8 @@ and settings.
   more. A question mark flags a line the model is unsure about, and
   dots can mark individual words. Check important details with the speaker
   even when nothing is marked.
+- **In development.** Tap the question mark to ask for a repeat aloud
+  when the phone has a suitable voice.
 - Scroll up to reread without pausing. Tap **To the last line** to catch
   up. As people keep talking, that button shows a count like **3 new
   lines**. Ozen normally keeps the newest 300 lines on screen. For older
@@ -44,6 +46,9 @@ and settings.
   its language. Turn off **VoiceOver reads new lines aloud** or **TalkBack
   reads new lines aloud** in Settings to silence those readings. Alerts
   still come through.
+- **In development.** The [VoiceOver rotor](getting-started.md#with-a-screen-reader)
+  can jump between **Starred lines** and, with **Show speaker names** on,
+  between **Speaker turns**.
 
 **Adjust the text**
 
@@ -109,12 +114,16 @@ official emergency alerts turned on.
   match “Ruti.” Every matching line stays highlighted. With Ozen open,
   each word triggers a vibration at most once every 15 seconds. You’ll feel
   three quick taps for your name.
+- **In development.** In **Ocean** and **Paper**, a border marks lines
+  with important words. Name alerts work better after commas and three dots.
 - **Sounds at home.** Both apps can alert you to a doorbell, a knock,
   a baby crying or a smoke alarm. The iPhone list also includes
   a civil-defense siren and about 45 more sounds. You can mute individual
   sounds. Alarms take priority over other banners. The screen edges flash
   repeatedly for alarms. They signal the doorbell and a crying baby twice.
   On iPhone, Reduce Motion replaces the flashes with a steady glow.
+- **In development.** If Ozen flags an ordinary siren and an air raid
+  siren at the same time, **Air raid siren** takes priority on both phones.
 - **Carbon monoxide alarms.** Both apps listen for a repeating pattern
   of four short beeps. Ozen cannot detect the gas itself.
 - **Camera light.** On supported phones, turn on **Flash the camera light**
@@ -128,6 +137,9 @@ official emergency alerts turned on.
   to one every 30 seconds per sound or word. Critical alerts can repeat sooner.
   Focus, Do Not Disturb and battery restrictions can block alerts. A call
   can interrupt listening.
+- **In development.** On Android, an emergency alert can vibrate on
+  silent with the screen off if [your settings allow it](troubleshooting.md#sound-alerts-at-night).
+  Ozen can miss an alarm. Never rely on it in place of a real alarm.
 - **Battery warnings** at 20% and 10% suggest plugging in your phone
   while Ozen is listening on battery power.
 
@@ -175,6 +187,8 @@ tap **History** on the caption screen.
   can delete themselves after a week, a month, three months or a year.
   Ozen keeps conversations you named or starred.
   **Delete all** removes those too.
+- **In development.** If **Delete all** leaves a marked sound clip, you
+  can try again even with an empty History. This deletes new conversations too.
 - **Transcribe a recording.** Share a voice note or video with Ozen, or
   tap **Transcribe a recording** in History. The recording stays on your
   phone. Live captions pause during transcription and usually resume
@@ -187,6 +201,10 @@ Search results highlight the preview without repeating a matching title.
 If nothing matches, **Show all conversations** clears both the words and
 the speaker filter. To export a saved conversation, open it and choose
 **Share as subtitles (.srt)**.
+
+**In development.** History puts the Hebrew name you typed before
+shorter forms of that name. When you export subtitles for a recording, History
+uses each line’s saved end time when available.
 
 ## Privacy, the home computer and the cloud
 

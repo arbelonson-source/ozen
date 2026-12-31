@@ -50,6 +50,10 @@ You can still find and delete earlier conversations there.
 > Confirm names, amounts and times with the speaker. Even confident-looking
 > captions can contain mistakes.
 
+**In development.** Tap the question mark beside a doubtful caption to
+ask for a repeat aloud when a voice is available. If you’re setting up
+Ozen for someone else, you can also [leave a number for help](docs/getting-started.md#the-caption-screen).
+
 ## How it works
 
 <picture>

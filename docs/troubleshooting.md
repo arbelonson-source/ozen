@@ -5,6 +5,11 @@ button on the captions screen. Find the message in the
 [status table](#what-the-status-button-says) below. The words in brackets
 give the pronunciation of common Hebrew messages.
 
+**In development.** If you entered your number in **Settings → Your phone
+number** on their device, ask them to look for **Text whoever set up the
+phone**. It appears for some problems, such as running out of cloud
+credit. It opens a draft in their messaging app. They choose whether to send it.
+
 ## iPhone and Android
 
 These steps cover [App Store version 0.4.1](https://apps.apple.com/app/id6821325968)
@@ -93,9 +98,9 @@ running. Check the second line to see which engine is handling them.
 | "Listening · The model is ready, captions continue with it" | The model took over from the built-in recognition. It shows for a few seconds. | Nothing. |
 | "Listening · Over cellular data" (iPhone) or “Listening · Over mobile data” (Android) | The cloud service or home computer is using a connection that may count against your data plan. | Allow about 120 MB per hour for the home computer. Switch to Wi-Fi or a downloaded phone model to limit usage. See [cloud data use](cloud-services.md) and [the home computer guide](home-computer.md). |
 | "Listening for sounds only" | Captions are off, but the phone still listens for the doorbell, alarms and the like. | Tap it to bring the captions back. |
-| “Sound alerts are starting again” | The microphone stopped. Ozen cannot hear a doorbell or smoke alarm until it comes back. | Ozen retries up to seven times over about ten minutes. If the microphone stays off, alerts stop. On iPhone, **Try again** retries immediately and leaves captions off. |
+| “Sound alerts are starting again” | The microphone stopped. Ozen cannot hear a doorbell or smoke alarm until it comes back. | Ozen retries up to seven times over about ten minutes. If the microphone stays off, alerts stop. **In development.** On iPhone, **Try again** retries immediately and leaves captions off. |
 | “Sound alerts aren’t working” (Android) | Captions are off, and the microphone sends only silence, or sounds can't be recognized right now. | Do not count on sound alerts meanwhile. Check that the microphone is connected and that no other app or phone setting blocks it. Ozen keeps trying. |
-| “Sound alerts paused for a call or another app” | A phone call or another app has the microphone. | Ozen tries to resume sound alerts when the microphone is free. On iPhone, tap **Try again** if the message stays after the call. |
+| “Sound alerts paused for a call or another app” | A phone call or another app has the microphone. | Ozen tries to resume sound alerts when the microphone is free. **In development.** On iPhone, tap **Try again** if the message stays after the call. |
 | "Transcription stopped" | The speech engine ended by itself. Ozen usually tries again on its own. | If the line stays, tap it to continue. If it keeps coming back, send the report (above). |
 | "Paused" (mushhe) | Paused by a tap. | Tap it to continue. |
 | "The phone is talking" (ha-telefon medaber) | Captions pause while the phone reads a reply aloud. | Wait for captions to resume or tap to stop the voice. |
@@ -215,10 +220,10 @@ wakes. On iPhone, iOS may suspend Ozen until you open it again.
 
 ## Sound alerts at night
 
-Run **Alerts through the night** (hatra’ot be-mahalach ha-layla) before
-you rely on overnight alerts. Finish with the sample alert and lock the
-phone while you wait. The checklist can open the phone’s settings and
-shows which steps Ozen can verify.
+Ozen can miss an alarm. Never rely on it in place of a real alarm.
+Run **Alerts through the night** (hatra’ot be-mahalach ha-layla) before bed.
+Start the sample alert and lock the phone while you wait. The checklist
+can open the phone’s settings and shows which steps Ozen can verify.
 
 - **iPhone.** Open **Settings → Alerts → Sounds at home** and enable
   sound alerts. Open the checklist. Review notifications, Sleep and Do
@@ -233,9 +238,12 @@ shows which steps Ozen can verify.
 
 To listen without captions, turn on **Sound alerts** under **Settings →
 Alerts → Sounds at home**. Choose **Sound alerts only, without captions**
-and check that the status reads **Listening for sounds only**. On iPhone
-or iPad, you can also do this if a caption error says **Sound alerts
-stopped**.
+and check that the status reads **Listening for sounds only**.
+
+**In development.** On both phones, some caption errors also say
+**Sound alerts stopped**. On iPhone and iPad, you can switch to sound
+alerts alone while captions are starting or after they fail. **Alerts through
+the night** also warns when notifications are quiet.
 
 On iPhone, you can see banners while the phone is unlocked even if
 notifications are hidden on the Lock Screen. In the phone’s notification
@@ -248,9 +256,11 @@ In the phone’s **Settings → Focus**, open each Focus you use at night.
 Under **Apps → Allow Notifications From**, add Ozen and test again.
 
 On Android, **Before you sleep** can appear when you start listening for
-sounds only. It can also appear if you switch to Silent while Ozen is
-open or turn off **Alert on phone when the screen is off**. If Ozen
-can’t check Silent mode, check whether the phone is set to vibrate or
+sounds only.
+
+**In development.** While listening for sounds only, you may also see
+this warning if you switch to silent or turn off **Alert on phone when
+the screen is off**. If Ozen can’t check silent mode, check whether the phone is set to vibrate or
 ring. **Close** dismisses the warning without changing any phone settings.
 Listening continues.
 
@@ -259,6 +269,12 @@ Listening continues.
 - **Emergency alerts won’t buzz** means sound is on and vibration is off.
   Follow the link to Ozen’s Emergency alerts in the phone settings to
   turn vibration back on. Vibration alone can work if you prefer it.
+
+**In development.** On silent, Android can still vibrate for an emergency
+alert with the screen off. Leave **Alert on phone when the screen is off**
+on. Allow notifications and vibration for emergency alerts in the phone’s
+settings. Check that the emergency alerts themselves aren’t muted
+and that Do Not Disturb allows them through. Vibration can still fail.
 
 Battery saving can stop Ozen while an Android phone sleeps. The battery
 step in the checklist opens the relevant settings. Look for **Don’t
@@ -308,8 +324,8 @@ actual doorbell separately to check recognition.
   unlock it first. Changes made while the file is unavailable stay in
   memory while Ozen is open. A later change can save them once the file
   is readable again.
-- **“Settings were reset.”** Ozen couldn’t open the saved settings and
-  moved the damaged file aside. Check saved voices and alerts before
+- **In development.** If you see **Settings were reset**, Ozen moved
+  a damaged settings file aside. Check saved voices and alerts before
   starting a conversation. In **Settings → Saved speakers**, add any
   missing voices again and check **Don't caption this person** under
   each name you used for the reader.
@@ -363,9 +379,9 @@ actual doorbell separately to check recognition.
   recognized**, record it again under the same name. Ozen keeps a numeric
   voiceprint and discards the sample audio.
 - **The reader’s words still appear with “Don't caption this person” on.**
-  Check the note under the name in **Settings → Saved speakers**. If
-  Ozen cannot recognize the voice, choose **Add speaker** and record
-  the reader again under the same name. Then check the switch and
+  **In development.** Check for a warning under the name in **Settings →
+  Saved speakers**. If Ozen cannot recognize the voice, choose **Add speaker**
+  and record the reader again under the same name. Then check the switch and
   [try a short exchange](getting-started.md#when-someone-reads-the-captions-aloud).
 - **A rename asks to merge speakers.** That name already belongs to a
   saved speaker. Confirm only if both names describe the same person.
@@ -467,6 +483,8 @@ actual doorbell separately to check recognition.
   If the selected microphone repeatedly stops sending audio, Ozen can
   try the phone’s own microphone. It tries your preferred microphone
   again when it reconnects.
+  **In development.** On iPhone and iPad, if an external microphone goes
+  silent, unplug it. Captions can restart when another microphone is ready.
   In the report, `input:` shows Ozen’s selected input. Under `chosen:`,
   `-` means no preference, `away` means the device is missing and
   `here, not recording` means it is available but not selected.
@@ -498,9 +516,12 @@ actual doorbell separately to check recognition.
   **Spoken Content** on older versions. Install a voice for the reply
   language. On Android, use **Open phone settings** below the notice to
   find the text-to-speech settings. Check the media volume as well.
-- **A small question mark appears beside a line.** The engine was
-  uncertain. Press and hold the line and choose **Ask them to repeat
+- **A small question mark appears beside a line.** Ozen may have
+  missed some words. Press and hold the line and choose **Ask them to repeat
   that** if a suitable voice is available, or ask the speaker directly.
+  **In development.** With a suitable voice, you can also tap the question
+  mark to ask aloud. On Android, you can preview a correction as you type.
+
   To correct a finished line, choose **Fix a word**. If the correction
   should apply to future captions too, turn on **Fix it every time**.
   Review or remove saved corrections under **Settings → Names and

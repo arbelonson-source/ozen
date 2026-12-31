@@ -112,6 +112,11 @@ Confirm important details with the speaker.
   Early captions may be less accurate. Ozen switches to your chosen model
   when it is ready. Otherwise, wait for the model to finish downloading.
 
+**In development.** On Android, if you choose a different speech model,
+Ozen can remember it’s waiting for Wi-Fi when you reopen the app. On
+iPhone and iPad, turning off mobile data for downloads can stop a
+download already using it.
+
 ### The microphone
 
 Ozen needs the microphone to hear the conversation. On iPhone, tap **Next**
@@ -157,6 +162,17 @@ The latest words appear at the bottom. A line can change while someone
 is speaking. A question mark flags a line Ozen is unsure about. Dots can
 mark individual words. Even an unmarked line can be wrong, so check names,
 times and amounts with the speaker.
+
+**In development.** Tap the question mark to have the phone ask the
+speaker to repeat the line. This works when a suitable voice is available.
+You can still press and hold a line and choose **Ask them to repeat that**.
+
+**In development.** If you’re setting up Ozen for someone else, enter
+your own number in **Settings → Your phone number** on their device.
+For some problems, such as a rejected home computer pairing code, the
+caption screen offers **Text whoever set up the phone**. Tap it to open
+a draft in the messaging app. Review the message and decide whether to
+send it. Clear the field in Settings to remove the number.
 
 Scroll up to reread without pausing the microphone. Tap **To the last
 line** to catch up. If more words arrive, the button shows a count such
@@ -231,6 +247,12 @@ For example, you can hear Hebrew captions while navigating English menus.
 - To change microphones, find **Choose microphone**. To catch up after
   scrolling back, find **To the last line** or the count of new lines.
 
+**In development.** On iPhone and iPad, use the VoiceOver rotor on the
+live caption list. Choose **Starred lines** and swipe up or down to move
+between lines you marked. To jump to the start of each speaker’s turn,
+turn on **Settings → Display → Show speaker names** and choose
+**Speaker turns** in the rotor.
+
 ### Typing a reply
 
 Tap **Say**. Type what you want to say in the box, then tap **Play**
@@ -274,6 +296,8 @@ Press and hold a caption to open its menu.
   every time** if you want Ozen to apply the correction to future matches.
 - **Copy** (ha'atakah) copies the line. On iPhone and iPad, paste it
   on the same device within ten minutes.
+- **In development.** Ozen asks Android to hide the preview when you
+  copy a caption. The words are still on the clipboard.
 - **Open the whole conversation, to share or search** appears when a
   saved conversation is available for that line.
 - **Captions not good? Mark a problem** (ha-ktuviyot lo tovot? lesamen
@@ -326,7 +350,8 @@ On iPhone or iPad, open **Settings** and tap **Previous conversations**
   **Settings → Diagnostics → Sound from marked problems**.
 - **In development.** If **Delete all** leaves a marked clip behind,
   you can [try again](privacy.md#how-to-delete-each-thing) even when
-  History is empty. This also deletes any new conversations.
+  History is empty. You can also use **Delete all** if none of the
+  conversations open. This also deletes any new conversations.
 - To remove just one conversation, open it and choose **Delete**. This
   leaves any sound clips you saved when marking a problem. You can
   [delete those clips separately](privacy.md#how-to-delete-each-thing)
@@ -389,6 +414,8 @@ screen.
 - **Subtitle files.** Open a saved conversation and choose **Share as
   subtitles (.srt)** to export a timed subtitle file. Check the text
   before sharing.
+- **In development.** When you share subtitles for a recording from
+  History, Ozen uses the end time saved for each line when available.
 - **Cloud interruptions.** After a temporary outage, Ozen retries when
   the connection returns. Sound alerts can keep working if enabled. With
   alerts off and the screen locked, you may need to wake the phone on
@@ -404,9 +431,14 @@ Enter a nickname and tap **Record and save (30 seconds)**.
 Allow microphone access if asked. Once recording starts, have only the
 reader speak naturally for the full 30 seconds.
 
+**In development.** On iPhone and iPad, **Add from existing recordings**
+also accepts voice messages saved as Ogg Opus files.
+
 Under the reader’s name, turn on **Don't caption this person**. It’s off
-by default for each person. If Ozen says it cannot recognize the voice,
-the reader’s words may still appear even with the switch on. Choose
+by default for each person.
+
+**In development.** If Ozen warns that it cannot recognize a hidden
+voice, the reader’s words may still appear with the switch on. Choose
 **Add speaker** and use the same name to record a new sample. Do the
 same if the switch is dimmed or Ozen often misses the reader’s voice.
 A second sample in the room where you use captions can help.
@@ -447,6 +479,11 @@ which has no reader switch.
 
 Tap **Pause captions** before turning the switch off or deleting the voice.
 Otherwise, Ozen may show words the reader spoke just before the change.
+
+**In development.** Ozen tries to keep those earlier words hidden.
+If you delete the voice while people are speaking, Ozen may also skip
+other words it was still processing.
+
 To caption the reader again and keep their saved voice, turn off
 **Don't caption this person**. Return to captions, tap **Continue captions**
 and ask them to say a new sentence.
