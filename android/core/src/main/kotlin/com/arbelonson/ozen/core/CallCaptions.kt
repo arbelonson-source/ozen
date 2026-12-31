@@ -89,17 +89,21 @@ class CallCaptions(
 
 /**
  * [showsCallerWhatWasHeard]: the caller sees the captions of what they
- * say, and can repeat a word that came out wrong.
+ * say, and can repeat a word that came out wrong. [usesSimpleScreen]: a call
+ * is only who it is, very large captions and Hang up, for a person who
+ * should have nothing else to do.
  */
 data class CallSettings(
     val takesCalls: Boolean = false,
     val nameShownToCallers: String = "",
     val showsCallerWhatWasHeard: Boolean = true,
+    val usesSimpleScreen: Boolean = false,
 ) {
     internal fun toJsonObject(): JsonObject = buildJsonObject {
         put("takesCalls", takesCalls)
         put("nameShownToCallers", nameShownToCallers)
         put("showsCallerWhatWasHeard", showsCallerWhatWasHeard)
+        put("usesSimpleScreen", usesSimpleScreen)
     }
 
     companion object {
@@ -109,6 +113,7 @@ data class CallSettings(
                 takesCalls = flag("takesCalls") ?: false,
                 nameShownToCallers = (saved["nameShownToCallers"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "",
                 showsCallerWhatWasHeard = flag("showsCallerWhatWasHeard") ?: true,
+                usesSimpleScreen = flag("usesSimpleScreen") ?: false,
             )
         }
     }

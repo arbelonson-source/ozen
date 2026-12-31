@@ -744,6 +744,13 @@ class CaptionPipeline(
     private var lastSpeechAt: Double? = null
 
     /**
+     * Nobody has spoken for [seconds], counted from [since] at the
+     * earliest. Not while sound waits unheard: that may be speech.
+     */
+    fun nobodySpoke(seconds: Double, since: Double): Boolean =
+        phase.isListening && analyzingVoiceRun != runID && now() - maxOf(since, lastSpeechAt ?: since) >= seconds
+
+    /**
      * The run whose voice analysis is going on. Audio waits unheard until
      * it ends (the first model load can take tens of seconds), so an old
      * [lastSpeechAt] doesn't mean the room is quiet. What waited is read
