@@ -95,6 +95,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.arbelonson.ozen.core.CallSource
 import com.arbelonson.ozen.core.CallText
@@ -104,6 +105,7 @@ import com.arbelonson.ozen.core.QuickPhraseUndo
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.DialogText
+import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.OzenTopBar
 import com.arbelonson.ozen.ui.PrimaryButton
 import com.arbelonson.ozen.ui.SettingsGroup
@@ -223,7 +225,9 @@ internal fun SayScreen(
     }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            ReplyPage(Modifier.weight(1f)) { draftLines ->
+            ReplyPage(Modifier.weight(1f)) { draftLines, height ->
+                // The phone on its side, with the keyboard up and the call's bar over it.
+                val low = call != null && height < LOW
                 OzenTopBar(if (call == null) tr("להגיד משהו", "Say something") else CallText.sayTitle, onClose = onClose, closeLabel = tr("סגירה", "Close"), insets = false)
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp),
@@ -244,22 +248,25 @@ internal fun SayScreen(
                             focus.requestFocus()
                         }
                     }
-                    OutlinedTextField(
-                        value = typed,
-                        onValueChange = {
-                            typing = it
-                            if (it.text != draft) onDraft(it.text)
-                        },
-                        placeholder = { Text(if (toCaller == null) tr("הקלידו מה להגיד…", "Type what to say…") else CallText.sayPrompt) },
-                        textStyle = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Content),
-                        maxLines = draftLines,
-                        shape = MaterialTheme.shapes.large,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { speakTyped() }),
-                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = typed,
+                            onValueChange = {
+                                typing = it
+                                if (it.text != draft) onDraft(it.text)
+                            },
+                            placeholder = { Text(if (toCaller == null) tr("הקלידו מה להגיד…", "Type what to say…") else CallText.sayPrompt) },
+                            textStyle = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Content),
+                            maxLines = draftLines,
+                            shape = MaterialTheme.shapes.large,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { speakTyped() }),
+                            modifier = Modifier.weight(1f).focusRequester(focus),
+                        )
+                        if (low) FilledIconButton(speakTyped, Modifier.size(OzenSpacing.MinTouch), enabled = settled && draft.isNotBlank() && canSay(draft)) { Icon(sayIcon, contentDescription = play) }
+                    }
                     if (toCaller != null) {
-                        PrimaryButton(play, onClick = speakTyped, Modifier.fillMaxWidth(), sayIcon, enabled = settled && draft.isNotBlank() && canSay(draft))
+                        if (!low) PrimaryButton(play, onClick = speakTyped, Modifier.fillMaxWidth(), sayIcon, enabled = settled && draft.isNotBlank() && canSay(draft))
                         if (draft.trim().length > CallTexts.LONGEST_MESSAGE) Text(CallText.tooLong("${CallTexts.LONGEST_MESSAGE}"), color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     } else ReplyButtons {
                         // Stop is always there, dimmed until the phone talks: it used to appear
@@ -446,7 +453,7 @@ internal fun SayScreen(
 }
 
 @Composable
-private fun ReplyPage(modifier: Modifier, content: @Composable (Int) -> Unit) {
+private fun ReplyPage(modifier: Modifier, content: @Composable (Int, Dp) -> Unit) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val style = MaterialTheme.typography.titleLarge
         val line = with(LocalDensity.current) { style.lineHeight.toDp() }
@@ -454,7 +461,7 @@ private fun ReplyPage(modifier: Modifier, content: @Composable (Int) -> Unit) {
         // the viewport, including the field's vertical padding. Longer replies scroll.
         val lines = ((maxHeight * 0.4f - 32.dp) / line).toInt().coerceIn(1, 4)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            content(lines)
+            content(lines, this@BoxWithConstraints.maxHeight)
         }
     }
 }
@@ -594,3 +601,6 @@ private fun EditablePhraseRow(phrase: String, onMoveUp: (() -> Unit)?, onMoveDow
 }
 
 private const val CHANGED_MILLIS = 2_000L
+
+/** Less than this under the call's bar and over the keyboard holds the field and hardly more. */
+private val LOW = 180.dp

@@ -233,7 +233,9 @@ class SayInCallDeviceTest {
                 compose.onNodeWithTag(HANG_UP).assertIsDisplayed()
                 assertUsable(compose.onNode((hasText("Close") or hasContentDescription("Close")) and hasClickAction()).performScrollTo(), "Close", where)
                 assertUsable(compose.onNode(hasSetTextAction()).performScrollTo(), "the field", where)
-                val send = compose.onNode(hasText(CallText.send) and hasClickAction()).performScrollTo()
+                val send = compose.onNode((hasText(CallText.send) or hasContentDescription(CallText.send)) and hasClickAction())
+                // Sideways over a keyboard nobody should have to look for it under the field.
+                if (size == "1280x720" && keys > 0.dp) send.assertIsDisplayed() else send.performScrollTo()
                 assertUsable(send, "Send", where)
                 send.performClick()
                 compose.runOnIdle { assertEquals(where, "I am on my way", given.last()) }
