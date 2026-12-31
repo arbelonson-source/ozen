@@ -75,17 +75,31 @@ struct CallVoiceTests {
             log.append(queue == nil ? "stop" : cancellingEcho ? "play, no echo" : "play")
         }
         var allowsLoudspeaker = true
+        /// What another part of the phone did can't be undone.
+        var isStuck = false
         func useLoudspeaker(_ on: Bool) {
-            if allowsLoudspeaker, hasEarpiece { voiceOutputs = [on ? .phoneSpeaker : .earpiece] }
+            if allowsLoudspeaker, hasEarpiece, !isStuck { voiceOutputs = [on ? .phoneSpeaker : .earpiece] }
             log.append(on ? "loud" : "ear")
         }
     }
 
+    private final class Clock { var now = 100.0 }
+
     private let phone = Phone()
-    private let voice = CallVoice()
+    private let clock = Clock()
+    private let voice: CallVoice
     private let sound = CallSound()
 
-    init() { voice.hardware = phone }
+    init() {
+        voice = CallVoice { [clock] in clock.now }
+        voice.hardware = phone
+    }
+
+    private func move(to outputs: [SpeakingOutput.Kind], byPerson: Bool = false, after seconds: Double = 5) {
+        clock.now += seconds
+        phone.voiceOutputs = outputs
+        voice.routeChanged(byPerson: byPerson)
+    }
 
     private func isHeard() -> Bool {
         sound.voice?([Float](repeating: 0.5, count: 1_600))
@@ -117,12 +131,144 @@ struct CallVoiceTests {
 
     @Test func theIPhonesOwnAudioButtonCounts() {
         voice.begin(sound)
-        phone.voiceOutputs = [.phoneSpeaker]
-        voice.routeChanged(byPerson: false)
-        #expect(isHeard() && voice.isAloud && phone.cancelsEcho && !voice.isAtTheEar, "nothing else sends an iPhone's call there")
-        phone.voiceOutputs = [.bluetooth]
-        voice.routeChanged(byPerson: true)
+        move(to: [.phoneSpeaker], byPerson: true)
+        #expect(isHeard() && voice.isAloud && phone.cancelsEcho && !voice.isAtTheEar)
+        move(to: [.phoneSpeaker])
+        #expect(isHeard(), "chosen, it stays")
+        move(to: [.bluetooth], byPerson: true)
         #expect(isHeard() && !voice.isAloud && !phone.cancelsEcho, "the sound alerts hear the room as it is again")
+        phone.isStuck = true
+        move(to: [.phoneSpeaker])
+        #expect(!isHeard(), "a choice holds only until the sound goes elsewhere")
+    }
+
+    /// Everyone around would hear the caller, and a person who can't hear
+    /// has no way of noticing.
+    @Test func headphonesThatLeaveInTheMiddleOfASentenceDontMakeItLoud() {
+        phone.voiceOutputs = [.wired]
+        voice.begin(sound)
+        sound.voice?([Float](repeating: 0.5, count: 3_200))
+        #expect(voice.queue.held == 3_200)
+        phone.isStuck = true
+        move(to: [.phoneSpeaker])
+        #expect(voice.queue.held == 0 && !isHeard(), "silent at once, with the rest of the sentence")
+        #expect(phone.log == ["play", "ear"] && !phone.cancelsEcho)
+        #expect(voice.isAloud, "as the iPhone's own button shows")
+        move(to: [.earpiece], after: 0.1)
+        #expect(isHeard() && voice.isAtTheEar && !voice.isAloud)
+    }
+
+    @Test func aSessionThatChangesItsCategoryDoesntMakeItLoud() async {
+        var words = sound.listen().makeAsyncIterator()
+        voice.begin(sound)
+        phone.isStuck = true
+        move(to: [.phoneSpeaker])
+        for _ in 0..<5 { move(to: [.phoneSpeaker], after: 0.1) }
+        #expect(!isHeard() && phone.log == ["play", "ear"], "asked once, not at every report that brings")
+        move(to: [.phoneSpeaker])
+        #expect(!isHeard() && phone.log == ["play", "ear", "ear"], "and again when it happens again")
+        sound.hear([0.25])
+        #expect(await words.next() == [0.25], "captions go on")
+        phone.isStuck = false
+        move(to: [.phoneSpeaker])
+        #expect(isHeard() && phone.voiceOutputs == [.earpiece] && voice.isAtTheEar)
+    }
+
+    @Test func headphonesThatLeaveWhileAReplyIsSaidDontMakeTheCallerLoud() {
+        phone.voiceOutputs = [.bluetooth]
+        voice.begin(sound)
+        voice.phoneSpeaks(true)
+        move(to: [.phoneSpeaker])
+        #expect(!isHeard() && phone.log == ["play"], "the caller hears the reply to its end")
+        phone.isStuck = true
+        voice.phoneSpeaks(false)
+        #expect(!isHeard() && phone.log == ["play", "ear"])
+        move(to: [.earpiece], after: 0.1)
+        #expect(isHeard())
+    }
+
+    /// iOS gives a button's reason for what Ozen does itself, and says it late.
+    @Test func whatOzenDidItselfIsNoChoice() {
+        voice.begin(sound)
+        voice.phoneSpeaks(true)
+        phone.isStuck = true
+        voice.phoneSpeaks(false)
+        move(to: [.phoneSpeaker], byPerson: true, after: 0.2)
+        #expect(!isHeard(), "still there from the reply")
+        move(to: [.earpiece], byPerson: true, after: 0.2)
+        #expect(isHeard())
+        move(to: [.phoneSpeaker], byPerson: true, after: 0.2)
+        #expect(isHeard(), "this one was a button")
+        phone.voiceOutputs = [.earpiece]
+        voice.routeChanged(byPerson: true)
+        voice.phoneSpeaks(true)
+        voice.phoneSpeaks(false)
+        move(to: [.phoneSpeaker], byPerson: true, after: 1.5)
+        #expect(isHeard(), "and so was this, long after the reply")
+    }
+
+    @Test func aChoiceHoldsWhileIOSStillGetsThere() {
+        voice.begin(sound)
+        phone.isStuck = true
+        voice.setAloud(true)
+        move(to: [.earpiece], after: 0.1)
+        move(to: [.phoneSpeaker], after: 0.1)
+        #expect(isHeard() && voice.isAloud && phone.cancelsEcho && phone.log.filter { $0 == "ear" }.isEmpty)
+    }
+
+    @Test func aPersonCanChooseTheLoudspeakerWhereSomethingElseSentTheCall() {
+        voice.begin(sound)
+        phone.isStuck = true
+        move(to: [.phoneSpeaker])
+        #expect(!isHeard() && voice.isAloud)
+        voice.setAloud(true)
+        #expect(isHeard() && phone.cancelsEcho)
+    }
+
+    @Test func theSettingDecidesHowEachCallBegins() {
+        voice.setting = { .aloud }
+        voice.begin(sound)
+        #expect(isHeard() && voice.isAloud && phone.cancelsEcho && phone.voiceOutputs == [.phoneSpeaker])
+        move(to: [.phoneSpeaker])
+        #expect(isHeard(), "it counts as a choice")
+        voice.setAloud(false)
+        #expect(isHeard() && !voice.isAloud && voice.isAtTheEar)
+        voice.end()
+        voice.begin(sound)
+        #expect(voice.isAloud, "the next call begins with it again")
+        voice.end()
+        voice.setting = { .ear }
+        voice.begin(sound)
+        #expect(!voice.isAloud && isHeard() && voice.isAtTheEar)
+    }
+
+    @Test(arguments: [SpeakingOutput.Kind.wired, .bluetooth, .hearingAid]) func theSettingLeavesHeadphonesAndHearingAidsAlone(_ output: SpeakingOutput.Kind) {
+        voice.setting = { .aloud }
+        phone.voiceOutputs = [output]
+        voice.begin(sound)
+        #expect(isHeard() && !voice.isAloud && phone.voiceOutputs == [output] && phone.log == ["play"])
+        phone.isStuck = true
+        move(to: [.phoneSpeaker])
+        #expect(!isHeard(), "whoever wore them wasn't loud before")
+    }
+
+    @Test func turnedOffItPlaysNowhereUntilThisCallIsAskedTo() {
+        voice.setting = { .off }
+        voice.begin(sound)
+        #expect(!isHeard() && !voice.isAloud && !voice.isAtTheEar && sound.voice != nil)
+        for output in SpeakingOutput.Kind.allCases {
+            move(to: [output])
+            #expect(!isHeard(), "\(output)")
+        }
+        phone.voiceOutputs = [.earpiece]
+        voice.setAloud(true)
+        #expect(isHeard() && phone.cancelsEcho)
+        voice.setAloud(false)
+        #expect(!isHeard() && !voice.isAtTheEar && !phone.cancelsEcho)
+        voice.setAloud(true)
+        voice.end()
+        voice.begin(sound)
+        #expect(!isHeard() && !voice.isAloud)
     }
 
     @Test func anIPadStaysSilentUntilItIsAskedToBeLoud() {
@@ -133,6 +279,13 @@ struct CallVoiceTests {
         #expect(!isHeard() && !phone.cancelsEcho)
         voice.routeChanged(byPerson: true)
         #expect(isHeard() && phone.cancelsEcho)
+        voice.setAloud(false)
+        voice.routeChanged(byPerson: true)
+        #expect(!isHeard(), "that was Ozen's own button turning it off")
+        voice.end()
+        voice.setting = { .aloud }
+        voice.begin(sound)
+        #expect(isHeard() && voice.isAloud && phone.cancelsEcho)
     }
 
     @Test func ozensOwnButtonIsAChoiceForOneCall() {
@@ -166,6 +319,38 @@ struct CallVoiceTests {
         voice.routeChanged(byPerson: true)
         #expect(phone.voiceOutputs == [wasAloud ? .phoneSpeaker : .earpiece] && phone.cancelsEcho == wasAloud && isHeard())
         #expect(voice.isAloud == wasAloud && voice.isAtTheEar == !wasAloud)
+    }
+
+    /// Whatever happens, in whatever order: loud only after a choice.
+    @Test(arguments: [false, true]) func nothingButAChoiceMakesItLoud(isStuck: Bool) {
+        enum Step: CaseIterable { case buttonOn, buttonOff, headphones, sentThere, ozenOn, ozenOff, speaks, spoken }
+        for number in 0..<(8 * 8 * 8 * 8) {
+            let phone = Phone(), voice = CallVoice { [clock] in clock.now }, sound = CallSound()
+            voice.hardware = phone
+            voice.begin(sound)
+            phone.isStuck = isStuck
+            var rest = number, steps: [Step] = [], isChosen = false
+            for _ in 0..<4 {
+                let step = Step.allCases[rest % 8]
+                rest /= 8
+                steps.append(step)
+                clock.now += 5
+                switch step {
+                case .buttonOn: (isChosen, phone.voiceOutputs) = (true, [.phoneSpeaker])
+                case .buttonOff: (isChosen, phone.voiceOutputs) = (false, [.earpiece])
+                case .headphones: (isChosen, phone.voiceOutputs) = (false, [.wired])
+                case .sentThere: phone.voiceOutputs = [.phoneSpeaker]
+                case .ozenOn: (isChosen, _) = (true, voice.setAloud(true))
+                case .ozenOff: (isChosen, _) = (false, voice.setAloud(false))
+                case .speaks: voice.phoneSpeaks(true)
+                case .spoken: voice.phoneSpeaks(false)
+                }
+                voice.routeChanged(byPerson: step == .buttonOn || step == .buttonOff)
+                let isLoud = phone.voiceOutputs.contains(.phoneSpeaker)
+                if isLoud, voice.queue.isOpen { #expect(isChosen && phone.cancelsEcho, "\(steps)") }
+                #expect(voice.isAloud == isLoud, "\(steps)")
+            }
+        }
     }
 
     /// Whatever happens, in whatever order, Ozen says what iOS does.

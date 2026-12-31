@@ -4005,6 +4005,7 @@ public final class LiveCaptionViewModel {
             takesCalls: { [weak self] in self?.mayTakeCalls ?? false },
             callerText: { CallPresentation.who($0) },
             newestWords: { [weak self] in self?.newestCallWords },
+            callerVoice: { [weak self] in self?.settings.calls.callerVoice ?? .ear },
             // A push that started Ozen brought no screen, and only a screen
             // says when it goes away. Taken for being on one, an alarm heard
             // during the call would show a banner to nobody.

@@ -22,6 +22,9 @@ private final class NoBackgroundWork: BackgroundWorkHolding {
 private final class KeptData { var data: Data? }
 
 @MainActor
+private final class Route { var outputs: [SpeakingOutput.Kind] = [.earpiece] }
+
+@MainActor
 private final class CurrentComputer { var value = CallComputer(address: "wss://home.example", pairingCode: "1234") }
 
 /// The whole path with everything real but Apple's part and the network: the
@@ -54,12 +57,13 @@ struct PhoneCallInAppTests {
         let model: LiveCaptionViewModel
         private let settingsFile: URL
 
-        init(computerIsUp: Bool = true, listsMicrophones: Bool = true, startedByThePush: Bool = false, settingsLocked: Bool = false, takesCalls: Bool = true) throws {
+        init(computerIsUp: Bool = true, listsMicrophones: Bool = true, startedByThePush: Bool = false, settingsLocked: Bool = false, takesCalls: Bool = true, callerVoice: CallerVoice = .ear) throws {
             connector = computerIsUp ? CallConnector(socket) : CallConnector([])
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-ring-\(UUID())", isDirectory: true)
             let store = SettingsStore(fileURL: folder.appendingPathComponent("settings.json"))
             var settings = AppSettings.default
             settings.calls.takesCalls = takesCalls
+            settings.calls.callerVoice = callerVoice
             try store.save(settings)
             settingsFile = folder.appendingPathComponent("settings.json")
             if settingsLocked { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: settingsFile.path) }
@@ -153,6 +157,25 @@ struct PhoneCallInAppTests {
         }
         app.model.waitForHistorySaves()
         #expect(app.history.listSummaries().map(\.title) == [CallPresentation.historyTitle(IncomingCall(id: "a", source: .line, from: Self.number))])
+    }
+
+    @Test("the caller's voice begins where the settings say", arguments: CallerVoice.allCases)
+    func theVoiceBeginsWhereTheSettingsSay(_ setting: CallerVoice) async throws {
+        let app = try App(callerVoice: setting)
+        let route = Route()
+        app.microphone.standIn?.outputs = { [route] in route.outputs }
+        app.microphone.standIn?.useLoudspeaker = { [route] in route.outputs = [$0 ? .phoneSpeaker : .earpiece] }
+        app.pushes.push("a", from: Self.number)
+        _ = app.screen.accept()
+        await soon("the computer is asked") { !app.socket.sentTexts.isEmpty }
+        app.socket.call("a", "ringing", Self.more)
+        app.socket.call("a", "connected", Self.more)
+        await soon("connected") { app.model.calls.isConnected }
+        #expect(app.model.calls.isAloud == (setting == .aloud) && route.outputs == [setting == .aloud ? .phoneSpeaker : .earpiece])
+        #expect(app.microphone.callVoice.isAtTheEar == (setting == .ear))
+        app.socket.call("a", "ended", #","reason":"caller_left""#)
+        await soon("over") { !app.model.calls.isConnected }
+        #expect(route.outputs == [.earpiece] && !app.model.calls.isAloud)
     }
 
     @Test("started by a push with no screen, Ozen knows it isn't on one", arguments: [true, false])

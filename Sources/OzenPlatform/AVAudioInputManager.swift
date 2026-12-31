@@ -929,7 +929,17 @@ extension AVAudioInputManager: CallVoiceHardware {
 
     public func useLoudspeaker(_ on: Bool) {
         if let standIn { return standIn.useLoudspeaker(on) }
+        if !on, isInCall { defaultToTheEar() }
         try? session.overrideOutputAudioPort(on ? .speaker : .none)
+    }
+
+    /// Whatever plays a sound in the middle of a call can leave a category
+    /// behind whose own place is the loudspeaker. Then turning the override
+    /// off isn't enough.
+    func defaultToTheEar() {
+        guard session.category != .playAndRecord || session.categoryOptions.contains(.defaultToSpeaker) else { return }
+        chooseEarOrLoudspeaker()
+        try? Self.setUpForRecording()
     }
 
     public func playVoice(from queue: CallVoiceQueue?, cancellingEcho: Bool) {

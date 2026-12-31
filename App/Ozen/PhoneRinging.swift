@@ -8,6 +8,7 @@ final class PhoneRinging {
         var takesCalls: @MainActor () -> Bool
         var callerText: @MainActor (IncomingCall) -> String
         var newestWords: @MainActor () -> String?
+        var callerVoice: @MainActor () -> CallerVoice = { .ear }
         var callRings: @MainActor () -> Void = {}
         var isAnotherCallOn: @MainActor () -> Bool = { false }
         var isInFront: @MainActor () -> Bool
@@ -51,6 +52,7 @@ final class PhoneRinging {
         computer = around.computer
         self.farewell = farewell
         self.voice = voice
+        voice?.setting = around.callerVoice
         (line as? HomeCallLine)?.onComputerKnows = { [farewell] in farewell?.computerKnows($0, pushToken: $1, sandbox: $2) }
         let next = line.onPhaseChange
         line.onPhaseChange = { [weak self, weak line] phase in
