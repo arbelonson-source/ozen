@@ -350,6 +350,8 @@ if (-not (Test-Path $codeFile)) {
 
 $site = Join-Path $Dir 'venv\Lib\site-packages\nvidia'
 $options = if ($accurate) { ' --final-model ivrit-ai/whisper-large-v3-ct2' } else { '' }
+& $venvPython (Join-Path $here 'start_options.py') (Join-Path $Dir 'run.cmd')
+if ($LASTEXITCODE -ne 0) { throw 'Could not save the server options from run.cmd.' }
 $run = @(
     '@echo off'
     "cd /d `"$Dir`""
@@ -358,7 +360,7 @@ $run = @(
     "set /p OZEN_TOKEN=<`"$codeFile`""
     ':start'
     "for %%F in (`"$Dir\server.err`") do if %%~zF GTR 5000000 move /y `"$Dir\server.err`" `"$Dir\server.err.1`" >nul"
-    "`"$venvPython`" `"$Dir\ozen_server.py`"$options --log-file `"$Dir\server.log`" >> `"$Dir\server.err`" 2>&1"
+    "`"$venvPython`" `"$Dir\ozen_server.py`"$options @options.txt --log-file `"$Dir\server.log`" >> `"$Dir\server.err`" 2>&1"
     'ping -n 6 127.0.0.1 >nul'
     'goto start'
 ) -join "`r`n"

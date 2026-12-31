@@ -474,6 +474,8 @@ done
 for var in HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_HOME; do
     [[ -n "${!var:-}" ]] && printf '%s=%s\n' "$var" "${!var}" >> "$home_dir/.cache-paths"
 done
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+"$token_python" "$here/start_options.py" "$home_dir/run.sh" "$unit_dir/ozen-server.service"
 cat > "$home_dir/run.sh" <<RUN
 #!/usr/bin/env bash
 set -euo pipefail
@@ -494,7 +496,7 @@ delay=5
 while true; do
     status=0
     started=\$(date +%s)
-    venv/bin/python ozen_server.py $defaults "\$@" || status=\$?
+    venv/bin/python ozen_server.py $defaults @options.txt "\$@" || status=\$?
     case \$status in
         0|2|126|127|129|130|143) exit \$status ;;
     esac
@@ -523,7 +525,6 @@ unit_quote() {
     printf '"%s"' "$v"
 }
 if [[ $service == 1 ]]; then
-    unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
     mkdir -p "$unit_dir"
     cat > "$unit_dir/ozen-server.service" <<UNIT
 [Unit]
@@ -624,8 +625,8 @@ else
     echo "Start it:      $home_dir/run.sh   (or run this setup again with --service to start it at boot)"
 fi
 echo "Setup log:     $log (send it if anything went wrong)"
+if [[ $dry == 0 ]]; then
+    "$home_dir/venv/bin/python" "$home_dir/pairing.py" --code-file "$code_file" --out "$home_dir/pairing.html" --no-open >&3 2>&1 || true
+fi
 echo "Pairing code:  $(cat "$code_file")" >&3
 echo "(the phone needs this code: Settings, Transcription engine, Home computer)" >&3
-if [[ $dry == 0 ]]; then
-    "$home_dir/venv/bin/python" "$home_dir/pairing.py" --code-file "$code_file" --out "$home_dir/pairing.html" --no-open >&3 || true
-fi

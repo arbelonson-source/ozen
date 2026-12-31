@@ -439,6 +439,24 @@ class AddressChoice(unittest.TestCase):
             self.assertIn("address=wss%3A%2F%2Fpc.tail0example.ts.net", out)
             self.assertEqual(err, "")
 
+    @mock.patch("platform.release", return_value="5.15.153.1-microsoft-standard-WSL2")
+    def test_wsl_does_not_offer_its_private_address_to_the_phone(self, _):
+        for extra in ([], ["--lan"]):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as folder:
+                with self.assertRaisesRegex(SystemExit, "WSL.*Windows"):
+                    self.run_main(folder, extra, None, "172.28.45.2", open_page=True)
+                self.opened.assert_not_called()
+                self.assertFalse(os.path.exists(os.path.join(folder, "pairing.html")))
+
+    @mock.patch("platform.release", return_value="4.4.0-Microsoft")
+    def test_wsl_keeps_a_funnel_or_an_address_given_by_hand(self, _):
+        remote = "wss://pc.tail0example.ts.net"
+        with tempfile.TemporaryDirectory() as folder:
+            out, _, _ = self.run_main(folder, [], remote, "172.28.45.2")
+            self.assertIn("pc.tail0example.ts.net", out)
+            out, _, _ = self.run_main(folder, ["--address", "192.168.1.20"], None, "172.28.45.2")
+            self.assertIn("192.168.1.20", out)
+
     def test_without_tailscale_the_home_address_is_used_and_said_to_work_at_home_only(self):
         with tempfile.TemporaryDirectory() as folder:
             out, err, _ = self.run_main(folder, [], None, "192.168.1.20")
