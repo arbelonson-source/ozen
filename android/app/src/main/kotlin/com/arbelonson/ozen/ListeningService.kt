@@ -86,7 +86,13 @@ class ListeningService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 // The sharing type goes up first: Android 14 refuses to hand out
                 // the projection to a service that is not yet of that type.
-                val types = if (sharing || captions.phoneSoundOn) MICROPHONE_AND_SHARING else ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                val types = when {
+                    sharing || captions.phoneSoundOn -> MICROPHONE_AND_SHARING
+                    // Android refuses a microphone service without the permission, and ends an app
+                    // whose service then never comes to the foreground. The caller's words need only the connection.
+                    forCall && !captions.microphoneGranted() -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                }
                 startForeground(NOTIFICATION_ID, notice(content, public), types)
             } else {
                 startForeground(NOTIFICATION_ID, notice(content, public))
@@ -143,6 +149,9 @@ class ListeningService : Service() {
             captions.phoneSoundRefused()
         }
     }
+
+    /** Android lets a service without the microphone run six hours a day, and ends an app that stays longer. */
+    override fun onTimeout(startId: Int, fgsType: Int) = stopSelf()
 
     override fun onDestroy() {
         running = false
@@ -364,6 +373,11 @@ class ListeningService : Service() {
 
         /** The notification's two taps: opening the app, and Stop. */
         internal class Taps(context: Context) {
+            private var shown: Pair<String, PendingIntent>? = null
+
+            fun toCall(context: Context, id: String): PendingIntent =
+                shown?.takeIf { it.first == id }?.second ?: CallNotifications.show(context, id).also { shown = id to it }
+
             val open: PendingIntent = PendingIntent.getActivity(
                 context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
             )
@@ -383,7 +397,7 @@ class ListeningService : Service() {
             val builder = Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_listening)
                 .setContentTitle(if (call == null) content.status else CallTexts.title(call.call))
-                .setContentIntent(taps.open)
+                .setContentIntent(if (call == null) taps.open else taps.toCall(context, call.call.id))
                 .setDeleteIntent(taps.dismissed)
                 .addAction(
                     if (call == null) Notification.Action.Builder(null, tr("עצירה", "Stop"), taps.stop).build()

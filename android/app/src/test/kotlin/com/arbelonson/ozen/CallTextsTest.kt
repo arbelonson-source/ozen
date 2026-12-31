@@ -3,6 +3,7 @@ package com.arbelonson.ozen
 import com.arbelonson.ozen.core.CallLineProblem
 import com.arbelonson.ozen.core.CallLineState
 import com.arbelonson.ozen.core.CallSource
+import com.arbelonson.ozen.core.CallText
 import com.arbelonson.ozen.core.EngineUnavailability
 import com.arbelonson.ozen.core.IncomingCall
 import com.arbelonson.ozen.core.Localization
@@ -96,11 +97,21 @@ class CallTextsTest {
     }
 
     @Test
-    fun `a room that isn't heard is said before a caller who is silent`() {
-        assertEquals("Ozen can’t hear the room right now.", CallTexts.calmLine(roomIsSilent = true, nobodySpeaks = true))
-        assertEquals("Ozen can’t hear the room right now.", CallTexts.calmLine(roomIsSilent = true, nobodySpeaks = false))
-        assertEquals("Nobody is speaking right now.", CallTexts.calmLine(roomIsSilent = false, nobodySpeaks = true))
-        assertEquals(null, CallTexts.calmLine(roomIsSilent = false, nobodySpeaks = false))
+    fun `one calm line at a time, a microphone that reaches nobody first and a silent caller last`() {
+        assertEquals("The caller can’t hear you right now.", CallTexts.calmLine(unheard = true, nobodySpeaks = true, endsSoon = true))
+        assertEquals(CallText.endsSoon, CallTexts.calmLine(unheard = false, nobodySpeaks = true, endsSoon = true))
+        assertEquals("Nobody is speaking right now.", CallTexts.calmLine(unheard = false, nobodySpeaks = true, endsSoon = false))
+        assertEquals(null, CallTexts.calmLine(unheard = false, nobodySpeaks = false, endsSoon = false))
+    }
+
+    @Test
+    fun `the bar says all that a dead microphone means, and to somebody who muted only what is new`() {
+        val room = "Ozen can’t hear the room right now. Sound alerts are off until it can."
+        assertEquals("The caller can’t hear you right now. $room", CallTexts.microphoneNote(unheard = true, muted = false, roomIsSilent = true))
+        assertEquals(room, CallTexts.microphoneNote(unheard = true, muted = true, roomIsSilent = true))
+        assertEquals("The caller can’t hear you right now.", CallTexts.microphoneNote(unheard = true, muted = false, roomIsSilent = false))
+        assertEquals(null, CallTexts.microphoneNote(unheard = true, muted = true, roomIsSilent = false))
+        assertEquals(null, CallTexts.microphoneNote(unheard = false, muted = false, roomIsSilent = false))
     }
 
     @Test
@@ -109,5 +120,27 @@ class CallTextsTest {
             val call = IncomingCall("1", source = CallSource.Line, from = zeros)
             assertEquals(listOf("Unknown number", "Call from an unknown number", "Call from an unknown number"), listOf(CallTexts.who(call), CallTexts.title(call), CallTexts.history(call)), zeros)
         }
+    }
+
+    @Test
+    fun `a caller's lines are never named like somebody whose voice is saved`() {
+        assertEquals("Dana (in the call)", CallTexts.speaker(IncomingCall("1", " Dana ")))
+        assertEquals("The caller", CallTexts.speaker(IncomingCall("1", "\u202E\u200B")))
+    }
+
+    @Test
+    fun `where only one row is left it says the one thing that matters most`() {
+        fun note(unheard: Boolean = false, muted: Boolean = false, room: Boolean = false, nobody: Boolean = false, ends: Boolean = false) = CallTexts.lowNote(unheard, muted, room, nobody, ends)
+        assertEquals("The caller can’t hear you right now.", note(unheard = true, room = true, nobody = true, ends = true))
+        assertEquals("Ozen can’t hear the room right now.", note(unheard = true, muted = true, room = true, nobody = true))
+        assertEquals(CallText.endsSoon, note(nobody = true, ends = true))
+        assertEquals("Nobody is speaking right now.", note(unheard = true, muted = true, nobody = true))
+        assertEquals(null, note())
+    }
+
+    @Test
+    fun `without the permission the bar gives the reason, muted or not`() {
+        val expected = "The caller can’t hear you right now. Ozen isn’t allowed to use the microphone. Sound alerts are off until it can."
+        for (muted in listOf(true, false)) assertEquals(expected, CallTexts.microphoneNote(unheard = false, muted, roomIsSilent = false, allowed = false))
     }
 }

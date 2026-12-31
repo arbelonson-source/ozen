@@ -35,7 +35,7 @@ internal class PhoneCalls(
         /** Away from the app, only emergencies may ring now. */
         val quietHours: Boolean
 
-        /** A real phone call has the phone. */
+        /** A real phone call has the phone, or a call of another app. */
         val phoneCallHere: Boolean
 
         /** False when a safety alert's buzz is going on, which a call never cuts short. */
@@ -98,6 +98,11 @@ internal class PhoneCalls(
     val nobodySpeaks: StateFlow<Boolean> get() = silent
     val endsSoon: StateFlow<Boolean> get() = line.endsSoon
 
+    private val unheard = MutableStateFlow(false)
+
+    /** Connected, and nothing from the microphone has reached the caller for seconds, muted or not. */
+    val callerUnheard: StateFlow<Boolean> get() = unheard
+
     private val keeps = MutableStateFlow(false)
 
     /**
@@ -132,7 +137,15 @@ internal class PhoneCalls(
     private var lettingGo: Job? = null
     private var announcing: Job? = null
 
+    /** What was decided about this call's paragraphs, which outlives the screen: a turn of the phone builds that again. */
+    var paragraphs = CallParagraphs()
+        private set
+
     init {
+        // Captions hear of another call only while they hold the microphone,
+        // so one that was on before Ozen opened would be rung over.
+        val captionsLetItRing = line.mayRing
+        line.mayRing = { !host.phoneCallHere && captionsLetItRing(it) }
         scope.launch { line.phase.collect(::moved) }
     }
 
@@ -156,7 +169,9 @@ internal class PhoneCalls(
     }
 
     fun decline(id: String) {
-        if ((line.phase.value as? CallPhase.Ringing)?.call?.id == id) line.decline()
+        if ((line.phase.value as? CallPhase.Ringing)?.call?.id != id) return
+        endedHere = true
+        line.decline()
     }
 
     fun hangUp(id: String) {
@@ -269,6 +284,7 @@ internal class PhoneCalls(
             host.postRing(call)
             if (lit != call.id) host.blinkLight()
             lit = call.id
+            ringing = scope.launch { while (!gaveWay()) delay(RING_MILLIS) }
             return
         }
         host.withdraw()
@@ -276,12 +292,15 @@ internal class PhoneCalls(
         if (saidRinging != call.id) host.announce(CallText.ringing + ". " + CallTexts.who(call))
         saidRinging = call.id
         ringing = scope.launch {
-            while (true) {
+            while (!gaveWay()) {
                 if (host.buzz(AlertVibration.pattern(SoundEvent.Importance.Critical), SoundEvent.Importance.High)) flashes.value += 1
                 delay(RING_MILLIS)
             }
         }
     }
+
+    /** Another call was answered while this one rang: the person can't take both. */
+    private fun gaveWay(): Boolean = host.phoneCallHere.also { if (it) line.decline() }
 
     private fun stopRinging() {
         if (ringing == null && saidRinging == null && lit == null) return
@@ -296,13 +315,17 @@ internal class PhoneCalls(
     private fun talk(call: CallScreen.Talking) {
         lineBefore = host.newestLine()
         talkedIn = call.call.id
+        paragraphs = CallParagraphs()
         kept = host.keepAlive()
         host.playVoice(true)
         announcing?.cancel()
-        announcing = scope.launch { host.announce(connectedWords(call.call)) }
+        announcing = scope.launch { sayConnected() }
         listeningForSilence?.cancel()
         listeningForSilence = scope.launch {
+            var since: Double? = null
             while (true) {
+                since = if (host.callerHears()) null else since ?: now()
+                unheard.value = since != null && now() - since >= UNHEARD_AFTER_SECONDS
                 silent.value = line.isQuiet.value || host.nobodySpoke(SILENT_AFTER_SECONDS, call.since)
                 delay(SILENCE_CHECK_MILLIS)
             }
@@ -310,12 +333,10 @@ internal class PhoneCalls(
     }
 
     /** That the caller hears the person is said only once it is so. The microphone takes a moment, or has no permission. */
-    private suspend fun connectedWords(call: IncomingCall): String {
-        repeat(MICROPHONE_CHECKS) {
-            if (host.callerHears()) return CallText.connected
-            delay(MICROPHONE_CHECK_MILLIS)
-        }
-        return CallTexts.title(call) + ". " + CallText.microphoneOff
+    private suspend fun sayConnected() {
+        host.announce(CallText.connected)
+        while (!host.callerHears()) delay(MICROPHONE_CHECK_MILLIS)
+        host.announce(CallText.callerHears)
     }
 
     private fun stopTalking() {
@@ -324,6 +345,7 @@ internal class PhoneCalls(
         listeningForSilence?.cancel()
         listeningForSilence = null
         silent.value = false
+        unheard.value = false
         loud.value = false
         host.playVoice(false)
     }
@@ -334,7 +356,7 @@ internal class PhoneCalls(
         const val AWAY_MILLIS = 15_000L
         const val WAY_BACK_MILLIS = 10_000L
         const val SILENT_AFTER_SECONDS = 5.0
-        const val MICROPHONE_CHECKS = 12
+        const val UNHEARD_AFTER_SECONDS = 2.0
         const val MICROPHONE_CHECK_MILLIS = 250L
         const val SILENCE_CHECK_MILLIS = 500L
     }

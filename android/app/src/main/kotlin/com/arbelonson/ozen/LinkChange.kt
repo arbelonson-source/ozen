@@ -42,7 +42,7 @@ internal class LinkChange(private val line: CallLine, private val scope: Corouti
         fun words(step: Step): String? = when (step) {
             Step.None -> null
             Step.Making -> CallText.makingNewLink
-            Step.Unconfirmed -> CallTexts.newLinkUnconfirmed
+            Step.Unconfirmed -> CallText.newLinkUnconfirmed
             Step.Ready -> CallText.newLinkReady
         }
     }

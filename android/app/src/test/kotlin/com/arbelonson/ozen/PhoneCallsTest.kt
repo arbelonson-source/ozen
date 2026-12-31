@@ -184,8 +184,7 @@ class PhoneCallsTest {
         assertEquals(1, host.did.count { it == "over" }, "a buzz says that nobody is there any more")
         talk("b"); line.end(CallEndReason.LineLost); assertEquals(CallOver.LineLost, how())
         talk("c"); line.hangUp(); assertEquals(CallOver.CaptionsStopped, how())
-        host.phoneCallHere = true
-        talk("d"); line.hangUp(); assertEquals(CallOver.PhoneCall, how())
+        talk("d"); host.phoneCallHere = true; line.hangUp(); assertEquals(CallOver.PhoneCall, how())
         host.phoneCallHere = false
         host.did.clear()
         talk("e"); calls.hangUp("e"); assertEquals(CallOver.HungUp, how())
@@ -379,17 +378,77 @@ class PhoneCallsTest {
     fun `that the caller hears is announced only once the microphone reaches them`() = calls { calls ->
         host.microphoneReaches = false
         line.ring("Dana", id = "a"); calls.answer("a")
-        assertFalse("say ${CallText.connected}" in host.did)
+        assertFalse("say ${CallText.callerHears}" in host.did)
         advanceTimeBy(1_000)
         host.microphoneReaches = true
         advanceTimeBy(PhoneCalls.MICROPHONE_CHECK_MILLIS + 1)
-        assertEquals(1, host.did.count { it == "say ${CallText.connected}" })
+        assertEquals(1, host.did.count { it == "say ${CallText.callerHears}" })
         calls.hangUp("a")
         host.did.clear()
         host.microphoneReaches = false
         line.ring("Dana", id = "b"); calls.answer("b")
         advanceTimeBy(60_000)
-        assertFalse("say ${CallText.connected}" in host.did)
-        assertTrue(host.did.any { it.startsWith("say ") && it.endsWith(CallText.microphoneOff) }, "${host.did}")
+        assertFalse("say ${CallText.callerHears}" in host.did)
+        assertEquals(1, host.did.count { it == "say ${CallText.connected}" })
+    }
+
+    @Test
+    fun `a call never rings while another one is on, also one from before Ozen opened`() = calls { calls ->
+        host.phoneCallHere = true
+        line.ring("Dana", id = "a")
+        assertEquals(CallScreen.None, calls.screen.value)
+        assertEquals(0, host.buzzes)
+        host.phoneCallHere = false
+        line.ring("Dana", id = "b")
+        assertEquals("b", calls.screen.value.callId)
+    }
+
+    @Test
+    fun `what the captions say about ringing still counts`() = runTest(UnconfinedTestDispatcher()) {
+        line.mayRing = { it.id != "a" }
+        val calls = PhoneCalls(line, backgroundScope, host)
+        line.ring("Dana", id = "a")
+        assertEquals(CallScreen.None, calls.screen.value)
+        line.ring("Dana", id = "b")
+        assertEquals("b", calls.screen.value.callId)
+    }
+
+    @Test
+    fun `another call answered during a ring ends the ring, and nobody is told that they declined`() = calls { calls ->
+        for (front in listOf(true, false)) {
+            host.inFront = front
+            host.phoneCallHere = false
+            line.ring("Dana", id = "ring in front $front")
+            advanceTimeBy(1_000)
+            assertTrue(calls.screen.value is CallScreen.Ringing)
+            host.phoneCallHere = true
+            advanceTimeBy(PhoneCalls.RING_MILLIS)
+            assertEquals(CallOver.PhoneCall, (calls.screen.value as CallScreen.Over).how)
+            calls.putAway()
+        }
+        host.phoneCallHere = false
+        line.ring("Dana", id = "c")
+        host.phoneCallHere = true
+        calls.decline("c")
+        assertEquals(CallOver.Declined, (calls.screen.value as CallScreen.Over).how)
+    }
+
+    @Test
+    fun `a microphone that reaches nobody is said after two seconds, and no longer once it does`() = calls { calls ->
+        line.ring("Dana", id = "a"); calls.answer("a")
+        advanceTimeBy(10_000)
+        assertFalse(calls.callerUnheard.value)
+        host.microphoneReaches = false
+        advanceTimeBy(1_500)
+        assertFalse(calls.callerUnheard.value, "a short gap is not worth a word")
+        advanceTimeBy(1_500)
+        assertTrue(calls.callerUnheard.value)
+        host.microphoneReaches = true
+        advanceTimeBy(1_000)
+        assertFalse(calls.callerUnheard.value)
+        host.microphoneReaches = false
+        advanceTimeBy(5_000)
+        line.end(CallEndReason.CallerLeft)
+        assertFalse(calls.callerUnheard.value)
     }
 }

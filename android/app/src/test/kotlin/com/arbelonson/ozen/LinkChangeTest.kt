@@ -23,7 +23,7 @@ class LinkChangeTest {
         change.make()
         assertEquals(CallText.makingNewLink, LinkChange.words(change.step.value))
         advanceTimeBy(LinkChange.ANSWER_MILLIS + 1)
-        assertEquals(CallTexts.newLinkUnconfirmed, LinkChange.words(change.step.value))
+        assertEquals(CallText.newLinkUnconfirmed, LinkChange.words(change.step.value))
         advanceTimeBy(10 * 60_000)
         fake.link.value = "https://example.test/new"
         testScheduler.runCurrent()

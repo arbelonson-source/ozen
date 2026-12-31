@@ -200,7 +200,7 @@ internal fun SayScreen(
     SideEffect { typing = typed }
     if (bigLetters) {
         BigTextScreen(
-            draft, onDraft, look, captionSize, canSpeak = settled && canSay(draft), onSpeak = speakTyped, onClose = { bigLetters = false },
+            draft, onDraft, look, captionSize, canSpeak = canSay(draft), onSpeak = speakTyped, onClose = { bigLetters = false }, settled = settled,
             notSpoken = notSpoken && toCaller == null, onTryAgain = onTryAgain, toCaller = toCaller != null,
         )
         return
@@ -233,7 +233,7 @@ internal fun SayScreen(
                         when {
                             toCaller != null -> CallText.sayNote
                             callerHears -> CallText.sayNoteLine
-                            else -> CallTexts.callerDoesNotHear
+                            else -> CallText.sayNoteLineMuted
                         },
                         style = MaterialTheme.typography.bodyLarge,
                     )

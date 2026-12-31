@@ -1,10 +1,14 @@
 package com.arbelonson.ozen
 
 import androidx.test.platform.app.InstrumentationRegistry
+import com.arbelonson.ozen.core.AudioCapturing
 import com.arbelonson.ozen.core.CallSettings
+import com.arbelonson.ozen.core.CapturedChunk
 import com.arbelonson.ozen.core.FakeCallLine
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
-internal class CallTestSession(simple: Boolean = false) : AutoCloseable {
+internal class CallTestSession(simple: Boolean = false, deadMicrophone: Boolean = false, realMicrophone: Boolean = false) : AutoCloseable {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     val app = instrumentation.targetContext.applicationContext as OzenApplication
     val line = FakeCallLine()
@@ -16,7 +20,7 @@ internal class CallTestSession(simple: Boolean = false) : AutoCloseable {
             it.calls = CallSettings(takesCalls = true, usesSimpleScreen = simple)
             it.hasCompletedOnboarding = true
         }
-        replace { CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys, ClipAudio(FloatArray(1_600)), callLine = line) }
+        replace { CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys, if (realMicrophone) AndroidAudioCapture(app) else TimedClip(ClipAudio(FloatArray(1_600), deadMicrophoneAfter = deadMicrophone)), callLine = line) }
     }
 
     private fun replace(build: () -> CaptionSession) = onMain {
@@ -43,4 +47,9 @@ internal class CallTestSession(simple: Boolean = false) : AutoCloseable {
     }
 
     private fun PhoneCalls.callId() = screen.value.callId
+}
+
+private class TimedClip(private val clip: ClipAudio) : AudioCapturing by clip {
+    override fun startTaggedCapture(): Flow<CapturedChunk> =
+        clip.startCapture().map { CapturedChunk(it, playback = false, beganNanos = System.nanoTime() - 1_000_000) }
 }

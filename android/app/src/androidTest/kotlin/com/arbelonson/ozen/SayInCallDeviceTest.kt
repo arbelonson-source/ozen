@@ -1,19 +1,36 @@
 package com.arbelonson.ozen
 
+import android.os.ParcelFileDescriptor
+import android.view.WindowManager
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.CallSource
 import com.arbelonson.ozen.core.CallText
 import com.arbelonson.ozen.core.DisplayPreferences
@@ -136,6 +153,119 @@ class SayInCallDeviceTest {
     fun theHintSaysTheCallerHearsOnlyWhileTheMicrophoneReachesThem() {
         show(IncomingCall("a", source = CallSource.Line, from = "050-1234567"), callerHears = false)
         assertFalse(shown(CallText.sayNoteLine))
-        compose.onNodeWithText(CallTexts.callerDoesNotHear).assertIsDisplayed()
+        compose.onNodeWithText(CallText.sayNoteLineMuted).assertIsDisplayed()
+    }
+
+    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+
+    private fun onScreen(size: String, body: () -> Unit) {
+        try {
+            shell("wm size $size")
+            shell("wm density 320")
+            Thread.sleep(1_500)
+            body()
+        } finally {
+            shell("wm size reset")
+            shell("wm density reset")
+        }
+    }
+
+    private val shownCall = mutableStateOf<CallScreen>(CallScreen.None)
+
+    /** The typing screen under the call's card as the app shows them, with the lowest [keyboard] of the window taken by one. */
+    private fun showUnderTheCall(font: Float, keyboard: Dp) {
+        compose.runOnUiThread {
+            // The phone's own keyboard would take room on top of the pretended one.
+            compose.activity.window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+            compose.activity.setContent {}
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, font)) {
+                    OzenTheme(dark = true) {
+                        val low = callRoomIsLow(with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } - keyboard)
+                        Box(Modifier.padding(bottom = keyboard)) {
+                            CallLayout(shownCall.value, Color.Black, 0, card = { shown ->
+                                CallCardText(low) {
+                                    when (shown) {
+                                        is CallScreen.Talking -> CallBar(shown.call, 0.0, muted = false, microphoneOn = true, callerUnheard = false, roomIsSilent = false, nobodySpeaks = true, endsSoon = true, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}, low = low, now = { 151.0 })
+                                        is CallScreen.Over -> CallOverCard(shown, onNewLink = null, onClose = {})
+                                        else -> Unit
+                                    }
+                                }
+                            }) {
+                                SayScreen(
+                                    draft.value, { draft.value = it }, speaking = false, phrases = listOf("One moment"), canSay = { it.isNotBlank() }, onSpeak = { given += it; true }, onStop = {},
+                                    onAddPhrase = {}, onRemovePhrase = {}, onRestorePhrase = { _, _ -> }, onMovePhrase = { _, _ -> }, onRestorePhrases = {}, phrasesAreDefault = true,
+                                    look = CaptionTheme.of(DisplayPreferences.Theme.Dark, true, false), captionSize = 30.0, onClose = { closed += 1 }, call = (shownCall.value as? CallScreen.Talking)?.call,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private var closed = 0
+
+    private fun assertUsable(node: SemanticsNodeInteraction, what: String, where: String) {
+        val found = node.fetchSemanticsNode()
+        val bar = compose.onNodeWithTag(CALL_BAR).fetchSemanticsNode().boundsInRoot
+        val finger = 48 * compose.activity.resources.displayMetrics.density - 1
+        assertTrue("$what is cut $where: ${found.boundsInRoot} of ${found.size}", found.size.height - found.boundsInRoot.height < 1f)
+        assertTrue("$what is ${found.size.height} px high $where", found.size.height >= finger)
+        assertTrue("$what lies under the call $where", found.boundsInRoot.top >= bar.bottom - 1f)
+    }
+
+    @Test
+    fun underTheCallTheTypingScreenCanBeClosedTypedInAndSentFromAtTheLargestTextAndOverAKeyboard() {
+        for ((size, keyboard) in listOf("720x1280" to 270.dp, "1280x720" to 190.dp)) onScreen(size) {
+            for (font in listOf(1f, 2f)) for (keys in listOf(0.dp, keyboard)) {
+                val where = "at $size, text $font, keyboard $keys"
+                draft.value = "I am on my way"
+                shownCall.value = CallScreen.Talking(IncomingCall("a", "Dana"), 0.0)
+                showUnderTheCall(font, keys)
+                compose.onNodeWithTag(HANG_UP).assertIsDisplayed()
+                assertUsable(compose.onNode((hasText("Close") or hasContentDescription("Close")) and hasClickAction()).performScrollTo(), "Close", where)
+                assertUsable(compose.onNode(hasSetTextAction()).performScrollTo(), "the field", where)
+                val send = compose.onNode(hasText(CallText.send) and hasClickAction()).performScrollTo()
+                assertUsable(send, "Send", where)
+                send.performClick()
+                compose.runOnIdle { assertEquals(where, "I am on my way", given.last()) }
+            }
+        }
+    }
+
+    @Test
+    fun inTheBigLettersTheEndOfTheCallIsSaidTheTextStaysAndNothingIsReadOutAtOnce() {
+        for (size in listOf("720x1280", "1280x720")) onScreen(size) {
+            draft.value = "The code is 4471"
+            shownCall.value = CallScreen.None
+            showUnderTheCall(font = 1f, keyboard = 0.dp)
+            compose.onNodeWithText("Full screen, big letters").performScrollTo().performClick()
+            compose.runOnUiThread { shownCall.value = CallScreen.Talking(IncomingCall("a", "Dana"), 0.0) }
+            compose.mainClock.advanceTimeBy(3_000)
+            compose.waitForIdle()
+            val send = compose.onNode(hasText(CallText.send) or hasContentDescription(CallText.send), useUnmergedTree = false).fetchSemanticsNode().boundsInRoot
+            compose.mainClock.autoAdvance = false
+            compose.runOnUiThread { shownCall.value = CallScreen.Over(IncomingCall("a", "Dana"), CallOver.CallerLeft, 1_798_700_000.0) }
+            compose.mainClock.advanceTimeBy(700)
+            compose.onNodeWithText(CallTexts.over(CallOver.CallerLeft)).assertIsDisplayed()
+            val speak = compose.onNode(hasText("Speak") or hasContentDescription("Speak"))
+            speak.assertIsNotEnabled()
+            assertEquals("another button slid under the finger", send.center.x, speak.fetchSemanticsNode().boundsInRoot.center.x, 2f)
+            speak.performClick()
+            assertTrue("it was read out in the room: $given", given.isEmpty())
+            assertEquals("The code is 4471", draft.value)
+            compose.mainClock.advanceTimeBy(2_500)
+            speak.assertIsEnabled()
+            compose.mainClock.autoAdvance = true
+            // Left open, the next turn of the phone would bring them back.
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil { shown("Full screen, big letters") }
+        }
     }
 }

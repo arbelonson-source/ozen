@@ -62,16 +62,17 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -111,7 +112,7 @@ internal fun RingingCard(call: IncomingCall, onAnswer: () -> Unit, onDecline: ()
             },
             actions = {
                 EvenButtons(Modifier.widthIn(max = 480.dp)) {
-                    CallButton(CallText.answer, Icons.Rounded.Call, colors.primary, colors.onPrimary, Modifier.testTag(ANSWER_CALL).semantics { onClick(label = CallText.answerHint) { onAnswer(); true } }, onAnswer)
+                    CallButton(CallText.answer, Icons.Rounded.Call, colors.primary, colors.onPrimary, Modifier.testTag(ANSWER_CALL), onAnswer)
                     CallButton(CallText.decline, Icons.Rounded.CallEnd, colors.error, colors.onError, Modifier.testTag(DECLINE_CALL), onDecline)
                 }
             },
@@ -171,6 +172,7 @@ internal fun CallBar(
     since: Double?,
     muted: Boolean,
     microphoneOn: Boolean,
+    callerUnheard: Boolean,
     roomIsSilent: Boolean,
     nobodySpeaks: Boolean,
     endsSoon: Boolean,
@@ -179,10 +181,24 @@ internal fun CallBar(
     onAloud: (Boolean) -> Unit,
     onHangUp: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Little height is left, as over a keyboard: one row, with what is needed most. */
+    low: Boolean = false,
+    /** Asks for the microphone; null when Ozen may use it. */
+    onAllowMicrophone: (() -> Unit)? = null,
     now: () -> Double = ::secondsNow,
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < 0.5f
+    val unheard = if (since == null) null else CallTexts.microphoneNote(!microphoneOn && (callerUnheard || roomIsSilent), muted, roomIsSilent, allowed = onAllowMicrophone == null)
+    // Without the permission there is nothing to unmute: the button asks for it.
+    val toggle = { on: Boolean -> if (onAllowMicrophone != null) onAllowMicrophone() else onMute(on) }
+    // Kept while its note goes away.
+    val unheardLast = remember { arrayOf("") }.also { if (unheard != null) it[0] = unheard }[0]
+    if (low) {
+        val note = if (since == null) CallText.connecting else CallTexts.lowNote(onAllowMicrophone != null || (!microphoneOn && (callerUnheard || roomIsSilent)), muted && onAllowMicrophone == null, roomIsSilent, nobodySpeaks, endsSoon)
+        LowCallBar(call, since, note, warns = since != null && (!microphoneOn || endsSoon), muted, microphoneOn, toggle, onHangUp, modifier, now)
+        return
+    }
     Surface(
         modifier.fillMaxWidth().testTag(CALL_BAR).semantics { isTraversalGroup = true; traversalIndex = -1f },
         shape = MaterialTheme.shapes.large,
@@ -199,14 +215,20 @@ internal fun CallBar(
                         if (since == null) {
                             Text(CallText.connecting, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         } else {
-                            CallTime(since, microphoneOn, if (microphoneOn) colors.onSurfaceVariant else OzenColors.statusWarn(dark), now)
+                            CallTime(
+                                since,
+                                // "Microphone off" would be about a button nobody pressed.
+                                if (microphoneOn) CallText.microphoneOn else CallText.microphoneOff.takeIf { muted || unheard == null },
+                                if (microphoneOn) colors.onSurfaceVariant else OzenColors.statusWarn(dark), now,
+                            )
                         }
                     }
                 },
                 end = {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (since != null) {
-                            CallToggle(!muted, Icons.Rounded.Mic, Icons.Rounded.MicOff, if (muted) CallText.turnMicrophoneOn else CallText.turnMicrophoneOff, if (muted) CallText.microphoneOff else CallText.microphoneOn, Modifier.testTag(MUTE_CALL)) { onMute(!it) }
+                            // Lit only while the caller really hears it; a tap still mutes and unmutes.
+                            CallToggle(microphoneOn, Icons.Rounded.Mic, Icons.Rounded.MicOff, if (muted) CallText.turnMicrophoneOn else CallText.turnMicrophoneOff, if (microphoneOn) CallText.microphoneOn else CallText.microphoneOff, Modifier.testTag(MUTE_CALL)) { toggle(!muted) }
                             CallToggle(aloud, Icons.AutoMirrored.Rounded.VolumeUp, Icons.AutoMirrored.Rounded.VolumeUp, CallTexts.aloud, if (aloud) CallTexts.on else CallTexts.off, Modifier.testTag(CALL_ALOUD), onAloud)
                         }
                         FilledIconButton(
@@ -217,9 +239,34 @@ internal fun CallBar(
                     }
                 },
             )
-            CallNote(CallText.roomUnheard + " " + CallText.roomUnheardAlerts, roomIsSilent && since != null, ROOM_NOT_HEARD, colors.onSurface)
-            CallNote(CallText.nobodySpeaks, nobodySpeaks && !roomIsSilent && since != null, NOBODY_SPEAKS, colors.onSurfaceVariant)
+            CallNote(unheardLast, unheard != null, ROOM_NOT_HEARD, colors.onSurface)
+            if (onAllowMicrophone != null && since != null) TextButton(onAllowMicrophone, Modifier.heightIn(min = OzenSpacing.MinTouch).testTag(ALLOW_MICROPHONE)) { Text(CallTexts.allowMicrophone) }
+            CallNote(CallText.nobodySpeaks, nobodySpeaks && unheard == null && since != null, NOBODY_SPEAKS, colors.onSurfaceVariant)
             CallNote(CallText.endsSoon, endsSoon && since != null, CALL_ENDS_SOON, OzenColors.statusWarn(dark), Icons.Rounded.Info)
+        }
+    }
+}
+
+@Composable
+private fun LowCallBar(call: IncomingCall, since: Double?, note: String?, warns: Boolean, muted: Boolean, microphoneOn: Boolean, onMute: (Boolean) -> Unit, onHangUp: () -> Unit, modifier: Modifier, now: () -> Double) {
+    val colors = MaterialTheme.colorScheme
+    val color = if (warns) OzenColors.statusWarn(colors.surface.luminance() < 0.5f) else colors.onSurfaceVariant
+    Surface(
+        modifier.fillMaxWidth().testTag(CALL_BAR).semantics { isTraversalGroup = true; traversalIndex = -1f },
+        shape = MaterialTheme.shapes.large, color = colors.surfaceContainerHigh, contentColor = colors.onSurface,
+    ) {
+        Row(Modifier.padding(start = OzenSpacing.Page, end = OzenSpacing.Unit).padding(vertical = 2.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
+                Text(CallTexts.title(call), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                if (note != null) Text(note, Modifier.politeAfterAlerts(note), color, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                else if (since != null) CallTime(since, if (microphoneOn) CallText.microphoneOn else CallText.microphoneOff, color, now, oneLine = true)
+            }
+            if (since != null) CallToggle(microphoneOn, Icons.Rounded.Mic, Icons.Rounded.MicOff, if (muted) CallText.turnMicrophoneOn else CallText.turnMicrophoneOff, if (microphoneOn) CallText.microphoneOn else CallText.microphoneOff, Modifier.testTag(MUTE_CALL)) { onMute(!muted) }
+            FilledIconButton(
+                onHangUp,
+                Modifier.size(width = 64.dp, height = OzenSpacing.MinTouch).testTag(HANG_UP).semantics { contentDescription = CallText.hangUp },
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.error, contentColor = colors.onError),
+            ) { Icon(Icons.Rounded.CallEnd, contentDescription = null) }
         }
     }
 }
@@ -244,7 +291,7 @@ private fun CallToggle(on: Boolean, onIcon: ImageVector, offIcon: ImageVector, l
 }
 
 @Composable
-private fun CallTime(since: Double, microphoneOn: Boolean, color: Color, now: () -> Double) {
+private fun CallTime(since: Double, microphone: String?, color: Color, now: () -> Double, oneLine: Boolean = false) {
     var at by remember(since) { mutableDoubleStateOf(now()) }
     LaunchedEffect(since) {
         while (true) {
@@ -252,8 +299,14 @@ private fun CallTime(since: Double, microphoneOn: Boolean, color: Color, now: ()
             kotlinx.coroutines.delay(1_000)
         }
     }
-    val microphone = if (microphoneOn) CallText.microphoneOn else CallText.microphoneOff
-    Text("${CallTexts.time(at - since)} · $microphone", style = MaterialTheme.typography.bodyMedium, color = color)
+    // At large text the two would break in the middle, the dot left hanging.
+    if (!oneLine && LocalDensity.current.fontScale >= LARGE_TEXT) {
+        Column {
+            for (text in listOfNotNull(CallTexts.time(at - since), microphone)) WholeWordsText(text, MaterialTheme.typography.bodyMedium, color)
+        }
+    } else {
+        Text(listOfNotNull(CallTexts.time(at - since), microphone).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = color)
+    }
 }
 
 /** What the person has no way to hear: that an alarm in the room would go unnoticed now, that nobody is speaking, both said calmly, or that the longest call is about to end. */
@@ -392,6 +445,7 @@ private val EvenButtonsPolicy = object : androidx.compose.ui.layout.MeasurePolic
         measurables.maxOf { it.minIntrinsicWidth(height) }
 }
 
+private const val LARGE_TEXT = 1.3f
 private val WIDE_CARD = 560.dp
 private val NARROW_BUTTONS = 480.dp
 
@@ -400,6 +454,7 @@ internal const val ANSWER_CALL = "answerCall"
 internal const val DECLINE_CALL = "declineCall"
 internal const val CALL_BAR = "callBar"
 internal const val MUTE_CALL = "muteCall"
+internal const val ALLOW_MICROPHONE = "allowMicrophone"
 internal const val CALL_ALOUD = "callAloud"
 internal const val HANG_UP = "hangUp"
 internal const val ROOM_NOT_HEARD = "roomNotHeard"

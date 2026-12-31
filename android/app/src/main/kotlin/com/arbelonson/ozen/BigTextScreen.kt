@@ -89,6 +89,8 @@ internal fun BigTextScreen(
     onTryAgain: () -> Unit = {},
     /** The words go to the caller's page and this phone stays quiet, so the button says so. */
     toCaller: Boolean = false,
+    /** A call began or ended a moment ago: Speak and Send stay in their place, and do nothing yet. */
+    settled: Boolean = true,
 ) {
     BackHandler(onBack = onClose)
     var flipped by rememberSaveable { mutableStateOf(false) }
@@ -207,9 +209,9 @@ internal fun BigTextScreen(
                 ),
             )
             if (showSpeak && toCaller) {
-                add(BigAction(Icons.AutoMirrored.Rounded.Send, CallText.send, CallText.sayNote, onSpeak.takeUnless { empty }))
+                add(BigAction(Icons.AutoMirrored.Rounded.Send, CallText.send, CallText.sayNote, onSpeak.takeUnless { empty || !settled }))
             } else if (showSpeak) {
-                add(BigAction(Icons.AutoMirrored.Rounded.VolumeUp, tr("השמעה", "Speak"), null, onSpeak.takeUnless { empty }))
+                add(BigAction(Icons.AutoMirrored.Rounded.VolumeUp, tr("השמעה", "Speak"), null, onSpeak.takeUnless { empty || !settled }))
             }
             add(BigAction(Icons.Rounded.Close, tr("סגירה", "Close"), null, onClose))
         }

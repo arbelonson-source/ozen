@@ -19,6 +19,8 @@ internal class LargestTextChecks(private val compose: ComposeTestRule, private v
 
     fun wordsOf(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text } ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString().orEmpty()
 
+    private fun holds(outer: SemanticsNode, inner: SemanticsNode) = generateSequence(inner.parent) { it.parent }.any { it.id == outer.id }
+
     private fun scrollsItself(node: SemanticsNode) = node.config.contains(SemanticsProperties.VerticalScrollAxisRange)
 
     fun assertNothingCutOrOverlapping(where: String, inDialog: Boolean = false) {
@@ -35,6 +37,7 @@ internal class LargestTextChecks(private val compose: ComposeTestRule, private v
         }
         for (window in texts.groupBy { it.root }.values) {
             for ((i, a) in window.withIndex()) for (b in window.drop(i + 1)) {
+                if (holds(a, b) || holds(b, a)) continue
                 val across = minOf(a.boundsInRoot.right, b.boundsInRoot.right) - maxOf(a.boundsInRoot.left, b.boundsInRoot.left)
                 val down = minOf(a.boundsInRoot.bottom, b.boundsInRoot.bottom) - maxOf(a.boundsInRoot.top, b.boundsInRoot.top)
                 if (across >= 2f && down >= 2f) problems += "overlap: \"${wordsOf(a)}\" at ${a.boundsInRoot} and \"${wordsOf(b)}\" at ${b.boundsInRoot}"

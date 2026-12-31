@@ -920,6 +920,7 @@ class CaptionSession(
         callAudio,
         pipeline,
         settings = ::callSettings,
+        speaker = CallTexts::speaker,
         newConversation = { call ->
             lastCallWords.value = if (call == null) callLines(CaptionState.screen.value.lines, calls.lineBefore) else null
             // The end was a moment ago: the caller's last words were waited for.
@@ -932,9 +933,19 @@ class CaptionSession(
     val callMicrophoneOn: StateFlow<Boolean> get() = callCaptions.microphoneIsOn
 
     /** During a call the microphone sends only silence, so an alarm in the room would go unnoticed. */
-    internal val roomIsSilent: StateFlow<Boolean> = MutableStateFlow(false)
+    internal val roomIsSilent: StateFlow<Boolean> get() = callCaptions.roomIsSilent
 
     internal val linkChange = LinkChange(this.callLine, scope)
+
+    /** When each line's first and latest words came: what follows without a pause is one paragraph on the simple call screen. */
+    fun wordTimes(): Map<UUID, Pair<Double, Double>> = pipeline.segments.associate { it.id to (it.startTimestamp to it.lastUpdateTimestamp) }
+
+    /** Allowed in the middle of a call: the service that went without the microphone takes it on. */
+    fun microphoneCameInCall() {
+        if (calls.screen.value.inCall) ListeningService.startForCall(context)
+    }
+
+    internal var otherCallHere: () -> Boolean = { context.getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL }
 
     internal val calls: PhoneCalls = PhoneCalls(
         this.callLine,
@@ -946,7 +957,7 @@ class CaptionSession(
                     val now = System.currentTimeMillis()
                     return settings.current.value.quietHours.isQuiet(now / 1_000.0, utcOffsetAt(now / 1_000.0))
                 }
-            override val phoneCallHere get() = interruptedBySystem
+            override val phoneCallHere get() = interruptedBySystem || otherCallHere()
 
             // Played as an alarm's: the phone on silent in a deaf person's hand still has to buzz.
             override fun buzz(vibration: AlertVibration, rank: SoundEvent.Importance) =
@@ -1092,6 +1103,7 @@ class CaptionSession(
         pipeline.onKeywordHits = ::wordsHeard
         pipeline.onSoundAlert = ::soundHeard
         replies.onSpeaking = CaptionState::speaking
+        replies.onSound = { callVoice.phoneSpeaks = it }
         pipeline.onEvent = { journal.append(it.description, it.at) }
         val started = settings.current.value
         started.speakerProfiles.forEach(pipeline::enroll)
@@ -1103,7 +1115,6 @@ class CaptionSession(
             settings.current.map { listOf(it.calls, it.homeServerAddress, it.homeServerCertificatePin, it.homeServerCodeId) }.distinctUntilChanged().collect { callsMayHaveChanged() }
         }
         scope.launch {
-        replies.onSound = { callVoice.phoneSpeaks = it }
             settings.current.map { it.flashCameraLight }.distinctUntilChanged().collect { on ->
                 CameraLight.watch(context.applicationContext, on) { light.stop() }
                 if (!on) light.stop()
@@ -1977,6 +1988,8 @@ class CaptionSession(
 
     override suspend fun markProblem(): Boolean = markProblem(heldLine = null)
 
+    override fun callLinesLeftOut(held: UUID?) = CallLinesLeftOut.of(pipeline.segments, held, pipeline::isOfCall)
+
     override fun checkBuiltInRecognition() = BuiltInRecognition.check(context, listOf("he", settings.current.value.languageCode))
 
     /** The phone's chip and core count, which decide which model keeps up on a cheap phone. */
@@ -1987,8 +2000,6 @@ class CaptionSession(
     }
 
     /** From a line's hold menu: that line goes in the report too, marked as the one held. */
-    override fun callLinesLeftOut(held: UUID?) = CallLinesLeftOut.of(pipeline.segments, held, pipeline::isOfCall)
-
     suspend fun markProblem(heldLine: UUID?): Boolean {
         val note = noteProblem(heldLine)
         if (note.sound.isEmpty()) return note.keep()

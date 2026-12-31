@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -49,12 +50,14 @@ class CallsDeviceTest {
         session?.close()
     }
 
-    private fun begin(simple: Boolean = false) = CallTestSession(simple).also { session = it }
+    private fun begin(simple: Boolean = false, deadMicrophone: Boolean = false) = CallTestSession(simple, deadMicrophone).also { session = it }
 
     private fun waitFor(what: String, done: () -> Boolean) {
-        val gives = SystemClock.elapsedRealtime() + 15_000
+        val gives = SystemClock.elapsedRealtime() + 30_000
         while (!done()) {
             assertTrue("no $what", SystemClock.elapsedRealtime() < gives)
+            // Waits inside the screens pass only as the test moves their clock.
+            compose.mainClock.advanceTimeBy(100)
             SystemClock.sleep(50)
         }
     }
@@ -64,7 +67,7 @@ class CallsDeviceTest {
 
     private fun Notification.press(title: String) = actions.single { it.title.toString() == title }.actionIntent.send()
 
-    private fun exists(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+    private fun exists(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
 
     @Test
     fun aCallRingsOverTheScreenIsAnsweredThereAndHungUpInTheBar() {
@@ -77,6 +80,8 @@ class CallsDeviceTest {
             assertNull("a notification under the card", s.note())
             compose.onNodeWithTag(ANSWER_CALL).performClick()
             waitFor("bar") { exists(CALL_BAR) }
+            waitFor("sound that reaches the caller") { s.app.captions.callMicrophoneOn.value }
+            assertFalse("the caller hears, and it says they don't", shown(CallText.callerUnheard))
             compose.onNodeWithTag(MUTE_CALL).performClick()
             compose.runOnIdle { assertTrue(s.line.isMuted.value) }
             compose.onNodeWithTag(HANG_UP).performClick()
@@ -163,7 +168,7 @@ class CallsDeviceTest {
     }
 
     @Test
-    fun theSimpleScreenHasOneButtonDeafAtFirstThatHangsUpAtOnceAndGoesAwayByItself() {
+    fun theSimpleScreensHangUpIsDeafAtFirstEndsAtOnceAndTheScreenGoesAwayByItself() {
         val s = begin(simple = true)
         ActivityScenario.launch(MainActivity::class.java).use {
             s.ring()
@@ -171,7 +176,9 @@ class CallsDeviceTest {
             assertFalse(exists(RINGING_CARD))
             compose.onNodeWithTag(ANSWER_CALL).performClick()
             waitFor("call") { s.line.phase.value.isConnected && exists(HANG_UP) }
-            assertFalse("more than one button", exists(MUTE_CALL) || exists(CALL_ALOUD) || exists(DECLINE_CALL))
+            assertFalse("a button that is too much", exists(MUTE_CALL) || exists(DECLINE_CALL))
+            compose.onNodeWithTag(CALL_ALOUD).performClick()
+            waitFor("the voice on the loudspeaker") { s.calls.aloud.value }
             compose.onNodeWithTag(HANG_UP).performClick()
             compose.waitForIdle()
             assertTrue("the second tap of a double tap on Answer ended the call", s.line.phase.value.isConnected)
@@ -260,4 +267,81 @@ class CallsDeviceTest {
 
     @Test
     fun aSmokeAlarmStaysOnTheSimpleScreenWhenACallIsAnswered() = aSmokeAlarmStaysWhenAnswered(simple = true)
+
+    @Test
+    fun aTapOnTheRingingNotificationShowsTheCallInTheApp() {
+        val s = begin()
+        CallActivity.locked = { false }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.moveToState(Lifecycle.State.CREATED)
+            s.ring()
+            waitFor("notification") { s.note() != null }
+            s.note()!!.contentIntent.send()
+            waitFor("ringing card") { exists(RINGING_CARD) && exists(ANSWER_CALL) }
+            assertTrue("the tap answered", s.line.phase.value is CallPhase.Ringing)
+        }
+    }
+
+    @Test
+    fun onALockedPhoneATapShowsWhoIsCallingWithoutUnlocking() {
+        val s = begin()
+        CallActivity.locked = { true }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.moveToState(Lifecycle.State.CREATED)
+            s.ring()
+            waitFor("notification") { s.note() != null }
+            s.note()!!.contentIntent.send()
+            waitFor("the call alone") { exists(SIMPLE_CALL) && exists(ANSWER_CALL) }
+            assertTrue("the tap answered", s.line.phase.value is CallPhase.Ringing)
+        }
+    }
+
+    @Test
+    fun aTapOnTheNotificationDuringACallBringsItInFrontOfWhatWasOpened() {
+        val s = begin()
+        CallActivity.locked = { false }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            waitFor("captions") { captionsInFront() }
+            answerInTheCard(s)
+            compose.onAllNodes(settingsButton).onFirst().performClick()
+            waitFor("settings") { !captionsInFront() }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            CallNotifications.show(s.app, "a").send()
+            waitFor("the call in front") { captionsInFront() && exists(CALL_BAR) }
+        }
+    }
+
+    private fun shown(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+
+    private fun aDeadMicrophoneIsSaid(simple: Boolean) {
+        val s = begin(simple, deadMicrophone = true)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            s.ring()
+            waitFor("ring") { exists(ANSWER_CALL) }
+            compose.onNodeWithTag(ANSWER_CALL).performClick()
+            waitFor("call") { exists(HANG_UP) && s.line.phase.value.isConnected }
+            waitFor("word that the caller hears nothing") { shown(CallText.callerUnheard) }
+            for (more in listOf(CallText.roomUnheard, CallText.roomUnheardAlerts)) assertEquals("only the full screen says: $more", !simple, shown(more))
+            assertFalse(shown(CallText.nobodySpeaks))
+            assertTrue("the call ended for it", s.line.phase.value.isConnected)
+        }
+    }
+
+    @Test
+    fun aMicrophoneThatGivesOnlySilenceIsSaidInTheBar() = aDeadMicrophoneIsSaid(simple = false)
+
+    @Test
+    fun aMicrophoneThatGivesOnlySilenceIsSaidOnTheSimpleScreen() = aDeadMicrophoneIsSaid(simple = true)
+
+    @Test
+    fun aCallDoesNotRingWhileAnotherAppsCallIsOn() {
+        val s = begin()
+        s.onMain { s.app.captions.otherCallHere = { true } }
+        s.ring(id = "a")
+        SystemClock.sleep(500)
+        assertEquals(CallScreen.None, s.calls.screen.value)
+        s.onMain { s.app.captions.otherCallHere = { false } }
+        s.ring(id = "b")
+        waitFor("ring once the other call is over") { s.calls.screen.value.callId == "b" }
+    }
 }

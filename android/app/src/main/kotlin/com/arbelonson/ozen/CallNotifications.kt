@@ -49,6 +49,7 @@ internal class CallNotifications(private val context: Context) {
         private const val ANSWER = 22
         private const val DECLINE = 23
         private const val HANG_UP = 24
+        private const val SHOW = 25
 
         /** The computer rings for 45 seconds; this only clears a ring left behind by an app that was ended. */
         private const val RING_TIMEOUT_MILLIS = 60_000L
@@ -77,7 +78,7 @@ internal class CallNotifications(private val context: Context) {
                 .setSmallIcon(R.drawable.ic_listening)
                 .setContentTitle(CallText.ringing)
                 .setCategory(Notification.CATEGORY_CALL)
-                .setContentIntent(open(context))
+                .setContentIntent(show(context, call.id))
                 .setOngoing(true)
                 .setTimeoutAfter(RING_TIMEOUT_MILLIS)
                 .addAction(action(CallText.decline, decline(context, call)).build())
@@ -120,6 +121,9 @@ internal class CallNotifications(private val context: Context) {
 
         private fun open(context: Context) =
             PendingIntent.getActivity(context, OPEN, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+
+        internal fun show(context: Context, callId: String): PendingIntent =
+            PendingIntent.getActivity(context, SHOW, CallActivity.show(context, callId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
         private fun answer(context: Context, call: IncomingCall) =
             PendingIntent.getActivity(context, ANSWER, CallActivity.answer(context, call.id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

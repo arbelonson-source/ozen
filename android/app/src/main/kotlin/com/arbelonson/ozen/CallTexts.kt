@@ -19,15 +19,27 @@ internal object CallTexts {
     val off: String get() = tr("כבוי", "Off")
     val lockedPhone: String get() = tr("כשהטלפון נעול, שיחה מופיעה כהתראה ולא על כל המסך. עונים משם, ונפתחת רק השיחה.", "On a locked phone, a call shows as a notification and not over the whole screen. Answering there opens only the call.")
 
-    val newLinkUnconfirmed: String get() = tr("עוד אין אישור שהקישור הוחלף. בדקו שהמחשב בבית פועל.", "There’s no confirmation yet that the link was changed. Check that the home computer is on.")
+    val allowMicrophone: String get() = tr("מתן גישה למיקרופון", "Allow the microphone")
+    val whyMicrophone: String get() = tr("כדי שישמעו אתכם בשיחות, אוזן צריכה גישה למיקרופון. גם בלעדיה מה שאומרים לכם יופיע בכתוביות, אבל בצד השני לא ישמעו כלום.", "For callers to hear you, Ozen needs the microphone. Without it their words still appear as captions, but they won’t hear anything.")
+    val callersHearNothing: String get() = tr("לאוזן אין הרשאה למיקרופון, ולכן בצד השני של השיחה לא ישמעו כלום. הכתוביות יפעלו כרגיל.", "Ozen isn’t allowed to use the microphone, so callers won’t hear anything. Captions work as usual.")
 
-    val callerDoesNotHear: String get() = tr("המיקרופון כבוי. הטלפון אומר את זה בקול, אבל מי שמתקשר לא שומע.", "The microphone is off. The phone says it out loud, but the caller doesn’t hear it.")
-
-    fun calmLine(roomIsSilent: Boolean, nobodySpeaks: Boolean): String? = when {
-        roomIsSilent -> CallText.roomUnheard
+    fun calmLine(unheard: Boolean, nobodySpeaks: Boolean, endsSoon: Boolean): String? = when {
+        unheard -> CallText.callerUnheard
+        endsSoon -> CallText.endsSoon
         nobodySpeaks -> CallText.nobodySpeaks
         else -> null
     }
+
+    fun lowNote(unheard: Boolean, muted: Boolean, roomIsSilent: Boolean, nobodySpeaks: Boolean, endsSoon: Boolean): String? = when {
+        unheard && !muted -> CallText.callerUnheard
+        roomIsSilent -> CallText.roomUnheard
+        else -> calmLine(unheard = false, nobodySpeaks, endsSoon)
+    }
+
+    fun microphoneNote(unheard: Boolean, muted: Boolean, roomIsSilent: Boolean, allowed: Boolean = true): String? = when {
+        !allowed -> listOf(CallText.callerUnheard, CallText.noWordsMicrophone, CallText.roomUnheardAlerts)
+        else -> listOfNotNull(CallText.callerUnheard.takeIf { unheard && !muted }, CallText.roomUnheard.takeIf { roomIsSilent }, CallText.roomUnheardAlerts.takeIf { roomIsSilent })
+    }.joinToString(" ").ifEmpty { null }
 
     fun who(call: IncomingCall): String {
         if (call.source == CallSource.Line) return number(call.from)?.let(::leftToRight) ?: CallText.unknownNumber
@@ -45,6 +57,11 @@ internal object CallTexts {
         if (call.source == CallSource.Line) return number(call.from)?.let(CallText::historyTitle) ?: CallText.callFromUnknown
         val name = cleaned(call.name)
         return if (name.isEmpty()) CallText.callByLink else CallText.historyTitle(name)
+    }
+
+    fun speaker(call: IncomingCall): String {
+        val name = cleaned(call.name)
+        return if (name.isEmpty()) CallText.unnamedSpeaker else CallText.speakerInCall(name)
     }
 
     fun number(from: String?): String? {

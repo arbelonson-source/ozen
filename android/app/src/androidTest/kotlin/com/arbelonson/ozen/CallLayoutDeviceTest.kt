@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -22,11 +23,17 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -47,6 +54,7 @@ import com.arbelonson.ozen.ui.OzenTheme
 import java.io.File
 import java.util.UUID
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -85,7 +93,7 @@ class CallLayoutDeviceTest {
         compose.waitForIdle()
     }
 
-    private fun shown(language: UILanguage, dark: Boolean, font: Float, name: String, simple: Boolean = false, content: @Composable (CaptionTheme) -> Unit) {
+    private fun shown(language: UILanguage, dark: Boolean, font: Float, name: String, whole: Boolean = false, card: Boolean = false, content: @Composable (CaptionTheme) -> Unit) {
         Localization.language = language
         compose.runOnUiThread {
             compose.activity.setContent {
@@ -96,7 +104,12 @@ class CallLayoutDeviceTest {
                         LocalDensity provides Density(LocalDensity.current.density, font),
                     ) {
                         Box(Modifier.fillMaxSize().background(look.background)) {
-                            if (simple) content(look) else Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState())) { content(look) }
+                            when {
+                                whole -> content(look)
+                                // A card has the window's height at most, as in the app.
+                                card -> Column(Modifier.safeDrawingPadding()) { content(look) }
+                                else -> Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState())) { content(look) }
+                            }
                         }
                     }
                 }
@@ -109,14 +122,11 @@ class CallLayoutDeviceTest {
         if (language == UILanguage.English || language == UILanguage.Hebrew) picture("$name-${language.rawValue}-${if (dark) "dark" else "light"}-${(font * 100).toInt()}")
     }
 
+    // Merged, as a screen reader meets them: a button and its words are one.
     private fun everyControlSaysWhatItDoes(where: String) {
-        val silent = checks.everyNode(false).filter { node ->
-            node.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick) != null &&
-                node.config.getOrNull(SemanticsProperties.ContentDescription).isNullOrEmpty() &&
-                node.config.getOrNull(SemanticsProperties.Text).isNullOrEmpty() &&
-                node.config.getOrNull(SemanticsProperties.Role) != null
-        }
-        assertTrue("$where: a control says nothing to a screen reader", silent.isEmpty())
+        val controls = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
+        val silent = controls.filter { it.config.getOrNull(SemanticsProperties.ContentDescription).isNullOrEmpty() && it.config.getOrNull(SemanticsProperties.Text).isNullOrEmpty() && it.config.getOrNull(SemanticsProperties.EditableText) == null }
+        assertTrue("$where: ${silent.size} of ${controls.size} controls say nothing to a screen reader", silent.isEmpty())
     }
 
     private fun picture(name: String) {
@@ -126,44 +136,52 @@ class CallLayoutDeviceTest {
         bitmap.recycle()
     }
 
-    private fun everyWay(name: String, simple: Boolean = false, content: @Composable (CaptionTheme) -> Unit) {
-        for (language in listOf(UILanguage.English, UILanguage.Hebrew)) for (dark in listOf(false, true)) for (font in listOf(1f, 2f)) shown(language, dark, font, name, simple, content)
-        for (language in listOf(UILanguage.German, UILanguage.Russian, UILanguage.Arabic)) shown(language, true, 2f, name, simple, content)
+    private fun everyWay(name: String, whole: Boolean = false, card: Boolean = false, content: @Composable (CaptionTheme) -> Unit) {
+        for (language in listOf(UILanguage.English, UILanguage.Hebrew)) for (dark in listOf(false, true)) for (font in listOf(1f, 2f)) shown(language, dark, font, name, whole, card, content)
+        for (language in listOf(UILanguage.German, UILanguage.Russian, UILanguage.Arabic)) shown(language, true, 2f, name, whole, card, content)
     }
 
     @Test
     fun theRingingCardFitsWholeInEveryLanguageAndSize() {
         screen("1080x2400", 420)
-        everyWay("ringing") { RingingCard(aunt, onAnswer = {}, onDecline = {}) }
+        everyWay("ringing", card = true) { RingingCard(aunt, onAnswer = {}, onDecline = {}) }
         screen("720x1280", 320)
-        everyWay("ringing-small") { RingingCard(number, onAnswer = {}, onDecline = {}) }
+        everyWay("ringing-small", card = true) { RingingCard(number, onAnswer = {}, onDecline = {}) }
     }
 
     @Test
     fun theBarInACallFitsWholeInEveryLanguageAndSize() {
         screen("1080x2400", 420)
-        everyWay("talking") { CallBar(dana, since = 0.0, muted = false, microphoneOn = true, roomIsSilent = false, nobodySpeaks = false, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}, now = { 151.0 }) }
-        everyWay("talking-quiet-muted") { CallBar(aunt, since = 0.0, muted = true, microphoneOn = false, roomIsSilent = false, nobodySpeaks = true, endsSoon = true, aloud = true, onMute = {}, onAloud = {}, onHangUp = {}, now = { 14_350.0 }) }
-        everyWay("talking-room-not-heard") { CallBar(dana, since = 0.0, muted = false, microphoneOn = false, roomIsSilent = true, nobodySpeaks = true, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}, now = { 151.0 }) }
-        everyWay("connecting") { CallBar(unknown, since = null, muted = false, microphoneOn = false, roomIsSilent = false, nobodySpeaks = false, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}) }
+        everyWay("talking") { CallBar(dana, since = 0.0, muted = false, microphoneOn = true, callerUnheard = false, roomIsSilent = false, nobodySpeaks = false, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}, now = { 151.0 }) }
+        everyWay("talking-quiet-muted") { CallBar(aunt, since = 0.0, muted = true, microphoneOn = false, callerUnheard = false, roomIsSilent = false, nobodySpeaks = true, endsSoon = true, aloud = true, onMute = {}, onAloud = {}, onHangUp = {}, now = { 14_350.0 }) }
+        everyWay("talking-room-not-heard") { CallBar(dana, since = 0.0, muted = false, microphoneOn = false, callerUnheard = false, roomIsSilent = true, nobodySpeaks = true, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}, now = { 151.0 }) }
+        everyWay("connecting") { CallBar(unknown, since = null, muted = false, microphoneOn = false, callerUnheard = false, roomIsSilent = false, nobodySpeaks = false, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}) }
     }
 
     @Test
     fun everyEndSaysWhyAndFits() {
         screen("1080x2400", 420)
         for (how in CallOver.entries) {
-            everyWay("over-${how.name}") { CallOverCard(CallScreen.Over(if (how == CallOver.Missed) unknown else dana, how, 1_798_700_000.0), onNewLink = if (how == CallOver.Declined) ({}) else null, onClose = {}) }
+            everyWay("over-${how.name}", card = true) { CallOverCard(CallScreen.Over(if (how == CallOver.Missed) unknown else dana, how, 1_798_700_000.0), onNewLink = if (how == CallOver.Declined) ({}) else null, onClose = {}) }
         }
     }
 
-    private fun lines(vararg text: String) = text.map { CaptionLine(UUID.randomUUID(), it, isFinal = true) }
+    private val times = HashMap<UUID, Pair<Double, Double>>()
+
+    private fun said(text: String, id: UUID = UUID.randomUUID(), isFinal: Boolean = true, at: Double = 0.0): CaptionLine {
+        times[id] = at to at + 1
+        return CaptionLine(id, text, isFinal, rightToLeft = text.first() in '\u05D0'..'\u05EA')
+    }
+
+    private fun lines(vararg text: String) = text.mapIndexed { at, words -> said(words, at = at * 10.0) }
 
     @Test
     fun theSimpleScreenShowsTheCallerTheirWordsAndOneButtonWhole() {
         val hebrew = lines("שלום אמא, מה שלומך?", "אני מגיעה מחר בצהריים, בסביבות שתיים וחצי")
         val english = lines("Hi Mum, how are you?", "I am coming tomorrow at noon, around half past two")
-        fun simple(name: String, call: CallScreen, words: Boolean = false, failure: PipelineFailure? = null, nobodySpeaks: Boolean = false, roomIsSilent: Boolean = false) = everyWay(name, simple = true) { look ->
-            SimpleCallScreen(call, if (!words) emptyList() else if (Localization.language == UILanguage.Hebrew) hebrew else english, captionsRun = true, failure = failure, roomIsSilent = roomIsSilent, nobodySpeaks = nobodySpeaks, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
+        fun simple(name: String, call: CallScreen, words: Boolean = false, failure: PipelineFailure? = null, nobodySpeaks: Boolean = false, roomIsSilent: Boolean = false, endsSoon: Boolean = false, aloud: Boolean? = false) = everyWay(name, whole = true) { look ->
+            val said = if (!words) emptyList() else if (Localization.language == UILanguage.Hebrew) hebrew else english
+            SimpleCallScreen(call, said, captionsRun = true, failure = failure, callerUnheard = roomIsSilent, nobodySpeaks = nobodySpeaks, endsSoon = endsSoon, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {}, aloud = aloud, times = times)
         }
         screen("1080x2400", 420)
         simple("simple-ringing", CallScreen.Ringing(dana))
@@ -175,6 +193,8 @@ class CallLayoutDeviceTest {
         simple("simple-nobody-speaks", CallScreen.Talking(dana, 0.0), words = true, nobodySpeaks = true)
         simple("simple-room-not-heard", CallScreen.Talking(dana, 0.0), words = true, nobodySpeaks = true, roomIsSilent = true)
         simple("simple-room-not-heard-no-words", CallScreen.Talking(dana, 0.0), roomIsSilent = true)
+        simple("simple-aloud", CallScreen.Talking(dana, 0.0), words = true, aloud = true)
+        simple("simple-ends-soon", CallScreen.Talking(dana, 0.0), words = true, endsSoon = true)
         simple("simple-lost", CallScreen.Over(dana, CallOver.LineLost, 1_798_700_000.0), words = true)
         simple("simple-over", CallScreen.Over(dana, CallOver.CallerLeft, 1_798_700_000.0))
         screen("1600x2560", 320)
@@ -185,13 +205,13 @@ class CallLayoutDeviceTest {
     fun theSimpleScreenAndTheCardFitSideways() {
         screen("2400x1080", 420)
         val words = lines("Hi Mum, how are you?", "I am coming tomorrow at noon")
-        everyWay("sideways-simple", simple = true) { look ->
-            SimpleCallScreen(CallScreen.Talking(dana, 0.0), words, captionsRun = true, failure = null, roomIsSilent = false, nobodySpeaks = false, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
+        everyWay("sideways-simple", whole = true) { look ->
+            SimpleCallScreen(CallScreen.Talking(dana, 0.0), words, captionsRun = true, failure = null, callerUnheard = false, nobodySpeaks = false, endsSoon = false, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {}, times = times)
         }
-        everyWay("sideways-simple-ringing", simple = true) { look ->
-            SimpleCallScreen(CallScreen.Ringing(number), emptyList(), captionsRun = false, failure = null, roomIsSilent = false, nobodySpeaks = false, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
+        everyWay("sideways-simple-ringing", whole = true) { look ->
+            SimpleCallScreen(CallScreen.Ringing(number), emptyList(), captionsRun = false, failure = null, callerUnheard = false, nobodySpeaks = false, endsSoon = false, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
         }
-        everyWay("sideways-ringing") { RingingCard(dana, onAnswer = {}, onDecline = {}) }
+        everyWay("sideways-ringing", card = true) { RingingCard(dana, onAnswer = {}, onDecline = {}) }
     }
 
     @Test
@@ -200,27 +220,196 @@ class CallLayoutDeviceTest {
         val on = CallSettings(takesCalls = true, nameShownToCallers = "Rivka")
         fun access(state: CallLineState = CallLineState.Ready) = FakeCallLine(state).let { CallsAccess(it, LinkChange(it, kotlinx.coroutines.MainScope())) {} }
         everyWay("settings") { CallsSection(on, access(), quietHours = true, onLink = {}) }
+        everyWay("settings-no-microphone") { CallsSection(on, CallsAccess(FakeCallLine(CallLineState.Ready), LinkChange(FakeCallLine(), kotlinx.coroutines.MainScope()), microphoneGranted = { false }) {}, quietHours = false, onLink = {}) }
+        everyWay("talking-not-allowed") { CallBar(dana, since = 0.0, muted = false, microphoneOn = false, callerUnheard = true, roomIsSilent = true, nobodySpeaks = false, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}, onAllowMicrophone = {}, now = { 151.0 }) }
         everyWay("settings-off") { CallsSection(CallSettings(), access(), quietHours = false, onLink = {}) }
-        everyWay("link", simple = true) { CallLinkPage(on, access(), soundsOnly = false, onClose = {}) }
-        everyWay("link-not-set-up", simple = true) { CallLinkPage(on, access(CallLineState.NeedsAttention(CallLineProblem.NotSetUp)), soundsOnly = false, onClose = {}) }
+        everyWay("link", whole = true) { CallLinkPage(on, access(), soundsOnly = false, onClose = {}) }
+        everyWay("link-not-set-up", whole = true) { CallLinkPage(on, access(CallLineState.NeedsAttention(CallLineProblem.NotSetUp)), soundsOnly = false, onClose = {}) }
     }
 
     @Test
     fun aRoomThatIsNotHeardIsSaidFirstAnnouncedAndLeavesTheWordsAndHangUpWhole() {
         screen("720x1280", 320)
         val words = lines("I am coming tomorrow at noon")
-        shown(UILanguage.English, dark = true, font = 2f, "room-not-heard-first", simple = true) { look ->
-            SimpleCallScreen(CallScreen.Talking(dana, 0.0), words, captionsRun = true, failure = null, roomIsSilent = true, nobodySpeaks = true, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
+        shown(UILanguage.English, dark = true, font = 2f, "room-not-heard-first", whole = true) { look ->
+            SimpleCallScreen(CallScreen.Talking(dana, 0.0), words, captionsRun = true, failure = null, callerUnheard = true, nobodySpeaks = true, endsSoon = false, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {})
         }
-        val note = compose.onNodeWithText(CallText.roomUnheard).assertIsDisplayed()
+        val note = compose.onNodeWithText(CallText.callerUnheard).assertIsDisplayed()
         note.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         note.assertHasNoClickAction()
         compose.onNodeWithTag(HANG_UP).assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText(CallText.nobodySpeaks, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         shown(UILanguage.English, dark = true, font = 2f, "room-not-heard-bar") {
-            CallBar(dana, since = 0.0, muted = false, microphoneOn = false, roomIsSilent = true, nobodySpeaks = true, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}, now = { 151.0 })
+            CallBar(dana, since = 0.0, muted = false, microphoneOn = false, callerUnheard = false, roomIsSilent = true, nobodySpeaks = true, endsSoon = false, aloud = false, onMute = {}, onAloud = {}, onHangUp = {}, now = { 151.0 })
         }
         compose.onNodeWithTag(ROOM_NOT_HEARD).assertIsDisplayed().assertHasNoClickAction()
+        for (part in listOf(CallText.callerUnheard, CallText.roomUnheard, CallText.roomUnheardAlerts)) compose.onNodeWithText(part, substring = true).assertIsDisplayed()
+        compose.onNodeWithTag(MUTE_CALL).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, CallText.microphoneOff)).assertIsOff()
+        assertTrue("nobody pressed that button", compose.onAllNodesWithText(CallText.microphoneOff, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodesWithTag(NOBODY_SPEAKS).fetchSemanticsNodes().isEmpty())
+    }
+
+    private val heard = mutableStateOf(emptyList<CaptionLine>())
+    private val call = mutableStateOf<CallScreen>(CallScreen.None)
+    private var putAway = 0
+
+    private fun reading(lines: List<CaptionLine>) {
+        heard.value = lines
+        call.value = CallScreen.Talking(dana, 0.0)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val look = CaptionTheme.of(DisplayPreferences.Theme.Dark, true, false)
+                OzenTheme(dark = true) {
+                    SimpleCallScreen(call.value, heard.value, captionsRun = true, failure = null, callerUnheard = false, nobodySpeaks = false, endsSoon = false, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = { putAway++ }, times = times)
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun hear(lines: List<CaptionLine>) {
+        compose.runOnUiThread { heard.value = lines }
+        compose.waitForIdle()
+    }
+
+    /** How high one line is: the size of the words is the same for the whole call. */
+    private fun oneLine(): Float {
+        reading(listOf(said("Hello")))
+        return compose.onNodeWithContentDescription("Hello").fetchSemanticsNode().size.height.toFloat()
+    }
+
+    private data class Shown(val words: List<String>, val lines: Int)
+
+    /** What stands on the screen, after checking that every line of it is whole. */
+    private fun shown(line: Float): Shown {
+        val room = compose.onNodeWithTag(SIMPLE_CAPTIONS).fetchSemanticsNode().boundsInRoot
+        val parts = compose.onNodeWithTag(SIMPLE_CAPTIONS).fetchSemanticsNode().let { box -> checks.everyNode(inDialog = false).filter { node -> generateSequence(node.parent) { it.parent }.any { it.id == box.id } && node.config.getOrNull(SemanticsProperties.Text) != null } }
+        assertTrue("no words", parts.isNotEmpty())
+        for (part in parts) {
+            assertTrue("cut: ${part.size.height} of ${part.boundsInRoot.height}", checks.wholly(part))
+            val lines = part.size.height / line
+            assertEquals("${part.size.height} px is not whole lines of $line", Math.round(lines).toFloat(), lines, 0.05f)
+        }
+        val above = parts.minOf { it.boundsInRoot.top } - room.top
+        assertTrue("$above px stand empty over the words", above < line * (1 + CallWords.PARAGRAPH_GAP) || parts.sumOf { it.size.height } < room.height - 2 * line)
+        return Shown(parts.flatMap { it.config[SemanticsProperties.Text].single().text.split(" ").filter(String::isNotBlank) }, parts.sumOf { Math.round(it.size.height / line) })
+    }
+
+    private val numbered = List(90) { "word$it" }
+
+    @Test
+    fun theWordsKeepOneSizeAndMoveUpByWholeLines() {
+        screen("720x1280", 320)
+        val id = UUID.randomUUID()
+        val line = oneLine()
+        var before = emptyList<String>()
+        var most = 0
+        for (count in 1..numbered.size) {
+            hear(listOf(said(numbered.take(count).joinToString(" "), id, isFinal = count == numbered.size)))
+            val now = shown(line)
+            assertEquals("the newest word is not there", numbered[count - 1], now.words.last())
+            assertEquals("a word is missing in the middle", numbered.subList(numbered.indexOf(now.words.first()), count), now.words)
+            if (before.isNotEmpty()) assertTrue("it moved back down", numbered.indexOf(now.words.first()) >= numbered.indexOf(before.first()))
+            before = now.words
+            most = maxOf(most, now.lines)
+        }
+        assertTrue("only $most lines fit", most >= 7)
+        assertTrue("it never became full, so this shows nothing", before.first() != numbered.first())
+        val full = shown(line)
+        hear(listOf(said(numbered.dropLast(1).joinToString(" "), id)))
+        assertEquals("a correction moved the words", full.words.first(), shown(line).words.first())
+        picture("simple-flowing")
+    }
+
+    @Test
+    fun aPauseBeginsAParagraphAndWordsWithoutOneRunOn() {
+        screen("720x1280", 320)
+        val line = oneLine()
+        hear(listOf(said("I am coming tomorrow", at = 10.0), said("at half past two", at = 11.2), said("Do you need anything?", at = 16.0)))
+        val parts = checks.everyNode(inDialog = false).mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull() }
+        assertTrue("$parts", "I am coming tomorrow at half past two" in parts && "Do you need anything?" in parts)
+        val hebrew = listOf(said("אני מגיעה מחר בשתיים וחצי", at = 10.0), said("ומביאה איתי את התרופות שביקשת מבית המרקחת", at = 11.2), said("צריך עוד משהו?", at = 20.0))
+        hear(hebrew)
+        shown(line)
+        picture("simple-flowing-hebrew")
+    }
+
+    @Test
+    fun threeLinesFitSidewaysAndEveryLineIsWhole() {
+        screen("1280x720", 320)
+        val line = oneLine()
+        hear(listOf(said(numbered.joinToString(" "))))
+        val now = shown(line)
+        assertTrue("only ${now.lines} lines", now.lines >= 3)
+        assertEquals("word89", now.words.last())
+        picture("sideways-flowing")
+    }
+
+    @Test
+    fun aFingerBringsEarlierWordsBackAndTheNewestReturnByThemselves() {
+        screen("720x1280", 320)
+        val line = oneLine()
+        hear(listOf(said(numbered.joinToString(" "))))
+        val newest = shown(line)
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag(SIMPLE_CAPTIONS).performTouchInput { swipeDown(durationMillis = 400) }
+        compose.mainClock.advanceTimeBy(1_500)
+        val earlier = shown(line)
+        assertTrue("nothing came back: ${earlier.words}", numbered.indexOf(earlier.words.first()) < numbered.indexOf(newest.words.first()))
+        compose.runOnUiThread { heard.value = listOf(said((numbered + "newer").joinToString(" "), heard.value.single().id)) }
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals("new words pulled the earlier ones away", earlier.words.first(), shown(line).words.first())
+        compose.mainClock.advanceTimeBy(6_000)
+        assertEquals("newer", shown(line).words.last())
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun aFingerThatRestsOnTheWordsHoldsThemInTheirPlace() {
+        screen("720x1280", 320)
+        val line = oneLine()
+        hear(listOf(said(numbered.joinToString(" "))))
+        val before = shown(line).words
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag(SIMPLE_CAPTIONS).performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(100)
+        val more = List(12) { "newer$it" }
+        compose.runOnUiThread { heard.value = listOf(said((numbered + more).joinToString(" "), heard.value.single().id)) }
+        compose.mainClock.advanceTimeBy(8_000)
+        assertEquals("the words moved under the finger", before.first(), shown(line).words.first())
+        compose.onNodeWithTag(SIMPLE_CAPTIONS).performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(6_000)
+        assertEquals(more.last(), shown(line).words.last())
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun theLastWordsStayFiveSecondsAfterTheCallAlsoWhenTheyCameLate() {
+        screen("720x1280", 320)
+        reading(listOf(said("See you")))
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { call.value = CallScreen.Over(dana, CallOver.CallerLeft, 1_798_700_000.0) }
+        compose.mainClock.advanceTimeBy(4_000)
+        compose.runOnUiThread { heard.value = listOf(said("See you tomorrow", heard.value.single().id)) }
+        compose.mainClock.advanceTimeBy(4_000)
+        assertEquals("it closed over words that had just come", 0, putAway)
+        compose.mainClock.advanceTimeBy(2_000)
+        assertEquals(1, putAway)
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun turningCallsOnSaysWhyTheMicrophoneIsNeededAndWhatHappensWithoutIt() {
+        val calls = mutableStateOf(CallSettings())
+        val line = FakeCallLine(CallLineState.Ready)
+        shown(UILanguage.English, dark = false, font = 1f, "settings-before-microphone") {
+            CallsSection(calls.value, CallsAccess(line, LinkChange(line, kotlinx.coroutines.MainScope()), microphoneGranted = { false }) { change -> calls.value = change(calls.value) }, quietHours = false, onLink = {})
+        }
+        compose.onNodeWithTag(TAKE_CALLS).performClick()
+        compose.onNodeWithText(CallTexts.whyMicrophone).assertIsDisplayed()
+        compose.onNodeWithText("Not now").performClick()
+        compose.onNodeWithText(CallTexts.callersHearNothing).assertIsDisplayed()
+        compose.onNodeWithTag(ALLOW_MICROPHONE).assertIsDisplayed()
+        assertTrue("calls stay on: the captions work", calls.value.takesCalls)
     }
 }

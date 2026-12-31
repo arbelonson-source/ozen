@@ -201,6 +201,7 @@ class MainActivity : ComponentActivity() {
     // held inside the composition have closed, so the captions are in front;
     // saved, so a rebuild in between doesn't drop it.
     private val captionsAsked = mutableStateOf(false)
+    private val callAsked = mutableStateOf(false)
     // Every answer counts, even a second "no" after the first: the walkthrough
     // then looks again at whether the system would still ask.
     internal val microphoneAnswer = mutableStateOf<Boolean?>(null, neverEqualPolicy())
@@ -220,21 +221,6 @@ class MainActivity : ComponentActivity() {
     }
     private val askForMicrophoneForSoundsOnly = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         microphoneAnswered(granted, soundsOnly = true)
-    }
-
-    private var callAsked: String? = null
-    private val askForMicrophoneForCall = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        callAsked?.takeIf { granted }?.let((application as OzenApplication).captions.calls::answer)
-        callAsked = null
-    }
-
-    private fun answerCall(id: String) {
-        if (hasMicrophone()) {
-            (application as OzenApplication).captions.calls.answer(id)
-        } else {
-            callAsked = id
-            askForMicrophoneForCall.launch(Manifest.permission.RECORD_AUDIO)
-        }
     }
 
     private fun requestMicrophone(soundsOnly: Boolean) {
@@ -271,7 +257,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { app.settings.takenUp.collect { before -> if (before.appLanguage != app.settings.current.value.appLanguage) showAppLanguage() } }
         StartCaptionsRequest.publishShortcut(this)
         enableEdgeToEdge()
-        setContent { OzenApp(app, showingSettings, settingsAtBackup, confirmingCellular, captionsAsked, onboarding(), onStatusTap = ::statusTapped, onLaunch = ::startListening, onSoundsOnly = ::startSoundsOnly, onAppLanguage = ::chooseAppLanguage, onLightScreen = ::systemBarsFor, onAnswerCall = ::answerCall) }
+        setContent { OzenApp(app, showingSettings, settingsAtBackup, confirmingCellular, captionsAsked, callAsked, onboarding(), onStatusTap = ::statusTapped, onLaunch = ::startListening, onSoundsOnly = ::startSoundsOnly, onAppLanguage = ::chooseAppLanguage, onLightScreen = ::systemBarsFor, onAnswerCall = { app.captions.calls.answer(it) }) }
         // Once per link: a rebuilt screen (a turn, a new language, the app
         // back after Android ended it) and an opening from recent apps carry
         // the link the app was first opened with, and asking about it again
@@ -355,6 +341,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // From the call's notification: in front of whatever was opened since.
+        if (intent.action == CallActivity.CALL_IN_THE_APP) callAsked.value = true
         openLink(intent)
         // As at launch: the recording is what the person came for, so the
         // caption screen's first appearance must not start captions after it.
@@ -533,6 +521,7 @@ private fun OzenApp(
     settingsAtBackup: MutableState<Boolean>,
     confirmingCellular: MutableState<Boolean>,
     captionsAsked: MutableState<Boolean>,
+    callAsked: MutableState<Boolean>,
     onboarding: OnboardingHooks,
     onStatusTap: () -> Unit,
     onLaunch: () -> Unit,
@@ -633,7 +622,9 @@ private fun OzenApp(
     val callId = call.callId.takeIf { call.inCall }
     var broughtForward by rememberSaveable { mutableStateOf<String?>(null) }
     var recordingBehind by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(callId) {
+    LaunchedEffect(callId, callAsked.value) {
+        if (callAsked.value) broughtForward = null
+        callAsked.value = false
         if (callId == null) {
             recordingBehind = false
         } else if (callId != broughtForward) {
@@ -716,7 +707,7 @@ private fun OzenApp(
                                 app.captions.showWalkthroughAgain()
                                 showingSettings.value = false
                                 settingsAtBackup.value = false
-                            }, onClearCaptions = { keepingHistory -> app.captions.clearCaptions(keepingHistory, this::askAgain); true }, historySaveFailing = { app.captions.savedConversations.lastSaveFailure != null }, voiceNotice = VoiceNotice.forSettings(Localization.language, voices), onSoundAlerts = app.captions::setSoundAlerts, onSoundsOnly = { showingSettings.value = false; settingsAtBackup.value = false; onSoundsOnly() }, soundNearMiss = app.captions::soundNearMiss, onFeel = app.captions::buzz, onTryLight = app.captions::tryCameraLight, speakers = app.captions, onCellularDownloads = app.captions::allowCellularModelDownload, backup = app.captions, scrollToBackup = settingsAtBackup.value, onScrolledToBackup = { settingsAtBackup.value = false }, phoneModels = app.captions.phoneModels, calls = CallsAccess(app.captions.callLine, app.captions.linkChange, app.captions::changeCalls), soundsOnly = state.soundsOnly)
+                            }, onClearCaptions = { keepingHistory -> app.captions.clearCaptions(keepingHistory, this::askAgain); true }, historySaveFailing = { app.captions.savedConversations.lastSaveFailure != null }, voiceNotice = VoiceNotice.forSettings(Localization.language, voices), onSoundAlerts = app.captions::setSoundAlerts, onSoundsOnly = { showingSettings.value = false; settingsAtBackup.value = false; onSoundsOnly() }, soundNearMiss = app.captions::soundNearMiss, onFeel = app.captions::buzz, onTryLight = app.captions::tryCameraLight, speakers = app.captions, onCellularDownloads = app.captions::allowCellularModelDownload, backup = app.captions, scrollToBackup = settingsAtBackup.value, onScrolledToBackup = { settingsAtBackup.value = false }, phoneModels = app.captions.phoneModels, calls = CallsAccess(app.captions.callLine, app.captions.linkChange, app.captions.microphoneGranted, app.captions::changeCalls), soundsOnly = state.soundsOnly)
                         }
                         Front.Transcribe -> TranscribeScreen(app.transcriber, recording, onClose = app.transcriber::close)
                         Front.Conversation -> ConversationScreen(
@@ -835,7 +826,6 @@ private fun OzenApp(
                                 }.takeIf { app.captions.canAskToRepeat() },
                                 repeatSilentNotice = repeatSilentNotice,
                                 onDismissRepeatSilent = { repeatSilentNotice = null },
-                                callLinesLeftOut = app.captions::callLinesLeftOut,
                                 onSay = { if (state.speaking) app.captions.stopSpeaking() else {
                                     app.captions.dismissReplyNotSpoken()
                                     saying = true
@@ -845,6 +835,7 @@ private fun OzenApp(
                                 onDismissRoutedElsewhere = app.captions::dismissRoutedElsewhere,
                                 onDismissPhoneSoundStopped = app.captions::dismissPhoneSoundStopped,
                                 onMarkProblem = app.captions::markProblem,
+                                callLinesLeftOut = app.captions::callLinesLeftOut,
                                 onSendReport = { markedAt ->
                                     val journal = withContext(Dispatchers.IO) { app.captions.readHelperJournal() }
                                     helperReport(ProblemNotes.reportLine(markedAt), app.captions.diagnostics(journal))
@@ -1176,7 +1167,6 @@ private fun CaptionScreen(
     onDismissMissedSound: (UUID) -> Unit = {},
     onFontSize: (Double) -> Unit,
     onOpenConversation: (UUID) -> Unit,
-    callLinesLeftOut: (UUID?) -> CallLinesLeftOut = { CallLinesLeftOut.None },
     onDismissRecent: () -> Unit,
     onDismissBattery: () -> Unit,
     onClear: ClearAgain.(keepingHistory: Boolean) -> Boolean,
@@ -1186,6 +1176,7 @@ private fun CaptionScreen(
     homeComputer: String? = null,
     helperPhone: String = "",
     inCall: Boolean = false,
+    callLinesLeftOut: (UUID?) -> CallLinesLeftOut = { CallLinesLeftOut.None },
 ) {
     onScreenPartComposed?.invoke("screen")
     // A new word composes the lines, not the screen around them: that reads
@@ -1208,7 +1199,6 @@ private fun CaptionScreen(
     var pinchScale by remember { mutableDoubleStateOf(1.0) }
     val pinchedSize = DisplayPreferences.fontSize(display.fontSize, pinchScale)
     val density = LocalDensity.current
-    var markLeftOut by rememberSaveable { mutableStateOf(CallLinesLeftOut.None) }
     val drawnSize = DrawnCaptionSize.label(pinchedSize) { with(density) { it.sp.toDp().value.toDouble() } }
     // One object until the settings or the pinch change: the settings come
     // from the shared module, which Compose can't see into, so it compares
@@ -1218,6 +1208,7 @@ private fun CaptionScreen(
     val savedSize by rememberUpdatedState(display.fontSize)
     var problemMarked by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var markedWithCaptions by rememberSaveable { mutableStateOf(true) }
+    var markLeftOut by rememberSaveable { mutableStateOf(CallLinesLeftOut.None) }
     var problemMarkedAt by rememberSaveable { mutableDoubleStateOf(0.0) }
     var shownWord by remember { mutableStateOf<HeardWord?>(null) }
     // Closed by a tap: a text size change, which rebuilds the screen, or
@@ -1372,20 +1363,20 @@ private fun CaptionScreen(
                 if (following && !atEnd) countWhenLeft = lineCount
                 following = atEnd
             }
-            val leftOut = callLinesLeftOut(line)
     }
     LaunchedEffect(hasLines) { if (!hasLines) following = true }
     LaunchedEffect(following, countWhenLeft) { CaptionState.readingBack(countWhenLeft.takeIf { !following }) }
-                markLeftOut = leftOut
     val scope = rememberCoroutineScope()
     var latestMark by remember { mutableIntStateOf(0) }
     val markHeldLine: (UUID) -> Unit = { line ->
         val mark = ++latestMark
         val at = secondsNow()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val leftOut = callLinesLeftOut(line)
             val keptSound = onMarkProblem(line)
             if (mark == latestMark) {
                 markedWithCaptions = savesConversations
+                markLeftOut = leftOut
                 problemMarkedAt = at
                 problemMarked = keptSound
             }

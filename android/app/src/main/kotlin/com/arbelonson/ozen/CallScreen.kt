@@ -34,7 +34,7 @@ internal sealed interface CallScreen {
     }
 
     private fun how(call: IncomingCall, reason: CallEndReason, why: CallOver?): CallOver = when (reason) {
-        CallEndReason.Declined -> CallOver.Declined
+        CallEndReason.Declined -> if (why == CallOver.PhoneCall) why else CallOver.Declined
         CallEndReason.AnsweredElsewhere -> CallOver.AnsweredElsewhere
         CallEndReason.HungUp -> if (answered(call)) why ?: CallOver.HungUp else CallOver.Missed
         CallEndReason.NoAnswer -> CallOver.Missed

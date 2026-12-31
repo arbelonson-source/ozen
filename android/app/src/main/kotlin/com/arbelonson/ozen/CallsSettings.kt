@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -62,7 +63,7 @@ import com.arbelonson.ozen.ui.SettingSwitchRow
 import com.arbelonson.ozen.ui.SettingsGroup
 
 /** What Settings needs to know of calls. */
-internal class CallsAccess(val link: CallLine, val change: LinkChange, val onChange: ((CallSettings) -> CallSettings) -> Unit)
+internal class CallsAccess(val link: CallLine, val change: LinkChange, val microphoneGranted: () -> Boolean = { true }, val onChange: ((CallSettings) -> CallSettings) -> Unit)
 
 /** One switch; everything else about calls appears once it is on. */
 @Composable
@@ -76,13 +77,29 @@ internal fun CallsSection(calls: CallSettings, access: CallsAccess, quietHours: 
         onPauseOrDispose {}
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { canShow = CallNotifications.shown(context) }
+    // A call shows as a notification while Ozen is away; the same question Alerts asks.
+    val askForNotifications = {
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    val microphone = microphoneAllowed(access.microphoneGranted)
+    val askForMicrophone = rememberMicrophoneAsk(askForNotifications)
+    var explaining by rememberSaveable { mutableStateOf(false) }
+    if (explaining) WhyMicrophoneDialog(
+        onAllow = {
+            explaining = false
+            askForMicrophone()
+        },
+        onDismiss = {
+            explaining = false
+            askForNotifications()
+        },
+    )
     SectionHeader(CallText.section)
     SettingsGroup(dividerInset = 56.dp) {
         item {
             SettingSwitchRow(CallText.takeCalls, calls.takesCalls, { on ->
                 access.onChange { it.copy(takesCalls = on) }
-                // A call shows as a notification while Ozen is away; the same question Alerts asks.
-                if (on && Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                if (on && !microphone) explaining = true else if (on) askForNotifications()
             }, Modifier.testTag(TAKE_CALLS), icon = Icons.Rounded.Call)
         }
         if (calls.takesCalls) {
@@ -93,6 +110,14 @@ internal fun CallsSection(calls: CallSettings, access: CallsAccess, quietHours: 
                     CallText.simpleScreen, calls.usesSimpleScreen, { on -> access.onChange { it.copy(usesSimpleScreen = on) } },
                     icon = Icons.Rounded.FormatSize, subtitle = CallText.simpleScreenNote,
                 )
+            }
+            if (!microphone) {
+                item {
+                    Column(Modifier.padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit)) {
+                        Caution(CallTexts.callersHearNothing)
+                        TextButton(askForMicrophone, Modifier.heightIn(min = OzenSpacing.MinTouch).testTag(ALLOW_MICROPHONE)) { Text(CallTexts.allowMicrophone) }
+                    }
+                }
             }
             if (!canShow) {
                 item {

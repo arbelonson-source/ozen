@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -38,6 +39,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +56,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arbelonson.ozen.core.AlertFlash
@@ -82,6 +86,7 @@ internal fun CallFrame(captions: CaptionSession, look: CaptionTheme, background:
     val muted by calls.muted.collectAsStateWithLifecycle()
     val nobodySpeaks by calls.nobodySpeaks.collectAsStateWithLifecycle()
     val roomIsSilent by captions.roomIsSilent.collectAsStateWithLifecycle()
+    val callerUnheard by calls.callerUnheard.collectAsStateWithLifecycle()
     val aloud by calls.aloud.collectAsStateWithLifecycle()
     val endsSoon by calls.endsSoon.collectAsStateWithLifecycle()
     val microphoneOn by captions.callMicrophoneOn.collectAsStateWithLifecycle()
@@ -89,16 +94,27 @@ internal fun CallFrame(captions: CaptionSession, look: CaptionTheme, background:
     var askingNewLink by rememberSaveable { mutableStateOf(false) }
     val whole = simple && screen != CallScreen.None
     CallVolumeKeys(screen.inCall)
+    val density = LocalDensity.current
+    val window = LocalWindowInfo.current
+    val keyboard = WindowInsets.ime
+    val low by remember(window, keyboard, density) { derivedStateOf { callRoomIsLow(with(density) { (window.containerSize.height - keyboard.getBottom(density)).toDp() }) } }
+    val allowed = microphoneAllowed(captions.microphoneGranted)
+    val askForMicrophone = rememberMicrophoneAsk()
+    var wasAllowed by remember { mutableStateOf(allowed) }
+    LaunchedEffect(allowed) {
+        if (allowed && !wasAllowed) captions.microphoneCameInCall()
+        wasAllowed = allowed
+    }
     CallLayout(if (whole) CallScreen.None else screen, background, pulses, card = { shown ->
-        when (shown) {
+        CallCardText(low && shown !is CallScreen.Ringing) { when (shown) {
             is CallScreen.Ringing -> RingingCard(shown.call, onAnswer = { onAnswer(shown.call.id) }, onDecline = { calls.decline(shown.call.id) })
             is CallScreen.Connecting -> CallBar(
-                shown.call, since = null, muted = false, microphoneOn = false, roomIsSilent = false, nobodySpeaks = false, endsSoon = false, aloud = false,
-                onMute = {}, onAloud = {}, onHangUp = { calls.hangUp(shown.call.id) },
+                shown.call, since = null, muted = false, microphoneOn = false, callerUnheard = false, roomIsSilent = false, nobodySpeaks = false, endsSoon = false, aloud = false,
+                onMute = {}, onAloud = {}, onHangUp = { calls.hangUp(shown.call.id) }, low = low,
             )
             is CallScreen.Talking -> CallBar(
-                shown.call, shown.since, muted, microphoneOn, roomIsSilent, nobodySpeaks, endsSoon, aloud,
-                calls::setMuted, calls::setAloud, onHangUp = { calls.hangUp(shown.call.id) },
+                shown.call, shown.since, muted, microphoneOn, callerUnheard, roomIsSilent, nobodySpeaks, endsSoon, aloud,
+                calls::setMuted, calls::setAloud, onHangUp = { calls.hangUp(shown.call.id) }, low = low, onAllowMicrophone = askForMicrophone.takeUnless { allowed },
             )
             is CallScreen.Over -> CallOverCard(
                 shown,
@@ -110,7 +126,7 @@ internal fun CallFrame(captions: CaptionSession, look: CaptionTheme, background:
                 linkNote = LinkChange.words(linkChange).takeIf { shown.how == CallOver.Declined },
             )
             CallScreen.None -> Unit
-        }
+        } }
     }) {
         Box(if (whole) Modifier.clearAndSetSemantics {} else Modifier) { content() }
         if (whole) {
@@ -233,6 +249,16 @@ private fun callFlash(pulses: Int): Pair<Color, Float> {
     }
     val strength by animateFloatAsState(if (lit) 1f else 0f, tween(if (lit) 80 else 150), label = "call flash")
     return MaterialTheme.colorScheme.primary to strength
+}
+
+/** Sideways, or over a keyboard on a small phone: every row the call takes is missing in what is open under it. */
+internal fun callRoomIsLow(height: Dp): Boolean = height < 440.dp
+
+/** In a low room the call's text grows no further than a third: what is open under it has to stay usable. */
+@Composable
+internal fun CallCardText(low: Boolean, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides if (low) Density(density.density, minOf(density.fontScale, 1.3f)) else density, content = content)
 }
 
 private const val RINGING_SHARE = 0.9f
