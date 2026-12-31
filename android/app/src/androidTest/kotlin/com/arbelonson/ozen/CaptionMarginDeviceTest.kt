@@ -21,6 +21,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -46,6 +47,7 @@ class CaptionMarginDeviceTest {
         direction: LayoutDirection,
         scale: Float = 1f,
         moreContrast: Boolean = true,
+        onAskToRepeat: (() -> Unit)? = null,
         density: Density? = null,
         line: () -> CaptionLine,
     ) {
@@ -60,7 +62,7 @@ class CaptionMarginDeviceTest {
                         CaptionLines(
                             { listOf(line()) }, null, null, display, look, rememberLazyListState(),
                             false, FollowMarks(), Modifier, null, onStar = {}, onOpen = { _, _ -> }, onFix = {}, onName = {},
-                            onAskToRepeat = null, onMarkProblem = {},
+                            onAskToRepeat = onAskToRepeat, onMarkProblem = {},
                         )
                     }
                 }
@@ -156,6 +158,24 @@ class CaptionMarginDeviceTest {
         ).forEach {
             val mark = compose.onNodeWithContentDescription(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertTrue("mark $mark should sit beside $name, above $after", mark.left > name.right && mark.bottom < after.top)
+        }
+    }
+
+    @Test
+    fun aTapOnTheQuestionMarkAsksThemToRepeatAndTheMarkTakesNoMoreRoomForIt() {
+        for (speaker in listOf(null, "Sam")) for (size in listOf(20.0, 48.0)) {
+            var asked = 0
+            val line = CaptionLine(UUID.randomUUID(), "Take two pills", true, speaker = speaker, showsSpeaker = speaker != null, unsure = true, rightToLeft = false)
+            val display = DisplayPreferences(fontSize = size)
+            show(display, LayoutDirection.Ltr) { line }
+            val words = compose.onNodeWithText("Take two pills", substring = true, useUnmergedTree = true)
+            val before = words.fetchSemanticsNode().boundsInRoot
+            compose.onNodeWithTag("ask-to-repeat-mark", useUnmergedTree = true).assertDoesNotExist()
+
+            show(display, LayoutDirection.Ltr, onAskToRepeat = { asked += 1 }) { line }
+            assertEquals(before, words.fetchSemanticsNode().boundsInRoot)
+            compose.onNodeWithTag("ask-to-repeat-mark", useUnmergedTree = true).performClick()
+            compose.runOnIdle { assertEquals(1, asked) }
         }
     }
 
