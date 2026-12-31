@@ -193,13 +193,14 @@ public final class CallsModel {
     /// nobody has a page: the phone says them and the microphone carries it.
     public var sendsTypedText: Bool { isConnected && currentCall?.source == .link }
 
-    /// False when nothing was sent: too long, empty, or the call ended while
-    /// it was being typed. It is then never said aloud into the room instead.
+    /// `call` is the one it was typed in. False when nothing was sent: too
+    /// long, empty, or that call ended while it was being typed, even if
+    /// another one is on by now. It is then never said aloud into the room.
     @discardableResult
-    public func send(_ text: String) -> Bool {
+    public func send(_ text: String, to call: IncomingCall.ID) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard sendsTypedText, !trimmed.isEmpty, Self.fits(trimmed) else { return false }
-        line.say(trimmed)
+        guard sendsTypedText, currentCall?.id == call, !trimmed.isEmpty, Self.fits(trimmed) else { return false }
+        line.say(trimmed, to: call)
         return true
     }
 

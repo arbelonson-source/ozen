@@ -74,6 +74,9 @@ public struct AudioFanOut: Sendable {
     /// read them: one that counts its own reads knows what still waits.
     var delivered: Int { current.handedOut.value }
 
+    /// Nothing more comes from `source`; what came is in the outputs.
+    var sourceEnded: Bool { delivery.lock.withLock { delivery.finished } }
+
     /// Chunks each output holds for a consumer that isn't reading: two
     /// minutes or more of audio at the chunk sizes microphones deliver,
     /// far more than any live consumer falls behind by.
@@ -108,7 +111,9 @@ public struct AudioFanOut: Sendable {
         }
         pump = Task {
             for await incoming in source {
-                if Task.isCancelled { break }
+                // What was taken of a caller's sound isn't given again, so
+                // it still goes on its way: the next session replays it.
+                if room == nil, Task.isCancelled { break }
                 // Claim one side of Clear for the entire chunk. Callbacks
                 // and consumers never run under the lock.
                 let buffers = delivery.lock.withLock {
@@ -125,6 +130,7 @@ public struct AudioFanOut: Sendable {
                     buffers.engineSamples.increment(by: -lost.count)
                 }
                 for sink in buffers.sinks[fed].dropFirst() { sink.yield(chunk) }
+                if Task.isCancelled { break }
             }
             let last = delivery.lock.withLock {
                 delivery.finished = true
@@ -161,4 +167,7 @@ public struct AudioFanOut: Sendable {
         pump.cancel()
         roomPump?.cancel()
     }
+
+    /// Returns once a cancelled one has passed on the last piece it took.
+    func passedOn() async { await pump.value }
 }

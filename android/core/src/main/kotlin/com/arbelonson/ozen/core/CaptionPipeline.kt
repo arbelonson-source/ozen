@@ -1533,6 +1533,12 @@ class CaptionPipeline(
             // still flowing. That's a failure the user should see and be
             // able to retry, not a silent stop.
             if (runID != run || !(phase.isListening || connectionPendingRun == run)) return@launch
+            // Unless it had heard everything: a caller who is gone says no
+            // more, and the recognizer has written all there was.
+            if (stopReason == null && fan.hearsRoomApart && fan.sourceEnded) {
+                callerWrittenOut = run
+                return@launch
+            }
             // A mid-stream failure the engine already named (a rejected
             // key, no credit, the home server gone) -- reporting it
             // generically would show the wrong message, let
@@ -1873,15 +1879,57 @@ class CaptionPipeline(
         phase = PipelinePhase.Paused
     }
 
+    // The run whose recognizer has written all a caller said to its end.
+    private var callerWrittenOut: UUID? = null
+    private var awaitsLastWords = false
+
     /**
-     * The caller is gone, and their last sentence may still be on its way
-     * through the recognizer.
+     * The caller of [sound] is gone, and their last sentence may still be on
+     * its way through the recognizer, or wait for its model to load. Their
+     * sound has an end, so each recognizer closes the sentence in its own
+     * way, as it would at a silence, and then its stream ends.
+     *
+     * [writtenBefore] is the number of tokens received as the caller left,
+     * [isStarting] says whether captions for this call are still being
+     * started, and [isWanted] whether anybody still wants them.
      */
-    internal suspend fun waitForLastWords() {
-        val run = runID
-        repeat((LAST_WORDS_SECONDS * 20).toInt()) {
-            if (runID != run || !phase.isListening || systemInterrupted || canSwitchBack(switchBackAfterAnsweredChecks)) return
-            delay(50.milliseconds)
+    internal suspend fun waitForLastWords(sound: CallSound, writtenBefore: Int, isStarting: () -> Boolean, isWanted: () -> Boolean) {
+        awaitsLastWords = true
+        try {
+            waitWhileTheyMayCome(sound, writtenBefore, isStarting, isWanted)
+        } finally {
+            awaitsLastWords = false
+        }
+    }
+
+    private suspend fun waitWhileTheyMayCome(sound: CallSound, writtenBefore: Int, isStarting: () -> Boolean, isWanted: () -> Boolean) {
+        val step = 50
+        var waited = 0
+        var quiet = 0
+        var tokens = statsData.tokensReceived
+        var run = runID
+        while (isWanted() && lastWordsMayCome(sound, isStarting()) && waited < LAST_WORDS_MOST_MILLIS) {
+            val settled = tokens > writtenBefore && phase.isListening && !stabilizer.hasOpenLine
+            if (quiet >= (if (settled) LAST_WORDS_SETTLED_MILLIS else LAST_WORDS_MILLIS)) return
+            delay(step.milliseconds)
+            waited += step
+            quiet += step
+            if (tokens != statsData.tokensReceived || run != runID || phase.isTransitioning || currentEngine?.hasUndecodedSpeech == true) quiet = 0
+            tokens = statsData.tokensReceived
+            run = runID
+        }
+    }
+
+    private fun lastWordsMayCome(sound: CallSound, isStarting: Boolean): Boolean {
+        if (callerWrittenOut == runID) return false
+        val isUnheard = sound.hasUnheard || !recentAudio.isEmpty
+        return when (phase) {
+            PipelinePhase.Listening -> true
+            // While the phone says a phrase, or on the way to a start.
+            PipelinePhase.Paused -> isUnheard
+            PipelinePhase.Idle -> isUnheard && isStarting
+            is PipelinePhase.Failed -> isUnheard && isRecoveringByItself
+            else -> isUnheard
         }
     }
 
@@ -3272,7 +3320,9 @@ class CaptionPipeline(
         // Give a slow pass one extra interval without moving a hidden voice's deadline.
         val awaitingDecode = stabilizer.hasOpenLine && !visibility.pending && phase.isListening &&
             currentEngine?.let { it.hasUndecodedSpeech || it.finalsYielded > finalsHandled } == true
-        val committed = stabilizer.commitStale(timestamp, awaitingDecode)
+        // A caller's last guess is settled by its last words or, without
+        // them, as the cut-off line it is; see [waitForLastWords].
+        val committed = if (awaitsLastWords) emptyList() else stabilizer.commitStale(timestamp, awaitingDecode)
         for (segment in committed) {
             acceptLine(segment)
         }
@@ -6562,7 +6612,17 @@ class CaptionPipeline(
         private const val EMBEDDING_WINDOW_SECONDS = 1.5
 
         /** How long the end of a call waits for its last words. */
-        private const val LAST_WORDS_SECONDS = 4.0
+        // Without any sign that the recognizer works on them. One that
+        // doesn't answer for so long wouldn't have captioned the room either.
+        private const val LAST_WORDS_MILLIS = 8_000
+
+        // The same once a line was finished and none is open, for a service
+        // that never says it is done.
+        private const val LAST_WORDS_SETTLED_MILLIS = 1_500
+
+        // However much is still to be recognized, or a model to be loaded for
+        // it. What the next caller says is kept for longer (CallSound).
+        private const val LAST_WORDS_MOST_MILLIS = 45_000
         private const val SAMPLE_RATE = 16_000.0
         internal const val REPLAY_MARGIN_SECONDS = 2.0
         private const val REPLAY_PAUSE_STEPS = 7

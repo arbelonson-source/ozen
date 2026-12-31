@@ -96,7 +96,12 @@ class HomeCallLine(
                 connection?.let { prove(it, mine) }
                 scope.launch {
                     val wanted = computer()
-                    if (run !== mine || connectedTo == null || wanted == connectedTo) return@launch
+                    val current = connectedTo
+                    if (run !== mine || current == null || wanted == current) return@launch
+                    // What another computer said about its link and its calls
+                    // is gone now, not once this one answers: a computer from
+                    // before `call_status` never says anything about them.
+                    if (wanted?.address != current.address || wanted.pairingCode != current.pairingCode) dropLink()
                     if (phase.value.isBusy) reconnectAfterCall = true else start()
                 }
             }
@@ -338,14 +343,12 @@ class HomeCallLine(
         openMicrophone()
     }
 
-    override fun say(text: String) {
-        val call = (phase.value as? CallPhase.Connected)?.call ?: return
-        CallMessage.say(call.id, text).forEach { connection?.outbox?.put(it) }
+    override fun say(text: String, call: String) {
+        if (isConnectedTo(call)) CallMessage.say(call, text).forEach { connection?.outbox?.put(it) }
     }
 
-    override fun heard(text: String) {
-        val call = (phase.value as? CallPhase.Connected)?.call ?: return
-        connection?.outbox?.put(CallMessage.heard(call.id, text))
+    override fun heard(text: String, call: String) {
+        if (isConnectedTo(call)) connection?.outbox?.put(CallMessage.heard(call, text))
     }
 
     private fun change(step: CallLineMachine.() -> Unit) = changeAnswering {
@@ -402,7 +405,7 @@ class HomeCallLine(
 
     private fun startSound() {
         val outbox = connection?.outbox ?: return
-        sound = CallSound(toCaller = outbox::put)
+        sound = CallSound(goesOut = { outbox.soundGoesOut }, toCaller = outbox::put)
         heardThisSecond = false
         openMicrophone()
     }
@@ -447,6 +450,18 @@ internal class CallOutbox {
     private val sounds = ArrayDeque<ByteArray>()
     private var short = FloatArray(0)
 
+    // Another one each time the microphone closes.
+    private var opening = 0
+    private var openingInHand = 0
+    private var openingTaken: Int? = null
+
+    /**
+     * The connection has taken a frame of what the microphone heard since it
+     * was last opened, and isn't stuck. What only waits here, or isn't
+     * enough for a frame yet, reaches nobody.
+     */
+    val soundGoesOut: Boolean get() = synchronized(lock) { openingTaken == opening }
+
     fun put(text: String) {
         synchronized(lock) { texts.addLast(text) }
         changed.trySend(Unit)
@@ -458,7 +473,10 @@ internal class CallOutbox {
             short = left
             sounds.addAll(frames)
             var waiting = sounds.sumOf { it.size / 2 }
-            while (waiting > MOST_SOUND) waiting -= sounds.removeFirst().size / 2
+            while (waiting > MOST_SOUND) {
+                waiting -= sounds.removeFirst().size / 2
+                openingTaken = null
+            }
         }
         changed.trySend(Unit)
     }
@@ -466,6 +484,7 @@ internal class CallOutbox {
     fun dropSound() = synchronized(lock) {
         sounds.clear()
         short = FloatArray(0)
+        opening += 1
     }
 
     /** Nothing more comes: what text there is still goes, and then the connection closes. */
@@ -475,6 +494,7 @@ internal class CallOutbox {
     }
 
     fun next(): SocketFrame? = synchronized(lock) {
+        openingInHand = opening
         texts.removeFirstOrNull()?.let { SocketFrame.Text(it) } ?: sounds.removeFirstOrNull()?.let { SocketFrame.Data(it) }
     }
 
@@ -493,7 +513,10 @@ internal class CallOutbox {
         while (true) {
             when (val next = next() ?: return) {
                 is SocketFrame.Text -> through.send(next.text)
-                is SocketFrame.Data -> through.send(next.data)
+                is SocketFrame.Data -> {
+                    through.send(next.data)
+                    synchronized(lock) { openingTaken = openingInHand }
+                }
             }
         }
     }

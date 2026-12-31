@@ -65,6 +65,7 @@ final class CallSocket: HomeServerSocket, @unchecked Sendable {
     private var reader: CheckedContinuation<SocketFrame, any Error>?
     private var closed = false
     private var answering = true
+    private var taking = true
     private var pinged = 0
     private let helloReply: String?
 
@@ -80,6 +81,12 @@ final class CallSocket: HomeServerSocket, @unchecked Sendable {
     var answersPings: Bool {
         get { lock.withLock { answering } }
         set { lock.withLock { answering = newValue } }
+    }
+
+    /// False for a connection that is stuck: nothing more fits into it.
+    var takesSound: Bool {
+        get { lock.withLock { taking } }
+        set { lock.withLock { taking = newValue } }
     }
 
     /// Everything after the hello, as "type id".
@@ -121,6 +128,7 @@ final class CallSocket: HomeServerSocket, @unchecked Sendable {
     }
 
     func send(data: Data) async throws {
+        while !takesSound { try await Task.sleep(for: .milliseconds(1)) }
         try lock.withLock {
             if closed { throw Closed() }
             self.data.append(data)

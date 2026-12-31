@@ -77,9 +77,9 @@ struct CallsModelTests {
             ))
         }
 
-        func talk(name: String = "Dana", source: CallSource = .link, from: String? = nil, for seconds: TimeInterval = 65) {
+        func talk(name: String = "Dana", source: CallSource = .link, from: String? = nil, id: String = "a", for seconds: TimeInterval = 65) {
             line.connectsAtOnce = false
-            line.ring(name: name, from: from, source: source, id: "a")
+            line.ring(name: name, from: from, source: source, id: id)
             model.answer()
             line.connect(at: now)
             now += seconds
@@ -346,23 +346,29 @@ struct CallsModelTests {
     }
 
     @Test("typed words go to a link's caller only, and are kept when the call ended or they are too long")
-    func sending() {
+    func sending() throws {
         let world = World()
-        #expect(!world.model.send("hello"))
+        #expect(!world.model.send("hello", to: "a"))
         world.talk()
+        let call = try #require(world.model.currentCall?.id)
         #expect(world.model.sendsTypedText)
-        #expect(world.model.send("  hello \n"))
-        #expect(!world.model.send("   "))
-        #expect(world.model.send(String(repeating: "a", count: 500)))
-        #expect(!world.model.send(String(repeating: "a", count: 501)))
+        #expect(world.model.send("  hello \n", to: call))
+        #expect(!world.model.send("   ", to: call))
+        #expect(world.model.send(String(repeating: "a", count: 500), to: call))
+        #expect(!world.model.send(String(repeating: "a", count: 501), to: call))
         world.line.end(.callerLeft)
-        #expect(!world.model.send("are you there?"))
+        #expect(!world.model.send("are you there?", to: call))
         #expect(world.line.said.count == 2)
+
+        world.talk(id: "next")
+        #expect(world.model.sendsTypedText && world.model.currentCall?.id == "next" && call != "next")
+        #expect(!world.model.send("take the pills now", to: call), "the next caller must not get it")
+        #expect(world.line.said.count == 2 && world.line.cameTooLate.isEmpty)
 
         let phone = World()
         phone.talk(name: "", source: .line, from: "0501234567")
         #expect(!phone.model.sendsTypedText)
-        #expect(!phone.model.send("hello"))
+        #expect(!phone.model.send("hello", to: try #require(phone.model.currentCall?.id)))
         #expect(phone.line.said.isEmpty)
     }
 

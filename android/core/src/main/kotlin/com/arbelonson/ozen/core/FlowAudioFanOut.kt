@@ -43,6 +43,11 @@ class FlowAudioFanOut(
     private val delivered = AtomicLong()
     val engineSamples: Long get() = delivered.get()
 
+    /** Nothing more comes from the source; what came is in the outputs. */
+    @Volatile
+    var sourceEnded = false
+        private set
+
     init {
         channels = List(max(count, 1)) { index ->
             Channel<CapturedChunk>(max(bufferLimit, 1), BufferOverflow.DROP_OLDEST) { lost ->
@@ -68,14 +73,18 @@ class FlowAudioFanOut(
             var failure: Exception? = null
             try {
                 source.collect { chunk ->
-                    ensureActive()
+                    // What was taken of a caller's sound isn't given again, so
+                    // it still goes on its way: the next session replays it.
+                    if (room == null) ensureActive()
                     val glitched = !chunk.samples.all { it.isFinite() }
                     val forwarded = if (glitched) CapturedChunk(AudioFanOut.withoutGlitches(chunk.samples), chunk.playback) else chunk
                     if (glitched) onGlitch()
                     delivered.addAndGet(forwarded.samples.size.toLong())
                     onChunk(forwarded.samples)
                     for (channel in fed) channel.trySend(forwarded)
+                    ensureActive()
                 }
+                sourceEnded = true
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
