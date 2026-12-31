@@ -25,17 +25,18 @@ has measurements for other cards.
 
 ## Which version are you using?
 
-[Build 130 (v0.4.130)](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
-includes the changes marked **current source** in this guide. On Windows,
-use the installer from that release. On Linux, download its source code
+[Build 131 (v0.4.131)](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131)
+has the same server as build 130. Changes to pairing under WSL and
+startup options in `options.txt` are still in development. On Windows,
+use the installer from build 131. On Linux, download its source code
 and open the `server` folder. The Windows server ZIP omits `setup.sh`.
 
-Build 130 shows the server version at the bottom of the pairing
+Build 131 shows the server version at the bottom of the pairing
 page and sends it to the phone on connection. Linux setup uses the Git
 description when available. A copy without version information shows
 `dev`. Build 129 has no version line on the pairing page.
 
-**After build 130**, Linux setup can also read the version from the name
+**In development**, Linux setup can also read the version from the name
 of a release’s **Source code** folder. Keep the `ozen-X.Y.Z` folder name
 until setup finishes. A Git checkout or a supplied `server/VERSION` file
 takes precedence. Renaming the folder can change the version shown.
@@ -134,8 +135,8 @@ to the phone's own model.
 ## Running it on Linux
 
 For home Wi-Fi on Windows, use the [Windows installer](#running-it-on-windows).
-Under WSL, pairing skips the internal address because the phone may
-not reach it. A working Funnel or an explicit `--address` still works.
+Under WSL, build 131 can suggest an address your phone can’t reach.
+The current source skips that address.
 
 On Linux, use the NVIDIA driver for graphics acceleration. Both Linux
 options need Python 3 with `venv` and `ensurepip`

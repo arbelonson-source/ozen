@@ -13,8 +13,8 @@ credit. It opens a draft in their messaging app. They choose whether to send it.
 ## iPhone and Android
 
 These steps cover [App Store version 0.4.1](https://apps.apple.com/app/id6821325968)
-and the [GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
-for iPhone and iPad **0.4.1 (130)** and Android **0.4.130**.
+and the [GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131)
+for iPhone and iPad **0.4.2 (131)** and Android **0.4.131**.
 Open Settings **in Ozen** unless a step says
 to open the phone’s settings. For a new installation, see
 [the first launch](getting-started.md#the-first-launch).

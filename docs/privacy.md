@@ -3,8 +3,8 @@
 This page covers the audio, captions and settings Ozen uses, how long it
 keeps them and [how to delete them](#how-to-delete-each-thing). It describes
 [App Store version 0.4.1](https://apps.apple.com/app/id6821325968) and the
-[GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
-of Ozen 0.4.1 (130) for iPhone and iPad and 0.4.130 for Android.
+[GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131)
+of Ozen 0.4.2 (131) for iPhone and iPad and 0.4.131 for Android.
 
 ## The short version
 
@@ -52,7 +52,7 @@ the other app too. Stop captions to end capture.
 Android builds 128 and 129 can use an online voice to read a reply
 aloud. The speech service may send your text off the phone.
 
-In build 130, Ozen checks for an installed voice that the speech
+In builds 130 and 131, Ozen checks for an installed voice that the speech
 service says can work offline. If Ozen can’t select one for your language,
 the reply stays on screen and the speech service doesn’t receive the text.
 The service controls how it processes any text it receives.
@@ -239,7 +239,7 @@ when History is empty. Clear the search and any speaker filter first.
 attempt.**
 
 Deleting one conversation also asks Ozen to remove its caption lines
-from the journal. In 0.4.1, if the phone cannot finish that step, the
+from the journal. In 0.4.1 and 0.4.2, if the phone cannot finish that step, the
 lines can remain in Diagnostics after the conversation disappears from
 History. Check the text before sharing a report. Delete any problem clip
 separately. The rest of the journal

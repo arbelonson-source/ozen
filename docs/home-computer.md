@@ -3,7 +3,7 @@
 The phone can write captions on its own. If it gets warm or falls behind,
 you can ask a computer you own to write the captions instead.
 
-This guide covers [GitHub release v0.4.130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130).
+This guide covers [GitHub release v0.4.131](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131).
 If you use [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129),
 see [Keeping it updated](#keeping-it-updated) before running setup again.
 
@@ -91,11 +91,11 @@ The setup log normally goes to
 ## Setting it up on Linux
 
 On Windows, use the [Windows installer](#setting-it-up-on-windows) for
-home Wi-Fi. Under WSL, pairing skips the internal address because the phone may
-not reach it. A working Funnel or an explicit `--address` still works.
+home Wi-Fi. Under WSL, build 131 can suggest an address your phone can’t reach.
+The current source skips that address.
 
 On Linux, use the **Source code** archive from the
-[release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130).
+[release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131).
 The separate `ozen-home-server.zip` is for Windows and lacks `setup.sh`.
 Extract the source and open a terminal in its `server` folder. You'll need
 Python 3 with `venv` (on Ubuntu, `sudo apt install python3-venv`).
@@ -107,7 +107,7 @@ Choose one command to run [setup.sh](../server/setup.sh).
   slow for live captions.
 
 For automatic startup with systemd, add `--service` to the command.
-Keep custom settings in [options.txt](#keeping-it-updated).
+[Save your custom settings before updating](#keeping-it-updated).
 
 Setup installs in `~/ozen-server` by default. It downloads the model,
 starts the server in the background and waits up to five minutes for
@@ -295,6 +295,10 @@ the connection.
 Get the [newest release](https://github.com/arbelonson-source/ozen/releases/latest)
 when updating. Updating in the same folder normally keeps the
 pairing code and certificate. If either changes, scan the new QR code.
+
+**Build 131** replaces `run.cmd` on Windows and `run.sh` on Linux. With
+`--service`, it also replaces the Linux service file. Save custom options
+before updating.
 
 **Current source** keeps server options in `C:\ozen\options.txt` on
 Windows or `~/ozen-server/options.txt` on Linux. Put one option and its
