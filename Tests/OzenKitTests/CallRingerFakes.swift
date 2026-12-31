@@ -29,6 +29,9 @@ final class FakeCallScreen: SystemCallScreen {
     private(set) var asked: [SystemCallRequest] = []
     var refusal: SystemCallRefusal?
     var refusesRequests = false
+    /// On, a request waits in `heldRequests` until the test lets it go.
+    var holdsRequests = false
+    var heldRequests: [@MainActor () -> Void] = []
     /// Off, the test decides when the system says whether it shows the call.
     var saysAtOnce = true
     var unsaid: [@MainActor () -> Void] = []
@@ -56,6 +59,9 @@ final class FakeCallScreen: SystemCallScreen {
     }
     func ask(_ request: SystemCallRequest, done: @escaping @MainActor (Bool) -> Void) {
         asked.append(request)
+        if holdsRequests { heldRequests.append { self.answer(request, done: done) } } else { answer(request, done: done) }
+    }
+    private func answer(_ request: SystemCallRequest, done: @escaping @MainActor (Bool) -> Void) {
         guard !refusesRequests else { return done(false) }
         done(true)
         switch request {

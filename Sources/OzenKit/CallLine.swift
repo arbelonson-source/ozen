@@ -272,7 +272,6 @@ public final class FakeCallLine: CallLine {
 
     public func connect(at time: TimeInterval = Date().timeIntervalSince1970) {
         guard case .connecting(let call) = phase else { return }
-        isMuted = false
         startSound()
         phase = .connected(call, since: time)
         sound?.sendsRoom = sendsMicrophone
@@ -286,6 +285,7 @@ public final class FakeCallLine: CallLine {
             sound = nil
             isQuiet = false
             endsSoon = false
+            isMuted = false
             phase = .ended(call, reason)
         }
     }

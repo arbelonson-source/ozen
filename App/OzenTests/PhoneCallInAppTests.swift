@@ -301,6 +301,45 @@ struct PhoneCallInAppTests {
         #expect(app.line.state == .off && app.connector.urls.isEmpty)
     }
 
+    @Test("Ozen started during a call in another app rings for nobody, and rings again once it is over")
+    func startedDuringAnotherCall() async throws {
+        let app = try App()
+        app.anotherCall.isOn = true
+        app.model.sceneActivityChanged(isActive: true)
+        await soon("the line is up") { app.line.state == .ready }
+        app.socket.call("a", "ringing", Self.more)
+        await soon("the caller isn't left waiting") { app.socket.said.contains("decline a") }
+        app.socket.call("link", "ringing", #","name":"Dana""#)
+        await soon("nor one by link") { app.socket.said.contains("decline link") }
+        app.pushes.push("b", from: Self.number)
+        #expect(app.screen.shown.isEmpty && app.pushes.handled == 1 && app.model.calls.ringingCall == nil && !app.line.phase.isBusy)
+        app.anotherCall.isOn = false
+        app.socket.call("c", "ringing", Self.more)
+        await soon("it rings") { app.screen.shown.count == 1 }
+        app.screen.endCall()
+    }
+
+    @Test("Ozen's own mute button and the one on the iPhone's call screen show the same")
+    func muteFromOzen() async throws {
+        let app = try App()
+        app.pushes.push("a", from: Self.number)
+        app.screen.accept()
+        await soon("the line is up") { app.line.state == .ready }
+        app.socket.call("a", "ringing", Self.more)
+        await soon("the answer is sent") { app.socket.said.contains("answer a") }
+        app.socket.call("a", "connected", Self.more)
+        await soon("it connects") { app.line.phase.isConnected }
+        app.model.calls.toggleMicrophone()
+        #expect(app.line.isMuted && app.screen.asked == [.mute(app.screen.only ?? UUID(), true)])
+        app.screen.refusesRequests = true
+        app.model.calls.toggleMicrophone()
+        #expect(app.line.isMuted, "the iPhone still shows mute")
+        app.screen.refusesRequests = false
+        app.model.calls.toggleMicrophone()
+        #expect(!app.line.isMuted)
+        app.screen.endCall()
+    }
+
     @Test("a call answered in another app closes the call screen for Ozen's, and a push during it is shown and ended")
     func anotherApp() async throws {
         let app = try App()

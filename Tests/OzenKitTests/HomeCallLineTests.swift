@@ -250,6 +250,29 @@ struct HomeCallLineTests {
         #expect(socket.sentSound.count == 2 && setup.line.sound == nil && !sound.sendsRoom)
     }
 
+    @Test func aMuteFromBeforeTheConnectionStaysAndEndsWithTheCall() async throws {
+        let socket = CallSocket()
+        let setup = Setup(CallConnector(socket))
+        setup.line.open()
+        await soon("ready") { setup.line.state == .ready }
+        socket.call("a", "ringing")
+        await soon("the ring") { setup.line.phase.isBusy }
+        setup.line.answer()
+        setup.line.isMuted = true
+        socket.call("a", "connected")
+        await soon("connected") { setup.line.phase.isConnected }
+        let sound = try #require(setup.line.sound)
+        #expect(setup.line.isMuted && !sound.sendsRoom, "she muted it, and the iPhone shows mute")
+        setup.line.isMuted = false
+        #expect(sound.sendsRoom)
+        setup.line.isMuted = true
+        // The next one rings before the end of this one was said.
+        socket.call("b", "ringing")
+        socket.call("a", "ended", #","reason":"caller_left""#)
+        await soon("the end") { !setup.line.phase.isConnected }
+        #expect(!setup.line.isMuted, "the next call begins with an open microphone")
+    }
+
     @Test func aCallNobodyAnsweredHereNeverConnects() async {
         let socket = CallSocket()
         let setup = Setup(CallConnector(socket))

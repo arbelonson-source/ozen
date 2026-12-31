@@ -54,6 +54,38 @@ struct CallFarewellTests {
         #expect(socket.said == ["device", "device"])
     }
 
+    /// Replaced twice while out of reach, both go on waking the phone.
+    @Test func everyComputerThatIsNotUsedAnyMoreIsTold() async {
+        let away = CallConnector([])
+        let before = farewell(away)
+        before.computerKnows(home, pushToken: "00ab", sandbox: false)
+        before.computerIs(new)
+        before.computerKnows(new, pushToken: "00ab", sandbox: false)
+        before.callsAreOff()
+        await soon("both are tried") { Set(away.urls.map { $0.prefix(14) }) == ["wss://home.exa", "wss://new.exam"] }
+
+        let (one, other) = (CallSocket(), CallSocket())
+        let after = farewell(CallConnector(one, other))
+        after.tryNow()
+        await soon("both are told") { keychain.data == nil }
+        #expect(one.said == ["device", "device"] && other.said == ["device", "device"])
+        #expect(Set([one, other].compactMap(\.sentTexts.first).map { $0.contains("1234") }) == [true, false], "each with its own code")
+    }
+
+    @Test func oneComputerInUseAgainDoesNotKeepTheOthersFromBeingTold() async {
+        let away = farewell(CallConnector([]))
+        away.computerKnows(home, pushToken: "00ab", sandbox: false)
+        away.computerIs(new)
+        away.computerKnows(new, pushToken: "00ab", sandbox: false)
+        away.computerIs(home)
+        for _ in 0..<50 { await Task.yield() }
+        let socket = CallSocket()
+        let after = farewell(CallConnector(socket))
+        after.tryNow()
+        await soon("the new one is told") { keychain.data == nil }
+        #expect(socket.sentTexts.first?.contains("5678") == true && socket.said == ["device", "device"])
+    }
+
     @Test func theSameComputerUnderAnotherAddressIsNotToldGoodbye() async {
         let connector = CallConnector(CallSocket())
         let farewell = farewell(connector)

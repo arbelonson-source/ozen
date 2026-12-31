@@ -69,6 +69,9 @@ public final class CallsModel {
     /// Whether the iPhone's own call screen has this call, or had its chance
     /// to: then nothing here rings, buzzes or notifies for it.
     @ObservationIgnored var phoneRings: @MainActor (IncomingCall) -> Bool = { $0.source == .line }
+    /// Takes a mute for a call on the iPhone's own call screen, which has a
+    /// button for it too. False when there is none.
+    @ObservationIgnored var mutesOnThePhone: @MainActor (_ muted: Bool) -> Bool = { _ in false }
     @ObservationIgnored var wakes: @MainActor () -> Bool = { false }
     /// A call rings on this iPhone even with Ozen closed. Only this phone's
     /// part of it: the home computer has parts of its own.
@@ -145,7 +148,10 @@ public final class CallsModel {
         askedToHangUp = false
     }
 
-    public func toggleMicrophone() { line.isMuted.toggle() }
+    public func toggleMicrophone() {
+        let muted = !line.isMuted
+        if !mutesOnThePhone(muted) { line.isMuted = muted }
+    }
 
     /// Whether typed words go to the caller's page. In an ordinary call
     /// nobody has a page: the phone says them and the microphone carries it.

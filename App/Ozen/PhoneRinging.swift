@@ -69,7 +69,10 @@ final class PhoneRinging {
             farewell: CallFarewell(connector: URLSessionHomeServerConnector(), client: LiveCaptionViewModel.homeServerClient, load: CallFarewellStore.load, save: CallFarewellStore.save)
         )
         phoneCalls?.ownCalls = { [weak ringer] in ringer?.screenCalls ?? [] }
-        phoneCalls?.onAnswered = { [weak audio] in audio?.anotherCallWasAnswered() }
+        phoneCalls?.onAnswered = { [weak audio, weak ringer] in
+            audio?.anotherCallWasAnswered()
+            ringer?.anotherCallWasAnswered()
+        }
     }
 
     func settingsChanged() {
