@@ -1626,7 +1626,11 @@ def parse_args(argv):
         i = argv.index("@options.txt")
         try:
             with open("options.txt", encoding="utf-8-sig") as options:
-                argv = argv[:i] + shlex.split(options.read()) + argv[i + 1:]
+                lexer = shlex.shlex(options, posix=True)
+                lexer.whitespace_split = True
+                lexer.commenters = ""
+                lexer.escape = ""
+                argv = argv[:i] + list(lexer) + argv[i + 1:]
         except (OSError, ValueError) as error:
             p.error(f"options.txt: {error}")
     return p.parse_args(argv)

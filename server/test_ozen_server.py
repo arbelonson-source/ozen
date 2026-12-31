@@ -8,6 +8,7 @@ import logging.handlers
 import os
 import re
 import runpy
+import shlex
 import shutil
 import socket
 import subprocess
@@ -18,6 +19,7 @@ import time
 import types
 import unittest
 import weakref
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -39,6 +41,7 @@ sys.modules.setdefault("onnxruntime", types.ModuleType("onnxruntime"))
 
 import enhance as E
 import ozen_server as S
+import start_options
 
 
 class Model:
@@ -68,9 +71,41 @@ def setUpModule():
 
 
 class SetupOptions(unittest.TestCase):
-    def test_windows_update_keeps_options_on_both_sides_of_the_log_setting(self):
-        from pathlib import Path
+    def test_installer_defaults_do_not_override_a_later_install(self):
+        for name, line in [
+            ("run.cmd", r'"C:\ozen\python.exe" "C:\ozen\ozen_server.py" --final-model ivrit-ai/whisper-large-v3-ct2 '
+                        r'--log-file "C:\ozen\server.log" >> "C:\ozen\server.err" 2>&1'),
+            ("run.cmd", r'python ozen_server.py --final-model ivrit-ai/whisper-large-v3-ct2 >> server.log 2>&1'),
+            ("run.sh", 'exec venv/bin/python ozen_server.py --device cpu --compute-type int8 "$@"'),
+            ("run.sh", 'venv/bin/python ozen_server.py --device cpu --compute-type int8 "$@" || status=$?'),
+        ]:
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as folder:
+                launcher = Path(folder) / name
+                launcher.write_text(line)
+                start_options.migrate(launcher)
+                self.assertEqual((Path(folder) / "options.txt").read_text(), "")
 
+    def test_service_percent_is_literal_after_migration(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            unit = Path("ozen-server.service")
+            unit.write_text('ExecStart=run.sh --final-model "100%% ready"')
+            start_options.migrate(Path("run.sh"), unit)
+            self.assertEqual(S.parse_args(["@options.txt"]).final_model, "100% ready")
+
+    def test_options_keep_unquoted_backslashes(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            Path("options.txt").write_text(r"--final-model C:\models\large")
+            self.assertEqual(S.parse_args(["@options.txt"]).final_model, r"C:\models\large")
+
+    def test_migrated_values_round_trip(self):
+        for value in ["two words", "it's here", 'ends in "', "ends in \\", 'both\' " and \\']:
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+                launcher = Path("run.sh")
+                launcher.write_text('venv/bin/python ozen_server.py --final-model ' + shlex.quote(value) + ' "$@"')
+                start_options.migrate(launcher)
+                self.assertEqual(S.parse_args(["@options.txt"]).final_model, value)
+
+    def test_windows_update_keeps_options_on_both_sides_of_the_log_setting(self):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)
             launcher = home / "run.cmd"

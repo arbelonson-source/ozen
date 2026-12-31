@@ -15,8 +15,10 @@ def launcher_options(path):
             lexer.commenters = ""
             lexer.quotes = '"'
         words = list(lexer)
-        args = words[2:]
+        args = words[3:] if words[:1] == ["exec"] else words[2:]
         if windows:
+            if args[:2] == ["--final-model", "ivrit-ai/whisper-large-v3-ct2"]:
+                args = args[2:]
             if ">>" in args:
                 i = args.index(">>")
                 del args[i:i + 3]
@@ -39,7 +41,7 @@ def service_options(unit, launcher):
         if key.strip() == "ExecStart":
             words = shlex.split(value)
             if words and words[0].replace("%%", "%").replace("%h", str(Path.home())) == str(launcher):
-                return words[1:]
+                return [word.replace("%%", "%") for word in words[1:]]
     return []
 
 
