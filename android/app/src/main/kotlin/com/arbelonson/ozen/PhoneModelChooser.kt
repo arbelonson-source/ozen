@@ -167,8 +167,10 @@ class PhoneModelChooser(
         }.getOrNull()
     }
 
-    private fun waitKey(current: AppSettings, file: String) =
-        "${current.phoneModel.file}|$file"
+    private fun waitKey(current: AppSettings, file: String): String {
+        val key = "${current.phoneModel.file}|$file"
+        return if (replaced != null) "replace|$key" else key
+    }
 
     private fun matchesWait(current: AppSettings, file: String): Boolean {
         val key = waitKey(current, file)
@@ -186,8 +188,10 @@ class PhoneModelChooser(
         val current = settings.current.value
         savedWait = key
         storedWait = key
+        replaced = current.phoneModel.file.takeIf { key.removePrefix("part|").startsWith("replace|") }
         val model = PhoneModelCatalog.all.firstOrNull { matchesWait(current, it.file) }
         if (model == null || !canWait(current, model.file)) {
+            replaced = null
             saveWait(null)
             return
         }
@@ -235,7 +239,7 @@ class PhoneModelChooser(
 
     private fun waitForWiFi(file: String) {
         val current = settings.current.value
-        if (pickedByHand && replaced == null && canWait(current, file)) {
+        if (pickedByHand && canWait(current, file)) {
             val key = waitKey(current, file)
             saveWait(if (file in partialState.value) "part|$key" else key)
         }

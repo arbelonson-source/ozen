@@ -208,15 +208,15 @@ public enum AppLanguage: String, Codable, Sendable, CaseIterable {
     case hindi
 
     /// `.system` walks the phone's preferred languages in order and uses
-    /// the first one a supported language matches; Hebrew is the fallback
-    /// when none of them do, same as before there was a choice at all.
+    /// the first one a supported language matches. A phone that names only
+    /// other languages gets English; one that names none gets Hebrew.
     public func resolved(preferredLanguages: [String]) -> UILanguage {
         switch self {
         case .system:
             for tag in preferredLanguages {
                 if let match = UILanguage.match(languageTag: tag) { return match }
             }
-            return .hebrew
+            return preferredLanguages.isEmpty ? .hebrew : .english
         case .hebrew: return .hebrew
         case .english: return .english
         case .arabic: return .arabic
