@@ -1609,7 +1609,7 @@ class TranscriptHistoryStore(
     internal fun deleteExpiredFiles(cutoff: Double, protecting: Set<UUID>, onlyDamaged: Boolean, journal: SessionJournal?, log: (String) -> Unit): Int = synchronized(lock) {
         var deleted = 0
         val files = retentionFiles(protecting, cutoff, log)
-        val expired = files.filter { it.expires(cutoff, onlyDamaged) && it.id !in protecting }
+        var expired = files.filter { it.expires(cutoff, onlyDamaged) && it.id !in protecting }
         val targets = mutableMapOf<File, PendingCaptionRemovals.Target>()
         var leftInJournal = false
         val pending = journal?.let {
@@ -1634,10 +1634,13 @@ class TranscriptHistoryStore(
             } catch (_: Exception) {
                 // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
-                if (!PendingCaptionRemovals.clean(targets.values, journal, checkOnly = true)) {
+                if (!PendingCaptionRemovals.clean(targets.values, journal, checkOnlyBefore = cutoff)) {
                     log("journal cleanup blocked expiry")
-                    if (!onlyDamaged) lastExpiryFailed.value = expired.isNotEmpty()
-                    return@synchronized 0
+                    leftInJournal = true
+                    expired = expired.filter { entry ->
+                        val target = targets[entry.file] ?: return@filter true
+                        PendingCaptionRemovals.clean(listOf(target), journal, checkOnlyBefore = cutoff)
+                    }
                 }
                 null
             }
@@ -1765,7 +1768,9 @@ class TranscriptHistoryStore(
                 if (!word.startsWith(prefix)) continue
                 val stem = word.substring(prefix.length)
                 val length = historyGraphemes(stem).size
-                if (length < 3) continue
+                // Keep shin in short names: dropping it turns Shlomo into "why".
+                val minimum = if (prefix == "\u05E9") 4 else 3
+                if (length < minimum) continue
                 // When the stem can itself take a prefix, a second prefix
                 // indicates a variant. Keep literal names with shorter stems.
                 if (length >= 4) allowTypedPrefix = false

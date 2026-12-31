@@ -17,7 +17,7 @@ near the speaker. Choose a topic for the steps and limits.
 - [Setup and help](#setup-and-help)
 
 This guide covers [App Store version 0.4.1](https://apps.apple.com/app/id6821325968)
-and [GitHub build 130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130).
+and [GitHub build 131](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131).
 If you installed Android build 129 from GitHub,
 [update Ozen in place](install.md#android).
 Uninstalling it or clearing its data can erase conversations, saved voices

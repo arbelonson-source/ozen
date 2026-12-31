@@ -328,6 +328,29 @@ struct TranscriptHistoryTests {
         #expect(store.search("למחר").count == 1)
     }
 
+    @Test("History keeps prefixed names and excludes unrelated words before and after caching")
+    func historyNameCases() throws {
+        struct Case: Decodable {
+            let query: String
+            let matches: [String]
+            let misses: [String]
+        }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/history-names.json")
+        for item in try JSONDecoder().decode([Case].self, from: Data(contentsOf: file)) {
+            let dir = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let store = TranscriptHistoryStore(directoryURL: dir)
+            for (index, text) in (item.matches + item.misses).enumerated() {
+                let saved = record(startedAt: Double(index + 1), segments: [segment(text: text)])
+                try store.save(saved, updateSearchCaches: false)
+            }
+            for _ in 0..<2 {
+                #expect(Set(store.search(item.query).map(\.preview)) == Set(item.matches), "\(item.query)")
+            }
+        }
+    }
+
     @Test("shortening a Hebrew name never matches the middle or end of another word")
     func searchLimitsShortenedNames() throws {
         let dir = makeTempDirectory()
@@ -352,17 +375,17 @@ struct TranscriptHistoryTests {
         let dir = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = TranscriptHistoryStore(directoryURL: dir)
-        let lines = ["למה", "שלמה הגיע", "למה מחר", "שלמה שואל"].map { segment(text: $0) }
+        let lines = ["דוד", "לדוד הגיע", "דוד מחר", "לדוד שואל"].map { segment(text: $0) }
         let saved = record(startedAt: 100, segments: lines)
         try store.save(saved, updateSearchCaches: false)
         for _ in 0..<2 {
-            #expect(store.search("שלמה").first?.preview == lines[1].text)
+            #expect(store.search("לדוד").first?.preview == lines[1].text)
         }
-        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: saved, query: "שלמה") == lines[1].id)
-        let jumps = TranscriptHistoryStore.matchingSegmentIDs(in: saved, query: "שלמה")
+        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: saved, query: "לדוד") == lines[1].id)
+        let jumps = TranscriptHistoryStore.matchingSegmentIDs(in: saved, query: "לדוד")
         #expect(jumps == [lines[1].id, lines[3].id, lines[0].id, lines[2].id])
-        #expect(store.search("שלמה מחר").first?.preview == lines[2].text)
-        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: saved, query: "שלמה מחר") == lines[2].id)
+        #expect(store.search("לדוד מחר").first?.preview == lines[2].text)
+        #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: saved, query: "לדוד מחר") == lines[2].id)
     }
 
     @Test("a partial match prefers the typed name and skips automatic speaker numbers")
@@ -370,10 +393,10 @@ struct TranscriptHistoryTests {
         let dir = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = TranscriptHistoryStore(directoryURL: dir)
-        let lines = [segment(text: "למה", speakerName: "Speaker 2"), segment(text: "שלמה הגיע"), segment(text: "מחר ב-2")]
+        let lines = [segment(text: "דוד", speakerName: "Speaker 2"), segment(text: "לדוד הגיע"), segment(text: "מחר ב-2")]
         let saved = record(startedAt: 100, segments: lines)
         try store.save(saved)
-        for (query, order) in [("שלמה מחר", [1, 2, 0]), ("2", [2])] {
+        for (query, order) in [("לדוד מחר", [1, 2, 0]), ("2", [2])] {
             let ids = order.map { lines[$0].id }
             #expect(store.search(query).first?.preview == lines[order[0]].text)
             #expect(TranscriptHistoryStore.firstMatchingSegmentID(in: saved, query: query) == ids.first)
@@ -430,19 +453,19 @@ struct TranscriptHistoryTests {
         let dir = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = TranscriptHistoryStore(directoryURL: dir)
-        let exact = record(startedAt: 100, segments: [segment(text: "הרופא שלמה")])
-        let split = record(startedAt: 200, segments: [segment(text: "שלמה"), segment(text: "הרופא")])
-        let mixed = record(startedAt: 86_500, segments: [segment(text: "הרופא"), segment(text: "שלמה רופא")])
-        let variant = record(startedAt: 172_900, segments: [segment(text: "למה רופא")])
-        let prefixed = record(startedAt: 173_000, segments: [segment(text: "והרופא שלמה")])
+        let exact = record(startedAt: 100, segments: [segment(text: "הרופא לדוד")])
+        let split = record(startedAt: 200, segments: [segment(text: "לדוד"), segment(text: "הרופא")])
+        let mixed = record(startedAt: 86_500, segments: [segment(text: "הרופא"), segment(text: "לדוד רופא")])
+        let variant = record(startedAt: 172_900, segments: [segment(text: "דוד רופא")])
+        let prefixed = record(startedAt: 173_000, segments: [segment(text: "והרופא לדוד")])
         let expected = [exact, mixed, split, prefixed, variant]
         for saved in expected { try store.save(saved, updateSearchCaches: false) }
 
-        let query = "שלמה הרופא"
+        let query = "לדוד הרופא"
         for _ in 0..<2 {
             let hits = store.search(query)
             #expect(hits.map(\.id) == expected.map(\.id))
-            #expect(hits.first(where: { $0.id == mixed.id })?.preview == "שלמה רופא")
+            #expect(hits.first(where: { $0.id == mixed.id })?.preview == "לדוד רופא")
             let days = HistoryDays.grouped(hits, now: 173_100, preservingOrder: true) { _ in 0 }
             #expect(days.flatMap(\.sessions).map(\.id) == expected.map(\.id))
         }
@@ -471,13 +494,13 @@ struct TranscriptHistoryTests {
         let dir = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = TranscriptHistoryStore(directoryURL: dir)
-        let older = record(startedAt: 100, segments: [segment(text: "שלמה הגיע")])
-        let newer = record(startedAt: 86_500, segments: [segment(text: "הגיע שלמה")])
-        let fallback = record(startedAt: 86_600, segments: [segment(text: "למה הגיע?")])
+        let older = record(startedAt: 100, segments: [segment(text: "לדוד הגיע")])
+        let newer = record(startedAt: 86_500, segments: [segment(text: "הגיע לדוד")])
+        let fallback = record(startedAt: 86_600, segments: [segment(text: "דוד הגיע?")])
         for saved in [older, newer, fallback] { try store.save(saved, updateSearchCaches: false) }
 
         for _ in 0..<2 {
-            let hits = store.search("שלמה הגיע")
+            let hits = store.search("לדוד הגיע")
             #expect(hits.map(\.id) == [newer.id, older.id, fallback.id])
             let days = HistoryDays.grouped(hits, now: 86_700, preservingOrder: true) { _ in 0 }
             #expect(days.flatMap(\.sessions).map(\.id) == hits.map(\.id))

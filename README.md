@@ -137,8 +137,8 @@ covers conversations, voice profiles, backups and notifications.
 
 ## Installing on Android
 
-**Android build 129 can close at startup.** [Build 130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
-fixes this problem. If you installed Ozen from GitHub, download
+**Android build 129 can close at startup.** [Build 131](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131)
+includes the fix. If you installed Ozen from GitHub, download
 `Ozen.apk` under **Assets** and [install it over your existing copy](docs/install.md#android).
 If you installed from a store, update through that store. Keep the app
 and its data. Uninstalling or clearing storage can erase conversations,
@@ -153,10 +153,10 @@ A copy signed with a free Apple ID usually needs weekly renewal.
 ## Status
 
 [Ozen 0.4.1](https://apps.apple.com/app/id6821325968) is on the App Store for iPhone and iPad.
-[GitHub build 130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130)
-includes the same reader switch and themes on Android (`0.4.130`).
+The latest GitHub release, [build 131](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131),
+includes Ozen 0.4.2 for iPhone and iPad and 0.4.131 for Android.
 
-[What changed in 0.4.1](docs/release-notes/0.4.1.md) ·
+[What changed in 0.4.2](docs/release-notes/0.4.2.md) ·
 [Latest release](https://github.com/arbelonson-source/ozen/releases/latest) ·
 [What we’ve tested](docs/status.md)
 

@@ -8,10 +8,10 @@ for iPhone and iPad (iOS or iPadOS 17 or later), or follow
 Android 8 or later.
 
 This guide covers App Store version 0.4.1 and
-[GitHub build 130](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130).
+[GitHub build 131](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131).
 Check **Settings → About → Version** in Ozen. On iPhone and iPad,
-you’ll see `0.4.1 (130.15.1)` for the App Store release or `0.4.1 (130)`
-for the GitHub download. Android shows `0.4.130`. If you installed
+you’ll see `0.4.1 (130.15.1)` for the App Store release or `0.4.2 (131)`
+for the GitHub download. Android shows `0.4.131`. If you installed
 Ozen from an app store, update it there.
 
 **Android build 129 (`0.4.129`) can close at startup.**
@@ -271,7 +271,7 @@ these phrases can't be read aloud.") with an **Open phone settings** button,
 which opens the phone's text-to-speech settings where it can.
 Choose a voice for the language and download its offline data.
 Android builds 128 and 129 can still use an [online voice](privacy.md#speaking-a-reply-on-android).
-In build 130, Ozen skips voices that the speech service says need internet access.
+In builds 130 and 131, Ozen skips voices that the speech service says need internet access.
 
 **Full screen, big letters** (masach male be-otiyot gdolot) opens a pad that
 fills the whole screen with huge letters. Hand the phone to the other
@@ -346,7 +346,7 @@ On iPhone or iPad, open **Settings** and tap **Previous conversations**
   including the current one and those you named or starred. It also
   tries to remove marked-problem audio and the caption lines kept in
   Diagnostics. You cannot undo it. Clear any search and speaker filter
-  first. In 0.4.1, if History is empty and a clip remains, delete it in
+  first. In 0.4.1 and 0.4.2, if History is empty and a clip remains, delete it in
   **Settings → Diagnostics → Sound from marked problems**.
 - **In development.** If **Delete all** leaves a marked clip behind,
   you can [try again](privacy.md#how-to-delete-each-thing) even when
