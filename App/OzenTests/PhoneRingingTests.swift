@@ -68,11 +68,43 @@ struct PhoneRingingTests {
         pushes.push("b")
         #expect(awake.isHeld)
         line.end(.callerLeft)
-        #expect(!awake.isHeld)
+        #expect(!awake.isHeld, "nobody spoke, so nothing is left to write")
         pushes.push("c")
         awake.expire()
         #expect(!awake.isHeld, "iOS ends an app that doesn't let go in time")
         line.end(.callerLeft)
+        _ = ringing
+    }
+
+    /// On a locked phone iOS stops Ozen soon after the call's sound does.
+    @Test func ozenStaysAwakeUntilTheLastWordsAreWritten() async {
+        let ringing = ringing()
+        let wait = PhoneRinging.lastWords
+        pushes.push("a")
+        screen.accept()
+        line.connect()
+        line.end(.callerLeft)
+        #expect(awake.isHeld)
+        await soon("it waits") { clock.waits.contains(wait) }
+        line.clearEnded()
+        clock.pass(wait - 1)
+        #expect(awake.isHeld, "also once the screen has put the call away")
+        clock.pass(1)
+        await soon("it lets go") { !awake.isHeld }
+
+        pushes.push("b")
+        screen.accept()
+        line.connect()
+        line.end(.callerLeft)
+        await soon("it waits again") { clock.waits.contains(wait) }
+        pushes.push("c")
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!clock.waits.contains(wait))
+        clock.pass(wait)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(awake.isHeld, "the end of the call before doesn't let the next one's ring go")
+        line.end(.callerLeft)
+        #expect(!awake.isHeld)
         _ = ringing
     }
 

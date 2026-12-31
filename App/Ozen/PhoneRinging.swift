@@ -21,6 +21,13 @@ final class PhoneRinging {
     let voice: CallVoice?
     private let outside: CallWordsOutside
     private let staysAwake: any BackgroundWorkHolding
+    /// Seconds. What the caller said last is still being written down when
+    /// the call is over, and on a locked phone nothing else keeps Ozen going
+    /// then. iOS gives about thirty.
+    static let lastWords = 25.0
+    private var writesLastWords: Task<Void, Never>?
+    private var wasConnected = false
+    private let sleep: @Sendable (Duration) async throws -> Void
     private let callRings: @MainActor () -> Void
     private let computer: @MainActor () async -> CallComputer?
     private let farewell: CallFarewell?
@@ -48,6 +55,7 @@ final class PhoneRinging {
             isInFront: around.isInFront, words: around.newestWords, post: around.post, withdraw: around.withdraw
         ), sleep: sleep)
         self.staysAwake = staysAwake
+        self.sleep = sleep
         callRings = around.callRings
         computer = around.computer
         self.farewell = farewell
@@ -96,6 +104,16 @@ final class PhoneRinging {
         }
     }
 
+    private func stayForTheLastWords() {
+        wasConnected = false
+        staysAwake.begin { [weak self] in self?.staysAwake.end() }
+        writesLastWords = Task { [weak self, sleep] in
+            guard (try? await sleep(.seconds(Self.lastWords))) != nil, !Task.isCancelled else { return }
+            self?.writesLastWords = nil
+            self?.staysAwake.end()
+        }
+    }
+
     func appCameToFront() {
         outside.cameToFront()
         farewell?.tryNow()
@@ -104,6 +122,8 @@ final class PhoneRinging {
     private func changed(to phase: CallPhase) {
         switch phase {
         case .ringing:
+            writesLastWords?.cancel()
+            writesLastWords = nil
             staysAwake.begin { [weak self] in self?.staysAwake.end() }
             callRings()
             // Perhaps a computer that isn't in use any more woke the phone.
@@ -111,10 +131,11 @@ final class PhoneRinging {
         case .connecting:
             if ringer.ringsOnThePhone { outside.callAnswered() }
         case .connected:
+            wasConnected = true
             staysAwake.end()
             if ringer.ringsOnThePhone { outside.callAnswered() }
         case .idle, .ended:
-            staysAwake.end()
+            if wasConnected { stayForTheLastWords() } else if writesLastWords == nil { staysAwake.end() }
             voice?.end()
             outside.callOver()
         }
