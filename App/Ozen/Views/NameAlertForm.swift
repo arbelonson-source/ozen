@@ -39,6 +39,7 @@ struct AlertPhraseEntry: View {
                     .onSubmit(add)
                 Button(action: add) {
                     Label(actionTitle, systemImage: "plus")
+                        .labelStyle(ListActionLabel())
                         .lineLimit(nil)
                         .fixedSize(horizontal: !stacked, vertical: true)
                         .frame(maxWidth: stacked ? .infinity : nil)
