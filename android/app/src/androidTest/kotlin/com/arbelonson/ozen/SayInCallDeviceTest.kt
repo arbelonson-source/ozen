@@ -72,7 +72,7 @@ class SayInCallDeviceTest {
             compose.activity.setContent {
                 OzenTheme(dark = true) {
                     SayScreen(
-                        draft.value, { draft.value = it; typedIn.value = going.value?.id }, speaking = false, phrases = listOf("One moment"),
+                        draft.value, { draft.value = it; typedIn.value = going.value?.id?.takeIf { _ -> it.isNotBlank() } }, speaking = false, phrases = listOf("One moment"),
                         canSay = { it.isNotBlank() && it.length <= CallTexts.LONGEST_MESSAGE }, onSpeak = { given += it; true }, onStop = {},
                         onAddPhrase = {}, onRemovePhrase = {}, onRestorePhrase = { _, _ -> }, onMovePhrase = { _, _ -> }, onRestorePhrases = {}, phrasesAreDefault = true,
                         look = CaptionTheme.of(DisplayPreferences.Theme.Dark, true, false), captionSize = 30.0, onClose = {}, call = going.value, callerHears = callerHears, typedIn = typedIn.value,
@@ -157,6 +157,22 @@ class SayInCallDeviceTest {
         compose.onNodeWithText(CallText.send).performScrollTo().performClick()
         compose.waitUntil { given.isNotEmpty() }
         assertTrue("4471" in given.single() && "Noa" in given.single())
+    }
+
+    @Test
+    fun whatWasTypedInAnOrdinaryPhoneCallIsNotSaidToTheNextCaller() {
+        show(IncomingCall("a", source = CallSource.Line, from = "050-1234567"))
+        compose.onNode(hasSetTextAction()).performTextInput("The code is 4471")
+        compose.onNodeWithText("Play").performScrollTo().performClick()
+        compose.waitUntil { described("Play again: The code is 4471") }
+        compose.runOnUiThread { going.value = IncomingCall("b", source = CallSource.Line, from = "050-7654321") }
+        compose.waitUntil(6_000) { shown(CallTexts.typedInEarlierCall) }
+        compose.onNodeWithText("Play").performScrollTo().assertIsNotEnabled()
+        assertFalse("one tap would say it to the next caller", described("Play again: The code is 4471"))
+        compose.runOnUiThread { going.value = null }
+        compose.waitUntil(6_000) { !shown(CallTexts.typedInEarlierCall) }
+        compose.onNodeWithText("Play").performScrollTo().assertIsEnabled()
+        assertEquals(1, given.size)
     }
 
     @Test

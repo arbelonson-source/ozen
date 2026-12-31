@@ -56,7 +56,6 @@ import com.arbelonson.ozen.core.IncomingCall
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.PipelineFailure
 import com.arbelonson.ozen.core.UILanguage
-import com.arbelonson.ozen.ui.OzenColors
 import com.arbelonson.ozen.ui.OzenTheme
 import java.io.File
 import java.util.UUID
@@ -100,7 +99,7 @@ class CallLayoutDeviceTest {
         compose.waitForIdle()
     }
 
-    private fun shown(language: UILanguage, dark: Boolean, font: Float, name: String, whole: Boolean = false, card: Boolean = false, content: @Composable (CaptionTheme) -> Unit) {
+    private fun shown(language: UILanguage, dark: Boolean, font: Float, name: String, whole: Boolean = false, card: Boolean = false, buttons: Boolean = true, content: @Composable (CaptionTheme) -> Unit) {
         Localization.language = language
         compose.runOnUiThread {
             compose.activity.setContent {
@@ -124,7 +123,9 @@ class CallLayoutDeviceTest {
         }
         compose.waitForIdle()
         checks.assertNothingCutOrOverlapping("$name in $language at $font")
-        checks.assertEveryControlIsAFingerBig("$name in $language at $font")
+        // The simple screen has no button left once the call is over: it goes away by itself.
+        if (buttons) checks.assertEveryControlIsAFingerBig("$name in $language at $font")
+        else assertTrue("a button in $name", compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().isEmpty())
         everyControlSaysWhatItDoes("$name in $language")
         if (language == UILanguage.English || language == UILanguage.Hebrew) picture("$name-${language.rawValue}-${if (dark) "dark" else "light"}-${(font * 100).toInt()}")
     }
@@ -143,9 +144,9 @@ class CallLayoutDeviceTest {
         bitmap.recycle()
     }
 
-    private fun everyWay(name: String, whole: Boolean = false, card: Boolean = false, content: @Composable (CaptionTheme) -> Unit) {
-        for (language in listOf(UILanguage.English, UILanguage.Hebrew)) for (dark in listOf(false, true)) for (font in listOf(1f, 2f)) shown(language, dark, font, name, whole, card, content)
-        for (language in listOf(UILanguage.German, UILanguage.Russian, UILanguage.Arabic)) shown(language, true, 2f, name, whole, card, content)
+    private fun everyWay(name: String, whole: Boolean = false, card: Boolean = false, buttons: Boolean = true, content: @Composable (CaptionTheme) -> Unit) {
+        for (language in listOf(UILanguage.English, UILanguage.Hebrew)) for (dark in listOf(false, true)) for (font in listOf(1f, 2f)) shown(language, dark, font, name, whole, card, buttons, content)
+        for (language in listOf(UILanguage.German, UILanguage.Russian, UILanguage.Arabic)) shown(language, true, 2f, name, whole, card, buttons, content)
     }
 
     @Test
@@ -188,7 +189,7 @@ class CallLayoutDeviceTest {
     fun theSimpleScreenShowsTheCallerTheirWordsAndOneButtonWhole() {
         val hebrew = lines("שלום אמא, מה שלומך?", "אני מגיעה מחר בצהריים, בסביבות שתיים וחצי")
         val english = lines("Hi Mum, how are you?", "I am coming tomorrow at noon, around half past two")
-        fun simple(name: String, call: CallScreen, words: Boolean = false, failure: PipelineFailure? = null, nobodySpeaks: Boolean = false, roomIsSilent: Boolean = false, endsSoon: Boolean = false) = everyWay(name, whole = true) { look ->
+        fun simple(name: String, call: CallScreen, words: Boolean = false, failure: PipelineFailure? = null, nobodySpeaks: Boolean = false, roomIsSilent: Boolean = false, endsSoon: Boolean = false) = everyWay(name, whole = true, buttons = call !is CallScreen.Over) { look ->
             val said = if (!words) emptyList() else if (Localization.language == UILanguage.Hebrew) hebrew else english
             SimpleCallScreen(call, said, captionsRun = true, failure = failure, callerUnheard = roomIsSilent, nobodySpeaks = nobodySpeaks, endsSoon = endsSoon, look = look, chosenSize = 34.0, onAnswer = {}, onDecline = {}, onHangUp = {}, onDone = {}, times = times)
         }
@@ -262,7 +263,7 @@ class CallLayoutDeviceTest {
         fun assertRed(tag: String, where: String) {
             val pixels = compose.onNodeWithTag(tag).captureToImage().toPixelMap()
             // Between the rounded edge and the picture of the receiver.
-            assertEquals(where, OzenColors.hangUp(false), pixels[pixels.width / 7, pixels.height / 2])
+            assertEquals(where, Color(0xFFC80000), pixels[pixels.width / 7, pixels.height / 2])
             val drawn = buildSet { for (x in 0 until pixels.width step 2) for (y in 0 until pixels.height step 2) add(pixels[x, y]) }
             assertTrue("$where: no white on it", Color.White in drawn)
         }

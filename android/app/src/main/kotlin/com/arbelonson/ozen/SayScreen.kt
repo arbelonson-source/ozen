@@ -143,15 +143,16 @@ internal fun SayScreen(
     call: IncomingCall? = null,
     /** This phone's microphone reaches the caller right now. */
     callerHears: Boolean = true,
-    /** The call by link that [draft] was typed in. */
+    /** The call that [draft] was typed in. */
     typedIn: String? = null,
 ) {
     // By link, what is typed goes to the caller's page and this phone stays quiet.
     val toCaller = call?.takeIf { it.source == CallSource.Link }
     BackHandler(onBack = onClose)
-    // Forgotten as a call by link begins and ends: what was meant for the
-    // caller is not to be said in the room afterwards, nor sent to the next.
-    var lastTyped by rememberSaveable(toCaller?.id) { mutableStateOf<String?>(null) }
+    // Forgotten as a call begins and ends: what was meant for the caller is
+    // not to be said in the room afterwards, nor to the next. In an ordinary
+    // call the microphone carries to the caller what the phone says.
+    var lastTyped by rememberSaveable(call?.id) { mutableStateOf<String?>(null) }
     // A finger already on its way to Send must not land on Play, nor the
     // other way round: for a moment after the change neither does anything.
     var goesTo by remember { mutableStateOf(toCaller?.id) }
@@ -159,7 +160,7 @@ internal fun SayScreen(
         if (goesTo != toCaller?.id) delay(CHANGED_MILLIS)
         goesTo = toCaller?.id
     }
-    val typedBefore = toCaller != null && typedIn != null && typedIn != toCaller.id && draft.isNotBlank()
+    val typedBefore = call != null && typedIn != null && typedIn != call.id && draft.isNotBlank()
     val settled = goesTo == toCaller?.id
     var editing by rememberSaveable { mutableStateOf(false) }
     var newPhrase by rememberSaveable { mutableStateOf("") }
@@ -270,7 +271,6 @@ internal fun SayScreen(
                     }
                     if (toCaller != null) {
                         if (!low) PrimaryButton(play, onClick = speakTyped, Modifier.fillMaxWidth(), sayIcon, enabled = settled && !typedBefore && draft.isNotBlank() && canSay(draft))
-                        if (typedBefore) Text(CallTexts.typedInEarlierCall, color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         if (draft.trim().length > CallTexts.LONGEST_MESSAGE) Text(CallText.tooLong("${CallTexts.LONGEST_MESSAGE}"), color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     } else ReplyButtons {
                         // Stop is always there, dimmed until the phone talks: it used to appear
@@ -284,6 +284,7 @@ internal fun SayScreen(
                         )
                         StopReplyButton(speaking, onStop)
                     }
+                    if (typedBefore) Text(CallTexts.typedInEarlierCall, color = cautionOrange(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     // Keep this target in place when the last reply appears. A second tap
                     // in the same spot should never unexpectedly play the reply again.
                     val bigLettersFor = tr("כדי שמישהו יוכל לכתוב לכם, או כדי להראות למי שמולכם מה כתבתם", "Let someone write to you, or show the person you’re talking with what you wrote")
