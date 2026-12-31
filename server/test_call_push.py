@@ -49,7 +49,13 @@ class PushTest(unittest.IsolatedAsyncioTestCase):
         self.push = call_push.CallPush(self.folder, clock=lambda: self.now)
         self.addCleanup(self.push.close)
         self.frame = dict(type="device", push="ab" * 32, sandbox=True)
-        self.push.device("one", self.frame)
+        devices = {self.frame["push"]: True}
+        self.calls = SimpleNamespace(devices=devices, wake=None, forget_device=devices.pop)
+        self.push.attach(self.calls)
+
+    async def wake(self, call_id, number):
+        phones = [{"push": token, "sandbox": sandbox} for token, sandbox in self.calls.devices.items()]
+        return await self.calls.wake(call_id, number, phones)
 
     def private(self, name, content):
         path = self.folder / name
@@ -74,7 +80,7 @@ class PushTest(unittest.IsolatedAsyncioTestCase):
                         if status == 0:
                             return
                         if status == -1:
-                            await asyncio.wait_for(reader.read(), 2)
+                            await asyncio.wait_for(reader.read(), 6)
                             return
                         h.send_headers(event.stream_id, [(":status", str(status))], end_stream=not reason)
                         if reason:
@@ -85,7 +91,7 @@ class PushTest(unittest.IsolatedAsyncioTestCase):
             writer.close()
 
     async def test_wake(self):
-        self.assertIsNone(await self.push.wake("invite", "+123"))
+        self.assertIsNone(await self.wake("invite", "+123"))
         headers, payload = self.posts[0]
         self.assertEqual(payload, {"call": "invite", "from": "+123"})
         for name, value in {":method": "POST", ":path": "/3/device/" + self.frame["push"],
@@ -107,25 +113,29 @@ class PushTest(unittest.IsolatedAsyncioTestCase):
         der = utils.encode_dss_signature(int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big"))
         self.key.public_key().verify(der, f"{header}.{claims}".encode(), ec.ECDSA(hashes.SHA256()))
         self.now += 600
-        await self.push.wake("next", "")
+        await self.wake("next", "")
         self.assertEqual(auth, self.posts[-1][0]["authorization"])
         self.now += 2900
-        await self.push.wake("later", "")
+        await self.wake("later", "")
         self.assertNotEqual(auth, self.posts[-1][0]["authorization"])
         self.assertEqual(self.hosts, ["api.sandbox.push.apple.com"])
 
     async def test_devices(self):
-        self.push.device("two", dict(self.frame, sandbox=False, push="cd" * 32))
+        self.calls.devices["cd" * 32] = False
         self.answers = [(410, "Unregistered")]
-        self.assertIn("again", await self.push.wake("first", ""))
+        self.assertIn("again", await self.wake("first", ""))
         self.assertEqual(self.hosts, ["api.sandbox.push.apple.com", "api.push.apple.com"])
         restored = call_push.CallPush(self.folder)
         self.addCleanup(restored.close)
-        await restored.wake("second", "")
+        self.assertEqual(self.calls.devices, {"cd" * 32: False})
+        restored.attach(self.calls)
+        await self.wake("second", "")
         self.assertEqual(len(self.posts), 3)
         self.assertEqual(self.hosts[-1], "api.push.apple.com")
-        restored.device("two", dict(type="device", push=None))
-        self.assertIn("phone", await restored.wake("third", ""))
+        self.calls.devices.clear()
+        with self.assertRaisesRegex(RuntimeError, "phone"):
+            await self.wake("third", "")
+        self.assertEqual(list(self.folder.glob("*.json")), [self.folder / "push.json"])
         self.assertEqual(len(self.posts), 3)
         for path in self.folder.glob("*.json"):
             self.assertEqual(path.stat().st_mode & 0o077, 0)
@@ -133,16 +143,20 @@ class PushTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_disconnect(self):
         self.answers = [(0, "")]
-        self.assertIsNone(await self.push.wake("first", ""))
+        self.assertIsNone(await self.wake("first", ""))
         self.assertEqual(len(self.posts), 2)
         self.answers = [(0, ""), (0, "")]
-        self.assertTrue(await self.push.wake("second", ""))
+        with self.assertRaisesRegex(RuntimeError, "cannot reach"):
+            await self.wake("second", "")
         self.assertEqual(len(self.posts), 4)
 
     async def test_timeout(self):
         self.answers = [(-1, "")]
         with patch.object(call_push, "TIMEOUT", 0.25):
-            self.assertTrue(await asyncio.wait_for(self.push.wake("first", ""), 1))
+            with self.assertRaisesRegex(RuntimeError, "cannot reach"):
+                await asyncio.wait_for(self.wake("first", ""), 1)
+        self.assertEqual(len(self.hosts), 1)
+        self.assertEqual(len(self.posts), 1)
 
     async def test_health(self):
         line = SimpleNamespace(valid_until=0, sip=SimpleNamespace(is_closing=lambda: False))
@@ -156,32 +170,37 @@ class PushTest(unittest.IsolatedAsyncioTestCase):
         for reason, hint in [("InvalidProviderToken", "team"), ("ExpiredProviderToken", "clock"),
                              ("DeviceTokenNotForTopic", "app"), ("UnknownPrivateData", "Apple")]:
             self.answers = [(403, reason)]
-            message = await self.push.wake("id", "")
+            with self.assertRaises(RuntimeError) as caught:
+                await self.wake("id", "")
+            message = str(caught.exception)
             self.assertIn(hint, message)
             self.assertNotIn(reason, message)
             await check.check()
             self.assertTrue(check.status["line"])
             self.assertFalse(check.status["push"])
         self.assertEqual(len(self.posts), 4)
-        await self.push.wake("id", "")
+        await self.wake("id", "")
         await check.check()
         self.assertTrue(check.status["push"])
 
     async def test_private_or_off(self):
-        for file in ("test.p8", "push.json", "devices.json"):
+        for file in ("test.p8", "push.json"):
             path = self.folder / file
             path.chmod(0o644)
             self.assertIn("private", await call_push.CallPush(self.folder).check())
             path.chmod(0o600)
         (self.folder / "push.json").unlink()
-        self.assertIn("off", await call_push.CallPush(self.folder).wake("id", ""))
+        with self.assertRaisesRegex(RuntimeError, "off"):
+            await call_push.CallPush(self.folder).wake("id", "", [self.frame])
         self.assertFalse(self.hosts)
 
     async def test_invalid_updates_do_not_remove_a_phone(self):
         for frame in ({"type": "device"}, dict(self.frame, sandbox="false"),
                       dict(self.frame, push="../bad"), dict(self.frame, push=False)):
-            self.push.device("one", frame)
-        self.assertIsNone(await self.push.wake("same", ""))
+            with self.assertRaisesRegex(RuntimeError, "phone"):
+                await self.calls.wake("bad", "", [frame])
+        self.assertFalse(self.posts)
+        self.assertIsNone(await self.wake("same", ""))
         self.assertEqual(self.posts[0][0][":path"], "/3/device/" + self.frame["push"])
 
     async def test_replacement_during_delivery(self):
@@ -189,18 +208,19 @@ class PushTest(unittest.IsolatedAsyncioTestCase):
 
         async def replace(*args):
             result = await request(*args)
-            self.push.device("one", dict(self.frame, push="cd" * 32))
+            self.calls.devices.clear()
+            self.calls.devices["cd" * 32] = True
             return result
 
         self.answers = [(410, "Unregistered")]
         with patch.object(self.push, "request", replace):
-            await self.push.wake("old", "")
-        self.assertIsNone(await self.push.wake("new", ""))
+            with self.assertRaisesRegex(RuntimeError, "phone"):
+                await self.wake("old", "")
+        self.assertIsNone(await self.wake("new", ""))
         self.assertEqual(self.posts[-1][0][":path"], "/3/device/" + "cd" * 32)
 
     async def test_same_device_only_rings_once(self):
-        self.push.device("replacement", self.frame)
-        await self.push.wake("once", "")
+        await self.calls.wake("once", "", [self.frame, self.frame])
         self.assertEqual(len(self.posts), 1)
 
     async def test_status_repeats_without_ringing(self):
@@ -239,3 +259,11 @@ class PushTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("phone", await self.push.check())
         self.push.close()
         self.assertIsNone(calls.wake)
+
+    async def test_silent_reused_connection(self):
+        calls = self.calls
+        self.answers = [(200, ""), (-1, ""), (200, "")]
+        await calls.wake("first", "", [self.frame])
+        await asyncio.wait_for(calls.wake("second", "", [self.frame]), 4)
+        self.assertEqual(len(self.hosts), 2)
+        self.assertEqual([body["call"] for _, body in self.posts], ["first", "second", "second"])

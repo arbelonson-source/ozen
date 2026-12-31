@@ -21,11 +21,10 @@ from h2.events import (ConnectionTerminated, DataReceived, PingAckReceived,
 from h2.exceptions import H2Error
 from hpack import NeverIndexedHeaderTuple
 
-import link_status
-
 TIMEOUT = 3
+REUSE_TIMEOUT = 1
 OFF = "Waking the iPhone is off. Set up Apple push on the home computer."
-PRIVATE = "Keep the call settings, Apple key and phone list private to the home computer user."
+PRIVATE = "Keep the call settings and Apple key private to the home computer user."
 NO_PHONE = "The phone needs to reconnect. Open Ozen on the iPhone and pair it again."
 UNREACHABLE = "The home computer cannot reach Apple. Check its internet connection."
 KEY = "Check the Apple push key, its Key ID and the developer team ID."
@@ -87,10 +86,8 @@ class CallPush:
         self.clock = clock
         self.writer = self.jwt = self.calls = None
         self.lock = asyncio.Lock()
-        self.devices = {}
         self.failures = {}
         self.problem = OFF
-        self.path = self.folder / "devices.json"
         try:
             private(self.folder, directory=True)
             config = json.loads(private(self.folder / "push.json"))
@@ -106,46 +103,11 @@ class CallPush:
             if not re.fullmatch(r"[a-zA-Z0-9-]+(?:[.][a-zA-Z0-9-]+)+", config["bundle_id"]):
                 return
             self.topic = config["bundle_id"] + ".voip"
-            self.problem = PRIVATE
-            if self.path.exists():
-                devices = json.loads(private(self.path))
-                if not isinstance(devices, dict) or not all(
-                        isinstance(pair, list) and len(pair) == 2 and valid(*pair) for pair in devices.values()):
-                    return
-                self.devices = devices
             self.problem = None
         except PermissionError:
             self.problem = PRIVATE
         except (OSError, KeyError, TypeError, ValueError, UnsupportedAlgorithm):
             return
-
-    def device(self, phone, frame):
-        """phone is a stable paired installation ID, never a display name or a socket address."""
-        if self.problem:
-            return self.problem
-        if not phone or not isinstance(phone, str) or frame.get("type") != "device" or "push" not in frame:
-            return
-        token, sandbox = frame["push"], frame.get("sandbox")
-        if token is not None and not valid(token, sandbox):
-            return
-        updated = self.devices.copy()
-        if token is None:
-            updated.pop(phone, None)
-        else:
-            pair = [token.lower(), sandbox]
-            updated = {name: old for name, old in updated.items() if old != pair}
-            updated[phone] = pair
-        if updated == self.devices:
-            return
-        try:
-            link_status.atomic_write(self.path, json.dumps(updated))
-        except OSError:
-            self.problem = PRIVATE
-            return PRIVATE
-        for removed in self.devices.keys() - updated.keys():
-            self.failures.pop(removed, None)
-        self.devices = updated
-        self.failures.pop(phone, None)
 
     def authorization(self):
         # Apple, Establishing a token-based connection to APNs: reuse for 20–60 minutes.
@@ -178,8 +140,7 @@ class CallPush:
 
     async def exchange(self, host, token, payload):
         # Apple, Establishing a connection to Apple Push Notification service (APNs).
-        if not self.writer or self.host != host or self.writer.is_closing():
-            self.disconnect()
+        if self.writer is None:
             context = ssl.create_default_context()
             context.set_alpn_protocols(["h2"])
             self.reader, self.writer = await asyncio.open_connection(host, 443, ssl=context)
@@ -230,63 +191,59 @@ class CallPush:
 
     async def request(self, sandbox, token=None, payload=None):
         async with self.lock:
+            host = HOST[sandbox]
+            if self.writer and (self.host != host or self.writer.is_closing()):
+                self.disconnect()
             for attempt in range(2):
+                reused = self.writer is not None
+                timeout = REUSE_TIMEOUT if reused else TIMEOUT
                 try:
-                    status, reason = await asyncio.wait_for(self.exchange(HOST[sandbox], token, payload), TIMEOUT)
+                    status, reason = await asyncio.wait_for(self.exchange(host, token, payload), timeout)
                     return status, None if status == 200 else refusal(status, reason)
                 except asyncio.CancelledError:
                     self.disconnect()
                     raise
                 except (asyncio.TimeoutError, OSError, H2Error, ValueError) as error:
                     self.disconnect()
-                    if attempt or not isinstance(error, (ConnectionError, H2Error)):
+                    if attempt or (not reused and not isinstance(error, (ConnectionError, H2Error))):
                         return 0, UNREACHABLE
 
-    def current(self):
-        if self.calls is not None:
-            return {token: [token, sandbox] for token, sandbox in self.calls.devices.items()}
-        return self.devices
-
-    async def wake(self, call_id, number="", devices=None):
+    async def wake(self, call_id, number, devices):
         """The hub ends ringing early only if every delivery fails."""
-        pending = self.current() if devices is None else {
-            entry["push"]: [entry["push"], entry["sandbox"]] for entry in devices
-            if valid(entry.get("push"), entry.get("sandbox"))}
+        calls = self.calls
+        if self.problem or calls is None:
+            raise RuntimeError(self.problem or OFF)
+        pending = {entry["push"]: entry["sandbox"] for entry in devices
+                   if valid(entry.get("push"), entry.get("sandbox"))}
         body = json.dumps({"call": call_id, "from": number or ""}).encode()
-        problem = self.problem
+        problem = None
         delivered = False
-        for phone, pair in pending.items():
-            if self.problem or self.current().get(phone) != pair:
+        for token, sandbox in pending.items():
+            if calls.devices.get(token) is not sandbox:
                 continue
-            token, sandbox = pair
             status, message = await self.request(sandbox, token, body)
-            if self.current().get(phone) != pair:
+            if calls.devices.get(token) is not sandbox:
                 continue
             if status == 410:
-                self.failures.pop(phone, None)
-                if self.calls is not None:
-                    self.calls.forget_device(token)
-                else:
-                    self.device(phone, {"type": "device", "push": None})
+                self.failures.pop(token, None)
+                calls.forget_device(token)
             elif status and message:
-                self.failures[phone] = message
+                self.failures[token] = message
             elif not message:
                 delivered = True
-                self.failures.pop(phone, None)
+                self.failures.pop(token, None)
             problem = problem or message
         if not delivered:
-            problem = self.problem or problem or NO_PHONE
-            if devices is not None:
-                raise RuntimeError(problem)
+            raise RuntimeError(problem or NO_PHONE)
         return problem
 
     async def check(self):
-        current = self.current()
+        current = self.calls.devices if self.calls is not None else {}
         for removed in self.failures.keys() - current.keys():
             self.failures.pop(removed)
         if self.problem or not current:
             return self.problem or NO_PHONE
-        for sandbox in {pair[1] for pair in current.values()}:
+        for sandbox in set(current.values()):
             _, problem = await self.request(sandbox)
             if problem:
                 return problem

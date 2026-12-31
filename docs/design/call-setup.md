@@ -4,6 +4,8 @@
 
 The aim is simple. People call the usual number. The iPhone rings, the person answers as usual and large captions appear. The family’s home computer needs power and internet all the time. If it goes offline, callers may get voicemail or a busy tone.
 
+The caller’s number passes through Apple’s push service so the iPhone can show who is calling.
+
 ## 1. Get a second Israeli number
 
 1. Ask an internet phone provider for a local Israeli number that can receive forwarded calls. Ask for **SIP login details** so the family computer can take the call. Check the monthly cost, cancellation terms and whether the original caller’s number comes through.
@@ -63,4 +65,4 @@ On a Linux or Mac home computer, use the account that runs Ozen. Create `~/.ozen
 }
 ```
 
-The call hub saves paired phones in its private `call-devices.json` in the home server’s data folder. Keep that folder outside the source code too. Leave that file to Ozen. Keep the whole folder outside the source code and cloud storage. A development build needs a key that allows the sandbox environment.
+The call hub keeps the only list of paired phones in `call-devices.json` in the home server’s data folder. Ozen manages this file. Keep both folders private, outside the source code and cloud storage. A development build needs a key that allows the sandbox environment.
