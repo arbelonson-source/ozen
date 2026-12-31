@@ -624,8 +624,8 @@ else
     echo "Start it:      $home_dir/run.sh   (or run this setup again with --service to start it at boot)"
 fi
 echo "Setup log:     $log (send it if anything went wrong)"
+if [[ $dry == 0 ]]; then
+    "$home_dir/venv/bin/python" "$home_dir/pairing.py" --code-file "$code_file" --out "$home_dir/pairing.html" --no-open >&3 || exit 0
+fi
 echo "Pairing code:  $(cat "$code_file")" >&3
 echo "(the phone needs this code: Settings, Transcription engine, Home computer)" >&3
-if [[ $dry == 0 ]]; then
-    "$home_dir/venv/bin/python" "$home_dir/pairing.py" --code-file "$code_file" --out "$home_dir/pairing.html" --no-open >&3 || true
-fi

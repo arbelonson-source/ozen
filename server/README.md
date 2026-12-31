@@ -133,7 +133,8 @@ to the phone's own model.
 ## Running it on Linux
 
 For home Wi-Fi on Windows, use the [Windows installer](#running-it-on-windows).
-Under WSL, the QR code may give the phone an internal address it can't reach.
+Under WSL, pairing skips the internal address because the phone may
+not reach it. A working Funnel or an explicit `--address` still works.
 
 On Linux, use the NVIDIA driver for graphics acceleration. Both Linux
 options need Python 3 with `venv` and `ensurepip`

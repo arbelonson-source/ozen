@@ -91,8 +91,8 @@ The setup log normally goes to
 ## Setting it up on Linux
 
 On Windows, use the [Windows installer](#setting-it-up-on-windows) for
-home Wi-Fi. Under WSL, the QR code may point to an internal address
-your phone can't reach.
+home Wi-Fi. Under WSL, pairing skips the internal address because the phone may
+not reach it. A working Funnel or an explicit `--address` still works.
 
 On Linux, use the **Source code** archive from the
 [release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.130).
