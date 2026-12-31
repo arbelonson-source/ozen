@@ -1,0 +1,148 @@
+import OzenKit
+import SwiftUI
+
+/// Over the captions during a call: who, how long, whether the microphone is
+/// on, and hang up. Slim, since the captions are what the person came for.
+/// What can't be heard is written: a quiet line, a microphone that is off.
+struct CallBar: View {
+    let call: IncomingCall
+    /// When it connected; nil while it is still being connected.
+    let since: TimeInterval?
+    let microphoneIsOn: Bool
+    let isMuted: Bool
+    let isQuiet: Bool
+    let endsSoon: Bool
+    let theme: CaptionTheme
+    let onMicrophone: () -> Void
+    let onHangUp: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var large: Bool { dynamicTypeSize.isAccessibilitySize }
+    private var live: Color { Color.green.readable(on: theme.colorScheme) }
+    private var warning: Color { Color.orange.readable(on: theme.colorScheme) }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        Group {
+            if large {
+                VStack(alignment: .leading, spacing: 10) {
+                    words
+                    HStack(spacing: 10) {
+                        microphoneButton
+                        hangUpButton
+                    }
+                }
+            } else {
+                HStack(spacing: 12) {
+                    words
+                    microphoneButton
+                    hangUpButton
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+        .padding(.leading, 16)
+        .padding(.trailing, large ? 16 : 8)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 720)
+        .foregroundStyle(theme.chrome)
+        .background(theme.background, in: shape)
+        .background(theme.chrome.opacity(theme.cardFill), in: shape)
+        .overlay(shape.strokeBorder(since == nil ? theme.pendingText : live, lineWidth: 1.5).allowsHitTesting(false))
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: isQuiet)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: since)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("callBar")
+        .announcing(CallText.connected, whenTurningTrue: since != nil)
+        .announcing(CallText.quietLine, whenTurningTrue: isQuiet)
+        .announcing(CallText.endsSoon, whenTurningTrue: endsSoon)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(CallPresentation.title(call))
+                .font(.headline)
+                .lineLimit(large ? 2 : 1)
+            if let since {
+                TimelineView(.periodic(from: Date(timeIntervalSince1970: since), by: 1)) { clock in
+                    status(time: CallPresentation.duration(clock.date.timeIntervalSince1970 - since))
+                }
+            } else {
+                Text(CallText.connecting)
+                    .font(.subheadline)
+                    .foregroundStyle(theme.pendingText)
+            }
+            if isQuiet {
+                note(CallText.quietLine, systemImage: "speaker.slash.fill")
+            }
+            if endsSoon {
+                note(CallText.endsSoon, systemImage: "hourglass")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits([.isHeader, .updatesFrequently])
+        .accessibilityIdentifier("callBarStatus")
+    }
+
+    private func status(time: String) -> some View {
+        let microphone = Text(microphoneIsOn ? CallText.microphoneOn : CallText.microphoneOff)
+            .foregroundStyle(microphoneIsOn ? theme.pendingText : warning)
+            .fontWeight(microphoneIsOn ? .regular : .semibold)
+        return (Text(verbatim: time).monospacedDigit().foregroundStyle(live).fontWeight(.semibold)
+            + Text(verbatim: " · ").foregroundStyle(theme.pendingText) + microphone)
+            .font(.subheadline)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func note(_ text: String, systemImage: String) -> some View {
+        Label(text, systemImage: systemImage)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(warning)
+            .fixedSize(horizontal: false, vertical: true)
+            .transition(.opacity)
+    }
+
+    private var microphoneButton: some View {
+        Button(action: onMicrophone) {
+            Image(systemName: isMuted ? "mic.slash.fill" : "mic.fill")
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                .font(.title3.weight(.semibold))
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .frame(minWidth: 52, maxWidth: large ? .infinity : nil, minHeight: 52)
+                .foregroundStyle(isMuted ? .white : theme.chrome)
+                .background(isMuted ? Color.orange.deepShade : theme.chrome.opacity(0.14), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(since == nil)
+        .opacity(since == nil ? 0.5 : 1)
+        .accessibilityLabel(isMuted ? CallText.turnMicrophoneOn : CallText.turnMicrophoneOff)
+        .accessibilityShowsLargeContentViewer {
+            Label(isMuted ? CallText.turnMicrophoneOn : CallText.turnMicrophoneOff, systemImage: isMuted ? "mic.fill" : "mic.slash.fill")
+        }
+        .accessibilityIdentifier("callMicrophone")
+    }
+
+    private var hangUpButton: some View {
+        Button(action: onHangUp) {
+            Image(systemName: "phone.down.fill")
+                .font(.title3.weight(.semibold))
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .frame(minWidth: 64, maxWidth: large ? .infinity : nil, minHeight: 52)
+                .foregroundStyle(.white)
+                .background(Color.red.deepShade, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(CallText.hangUp)
+        .accessibilityShowsLargeContentViewer {
+            Label(CallText.hangUp, systemImage: "phone.down.fill")
+        }
+        .accessibilityIdentifier("callHangUp")
+    }
+}

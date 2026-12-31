@@ -318,6 +318,13 @@ struct PhasePresentation {
         }
     }
 
+    /// Captions come from a caller. Nothing to press here: pausing would end
+    /// the call, and the largest button on the screen must not do that. The
+    /// bar over the captions has the one that hangs up.
+    static var duringCall: PhasePresentation {
+        PhasePresentation(title: CallText.listeningToCall, detail: nil, systemImage: "waveform", tint: .green)
+    }
+
     private init(
         title: String,
         detail: String?,

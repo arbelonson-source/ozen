@@ -2,13 +2,14 @@ import SwiftUI
 import OzenKit
 
 enum SettingsSection: Hashable {
-    case display, alerts, speech, spokenLanguage, appLanguage, history
+    case display, alerts, calls, speech, spokenLanguage, appLanguage, history
     case engine, engineOptions(TranscriptionEngineKind), vocabulary, speakers, behavior, shortcuts, maintenance, about
 
     var title: String {
         switch self {
         case .display: tr("תצוגה", "Display")
         case .alerts: tr("התראות", "Alerts")
+        case .calls: CallText.section
         case .speech: tr("הקראה בקול של מה שמקלידים", "Say something (type to speak)")
         case .spokenLanguage: tr("שפת הדיבור", "Spoken language")
         case .appLanguage: tr("שפת האפליקציה", "App language")
@@ -28,6 +29,7 @@ enum SettingsSection: Hashable {
         switch self {
         case .display: "textformat.size"
         case .alerts: "bell"
+        case .calls: "phone"
         case .speech: "speaker.wave.2"
         case .spokenLanguage: "waveform"
         case .appLanguage: "globe"
@@ -65,7 +67,7 @@ struct SettingsSectionsMenu: View {
 
     var body: some View {
         Menu {
-            choices([.display, .alerts, .speech, .spokenLanguage, .appLanguage, .history])
+            choices([.display, .alerts, .calls, .speech, .spokenLanguage, .appLanguage, .history])
             Divider()
             choices([.engine, .engineOptions(engine), .vocabulary, .speakers])
             Divider()

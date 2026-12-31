@@ -483,6 +483,9 @@ struct AwaySoundBanner: View {
 struct AlertFlashOverlay: View {
     let alert: SoundAlert?
     var standIn: BuzzStandIn? = nil
+    /// Changes at every ring of a call, and flashes as a word from the list
+    /// does, in green. A sound's flash is never cut short for it.
+    var ring: UUID? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @State private var flashing: Run?
@@ -494,6 +497,7 @@ struct AlertFlashOverlay: View {
         case sound(SoundEvent.Importance)
         /// Her name or talk heard, in the yellow of the name's pill.
         case heard
+        case call
     }
 
     /// One alert's flashing. A stand-in for a buzz has no importance: it
@@ -511,11 +515,13 @@ struct AlertFlashOverlay: View {
             switch tint {
             case .sound(let importance): return Color(rgb: AlertFlash.lightScreenTint(for: importance))
             case .heard: return Color(rgb: AlertFlash.standInLightScreenTint)
+            case .call: return Color(rgb: BannerPalette.green)
             }
         }
         switch tint {
         case .sound(let importance): return SoundAlertsView.tint(importance)
         case .heard: return Color.systemTint(AlertFlash.standInHue)
+        case .call: return .green
         }
     }
 
@@ -541,6 +547,12 @@ struct AlertFlashOverlay: View {
                       let flash = AlertFlash.insteadOfBuzz(for: standIn.vibration, reduceMotion: reduceMotion)
                 else { return }
                 start(Run(id: standIn.id, flash: flash, tint: .heard, importance: nil))
+            }
+            .onChange(of: ring) { _, _ in
+                guard let ring, flashing?.importance == nil,
+                      let flash = AlertFlash.insteadOfBuzz(for: .keyword, reduceMotion: reduceMotion)
+                else { return }
+                start(Run(id: ring, flash: flash, tint: .call, importance: nil))
             }
             .task(id: flashing?.id) {
                 guard let run = flashing else { return }

@@ -1,0 +1,294 @@
+import Foundation
+import Observation
+import OzenKit
+
+/// The screens' side of calls. `CallCaptions` carries the call; this decides
+/// what is shown and felt: the ring of a call by link, what is said once a
+/// call is over and for how long, and the notification while Ozen is away.
+///
+/// An ordinary phone call rings on the iPhone's own call screen, outside
+/// Ozen, so nothing here rings, buzzes or notifies for one. Whatever answers
+/// it there calls `answer()` and `hangUp()` here, or the line's own.
+@MainActor
+@Observable
+public final class CallsModel {
+    /// A call that is over and still on the screen.
+    public struct Ended: Equatable, Identifiable {
+        public let call: IncomingCall
+        public let ending: CallEnding
+        public let at: TimeInterval
+        /// How long it lasted; nil when it was never connected.
+        public let seconds: TimeInterval?
+        /// Answered, whether or not it got as far as being connected.
+        public let wasAnswered: Bool
+        public var id: String { call.id }
+    }
+
+    public enum NewLink: Equatable { case idle, making, ready, failed }
+
+    /// What the rest of the app tells and does for the calls.
+    public struct Surroundings {
+        var settings: @MainActor () -> CallSettings
+        var isInterrupted: @MainActor () -> Bool = { false }
+        var captionsRun: @MainActor () -> Bool = { true }
+        var isQuietHour: @MainActor () -> Bool = { false }
+        var screenReaderRuns: @MainActor () -> Bool = { false }
+        var postNotification: @MainActor (AlertNotificationContent) -> Void = { _ in }
+        var withdrawNotification: @MainActor (String) -> Void = { _ in }
+        var answered: @MainActor () -> Void = {}
+        var over: @MainActor () -> Void = {}
+        var now: @MainActor () -> TimeInterval = { Date().timeIntervalSince1970 }
+        var sleep: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+        var note: @MainActor (String) -> Void = { _ in }
+    }
+
+    static let ringSeconds: TimeInterval = 3
+    static let ringsPerNotification = 4
+    static let newLinkSeconds: TimeInterval = 15
+
+    public let line: any CallLine
+    public private(set) var ended: Ended?
+    /// Changes at every buzz of the ring; the screen buzzes and flashes.
+    public private(set) var ringCue: UUID?
+    /// Changes when a call ends by itself, for one soft buzz.
+    public private(set) var endCue: UUID?
+    public private(set) var newLink = NewLink.idle
+    /// Set when a call starts, so turning the switch during one changes the
+    /// next call and not the screen being read.
+    private var usesSimpleScreen = false
+
+    @ObservationIgnored private let around: Surroundings
+    @ObservationIgnored private var previous = CallPhase.idle
+    @ObservationIgnored private var isAppActive = true
+    @ObservationIgnored private var askedToHangUp = false
+    @ObservationIgnored private var ringing: Task<Void, Never>?
+    @ObservationIgnored private var hiding: Task<Void, Never>?
+    @ObservationIgnored private var linkMaking: Task<Void, Never>?
+
+    /// Made after `CallCaptions`, whose place as the line's listener it
+    /// shares: the captions hear of each change first.
+    init(line: any CallLine, around: Surroundings) {
+        self.line = line
+        self.around = around
+        let first = line.onPhaseChange
+        line.onPhaseChange = { [weak self] phase in
+            first?(phase)
+            self?.changed(to: phase)
+        }
+        changed(to: line.phase)
+    }
+
+    // MARK: - What the screens show
+
+    /// The call that rings here, on Ozen's own card.
+    public var ringingCall: IncomingCall? {
+        guard case .ringing(let call) = line.phase, call.source == .link else { return nil }
+        return call
+    }
+
+    /// Answered, and connected or about to be.
+    public var currentCall: IncomingCall? {
+        switch line.phase {
+        case .connecting(let call), .connected(let call, _): call
+        case .idle, .ringing, .ended: nil
+        }
+    }
+
+    public var connectedSince: TimeInterval? {
+        if case .connected(_, let since) = line.phase { since } else { nil }
+    }
+
+    public var isConnected: Bool { line.phase.isConnected }
+
+    /// Only who is calling, the words and one button; also for the few
+    /// seconds that say the call is over.
+    public var showsSimpleScreen: Bool {
+        usesSimpleScreen && (currentCall != nil || ended?.wasAnswered == true)
+    }
+
+    /// Over the captions, once a call is over. Never for the simple screen,
+    /// which says it itself, or for an ordinary call that wasn't answered:
+    /// the iPhone lists that one with its other missed calls.
+    public var endedCard: Ended? {
+        guard let ended, !showsSimpleScreen else { return nil }
+        return ended.call.source == .line && !ended.wasAnswered ? nil : ended
+    }
+
+    // MARK: - What a person does
+
+    public func answer() { line.answer() }
+    public func decline() { line.decline() }
+
+    public func hangUp() {
+        askedToHangUp = true
+        line.hangUp()
+        askedToHangUp = false
+    }
+
+    public func toggleMicrophone() { line.isMuted.toggle() }
+
+    /// Whether typed words go to the caller's page. In an ordinary call
+    /// nobody has a page: the phone says them and the microphone carries it.
+    public var sendsTypedText: Bool { isConnected && currentCall?.source == .link }
+
+    /// False when nothing was sent: too long, empty, or the call ended while
+    /// it was being typed. It is then never said aloud into the room instead.
+    @discardableResult
+    public func send(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard sendsTypedText, !trimmed.isEmpty, Self.fits(trimmed) else { return false }
+        line.say(trimmed)
+        return true
+    }
+
+    public static func fits(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count <= CallPresentation.typedLimit
+    }
+
+    public func closeEnded() {
+        hiding?.cancel()
+        ended = nil
+        newLink = newLink == .making ? .making : .idle
+        line.clearEnded()
+    }
+
+    /// The old link stops working at once, for everyone who has it: the
+    /// screen asks first.
+    public func makeNewLink() {
+        guard newLink != .making else { return }
+        hiding?.cancel()
+        newLink = .making
+        let old = line.link
+        line.makeNewLink()
+        linkMaking = Task { [weak self, sleep = around.sleep] in
+            for _ in 0..<Int(Self.newLinkSeconds * 5) {
+                if let link = self?.line.link, link != old {
+                    self?.newLink = .ready
+                    return
+                }
+                do { try await sleep(0.2) } catch { return }
+            }
+            self?.newLink = .failed
+        }
+    }
+
+    public func forgetNewLink() { if newLink != .making { newLink = .idle } }
+
+    /// Answer or Decline on the notification. One left over from an earlier
+    /// call does nothing to the call that rings now.
+    func notificationAction(_ action: CallNotificationAction, notice: String) {
+        guard let call = ringingCall, notice == CallPresentation.noticeIdentifier(call.id) else { return }
+        switch action {
+        case .answer: answer()
+        case .decline: decline()
+        }
+    }
+
+    // MARK: - What happens around
+
+    func appActivityChanged(isActive: Bool) {
+        guard isActive != isAppActive else { return }
+        isAppActive = isActive
+        guard let call = ringingCall else { return }
+        if isActive { around.withdrawNotification(CallPresentation.noticeIdentifier(call.id)) }
+        startRinging(call)
+    }
+
+    private func changed(to phase: CallPhase) {
+        defer { previous = phase }
+        switch phase {
+        case .idle:
+            stopRinging()
+        case .ringing(let call):
+            clearLast()
+            if call.source == .link { startRinging(call) }
+        case .connecting(let call):
+            clearLast()
+            stopRinging()
+            around.withdrawNotification(CallPresentation.noticeIdentifier(call.id))
+            usesSimpleScreen = around.settings().usesSimpleScreen
+            around.answered()
+        case .connected(let call, _):
+            clearLast()
+            stopRinging()
+            if previous.call?.id != call.id { usesSimpleScreen = around.settings().usesSimpleScreen }
+            around.answered()
+            around.note("call began")
+        case .ended(let call, let reason):
+            stopRinging()
+            end(call, reason)
+            around.over()
+        }
+    }
+
+    private func clearLast() {
+        hiding?.cancel()
+        ended = nil
+        newLink = newLink == .making ? .making : .idle
+    }
+
+    private func end(_ call: IncomingCall, _ reason: CallEndReason) {
+        let now = around.now()
+        var seconds: TimeInterval?
+        var answered = false
+        switch previous {
+        case .connected(_, let since): (seconds, answered) = (max(0, now - since), true)
+        case .connecting: answered = true
+        case .idle, .ringing, .ended: usesSimpleScreen = false
+        }
+        let by: CallEnding.HungUpBy = askedToHangUp ? .person : around.isInterrupted() ? .phoneCall : around.captionsRun() ? .person : .captionsStopping
+        let ending = CallEnding(reason, answered: answered, hungUpBy: by)
+        ended = Ended(call: call, ending: ending, at: now, seconds: seconds, wasAnswered: answered)
+        if let seconds { around.note("call ended after \(Int(seconds)) s") }
+        if call.source == .link, !answered { settleNotification(call, ending, at: now) }
+        if ending.buzzes { endCue = UUID() }
+        guard let wait = ending.hidesAfter(simple: usesSimpleScreen), usesSimpleScreen || !around.screenReaderRuns() else { return }
+        hiding = Task { [weak self, sleep = around.sleep] in
+            do { try await sleep(wait) } catch { return }
+            guard let self, !Task.isCancelled, self.newLink == .idle else { return }
+            self.closeEnded()
+        }
+    }
+
+    private func settleNotification(_ call: IncomingCall, _ ending: CallEnding, at time: TimeInterval) {
+        guard ending == .missed, !isAppActive else {
+            around.withdrawNotification(CallPresentation.noticeIdentifier(call.id))
+            return
+        }
+        around.postNotification(CallPresentation.missedNotice(call, at: Self.clock(time)))
+    }
+
+    static func clock(_ time: TimeInterval) -> String {
+        Date(timeIntervalSince1970: time).formatted(inAppLanguage: .omitted, time: .shortened)
+    }
+
+    /// The person may not hear any of it, so it goes on for as long as the
+    /// call rings: a buzz and a flash every few seconds with Ozen on the
+    /// screen, a notification again and again without it.
+    private func startRinging(_ call: IncomingCall) {
+        ringing?.cancel()
+        ringing = Task { [weak self, sleep = around.sleep] in
+            var round = 0
+            while !Task.isCancelled {
+                guard let self, self.ringingCall?.id == call.id else { return }
+                if self.isAppActive {
+                    self.ringCue = UUID()
+                } else if round % Self.ringsPerNotification == 0, !self.around.isQuietHour() {
+                    self.around.postNotification(CallPresentation.ringingNotice(call))
+                }
+                round += 1
+                do { try await sleep(Self.ringSeconds) } catch { return }
+            }
+        }
+    }
+
+    private func stopRinging() {
+        ringing?.cancel()
+        ringing = nil
+    }
+}
+
+public enum CallNotificationAction: String, CaseIterable, Sendable {
+    case answer = "call.answer"
+    case decline = "call.decline"
+}

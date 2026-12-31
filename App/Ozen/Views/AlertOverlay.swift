@@ -30,6 +30,8 @@ struct PresentedAlertStack<Content: View>: View {
 
 private struct AlertOverlay: ViewModifier {
     let viewModel: LiveCaptionViewModel
+    /// The simple call screen lets nothing else in.
+    var urgentOnly = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown: SoundAlert?
     @State private var shownHit: KeywordHit?
@@ -57,6 +59,8 @@ private struct AlertOverlay: ViewModifier {
         let seconds = KeywordPill.visibleSeconds(for: hit, speaker: viewModel.speakerName(for: hit), accessibilitySize: dynamicTypeSize.isAccessibilitySize)
         return PillTimer(id: hit.id, seconds: seconds, voiceOverRunning: voiceOverRunning)
     }
+
+    private func lets(_ alert: SoundAlert) -> Bool { !urgentOnly || alert.event.importance == .critical }
 
     func body(content: Content) -> some View {
         content
@@ -97,15 +101,26 @@ private struct AlertOverlay: ViewModifier {
                     .padding(.top, 8)
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let call = viewModel.calls.ringingCall {
+                    CallRingingCard(call: call, onAnswer: { viewModel.calls.answer() }, onDecline: { viewModel.calls.decline() })
+                        .padding(.top, 8)
+                        .transition(.banner(from: .top, reduceMotion: reduceMotion))
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: viewModel.calls.ringingCall?.id)
             .overlay {
-                AlertFlashOverlay(alert: viewModel.currentScreenSoundAlert, standIn: viewModel.flashInsteadOfBuzz)
+                AlertFlashOverlay(
+                    alert: viewModel.currentScreenSoundAlert.flatMap { lets($0) ? $0 : nil },
+                    standIn: urgentOnly ? nil : viewModel.flashInsteadOfBuzz, ring: viewModel.calls.ringCue
+                )
             }
             .onChange(of: viewModel.screenSoundAlert?.id) { _, _ in
-                guard let alert = viewModel.currentScreenSoundAlert, alert.takesBanner(from: shown) else { return }
+                guard let alert = viewModel.currentScreenSoundAlert, lets(alert), alert.takesBanner(from: shown) else { return }
                 withAnimation(reduceMotion ? nil : .default) { shown = alert }
             }
             .onChange(of: viewModel.attentionKeywordHit?.id) { _, _ in
-                guard let hit = viewModel.attentionKeywordHit else { return }
+                guard !urgentOnly, let hit = viewModel.attentionKeywordHit else { return }
                 shownHitAt = Date()
                 withAnimation(reduceMotion ? nil : .default) { shownHit = hit }
             }
@@ -133,8 +148,8 @@ private struct AlertOverlay: ViewModifier {
 }
 
 extension View {
-    func alertOverlay(for viewModel: LiveCaptionViewModel) -> some View {
-        modifier(AlertOverlay(viewModel: viewModel))
+    func alertOverlay(for viewModel: LiveCaptionViewModel, urgentOnly: Bool = false) -> some View {
+        modifier(AlertOverlay(viewModel: viewModel, urgentOnly: urgentOnly))
             .readingDirection(of: viewModel.uiLanguage)
     }
 }
