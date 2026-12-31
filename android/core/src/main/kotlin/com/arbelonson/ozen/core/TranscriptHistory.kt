@@ -12,6 +12,9 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -710,10 +713,10 @@ class TranscriptHistoryStore(
 
     private val sweepPending = AtomicBoolean(!sweepsOnOpen)
 
-    private var lastExpiryFailed = false
+    private val lastExpiryFailed = MutableStateFlow(false)
 
     /** Whether automatic deletion last left behind something it should have removed. */
-    internal val expiryFailed: Boolean get() = synchronized(lock) { lastExpiryFailed }
+    internal val expiryFailed: Boolean get() = lastExpiryFailed.value
 
     init {
         if (sweepsOnOpen) sweepStrayTemporaries()
@@ -1470,6 +1473,7 @@ class TranscriptHistoryStore(
         if (!exists) return
         if (journal == null) {
             Files.delete(file.toPath())
+            clearExpiryFailureIfEmpty()
             return
         }
         // The queue may include an earlier expiry that had no next
@@ -1491,7 +1495,15 @@ class TranscriptHistoryStore(
             throw IOException("Could not prepare journal cleanup", error)
         }
         Files.delete(file.toPath())
-        pending.finish(listOf(target), log)
+        if (pending.finish(listOf(target), log)) clearExpiryFailureIfEmpty()
+    }
+
+    private fun clearExpiryFailureIfEmpty() {
+        if (!expiryFailed) return
+        val files = directory.listFiles() ?: return
+        if (files.none { it.extension == "json" || it.name == ".pending-caption-removals" || it.name == ".pending-expiry-removals" }) {
+            lastExpiryFailed.value = false
+        }
     }
 
     /**
@@ -1538,7 +1550,12 @@ class TranscriptHistoryStore(
     }
 
     /** A search has no retention scan. Only a full listing can report zero damaged files. */
-    data class Listing(val summaries: List<TranscriptSessionSummary>, val damagedDates: List<Double>?, val unreadable: Int, val expiryFailed: Boolean = false)
+    data class Listing(
+        val summaries: List<TranscriptSessionSummary>,
+        val damagedDates: List<Double>?,
+        val unreadable: Int,
+        val expiryFailed: StateFlow<Boolean> = MutableStateFlow(false),
+    )
 
     fun historyForDisplay(query: String, protecting: Set<UUID>): Listing {
         if (query.isNotBlank()) return Listing(search(query), null, 0)
@@ -1547,7 +1564,7 @@ class TranscriptHistoryStore(
             files.mapNotNull { it.summary }.sortedByDescending { it.startedAt },
             files.mapNotNull { it.modified },
             files.count { it.id != null && it.summary == null },
-            expiryFailed,
+            lastExpiryFailed.asStateFlow(),
         )
     }
 
@@ -1581,7 +1598,7 @@ class TranscriptHistoryStore(
                 log("could not prepare journal cleanup")
                 if (!PendingCaptionRemovals.clean(targets.values, journal, checkOnly = true)) {
                     log("journal cleanup blocked expiry")
-                    if (!onlyDamaged) lastExpiryFailed = expired.isNotEmpty()
+                    if (!onlyDamaged) lastExpiryFailed.value = expired.isNotEmpty()
                     return@synchronized 0
                 }
                 null
@@ -1607,7 +1624,7 @@ class TranscriptHistoryStore(
         }
         // A sweep limited to damaged files cannot clear a previous expiry failure.
         if (pending?.finish(removed, log) == false) leftInJournal = true
-        if (!onlyDamaged) lastExpiryFailed = failed || leftInJournal
+        if (!onlyDamaged) lastExpiryFailed.value = failed || leftInJournal
         deleted
     }
 
@@ -1659,7 +1676,7 @@ class TranscriptHistoryStore(
             System.err.println("History cache delete failed: ${summariesDirectory.name}")
             for (entry in summariesDirectory.listFiles() ?: emptyArray()) removeCache(entry)
         }
-        lastExpiryFailed = false
+        lastExpiryFailed.value = false
     }
 
     /**

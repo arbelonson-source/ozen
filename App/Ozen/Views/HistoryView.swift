@@ -16,7 +16,6 @@ struct HistoryView: View {
     @State private var damagedDates: [TimeInterval]?
     @State private var totalSize: Int64 = 0
     @State private var hasPendingAudioDeletion = false
-    @State private var automaticExpiryFailed = false
     @State private var loadGeneration = 0
     @State private var confirmingDeleteAll = false
     /// A shorter keep-for choice that would delete conversations already
@@ -113,7 +112,7 @@ struct HistoryView: View {
     /// With deletion set to never, no sweep runs to clear an old failure.
     @ViewBuilder
     private var expiryFailureSection: some View {
-        if automaticExpiryFailed, viewModel.historyRetention != .forever {
+        if viewModel.historyStore.lastAutomaticExpiryFailed, viewModel.historyRetention != .forever {
             Section {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
@@ -622,18 +621,16 @@ struct HistoryView: View {
         let text = search.query
         let protected = viewModel.protectedHistoryIDs
         let problemAudio = viewModel.problemAudio
-        let (listing, size, pendingAudio, expiryFailed) = await Task.detached(priority: .userInitiated) {
+        let (listing, size, pendingAudio) = await Task.detached(priority: .userInitiated) {
             let listing = store.historyForDisplay(query: text, protecting: protected)
             let pending = text.isEmpty && listing.summaries.isEmpty && problemAudio?.hasPendingDeletion() == true
-            let expiryFailed = store.lastAutomaticExpiryFailed
-            return (listing, text.isEmpty ? store.totalSizeOnDisk() : 0, pending, expiryFailed)
+            return (listing, text.isEmpty ? store.totalSizeOnDisk() : 0, pending)
         }.value
         // A newer search may have finished first; only the current one wins.
         guard !Task.isCancelled, generation == loadGeneration, text == search.query else { return }
         loadedQuery = text
         sessions = listing.summaries
         hasPendingAudioDeletion = pendingAudio
-        automaticExpiryFailed = expiryFailed
         damagedDates = listing.damagedDates
         unreadable = listing.unreadable
         totalSize = size

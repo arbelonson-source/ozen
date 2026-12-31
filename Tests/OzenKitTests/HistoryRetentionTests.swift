@@ -192,6 +192,25 @@ struct HistoryRetentionTests {
         return (journal, old, live, recent)
     }
 
+    @Test("Manual deletion clears the warning only after journal cleanup", arguments: [false, true])
+    func manualDeletionAfterFailedExpiry(blocked: Bool) throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (journal, old, live, recent) = try markedConversations(in: store, at: dir, rewriteRefused: blocked)
+        let queues = [".pending-caption-removals", ".pending-expiry-removals"].map { dir.appendingPathComponent($0) }
+        for url in queues { try Data("broken".utf8).write(to: url) }
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal) == 0)
+        #expect(store.lastAutomaticExpiryFailed)
+        for url in queues { try FileManager.default.removeItem(at: url) }
+        for id in [recent.id, live.id] {
+            try store.delete(id: id, journal: journal, log: { _ in })
+            #expect(store.lastAutomaticExpiryFailed)
+        }
+        try store.delete(id: old.id, journal: journal, log: { _ in })
+        #expect(store.load(id: old.id) == nil)
+        #expect(store.lastAutomaticExpiryFailed == blocked)
+    }
+
     @Test("Caption lines the journal can't drop show as a failed deletion until a retry drops them")
     func journalLeftBehindShowsAsFailed() throws {
         let (store, dir) = makeStore()
@@ -243,6 +262,9 @@ struct HistoryRetentionTests {
         if directoryAtQueue { try FileManager.default.removeItem(at: queue) }
         // The usual record works again, but the alternate one still can't be finished.
         _ = store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal)
+        #expect(store.lastAutomaticExpiryFailed)
+        try store.delete(id: live.id)
+        try store.delete(id: recent.id)
         #expect(store.lastAutomaticExpiryFailed)
         let reopened = SessionJournal(fileURL: dir.appendingPathComponent("journal.log"))
         TranscriptHistoryStore(directoryURL: dir).retryJournalCleanup(reopened, log: { _ in })

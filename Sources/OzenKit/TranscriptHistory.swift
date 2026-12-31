@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// One committed or pending caption line as saved to disk. `speakerName` is
 /// a snapshot of whatever was actually shown onscreen at save time (a
@@ -612,9 +613,17 @@ extension TranscriptSessionSummary {
     }
 }
 
-/// Shared by every copy of one store, and read or written under its lock.
+/// Shared by every copy of one store. Reading the notice on screen
+/// must not wait for a sweep's disk work under the store lock.
+@Observable
 private final class TranscriptExpiryStatus: @unchecked Sendable {
-    var failed = false
+    private let lock = NSRecursiveLock()
+    private var value = false
+
+    var failed: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
 }
 
 /// An atomic replace of one file by another.
@@ -645,11 +654,7 @@ public struct TranscriptHistoryStore: Sendable {
 
     /// Whether the last automatic deletion could not remove what had
     /// expired. Kept in memory only.
-    public var lastAutomaticExpiryFailed: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return expiryStatus.failed
-    }
+    public var lastAutomaticExpiryFailed: Bool { expiryStatus.failed }
 
     /// Test-only: runs between an edit's read of a conversation file and its
     /// write, to let a test land another writer in that gap.
@@ -1764,7 +1769,11 @@ public struct TranscriptHistoryStore: Sendable {
         removeCaches(forRecordFile: url)
         guard exists else { return }
         try FileManager.default.removeItem(at: url)
-        pending?.finish(deleted: targets, log: log)
+        guard pending?.finish(deleted: targets, log: log) != false, expiryStatus.failed,
+              let files = try? FileManager.default.contentsOfDirectory(atPath: directoryURL.path),
+              !files.contains(where: { $0.hasSuffix(".json") || $0 == ".pending-caption-removals" || $0 == ".pending-expiry-removals" })
+        else { return }
+        expiryStatus.failed = false
     }
 
     // A missing start makes time-only marks ambiguous. Explicit owners

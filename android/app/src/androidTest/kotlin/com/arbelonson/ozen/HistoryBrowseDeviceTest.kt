@@ -159,12 +159,13 @@ class HistoryBrowseDeviceTest {
             id = UUID.randomUUID(), startedAt = System.currentTimeMillis() / 1_000.0, endedAt = null, segmentCount = 1,
             preview = "Clinic", engine = TranscriptionEngineKind.HomeServer,
         )
+        val failed = kotlinx.coroutines.flow.MutableStateFlow(true)
         val retention = mutableStateOf(HistoryRetention.Month)
         compose.runOnUiThread {
             val app = compose.activity.application as OzenApplication
             val conversations = object : SavedConversations by app.captions.savedConversations {
                 override suspend fun historyForDisplay(query: String) =
-                    TranscriptHistoryStore.Listing(listOf(row), emptyList(), 0, expiryFailed = true)
+                    TranscriptHistoryStore.Listing(listOf(row), emptyList(), 0, expiryFailed = failed)
 
                 override val lastSaveFailure: String? = null
                 override fun sizeOnDisk() = 0L
@@ -192,6 +193,10 @@ class HistoryBrowseDeviceTest {
         compose.onNodeWithText(control).assertDoesNotExist()
         compose.onNode(isDialog()).assertDoesNotExist()
 
+        compose.runOnIdle { failed.value = false }
+        compose.onNodeWithText(title).assertDoesNotExist()
+        compose.runOnIdle { failed.value = true }
+        compose.onNodeWithText(title).assertIsDisplayed()
         compose.runOnIdle { retention.value = HistoryRetention.Forever }
         compose.onNodeWithText(title).assertDoesNotExist()
         compose.onNodeWithText(message).assertDoesNotExist()

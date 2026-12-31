@@ -196,6 +196,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -399,6 +400,7 @@ fun HistoryScreen(
         if (shown == null) {
             LoadingNote()
         } else {
+            val expiryFailed by shown.expiryFailed.collectAsState()
             val chosen = speakerFilter
             val days = remember(shown, chosen, search.isCurrent) {
                 HistoryDays.grouped(search.results(shown.summaries), now = shown.now, utcOffsetSeconds = ::localOffset)
@@ -507,7 +509,7 @@ fun HistoryScreen(
                         }
                     }
                 }
-                if (search.showsAll && shown.expiryFailed && retention != HistoryRetention.Forever) {
+                if (search.showsAll && expiryFailed && retention != HistoryRetention.Forever) {
                     item(key = "expiryFailed") { ExpiryFailedNotice() }
                 }
                 if (search.showsAll) item(key = "saving") {
@@ -642,7 +644,7 @@ private class HistoryList(
     val size: String,
     val hasDeletableItems: Boolean,
     val onThisDate: List<TranscriptSessionSummary>,
-    val expiryFailed: Boolean,
+    val expiryFailed: StateFlow<Boolean>,
 )
 
 @Composable

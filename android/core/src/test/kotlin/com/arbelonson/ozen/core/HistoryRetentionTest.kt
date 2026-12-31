@@ -169,6 +169,40 @@ class HistoryRetentionTest {
     }
 
     @Test
+    fun `manual deletion clears the warning only after journal cleanup`() {
+        for (blocked in listOf(false, true)) {
+            val root = Files.createTempDirectory("ozen-retention-journal").toFile()
+            try {
+                val store = TranscriptHistoryStore(File(root, "history"))
+                val journal = SessionJournal(File(root, "journal.log"), 60_000) { _, _ -> throw java.io.IOException("disk full") }
+                val old = conversation(40.0, 40.0)
+                assertTrue(store.save(old))
+                journal.append("PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation ${old.id}", old.startedAt)
+                journal.append("  line (1): old", old.startedAt)
+                val history = File(root, "history")
+                val queues = listOf(".pending-caption-removals", ".pending-expiry-removals").map { File(history, it) }
+                queues.forEach { it.writeText("broken") }
+                assertEquals(0, store.deleteConversations(NOW - 30 * DAY, emptySet(), journal))
+                assertTrue(store.expiryFailed)
+                queues.forEach { assertTrue(it.delete()) }
+                val retry = if (blocked) journal else SessionJournal(File(root, "journal.log"))
+                store.delete(old.id, retry, NOW) {}
+                assertNull(store.load(old.id))
+                assertEquals(blocked, store.expiryFailed)
+                if (blocked) {
+                    assertTrue(queues.first().renameTo(queues.last()))
+                    val recent = conversation(3.0, 3.0)
+                    assertTrue(store.save(recent))
+                    store.delete(recent.id, journal, NOW) {}
+                    assertTrue(store.expiryFailed)
+                }
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
     fun `caption lines the journal cannot drop show as a failed deletion until a retry drops them`() {
         val root = Files.createTempDirectory("ozen-retention-journal").toFile()
         try {
@@ -179,11 +213,14 @@ class HistoryRetentionTest {
             journal.append("PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation ${old.id}", old.startedAt)
             journal.append("  line (1): old", old.startedAt)
             val before = journal.entries().map { it.text }
+            val displayed = store.historyForDisplay("", emptySet())
+            assertFalse(displayed.expiryFailed.value)
 
             assertEquals(1, store.deleteConversations(NOW - 30 * DAY, emptySet(), journal))
             assertNull(store.load(old.id))
             assertEquals(before, journal.entries().map { it.text })
             assertTrue(store.expiryFailed)
+            assertTrue(displayed.expiryFailed.value)
 
             // Nothing is left to expire, and the retry fails again.
             assertEquals(0, store.deleteConversations(NOW - 30 * DAY, emptySet(), journal))
@@ -195,6 +232,7 @@ class HistoryRetentionTest {
             assertEquals(0, store.deleteConversations(NOW - 30 * DAY, emptySet(), writable))
             assertEquals(before - "  line (1): old", writable.entries().map { it.text })
             assertFalse(store.expiryFailed)
+            assertFalse(displayed.expiryFailed.value)
         } finally {
             root.deleteRecursively()
         }
@@ -260,7 +298,7 @@ class HistoryRetentionTest {
             assertEquals("not json", marker.readText())
             val leftBehind = blocked || (journalBlocked && !alternateBlocked)
             assertEquals(leftBehind, store.expiryFailed)
-            assertEquals(leftBehind, store.historyForDisplay("", setOf(live.id)).expiryFailed)
+            assertEquals(leftBehind, store.historyForDisplay("", setOf(live.id)).expiryFailed.value)
             if (alternateBlocked) {
                 assertEquals("not json", alternateMarker.readText())
                 assertEquals(blocked, "journal cleanup blocked expiry" in logged)
@@ -281,7 +319,7 @@ class HistoryRetentionTest {
                     }
                     assertNull(store.load(old.id))
                     assertFalse(store.expiryFailed)
-                    assertFalse(store.historyForDisplay("", setOf(live.id)).expiryFailed)
+                    assertFalse(store.historyForDisplay("", setOf(live.id)).expiryFailed.value)
                 }
             } else if (journalBlocked) {
                 assertTrue(alternate.isFile)
