@@ -1,0 +1,230 @@
+"""Private settings and lifetime of incoming telephone calls."""
+
+import argparse
+import asyncio
+import getpass
+import json
+import logging
+import os
+from pathlib import Path
+import socket
+import ssl
+import stat
+import time
+import warnings
+
+import link_status
+from line_check import LineCheck
+
+log = logging.getLogger("ozen")
+PRIVATE = "Use the account that runs Ozen. Keep the calls folder private (700) and its files private (600)."
+REFUSED = "The phone company refused sign-in. Check the user name, password and incoming line."
+OFF = "The phone line is off."
+
+
+def folder():
+    return Path.home() / ".ozen-calls"
+
+
+def private(path, directory=False):
+    root = Path(__file__).resolve().parents[1]
+    if (root / ".git").exists() and root in path.resolve().parents:
+        raise PermissionError
+    info = path.lstat()
+    expected = stat.S_ISDIR if directory else stat.S_ISREG
+    if (not expected(info.st_mode) or not hasattr(os, "getuid")
+            or info.st_uid != os.getuid() or info.st_mode & 0o077):
+        raise PermissionError
+    if not directory:
+        return path.read_bytes()
+
+
+def explain(error):
+    if isinstance(error, PermissionError):
+        return PRIVATE
+    if isinstance(error, LoginRefused):
+        return REFUSED
+    if isinstance(error, ssl.SSLError):
+        return "A secure connection failed. Check the server name, TLS port and computer clock."
+    if isinstance(error, socket.gaierror):
+        return "Cannot find the phone company. Check the server name and internet connection."
+    if isinstance(error, OSError):
+        return "The phone company did not answer. Check the internet connection and TLS port."
+    if isinstance(error, ImportError):
+        return "Run Ozen setup again to install the files for calls."
+    return "Check the server name, port, user name and password."
+
+
+class LoginRefused(Exception):
+    pass
+
+
+async def sign_in(settings, hub):
+    from phone_line import PhoneLine
+    host, _, port = settings["server"].partition(":")
+    port = int(port or 5061)
+    if not host or not 1 <= port <= 65535:
+        raise ValueError
+    loop = asyncio.get_running_loop()
+    addresses = await loop.getaddrinfo(host, port, family=socket.AF_INET, type=socket.SOCK_STREAM)
+    line = PhoneLine(addresses[0][4], settings["user"], host, settings["password"], hub,
+                     tls=await asyncio.to_thread(ssl.create_default_context))
+    try:
+        await line.start()
+        await line.login.wait()
+        if line.refused:
+            raise LoginRefused
+        if line.valid_until <= loop.time():
+            raise ConnectionError
+        return line
+    except BaseException:
+        await line.close()
+        raise
+
+
+async def setup():
+    try:
+        folder().mkdir(mode=0o700, exist_ok=True)
+        private(folder(), directory=True)
+        server = input("Phone company server (name or name:port): ").strip()
+        user = input("User name: ").strip()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            password = getpass.getpass("Password (hidden): ")
+        settings = dict(server=server, user=user, password=password)
+        line = await asyncio.wait_for(sign_in(settings, None), 15)
+        await line.close()
+    except (getpass.GetPassWarning, EOFError):
+        print("Run setup in a terminal so the password can stay hidden.")
+        return False
+    except Exception as error:
+        print(explain(error))
+        return False
+    try:
+        link_status.atomic_write(folder() / "line.json", json.dumps(settings))
+    except OSError:
+        print("Signed in but could not save the settings. Check the folder and free disk space.")
+        return False
+    print("Signed in. Restart Ozen on this computer to take calls.")
+    return True
+
+
+def summary(status):
+    line = "signed in" if status["line"] else "not signed in"
+    push = "reachable" if status["push"] else "unavailable"
+    count = status["phones"]
+    when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(status["checked"]))
+    return f"At {when} the line was {line}, push was {push} and {count} phone{'s' if count != 1 else ''} registered for calls."
+
+
+def show():
+    try:
+        private(folder(), directory=True)
+        status = json.loads(private(folder() / "status.json"))
+        print(summary(status))
+        if time.time() - status["checked"] > 360:
+            print("This check is old. Make sure Ozen is running.")
+        if not status["line"] or not status["push"]:
+            print(status["message"])
+    except PermissionError:
+        print(PRIVATE)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        print("No call check yet. Set up calls and start Ozen on this computer.")
+
+
+class HomeCalls:
+    def __init__(self, hub):
+        self.hub = hub
+        self.check = LineCheck(None, None)
+        self.problem = OFF
+        self.tasks = []
+        self.changed = asyncio.Event()
+
+    def start(self):
+        path = folder()
+        if not any((path / name).exists() for name in ("line.json", "push.json")):
+            return
+        self.hub.devices_changed = self.changed.set
+        if (path / "push.json").exists():
+            try:
+                from call_push import CallPush
+                push = CallPush(path)
+                push.attach(self.hub)
+                self.check.push = push
+            except Exception:
+                log.warning("Cannot wake phones. Check push settings and run setup again.")
+        if (path / "line.json").exists():
+            self.tasks.append(asyncio.create_task(self.connect()))
+        self.tasks.append(asyncio.create_task(self.monitor()))
+
+    async def connect(self):
+        delay = 1
+        while True:
+            try:
+                private(folder(), directory=True)
+                settings = json.loads(private(folder() / "line.json"))
+                line = await asyncio.wait_for(sign_in(settings, self.hub), 15)
+                self.check.line = line
+                self.problem = None
+                self.changed.set()
+                delay = 1
+                try:
+                    while not line.lost.is_set():
+                        remaining = line.valid_until - asyncio.get_running_loop().time()
+                        if remaining <= 0:
+                            break
+                        try:
+                            await asyncio.wait_for(line.lost.wait(), remaining)
+                        except asyncio.TimeoutError:
+                            pass
+                finally:
+                    await line.close()
+                self.problem = "The line disconnected. Trying again."
+            except Exception as error:
+                self.problem = explain(error)
+                if isinstance(error, LoginRefused):
+                    delay = 180
+            self.check.line = None
+            self.changed.set()
+            await asyncio.sleep(delay)
+            delay = min(180, delay * 2)
+
+    def save(self, status):
+        try:
+            private(folder(), directory=True)
+            link_status.atomic_write(folder() / "status.json", json.dumps(status))
+        except OSError:
+            log.warning("Could not save call status.")
+        link_status.call_notice(self.hub.folder, summary(status))
+
+    async def monitor(self):
+        while True:
+            self.changed.clear()
+            status = await self.check.check(self.problem)
+            status.update(type="call_status", phones=len(self.hub.devices))
+            self.hub.status = status
+            for phone in self.hub.phones:
+                phone.put_text(status)
+            try:
+                await asyncio.to_thread(self.save, status)
+            except Exception:
+                log.warning("Could not update the call status on the pairing page.")
+            try:
+                await asyncio.wait_for(self.changed.wait(), 180)
+            except asyncio.TimeoutError:
+                pass
+
+    async def close(self):
+        for task in self.tasks:
+            task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+        if self.check.push:
+            self.check.push.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("setup", "status"))
+    if parser.parse_args().command == "setup":
+        raise SystemExit(0 if asyncio.run(setup()) else 1)
+    show()

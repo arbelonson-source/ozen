@@ -509,6 +509,7 @@ class Calls:
         self.devices = read_devices(self.devices_path)
         keep_keys_out.keys.update(self.devices)
         self.wake = None
+        self.status = self.devices_changed = None
         self.phones = []
         self.call = None
         self.ended = collections.deque(maxlen=20)
@@ -781,6 +782,8 @@ class Calls:
                 phone.tell_over(frame)
         if self.call and self.call.phone is None:
             self.ring_on(phone)
+        if self.status:
+            phone.put_text(self.status)
         self.phones.append(phone)
         log.info("line from %s: %s", peer, plain(hello.get("client"), 80) or "unknown app")
         try:
@@ -880,6 +883,8 @@ class Calls:
             self.end_if_nobody_rings("line_lost")
 
     def save_devices(self):
+        if self.devices_changed:
+            self.devices_changed()
         try:
             link_status.atomic_write(self.devices_path, json.dumps({"devices": [
                 {"push": token, "sandbox": sandbox} for token, sandbox in self.devices.items()]}) + "\n")

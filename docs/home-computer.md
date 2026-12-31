@@ -214,13 +214,20 @@ A lower setting can finish lines sooner but may introduce more errors.
 
 ## Calls from family
 
-**In development.** The home computer can carry a call from a private web
-page to the phone, so that a relative with any browser can talk and the
-words appear as captions. The Ozen apps can't take these calls yet, so there
-is nothing to turn on. It will need the computer's
-[away-from-home address](#how-the-phone-finds-the-computer), and it is not
-for emergencies. The [server guide](../server/README.md#calls) has the
-details and the switch that turns it off.
+**In development.** The goal is for someone to call the usual number,
+the iPhone to ring and large captions to appear after Accept. A family
+member sets up a second number and keeps the home computer awake and online.
+A private web link is another way to call.
+
+Keep forwarding off. This has only been tried with test equipment, and
+telephone audio is unencrypted. Keep another way to reach each other.
+Do not rely on this for emergencies.
+
+The [family guide](design/call-setup.md) explains setup and how to undo it.
+Reload the pairing page to see when Ozen last checked the line, whether
+it could reach the service that wakes the phone and how many phones
+registered. If the check is old or a phone is missing, check the computer
+and open Ozen on the phone. Test away from home Wi-Fi too.
 
 ## When the computer is off, asleep or out of reach
 

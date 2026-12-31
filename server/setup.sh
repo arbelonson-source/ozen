@@ -423,7 +423,7 @@ else
     touch "$home_dir/.setup-complete"
     token_python="$home_dir/venv/bin/python"
 fi
-cp "$here/ozen_server.py" "$here/enhance.py" "$here/try_server.py" "$here/pairing.py" "$here/lan_tls.py" "$here/link_status.py" "$here/calls.py" "$here/call-page.html" "$here/download_models.py" "$here/wait_ready.py" "$home_dir/"
+cp "$here/ozen_server.py" "$here/enhance.py" "$here/try_server.py" "$here/pairing.py" "$here/lan_tls.py" "$here/link_status.py" "$here/calls.py" "$here/home_calls.py" "$here/call_push.py" "$here/phone_line.py" "$here/line_check.py" "$here/call-page.html" "$here/download_models.py" "$here/wait_ready.py" "$home_dir/"
 if [[ -f "$here/LICENSE" ]]; then
     cp "$here/LICENSE" "$home_dir/"
 elif [[ ${here##*/} == server && -d "$here/../Sources/OzenKit" && -f "$here/../LICENSE" ]]; then

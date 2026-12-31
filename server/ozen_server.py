@@ -1762,16 +1762,29 @@ async def serve(args, transcriber, token, make_enhancer, general=None):
         idle = [models for models in (transcriber, general) if isinstance(models, OnDemandTranscriber)]
         work = asyncio.ensure_future(asyncio.gather(*(unload_when_idle(models) for models in idle)) if idle
                                      else asyncio.Future())
+        home = None
+        if calls:
+            try:
+                from home_calls import HomeCalls
+                home = HomeCalls(calls)
+                home.start()
+            except Exception:
+                log.warning("Phone calls could not start. Check the private call settings.")
         stopper = asyncio.ensure_future(stop.wait())
         try:
             await asyncio.wait({work, stopper}, return_when=asyncio.FIRST_COMPLETED)
             if not stopper.done():
                 work.result()
                 return
-            await say_goodbye(connections, servers.pop_all())
         finally:
             work.cancel()
             stopper.cancel()
+            if home:
+                try:
+                    await asyncio.wait_for(home.close(), GOODBYE_SECONDS)
+                except Exception:
+                    log.warning("Could not close the phone line cleanly.")
+        await say_goodbye(connections, servers.pop_all())
         logging.shutdown()
         os._exit(0)
 

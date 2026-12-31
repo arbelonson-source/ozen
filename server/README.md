@@ -455,11 +455,20 @@ phone. A relative opens a private link in any browser, types a name and
 talks. The phone gets the call as if it were another microphone, so
 captions, name alerts and History can work on it.
 
-What it can't do yet:
+For ordinary calls, follow the [family setup guide](../docs/design/call-setup.md).
+On Linux, from the installed Ozen folder, run `venv/bin/python home_calls.py setup`
+with the server stopped. Start it again and run `venv/bin/python home_calls.py status`.
+The line and push each start only with their own settings in `~/.ozen-calls`.
+A missing line still allows links. Missing push means a phone must already be connected.
+The pairing page shows the last check. Paired phones on the calls connection
+receive one `call_status` frame per check with `line` and `push` booleans,
+`phones` (registered count), `checked` (Unix seconds) and a short `message`.
 
-- **No Ozen app takes calls yet**, on iPhone or Android. Until one does,
-  the computer makes no link and answers every request as before.
-- Ordinary phone calls don't arrive this way.
+Limits during development
+
+- Use a test build that supports calls. Keep forwarding off. Only local
+  tests have run. Telephone audio is unencrypted and may fail behind a router.
+  The [line notes](../docs/design/phone-line.md) explain provider limits.
 - **It is not for emergencies.** The page says so too.
 - The caller needs the [away-from-home address](#reaching-it-from-the-phone),
   because browsers give the microphone only to `https` pages.

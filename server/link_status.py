@@ -10,6 +10,9 @@ PAGE_FILE = "pairing.html"
 VERSION_FILE = "VERSION"
 START = "<!--encrypted-link-problem-->"
 END = "<!--/encrypted-link-problem-->"
+CALL_FILE = "call-status.txt"
+CALL_START = "<!--call-status-->"
+CALL_END = "<!--/call-status-->"
 LAST_FILE = "last-problem.txt"
 LAST_START = "<!--last-problem-->"
 LAST_END = "<!--/last-problem-->"
@@ -64,6 +67,7 @@ def read_text(folder, name, line):
 
 def notice_block(folder):
     return (block(START, END, read_text(folder, PROBLEM_FILE, 0), "#b00020")
+            + block(CALL_START, CALL_END, read_text(folder, CALL_FILE, 0), "inherit")
             + block(LAST_START, LAST_END, read_text(folder, LAST_FILE, 1), "#b00020"))
 
 
@@ -78,6 +82,7 @@ def without_block(page, start=START, end=END):
 
 def put_block(page, notice):
     page = without_block(without_block(page), LAST_START, LAST_END)
+    page = without_block(page, CALL_START, CALL_END)
     if not notice:
         return page
     heading = page.find("</h1>")
@@ -85,6 +90,19 @@ def put_block(page, notice):
         return notice + page
     cut = heading + len("</h1>")
     return page[:cut] + "\n" + notice + page[cut:].lstrip("\n")
+
+
+def call_notice(folder, sentence):
+    try:
+        path = os.path.join(folder, CALL_FILE)
+        if sentence:
+            atomic_write(path, sentence)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
+        refresh_page(folder)
+    except (OSError, UnicodeError):
+        pass
 
 
 def record(folder, reason, port):

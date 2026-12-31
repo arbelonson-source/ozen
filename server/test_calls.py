@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import shutil
 import socket
@@ -1025,6 +1026,8 @@ class RealCase(unittest.IsolatedAsyncioTestCase):
         args = types.SimpleNamespace(host="127.0.0.1", port=self.port, tls_port=self.tls_port, cert_dir=self.folder,
                                      live_interval=0.1, no_calls=False, **{})
         vars(args).update(self.options)
+        if "cert_dir" not in self.options:
+            self.enterContext(mock.patch("home_calls.folder", return_value=Path(self.folder) / "empty"))
         S.wrong_code_slot = 0.0
         self.logged = io.StringIO()
         self.enterContext(contextlib.ExitStack())

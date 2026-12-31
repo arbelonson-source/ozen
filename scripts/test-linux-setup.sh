@@ -95,7 +95,7 @@ version_is() { # version_is NAME CASE WANTED
     got="$(cat "$work/$2/ozen/VERSION" 2>/dev/null || true)"
     if [[ "$got" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: VERSION is '$got', want '$3'"; fails=$((fails + 1)); fi
 }
-copy_server() { mkdir -p "$1"; cp "$root"/server/*.py "$root"/server/*.sh "$root/server/requirements.txt" "$1/"; }
+copy_server() { mkdir -p "$1"; cp "$root"/server/*.py "$root"/server/*.sh "$root/server/call-page.html" "$root/server/requirements.txt" "$1/"; }
 copy_server "$work/server"
 echo unrelated > "$work/LICENSE"
 SETUP="$work/server/setup.sh" run_case ver-plain 0 "Step 7 of 7" 11264 7.5 100
