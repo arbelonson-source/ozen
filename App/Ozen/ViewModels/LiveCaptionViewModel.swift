@@ -712,7 +712,8 @@ public final class LiveCaptionViewModel {
     /// so whoever read the report couldn't find it.
     public func markProblem(heldLine: TranscriptSegment? = nil) {
         let now = Date().timeIntervalSince1970
-        let held = heldLine.map { line in pipeline.segments.last { $0.id == line.id } ?? line }
+        // A caller's words and voice are never kept beside the conversation.
+        let held = heldLine.flatMap { line in pipeline.isOfCall(line) ? nil : pipeline.segments.last { $0.id == line.id } ?? line }
         var reportSettings = settings
         reportSettings.helperPhone = ""
         let lines = ProblemSnapshot.lines(
@@ -720,7 +721,7 @@ public final class LiveCaptionViewModel {
             activeEngine: pipeline.activeEngineKind,
             input: selectedInput,
             stats: pipeline.stats,
-            segments: pipeline.segments,
+            segments: pipeline.segmentsOutsideCalls,
             held: held,
             device: Self.deviceStateText,
             utcOffsetSeconds: TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: now)),
@@ -730,7 +731,7 @@ public final class LiveCaptionViewModel {
                 self.pipeline.segments.firstIndex { $0.id == segment.id }.flatMap { self.conversationID(holdingLineAt: $0) }
             }
         )
-        problemKeptCaptions = settings.saveHistory
+        problemKeptCaptions = settings.saveHistory && (pipeline.segments.isEmpty || !pipeline.segmentsOutsideCalls.isEmpty)
         for line in lines {
             journal?.append(line, at: now)
         }

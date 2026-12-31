@@ -27,7 +27,14 @@ class PhoneSoundListening {
         private set
     private var returnTo: String? = null
 
-    val heedsMicrophoneSilence: Boolean get() = !active
+    @Volatile
+    var microphoneOnly: Boolean = false
+
+    val heard: Boolean get() = active && !microphoneOnly
+
+    val heedsMicrophoneSilence: Boolean get() = !heard
+
+    fun microphone(selected: String?): String? = if (active) returnTo else selected
 
     fun begin(from: String?) {
         active = true

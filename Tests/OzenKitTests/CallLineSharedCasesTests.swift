@@ -24,6 +24,7 @@ struct CallLineSharedCasesTests {
         case .connected(let id): "connected \(id)"
         case .ending(let id): "ending \(id)"
         case .ended(let id, let reason): "ended \(id) \(reason.rawValue)"
+        case .alive: "alive"
         }
     }
 
@@ -111,6 +112,8 @@ struct CallLineSharedCasesTests {
                 #expect(machine.takeChanges().map(Self.said) == step["phases"] as? [String], "\(place)")
                 #expect(sent == step["send"] as? [String], "\(place)")
                 if let quiet = step["quiet"] as? Bool { #expect(machine.isQuiet == quiet, "\(place)") }
+                let died = machine.takeLineDied()
+                if let expected = step["line_died"] as? Bool { #expect(died == expected, "\(place)") }
                 if let soon = step["ends_soon"] as? Bool { #expect(machine.endsSoon == soon, "\(place)") }
             }
         }
@@ -122,7 +125,7 @@ struct CallLineSharedCasesTests {
             return machine.received(try #require(CallMessage(json: json)), mayRing: step["may_ring"] as? Bool ?? true, at: 1_000)
         }
         if let call = step["announced"] as? [String: Any] {
-            machine.announced(IncomingCall(id: try #require(call["id"] as? String), source: .line, from: call["from"] as? String))
+            machine.announced(IncomingCall(id: try #require(call["id"] as? String), source: .line, from: call["from"] as? String), mayRing: step["may_ring"] as? Bool ?? true)
             return []
         }
         if let seconds = step["seconds"] as? Int { return (0..<seconds).flatMap { _ in machine.secondPassed() } }

@@ -9,6 +9,8 @@ final class StepClock: @unchecked Sendable {
     private var sleepers: [UUID: (until: Double, wait: Double, done: CheckedContinuation<Void, any Error>)] = [:]
     private var cancelled: Set<UUID> = []
 
+    var now: Double { lock.withLock { time } }
+
     /// How long each sleeper asked for, shortest first.
     var waits: [Double] { lock.withLock { sleepers.values.map(\.wait).sorted() } }
 
@@ -42,6 +44,13 @@ final class StepClock: @unchecked Sendable {
             return due.values.sorted { $0.until < $1.until }
         }
         due.forEach { $0.done.resume() }
+    }
+}
+
+extension CallSound {
+    /// Heard by the microphone at this moment.
+    func sendRoom(_ samples: [Float]) {
+        sendRoom(RecordedChunk(samples: samples, began: ProcessInfo.processInfo.systemUptime))
     }
 }
 

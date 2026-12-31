@@ -122,7 +122,8 @@ public final class HomeCallLine: CallLine {
     }
 
     public func open(for call: IncomingCall) {
-        change { $0.announced(call); return [] }
+        let rings = mayRing(call)
+        change { $0.announced(call, mayRing: rings); return [] }
         open()
     }
 
@@ -380,6 +381,8 @@ public final class HomeCallLine: CallLine {
                     if self.connection?.incoming.takeArrived() == true { machine.soundArrived() }
                     return machine.secondPassed()
                 }
+                // Closing is how the reader hears of it, and connects again.
+                if self.machine.takeLineDied(), let socket = self.connection?.socket { Task { await socket.close() } }
             }
         }
     }

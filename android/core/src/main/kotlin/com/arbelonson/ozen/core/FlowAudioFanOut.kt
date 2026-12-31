@@ -23,7 +23,6 @@ class FlowAudioFanOut(
     onFailure: (Throwable) -> Unit = {},
     onChunk: (FloatArray) -> Unit = {},
     room: Flow<FloatArray>? = null,
-    onRoomChunk: () -> Unit = {},
 ) {
     constructor(
         scope: CoroutineScope,
@@ -58,7 +57,6 @@ class FlowAudioFanOut(
                 try {
                     room.collect { chunk ->
                         ensureActive()
-                        onRoomChunk()
                         channels.last().trySend(CapturedChunk(AudioFanOut.withoutGlitches(chunk), playback = false))
                     }
                 } finally {
