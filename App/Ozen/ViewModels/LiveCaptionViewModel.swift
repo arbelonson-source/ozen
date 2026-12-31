@@ -3984,7 +3984,6 @@ public final class LiveCaptionViewModel {
         let phoneRinging = make(calls.line, .init(
             takesCalls: { [weak self] in self?.mayTakeCalls ?? false },
             callerText: { CallPresentation.who($0) },
-            lockScreenCaptionsShow: { [weak self] in self?.lockScreenCaptionsShowing ?? false },
             newestWords: { [weak self] in self?.newestCallWords },
             // A push that started Ozen brought no screen, and only a screen
             // says when it goes away. Taken for being on one, an alarm heard
@@ -3995,7 +3994,7 @@ public final class LiveCaptionViewModel {
             },
             isInFront: { [weak self] in self?.isAppActive ?? false },
             computer: { [weak self] in self?.settingsStore.isUnreadable == false ? await self?.callComputer() : nil },
-            post: { [weak self] in self?.postNotification?($0) },
+            post: { [weak self] in self?.postAwayAlert($0) },
             withdraw: { [weak self] in self?.withdrawNotification?($0) }
         ))
         self.phoneRinging = phoneRinging
@@ -4038,9 +4037,7 @@ public final class LiveCaptionViewModel {
     /// What fits a notice, for a phone that stayed locked. Nil when the
     /// person keeps captions off the lock screen.
     private var newestCallWords: String? {
-        guard settings.display.lockScreenCaptions else { return nil }
-        let lines = LockScreenCaptions.lines(from: callLines, languageCode: settings.languageCode) { _ in nil }
-        return lines.isEmpty ? nil : lines.map(\.text).joined(separator: "\n")
+        settings.display.lockScreenCaptions ? CallWordsOutside.sentence(in: callLines) : nil
     }
 
     private func callComputer() async -> CallComputer? {

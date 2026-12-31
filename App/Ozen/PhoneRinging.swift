@@ -7,7 +7,6 @@ final class PhoneRinging {
     struct Surroundings {
         var takesCalls: @MainActor () -> Bool
         var callerText: @MainActor (IncomingCall) -> String
-        var lockScreenCaptionsShow: @MainActor () -> Bool
         var newestWords: @MainActor () -> String?
         var callRings: @MainActor () -> Void = {}
         var isAnotherCallOn: @MainActor () -> Bool = { false }
@@ -45,9 +44,8 @@ final class PhoneRinging {
             sleep: sleep
         )
         outside = CallWordsOutside(.init(
-            isInFront: around.isInFront, isShownElsewhere: around.lockScreenCaptionsShow,
-            words: around.newestWords, post: around.post, withdraw: around.withdraw
-        ))
+            isInFront: around.isInFront, words: around.newestWords, post: around.post, withdraw: around.withdraw
+        ), sleep: sleep)
         self.staysAwake = staysAwake
         callRings = around.callRings
         computer = around.computer
@@ -109,10 +107,10 @@ final class PhoneRinging {
             // Perhaps a computer that isn't in use any more woke the phone.
             farewell?.tryNow()
         case .connecting:
-            break
+            if ringer.ringsOnThePhone { outside.callAnswered() }
         case .connected:
             staysAwake.end()
-            if ringer.ringsOnThePhone { outside.callConnected() }
+            if ringer.ringsOnThePhone { outside.callAnswered() }
         case .idle, .ended:
             staysAwake.end()
             voice?.end()
