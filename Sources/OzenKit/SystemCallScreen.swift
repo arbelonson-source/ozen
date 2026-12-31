@@ -104,16 +104,22 @@ public protocol CallPushes: AnyObject {
     func stop()
 }
 
-/// The number as iOS finds it in the contacts.
 public enum CallerNumber {
-    /// Nil for a caller who hides it: phone companies send words then, or
-    /// nothing, or only zeros.
+    /// The digits of a number somebody could call back. Nil for a caller who
+    /// hides it: phone companies send words then, or nothing, or only zeros,
+    /// some of them with a country code in front.
+    static func digits(_ from: String?) -> String? {
+        guard let digits = from?.filter({ $0.isASCII && $0.isNumber }), digits.count >= 3 else { return nil }
+        let significant = digits.drop { $0 == "0" }
+        let own = digits.count >= 11 && significant.hasPrefix("972") ? significant.dropFirst(3) : significant
+        return own.contains { $0 != "0" } ? digits : nil
+    }
+
+    /// The number as iOS finds it in the contacts.
     public static func forContacts(_ from: String?) -> String? {
-        guard let from else { return nil }
+        guard let from, let digits = digits(from) else { return nil }
         let text = from.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count <= 40, !text.contains(where: \.isLetter) else { return nil }
-        let digits = text.filter { $0.isASCII && $0.isNumber }
-        guard digits.count >= 2, digits.contains(where: { $0 != "0" }) else { return nil }
         if text.hasPrefix("+") { return "+" + digits }
         if digits.hasPrefix("00"), digits.count >= 11 { return "+" + digits.dropFirst(2) }
         // The second number is Israeli, and some of its providers write the

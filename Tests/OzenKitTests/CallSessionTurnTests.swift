@@ -152,6 +152,60 @@ struct CallSessionTurnTests {
         #expect(turn.isOzens && phone.session == .ozen && phone.engineRuns)
     }
 
+    /// The caller's captions still help, so the call goes on.
+    @Test func aCallWithoutItsMicrophoneAsksForItAgainAndAgain() async {
+        phone.record()
+        turn.callRings()
+        await turn.callAnswered().value
+        phone.activationWorks = false
+        turn.callConnected()
+        await waits.pass(CallSessionTurn.systemLimit)
+        for (tries, pause) in [1, 2, 4, 8, 10, 10, 10].enumerated() {
+            #expect(await eventually { phone.activations == tries + 1 && waits.asked == [.seconds(pause)] }, "\(tries)")
+            #expect(!turn.isSettling && turn.holder == .call, "its silence is a fault now, and has to be told")
+            await waits.pass(.seconds(pause))
+        }
+        #expect(await eventually { waits.asked == [.seconds(10)] })
+        phone.activationWorks = true
+        await waits.pass(.seconds(10))
+        #expect(await eventually { phone.engineRuns && waits.asked.isEmpty })
+        turn.callOver()
+        await settle()
+        #expect(turn.isOzens && phone.session == .ozen && phone.engineRuns)
+    }
+
+    @Test(arguments: [true, false]) func aCallWithoutItsMicrophoneStopsAskingOnceItHasItOrIsOver(systemGivesIt: Bool) async {
+        turn.callRings()
+        await turn.callAnswered().value
+        phone.microphoneIsWanted = true
+        phone.activationWorks = false
+        turn.callConnected()
+        await waits.pass(CallSessionTurn.systemLimit)
+        #expect(await eventually { waits.asked == [.seconds(1)] })
+        phone.microphoneIsWanted = systemGivesIt
+        if systemGivesIt {
+            phone.session = .system
+            turn.systemActivated()
+            #expect(phone.engineRuns)
+        } else {
+            turn.callOver()
+        }
+        await settle()
+        #expect(waits.asked.isEmpty && phone.activations == 1 && !turn.isSettling)
+    }
+
+    @Test func anInterruptionWhoseEndNobodyReportsDoesNotKeepTheMicrophone() async {
+        phone.record()
+        turn.callRings()
+        await turn.callAnswered().value
+        phone.session = .system
+        turn.systemActivated()
+        (phone.session, phone.engineRuns) = (.nobody, false)
+        #expect(turn.interruptionBegan())
+        await waits.pass(CallSessionTurn.interruptionLimit)
+        #expect(await eventually { phone.activations == 1 && phone.engineRuns })
+    }
+
     @Test func ozenTakesTheMicrophoneBackWhenTheSystemNeverSaysItLetGo() async {
         phone.record()
         turn.callRings()

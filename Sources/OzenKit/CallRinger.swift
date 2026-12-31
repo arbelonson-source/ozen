@@ -66,7 +66,8 @@ public final class CallRinger: SystemCallListener {
     @ObservationIgnored private var over: [String] = []
     /// The system turned this one away. It rings on for the caller.
     @ObservationIgnored private var refusedCall: String?
-    @ObservationIgnored private var isRegistered = false
+    public private(set) var isRegistered = false
+    private var pushToken: String?
     @ObservationIgnored private var ringTimer: Task<Void, Never>?
 
     /// `caller` says how a call reads on the phone's screen. A name typed by
@@ -113,14 +114,21 @@ public final class CallRinger: SystemCallListener {
             pushes.start()
         } else {
             pushes.stop()
+            pushToken = nil
             line.registerDevice(pushToken: nil, sandbox: false)
         }
     }
 
     private func tokenChanged(_ token: String?, sandbox: Bool) {
         guard isRegistered else { return }
+        pushToken = token
         line.registerDevice(pushToken: token, sandbox: sandbox)
     }
+
+    /// A call rings on this iPhone even with Ozen closed: calls are on,
+    /// Apple gave the phone an address, and the home computer has it, which
+    /// it gets right after it is ready. False while any of it isn't known.
+    public var canBeWoken: Bool { isRegistered && pushToken != nil && line.state == .ready }
 
     /// The iPhone's own screen has this call, or had its chance to: a Focus
     /// silences Ozen too. A call by link rings there only when a push
@@ -133,18 +141,17 @@ public final class CallRinger: SystemCallListener {
     // MARK: - Ringing
 
     private func pushArrived(_ push: CallPush, mustReport: Bool, handled: @escaping @MainActor () -> Void) {
-        if let current, !current.isAnswered, let id = push.call, id != current.call, takesCalls(), isStillToAnswer(id) {
-            // The computer has one call at a time: the one that rings here
-            // was given up, and the connection that would say so isn't up.
-            self.current?.rangOut = true
-            remember(current.call)
-            line.decline()
-            if self.current != nil { leave(because: .unanswered) }
-        }
+        let isAnother = takesCalls() && push.call.map { $0 != line.phase.call?.id && isStillToAnswer($0) } == true
+        // The computer has one call at a time, and only it knows which. This
+        // push may be late, for a caller who gave up long ago, so it never
+        // turns away the call there is. If that one is the one that is gone,
+        // the connection that would have said so is dead: asked now, the
+        // line notices, connects again and hears what rings. Not during a
+        // call: a slow answer would cost it.
+        if isAnother, case .ringing = line.phase { line.open() }
         if let current {
             // The same push again, or one that crossed with the line's own
-            // ring, or another caller during a call, whom the computer tells
-            // that the line is busy. Reported under the id of the call on
+            // ring, or another call's. Reported under the id of the call on
             // the screen it disturbs nobody: the system refuses it, or that
             // call ended this instant and the new one is ended too (Apple
             // Developer Forums, thread 764376).
@@ -155,10 +162,11 @@ public final class CallRinger: SystemCallListener {
             }
             return
         }
-        guard takesCalls(), let id = push.call, isStillToAnswer(id) else {
-            // Over already, answered in Ozen, turned off, or not understood.
-            // iOS still wants to see a call, so there is one, for no longer
-            // than it takes.
+        guard takesCalls(), let id = push.call, isStillToAnswer(id), !(isAnother && line.phase.isBusy) else {
+            // Over already, answered in Ozen, turned off, not understood, or
+            // the line has another call, one that doesn't ring here. iOS
+            // still wants to see a call, so there is one, for no longer than
+            // it takes.
             guard mustReport else { return handled() }
             let screenCall = newScreenCall()
             screen.ring(screenCall, from: SystemCaller(number: CallerNumber.forContacts(push.from))) { [screen] refusal in
@@ -174,11 +182,6 @@ public final class CallRinger: SystemCallListener {
         line.open(for: call)
         // Blocked: the computer has to hear that nobody will answer.
         if over.contains(id) { line.decline() }
-        // The line has another call, one that doesn't ring here.
-        if let current, current.call == id, line.phase.call?.id != id {
-            remember(id)
-            leave(because: .unanswered)
-        }
     }
 
     private func isStillToAnswer(_ id: String) -> Bool {

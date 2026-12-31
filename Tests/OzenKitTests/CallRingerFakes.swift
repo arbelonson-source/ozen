@@ -142,6 +142,8 @@ final class CallWaits: @unchecked Sendable {
         }
     }
 
+    var asked: [Duration] { lock.withLock { held.values.map(\.0).sorted() } }
+
     /// Ends every wait of up to `time`, once there is one.
     @MainActor func pass(_ time: Duration = .seconds(1_000)) async {
         _ = await eventually { self.lock.withLock { self.held.contains { $0.value.0 <= time } } }

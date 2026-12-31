@@ -48,10 +48,13 @@ struct CallPresentationTests {
         #expect(CallPresentation.number(from) == shown)
     }
 
-    @Test("no number, or something that isn't one, is an unknown number", arguments: ["", "anonymous", "12", "\u{202E}"])
+    @Test("no number, or something that isn't one, is an unknown number", arguments: [
+        "", "anonymous", "12", "\u{202E}", "000", "0000000000", "+0000000000", "00000000000000", "+972000000000",
+    ])
     func noNumber(from: String) {
         #expect(CallPresentation.number(from) == nil)
         #expect(CallPresentation.number(nil) == nil)
+        #expect(CallPresentation.who(IncomingCall(id: "1", source: .line, from: from)) == CallText.unknownNumber)
     }
 
     @Test("a name can't turn the text around it, add lines, or fill the card")
