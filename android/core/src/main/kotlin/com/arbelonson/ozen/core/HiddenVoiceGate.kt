@@ -109,6 +109,14 @@ internal class HiddenVoiceGate {
         return HiddenVoice.Window.HIDDEN in line && HiddenVoice.Window.SOMEONE_ELSE !in line
     }
 
+    /** One weak syllable within a turn is not a guest. */
+    fun heardGuest(id: UUID): Boolean = id !in samples && HiddenVoice.Window.SOMEONE_ELSE in windows[id].orEmpty()
+
+    /** The hidden people whose turn this is if it ends here. */
+    fun readers(id: UUID): List<SpeakerProfile> = samples[id]?.let(::readers).orEmpty()
+
+    fun stillHides(reader: SpeakerProfile): Boolean = saved.any { it.hidden && it.sameVoice(reader) }
+
     fun mayMatchReader(id: UUID): Boolean = samples[id]?.any { it.window == HiddenVoice.Window.HIDDEN } == true
 
     fun decision(id: UUID, ended: Boolean, waited: Double): HiddenVoice.Line {
@@ -120,15 +128,16 @@ internal class HiddenVoiceGate {
         // A marginal syllable can still be followed by a clear reader
         // match or a guest. Don't publish the partial and lose its evidence.
         if (!ended && waited >= HiddenVoice.LONGEST_WAIT && mayMatchReader(id)) return HiddenVoice.Line.UNSURE
-        if (ended && turn.size >= 3 && confirmsReader(turn)) return HiddenVoice.Line.HIDE
+        if (ended && readers(turn).isNotEmpty()) return HiddenVoice.Line.HIDE
         return answer
     }
 
     // A single weak syllable between clear matches can look like a
     // different speaker. Check it against the other windows of this turn.
     // A competing voice or a change at either edge always wins.
-    private fun confirmsReader(turn: List<Sample>): Boolean {
-        val profiles = bySize[turn.first().voice.size] ?: return false
+    private fun readers(turn: List<Sample>): List<SpeakerProfile> {
+        if (turn.size < 3) return emptyList()
+        val profiles = bySize[turn.first().voice.size] ?: return emptyList()
         fun sum(indices: Iterable<Int>): FloatArray {
             val result = FloatArray(turn.first().voice.size)
             for (i in indices) {
@@ -139,11 +148,11 @@ internal class HiddenVoiceGate {
             return result
         }
         val pooled = sum(turn.indices)
-        return profiles.any { reader ->
-            if (!reader.hidden || cosineSimilarity(reader.embedding, pooled) < hiddenFrom + HiddenVoice.LEAD) return@any false
+        return profiles.filter { reader ->
+            if (!reader.hidden || cosineSimilarity(reader.embedding, pooled) < hiddenFrom + HiddenVoice.LEAD) return@filter false
             val scores = turn.map { cosineSimilarity(reader.embedding, it.voice) }
             val strong = scores.indices.filter { scores[it] >= hiddenFrom }
-            if (strong.size < 2 || strong.size * 2 < turn.size) return@any false
+            if (strong.size < 2 || strong.size * 2 < turn.size) return@filter false
             val reference = sum(strong)
             var dips = 0
             scores.indices.all { i ->

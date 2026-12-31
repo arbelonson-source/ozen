@@ -621,9 +621,6 @@ public final class CaptionPipeline {
         var splitStart: Int?
         var wasVisible = false
         var matchedBeforeEdit = false
-        /// The turn was the reader's if it ended at the edit. Only a guest
-        /// taking over the same line can still change that.
-        var pooledBeforeEdit = false
         var cutOff = false
         var matchedPrefix: AudioSpan?
         var readback: (at: TimeInterval, shown: [TranscriptSegment], readerEvidence: Bool)?
@@ -3015,7 +3012,8 @@ public final class CaptionPipeline {
     }
 
     /// The voice windows that are the reader's: two or more in a row, or a
-    /// whole turn that would be hidden if it were a finished line.
+    /// whole turn that would be hidden if it were a finished line. One is
+    /// enough while the same talk is still waiting for its next check.
     private func readerMatches(using previous: HiddenVoiceGate) -> [AudioSpan] {
         var found = Set<Int>()
         var run: [Int] = [], turn: [Int] = []
@@ -3045,12 +3043,26 @@ public final class CaptionPipeline {
             if run.count >= HiddenVoice.windowsInARow { found.formUnion(run.suffix(HiddenVoice.windowsInARow)) }
         }
         finishTurn()
+        if let last = run.last, talkGoesOn(after: voiceSamples[last].speech.end) { found.insert(last) }
         return found.sorted().map { voiceSamples[$0].speech }
     }
 
+    /// Whether talk goes on from here, with no real pause, for long enough
+    /// to get a voice check.
+    private func talkGoesOn(after end: Int) -> Bool {
+        var through = sessionAudioStart + end, heard = 0
+        for block in loudBlocks(in: through..<max(through, recentAudio.totalAppended)) {
+            guard block.lowerBound - through < Self.partialWindowSilenceSamples else { break }
+            heard += block.count
+            through = block.upperBound
+        }
+        return heard >= Self.partialWindowSpeechSamples
+    }
+
     /// The end of a sentence can be too short for a voice check, or still
-    /// waiting for one. A pause ends it. As much talk as a full window gets
-    /// a check of its own, so a guest's longer reply is never taken for it.
+    /// waiting for one. Any quiet ends it: a quick answer can be next. As
+    /// much talk as a full window gets a check of its own, so a guest's
+    /// longer reply is never taken for it.
     private func rememberUncheckedTalk(after end: Int, before next: Int?) {
         let from = sessionAudioStart + end
         let window = Int(Self.embeddingWindowSeconds * Self.sampleRate)
@@ -3059,7 +3071,7 @@ public final class CaptionPipeline {
         guard from >= replayFloor, from < limit else { return }
         var through = from
         for block in loudBlocks(in: from..<limit) {
-            guard block.lowerBound - through < Self.partialWindowSilenceSamples else { break }
+            guard block.lowerBound == through else { break }
             through = block.upperBound
         }
         if from < through, through - from < window { unclearReaderAudio.insert(integersIn: from..<through) }
@@ -3103,6 +3115,10 @@ public final class CaptionPipeline {
     /// its final. Keep that decision for this ID only, through the final.
     private func preserveReaderMatches(from previous: HiddenVoiceGate) {
         var previous = previous
+        // The words can be behind the voice checks, so look at everything the
+        // reader had said by then and not only at the line's own windows.
+        let remaining = readerMatches(using: voiceGate)
+        let erased = readerMatches(using: previous).filter { !remaining.contains($0) }
         for index in voiceChecks.indices where !voiceChecks[index].matchedBeforeEdit {
             let check = voiceChecks[index]
             let span = AudioSpan(start: check.start, end: check.end ?? liveSamples)
@@ -3121,7 +3137,10 @@ public final class CaptionPipeline {
                 voiceChecks[index].matchedBeforeEdit = true
             } else if previous.decision(for: check.id, ended: true, waited: 0) == .hide &&
                         voiceGate.decision(for: check.id, ended: true, waited: 0) != .hide {
-                voiceChecks[index].pooledBeforeEdit = true
+                voiceChecks[index].matchedBeforeEdit = true
+            } else if !previous.heardGuest(check.id),
+                      erased.reduce(0, { $0 + span.shared($1) }) >= Self.partialWindowSpeechSamples {
+                voiceChecks[index].matchedBeforeEdit = true
             }
             previous.forget(check.id)
             voiceGate.forget(check.id)
@@ -3264,10 +3283,9 @@ public final class CaptionPipeline {
             }
             // A guest can overlap the preview. Only new final bounds
             // can assign that voice to this line.
-            var answer: HiddenVoice.Line = check.matchedBeforeEdit || check.matchedPrefix == span ? .hide : !protected ? .show : voiceGate.decision(
+            let answer: HiddenVoice.Line = check.matchedBeforeEdit || check.matchedPrefix == span ? .hide : !protected ? .show : voiceGate.decision(
                 for: check.id, ended: ending || line.isCommitted || waited < 0, waited: waited
             )
-            if check.pooledBeforeEdit && !(protected && answer == .show) { answer = .hide }
             if answer == .hide {
                 rememberReaderAudio(check.matchedBeforeEdit ? (check.matchedPrefix ?? span) : span)
             }
@@ -3478,7 +3496,15 @@ public final class CaptionPipeline {
         // From here on the timing decides, not the order of the lines.
         earlierReader = nil
         guard !excludedReaderAudio.isEmpty else { return false }
-        let kept = excludedReaderAudio.union(unclearReaderAudio)
+        // A line of its own after the reader's is a guest's, unless a backup
+        // never got the reader's part and could only hear the end of it.
+        var kept = excludedReaderAudio
+        if !replayWindow.isEmpty {
+            let muted = activeReplayReader?.silenced ?? IndexSet()
+            for tail in unclearReaderAudio.rangeView where tail.contains(replayOrigin) || muted.contains(tail.lowerBound - 1) {
+                kept.insert(integersIn: tail)
+            }
+        }
         let live = sessionAudioStart - replayedSamples
         let start = token.speechStartSample ?? 0
         let latest = recentAudio.totalAppended - live

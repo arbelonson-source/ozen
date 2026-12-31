@@ -88,9 +88,9 @@ class HiddenVoiceUncaptionedTest {
     }
 
     @Test fun aBackupStillCaptionsAGuestsQuickAnswerToTheReader() {
-        for (edit in Edit.entries) room(timed = true, home = true) {
+        for (edit in Edit.entries) for (pause in listOf(1, 4)) room(timed = true, home = true) {
             repeat(2) { talk(0.5f, 24_000) }
-            quiet(4)
+            quiet(pause)
             talk(-0.5f, 4_800)
             make(edit)
             loseHome()
@@ -98,6 +98,57 @@ class HiddenVoiceUncaptionedTest {
             writeAllHeard(reply)
             finish(reply)
         }
+    }
+
+    @Test fun aGuestsOwnCaptionRightAfterTheReaderStillAppears() {
+        val failures = Failures()
+        for (edit in Edit.entries) for (pause in 0..2) for ((windows, length) in listOf(2 to 4_800, 2 to 8_000, 1 to 8_000)) {
+            for (noisy in listOf(false, true)) failures.check("$edit, pause $pause, windows $windows, answer $length, noisy $noisy") {
+                room(timed = true) {
+                    repeat(windows) { talk(0.5f, 24_000) }
+                    quiet(pause, noisy)
+                    val answer = talk(-0.5f, length)
+                    make(edit)
+                    quiet(8, noisy)
+                    write(words, 0..<(windows * 24_000))
+                    write(reply, answer)
+                    finish(reply)
+                }
+            }
+        }
+        failures.report()
+    }
+
+    @Test fun aShortTimedSentenceStaysPrivateWhileItsLastVoiceCheckIsWaiting() = shortSentence(timed = true, preview = false)
+
+    @Test fun aShortUntimedSentenceStaysPrivateWhileItsLastVoiceCheckIsWaiting() = shortSentence(timed = false, preview = false)
+
+    @Test fun aShortTimedPreviewStaysPrivateWhileItsLastVoiceCheckIsWaiting() = shortSentence(timed = true, preview = true)
+
+    @Test fun aShortUntimedPreviewStaysPrivateWhileItsLastVoiceCheckIsWaiting() = shortSentence(timed = false, preview = true)
+
+    private fun shortSentence(timed: Boolean, preview: Boolean) {
+        val failures = Failures()
+        for (edit in Edit.entries) for (guest in listOf(false, true)) failures.check("$edit, guest $guest") {
+            room(timed) {
+                val level = if (guest) -0.5f else 0.5f
+                val id = UUID.randomUUID()
+                talk(level, 24_000)
+                if (preview) write("Dana is", 0..23_999, id, final = false)
+                talk(level, 8_000)
+                make(edit)
+                if (!guest) expect()
+                quiet(8)
+                write(words, 0..31_999, id)
+                waitOut()
+                val earlier = if (guest) arrayOf(words) else emptyArray()
+                expect(*earlier)
+                answer(reply)
+                waitOut()
+                finish(*earlier, reply, draft = "Dana is".takeIf { guest })
+            }
+        }
+        failures.report()
     }
 
     @Test fun clearingCaptionsKeepsATimedMatch() = matchBefore(Break.CLEAR, timed = true)
@@ -189,6 +240,66 @@ class HiddenVoiceUncaptionedTest {
         failures.report()
     }
 
+    private enum class Extra { NONE, BEFORE_EDIT, AFTER_EDIT }
+
+    @Test fun aWeakWindowStaysWithItsReaderWhenAnotherPersonIsStillHidden() {
+        val failures = Failures()
+        for (edit in Edit.entries) for (extra in Extra.entries) for (guest in listOf(false, true)) {
+            failures.check("$edit, extra $extra, guest $guest") {
+                val scores = listOf(0.676f, 0.345f, if (guest) 0.25f else 0.627f)
+                room(timed = true, another = true, scores = scores) {
+                    scores.forEach { talk(it, 24_000) }
+                    val id = UUID.randomUUID()
+                    write("Dana is", 0..71_999, id, final = false)
+                    if (extra == Extra.BEFORE_EDIT) talk(scores[2], 24_000)
+                    make(edit)
+                    if (extra == Extra.AFTER_EDIT) talk(scores[2], 24_000)
+                    quiet(8)
+                    if (!guest) expect()
+                    write(words, 0..(if (extra == Extra.NONE) 71_999 else 95_999), id)
+                    waitOut()
+                    val earlier = if (guest) arrayOf(words) else emptyArray()
+                    expect(*earlier)
+                    answer(reply)
+                    waitOut()
+                    finish(*earlier, reply, draft = "Dana is".takeIf { guest })
+                }
+            }
+        }
+        failures.report()
+    }
+
+    @Test fun aCaptionThatIsBehindTheReaderStaysPrivateToo() = captionBehindReader(weak = false)
+
+    @Test fun aCaptionThatIsBehindAWeakMatchStaysPrivateToo() = captionBehindReader(weak = true)
+
+    private fun captionBehindReader(weak: Boolean) {
+        val failures = Failures()
+        for (edit in Edit.entries) for (another in listOf(false, true)) for (guest in listOf(false, true)) {
+            failures.check("$edit, another $another, guest $guest") {
+                val scores = if (weak) listOf(0.676f, 0.345f, if (guest) 0.25f else 0.627f) else List(2) { if (guest) -0.5f else 0.5f }
+                room(timed = true, another = another, scores = scores.takeIf { weak }) {
+                    scores.dropLast(1).forEach { talk(it, 24_000) }
+                    val id = UUID.randomUUID()
+                    val whole = scores.size * 24_000
+                    write("Dana is", 0..<(whole - 24_000), id, final = false)
+                    talk(scores.last(), 24_000)
+                    make(edit)
+                    quiet(8)
+                    if (!guest) expect()
+                    write(words, 0..<whole, id)
+                    waitOut()
+                    val earlier = if (guest) arrayOf(words) else emptyArray()
+                    expect(*earlier)
+                    answer(reply)
+                    waitOut()
+                    finish(*earlier, reply, draft = "Dana is".takeIf { guest })
+                }
+            }
+        }
+        failures.report()
+    }
+
     @Test fun nothingIsHeldBackWhenNobodyWasEverHidden() {
         for (timed in listOf(false, true)) for (edit in Edit.entries) for (boundary in listOf(null) + Break.entries) {
             room(timed, hidden = false) {
@@ -220,9 +331,10 @@ class HiddenVoiceUncaptionedTest {
     }
 
     private fun room(
-        timed: Boolean, home: Boolean = false, hidden: Boolean = true, scores: List<Float>? = null, run: suspend Room.() -> Unit,
+        timed: Boolean, home: Boolean = false, hidden: Boolean = true, another: Boolean = false, scores: List<Float>? = null,
+        run: suspend Room.() -> Unit,
     ) = runTest {
-        val room = Room(this, timed, home, hidden, scores)
+        val room = Room(this, timed, home, hidden, another, scores)
         try {
             room.pipeline.start(room.settings)
             room.run()
@@ -231,7 +343,9 @@ class HiddenVoiceUncaptionedTest {
         }
     }
 
-    private class Room(private val scope: TestScope, private val timed: Boolean, onHome: Boolean, hidden: Boolean, scores: List<Float>?) {
+    private class Room(
+        private val scope: TestScope, private val timed: Boolean, onHome: Boolean, hidden: Boolean, another: Boolean, scores: List<Float>?,
+    ) {
         private val audio = FakeAudioCapturer()
         private val home = FakeEngine(kind = TranscriptionEngineKind.HomeServer)
         private val phone = FakeEngine(kind = TranscriptionEngineKind.WhisperKit).apply { reportsSpeechPositions = timed }
@@ -239,12 +353,15 @@ class HiddenVoiceUncaptionedTest {
         private val reader = SpeakerProfile(
             name = "Reader", embedding = FloatArray(if (scores == null) 3 else 512).apply { this[0] = 1f }, hidden = hidden,
         )
+        private val others = if (another) {
+            listOf(SpeakerProfile(name = "Pat", embedding = reader.embedding.reversedArray(), hidden = true))
+        } else emptyList()
         val settings = AppSettings.default.apply {
             if (onHome) {
                 engine = TranscriptionEngineKind.HomeServer
                 homeServerAddress = "10.0.0.5"
             }
-            speakerProfiles = listOf(reader)
+            speakerProfiles = listOf(reader) + others
             keywordAlerts = listOf(KeywordAlert(phrase = "Dana"))
         }
         val pipeline = scope.captionPipeline(
@@ -289,7 +406,7 @@ class HiddenVoiceUncaptionedTest {
 
         fun make(edit: Edit) {
             if (edit == Edit.DELETE) pipeline.forgetSpeakerName(reader.name)
-            pipeline.setSpeakerProfiles(if (edit == Edit.DELETE) emptyList() else listOf(reader.copy(hidden = false)))
+            pipeline.setSpeakerProfiles(if (edit == Edit.DELETE) others else listOf(reader.copy(hidden = false)) + others)
         }
 
         fun interrupt(boundary: Break) {

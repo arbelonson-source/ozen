@@ -3054,9 +3054,11 @@ class CaptionPipeline(
         val previousReaders = visibility.hiddenProfileIDs
         val said = saidSoFar()
         if (profiles.any { it.hidden } || hiddenUntil.isNotEmpty()) {
-            visibility.setSpeakerProfiles(profiles, embedder.embeddingLength, embedder.recommendedSimilarityThreshold, hiddenUntil)
+            visibility.setSpeakerProfiles(
+                profiles, embedder.embeddingLength, embedder.recommendedSimilarityThreshold, hiddenUntil, ::talkGoesOn,
+            )
         } else {
-            visibility.setSpeakerProfiles(profiles)
+            visibility.setSpeakerProfiles(profiles, goesOn = ::talkGoesOn)
         }
         // An outstanding home result can still belong to a reader after the switch is off.
         if (visibility.enabled) (currentEngine as? HomeServerEngine)?.includeSpeechBounds = true
@@ -3075,8 +3077,11 @@ class CaptionPipeline(
 
     private fun saidSoFar(): CaptionPipelineVisibility.SaidSoFar {
         val changing = stabilizer.stillChangingIDs
-        return visibility.saidSoFar(changing, stabilizer.segments.lastOrNull { it.id in changing }?.id)
+        return visibility.saidSoFar(changing, stabilizer.segments.lastOrNull { it.id in changing }?.id, ::talkGoesOn)
     }
+
+    private fun talkGoesOn(after: Long): Boolean =
+        visibility.hiddenReplay.goesOn(after, recentAudio, embeddingVoiceDetector.threshold)
 
     private fun protectReader(said: CaptionPipelineVisibility.SaidSoFar) = visibility.hiddenReplay.protect(
         said.matches, recentAudio, embeddingVoiceDetector.absoluteThreshold, embeddingVoiceDetector.threshold, said.nextCheck,

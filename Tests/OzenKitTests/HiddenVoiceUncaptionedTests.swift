@@ -75,17 +75,64 @@ struct HiddenVoiceUncaptionedTests {
 
     @Test("A backup still captions a guest's quick answer to the reader", arguments: Edit.allCases)
     func quickAnswerInReplay(edit: Edit) async throws {
-        let room = Room("\(edit)", timed: true, home: true)
-        defer { room.pipeline.stop() }
-        await room.start()
-        _ = try await room.talk(0.5, 48_000)
-        try await room.quiet(4)
-        _ = try await room.talk(-0.5, 4_800)
-        room.make(edit)
-        try await room.loseHome()
-        try await room.quiet(8)
-        try await room.writeAllHeard(Self.reply)
-        room.finish([Self.reply])
+        for pause in [1, 4] {
+            let room = Room("\(edit), pause \(pause)", timed: true, home: true)
+            defer { room.pipeline.stop() }
+            await room.start()
+            _ = try await room.talk(0.5, 48_000)
+            try await room.quiet(pause)
+            _ = try await room.talk(-0.5, 4_800)
+            room.make(edit)
+            try await room.loseHome()
+            try await room.quiet(8)
+            try await room.writeAllHeard(Self.reply)
+            room.finish([Self.reply])
+        }
+    }
+
+    @Test("A guest's own caption right after the reader still appears", arguments: Edit.allCases, [0, 1, 2])
+    func quickAnswer(edit: Edit, pause: Int) async throws {
+        for (windows, length) in [(2, 4_800), (2, 8_000), (1, 8_000)] {
+            for noisy in [false, true] {
+                let room = Room("\(edit), pause \(pause), windows \(windows), answer \(length), noisy \(noisy)", timed: true)
+                defer { room.pipeline.stop() }
+                await room.start()
+                let read = try await room.talk(0.5, 24_000, times: windows)
+                try await room.quiet(pause, noisy: noisy)
+                let answer = try await room.talk(-0.5, length)
+                room.make(edit)
+                try await room.quiet(8, noisy: noisy)
+                try await room.write(Self.words, read)
+                try await room.write(Self.reply, answer)
+                room.finish([Self.reply])
+            }
+        }
+    }
+
+    @Test("A short sentence stays private while its last voice check is waiting", arguments: [true, false], [true, false])
+    func shortSentence(timed: Bool, preview: Bool) async throws {
+        for edit in Edit.allCases {
+            for guest in [false, true] {
+                let room = Room("\(edit), timed \(timed), preview \(preview), guest \(guest)", timed: timed)
+                defer { room.pipeline.stop() }
+                await room.start()
+                let level: Float = guest ? -0.5 : 0.5
+                let id = UUID()
+                _ = try await room.talk(level, 24_000)
+                if preview { try await room.write("Dana is", 0..<24_000, id: id, final: false) }
+                _ = try await room.talk(level, 8_000)
+                room.make(edit)
+                if !guest { room.expect([]) }
+                try await room.quiet(8)
+                try await room.write(Self.words, 0..<32_000, id: id)
+                room.wait()
+                let earlier = guest ? [Self.words] : []
+                room.expect(earlier)
+                try await room.answer(Self.reply)
+                room.wait()
+                room.finish(earlier + [Self.reply], drafts: guest ? ["Dana is"] : [])
+            }
+        }
     }
 
     @Test("Clearing captions or a call keeps the reader's match", arguments: Break.allCases, [true, false])
@@ -159,6 +206,60 @@ struct HiddenVoiceUncaptionedTests {
         }
     }
 
+    enum Extra: CaseIterable, Sendable { case none, beforeEdit, afterEdit }
+
+    @Test("A weak window stays with its reader when another person is still hidden", arguments: Edit.allCases, Extra.allCases)
+    func oneOfTwoReaders(edit: Edit, extra: Extra) async throws {
+        for guest in [false, true] {
+            let scores: [Float] = [0.676, 0.345, guest ? 0.25 : 0.627]
+            let room = Room("\(edit), extra \(extra), guest \(guest)", timed: true, another: true, scores: scores)
+            defer { room.pipeline.stop() }
+            await room.start()
+            for score in scores { _ = try await room.talk(score, 24_000) }
+            let id = UUID()
+            try await room.write("Dana is", 0..<72_000, id: id, final: false)
+            if extra == .beforeEdit { _ = try await room.talk(scores[2], 24_000) }
+            room.make(edit)
+            if extra == .afterEdit { _ = try await room.talk(scores[2], 24_000) }
+            try await room.quiet(8)
+            if !guest { room.expect([]) }
+            try await room.write(Self.words, 0..<(extra == .none ? 72_000 : 96_000), id: id)
+            room.wait()
+            let earlier = guest ? [Self.words] : []
+            room.expect(earlier)
+            try await room.answer(Self.reply)
+            room.wait()
+            room.finish(earlier + [Self.reply], drafts: guest ? ["Dana is"] : [])
+        }
+    }
+
+    @Test("A caption that is behind the reader stays private too", arguments: Edit.allCases, [true, false])
+    func captionBehindReader(edit: Edit, weak: Bool) async throws {
+        for another in [false, true] {
+            for guest in [false, true] {
+                let scores: [Float] = weak ? [0.676, 0.345, guest ? 0.25 : 0.627] : Array(repeating: guest ? -0.5 : 0.5, count: 2)
+                let room = Room("\(edit), weak \(weak), another \(another), guest \(guest)",
+                                timed: true, another: another, scores: weak ? scores : nil)
+                defer { room.pipeline.stop() }
+                await room.start()
+                for score in scores.dropLast() { _ = try await room.talk(score, 24_000) }
+                let id = UUID(), whole = scores.count * 24_000
+                try await room.write("Dana is", 0..<(whole - 24_000), id: id, final: false)
+                _ = try await room.talk(scores.last!, 24_000)
+                room.make(edit)
+                try await room.quiet(8)
+                if !guest { room.expect([]) }
+                try await room.write(Self.words, 0..<whole, id: id)
+                room.wait()
+                let earlier = guest ? [Self.words] : []
+                room.expect(earlier)
+                try await room.answer(Self.reply)
+                room.wait()
+                room.finish(earlier + [Self.reply], drafts: guest ? ["Dana is"] : [])
+            }
+        }
+    }
+
     @Test("Nothing is held back when nobody was ever hidden", arguments: [true, false], Edit.allCases)
     func neverHidden(timed: Bool, edit: Edit) async throws {
         for boundary in [nil] + Break.allCases.map(Optional.some) {
@@ -194,7 +295,7 @@ private final class Room {
     private var states: [[String]] = []
     private var alerts: [UUID] = []
 
-    init(_ scenario: String, timed: Bool, home onHome: Bool = false, hidden: Bool = true, scores: [Float]? = nil) {
+    init(_ scenario: String, timed: Bool, home onHome: Bool = false, hidden: Bool = true, another: Bool = false, scores: [Float]? = nil) {
         self.scenario = Comment(rawValue: scenario)
         self.timed = timed
         engine = onHome ? home : phone
@@ -207,6 +308,7 @@ private final class Room {
         if onHome { settings.engine = .homeServer }
         let voice: [Float] = [1] + [Float](repeating: 0, count: scores == nil ? 2 : 511)
         settings.speakerProfiles = [SpeakerProfile(name: "Reader", embedding: voice, hidden: hidden)]
+        if another { settings.speakerProfiles.append(SpeakerProfile(name: "Pat", embedding: voice.reversed(), hidden: true)) }
         settings.keywordAlerts = [KeywordAlert(phrase: "Dana")]
     }
 
@@ -243,7 +345,7 @@ private final class Room {
 
     func make(_ edit: HiddenVoiceUncaptionedTests.Edit) {
         if edit == .delete {
-            settings.speakerProfiles.removeAll()
+            settings.speakerProfiles.removeFirst()
             pipeline.forgetSpeakerName("Reader")
         } else {
             settings.speakerProfiles[0].hidden = false

@@ -123,6 +123,12 @@ struct HiddenVoiceGate: Sendable {
         evidence[id]?.windows.contains(.hidden) == true
     }
 
+    /// One weak syllable within a turn is not a guest.
+    func heardGuest(_ id: UUID) -> Bool {
+        guard let turn = evidence[id] else { return false }
+        return turn.samples == nil && turn.windows.contains(.someoneElse)
+    }
+
     func mayMatchReader(_ id: UUID) -> Bool {
         evidence[id]?.samples?.contains { $0.window == .hidden } == true
     }

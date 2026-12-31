@@ -25,7 +25,7 @@ internal class HiddenVoiceSpans {
         }
     }
 
-    fun readerMatches(gate: HiddenVoiceGate, origin: Long): List<AudioSpan> {
+    fun readerMatches(gate: HiddenVoiceGate, origin: Long, goesOn: (Long) -> Boolean): List<AudioSpan> {
         val found = sortedSetOf<AudioSpan>(compareBy({ it.start }, { it.end }))
         val turn = mutableListOf<AudioSpan>()
         fun finishTurn() {
@@ -52,6 +52,7 @@ internal class HiddenVoiceSpans {
             before = speech
         }
         finishTurn()
+        before?.let { if (goesOn(it.end)) found.add(it) }
         return found.toList()
     }
 

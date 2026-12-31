@@ -60,18 +60,19 @@ internal class CaptionPipelineVisibility {
      * matches are the voice windows that are the reader's: two or more in a
      * row, or a whole turn that would be hidden if it were a finished line.
      * As on a line, it doesn't matter what the pause between two matches
-     * holds: a guest's short answer can be there.
+     * holds: a guest's short answer can be there. One window is enough while
+     * the same talk is still waiting for its next check.
      */
     class SaidSoFar(
         val changing: Set<UUID>, val openLine: UUID?, val unclaimedFrom: Long, val readerSpokeLast: Boolean,
         val matches: List<AudioSpan>, val nextCheck: (Long) -> Long?,
     )
 
-    fun saidSoFar(changing: Set<UUID>, openLine: UUID?): SaidSoFar {
+    fun saidSoFar(changing: Set<UUID>, openLine: UUID?, goesOn: (Long) -> Boolean): SaidSoFar {
         val checks = replay.starts()
         return SaidSoFar(
             changing, openLine, unclaimedFrom(openLine), readerSpokeLast(),
-            if (enabled) replay.readerMatches(gate, origin) else emptyList(),
+            if (enabled) replay.readerMatches(gate, origin, goesOn) else emptyList(),
         ) { after -> checks.filter { it >= after }.minOrNull() }
     }
 
@@ -82,7 +83,7 @@ internal class CaptionPipelineVisibility {
 
     fun setSpeakerProfiles(
         profiles: List<SpeakerProfile>, size: Int? = null, threshold: Float = HiddenVoice.HIDDEN_FROM,
-        hiddenUntil: Map<UUID, Long> = emptyMap(),
+        hiddenUntil: Map<UUID, Long> = emptyMap(), goesOn: (Long) -> Boolean = { false },
     ) {
         // A rename can replace the classifier's samples before a pending
         // final arrives. Never let it erase a match already made.
@@ -98,13 +99,28 @@ internal class CaptionPipelineVisibility {
         // A mixed turn can already match the reader if it ends here. Keep
         // that verdict across edits without combining old and new windows.
         fun pooled(id: UUID) = gate.decision(id, true, 0.0) == HiddenVoice.Line.HIDE
-        val turns = held.keys.filter { it !in before && pooled(it) }
+        val turns = held.keys.filter { it !in before && pooled(it) }.associateWith(gate::readers)
+        val guests = held.keys.filterTo(mutableSetOf(), gate::heardGuest)
+        val matches = if (enabled && held.isNotEmpty()) replay.readerMatches(gate, origin, goesOn) else emptyList()
         gate.setSpeakerProfiles(profiles, size, threshold, hiddenUntil)
         for (id in before) {
             if (!matched(id)) held[id]?.matchedBeforeEdit = true
         }
-        for (id in turns) {
-            if (!pooled(id)) held.getValue(id).pooledBeforeEdit = true
+        for ((id, readers) in turns) {
+            if (pooled(id)) continue
+            held.getValue(id).pooledBeforeEdit = true
+            // Without their voice print the reader sounds like a guest.
+            if (readers.none(gate::stillHides)) held.getValue(id).matchedBeforeEdit = true
+        }
+        // The words can be behind the voice checks, so look at everything the
+        // reader had said by then and not only at the line's own windows.
+        if (matches.isNotEmpty()) {
+            val erased = matches - replay.readerMatches(gate, origin, goesOn).toSet()
+            for ((id, item) in held) {
+                val span = item.span ?: AudioSpan(item.from, maxOf(item.until, through))
+                val own = AudioSpan(origin + span.start, origin + span.end)
+                if (id !in guests && erased.sumOf(own::shared) >= HiddenVoiceReplay.LEAST_SPEECH) item.matchedBeforeEdit = true
+            }
         }
         if (!enabled) {
             voices.clear()
