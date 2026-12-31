@@ -949,7 +949,7 @@ class CaptionSession(
         started.speakerProfiles.forEach(pipeline::enroll)
         pipeline.setSpeakerProfiles(started.speakerProfiles)
         note("APP STARTED: ${appVersion()} Android ${Build.VERSION.RELEASE} engine ${started.engine.rawValue} model ${started.modelDescription(started.engine) ?: "-"} ${deviceState()}")
-        scope.launch { combine(settings.current, settings.saveFailed, settings.settingsUnreadable, settings.savesThatWorked) { _, _, _, _ -> }.collect { refreshSavingTrouble() } }
+        scope.launch { combine(settings.current, settings.saveFailed, settings.settingsUnreadable, settings.savesThatWorked, settings.settingsWereReset) { _, _, _, _, _ -> }.collect { refreshSavingTrouble() } }
         scope.launch { settings.takenUp.collect(::settingsTakenUp) }
         scope.launch {
             settings.current.map { it.flashCameraLight }.distinctUntilChanged().collect { on ->
@@ -1770,7 +1770,7 @@ class CaptionSession(
         return DiagnosticsFacts(
             phase = pipeline.phase,
             activeEngine = pipeline.activeEngineKind,
-            settings = settings.current.value.copy(),
+            settings = settings.current.value.copy().apply { helperPhone = "" },
             showing = Localization.language,
             homeServerCodeSaved = homeServerCode.read() != null,
             selectedInput = pipeline.availableInputs.firstOrNull { it.uid == pipeline.selectedInputUID },
@@ -1835,7 +1835,7 @@ class CaptionSession(
         checkBuiltInRecognition()
         val now = System.currentTimeMillis() / 1_000.0
         val lines = ProblemSnapshot.lines(
-            settings = settings.current.value,
+            settings = settings.current.value.copy().apply { helperPhone = "" },
             activeEngine = pipeline.activeEngineKind,
             input = pipeline.availableInputs.firstOrNull { it.uid == pipeline.selectedInputUID },
             stats = pipeline.stats,
@@ -1919,8 +1919,9 @@ class CaptionSession(
             historyFailed = settings.current.value.saveHistory && conversations.lastSaveFailure != null,
             settingsUnreadable = settings.settingsUnreadable.value,
             settingsSavesThatWorked = settings.savesThatWorked.value,
+            settingsWereReset = settings.settingsWereReset.value,
         )
-        CaptionState.savingTrouble(savingTrouble.shouldShow, savingTrouble.settingsUnreadable, savingTrouble.onlyUnreadable)
+        CaptionState.savingTrouble(savingTrouble.shouldShow, savingTrouble.settingsUnreadable, savingTrouble.onlyUnreadable, savingTrouble.showsReset)
     }
 
     /** What was said since the last autosave is written first, so a conversation opened from the captions has every line. */
@@ -2080,6 +2081,10 @@ class CaptionSession(
         if (destination.isEmpty() || destination == name || profiles.none { it.name == name }) return
         renamePerson(name, destination)
     }
+
+    override suspend fun hasDamagedSettingsCopy(): Boolean = withContext(Dispatchers.IO) { settings.hasDamagedCopy() }
+
+    override suspend fun deleteDamagedSettingsCopy(): Boolean = withContext(Dispatchers.IO) { settings.deleteDamagedCopy() }
 
     override fun removeSpeaker(name: String) {
         if (settings.current.value.speakerProfiles.none { it.name == name }) return

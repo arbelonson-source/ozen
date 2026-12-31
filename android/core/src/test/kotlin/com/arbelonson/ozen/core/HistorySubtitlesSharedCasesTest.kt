@@ -15,6 +15,25 @@ import kotlin.test.assertTrue
 
 class HistorySubtitlesSharedCasesTest {
     @Test
+    fun recordingCueEnds() {
+        val lines = listOf(
+            TranscribedLine(0.0, 0.0, "No end"),
+            TranscribedLine(12.25, 24.75, "A long sentence before a pause"),
+            TranscribedLine(30.0, 45.0, "Overlapping speech"),
+            TranscribedLine(41.0, 42.25, "Short reply"),
+            TranscribedLine(50.0, 61.5, "A long final sentence"),
+        )
+        val saved = FileTranscriptRecord.make(null, lines, finishedAt = 1_075.0, recordingSeconds = 75.0, modelVariant = null)
+        val record = TranscriptSessionRecord.fromJson(saved.toJson())
+        assertEquals(lines, FileTranscriptRecord.lines(record))
+        val expected = lines.toMutableList()
+        expected[0] = expected[0].copy(endSeconds = 7.0)
+        expected[2] = expected[2].copy(endSeconds = 41.0)
+        assertEquals(expected, HistorySubtitles.lines(record))
+        assertEquals(TranscriptFormats.srt(expected, "en"), HistorySubtitles.srt(record, "en"))
+    }
+
+    @Test
     fun `every case in the shared table gives the same subtitles on this platform`() {
         val text = File(System.getProperty("ozen.fixtures"), "logic/history-subtitles.json").readText(Charsets.UTF_8)
         val cases = Json.parseToJsonElement(text).jsonObject.getValue("cases").jsonArray

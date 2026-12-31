@@ -14,10 +14,12 @@ struct SettingsView: View {
     @Bindable var viewModel: LiveCaptionViewModel
     var focus: Focus?
     @State private var initialFocusHandled = false
+    @State private var hasDamagedCopy = false
+    @State private var confirmingDamagedCopyDelete = false
+    @State private var deletingDamagedCopy = false
+    @State private var damagedCopyDeleteFailed = false
     @State private var showingEnrollment = false
     @State private var showingRecordingImporter = false
-    @State private var importingRecordings = false
-    @State private var recordingImport: RecordingImport.Result?
     /// The clear question on screen, as it was asked: it says where the
     /// lines go, as the caption screen's does and Android's Settings does,
     /// and Delete keeps to it (see `ClearQuestion`). It used to say nothing
@@ -61,6 +63,7 @@ struct SettingsView: View {
     @State private var isCheckingHomeServer = false
     @State private var confirmingHomeServerCodeDelete = false
     @State private var confirmingCloudKeyDelete = false
+    @State private var credentialDeletionError: String?
     @State private var askingCloudConsent = false
     /// The better model, tapped while captions listen: switching would stop
     /// them for its download, so it waits for a yes, as in the model list.
@@ -160,6 +163,15 @@ struct SettingsView: View {
             .headerProminence(.increased)
             .accessibilityIdentifier("settingsScreen")
             .asksBeforeSwitchingModel($pendingBetterModel, viewModel: viewModel)
+            .alert(
+                tr("המחיקה נכשלה", "Deletion failed"),
+                isPresented: Binding(get: { credentialDeletionError != nil }, set: { if !$0 { credentialDeletionError = nil } }),
+                presenting: credentialDeletionError
+            ) { _ in
+                Button(tr("אישור", "OK"), role: .cancel) {}
+            } message: { message in
+                Text(message)
+            }
             .alert(SavingTroubleNotice.title, isPresented: $entriesNotKeptAlert) {
                 Button(tr("נסו שוב", "Try again")) {
                     if keyAlsoNotKept {
@@ -210,6 +222,13 @@ struct SettingsView: View {
             settingsForm
             .onAppear { isOnScreen = true }
             .onDisappear { isOnScreen = false }
+            // The form can check even while the speaker rows are off screen.
+            .task(id: viewModel.settingsWereReset) {
+                let exists = await viewModel.hasDamagedSettingsCopy()
+                guard !Task.isCancelled else { return }
+                hasDamagedCopy = exists
+                damagedCopyDeleteFailed = false
+            }
             .navigationTitle(tr("הגדרות", "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -224,17 +243,12 @@ struct SettingsView: View {
                     .pageSized()
             }
             .fileImporter(isPresented: $showingRecordingImporter, allowedContentTypes: [.audio], allowsMultipleSelection: true) { picked in
-                guard case .success(let urls) = picked, !urls.isEmpty else { return }
-                importingRecordings = true
-                Task {
-                    recordingImport = await viewModel.enroll(recordings: urls)
-                    importingRecordings = false
-                }
+                if case .success(let urls) = picked { viewModel.startRecordingImport(urls) }
             }
             .alert(
                 tr("הקלטות", "Recordings"),
-                isPresented: Binding(get: { recordingImport != nil }, set: { if !$0 { recordingImport = nil } }),
-                presenting: recordingImport
+                isPresented: Binding(get: { viewModel.recordingImport != nil }, set: { if !$0 { viewModel.recordingImport = nil } }),
+                presenting: viewModel.recordingImport
             ) { _ in
                 Button(tr("אישור", "OK"), role: .cancel) {}
             } message: { result in
@@ -245,6 +259,7 @@ struct SettingsView: View {
                 isPresented: Binding(get: { renamingProfile != nil }, set: { if !$0 { renamingProfile = nil } })
             ) {
                 TextField(tr("שם", "Name"), text: $renameText)
+                    .autocorrectionDisabled()
                 Button(tr("שמירה", "Save")) {
                     if let profile = renamingProfile {
                         if let target = viewModel.mergeTarget(id: profile.id, renamingTo: renameText) {
@@ -284,8 +299,8 @@ struct SettingsView: View {
             ) { name in
                 Button(tr("מחיקה", "Delete"), role: .destructive) { viewModel.removeSpeaker(named: name) }
                 Button(tr("ביטול", "Cancel"), role: .cancel) {}
-            } message: { _ in
-                Text(tr("כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.", "To be recognized by name again, their voice needs to be recorded again."))
+            } message: { name in
+                Text(Self.speakerRemovalMessage(for: name, profiles: viewModel.settings.speakerProfiles))
             }
             .confirmationDialog(
                 tr("למחוק את כל הכתוביות מהמסך?", "Delete all captions from the screen?"),
@@ -326,14 +341,14 @@ struct SettingsView: View {
 
     private var helperPhoneSection: some View {
         Section {
-            TextField(tr("מספר הטלפון שלכם", "Your phone number"), text: Binding(get: { viewModel.helperPhone }, set: { viewModel.helperPhone = $0 }))
+            TextField(tr("מספר טלפון לקבלת הודעות", "Your phone number"), text: Binding(get: { viewModel.helperPhone }, set: { viewModel.helperPhone = $0 }))
                 // A filled field is read as its value alone, with no name.
-                .accessibilityLabel(tr("מספר הטלפון שלכם", "Your phone number"))
+                .accessibilityLabel(tr("מספר טלפון לקבלת הודעות", "Your phone number"))
                 .keyboardType(.phonePad)
                 .textContentType(.telephoneNumber)
                 .accessibilityIdentifier("helperPhoneField")
         } footer: {
-            Text(tr("כשהכתוביות צריכות תיקון שרק אתם יכולים לעשות, יופיע במסך הכתוביות כפתור שכותב לכם הודעה עם הבעיה. המספר נשמר רק בטלפון הזה.", "When captions need something only you can fix, the caption screen shows a button that writes you a message with the problem. The number stays on this phone."))
+            Text(tr("כשיש בעיה בכתוביות שדורשת עזרה ממי שהגדיר את הטלפון, יופיע במסך הכתוביות כפתור להכנת הודעה עם תיאור הבעיה. המספר נשמר רק בטלפון הזה.", "When captions need something only you can fix, the caption screen shows a button that writes you a message with the problem. The number stays on this phone."))
         }
     }
 
@@ -467,7 +482,7 @@ struct SettingsView: View {
         } header: {
             heading(.engineOptions(.appleSpeech))
         } footer: {
-            Text(tr("כבוי: הכול נשאר בטלפון. אם זיהוי עברית בתוך המכשיר לא זמין, המנוע פשוט לא יעבוד, והאפליקציה תציע חלופה. מופעל: כשאין במכשיר מודל עברית, הקול נשלח לזיהוי בשרתים של אפל. זו בחירה שלכם בנושא פרטיות — האפליקציה לעולם לא עושה את זה מעצמה.", "Off: everything stays on the phone. If on-device Hebrew isn’t available, the engine simply won’t work and an alternative will be suggested. On: when there’s no on-device Hebrew model, the audio is sent to Apple’s servers for recognition. This is your privacy choice — the app never does this on its own."))
+            Text(tr("כשהאפשרות כבויה, זיהוי הדיבור של אפל פועל רק במכשיר. אם מפעילים אותה, הקול יכול להישלח לשרתי אפל כשהמכשיר לא יכול לזהות בעצמו את השפה שנבחרה.", "When this is off, Apple’s speech recognition works only on this device. If you turn it on, audio can go to Apple’s servers when this device can’t recognize the selected language on its own."))
         }
     }
 
@@ -578,7 +593,11 @@ struct SettingsView: View {
                 }
                 .confirmationDialog(tr("למחוק את מפתח הענן?", "Delete the cloud key?"), isPresented: $confirmingCloudKeyDelete, titleVisibility: .visible) {
                     Button(tr("למחוק", "Delete"), role: .destructive) {
-                        CloudKeyStore.remove(for: viewModel.settings.cloudProvider)
+                        guard CloudKeyStore.remove(for: viewModel.settings.cloudProvider) else {
+                            credentialDeletionError = tr("המפתח לא נמחק מהטלפון. נסו שוב.", "The key wasn’t deleted from the phone. Try again.")
+                            return
+                        }
+                        cloudKeyCheckGeneration += 1
                         hasCloudKey = false
                         cloudKeyCheck = nil
                         Task { await viewModel.cloudKeyChanged() }
@@ -793,7 +812,10 @@ struct SettingsView: View {
                 }
                 .confirmationDialog(tr("למחוק את קוד המחשב?", "Delete the computer’s code?"), isPresented: $confirmingHomeServerCodeDelete, titleVisibility: .visible) {
                     Button(tr("למחוק", "Delete"), role: .destructive) {
-                        HomeServerCodeStore.remove()
+                        guard HomeServerCodeStore.remove() else {
+                            credentialDeletionError = tr("הקוד לא נמחק מהטלפון. נסו שוב.", "The code wasn’t deleted from the phone. Try again.")
+                            return
+                        }
                         hasHomeServerCode = false
                         forgetHomeServerCheck()
                         Task { await viewModel.homeServerCodeChanged() }
@@ -1469,17 +1491,27 @@ struct SettingsView: View {
         return message + "\n\n" + hideSpeakerTitle + " — " + tr("כבוי", "Off")
     }
 
+    static func speakerRemovalMessage(for name: String, profiles: [SpeakerProfile]) -> String {
+        guard SavedSpeaker.grouping(profiles).contains(where: { $0.name == name && $0.isHidden }) else {
+            return tr("כדי שיזוהו שוב בשמם, צריך להקליט את הקול שלהם מחדש.", "To be recognized by name again, their voice needs to be recorded again.")
+        }
+        return tr("המילים של האדם הזה עלולות להופיע שוב בכתוביות. כדי להסתיר אותן, צריך להקליט את הקול מחדש ולהפעיל את האפשרות ״%1״.", "Ozen may caption this person again. To hide their words, record their voice again and turn on “%1”.", args: ["\(hideSpeakerTitle)"])
+    }
+
     private var hiddenSpeakerNote: String {
         tr("כשהאפשרות מופעלת, הכתוביות מתעכבות מעט בזמן זיהוי הקול. הזיהוי עלול לטעות.", "When this is on, captions wait briefly for a voice match. Ozen can mistake one voice for another.")
     }
 
-    private func speakerRecordingNote(for speaker: SavedSpeaker) -> String? {
+    func speakerRecordingNote(for speaker: SavedSpeaker) -> String? {
         // HiddenVoiceGate requires the same print to have both the current
         // model's dimensions and a finite, nonzero squared length.
         for profile in viewModel.settings.speakerProfiles where profile.name == speaker.name {
             guard viewModel.pipeline.canRecognize(profile) else { continue }
             let squaredLength = profile.embedding.reduce(Float.zero) { $0 + $1 * $1 }
             if squaredLength > 0 && squaredLength.isFinite { return nil }
+        }
+        if speaker.isHidden {
+            return tr("הקול הזה לא מזוהה. המילים עדיין עשויות להופיע בכתוביות. בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.")
         }
         if viewModel.needsNewRecording(speaker) {
             return tr("נשמר בגרסה ישנה ולכן לא מזוהה. כדי לתקן, בחרו ״הוספת דובר״ והזינו שוב את אותו השם.", "Saved by an older version and not recognized. To fix: “Add speaker” with the same name.")
@@ -1564,19 +1596,62 @@ struct SettingsView: View {
             } label: {
                 HStack {
                     Label(tr("הוספה מהקלטות קיימות", "Add from existing recordings"), systemImage: "waveform.badge.plus")
-                    if importingRecordings {
+                    if viewModel.importingRecordings {
                         Spacer()
                         busyIndicator.accessibilityHidden(true)
                     }
                 }
             }
-            .disabled(importingRecordings)
-            .accessibilityValue(importingRecordings ? tr("רק רגע", "Just a moment") : "")
+            .disabled(viewModel.importingRecordings || viewModel.recordingImport != nil)
+            .accessibilityValue(viewModel.importingRecordings ? tr("רק רגע", "Just a moment") : "")
             .accessibilityIdentifier("importRecordingsButton")
+            if hasDamagedCopy { damagedCopyRows }
         } header: {
             heading(.speakers)
         } footer: {
             Text(tr("דובר שמור מזוהה בשמו כבר מהמשפט הראשון. אפשר גם ללחוץ לחיצה ארוכה על שורה בכתוביות, לבחור ״מי מדבר?״ ולתת שם אחרי שהאדם כבר דיבר. בהוספה מהקלטות, כל קובץ נשמר תחת השם שבשם הקובץ: ״סבתא 1״ ו״סבתא 2״ הן שתי הקלטות של סבתא. בכל קובץ צריך לדבר רק אדם אחד.", "A saved speaker is recognized by name from the first sentence. You can also press and hold a line in the captions, choose “Who is speaking?”, and give a name after the person has already spoken. When adding from recordings, each file is saved under the name in its file name: “Grandma 1” and “Grandma 2” are two recordings of Grandma. Only one person should speak in each file."))
+        }
+    }
+
+    @ViewBuilder
+    private var damagedCopyRows: some View {
+        let title = tr("מחיקת עותק ההגדרות הפגום", "Delete damaged settings copy")
+        Button(role: .destructive) {
+            confirmingDamagedCopyDelete = true
+        } label: {
+            Label(title, systemImage: "trash")
+        }
+        .disabled(deletingDamagedCopy)
+        .accessibilityIdentifier("deleteDamagedCopyButton")
+        .confirmationDialog(title, isPresented: $confirmingDamagedCopyDelete, titleVisibility: .visible) {
+            Button(tr("מחיקה", "Delete"), role: .destructive, action: deleteDamagedCopy)
+            Button(tr("ביטול", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(tr("העותק עשוי להכיל שמות וטביעות קול. מחיקתו לא תשנה את ההגדרות הנוכחיות. לא ניתן לבטל את המחיקה.", "The copy may contain names and voice prints. Deleting it won’t change your current settings. This can’t be undone."))
+        }
+        if damagedCopyDeleteFailed {
+            Text(damagedCopyDeleteFailedMessage)
+                .font(.footnote)
+                .foregroundStyle(.readable(.red))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var damagedCopyDeleteFailedMessage: String {
+        tr("לא ניתן למחוק את העותק. אפשר לנסות שוב.", "Couldn’t delete the copy. Try again.")
+    }
+
+    private func deleteDamagedCopy() {
+        deletingDamagedCopy = true
+        damagedCopyDeleteFailed = false
+        Task {
+            if await viewModel.deleteDamagedSettingsCopy() {
+                hasDamagedCopy = false
+            } else {
+                damagedCopyDeleteFailed = true
+                Announcement.post(damagedCopyDeleteFailedMessage)
+            }
+            deletingDamagedCopy = false
         }
     }
 

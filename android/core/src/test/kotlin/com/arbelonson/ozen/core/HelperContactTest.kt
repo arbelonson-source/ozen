@@ -28,7 +28,7 @@ class HelperContactTest {
     }
 
     @Test
-    fun `only the problems that send her to ask for help offer to write the message`() = Localization.withLanguage(UILanguage.English) {
+    fun `only the problems that call for help offer to write the message`() = Localization.withLanguage(UILanguage.English) {
         for (row in rows("problems").map { it.jsonObject }) {
             val kind = EngineUnavailability.Kind.entries.single { it.rawValue == row.text("kind") }
             assertEquals(row.text("says"), HelperContact.problem(EngineUnavailability(kind, row.text("detail")!!)), "$kind")
@@ -53,6 +53,7 @@ class HelperContactTest {
     fun `the number is kept with the settings, and a file from before it has none`() {
         val settings = AppSettings.default.copy()
         settings.helperPhone = "050-123-4567"
+        kotlin.test.assertFalse(settings.toString().contains(settings.helperPhone))
         assertEquals("050-123-4567", AppSettings.fromJson(settings.toJson()).helperPhone)
         assertEquals("", AppSettings.fromJson("{}").helperPhone)
     }

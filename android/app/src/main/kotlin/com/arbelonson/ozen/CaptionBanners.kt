@@ -152,9 +152,9 @@ internal fun ProblemMarkedDialog(keptSound: Boolean, keptCaptions: Boolean, repo
  * up, as VoiceOver does on the iPhone.
  */
 @Composable
-internal fun SavingTroubleBanner(settingsUnreadable: Boolean, onlyUnreadable: Boolean, onDismiss: () -> Unit) {
-    val title = SavingTroubleNotice.titleFor(onlyUnreadable)
-    val detail = SavingTroubleNotice.detailFor(settingsUnreadable)
+internal fun SavingTroubleBanner(settingsUnreadable: Boolean, onlyUnreadable: Boolean, onDismiss: () -> Unit, wasReset: Boolean = false) {
+    val title = SavingTroubleNotice.titleFor(onlyUnreadable, wasReset)
+    val detail = SavingTroubleNotice.detailFor(settingsUnreadable, wasReset)
     NoticeBanner(
         Icons.Rounded.Warning,
         NoticeTone.Warning,

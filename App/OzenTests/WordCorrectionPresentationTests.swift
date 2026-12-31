@@ -7,6 +7,33 @@ import UIKit
 @Suite("Reviewing a caption correction")
 @MainActor
 struct WordCorrectionPresentationTests {
+    @Test("VoiceOver describes the next tap on a word before and after selection")
+    func wordSelectionHint() {
+        #expect(FixWordSheet.wordHint(index: 0, picked: nil, in: .english) == "Marks the word to fix")
+        #expect(FixWordSheet.wordHint(index: 0, picked: 0...0, in: .english) == "Remove mark")
+        #expect(FixWordSheet.wordHint(index: 0, picked: nil, in: .hebrew) == "סימון המילה לתיקון")
+        #expect(FixWordSheet.wordHint(index: 0, picked: 0...0, in: .hebrew) == "ביטול הסימון")
+        for index in [0, 5] {
+            #expect(FixWordSheet.wordHint(index: index, picked: 1...4, in: .english) == "Marks the word to fix")
+            #expect(FixWordSheet.wordHint(index: index, picked: 1...4, in: .hebrew) == "סימון המילה לתיקון")
+        }
+        for index in [1, 4] {
+            #expect(FixWordSheet.wordHint(index: index, picked: 1...4, in: .english) == "Remove mark")
+            #expect(FixWordSheet.wordHint(index: index, picked: 1...4, in: .hebrew) == "ביטול הסימון")
+        }
+    }
+
+    @Test("VoiceOver says that a middle word also takes the marks off the words after it")
+    func middleWordSelectionHint() {
+        for index in [2, 3] {
+            #expect(FixWordSheet.wordHint(index: index, picked: 1...4, in: .english) == "Remove marks from this word onward")
+            #expect(FixWordSheet.wordHint(index: index, picked: 1...4, in: .hebrew) == "ביטול הסימון מהמילה הזו ואילך")
+        }
+        for language in UILanguage.allCases where language != .english {
+            #expect(!FixWordSheet.wordHint(index: 1, picked: 0...2, in: language).contains("Remove marks from this word onward"))
+        }
+    }
+
     @Test("The preview shows every replacement in context, even when there is no room for a permanent fix")
     func previewWithFullList() {
         let full = (0..<WordFixes.maximumFixes).map { WordFix(heard: "word\($0)", written: "other") }

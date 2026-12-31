@@ -455,7 +455,12 @@ fun SettingsScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) { HomeComputerSection(engineSettings, current, addressDraft, codeDraft, backup, scrollToBackup, onScrolledToBackup, onGuide = { showingGuide = true }) }
                     }
                     WordsSection(current.vocabulary.size, onOpen = { showingWords = true })
-                    SavedSpeakersSection(current.speakerProfiles, speakers, onAdd = { showingEnrollment = true })
+                    SavedSpeakersSection(
+                        current.speakerProfiles,
+                        speakers,
+                        onAdd = { showingEnrollment = true },
+                        settingsWereReset = settings.settingsWereReset.collectAsStateWithLifecycle().value,
+                    )
                     BehaviourSection(
                         current.hapticOnSpeechResume,
                         onBuzz = { on -> settings.change { it.hapticOnSpeechResume = on } },
@@ -860,21 +865,15 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
 @Composable
 private fun HelperPhoneSection(saved: String, onChange: (String) -> Unit) {
     GroupFootnote(tr("ההגדרות מכאן והלאה מיועדות למי שהגדיר את הטלפון", "The settings from here on are for whoever set up the phone"), Modifier.padding(top = OzenSpacing.Unit))
-    // Its own copy while typing: the saved one comes back a moment later
-    // and would put the cursor at the end.
-    var typed by rememberSaveable { mutableStateOf(saved) }
     OutlinedTextField(
-        value = typed,
-        onValueChange = {
-            typed = it
-            onChange(it)
-        },
-        label = { Text(tr("מספר הטלפון שלכם", "Your phone number")) },
+        value = saved,
+        onValueChange = onChange,
+        label = { Text(tr("מספר טלפון לקבלת הודעות", "Your phone number")) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("helper-phone"),
     )
-    GroupFootnote(tr("כשהכתוביות צריכות תיקון שרק אתם יכולים לעשות, יופיע במסך הכתוביות כפתור שכותב לכם הודעה עם הבעיה. המספר נשמר רק בטלפון הזה.", "When captions need something only you can fix, the caption screen shows a button that writes you a message with the problem. The number stays on this phone."))
+    GroupFootnote(tr("כשיש בעיה בכתוביות שדורשת עזרה ממי שהגדיר את הטלפון, יופיע במסך הכתוביות כפתור להכנת הודעה עם תיאור הבעיה. המספר נשמר רק בטלפון הזה.", "When captions need something only you can fix, the caption screen shows a button that writes you a message with the problem. The number stays on this phone."))
 }
 
 @Composable

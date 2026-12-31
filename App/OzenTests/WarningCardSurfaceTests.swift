@@ -21,17 +21,21 @@ struct WarningCardSurfaceTests {
                 .environment(\.layoutDirection, direction)
                 let renderer = ImageRenderer(content: warning)
                 renderer.scale = 1
-                let image = try #require(renderer.cgImage)
-                let center = CGRect(x: image.width / 2, y: image.height / 2, width: 1, height: 1)
-                let sample = try #require(image.cropping(to: center))
-                let pixel = try #require(CGContext(
-                    data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                    space: CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
-                ))
-                pixel.setBlendMode(.copy)
-                pixel.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-                let alpha = try #require(pixel.data?.load(fromByteOffset: 3, as: UInt8.self))
+                var rendered: CGContext?
+                renderer.render { size, draw in
+                    guard let bitmap = CGContext(
+                        data: nil, width: Int(size.width.rounded(.up)), height: Int(size.height.rounded(.up)),
+                        bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+                    ) else { return }
+                    bitmap.clear(CGRect(origin: .zero, size: size))
+                    draw(bitmap)
+                    rendered = bitmap
+                }
+                let bitmap = try #require(rendered)
+                let data = try #require(bitmap.data)
+                let center = bitmap.height / 2 * bitmap.bytesPerRow + bitmap.width / 2 * 4
+                let alpha = data.load(fromByteOffset: center + 3, as: UInt8.self)
                 #expect(alpha >= 254, "\(scheme) \(direction) has alpha \(alpha)")
             }
         }

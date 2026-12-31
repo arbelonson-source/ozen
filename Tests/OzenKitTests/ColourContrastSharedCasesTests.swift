@@ -61,12 +61,18 @@ struct ColourContrastSharedCasesTests {
             pairs["caption.\(name).pending"] = Pair(look.pendingText, alpha: look.pendingAlpha, on: look.background)
             pairs["caption.\(name).number"] = Pair(look.numberText, on: look.background)
             pairs["caption.\(name).chrome"] = Pair(look.chrome, on: look.background)
-            // Caption rows draw the same solid yellow field as History, even on a tinted background.
-            let field = look.isLight ? CaptionColors.keywordHighlightAlphaOnLight : CaptionColors.keywordHighlightAlphaOnDark
-            let base = look.isLight ? CaptionColors.white : CaptionColors.black
-            pairs["caption.\(name).text.onHighlight"] = Pair(look.text, on: highlight, bgAlpha: field, over: base)
-            pairs["caption.\(name).pending.onHighlight"] = Pair(look.pendingText, alpha: look.pendingAlpha, on: highlight, bgAlpha: field, over: base)
-            pairs["caption.\(name).number.onHighlight"] = Pair(look.numberText, on: highlight, bgAlpha: field, over: base)
+            func onHighlight(_ color: RGB, alpha: Double = 1) -> Pair {
+                if let keyword = look.keyword { return Pair(color, alpha: alpha, on: keyword.field) }
+                let tint = look.isLight ? CaptionColors.keywordHighlightAlphaOnLight : CaptionColors.keywordHighlightAlphaOnDark
+                return Pair(color, alpha: alpha, on: highlight, bgAlpha: tint, over: look.isLight ? CaptionColors.white : CaptionColors.black)
+            }
+            pairs["caption.\(name).text.onHighlight"] = onHighlight(look.text)
+            pairs["caption.\(name).pending.onHighlight"] = onHighlight(look.pendingText, alpha: look.pendingAlpha)
+            pairs["caption.\(name).number.onHighlight"] = onHighlight(look.numberText)
+            if let keyword = look.keyword {
+                pairs["caption.\(name).edge.onHighlight"] = Pair(keyword.edge, on: keyword.field)
+                pairs["caption.\(name).edge.onScreen"] = Pair(keyword.edge, on: look.background)
+            }
         }
         for (slot, colour) in CaptionColors.speakerOnDark.enumerated() { pairs["speaker.onDark.\(slot)"] = Pair(colour, on: CaptionColors.black) }
         for (slot, colour) in CaptionColors.speakerOnLight.enumerated() { pairs["speaker.onLight.\(slot)"] = Pair(colour, on: CaptionColors.white) }

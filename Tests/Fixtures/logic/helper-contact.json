@@ -1,6 +1,8 @@
 {
- "about": "HelperContact on both phones: numbers (what was typed, and the number a messages app gets, null for none) and problems (an EngineUnavailability's kind and detail, and what the message to whoever set up the phone says, in English; null where she isn't sent to ask for help).",
+ "about": "HelperContact on both phones: numbers (what was typed, and the number a messages app gets, null for none) and problems (an EngineUnavailability's kind and detail, and what the message to whoever set up the phone says, in English; null when help is not suggested).",
  "numbers": [
+  {"typed": "0501234;5678901", "number": null},
+  {"typed": "050+1234567", "number": null},
   {"typed": "050-123-4567", "number": "0501234567"},
   {"typed": "+972 (50) 123 4567", "number": "+972501234567"},
   {"typed": "\u200e+972 50-123-4567\u200f", "number": "+972501234567"},

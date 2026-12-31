@@ -12,6 +12,7 @@ struct CaptionTheme {
     /// as easy to read on the background as the text itself.
     let numberText: Color
     let boxesNumbers: Bool
+    let keyword: (field: Color, edge: Color)?
     let chrome: Color
     private let choice: DisplayPreferences.Theme
     let colorScheme: ColorScheme
@@ -37,6 +38,7 @@ struct CaptionTheme {
         text = Color(rgb: look.text)
         pendingText = increased ? text : Color(rgb: look.pendingText).opacity(look.pendingAlpha)
         numberText = Color(rgb: look.numberText)
+        keyword = look.keyword.map { (Color(rgb: $0.field), Color(rgb: $0.edge)) }
         chrome = Color(rgb: look.chrome)
         choice = resolved
         colorScheme = look.isLight ? .light : .dark

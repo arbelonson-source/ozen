@@ -5,6 +5,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.attribute.FileTime
 import java.text.BreakIterator
@@ -53,7 +54,11 @@ class SavedSegment(
      * existed follow the conversation's.
      */
     val languageCode: String? = null,
+    recordingEndSeconds: Double? = null,
 ) {
+    /** Seconds from the start of the recording, when the transcriber supplied an end. */
+    val recordingEndSeconds = recordingEndSeconds?.takeIf { it.isFinite() }
+
     /**
      * The engine's confidence in the line when it was saved. Only a real
      * number is kept: JSON can't hold "not a number" or infinity, and one
@@ -72,16 +77,17 @@ class SavedSegment(
         confidence: Float? = this.confidence,
         scoredBy: CaptionConfidence.Scorer? = this.scoredBy,
         languageCode: String? = this.languageCode,
-    ): SavedSegment = SavedSegment(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode)
+        recordingEndSeconds: Double? = this.recordingEndSeconds,
+    ): SavedSegment = SavedSegment(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode, recordingEndSeconds)
 
     override fun equals(other: Any?): Boolean =
         other is SavedSegment && id == other.id && text == other.text && speakerName == other.speakerName &&
             speakerClusterID == other.speakerClusterID && startTimestamp == other.startTimestamp &&
             isCommitted == other.isCommitted && isStarred == other.isStarred && confidence == other.confidence &&
-            scoredBy == other.scoredBy && languageCode == other.languageCode
+            scoredBy == other.scoredBy && languageCode == other.languageCode && recordingEndSeconds == other.recordingEndSeconds
 
     override fun hashCode(): Int =
-        listOf(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode).hashCode()
+        listOf(id, text, speakerName, speakerClusterID, startTimestamp, isCommitted, isStarred, confidence, scoredBy, languageCode, recordingEndSeconds).hashCode()
 
     override fun toString(): String = "SavedSegment(id=$id, text=$text, speakerName=$speakerName, isStarred=$isStarred)"
 
@@ -91,6 +97,7 @@ class SavedSegment(
         speakerName?.let { put("speakerName", it) }
         speakerClusterID?.let { put("speakerClusterID", it) }
         put("startTimestamp", historyNumber(startTimestamp))
+        recordingEndSeconds?.let { put("recordingEndSeconds", historyNumber(it)) }
         put("isCommitted", isCommitted)
         put("isStarred", isStarred)
         confidence?.let { put("confidence", JsonPrimitive(it)) }
@@ -116,6 +123,7 @@ class SavedSegment(
                 speakerName = lenientHistory { container.optional("speakerName")?.asHistoryString() },
                 speakerClusterID = lenientHistory { container.optional("speakerClusterID")?.asHistoryInt() },
                 startTimestamp = container.required("startTimestamp").asHistoryDouble(),
+                recordingEndSeconds = lenientHistory { container.optional("recordingEndSeconds")?.asHistoryDouble() },
                 isCommitted = container.required("isCommitted").asHistoryBoolean(),
                 isStarred = lenientHistory { container.optional("isStarred")?.asHistoryBoolean() } ?: false,
                 confidence = lenientHistory { container.optional("confidence")?.asHistoryFloat() },
@@ -1043,9 +1051,13 @@ class TranscriptHistoryStore(
     }
 
     /** The conversation files in the directory, without reading them. */
-    private fun recordFiles(): List<File> {
+    private fun recordFiles(forDeletion: Boolean = false): List<File> {
         sweepIfPending()
-        return directory.listFiles()?.filter { it.extension == "json" } ?: emptyList()
+        val files = directory.listFiles()
+        if (files == null && forDeletion && !Files.notExists(directory.toPath(), NOFOLLOW_LINKS)) {
+            throw IOException("Could not list saved conversations")
+        }
+        return files?.filter { it.extension == "json" } ?: emptyList()
     }
 
     private fun readBytes(file: File): ByteArray? = try {
@@ -1632,7 +1644,7 @@ class TranscriptHistoryStore(
         shared.bumpAll()
         synchronized(memory) { memory.clear() }
         encodedLines.forget()
-        for (file in recordFiles()) Files.delete(file.toPath())
+        for (file in recordFiles(forDeletion = true)) Files.delete(file.toPath())
         // A save the system cut short (the app killed between writing the
         // copy and moving it into place) leaves that copy, her words, here.
         for (leftover in PrivateFileWrites.leftovers(directory)) removeCache(leftover)

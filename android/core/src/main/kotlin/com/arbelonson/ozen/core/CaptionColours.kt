@@ -3,6 +3,8 @@ package com.arbelonson.ozen.core
 typealias Rgb = Triple<Double, Double, Double>
 
 object CaptionColours {
+    data class Keyword(val field: Rgb, val edge: Rgb)
+
     class Look(
         val background: Rgb,
         val text: Rgb,
@@ -11,6 +13,7 @@ object CaptionColours {
         val numberText: Rgb,
         val chrome: Rgb,
         val isLight: Boolean = false,
+        val keyword: Keyword? = null,
     )
 
     fun hex(value: Int): Rgb = Rgb(((value shr 16) and 0xFF) / 255.0, ((value shr 8) and 0xFF) / 255.0, (value and 0xFF) / 255.0)
@@ -25,8 +28,14 @@ object CaptionColours {
     val darkLook = Look(black, white, white, 0.78, yellow, white)
     val highContrastLook = Look(black, yellow, yellow, 0.85, white, yellow)
     val lightLook = Look(white, black, black, 0.7, deepBlue, black, isLight = true)
-    val oceanLook = Look(hex(0x071C2C), mist, mist, 0.78, hex(0x5EEAD4), mist)
-    val paperLook = Look(hex(0xFFF8EB), ink, ink, 0.80, hex(0x893909), ink, isLight = true)
+    val oceanLook = Look(
+        hex(0x071C2C), mist, mist, 0.78, hex(0x5EEAD4), mist,
+        keyword = Keyword(hex(0x093C4A), hex(0xFFCB66)),
+    )
+    val paperLook = Look(
+        hex(0xFFF8EB), ink, ink, 0.80, hex(0x893909), ink, isLight = true,
+        keyword = Keyword(hex(0xFFF5AB), hex(0x995416)),
+    )
 
     fun look(theme: DisplayPreferences.Theme): Look = when (theme) {
         DisplayPreferences.Theme.HighContrast -> highContrastLook

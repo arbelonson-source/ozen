@@ -36,6 +36,20 @@ struct CloudCoverHomeComputerTests {
         return (cloud, phone, home)
     }
 
+    @Test("a lost home connection names the computer and the phone in diagnostics")
+    func computerToPhone() async {
+        let (cloud, phone, home) = engines(phoneInstalled: true)
+        let captions = pipeline(cloud: cloud, phone: phone, home: home)
+        defer { captions.stop() }
+        var chosen = settings()
+        chosen.engine = .homeServer
+        await captions.start(settings: chosen)
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
+        home.endStream(throwing: EngineUnavailability(kind: .homeServerUnreachable, detail: "connection lost"))
+        #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .whisperKit })
+        #expect(captions.eventLog.events.contains { $0.kind == .note("home computer unavailable, trying the phone's own model") })
+    }
+
     @Test("no internet and no phone model: the paired home computer carries on")
     func homeComputerCovers() async {
         let (cloud, phone, home) = engines(phoneInstalled: false)
@@ -47,6 +61,7 @@ struct CloudCoverHomeComputerTests {
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .homeServer })
         #expect(captions.isCoveringForCloud)
         #expect(captions.coverReason == .noInternet)
+        #expect(captions.eventLog.events.contains { $0.kind == .note("cloud unavailable, trying the home computer") })
         #expect(phone.prepareCount == 0)
     }
 
@@ -120,6 +135,7 @@ struct CloudCoverHomeComputerTests {
         cloud.endStream(throwing: EngineUnavailability(kind: .noInternet, detail: "connection lost"))
         #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .whisperKit })
         #expect(captions.isCoveringForCloud)
+        #expect(captions.eventLog.events.contains { $0.kind == .note("cloud unavailable, trying the phone's own model") })
         #expect(home.prepareCount == 0)
     }
 

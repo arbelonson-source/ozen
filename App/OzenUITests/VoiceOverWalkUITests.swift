@@ -803,6 +803,73 @@ final class VoiceOverWalkUITests: XCTestCase {
         XCTAssertTrue(close.exists, "\(name): the recording's unsaved text was thrown away")
     }
 
+    // Pause first so a bar change cannot scroll the words into view.
+    private func speakerReflowApp(_ name: String) -> XCUIApplication {
+        launch("galleryDark", walk: "speakerReflow", name: name, extra: ["-uiTestPaused", "-uiTestCaptionGallery"])
+    }
+
+    func testWalkNewestLineClearsControlsAfterSpeakerIsNamed() {
+        let name = "speaker-following"
+        let app = speakerReflowApp(name)
+        let bar = app.descendants(matching: .any)["controlBar"].firstMatch
+        let rows = app.descendants(matching: .any).matching(identifier: "captionRow")
+        let newest = rows.matching(NSPredicate(format: "label CONTAINS %@", "Please wait here.")).firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 20))
+        let top = bar.frame.minY
+        func clearsBar(_ row: XCUIElement) -> Bool {
+            guard row.waitForExistence(timeout: 10) else { return false }
+            let deadline = Date().addingTimeInterval(10)
+            repeat {
+                let frame = row.frame
+                if !frame.isEmpty && frame.maxY > 0 && frame.maxY <= top + 2 { return true }
+                Thread.sleep(forTimeInterval: 0.1)
+            } while Date() < deadline
+            return false
+        }
+        guard clearsBar(newest) else {
+            XCTFail("The newest caption must start above the controls")
+            return
+        }
+        let before = newest.frame
+        take("nameLastSpeaker", name)
+        let renamed = rows.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Main entrance", "Please wait here.")).firstMatch
+        XCTAssertTrue(renamed.waitForExistence(timeout: 10), "The same words must now carry the name")
+        XCTAssertTrue(clearsBar(renamed), "The speaker's name pushed the newest words under the controls")
+        XCTAssertEqual(bar.frame.minY, top, accuracy: 1)
+        XCTAssertGreaterThan(renamed.frame.height - before.height, top - before.maxY + 2, "The heading must grow past the original clearance")
+        XCTAssertFalse(app.buttons["To the last line"].exists)
+    }
+
+    func testWalkNamingTheSpeakerRespectsReadingBack() throws {
+        let name = "speaker-reading-back"
+        let app = speakerReflowApp(name)
+        let captions = app.scrollViews.containing(.any, identifier: "transcriptScroll").firstMatch
+        let bar = app.descendants(matching: .any)["controlBar"].firstMatch
+        XCTAssertTrue(captions.waitForExistence(timeout: 20) && bar.exists)
+        let from = captions.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        let to = captions.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.5)
+        let jump = app.buttons["To the last line"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), "The drag must stop following")
+        let top = captions.frame.minY
+        let bottom = bar.frame.minY
+        let middle = (top + bottom) / 2
+        var rows: [Spoken] = []
+        collect(try app.snapshot(), into: &rows)
+        let earlier = rows.filter {
+            $0.identifier == "captionRow" && $0.label.contains("Now serving") && $0.frame.maxY > top && $0.frame.minY < bottom
+        }
+        let read = try XCTUnwrap(earlier.min { abs($0.frame.midY - middle) < abs($1.frame.midY - middle) })
+        take("nameLastSpeaker", name)
+        XCTAssertTrue(announced().contains("named last speaker"))
+        let captionsAfterRename = app.descendants(matching: .any).matching(identifier: "captionRow")
+        let renamed = captionsAfterRename.matching(NSPredicate(format: "label CONTAINS %@", "Main entrance")).firstMatch
+        XCTAssertTrue(renamed.waitForExistence(timeout: 10))
+        let same = captionsAfterRename.matching(NSPredicate(format: "label == %@", read.label)).firstMatch
+        XCTAssertTrue(same.exists && jump.exists, "Naming the speaker restarted following")
+        XCTAssertEqual(same.frame.minY, read.frame.minY, accuracy: 2)
+    }
+
     /// Paused, so the buttons stay put: hiding or showing them follows the
     /// newest line by itself and would hide the fault.
     func testWalkNewestLineStaysInViewWhenTurned() {

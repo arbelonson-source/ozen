@@ -235,6 +235,61 @@ struct CaptionPipelineDownloadNetworkTests {
         #expect(engine.prepareCount == 1)
     }
 
+    @Test("Download now follows a retry of this model and expires once it is ready")
+    func cellularApprovalEndsWhenReady() async {
+        let (pipeline, engine) = makePipeline(network: FakeNetworkMonitor(.cellular))
+        defer { pipeline.stop() }
+        await pipeline.start(settings: settings())
+        engine.availability = .unavailable(.modelDownloadFailed, "interrupted")
+        await pipeline.approveCellularDownload()
+        engine.availability = .available
+        await pipeline.retry()
+        #expect(pipeline.phase.isListening)
+        #expect(engine.cellularAllowedSeen == [true, true])
+        await pipeline.restart(settings: settings())
+        #expect(pipeline.phase.failure?.engineUnavailability?.kind == .waitingForWiFi)
+        #expect(engine.prepareCount == 2)
+        await pipeline.setAllowCellularModelDownload(true)
+        #expect(pipeline.phase.isListening)
+        #expect(engine.prepareCount == 3)
+    }
+
+    @Test("Download now ends on Stop or a change of model")
+    func cellularApprovalEndsOnStopOrChange() async {
+        for stop in [false, true] {
+            let (pipeline, engine) = makePipeline(network: FakeNetworkMonitor(.cellular))
+            defer { pipeline.stop() }
+            await pipeline.start(settings: settings())
+            engine.availability = .unavailable(.modelDownloadFailed, "interrupted")
+            await pipeline.approveCellularDownload()
+            #expect(engine.cellularAllowedSeen == [true])
+            engine.availability = .available
+            if stop {
+                pipeline.stop()
+                await pipeline.start(settings: settings())
+            } else {
+                var changed = settings()
+                changed.whisperModelVariant = "base"
+                #expect(changed.whisperModelVariant != settings().whisperModelVariant)
+                await pipeline.retry(settings: changed)
+            }
+            #expect(pipeline.phase.failure?.engineUnavailability?.kind == .waitingForWiFi)
+            #expect(engine.prepareCount == 1)
+        }
+    }
+
+    @Test("A Download now tap that arrives after Stop cannot authorize the next start")
+    func approvalAfterStop() async {
+        let (pipeline, engine) = makePipeline(network: FakeNetworkMonitor(.cellular))
+        defer { pipeline.stop() }
+        await pipeline.start(settings: settings())
+        pipeline.stop()
+        await pipeline.approveCellularDownload()
+        await pipeline.start(settings: settings())
+        #expect(pipeline.phase.failure?.engineUnavailability?.kind == .waitingForWiFi)
+        #expect(engine.prepareCount == 0)
+    }
+
     @Test("turning on the setting while waiting starts the download")
     func settingTurnedOnWhileWaiting() async {
         let (pipeline, _) = makePipeline(network: FakeNetworkMonitor(.cellular))

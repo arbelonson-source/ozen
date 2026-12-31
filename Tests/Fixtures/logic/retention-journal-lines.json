@@ -101,6 +101,24 @@
    ]
   },
   {
+   "note": "an expired conversation that never closed loses marked lines up to the next conversation",
+   "conversations": [
+    {"name": "interrupted", "startedDaysAgo": 42, "endedDaysAgo": null, "starred": false, "protected": false},
+    {"name": "kept", "startedDaysAgo": 41, "endedDaysAgo": 40, "starred": true, "protected": false}
+   ],
+   "journal": [
+    {"daysAgo": 42, "text": "listening"},
+    {"daysAgo": 41.5, "text": "  line (1): interrupted words"},
+    {"daysAgo": 41, "text": "  line (1): first kept words"},
+    {"daysAgo": 40.5, "text": "  line (2): more kept words"}
+   ],
+   "left": [
+    "listening",
+    "  line (1): first kept words",
+    "  line (2): more kept words"
+   ]
+  },
+  {
    "note": "nothing expired leaves the journal as it is",
    "conversations": [
     {"name": "recent", "startedDaysAgo": 3, "endedDaysAgo": 2, "starred": false, "protected": false}

@@ -72,6 +72,32 @@ struct StarterModelCoverTests {
         TranscriptToken(utteranceID: UUID(), text: text, isFinal: true, timestamp: Date().timeIntervalSince1970)
     }
 
+    @Test("Download now covers the advertised model without downloading an extra starter", .timeLimit(.minutes(1)))
+    func approvalDoesNotFetchExtraStarter() async {
+        let r = rig(network: .cellular)
+        defer { r.pipeline.stop() }
+        await r.pipeline.start(settings: chosen())
+        #expect(r.pipeline.phase.failure?.engineUnavailability?.kind == .waitingForWiFi)
+        await r.modelGate.open()
+        await r.pipeline.approveCellularDownload()
+        #expect(r.starter.prepareCount == 0)
+        #expect(r.model.cellularAllowedSeen == [true])
+        #expect(r.pipeline.phase.isListening)
+    }
+
+    @Test("Download now follows the chosen model behind an installed starter and ends before handover", .timeLimit(.minutes(1)))
+    func approvalDuringStarterCover() async {
+        let r = rig(network: .cellular)
+        defer { r.pipeline.stop() }
+        r.starter.pendingDownload = nil
+        await r.pipeline.start(settings: chosen())
+        await r.modelGate.open()
+        await r.pipeline.approveCellularDownload()
+        #expect(await eventually { r.pipeline.builtInHandOvers == 1 })
+        #expect(r.starter.cellularAllowedSeen == [false])
+        #expect(r.model.cellularAllowedSeen == [true, false])
+    }
+
     @Test("the starter writes the first captions and the chosen model downloads behind it, then takes over", .timeLimit(.minutes(1)))
     func starterFirstThenHandOver() async {
         let r = rig()
@@ -350,15 +376,14 @@ struct StarterModelCoverTests {
         await started.value
     }
 
-    @Test("turning mobile data off leaves a download approved for this session alone", .timeLimit(.minutes(1)))
+    @Test("turning mobile data off revokes Download now for the current download", .timeLimit(.minutes(1)))
     func mobileDataOffAfterApproval() async {
         let r = rig(network: .cellular, holdStarter: true)
         let started = Task { await r.pipeline.start(settings: onCellular()) }
         #expect(await eventually { r.starter.heldPrepares == 1 })
         await r.pipeline.approveCellularDownload()
         await r.pipeline.setAllowCellularModelDownload(false)
-        try? await Task.sleep(for: .milliseconds(150))
-        #expect(r.starter.downloadCancels == 0)
+        #expect(r.starter.downloadCancels == 1)
         await r.starterGate.open()
         await r.modelGate.open()
         await started.value

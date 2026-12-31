@@ -1499,8 +1499,8 @@ private fun CaptionScreen(
                             if (index >= 0) scope.launch { list.scrollToItem(index) }
                         }
                     }
-                    ArrivingBanner(Unit.takeIf { state.savingTrouble }) { SavingTroubleBanner(state.savingTroubleUnreadable, state.savingTroubleOnlyUnreadable, onDismissSavingTrouble) }
                     ArrivingBanner(state.helperMessage(helperPhone)) { HelperMessageButton(it) }
+                    ArrivingBanner(Unit.takeIf { state.savingTrouble }) { SavingTroubleBanner(state.savingTroubleUnreadable, state.savingTroubleOnlyUnreadable, onDismissSavingTrouble, state.savingTroubleReset) }
                     ArrivingBanner(homeComputer?.takeIf { state.homeUpdate.showsBanner(TranscriptionEngineKind.HomeServer, it) }) { address ->
                         val openExternal = rememberOpenExternal()
                         HomeComputerOutOfDateBanner(

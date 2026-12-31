@@ -16,7 +16,7 @@ struct SettingsFilesSharedCasesTests {
             "soundMinimum": settings.soundAlerts.minimumImportance.rawValue,
             "soundMuted": settings.soundAlerts.mutedIdentifiers.sorted(),
             "soundSensitive": settings.soundAlerts.sensitiveIdentifiers.sorted(),
-            "keywords": settings.keywordAlerts.map { [$0.phrase, $0.isEnabled] as [Any] },
+            "keywords": settings.keywordAlerts.map { [$0.id.uuidString.lowercased(), $0.phrase, $0.isEnabled] as [Any] },
             "quietHours": [settings.quietHours.isEnabled, settings.quietHours.startHour, settings.quietHours.endHour] as [Any],
             "haptic": settings.hapticOnSpeechResume,
             "notifyInBackground": settings.notifyWhenInBackground,
@@ -29,6 +29,7 @@ struct SettingsFilesSharedCasesTests {
             "fontSize": settings.display.fontSize,
             "theme": settings.display.theme.rawValue,
             "setAside": setAside,
+            "flash": settings.flashCameraLight,
         ]
     }
 
@@ -122,7 +123,8 @@ struct SettingsFilesSharedCasesTests {
             let got = Self.seen(store.load(), setAside: FileManager.default.fileExists(atPath: store.damagedCopyURL.path))
             if item["ios"] != nil || item["android"] != nil { #expect(item["why"] is String, "\(item["note"] as! String): phones differ, say why") }
             let wanted = defaults.merging(item["expect"] as? [String: Any] ?? [:]) { $1 }.merging(item["ios"] as? [String: Any] ?? [:]) { $1 }
-            for key in wanted.keys.sorted() where key != "flash" {
+            try #require(Set(wanted.keys) == Set(got.keys), "\(item["note"] as! String): compared settings differ from the table's")
+            for key in wanted.keys.sorted() {
                 if try Self.text(got[key]!) != Self.text(wanted[key]!) {
                     failures.append("\(item["note"] as! String): \(key) is \(got[key]!), table says \(wanted[key]!)")
                 }

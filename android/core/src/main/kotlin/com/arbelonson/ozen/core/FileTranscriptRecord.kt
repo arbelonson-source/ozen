@@ -23,7 +23,10 @@ object FileTranscriptRecord {
             modelVariant = modelVariant,
             inputName = null,
             segments = lines.filter { !isBlankLine(it.text) }.map {
-                SavedSegment(UUID.randomUUID(), it.text.trim(), null, null, startedAt + it.startSeconds, isCommitted = true)
+                SavedSegment(
+                    UUID.randomUUID(), it.text.trim(), null, null, startedAt + it.startSeconds, isCommitted = true,
+                    recordingEndSeconds = it.endSeconds.takeIf { end -> end > it.startSeconds },
+                )
             },
             title = title(fileName),
             titleIsAutomatic = title(fileName) != null,
@@ -38,7 +41,10 @@ object FileTranscriptRecord {
         text.all { it.isWhitespace() || it == '\u0085' || it == '\u200B' }
 
     fun lines(record: TranscriptSessionRecord): List<TranscribedLine> =
-        record.segments.map { TranscribedLine(it.startTimestamp - record.startedAt, it.startTimestamp - record.startedAt, it.text) }
+        record.segments.map {
+            val offset = it.startTimestamp - record.startedAt
+            TranscribedLine(offset, it.recordingEndSeconds ?: offset, it.text)
+        }
 
     private fun title(fileName: String?): String? {
         val name = fileName?.trim().orEmpty()

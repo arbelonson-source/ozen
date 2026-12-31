@@ -381,10 +381,11 @@ public struct CaptionStabilizer: Sendable {
     /// without re-scanning the whole transcript. Only ever looks at lines
     /// that are still open, not every line ever said.
     @discardableResult
-    public mutating func commitStale(now: TimeInterval) -> [TranscriptSegment] {
+    public mutating func commitStale(now: TimeInterval, awaitingDecode: Bool = false) -> [TranscriptSegment] {
+        let threshold = awaitingDecode ? 2 * silenceCommitThreshold : silenceCommitThreshold
         var justCommitted: [TranscriptSegment] = []
         for index in openIndices.sorted() {
-            if now - segments[index].lastUpdateTimestamp >= silenceCommitThreshold {
+            if now - segments[index].lastUpdateTimestamp >= threshold {
                 segments[index].isCommitted = true
                 segments[index].isProvisionalCommit = true
                 provisionalCommits.insert(segments[index].id)

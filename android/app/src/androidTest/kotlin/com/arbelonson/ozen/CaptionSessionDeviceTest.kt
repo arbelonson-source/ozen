@@ -290,6 +290,50 @@ class CaptionSessionDeviceTest {
     }
 
     @Test
+    fun aDamagedSettingsFilePutsTheResetNoticeOnTheCaptionScreenAndDismissingItOutlastsASave(): Unit = runBlocking {
+        val work = File(context.cacheDir, "reset-notice-test-${UUID.randomUUID()}").apply { mkdirs() }
+        var session: CaptionSession? = null
+        try {
+            val file = File(work, "settings.json").apply { writeText("{not json") }
+            val store = SettingsStore(file)
+            val settings = SettingsHolder(store)
+            val opened = withContext(Dispatchers.Main) {
+                CaptionState.clear()
+                CaptionSession(
+                    context,
+                    settings,
+                    HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                    CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                    ClipAudio(FloatArray(0)),
+                    modelFolder = File(work, "no-model"),
+                    historyFolder = File(work, "history"),
+                    journalFile = File(work, "journal.log"),
+                    problemAudioFolder = File(work, "problem-audio"),
+                    awaySoundStore = AwaySoundInMemory(),
+                ).also { session = it }
+            }
+            assertTrue(store.damagedCopy.exists())
+            val shown = withTimeoutOrNull(5_000) { CaptionState.screen.first { it.savingTrouble && it.savingTroubleReset } }
+            assertNotNull("the reset notice never reached the caption screen", shown)
+            assertFalse(shown!!.savingTroubleUnreadable)
+
+            withContext(Dispatchers.Main) { opened.dismissSavingTrouble() }
+            assertFalse(CaptionState.screen.value.savingTrouble)
+
+            assertTrue(settings.changeAndSave { it.speechRate = 0.5f })
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            assertTrue(file.exists())
+            assertFalse(CaptionState.screen.value.savingTrouble)
+        } finally {
+            withContext(Dispatchers.Main) {
+                session?.close()
+                CaptionState.clear()
+            }
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
     fun aBatteryRunningLowWhileTheMicrophoneListensPutsUpTheWarningAndChargingTakesItDown() = runBlocking {
         val work = File(context.cacheDir, "battery-test").apply { deleteRecursively(); mkdirs() }
         val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))

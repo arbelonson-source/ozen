@@ -184,6 +184,8 @@ data class CaptionScreenState(
     /** The language she speaks, which a failure naming what the engine lacks says. */
     val spokenLanguage: UILanguage = UILanguage.Hebrew,
     val soundAlertsStopped: Boolean = false,
+    /** A separate warning for the loss of saved settings. */
+    val savingTroubleReset: Boolean = false,
 ) {
     val status: PhasePresentation
         get() = PhasePresentation(
@@ -671,11 +673,11 @@ object CaptionState {
         state.update { it.copy(homeUpdate = it.homeUpdate.dismiss(address)) }
     }
 
-    fun savingTrouble(show: Boolean, settingsUnreadable: Boolean = false, onlyUnreadable: Boolean = false) {
+    fun savingTrouble(show: Boolean, settingsUnreadable: Boolean = false, onlyUnreadable: Boolean = false, reset: Boolean = false) {
         // Looked at again after every word: the screen is copied only when the warning changes.
         val now = state.value
-        if (now.savingTrouble == show && now.savingTroubleUnreadable == settingsUnreadable && now.savingTroubleOnlyUnreadable == onlyUnreadable) return
-        state.value = now.copy(savingTrouble = show, savingTroubleUnreadable = settingsUnreadable, savingTroubleOnlyUnreadable = onlyUnreadable)
+        if (now.savingTrouble == show && now.savingTroubleUnreadable == settingsUnreadable && now.savingTroubleOnlyUnreadable == onlyUnreadable && now.savingTroubleReset == reset) return
+        state.value = now.copy(savingTrouble = show, savingTroubleUnreadable = settingsUnreadable, savingTroubleOnlyUnreadable = onlyUnreadable, savingTroubleReset = reset)
     }
 
     /** A star given or taken away shows on the line at once, before the next captions. */

@@ -36,15 +36,17 @@ class CaptionStabilizerTest {
     }
 
     @Test
-    fun `text is never shortened as an utterance updates - nothing gets cut off mid-flight`() {
+    fun `a shorter partial may drop a word only one pass heard, in the same pending line`() {
         val stabilizer = CaptionStabilizer()
         val id = UUID.randomUUID()
         val first = stabilizer.ingest(TranscriptToken(utteranceID = id, text = "מה שלומך", isFinal = false, timestamp = 0.0))
         val second = stabilizer.ingest(TranscriptToken(utteranceID = id, text = "מה שלומך היום", isFinal = false, timestamp = 0.4))
+        val third = stabilizer.ingest(TranscriptToken(utteranceID = id, text = "מה שלומך", isFinal = false, timestamp = 0.8))
 
-        assertTrue(second.text.length >= first.text.length)
-        assertFalse(first.isCommitted)
-        assertFalse(second.isCommitted)
+        assertEquals(listOf("מה שלומך", "מה שלומך היום", "מה שלומך"), listOf(first.text, second.text, third.text))
+        assertEquals(listOf(id, id, id), listOf(first.id, second.id, third.id))
+        assertEquals(listOf(false, false, false), listOf(first.isCommitted, second.isCommitted, third.isCommitted))
+        assertEquals(listOf(third), stabilizer.segments)
     }
 
     @Test

@@ -37,6 +37,11 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         /// Sounds alone were listened for, and the microphone stopped and did not come back.
         case soundAlertsStopped
 
+        public func includingSoundWarning(_ detail: String) -> String {
+            guard case .failed(_, let context) = self, context.soundAlertsStopped else { return detail }
+            return StoppedCaptionsNotice.title(for: .soundAlertsStopped) + " · " + detail
+        }
+
         var isMicrophoneRetry: Bool {
             if case .failed(_, let context) = self { return context.retryingMicrophone }
             return false
@@ -54,6 +59,7 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         /// The address the person typed for the home computer, carried only for a computer that did not answer.
         public var homeServerAddress: String?
         var retryingMicrophone = false
+        var soundAlertsStopped = false
 
         public init(engine: TranscriptionEngineKind? = nil, spokenLanguage: UILanguage = .hebrew, homeServerAddress: String? = nil) {
             self.engine = engine
@@ -154,6 +160,8 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         soundAlertsNotWorking: Bool = false,
         soundAlertsMicrophoneSilent: Bool = false,
         soundsOnlyStopped: Bool = false,
+        soundAlertsEnabled: Bool = false,
+        listeningForSoundsOnly: Bool = false,
         engine: TranscriptionEngineKind? = nil,
         spokenLanguage: UILanguage = .hebrew,
         homeServerAddress: String? = nil
@@ -179,7 +187,15 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         // Starts by itself as soon as the phone is on Wi-Fi.
         if failure.engineUnavailability?.kind == .waitingForWiFi { return soundAlertsNotWorking ? warning : nil }
         let address = failure.engineUnavailability?.kind == .homeServerUnreachable ? homeServerAddress : nil
-        return .failed(failure, FailureContext(engine: engine, spokenLanguage: spokenLanguage, homeServerAddress: address))
+        var context = FailureContext(engine: engine, spokenLanguage: spokenLanguage, homeServerAddress: address)
+        if soundAlertsEnabled, !listeningForSoundsOnly, failure.kind == .engineUnavailable {
+            switch failure.engineUnavailability?.kind {
+            case .cloudKeyNeeded, .cloudOutOfCredit, .cloudLanguageNotCovered, .homeServerRejected, .modelLoadFailed, .languageNotSupportedOnDevice:
+                context.soundAlertsStopped = true
+            default: break
+            }
+        }
+        return .failed(failure, context)
     }
 
     /// What to do with the phone's notifications given the current `cause`.
@@ -333,7 +349,7 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         AlertNotificationContent(
             identifier: identifier,
             title: title(for: cause),
-            body: body(for: cause),
+            body: cause.includingSoundWarning(body(for: cause)),
             threadIdentifier: "status",
             isUrgent: true
         )

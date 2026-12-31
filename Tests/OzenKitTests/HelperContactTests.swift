@@ -23,7 +23,7 @@ struct HelperContactTests {
         }
     }
 
-    @Test("only the problems that send her to ask for help offer to write the message")
+    @Test("only the problems that call for help offer to write the message")
     func problems() throws {
         try Localization.$override.withValue(.english) {
             for row in try Self.table().problems {
@@ -51,6 +51,8 @@ struct HelperContactTests {
     func saved() throws {
         var settings = AppSettings.default
         settings.helperPhone = "050-123-4567"
+        #expect(!String(describing: settings).contains(settings.helperPhone))
+        #expect(!String(reflecting: settings).contains(settings.helperPhone))
         let back = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
         #expect(back.helperPhone == "050-123-4567")
         #expect(try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)).helperPhone.isEmpty)

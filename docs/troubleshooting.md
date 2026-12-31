@@ -93,9 +93,9 @@ running. Check the second line to see which engine is handling them.
 | "Listening · The model is ready, captions continue with it" | The model took over from the built-in recognition. It shows for a few seconds. | Nothing. |
 | "Listening · Over cellular data" (iPhone) or “Listening · Over mobile data” (Android) | The cloud service or home computer is using a connection that may count against your data plan. | Allow about 120 MB per hour for the home computer. Switch to Wi-Fi or a downloaded phone model to limit usage. See [cloud data use](cloud-services.md) and [the home computer guide](home-computer.md). |
 | "Listening for sounds only" | Captions are off, but the phone still listens for the doorbell, alarms and the like. | Tap it to bring the captions back. |
-| “Sound alerts are starting again” (Android) | Captions are off, and the microphone stopped. Until it is back, a doorbell or a smoke alarm is not heard. | Usually nothing: Ozen opens the microphone again by itself. If the line stays, check the microphone. |
+| “Sound alerts are starting again” | The microphone stopped. Ozen cannot hear a doorbell or smoke alarm until it comes back. | Ozen retries up to seven times over about ten minutes. If the microphone stays off, alerts stop. On iPhone, **Try again** retries immediately and leaves captions off. |
 | “Sound alerts aren’t working” (Android) | Captions are off, and the microphone sends only silence, or sounds can't be recognized right now. | Do not count on sound alerts meanwhile. Check that the microphone is connected and that no other app or phone setting blocks it. Ozen keeps trying. |
-| “Sound alerts paused for a call or another app” (Android) | Captions are off, and a phone call or another app has the microphone. | Nothing. Sound alerts continue by themselves once the microphone is free. |
+| “Sound alerts paused for a call or another app” | A phone call or another app has the microphone. | Ozen tries to resume sound alerts when the microphone is free. On iPhone, tap **Try again** if the message stays after the call. |
 | "Transcription stopped" | The speech engine ended by itself. Ozen usually tries again on its own. | If the line stays, tap it to continue. If it keeps coming back, send the report (above). |
 | "Paused" (mushhe) | Paused by a tap. | Tap it to continue. |
 | "The phone is talking" (ha-telefon medaber) | Captions pause while the phone reads a reply aloud. | Wait for captions to resume or tap to stop the voice. |
@@ -308,10 +308,15 @@ actual doorbell separately to check recognition.
   unlock it first. Changes made while the file is unavailable stay in
   memory while Ozen is open. A later change can save them once the file
   is readable again.
-- **All settings returned to their defaults without that warning.** A
-  damaged settings file may have been set aside as
-  `ozen-settings.damaged.json`. Check Diagnostics before re-entering
-  saved names and settings.
+- **“Settings were reset.”** Ozen couldn’t open the saved settings and
+  moved the damaged file aside. Check saved voices and alerts before
+  starting a conversation. In **Settings → Saved speakers**, add any
+  missing voices again and check **Don't caption this person** under
+  each name you used for the reader.
+  The copy (`ozen-settings.damaged.json`) can contain names and voice
+  data. Keep it private. To remove it, tap **Delete damaged settings
+  copy** in **Saved speakers**, then **Delete**. This leaves your
+  current settings in place.
 
 - **A screen reader announces a saved address or code.** In **Settings →
   Home computer**, **Save address** announces whether the address was
@@ -357,6 +362,11 @@ actual doorbell separately to check recognition.
   different rooms. If a voice says **Saved by an older version and not
   recognized**, record it again under the same name. Ozen keeps a numeric
   voiceprint and discards the sample audio.
+- **The reader’s words still appear with “Don't caption this person” on.**
+  Check the note under the name in **Settings → Saved speakers**. If
+  Ozen cannot recognize the voice, choose **Add speaker** and record
+  the reader again under the same name. Then check the switch and
+  [try a short exchange](getting-started.md#when-someone-reads-the-captions-aloud).
 - **A rename asks to merge speakers.** That name already belongs to a
   saved speaker. Confirm only if both names describe the same person.
   Renaming updates earlier saved conversations as well. If the two names
@@ -465,7 +475,8 @@ actual doorbell separately to check recognition.
   or later, **Sound playing on this phone** uses Android’s screen-sharing
   prompt to capture audio only. Calls and some apps block it. If a video
   gives no captions, play it and check **Input level**. Stopping captions
-  ends this choice.
+  ends this choice. If you use cloud captions or your home computer,
+  [that service or computer also receives the audio](privacy.md#captions-for-sound-from-other-apps-on-android).
 - **People farther away aren’t captioned, or lines stop mid-sentence.**
   Put the microphone closer to the speaker and farther from the noise.
   In Diagnostics, **Sound levels (dBFS)** (ramot kol) shows quiet, middle and

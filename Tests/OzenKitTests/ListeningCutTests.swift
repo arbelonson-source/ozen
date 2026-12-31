@@ -103,9 +103,16 @@ struct ListeningCutTests {
         #expect(ListeningCut.leastGapSeconds == 2.5 * 120)
     }
 
-    @Test("a record from another app version, or none, says nothing")
-    func otherVersionOrNone() {
-        #expect(ListeningCut.notice(record(at(1, 10)), now: at(4, 20), version: version + 1) == nil)
+    @Test("after an update the last listening time still matters, unless it is stale or in the future")
+    func updateDuringListening() {
+        let alive = record(at(1, 10))
+        let now = at(4, 20)
+        #expect(ListeningCut.notice(alive, now: now, version: version + 1) == ListeningCut.Notice(
+            stoppedAt: alive.aliveAt, offSeconds: now - alive.aliveAt
+        ))
+        #expect(ListeningCut.notice(alive, now: alive.aliveAt + 86_401, version: version + 1) == nil)
+        #expect(ListeningCut.notice(alive, now: alive.aliveAt - 1, version: version + 1) == nil)
+        #expect(ListeningCut.notice(alive, now: now, version: version - 1) == nil)
         #expect(ListeningCut.notice(nil, now: at(4, 20), version: version) == nil)
     }
 
@@ -278,14 +285,15 @@ struct ListeningCutTests {
         }
     }
 
-    @Test("a record from another version is cleared even right after it was written")
-    func otherVersionCleared() {
+    @Test("even a short gap across an update is reported once")
+    func shortGapAfterUpdate() {
         var old = record(at(1, 10))
         old.version -= 1
         store.value = ListeningCut.encode(old)
         clock.time = at(1, 11)
-        #expect(recorder().take() == nil)
+        #expect(recorder().take()?.offSeconds == 60)
         #expect(store.value == nil)
+        #expect(recorder().take() == nil)
     }
 
     @Test("taking a corrupt record gives nothing and clears it")

@@ -414,10 +414,11 @@ class CaptionStabilizer(
      * without re-scanning the whole transcript. Only ever looks at lines
      * that are still open, not every line ever said.
      */
-    fun commitStale(now: Double): List<TranscriptSegment> {
+    fun commitStale(now: Double, awaitingDecode: Boolean = false): List<TranscriptSegment> {
+        val threshold = if (awaitingDecode) 2 * silenceCommitThreshold else silenceCommitThreshold
         val justCommitted = ArrayList<TranscriptSegment>()
         for (index in openIndices.sorted()) {
-            if (now - stored[index].lastUpdateTimestamp >= silenceCommitThreshold) {
+            if (now - stored[index].lastUpdateTimestamp >= threshold) {
                 val line = stored[index].copy(isCommitted = true, isProvisionalCommit = true)
                 stored[index] = line
                 provisionalCommits.add(line.id)

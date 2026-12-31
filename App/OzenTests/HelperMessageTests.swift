@@ -23,6 +23,11 @@ struct HelperMessageTests {
         try store.save(settings)
         let viewModel = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline)
         viewModel.helperPhone = "050-123-4567"
+        let file = directory.appendingPathComponent("settings.json")
+        let local = directory.appendingPathComponent("settings.helper", isDirectory: true)
+        #expect(try local.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        #expect(try !Data(contentsOf: file).contains(Data(viewModel.helperPhone.utf8)))
+        #expect(store.load().helperPhone == viewModel.helperPhone)
         #expect(viewModel.helperMessageURL == nil)
 
         await viewModel.start()

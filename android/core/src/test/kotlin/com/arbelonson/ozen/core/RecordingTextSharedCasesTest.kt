@@ -65,7 +65,11 @@ class RecordingTextSharedCasesTest {
             same(true, record.segments.zip(expected).all { (segment, want) -> abs(segment.startTimestamp - (start + want[0].jsonPrimitive.double)) < 1e-6 }, "$note: offsets")
             val back = FileTranscriptRecord.lines(record)
             same(expected.map { it[1].jsonPrimitive.content }, back.map { it.text }, "$note: lines back")
-            same(true, back.zip(expected).all { (line, want) -> abs(line.startSeconds - want[0].jsonPrimitive.double) < 1e-6 && line.endSeconds == line.startSeconds }, "$note: lines back offsets")
+            for ((line, want) in back.zip(expected)) {
+                val offset = want[0].jsonPrimitive.double
+                same(true, abs(line.startSeconds - offset) < 1e-6, "$note: line start")
+                same(lines.first { it.startSeconds == offset }.endSeconds, line.endSeconds, "$note: line end")
+            }
         }
         done()
     }

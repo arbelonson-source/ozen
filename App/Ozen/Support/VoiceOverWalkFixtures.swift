@@ -97,6 +97,13 @@ enum VoiceOverWalkFixtures {
         if steps.contains("yellowTheme") {
             viewModel.display.theme = .highContrast
         }
+        if steps.contains("speakerReflow") {
+            viewModel.display.fontSize = 64
+            for number in 1...12 {
+                viewModel.pipeline.addLineForScreenshots("Now serving ticket \(number).")
+            }
+            viewModel.pipeline.addLineForScreenshots("Please wait here.", newSpeaker: true)
+        }
         takeStepsOnDemand(viewModel)
         let later = steps.intersection(["alarm", "monoxideAlarm", "keyword", "microphoneDrop", "repeatNotHeard", "backupOffer", "secureLinkFailed", "homeBusy"])
         guard !later.isEmpty else { return }
@@ -123,6 +130,11 @@ enum VoiceOverWalkFixtures {
                 if let step = try? String(contentsOfFile: path, encoding: .utf8) {
                     switch step {
                     case "alarm": viewModel.pipeline.hearSoundForScreenshots("smoke_detector")
+                    case "nameLastSpeaker":
+                        let name = "Main entrance reception and patient liaison office at the North Wing rehabilitation and outpatient surgery centre"
+                        if let last = viewModel.segments.last, viewModel.nameSpeaker(of: last, name: name) {
+                            log("named last speaker")
+                        }
                     case "startCaptions": PendingAppAction.shared.post(.startCaptions)
                     case "showBigText": PendingAppAction.shared.post(.showBigText)
                     case "sharedRecording": RecordingScreenPresenter.openSeededForScreenshots(viewModel: viewModel)
